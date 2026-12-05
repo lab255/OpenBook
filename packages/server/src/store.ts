@@ -1,4 +1,3 @@
-import {mirrorImportDecision} from './mirrorDecision';
 import * as Y from 'yjs';
 import {encodeServerBlockDoc} from './collabPersist';
 import {HTTPException} from 'hono/http-exception';
@@ -65,6 +64,7 @@ import type {Db} from './dbCore';
 import type {IndexablePage} from './ai/search';
 import type {AgentTokenRow} from './agentTokens';
 import {runMigrations} from './migrations';
+import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
 import {verifyLedger, type LedgerVerifyReport} from './ledgerVerify';
 
@@ -2355,8 +2355,10 @@ export class PageStore {
         [record.id],
       );
 
+      const current = existingRows.length ? pageFromRow(existingRows[0]) : null;
+      const decision = mirrorImportDecision(current, record.data, base);
       // Not in the DB: recreate from the file (restored backup / dropped-in file).
-      if (mirrorImportDecision(existingRows.length ? pageFromRow(existingRows[0]) : null, record.data, base) === 'missing') {
+      if (!current) {
         const taken = new Set<string>();
         const name = record.name ? await freeName(tx, record.name, taken, 'imported') : null;
         const inserted = await tx.query<PageRow>(
@@ -2372,10 +2374,8 @@ export class PageStore {
         // nothing) — fall through to a conflict copy rather than resurrect it.
         if (inserted.length > 0) return {action: 'created' as const, page: pageFromRow(inserted[0])};
       } else {
-        const current = pageFromRow(existingRows[0]);
         // Identical content → nothing to do (our own mirror write-back, or an
         // unmodified re-sync). Compare the canonical JSON.
-        const decision = mirrorImportDecision(current, record.data, base);
         if (decision === 'unchanged') {
           return {action: 'unchanged' as const, page: current};
         }

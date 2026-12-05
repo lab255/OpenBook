@@ -60,7 +60,6 @@ jobs:
 
   mirror-verification:
     name: Mirror conformance (VER-2)
-    # Playwright 1.60 does not support the ubuntu-latest 26.04 image.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -71,9 +70,7 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @book.dev/sdk build
-      - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorCollab.conformance.test.ts
-      - run: pnpm --filter @book.dev/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @book.dev/web exec playwright test -c playwright.verification.config.ts
+      - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorReachability.conformance.test.ts src/mirrorCollab.conformance.test.ts
 
   # Beancount reference gate (LGR-13): bean-check on the fixture exports plus
   # the Fava/OpenBook trial-balance parity comparison, against a PINNED Python

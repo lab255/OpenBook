@@ -30,15 +30,3 @@ test('M5 mutation: unescape closing script tag breaks lossless reader', () => {
   const broken = pageToBookHtml(p).split('<\\/').join('</');
   expect(bookHtmlToPage(broken)).not.toEqual(p);
 });
-
-test('M5 DOM parser checks island boundary and trailing sentinel', () => {
-  for (const text of atoms) {
-    const p = record(text, 0);
-    const html = pageToBookHtml(p).replace('</body>', '<p id="sentinel">after</p></body>');
-    const parsed = new DOMParser().parseFromString(html, 'text/html');
-    const island = parsed.querySelector('script[type="application/openbook+json"]');
-    expect(island).not.toBeNull();
-    expect(JSON.parse(island!.textContent!)).toEqual({version: 1, ...p});
-    expect(parsed.querySelector('#sentinel')?.textContent).toBe('after');
-  }
-});

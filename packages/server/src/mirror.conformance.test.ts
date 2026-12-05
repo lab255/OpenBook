@@ -22,7 +22,7 @@ type Internals = {
 };
 
 for (const offset of [0, -1]) {
-  test(`KNOWN VIOLATION M1 concurrent import overwrites ${offset === 0 ? 'equal' : 'older transaction-start'} stamp`, async () => {
+  test(`M1 forced-stamp guard example overwrites ${offset === 0 ? 'equal' : 'older transaction-start'} stamp`, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ver-m1-'));
     let db = await PgliteDb.create(join(dir, 'db'));
     let store = new PageStore(db);
@@ -58,7 +58,7 @@ for (const offset of [0, -1]) {
       expect(result.schedules).toBe(3);
       expect(result.failures).toEqual([]);
       expect(violations, 'M1 fixed? Remove registry entry and invert this check.').toBeGreaterThan(0);
-      console.log(`M1 offset=${offset}: ${result.schedules} schedules, ${violations} counterexamples`);
+      console.log(`M1 forced offset=${offset}: ${result.schedules} serial orderings, ${violations} guard updates`);
       const persisted = await store.exportAll();
       await store.close();
       db = await PgliteDb.create(join(dir, 'db'));
@@ -72,7 +72,7 @@ for (const offset of [0, -1]) {
 }
 
 for (const equal of [false, true]) {
-  test(`${equal ? 'KNOWN VIOLATION M3' : 'M3/M4'} six crash boundaries, ${equal ? 'equal' : 'newer'} stamps, fresh store`, async () => {
+  test(`${equal ? 'KNOWN VIOLATION M3-theoretical' : 'M3/M4'} six crash boundaries, ${equal ? 'equal' : 'newer'} SQL-forced stamps, patched crash harness, fresh store`, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ver-m3-'));
     let db = await PgliteDb.create(join(dir, 'db'));
     let store = new PageStore(db);
@@ -162,6 +162,7 @@ test('M1 unstamped visibility and ordering writes are not overwritten by content
 const bindings: Array<{options: MirrorOptions; states: number; transitions: number; violation: string | null}> = [
   {options: {mode: 'same'}, states: 60, transitions: 78, violation: 'M1'},
   {options: {mode: 'older'}, states: 60, transitions: 78, violation: 'M1'},
+  {options: {mode: 'newer'}, states: 60, transitions: 78, violation: null},
   {options: {mode: 'version'}, states: 60, transitions: 78, violation: null},
   {options: {mode: 'newer', duplicateCopies: true}, states: 62, transitions: 78, violation: 'M2'},
 ];

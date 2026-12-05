@@ -6,12 +6,20 @@ export type ImportDecision = (
   base: string,
 ) => 'missing' | 'unchanged' | 'conflict' | 'update';
 
-/** Independent reference for model tests; the server binds its real guard. */
+/** Truth table for the finite model domain, independent of production branches.
+ * Rows are file bases 0/1/2; columns are row stamps 0/1/2. */
+const divergentDecision = [
+  ['update', 'conflict', 'conflict'],
+  ['update', 'update', 'conflict'],
+  ['update', 'update', 'update'],
+] as const;
 export const referenceImportDecision: ImportDecision = (current, data, base) => {
-  if (current === null) return 'missing';
-  if (JSON.stringify(current.data) === JSON.stringify(data)) return 'unchanged';
-  if (current.updatedAt > base) return 'conflict';
-  return 'update';
+  if (!current) return 'missing';
+  const sameContent = JSON.stringify(current.data) === JSON.stringify(data);
+  const row = divergentDecision[Number(base)];
+  const divergent = row?.[Number(current.updatedAt)];
+  if (!divergent) throw new Error('reference decision outside stamps 0/1/2');
+  return [divergent, 'unchanged' as const][Number(sameContent)]!;
 };
 
 export interface MirrorOptions {
@@ -55,11 +63,11 @@ export function mirrorModel(decide: ImportDecision, {mode, duplicateCopies = fal
       }
       if (!s.external) add('external.edit', {external: true, file: 'external'});
       if (s.external && s.imports < 2) {
-        const decision = decide(
-          {data: s.db, updatedAt: mode === 'version' ? String(s.rev) : s.stamp},
-          s.file,
-          mode === 'version' ? String(s.fileRev) : s.base,
-        );
+        // Hypothetical version guard compares numeric revisions under the same
+        // atomic import assumption. It is not production timestamp logic.
+        const decision = mode === 'version'
+          ? s.db === s.file ? 'unchanged' : s.rev > s.fileRev ? 'conflict' : 'update'
+          : decide({data: s.db, updatedAt: s.stamp}, s.file, s.base);
         add(`import.${decision}`, {
           imports: s.imports + 1,
           ...(decision === 'update' ? {
@@ -93,85 +101,4 @@ interface State {
   copies: number;
   lost: boolean;
   flushed: boolean;
-}
-
-interface RecoveryOptions {
-  equalStamp?: boolean;
-  omitReconcile?: boolean;
-  echoOwnWrite?: boolean;
-  churnWhenConverged?: boolean;
-}
-
-/** One committed update, crash at each pipeline boundary, fresh boot from durable
- * index/journal/file. Reconcile uses stamps exactly as production does. */
-export function recoveryModel({
-  equalStamp = false,
-  omitReconcile = false,
-  echoOwnWrite = false,
-  churnWhenConverged = false,
-}: RecoveryOptions = {}): Model<Recovery> {
-  return {
-    name: `recovery/${equalStamp}/${omitReconcile}/${echoOwnWrite}/${churnWhenConverged}`,
-    init: () => [{
-      step: 0,
-      db: 0,
-      file: 0,
-      index: 0,
-      journal: false,
-      crashed: false,
-      recovered: false,
-      writes: 0,
-      echo: false,
-    }],
-    next: s => {
-      if (s.recovered) return [];
-      if (s.crashed) {
-        const pending = s.journal || (!omitReconcile && !equalStamp && s.index !== s.db);
-        return [{
-          action: 'boot.replay.reconcile',
-          state: {
-            ...s,
-            file: pending ? s.db : s.file,
-            index: pending ? s.db : s.index,
-            journal: false,
-            recovered: true,
-            writes: churnWhenConverged ? 1 : 0,
-            echo: echoOwnWrite,
-          },
-        }];
-      }
-      const edges: Transition<Recovery>[] = [{action: 'crash', state: {...s, crashed: true}}];
-      const names = ['commit', 'publish', 'enqueue', 'journal.persist', 'file.write', 'index.persist'];
-      if (s.step < names.length) {
-        edges.push({
-          action: names[s.step]!,
-          state: {
-            ...s,
-            step: s.step + 1,
-            ...(s.step === 0 ? {db: 1} : {}),
-            ...(s.step === 3 ? {journal: true} : {}),
-            ...(s.step === 4 ? {file: s.db} : {}),
-            ...(s.step === 5 ? {index: s.db, journal: false} : {}),
-          },
-        });
-      }
-      return edges;
-    },
-    invariants: {
-      M3: s => !s.recovered || s.file === s.db,
-      M4: s => !s.recovered || (!s.echo && s.writes === 0),
-    },
-    terminal: s => s.recovered,
-  };
-}
-interface Recovery {
-  step: number;
-  db: number;
-  file: number;
-  index: number;
-  journal: boolean;
-  crashed: boolean;
-  recovered: boolean;
-  writes: number;
-  echo: boolean;
 }
