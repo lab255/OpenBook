@@ -225,6 +225,17 @@ theorem zeroMutation : ¬ NonzeroEnd [0] := by
   simp at h
   omega
 
+theorem invalidDigitMutation : ¬ ValidDigits [62] := by
+  intro h
+  have impossible := h 62 (by simp)
+  omega
+
+theorem identicalKeyMutation : ¬ LexLT [10] [10] := by
+  intro h
+  cases h with
+  | head h => omega
+  | tail h => cases h
+
 /-- Examples cover shared zero pre, adjacent digits with upper tail,
     extension of lower tail, open endpoints, and rounding upward. -/
 example : keyBetween none none = [31] := by decide

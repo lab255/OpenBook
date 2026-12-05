@@ -46,7 +46,7 @@ inductive CellStep : Cell → Cell → Prop where
       CellStep c ⟨some value, c.effects + 1, .idle, none⟩
   | abort (c : Cell) : CellStep c {c with phase := .idle, replayed := none}
   | retry (c : Cell) (value : Stored) (fingerprint : Nat)
-      (present : c.stored = some value) (matches : fingerprint = value.fingerprint) :
+      (present : c.stored = some value) (sameFingerprint : fingerprint = value.fingerprint) :
       CellStep c {c with replayed := some value}
   | reject (c : Cell) (value : Stored) (fingerprint : Nat)
       (present : c.stored = some value) (mismatch : fingerprint ≠ value.fingerprint) :
@@ -112,10 +112,10 @@ theorem reload_agrees (s : State) (key : Nat) :
 
 /-- Seeded fault: committing again without the empty-ledger guard doubles effects. -/
 theorem doubleCommitMutation :
-    ¬ safe (⟨some ⟨7, 42⟩, 2, .idle, none⟩ : Cell) := by decide
+    ¬ safe (⟨some ⟨7, 42⟩, 2, .idle, none⟩ : Cell) := by unfold safe; decide
 
 /-- Seeded fault: recomputing a different response on replay violates agreement. -/
 theorem replayMutation :
-    ¬ safe (⟨some ⟨7, 42⟩, 1, .idle, some ⟨7, 43⟩⟩ : Cell) := by decide
+    ¬ safe (⟨some ⟨7, 42⟩, 1, .idle, some ⟨7, 43⟩⟩ : Cell) := by unfold safe; decide
 
 end OpenBook.Idempotency

@@ -42,15 +42,15 @@ theorem version_preserved (s : State) (a : Action) (h : Safe s) : Safe (apply tr
   | beginImport => exact h
   | commitWrite _ => exact h
   | finishImport =>
-    unfold apply
-    split
-    · exact h
-    · rename_i pair heq
+    cases hp : s.pending with
+    | none => simpa only [apply, hp] using h
+    | some pair =>
       rcases pair with ⟨base, stamp⟩
-      simp only [Bool.true_eq_true, ↓reduceIte]
+      simp only [apply, hp, ↓reduceIte]
       split
       · rename_i guard
         intro b v receipt
+        change some (base, s.version) = some (b, v) at receipt
         simp only [Option.some.injEq, Prod.mk.injEq] at receipt
         rcases receipt with ⟨rfl, rfl⟩
         exact guard.symm
