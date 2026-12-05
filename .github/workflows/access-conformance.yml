@@ -1,0 +1,30 @@
+name: Access conformance
+on:
+  pull_request:
+  push:
+    branches: [main, verify/access]
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - run: pnpm --filter @book.dev/mcp run build
+      - name: Bounded HTTP, store, capability and live-stream conformance
+        run: >-
+          pnpm --filter @book.dev/server exec vitest run
+          src/accessInventory.conformance.test.ts
+          src/accessRoutes.conformance.test.ts
+          src/accessEnumeration.conformance.test.ts
+          src/accessMirrors.conformance.test.ts
+          src/accessRevocation.conformance.test.ts
+          src/accessTrash.conformance.test.ts
+          src/formAccess.conformance.test.ts

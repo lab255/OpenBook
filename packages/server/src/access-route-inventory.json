@@ -1,0 +1,1116 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/ai/status",
+    "gate": "authenticated",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/config",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/index",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/search",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/tasks",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/generate",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/complete",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/transcribe",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/models/download",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent/chat",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/skills",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/skills",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/skills/:name",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/pricing",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/pricing",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/usage",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/usage/retention",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/mcp",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/mcp",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/mcp/test",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "ALL",
+    "path": "/api/mcp",
+    "gate": "PAT-only",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/plugins",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/plugins",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/plugins/:id",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/plugins/:id",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/agent-tokens/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oauth2/authorize/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oauth2/callback/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/oauth2/refresh/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/auth/oauth2/refresh/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/health",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:pageId/forms/:formId/submissions",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/pages/:id/properties",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:pageId/forms/:formId/uploads",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/assets",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/assets/:id",
+    "gate": "asset-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/updates",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/updates/apply",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/sync",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/awareness",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/awareness",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/backlinks",
+    "gate": "page-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/page-graph",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/versions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/versions/:vid",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/versions/:vid/restore",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/move",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/maintenance/compact",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/export",
+    "gate": "admin",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/import",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/instance",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/instance",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/members",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/members",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/members/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/members/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/sync",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/library/sync",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/workspace/sync",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/workspace/sync",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/visibility",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/visibility",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/agent-edits",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/agent-edits",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/edits",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/backups",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/backups",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/backups/run",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/trash",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/restore",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/trash/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/trash",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id",
+    "gate": "database-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/databases/:id",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-read",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/form",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/uploads",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/submissions",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/databases/:id",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/database",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id/rows",
+    "gate": "database-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:id/rows",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/databases/:id/rows/order",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/databases/:id/rows/:rowId",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/restore-section",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/accounts",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/accounts",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/accounts/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/accounts/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/transactions",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions/:id/post",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions/:id/reverse",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ledger/postings/:id/cleared",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/reconciliations",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/reconciliations/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/reconciliations/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ledger/reconciliations/:id/postings/:postingId",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/finish",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/reopen",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/abandon",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/periods",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/periods",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/periods/:id/reopen",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/export.csv",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/export.beancount",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/verify",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/audit",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/suggestions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/suggestions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/suggestions/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/suggestions/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/comments",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/comments",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/comments/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/live",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/stream",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/stream",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id/stream",
+    "gate": "database-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/*",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  }
+]
