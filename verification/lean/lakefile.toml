@@ -1,0 +1,10 @@
+name = "openbook-verification"
+version = "0.1.0"
+defaultTargets = ["OpenBook", "enumerate"]
+
+[[lean_lib]]
+name = "OpenBook"
+
+[[lean_exe]]
+name = "enumerate"
+root = "Main"

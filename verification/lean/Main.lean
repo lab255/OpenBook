@@ -1,0 +1,25 @@
+import OpenBook
+
+open OpenBook
+
+def toggle : TransitionSystem where
+  State := Bool
+  init := (· = false)
+  step := fun s t => t = !s
+
+def finiteToggle : FiniteInstance toggle where
+  universe := [false, true]
+  covers := by intro s; cases s <;> simp
+  eqDec := inferInstance
+  initDec := inferInstance
+  stepDec := inferInstance
+
+def main : IO Unit := do
+  let result := enumerate toggle finiteToggle 3
+  if !result.complete || result.stateCount != 2 || result.transitions != 2 then
+    throw (IO.userError "toggle: expected complete=true, states=2, transitions=2")
+  let truncated := enumerate toggle finiteToggle 0
+  if truncated.complete then
+    throw (IO.userError "zero-fuel search must be incomplete")
+  IO.println s!"toggle fuel=3 complete={result.complete} states={result.stateCount} transitions={result.transitions}"
+  IO.println "zero-fuel mutation: incomplete as required"
