@@ -1,17 +1,51 @@
 import * as Y from 'yjs';
 import {expect} from 'vitest';
 import {replicaSchedules, type ReplicaSchedule} from '@book.dev/verify/replicas';
-import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockJSON} from '../model';
+import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type BlockJSON} from '../model';
 
 export function assertSame(actual: unknown, expected: unknown, invariant: string): void {
   expect(actual, invariant).toEqual(expected);
 }
 
-export function assertStructure(blocks: BlockJSON[]): void {
+/** Exercise the production decoder, but independently require its binary identity.
+ * Corrupt bytes must throw here even when decodeSnapshot's JSON fallback succeeds. */
+export function binaryReload(snapshot: BlockDocSnapshot): Y.Doc {
+  const bytes = Uint8Array.from(atob(snapshot.update), character => character.charCodeAt(0));
+  const direct = new Y.Doc();
+  try {
+    Y.applyUpdate(direct, bytes);
+    const decoded = decodeSnapshot(snapshot);
+    try {
+      assertSame([...Y.encodeStateVector(decoded)], [...Y.encodeStateVector(direct)], 'C2 binary identity (no JSON fallback)');
+      assertSame(docToJSON(decoded), docToJSON(direct), 'C2 binary projection');
+      return decoded;
+    } catch (error) {
+      decoded.destroy();
+      throw error;
+    }
+  } finally {
+    direct.destroy();
+  }
+}
+
+export function duplicateIds(blocks: BlockJSON[]): Record<string, number> {
+  const counts = new Map<string, number>();
+  const walk = (list: BlockJSON[]): void => {
+    for (const block of list) {
+      counts.set(block.id, (counts.get(block.id) ?? 0) + 1);
+      walk(block.children ?? []);
+    }
+  };
+  walk(blocks);
+  return Object.fromEntries([...counts].filter(([, count]) => count > 1).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+export function assertStructure(blocks: BlockJSON[], expectedDuplicates: Record<string, number> = {}): void {
+  assertSame(duplicateIds(blocks), expectedDuplicates, 'C1 duplicate ids');
   const ids = new Set<string>();
   const walk = (list: BlockJSON[], parent?: string): void => {
     for (const block of list) {
-      expect(ids.has(block.id), `C1 duplicate id ${block.id}`).toBe(false);
+      if (!expectedDuplicates[block.id]) expect(ids.has(block.id), `C1 duplicate id ${block.id}`).toBe(false);
       ids.add(block.id);
       if (block.type === 'column') expect(parent, 'C1 orphan column').toBe('columns');
       if (block.type === 'row') expect(parent, 'C1 orphan row').toBe('table');
@@ -41,14 +75,19 @@ export function replay<Op>(options: {
   create: (replica: number) => Y.Doc;
   replicas: number;
   local: (doc: Y.Doc, op: Op, replica: number) => void;
+  prepare?: (docs: Y.Doc[]) => void;
+  faults?: {dropDelivery?: {from: number; to: number; index: number}; staleReload?: boolean};
   afterStep?: (docs: Y.Doc[]) => void;
   check?: (docs: Y.Doc[]) => void;
 }): void {
   const docs = Array.from({length: options.replicas}, (_, r) => options.create(r));
+  options.prepare?.(docs);
+  const initialSnapshots = docs.map(encodeSnapshot);
   const messages = new Map<string, Uint8Array[]>();
   const reload = (): void => {
-    for (const doc of docs) {
-      const fresh = decodeSnapshot(encodeSnapshot(doc));
+    for (const [replica, doc] of docs.entries()) {
+      const persisted = options.faults?.staleReload ? initialSnapshots[replica] : encodeSnapshot(doc);
+      const fresh = binaryReload(persisted);
       try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); }
       finally { fresh.destroy(); }
     }
@@ -65,6 +104,8 @@ export function replay<Op>(options: {
         finally { doc.off('update', capture); }
         messages.set(`${step.replica}/${step.index}`, updates);
       } else {
+        const drop = options.faults?.dropDelivery;
+        if (drop && step.from === drop.from && step.to === drop.to && step.index === drop.index) continue;
         for (const update of messages.get(`${step.from}/${step.index}`)!) {
           Y.applyUpdate(docs[step.to], update, 'net');
         }

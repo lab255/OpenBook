@@ -1,10 +1,10 @@
 import * as Y from 'yjs';
 import {expect} from 'vitest';
-import {findBlock, rootBlocks, decodeSnapshot, encodeSnapshot, registerPropsProjection} from '../model';
+import {findBlock, rootBlocks, encodeSnapshot, registerPropsProjection} from '../model';
 import {CanvasHistory} from './history';
 import {createCanvasProps, createShape, readCanvas, projectCanvas} from './schema';
 import {appendPoints, eraseShape} from './commands';
-import {assertSame, replay, schedules} from '../__tests__/replicaHarness';
+import {assertSame, binaryReload, replay, schedules} from '../__tests__/replicaHarness';
 
 export const props = (doc: Y.Doc): Y.Map<unknown> => findBlock(doc, 'canvas')!.block.get('props') as Y.Map<unknown>;
 export function geometry(doc: Y.Doc): void {
@@ -19,7 +19,7 @@ export function geometry(doc: Y.Doc): void {
     if (!(shape.get('points') as Y.Array<number>).toArray().every(Number.isFinite)) throw new Error('C7 points');
   }
 }
-export function seed(): Uint8Array {
+export function seed(pressureMode: 'constant' | 'variable' = 'constant'): Uint8Array {
   const doc = new Y.Doc();
   doc.clientID = 1;
   const block = new Y.Map<unknown>();
@@ -29,7 +29,7 @@ export function seed(): Uint8Array {
   block.set('props', canvas);
   rootBlocks(doc).push([block]);
   const shapes = canvas.get('shapes') as Y.Map<unknown>;
-  shapes.set('s', createShape({id: 's', kind: 'stroke'}));
+  shapes.set('s', createShape({id: 's', kind: 'stroke', pressureMode, ...(pressureMode === 'variable' ? {pointArity: 3, points: [1, 2, 51, 3, 4, 204]} : {})}));
   shapes.set('t', createShape({id: 't', ord: 'z'}));
   const bytes = Y.encodeStateAsUpdate(doc);
   doc.destroy();
@@ -60,7 +60,7 @@ function local(history: CanvasHistory, op: Op): void {
   }
 }
 
-export function runCanvasSchedules(options: {clientIds: number[]; actions: readonly typeof alphabet[number][]}): void {
+export function runCanvasSchedules(options: {clientIds: number[]; actions: readonly typeof alphabet[number][]; fault?: 'skip-local'}): void {
   const {clientIds: ids, actions} = options;
   const started = performance.now();
   const unregister = registerPropsProjection('canvas', projectCanvas);
@@ -93,7 +93,15 @@ export function runCanvasSchedules(options: {clientIds: number[]; actions: reado
               }
             });
             return doc;
-          }, local: (doc, op) => local(histories.get(doc)!, op),
+          }, local: (doc, op) => {
+            const before = readCanvas(props(doc));
+            const target = before.shapes.find(shape => shape.id === 's');
+            const mustChange = target && (op === 'append' || op === 'erase'
+              || (op === 'edit' && (target.scalars.x !== 17 || target.scalars.w !== 3))
+              || (op === 'reorder' && target.scalars.ord !== 'zz'));
+            if (options.fault !== 'skip-local') local(histories.get(doc)!, op);
+            if (mustChange) expect(readCanvas(props(doc)), `C7 non-vacuous ${op}`).not.toEqual(before);
+          },
           check: docs => {
             for (const doc of docs) {
               geometry(doc);
@@ -102,11 +110,12 @@ export function runCanvasSchedules(options: {clientIds: number[]; actions: reado
               // Quiescent undo/redo identity; remote edits BETWEEN these two
               // calls are deliberately outside this identity claim.
               if (history.availability.undo !== null) {
-                history.undo();
-                history.redo();
+                const undone = history.undo();
+                const redone = history.redo();
+                if (undone.reason === 'applied') expect(redone.appliedKeys.length, 'C7 redo actually applied').toBeGreaterThan(0);
               }
               assertSame(readCanvas(props(doc)), before, 'C7 undo/redo identity');
-              const fresh = decodeSnapshot(encodeSnapshot(doc));
+              const fresh = binaryReload(encodeSnapshot(doc));
               try {
                 geometry(fresh);
                 assertSame(readCanvas(props(fresh)), readCanvas(props(doc)), 'C7 reload');

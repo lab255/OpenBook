@@ -31,3 +31,7 @@ test('C7 geometry and undo identity mutation probes', () => {
     }
   } finally { doc.destroy(); }
 });
+
+test('C7 pipeline mutation: skipping a local operation fails non-vacuity', () => {
+  expect(() => runCanvasSchedules({clientIds: [10, 20], actions: ['append'], fault: 'skip-local'})).toThrow(/C7 non-vacuous append/);
+});

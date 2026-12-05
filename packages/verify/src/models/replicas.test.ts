@@ -32,6 +32,7 @@ test('bounded prefixes are complete, but a schedule fuse is not', () => {
 
 // Counts are prefix-tree nodes/edges, not deduplicated Yjs states.
 test.each([
+  {lengths: [2, 2], states: 1851, transitions: 1850, schedules: 630},
   {lengths: [2, 1], states: 137, transitions: 136, schedules: 45},
   {lengths: [3, 0], states: 47, transitions: 46, schedules: 15},
   {lengths: [3, 1], states: 1238, transitions: 1237, schedules: 420},

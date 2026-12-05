@@ -23,7 +23,11 @@
       "import": "./dist/index.js"
     },
     "./style.css": "./dist/style.css",
-    "./app-font.css": "./fonts/app-font.css"
+    "./app-font.css": "./fonts/app-font.css",
+    "./verification": {
+      "types": "./dist/blockeditor/__tests__/verification.d.ts",
+      "default": "./src/blockeditor/__tests__/verification.ts"
+    }
   },
   "module": "dist/index.js",
   "scripts": {
