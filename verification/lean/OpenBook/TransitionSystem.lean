@@ -42,21 +42,22 @@ def Exploration.stateCount (r : Exploration S) : Nat := r.states.length
 
 /-- A fuel bound limits expansion rounds. A fixed point is reported explicitly;
     exhausting the bound is never reported as a complete search. -/
-def enumerate (T : TransitionSystem) (F : FiniteInstance T) (fuel : Nat) : Exploration T.State := Id.run do
-  letI := F.eqDec
-  letI := F.initDec
-  letI := F.stepDec
-  let allStates := F.allStates.eraseDups
-  let mut seen := allStates.filter (fun s => decide (T.init s))
-  for _ in [:fuel] do
-    let expanded := allStates.filter (fun t =>
-      seen.contains t || seen.any (fun s => decide (T.step s t)))
-    if expanded == seen then
-      let edges := seen.foldl (fun n s =>
-        n + (seen.filter (fun t => decide (T.step s t))).length) 0
-      return ⟨seen, edges, true⟩
-    seen := expanded
-  return ⟨seen, 0, false⟩
+def enumerate (T : TransitionSystem) (F : FiniteInstance T) (fuel : Nat) : Exploration T.State :=
+  letI : DecidableEq T.State := F.eqDec
+  letI : DecidablePred T.init := F.initDec
+  letI : DecidableRel T.step := F.stepDec
+  Id.run do
+    let allStates := F.allStates.eraseDups
+    let mut seen := allStates.filter (fun s => decide (T.init s))
+    for _ in [:fuel] do
+      let expanded := allStates.filter (fun t =>
+        seen.contains t || seen.any (fun s => decide (T.step s t)))
+      if expanded == seen then
+        let edges := seen.foldl (fun n s =>
+          n + (seen.filter (fun t => decide (T.step s t))).length) 0
+        return ⟨seen, edges, true⟩
+      seen := expanded
+    return ⟨seen, 0, false⟩
 
 /-- Mutation probe: omit preservation and the one-step counter escapes. -/
 abbrev brokenCounter : TransitionSystem where

@@ -8,3 +8,14 @@ OpenBook.OrderKeys.above_valid
 OpenBook.OrderKeys.endpointMutation
 OpenBook.OrderKeys.zeroMutation
 OpenBook.OrderKeys.between_correct
+OpenBook.Idempotency.cell_preserved
+OpenBook.Idempotency.reload_preserved
+OpenBook.Idempotency.ledger_invariant
+OpenBook.Idempotency.atMostOnce
+OpenBook.Idempotency.replayStored
+OpenBook.Idempotency.reload_agrees
+OpenBook.Idempotency.doubleCommitMutation
+OpenBook.Idempotency.replayMutation
+OpenBook.MirrorGuard.version_preserved
+OpenBook.MirrorGuard.version_no_unbased_overwrite
+OpenBook.MirrorGuard.timestamp_counterexample

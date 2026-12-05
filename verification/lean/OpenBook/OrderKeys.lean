@@ -152,7 +152,7 @@ theorem between_correct (b : List Nat) : ∀ a,
           obtain ⟨p, d, h, hd⟩ := eb
           have len := congrArg List.length h
           simp at len
-          have empty : p = [] := List.length_eq_zero.mp (by omega)
+          have empty : p = [] := by cases p <;> simp_all
           subst p
           simp at h
           omega
@@ -161,22 +161,22 @@ theorem between_correct (b : List Nat) : ∀ a,
           | nil => contradiction
           | cons z zs => exact .empty
         obtain ⟨_, upper, valid, ending⟩ := ih [] va vy ey hl
-        simp only [between, List.headD_nil, List.drop_nil, if_pos rfl]
+        simp only [between, List.headD_nil, List.drop_nil]
         exact ⟨.empty, .tail upper, digits_cons (by omega) valid, end_cons 0 ending⟩
       · by_cases gap : 0 + 1 < y
         · have hm := roundedMid_between 0 y gap
-          simp only [between, List.headD_nil, List.drop_nil, if_neg eq, if_pos gap]
+          simp only [between, List.headD_nil, List.drop_nil, ite_eq_right eq, ite_eq_left gap]
           exact ⟨.empty, .head hm.2, digits_single (by omega),
             ⟨[], roundedMid 0 y, rfl, hm.1⟩⟩
         · cases ys with
           | nil =>
-            simp only [between, List.headD_nil, List.drop_nil, if_neg eq,
-              if_neg gap, List.isEmpty_nil, ↓reduceIte]
+            simp only [between, List.headD_nil, List.drop_nil, ite_eq_right eq,
+              ite_eq_right gap, List.isEmpty_nil, ↓reduceIte]
             exact ⟨.empty, .head (by omega),
               digits_cons (by omega) (above_valid [] va), end_cons 0 (above_nonzero [])⟩
           | cons z zs =>
-            simp only [between, List.headD_nil, List.drop_nil, if_neg eq,
-              if_neg gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+            simp only [between, List.headD_nil, List.drop_nil, ite_eq_right eq,
+              ite_eq_right gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
             exact ⟨.empty, .tail .empty, digits_single hy, ⟨[], y, rfl, by omega⟩⟩
     | cons x xs =>
       have vx := digits_tail va
@@ -189,7 +189,7 @@ theorem between_correct (b : List Nat) : ∀ a,
           | tail h => exact h
         obtain ⟨lower, upper, valid, ending⟩ :=
           ih xs vx vy (end_tail eb (lex_nonempty tails)) tails
-        simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero, if_pos rfl]
+        simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero]
         exact ⟨.tail lower, .tail upper, digits_cons hx valid, end_cons x ending⟩
       · have xy : x < y := by
           cases hab with
@@ -198,18 +198,18 @@ theorem between_correct (b : List Nat) : ∀ a,
         by_cases gap : x + 1 < y
         · have hm := roundedMid_between x y gap
           simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
-            if_neg eq, if_pos gap]
+            ite_eq_right eq, ite_eq_left gap]
           exact ⟨.head hm.1, .head hm.2, digits_single (by omega),
             ⟨[], roundedMid x y, rfl, by omega⟩⟩
         · cases ys with
           | nil =>
             simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
-              if_neg eq, if_neg gap, List.isEmpty_nil, ↓reduceIte]
+              ite_eq_right eq, ite_eq_right gap, List.isEmpty_nil, ↓reduceIte]
             exact ⟨.tail (above_greater xs), .head xy,
               digits_cons hx (above_valid xs vx), end_cons x (above_nonzero xs)⟩
           | cons z zs =>
             simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
-              if_neg eq, if_neg gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+              ite_eq_right eq, ite_eq_right gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
             exact ⟨.head xy, .tail .empty, digits_single hy, ⟨[], y, rfl, by omega⟩⟩
 
 /-- Mutation probes: returning an endpoint breaks strictness; returning zero
@@ -220,7 +220,7 @@ theorem zeroMutation : ¬ NonzeroEnd [0] := by
   rintro ⟨pre, digit, h, positive⟩
   have len := congrArg List.length h
   simp at len
-  have empty : pre = [] := List.length_eq_zero.mp (by omega)
+  have empty : pre = [] := by cases pre <;> simp_all
   subst pre
   simp at h
   omega
