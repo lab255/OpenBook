@@ -5,7 +5,7 @@ namespace OpenBook.Authorize
 inductive Via where | local | jws | pat | other deriving DecidableEq
 inductive GuestAccess where | off | read | write deriving DecidableEq
 inductive Role where | admin | viewer deriving DecidableEq
-inductive Visibility where | public | authenticated | members | restricted deriving DecidableEq
+inductive Visibility where | publicPage | authenticated | members | restricted deriving DecidableEq
 inductive Level where | read | write deriving DecidableEq
 
 /-- Identifiers are opaque natural IDs. Email IDs are already lowercased;
@@ -54,7 +54,7 @@ def matchAcl (p : Principal) (c : Context) : List Entry → Option Level
 
 def scopeRead (p : Principal) (c : Context) (guestBlocked : Bool) : Bool :=
   match c.visibility with
-  | .public => !guestBlocked
+  | .publicPage => !guestBlocked
   | .authenticated => authenticated p
   | .members => c.role.isSome
   | .restricted => false

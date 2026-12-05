@@ -85,13 +85,13 @@ theorem ledger_invariant : Invariant system Inv := by
     simp [safe]
   · intro s t invariant step
     cases step with
-    | action s key c edge =>
+    | action key c edge =>
       intro k
       by_cases eq : k = key
       · subst k
         simpa [put] using cell_preserved (s key) c (invariant key) edge
       · simpa [put, eq] using invariant k
-    | crash s => exact reload_preserved s invariant
+    | crash => exact reload_preserved s invariant
 
 theorem atMostOnce (s : State) (h : Reachable system s) (key : Nat) :
     (s key).effects ≤ 1 := by
