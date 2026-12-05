@@ -1,3 +1,4 @@
+import {mirrorImportDecision} from './mirrorDecision';
 import * as Y from 'yjs';
 import {encodeServerBlockDoc} from './collabPersist';
 import {HTTPException} from 'hono/http-exception';
@@ -2355,7 +2356,7 @@ export class PageStore {
       );
 
       // Not in the DB: recreate from the file (restored backup / dropped-in file).
-      if (existingRows.length === 0) {
+      if (mirrorImportDecision(existingRows.length ? pageFromRow(existingRows[0]) : null, record.data, base) === 'missing') {
         const taken = new Set<string>();
         const name = record.name ? await freeName(tx, record.name, taken, 'imported') : null;
         const inserted = await tx.query<PageRow>(
@@ -2374,12 +2375,12 @@ export class PageStore {
         const current = pageFromRow(existingRows[0]);
         // Identical content → nothing to do (our own mirror write-back, or an
         // unmodified re-sync). Compare the canonical JSON.
-        if (JSON.stringify(current.data) === JSON.stringify(record.data)) {
+        const decision = mirrorImportDecision(current, record.data, base);
+        if (decision === 'unchanged') {
           return {action: 'unchanged' as const, page: current};
         }
         // DB strictly newer than the file's base → conflict → DB wins.
-        const dbNewer = current.updatedAt > base;
-        if (!dbNewer) {
+        if (decision === 'update') {
           const updated = await tx.query<PageRow>(
             `UPDATE pages SET data = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
              RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,

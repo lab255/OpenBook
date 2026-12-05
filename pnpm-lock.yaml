@@ -237,6 +237,9 @@ importers:
         specifier: ^13.6.31
         version: 13.6.31
     devDependencies:
+      '@book.dev/verify':
+        specifier: workspace:*
+        version: link:../verify
       '@electric-sql/pglite-socket':
         specifier: ^0.1.6
         version: 0.1.6(@electric-sql/pglite@0.4.6)

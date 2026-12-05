@@ -7,5 +7,7 @@ fails when it stops existing.
 
 | ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
 |----|-----------|-------------------------|--------------|-----------------|
-
-_No confirmed entries yet. Suspected ones are marked in the invariant catalogue._
+| M1 | DB wins on import | `app.begin → app.commit(stamp ≤ file base) → external.edit → import.update`. Distinct committed data is replaced. | `mirror.test.ts` model; `mirror.conformance.test.ts`: 3 concurrent schedules each for deterministic equal and older row stamps; durable reload. | Replace timestamp identity with a monotonic revision incremented by every relevant write, and make compare/update atomic. Counter model assumes atomicity; does not prove PostgreSQL safety. |
+| M3 | Committed write reaches mirror after reboot | `commit(equal stamp) → crash(before journal persist) → boot`: index timestamp equals row, so reconcile skips stale file. | Recovery model; real mirror at six crash boundaries with fresh store/mirror. First three equal-stamp cuts remain stale. | Reconcile content/revision rather than timestamps alone, or make durable enqueue part of commit. |
+| M5 | HTML parser preserves island boundary | JSON text `<!--<script>` enters HTML script double-escaped state; closing island tag is consumed as text and trailing sentinel disappears. Regex round-trip still succeeds. | `packages/web/verification/bookfile.conformance.test.ts`, Chromium; happy-dom fails to model this tokenizer state. | Escape `<` in island JSON; retain browser-level regression. |
+| M6 | Import survives live collaboration checkpoint | Seed live document → dirty it → import external snapshot → checkpoint old live document; persisted page loses external snapshot. | `mirrorCollab.conformance.test.ts`: concurrent import/checkpoint schedules, fresh durable reload. | Route import through snapshot fence/reseed policy; decide how external snapshots merge with live CRDT edits. |
