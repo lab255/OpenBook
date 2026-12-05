@@ -5,6 +5,7 @@ packages:
   - packages/app
   - packages/web
   - packages/mcp
+  - packages/verify
 
 # ── Supply-chain hardening ────────────────────────────────────────────────
 # Don't install any package version published less than this many minutes ago.

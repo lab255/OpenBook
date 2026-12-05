@@ -7,4 +7,4 @@
 pnpm run test:eslint-rules \
   && pnpm run typecheck \
   && pnpm run lint \
-  && pnpm --filter @book.dev/sdk --filter @book.dev/ui --filter @book.dev/app --filter @book.dev/mcp --if-present run test
+  && pnpm --filter @book.dev/verify --filter @book.dev/sdk --filter @book.dev/ui --filter @book.dev/app --filter @book.dev/mcp --if-present run test
