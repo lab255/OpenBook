@@ -1,6 +1,8 @@
 import type {Model, Transition} from '../explore';
 
-/** One outer transaction and one independently queued checkpoint. PGlite's
+/** Hand-written abstraction with no binding to production code. The real-code
+ * schedule exploration, not this model, supplies implementation evidence.
+ * One outer transaction and one independently queued checkpoint. PGlite's
  * process mutex is held across the callback; quiesce drains the persist chain. */
 interface State {
   outer: number;
