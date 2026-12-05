@@ -105,7 +105,7 @@ theorem write_implies_read (p : Principal) (c : Context) (acl : List Entry) :
 
 theorem deny_by_default (p : Principal) (c : Context) (acl : List Entry)
     (owner : Nat) (claimed : c.owner = some owner)
-    (notLocal : p.via ≠ .local) (notOwner : authenticated p && p.subject == owner = false)
+    (notLocal : p.via ≠ .local) (notOwner : (authenticated p && (p.subject == owner)) = false)
     (notAdmin : c.role ≠ some .admin) (noAcl : matchAcl p c acl = none)
     (noScope : scopeRead p c (!authenticated p && !(p.via == .local) && c.guests == .off) = false) :
     (authorize p c acl).canRead = false ∧ (authorize p c acl).canWrite = false := by
@@ -248,5 +248,9 @@ theorem emailIssuerNontrivialityWitness :
       ⟨none, some 3, some 1, .write⟩ = false ∧
     entryMatches signedIn {context with emailAuthoritative := true, emailAuthority := some 1}
       ⟨none, some 3, some 1, .write⟩ = true := by decide
+
+theorem missingAuthorityNontrivialityWitness :
+    (authorize signedIn {context with emailAuthoritative := true, emailAuthority := none}
+      [⟨none, some 3, none, .write⟩]).canWrite = true := by decide
 
 end OpenBook.Authorize

@@ -33,8 +33,11 @@ structure State where
 
 def replace (s : State) (r : Nat) (p : Phase) (owner : Option Nat)
     (stored : Option Stored) (effects : Nat) : State :=
-  {s with phase := fun q => if q = r then p else s.phase q,
-    owner := owner, stored := stored, effects := effects}
+  {s with
+    phase := (fun q => if q = r then p else s.phase q)
+    owner := owner
+    stored := stored
+    effects := effects}
 
 def reload (s : State) : State :=
   {stored := s.stored, effects := s.effects, epoch := s.epoch}
@@ -283,9 +286,6 @@ inductive BrokenStep : State → State → Prop where
   | claimWithoutUnique (s : State) (r : Nat) (waiting : s.phase r = .waiting)
       (empty : s.stored = none) :
       BrokenStep s (replace s r .executing (some r) s.stored s.effects)
-  | corruptReplay (s : State) (r : Nat) (v : Stored) (waiting : s.phase r = .waiting)
-      (stored : s.stored = some v) :
-      BrokenStep s (replace s r (.done (.replayed v (v.response + 1))) s.owner s.stored s.effects)
 
 abbrev brokenSystem : TransitionSystem where
   State := State
@@ -312,17 +312,28 @@ theorem unique_rule_mutant_reachable : Reachable brokenSystem b8 ∧ b8.effects 
   have h7 : Reachable brokenSystem b7 := .next h6 (.normal (.commit b6 0 42 rfl))
   exact ⟨.next h7 (.normal (.commit b7 1 43 rfl)), by decide⟩
 
+inductive ReplayBrokenStep : State → State → Prop where
+  | normal {s t} : Step (fun _ => 7) s t → ReplayBrokenStep s t
+  | corruptReplay (s : State) (r : Nat) (v : Stored) (waiting : s.phase r = .waiting)
+      (stored : s.stored = some v) :
+      ReplayBrokenStep s (replace s r (.done (.replayed v (v.response + 1))) s.owner s.stored s.effects)
+
+abbrev replayBrokenSystem : TransitionSystem where
+  State := State
+  init := (· = {})
+  step := ReplayBrokenStep
+
 def c1 := replace b2 0 (.captured 42) (some 0) none 0
 def c2 := replace c1 0 (.done .committed) none (some ⟨7, 42⟩) 1
 def c3 := replace c2 1 .waiting none (some ⟨7, 42⟩) 1
 def c4 := replace c3 1 (.done (.replayed ⟨7, 42⟩ 43)) none (some ⟨7, 42⟩) 1
 
-theorem replay_mutant_reachable : Reachable brokenSystem c4 ∧ ¬ Inv (fun _ => 7) c4 := by
-  have h1 : Reachable brokenSystem b1 := .next (.initial rfl) (.normal (.beginRequest b0 0 rfl))
-  have h2 : Reachable brokenSystem b2 := .next h1 (.normal (.claim b1 0 rfl rfl rfl))
-  have h3 : Reachable brokenSystem c1 := .next h2 (.normal (.capture b2 0 42 rfl))
-  have h4 : Reachable brokenSystem c2 := .next h3 (.normal (.commit c1 0 42 rfl))
-  have h5 : Reachable brokenSystem c3 := .next h4 (.normal (.beginRequest c2 1 rfl))
+theorem replay_mutant_reachable : Reachable replayBrokenSystem c4 ∧ ¬ Inv (fun _ => 7) c4 := by
+  have h1 : Reachable replayBrokenSystem b1 := .next (.initial rfl) (.normal (.beginRequest b0 0 rfl))
+  have h2 : Reachable replayBrokenSystem b2 := .next h1 (.normal (.claim b1 0 rfl rfl rfl))
+  have h3 : Reachable replayBrokenSystem c1 := .next h2 (.normal (.capture b2 0 42 rfl))
+  have h4 : Reachable replayBrokenSystem c2 := .next h3 (.normal (.commit c1 0 42 rfl))
+  have h5 : Reachable replayBrokenSystem c3 := .next h4 (.normal (.beginRequest c2 1 rfl))
   refine ⟨.next h5 (.corruptReplay c3 1 ⟨7, 42⟩ rfl rfl), ?_⟩
   intro h
   have bad := (h.replies 1 ⟨7, 42⟩ 43 rfl).2

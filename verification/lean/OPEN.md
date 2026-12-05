@@ -1,30 +1,35 @@
-# Open obligations (outside the build)
+# Open obligations — not counted as proved
 
-These are not proved and must not be counted as completed catalogue invariants.
+No row earns L4. The proof statements, assumptions and explicit nonclaims are
+listed per row in [README.md](README.md).
 
-1. **C8 encoding/conformance.** Establish ASCII base-62 string ordering equals
-   `LexLT`, validation exceptions match, and `keyBetween` digit-list results
-   match TypeScript. The digit-list core's finite/open upper endpoint laws are
-   included; `keysBetween` ascending for all counts and JavaScript bitwise-count
-   limits are not. The invalid finite-upper empty case is only totalization.
-2. **Enumerator correctness/agreement.** Prove soundness and fixed-point
-   completeness of `enumerate`; implement canonical state serialization and
-   TypeScript's 64-bit XOR/FNV digest, then compare protocol twins at common
-   bounds. The executable checks a two-state library fixture, not protocol
-   agreement. VER-7 owns the cross-language agreement gate.
-3. **W5 conformance and retained-key scope.** Bind SQL locking/atomic commit,
-   successful response serialization, fingerprint equality and durable effects
-   to the model. Prove no duplicate publish/version across real retries; add
-   real persisted-only reload scenarios. Model garbage collection explicitly
-   before extending at-most-once beyond retained ledger entries. Ghost durable
-   effect count is not a database column. No fairness/liveness claim is made.
-4. **M1 production reproduction.** The timestamp-equality counterexample is a
-   proved model trace. Concurrent production reproduction and conformance are
-   VER-2 work. The safe theorem assumes a monotonic counter plus atomic CAS;
-   production currently uses timestamps and separate SELECT/UPDATE statements.
-5. **A1–A5 encoding and context conformance.** Bind opaque identifiers, lowercase
-   email equality, empty identifier truthiness and caller context resolution to
-   TypeScript. Guest and dormant-role laws are conditional on normalization,
-   not assertions for arbitrary forged contexts. Route enforcement is excluded.
-
-No L4 is claimed: L3 conformance plus model agreement is required by the design.
+- **C8:** ASCII/string encoding, validation exceptions, TypeScript result
+  conformance and `keysBetween` ordering (including JS bitwise count limits)
+  remain open. `keyBetween_correct` proves the optional-bound digit-list core.
+- **W5:** the per-request model derives exclusion and per-purge safety, but SQL
+  READ COMMITTED/unique-lock conformance, callback/publish/version behavior,
+  response/fingerprint encoding, retention-clock predicates and real crash/
+  reload tests remain open. The two-attempt implementation limit is abstracted
+  by arbitrary fresh request IDs. A different fingerprint may execute after
+  purge; a lifetime at-most-once claim would be false. Transaction atomicity and
+  database unique-key semantics are trusted, not proved by Lean.
+- **M1:** `version_no_unbased_overwrite` is definitional for a hypothetical atomic
+  version guard and earns no M1 credit. The current model omits the production
+  SELECT/UPDATE gap (`store.ts:2350–2390`, no `FOR UPDATE`). Splitting guard read
+  from write and constructing/binding that additional concurrent counterexample
+  remains open for VER-2/conformance. The equal-timestamp model counterexample
+  does not close this gap, and is not a real Postgres/PGlite reproduction.
+- **A1/A2/A3/A5:** bind identifier normalization, caller resolution, principal
+  classes and route enforcement to the transliteration. A3 requires a claimed
+  owner, unauthenticated principal, no role and no authoritative email.
+- **A4 dormant:** **unproved**, owned by `resolveMemberRole` conformance. The old
+  `activeRole`/`dormant_grants_nothing` and dormant witness were Lean-only
+  constructions and have been removed, not silently relabeled as proofs.
+- **A4 email:** absent issuer equals absent authority. With a forged true
+  authoritative flag, `none == none` can grant an email ACL. The missing-issuer
+  decision theorem requires `emailAuthoritative=true → emailAuthority.isSome`;
+  proving that callers satisfy it via `isEmailAuthoritative` remains open.
+  The lowercasing and string/undefined equality encoding are also unproved.
+- **Enumerator/agreement:** prove enumerator soundness/fixed-point completeness,
+  canonical serialization and XOR/FNV state digests; compare Lean and TypeScript
+  protocol twins at common bounds. The Boolean fixture is not that agreement.

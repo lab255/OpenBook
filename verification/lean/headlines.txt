@@ -12,6 +12,7 @@ OpenBook.Authorize.guestAdminNontrivialityWitness
 OpenBook.Authorize.guest_acl_none
 OpenBook.Authorize.guest_matches_none
 OpenBook.Authorize.localityNontrivialityWitness
+OpenBook.Authorize.missingAuthorityNontrivialityWitness
 OpenBook.Authorize.missing_issuer_decision_locality
 OpenBook.Authorize.other_subject_locality
 OpenBook.Authorize.unauthorized_email_decision_locality

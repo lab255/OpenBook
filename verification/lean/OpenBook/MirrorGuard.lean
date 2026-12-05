@@ -56,6 +56,7 @@ theorem version_preserved (s : State) (a : Action) (h : Safe s) : Safe (apply tr
         exact guard.symm
       · exact h
 
+/-- Definitional safety of the hypothetical atomic guard; no production M1 credit. -/
 theorem version_no_unbased_overwrite : Invariant (system true) Safe := by
   apply inductiveInvariant
   · intro s initial
