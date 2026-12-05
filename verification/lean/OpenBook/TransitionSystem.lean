@@ -23,11 +23,11 @@ theorem inductiveInvariant (T : TransitionSystem) (inv : T.State → Prop)
   | next _ h ih => exact preserved _ _ ih h
 
 /-- Finite instance supplied explicitly; the list must cover the state type.
-    Completeness of this universe is part of the input, not an assumption hidden
+    Completeness of this allStates is part of the input, not an assumption hidden
     in the enumeration algorithm. -/
 structure FiniteInstance (T : TransitionSystem) where
-  universe : List T.State
-  covers : ∀ s, s ∈ universe
+  allStates : List T.State
+  covers : ∀ s, s ∈ allStates
   eqDec : DecidableEq T.State
   initDec : DecidablePred T.init
   stepDec : DecidableRel T.step
@@ -46,10 +46,10 @@ def enumerate (T : TransitionSystem) (F : FiniteInstance T) (fuel : Nat) : Explo
   letI := F.eqDec
   letI := F.initDec
   letI := F.stepDec
-  let universe := F.universe.eraseDups
-  let mut seen := universe.filter (fun s => decide (T.init s))
+  let allStates := F.allStates.eraseDups
+  let mut seen := allStates.filter (fun s => decide (T.init s))
   for _ in [:fuel] do
-    let expanded := universe.filter (fun t =>
+    let expanded := allStates.filter (fun t =>
       seen.contains t || seen.any (fun s => decide (T.step s t)))
     if expanded == seen then
       let edges := seen.foldl (fun n s =>
@@ -59,7 +59,7 @@ def enumerate (T : TransitionSystem) (F : FiniteInstance T) (fuel : Nat) : Explo
   return ⟨seen, 0, false⟩
 
 /-- Mutation probe: omit preservation and the one-step counter escapes. -/
-def brokenCounter : TransitionSystem where
+abbrev brokenCounter : TransitionSystem where
   State := Nat
   init := (· = 0)
   step := fun s t => t = s + 1

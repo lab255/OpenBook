@@ -2,13 +2,13 @@ import OpenBook
 
 open OpenBook
 
-def toggle : TransitionSystem where
+abbrev toggle : TransitionSystem where
   State := Bool
   init := (· = false)
   step := fun s t => t = !s
 
 def finiteToggle : FiniteInstance toggle where
-  universe := [false, true]
+  allStates := [false, true]
   covers := by intro s; cases s <;> simp
   eqDec := inferInstance
   initDec := inferInstance

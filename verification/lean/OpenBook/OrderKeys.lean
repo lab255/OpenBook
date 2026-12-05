@@ -6,7 +6,7 @@ namespace OpenBook.OrderKeys
 def ValidDigits (xs : List Nat) : Prop := ∀ x ∈ xs, x < 62
 
 def NonzeroEnd (xs : List Nat) : Prop :=
-  ∃ prefix digit, xs = prefix ++ [digit] ∧ 0 < digit
+  ∃ pre digit, xs = pre ++ [digit] ∧ 0 < digit
 
 /-- Strict lexicographic order, including the empty lower sentinel. -/
 inductive LexLT : List Nat → List Nat → Prop where
@@ -32,7 +32,7 @@ def above : List Nat → List Nat
   | [] => [31]
   | x :: xs => if x + 1 < 62 then [roundedMid x 62] else x :: above xs
 
-/-- midpoint(a,b): shared prefix consumed a digit at a time, padding a with 0.
+/-- midpoint(a,b): shared pre consumed a digit at a time, padding a with 0.
     The empty b case is an internal totalization; valid calls never reach it. -/
 def between (a : List Nat) : List Nat → List Nat
   | [] => above a
@@ -56,8 +56,8 @@ theorem above_nonzero (a : List Nat) : NonzeroEnd (above a) := by
     simp only [above]
     split
     · exact ⟨[], roundedMid x 62, rfl, roundedMid_nonzero x 62 (by assumption)⟩
-    · obtain ⟨prefix, digit, h, positive⟩ := ih
-      exact ⟨x :: prefix, digit, by simp [h], positive⟩
+    · obtain ⟨pre, digit, h, positive⟩ := ih
+      exact ⟨x :: pre, digit, by simp [h], positive⟩
 
 theorem above_greater (a : List Nat) : LexLT a (above a) := by
   induction a with
@@ -88,20 +88,144 @@ theorem above_valid (a : List Nat) (valid : ValidDigits a) : ValidDigits (above 
       · exact hx
       · exact ih ht d hd
 
+private theorem lex_nonempty {a b : List Nat} (h : LexLT a b) : b ≠ [] := by
+  cases h <;> simp
+
+private theorem end_nonempty {a : List Nat} (h : NonzeroEnd a) : a ≠ [] := by
+  obtain ⟨p, d, rfl, _⟩ := h
+  simp
+
+private theorem end_cons (x : Nat) {a : List Nat} (h : NonzeroEnd a) :
+    NonzeroEnd (x :: a) := by
+  obtain ⟨p, d, rfl, hd⟩ := h
+  exact ⟨x :: p, d, rfl, hd⟩
+
+private theorem end_tail {x : Nat} {xs : List Nat}
+    (h : NonzeroEnd (x :: xs)) (ne : xs ≠ []) : NonzeroEnd xs := by
+  obtain ⟨p, d, h, hd⟩ := h
+  cases p with
+  | nil => simp at h; exact False.elim (ne h.2)
+  | cons z zs =>
+    simp only [List.cons_append, List.cons.injEq] at h
+    exact ⟨zs, d, h.2, hd⟩
+
+private theorem digits_tail {x : Nat} {xs : List Nat}
+    (h : ValidDigits (x :: xs)) : ValidDigits xs := by
+  intro d hd
+  exact h d (by simp [hd])
+
+private theorem digits_cons {x : Nat} {xs : List Nat}
+    (h : x < 62) (hs : ValidDigits xs) : ValidDigits (x :: xs) := by
+  intro d hd
+  simp only [List.mem_cons] at hd
+  rcases hd with rfl | hd
+  · exact h
+  · exact hs d hd
+
+private theorem digits_single {x : Nat} (h : x < 62) : ValidDigits [x] := by
+  intro d hd
+  have eq : d = x := by simpa using hd
+  subst d
+  exact h
+
+/-- Full finite-upper digit-list result. The lower sentinel may be empty;
+    otherwise even a zero-ended lower list is safe. The upper must be canonical. -/
+theorem between_correct (b : List Nat) : ∀ a,
+    ValidDigits a → ValidDigits b → NonzeroEnd b → LexLT a b →
+    LexLT a (between a b) ∧ LexLT (between a b) b ∧
+      ValidDigits (between a b) ∧ NonzeroEnd (between a b) := by
+  induction b with
+  | nil =>
+    intro a _ _ _ h
+    exact False.elim (lex_nonempty h rfl)
+  | cons y ys ih =>
+    intro a va vb eb hab
+    have hy : y < 62 := vb y (by simp)
+    have vy := digits_tail vb
+    cases a with
+    | nil =>
+      by_cases eq : 0 = y
+      · subst y
+        have ne : ys ≠ [] := by
+          intro hz
+          subst ys
+          obtain ⟨p, d, h, hd⟩ := eb
+          have len := congrArg List.length h
+          simp at len
+          have empty : p = [] := List.length_eq_zero.mp (by omega)
+          subst p
+          simp at h
+          omega
+        have ey := end_tail eb ne
+        have hl : LexLT [] ys := by cases ys with
+          | nil => contradiction
+          | cons z zs => exact .empty
+        obtain ⟨_, upper, valid, ending⟩ := ih [] va vy ey hl
+        simp only [between, List.headD_nil, List.drop_nil, if_pos rfl]
+        exact ⟨.empty, .tail upper, digits_cons (by omega) valid, end_cons 0 ending⟩
+      · by_cases gap : 0 + 1 < y
+        · have hm := roundedMid_between 0 y gap
+          simp only [between, List.headD_nil, List.drop_nil, if_neg eq, if_pos gap]
+          exact ⟨.empty, .head hm.2, digits_single (by omega),
+            ⟨[], roundedMid 0 y, rfl, hm.1⟩⟩
+        · cases ys with
+          | nil =>
+            simp only [between, List.headD_nil, List.drop_nil, if_neg eq,
+              if_neg gap, List.isEmpty_nil, ↓reduceIte]
+            exact ⟨.empty, .head (by omega),
+              digits_cons (by omega) (above_valid [] va), end_cons 0 (above_nonzero [])⟩
+          | cons z zs =>
+            simp only [between, List.headD_nil, List.drop_nil, if_neg eq,
+              if_neg gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+            exact ⟨.empty, .tail .empty, digits_single hy, ⟨[], y, rfl, by omega⟩⟩
+    | cons x xs =>
+      have vx := digits_tail va
+      have hx : x < 62 := va x (by simp)
+      by_cases eq : x = y
+      · subst y
+        have tails : LexLT xs ys := by
+          cases hab with
+          | head h => omega
+          | tail h => exact h
+        obtain ⟨lower, upper, valid, ending⟩ :=
+          ih xs vx vy (end_tail eb (lex_nonempty tails)) tails
+        simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero, if_pos rfl]
+        exact ⟨.tail lower, .tail upper, digits_cons hx valid, end_cons x ending⟩
+      · have xy : x < y := by
+          cases hab with
+          | head h => exact h
+          | tail _ => contradiction
+        by_cases gap : x + 1 < y
+        · have hm := roundedMid_between x y gap
+          simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
+            if_neg eq, if_pos gap]
+          exact ⟨.head hm.1, .head hm.2, digits_single (by omega),
+            ⟨[], roundedMid x y, rfl, by omega⟩⟩
+        · cases ys with
+          | nil =>
+            simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
+              if_neg eq, if_neg gap, List.isEmpty_nil, ↓reduceIte]
+            exact ⟨.tail (above_greater xs), .head xy,
+              digits_cons hx (above_valid xs vx), end_cons x (above_nonzero xs)⟩
+          | cons z zs =>
+            simp only [between, List.headD_cons, List.drop_succ_cons, List.drop_zero,
+              if_neg eq, if_neg gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+            exact ⟨.head xy, .tail .empty, digits_single hy, ⟨[], y, rfl, by omega⟩⟩
+
 /-- Mutation probes: returning an endpoint breaks strictness; returning zero
     breaks the canonical-key invariant. These are kernel-checked negations. -/
 theorem endpointMutation : ¬ (10 < (10 : Nat) ∧ (10 : Nat) < 12) := by omega
 
 theorem zeroMutation : ¬ NonzeroEnd [0] := by
-  rintro ⟨prefix, digit, h, positive⟩
+  rintro ⟨pre, digit, h, positive⟩
   have len := congrArg List.length h
   simp at len
-  have empty : prefix = [] := List.length_eq_zero.mp (by omega)
-  subst prefix
+  have empty : pre = [] := List.length_eq_zero.mp (by omega)
+  subst pre
   simp at h
   omega
 
-/-- Examples cover shared zero prefix, adjacent digits with upper tail,
+/-- Examples cover shared zero pre, adjacent digits with upper tail,
     extension of lower tail, open endpoints, and rounding upward. -/
 example : keyBetween none none = [31] := by decide
 example : keyBetween none (some [0, 1]) = [0, 0, 31] := by decide

@@ -7,3 +7,4 @@ OpenBook.OrderKeys.above_greater
 OpenBook.OrderKeys.above_valid
 OpenBook.OrderKeys.endpointMutation
 OpenBook.OrderKeys.zeroMutation
+OpenBook.OrderKeys.between_correct
