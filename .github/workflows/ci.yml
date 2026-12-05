@@ -60,7 +60,8 @@ jobs:
 
   mirror-verification:
     name: Mirror conformance (VER-2)
-    runs-on: ubuntu-latest
+    # Playwright 1.60 does not support the ubuntu-latest 26.04 image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
