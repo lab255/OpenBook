@@ -1,5 +1,4 @@
 import {expect, test} from 'vitest';
-import {Window} from 'happy-dom';
 import {bookHtmlToPage, pageToBookHtml, type BookPageRecord, type PageSnapshot} from '@book.dev/sdk';
 
 const atoms = ['', '</script', '</script>', '<!--', '<!--<script', '<!--<script>', ']]>', '\u2028', '\ud800', '\u0000', 'x'.repeat(16384)];
@@ -12,10 +11,16 @@ function record(text: string, shape: number): BookPageRecord {
 
 test('M5 bounded exhaustive: 11² hostile-string pairs × 2 shapes × 2 runtime modes', () => {
   let cases = 0;
-  for (const a of atoms) for (const b of atoms) for (const shape of [0, 1]) for (const runtimeRef of [false, true]) {
-    const p = record(a + b, shape);
-    expect(bookHtmlToPage(pageToBookHtml(p, {runtimeRef}))).toEqual(p);
-    cases++;
+  for (const a of atoms) {
+    for (const b of atoms) {
+      for (const shape of [0, 1]) {
+        for (const runtimeRef of [false, true]) {
+          const p = record(a + b, shape);
+          expect(bookHtmlToPage(pageToBookHtml(p, {runtimeRef}))).toEqual(p);
+          cases++;
+        }
+      }
+    }
   }
   expect(cases).toBe(484);
 });
@@ -27,16 +32,13 @@ test('M5 mutation: unescape closing script tag breaks lossless reader', () => {
 });
 
 test('M5 DOM parser checks island boundary and trailing sentinel', () => {
-  const window = new Window();
-  try {
-    for (const text of atoms) {
-      const p = record(text, 0);
-      window.document.write(pageToBookHtml(p).replace('</body>', '<p id="sentinel">after</p></body>'));
-      const island = window.document.querySelector('script[type="application/openbook+json"]');
-      expect(island).not.toBeNull();
-      expect(JSON.parse(island!.textContent!)).toEqual({version: 1, ...p});
-      expect(window.document.querySelector('#sentinel')?.textContent).toBe('after');
-      window.document.open();
-    }
-  } finally {void window.happyDOM.close();}
+  for (const text of atoms) {
+    const p = record(text, 0);
+    const html = pageToBookHtml(p).replace('</body>', '<p id="sentinel">after</p></body>');
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const island = parsed.querySelector('script[type="application/openbook+json"]');
+    expect(island).not.toBeNull();
+    expect(JSON.parse(island!.textContent!)).toEqual({version: 1, ...p});
+    expect(parsed.querySelector('#sentinel')?.textContent).toBe('after');
+  }
 });
