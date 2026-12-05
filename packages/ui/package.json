@@ -89,6 +89,7 @@
     "yjs": "^13.6.31"
   },
   "devDependencies": {
+    "@book.dev/verify": "workspace:*",
     "@tailwindcss/cli": "^4.3.0",
     "@tailwindcss/postcss": "^4.3.0",
     "@testing-library/react": "^16.3.2",
