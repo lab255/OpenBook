@@ -138,8 +138,9 @@ flag and matching pinned issuer. `acl_locality` and `decision_locality` prove
 that insertion/removal of a nonmatching entry at **any position** in an
 arbitrary-length ACL leaves the result and complete decision unchanged.
 
-Unverified/synced/anonymous origins collapse to `Via.other`. Empty optional
-identifiers normalize to absence; email IDs stand for already-lowercased strings.
+Unverified/synced/anonymous origins collapse to `Via.other`. Empty ACL subject/email fields and principal email normalize to absence
+(the source checks their truthiness); defined empty owner/issuer strings retain
+an opaque ID distinct from absence. Email IDs stand for already-lowercased strings.
 This is a control-flow abstraction, not a proof of JavaScript string truthiness,
 Unicode lowercasing, principal resolution, middleware or route enforcement.
 The recursive ACL fold has the same grant precedence as the loop; it does not

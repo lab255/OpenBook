@@ -8,8 +8,9 @@ inductive Role where | admin | viewer deriving DecidableEq
 inductive Visibility where | publicPage | authenticated | members | restricted deriving DecidableEq
 inductive Level where | read | write deriving DecidableEq
 
-/-- Identifiers are opaque natural IDs. Email IDs are already lowercased;
-    absent and empty optional identifiers are normalized to none. -/
+/-- Identifiers are opaque natural IDs. Email IDs are already lowercased.
+    Empty ACL subject/email and principal email normalize to none (truthiness);
+    defined empty owner/issuer strings retain an ID distinct from absence. -/
 structure Principal where
   via : Via
   subject : Nat
