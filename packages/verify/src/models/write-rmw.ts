@@ -2,16 +2,18 @@ import type {Model} from '../explore';
 
 export type RmwKind = 'stamp' | 'checkpoint' | 'restore' | 'coalesce';
 interface State {
-  pc: number[];
+  phase: ('ready' | 'read' | 'done')[];
   read: number[];
   value: number;
   author: number;
   first: number;
   versions: number;
   captured: boolean[];
-  stamp: number;
+  trash: number[];
 }
-/** READ COMMITTED statement snapshots, two writers, one page, no retries.
+/** Hypothesis restatements, not independent implementation evidence.
+ * The concurrent Postgres tests carry the evidence for stamp/checkpoint/coalesce.
+ * READ COMMITTED snapshots, two writers, one page (restore: root + two descendants).
  * Coalesce 'read' represents the INSERT SELECT's statement snapshot and 'write'
  * its committed version row. The locked variant is a counterexample probe,
  * not a proposed production fix. Restore is different: its UPDATE re-reads the
@@ -26,24 +28,24 @@ export function rmwModel({kind, locked = false, staleRestore = false}: {
   return {
     name: `rmw(${kind},locked=${locked},staleRestore=${staleRestore})`,
     init: () => [{
-      pc: [0, 0],
+      phase: ['ready', 'ready'],
       read: [-1, -1],
       value: 0,
       author: 0,
       first: -1,
       versions: 0,
       captured: [false, false],
-      stamp: 1,
+      trash: [1, 1, 0],
     }],
     next: s => [0, 1].flatMap(i => {
-      if (s.pc[i] === 2 || (locked && s.pc[1 - i] === 1)) return [];
+      if (s.phase[i] === 'done' || (locked && s.phase[1 - i] === 'read')) return [];
       const t = structuredClone(s);
-      if (s.pc[i] === 0) {
-        t.pc[i] = 1;
-        t.read[i] = kind === 'coalesce' ? s.versions : kind === 'restore' ? s.stamp : s.value;
+      if (s.phase[i] === 'ready') {
+        t.phase[i] = 'read';
+        t.read[i] = kind === 'coalesce' ? s.versions : kind === 'restore' ? s.trash[0]! : s.value;
         return [{action: `${i}.read`, state: t}];
       }
-      t.pc[i] = 2;
+      t.phase[i] = 'done';
       if (kind === 'stamp') {
         // Both submit content=1; a stale 0 falsely reattributes the block.
         t.value = 1;
@@ -55,10 +57,12 @@ export function rmwModel({kind, locked = false, staleRestore = false}: {
       } else if (kind === 'restore') {
         // Actor 1 restores then retrashes a new batch. Actor 0 must select
         // descendants using the timestamp from its UPDATE statement snapshot.
-        t.stamp = i === 1 ? 2 : 0;
-        if (i === 0) {
-          const selectedBatch = staleRestore ? s.read[i] : s.stamp;
-          t.value = selectedBatch === s.stamp ? 0 : 1;
+        if (i === 1) {
+          t.trash[0] = 2;
+          t.trash[1] = 2;
+        } else {
+          const selectedBatch = staleRestore ? s.read[i] : s.trash[0];
+          t.trash = s.trash.map((batch, id) => id === 0 || batch === selectedBatch ? -1 : batch);
         }
       } else if (s.read[i] === 0) {
         t.versions++;
@@ -66,15 +70,23 @@ export function rmwModel({kind, locked = false, staleRestore = false}: {
       }
       return [{action: `${i}.write`, state: t}];
     }),
-    invariants: {
+    invariants: kind === 'restore' ? {} : {
       W8: s => {
-        if (!s.pc.every(pc => pc === 2)) return true;
+        if (!s.phase.every(phase => phase === 'done')) return true;
         if (kind === 'stamp') return s.author === s.first + 1;
         if (kind === 'checkpoint') return s.value === 1;
-        if (kind === 'restore') return s.value === 0;
         return s.versions === 1;
       },
     },
-    terminal: s => s.pc.every(pc => pc === 2),
+    transitionInvariants: kind !== 'restore' ? {} : {
+      W8: (before, action, after) => {
+        if (action !== '0.write') return true;
+        const expectedIds = before.trash.flatMap((batch, id) => batch === before.trash[0] ? [id] : []);
+        const clearedIds = after.trash.flatMap((batch, id) =>
+          batch === -1 && before.trash[id] !== -1 ? [id] : []);
+        return JSON.stringify(clearedIds) === JSON.stringify(expectedIds);
+      },
+    },
+    terminal: s => s.phase.every(phase => phase === 'done'),
   };
 }

@@ -1,98 +1,182 @@
 import {afterAll, beforeAll, expect, test} from 'vitest';
-import {assertHolds, explore} from '@book.dev/verify';
+import {assertHolds, canonicalKey, explore} from '@book.dev/verify';
 import {treeModel, type TreeState} from '@book.dev/verify/models/write-tree';
+import {CLIENT_HEADER, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
-import type {PageSnapshot} from '@book.dev/sdk';
+import {createApp} from './app';
 
 let db: PgliteDb;
 let store: PageStore;
-const ids = ['10000000-0000-4000-8000-000000000000', '10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'];
-const snapshot = (content: number): PageSnapshot => ({editorjs: {blocks: []}, values: [['value', content]], names: []});
+const ids = [
+  '10000000-0000-4000-8000-000000000000',
+  '10000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000002',
+];
+const snapshot = (content: number): PageSnapshot => ({
+  editorjs: {blocks: []},
+  values: [['value', content]],
+  names: [],
+});
 const contentOf = (data: PageSnapshot): number => Number(data.values[0]![1]);
-beforeAll(async () => {db = await PgliteDb.create('memory://'); store = new PageStore(db); await store.migrate();});
-afterAll(async () => {await db.close();});
+beforeAll(async () => {
+  db = await PgliteDb.create('memory://');
+  store = new PageStore(db);
+  await store.migrate();
+});
+afterAll(async () => { await db.close(); });
+
 async function seed(count: number): Promise<void> {
   await db.query('DELETE FROM pages');
-  for (let i = 0; i < count; i++) await store.upsertPage({id: ids[i], name: `page-${i}`, data: snapshot(0), parentId: i ? ids[i - 1] : null});
+  for (let i = 0; i < count; i++) {
+    await store.upsertPage({
+      id: ids[i],
+      name: `page-${i}`,
+      data: snapshot(0),
+      parentId: i ? ids[i - 1] : null,
+    });
+  }
+}
+interface TreeRow {
+  id: string;
+  parent_id: string | null;
+  position: number;
+  deleted_at: unknown;
+  data: PageSnapshot;
+  versions: PageSnapshot[];
 }
 async function compare(state: TreeState): Promise<void> {
-  const rows = await db.query<{id: string; parent_id: string | null; position: number; deleted_at: unknown; data: PageSnapshot}>('SELECT id,parent_id,position,deleted_at,data FROM pages ORDER BY id');
-  expect(rows.map(row => ({id: ids.indexOf(row.id), parent: row.parent_id === null ? -1 : ids.indexOf(row.parent_id), position: row.position, trashed: row.deleted_at !== null, content: contentOf(row.data)}))).toEqual(
-    state.pages.flatMap((p, id) => p.exists ? [{id, parent: p.parent, position: p.position, trashed: p.stamp !== null, content: p.content}] : []),
-  );
+  const rows = await db.query<TreeRow>(`
+    SELECT id,parent_id,position,deleted_at,data,
+      COALESCE((SELECT jsonb_agg(v.data) FROM page_versions v WHERE v.page_id = pages.id), '[]') AS versions
+    FROM pages ORDER BY id`);
+  expect(rows.map(row => ({
+    id: ids.indexOf(row.id),
+    parent: row.parent_id === null ? -1 : ids.indexOf(row.parent_id),
+    position: row.position,
+    trashed: row.deleted_at !== null,
+    content: contentOf(row.data),
+    versions: row.versions.map(contentOf).sort(),
+  }))).toEqual(state.pages.flatMap((page, id) => page.exists ? [{
+    id,
+    parent: page.parent,
+    position: page.position,
+    trashed: page.stamp !== null,
+    content: page.content,
+    versions: [...page.versions].sort(),
+  }] : []));
   const fresh = new PageStore(db);
-  for (let i = 0; i < state.pages.length; i++) {
-    const p = state.pages[i]!;
-    const live = await fresh.getPage(ids[i]!);
-    expect(live !== null).toBe(p.exists && p.stamp === null);
-    const versions = await fresh.listPageVersions(ids[i]!);
-    const values = await Promise.all(versions.map(async v => contentOf((await fresh.getPageVersion(ids[i]!, v.id))!.data)));
-    expect(values.sort()).toEqual([...p.versions].sort());
-  }
+  expect((await fresh.listPages()).map(page => page.id).sort()).toEqual(
+    state.pages.flatMap((page, i) => page.exists && page.stamp === null ? [ids[i]] : []).sort(),
+  );
 }
-async function apply(action: string, state: TreeState): Promise<void> {
-  const [op, rawId, rawValue] = action.split(':');
-  const n = Number(rawId); const id = ids[n]!; const value = Number(rawValue);
-  if (op === 'save') {
-    const before = await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id]);
+async function apply(action: string, before: TreeState, after: TreeState): Promise<void> {
+  const [operation, rawId, rawValue] = action.split(':');
+  const n = Number(rawId);
+  const id = ids[n]!;
+  const value = Number(rawValue);
+  if (operation === 'save') {
+    const prior = await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id]);
     await store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
-    if (contentOf(before[0]!.data as PageSnapshot) === value) {
-      expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(before);
+    if (contentOf(prior[0]!.data as PageSnapshot) === value) {
+      expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(prior);
     }
   }
-  if (op === 'move') await store.movePage(id, value < 0 ? null : ids[value]!, [id]);
-  if (op === 'trash') {
+  if (operation === 'move') await store.movePage(id, value < 0 ? null : ids[value]!, [id]);
+  if (operation === 'trash') {
     await store.deletePage(id);
-    // Logical clock injection only: preserve the exact groups production selected,
-    // replacing wall time with the model timestamp for deterministic comparison.
-    for (let i = 0; i < state.pages.length; i++) if (state.pages[i]!.stamp !== null) {
-      await db.query('UPDATE pages SET deleted_at = $2 WHERE id = $1', [ids[i], new Date(state.pages[i]!.stamp! * 1000)]);
+    const trashed = await db.query<{id: string}>('SELECT id FROM pages WHERE deleted_at IS NOT NULL');
+    const expected = after.pages.flatMap((page, i) => page.exists && page.stamp !== null ? [ids[i]] : []);
+    expect(trashed.map(row => row.id).sort()).toEqual(expected.sort());
+    // This intentionally replaces the production timestamps AFTER checking the
+    // trashed set. It masks clock collisions, which have separate unmodified-
+    // clock store/HTTP reproductions below. This is not clock conformance.
+    for (const row of trashed) {
+      const stamp = after.pages[ids.indexOf(row.id)]!.stamp!;
+      await db.query('UPDATE pages SET deleted_at = $2 WHERE id = $1', [row.id, new Date(stamp * 1000)]);
     }
   }
-  if (op === 'restore') await store.restorePage(id);
-  if (op === 'purge') await store.purgePage(id);
-  if (op === 'version') {
+  if (operation === 'restore') await store.restorePage(id);
+  if (operation === 'purge') await store.purgePage(id);
+  if (operation === 'version') {
+    const wanted = before.pages[n]!.versions[value];
     const versions = await store.listPageVersions(id);
-    const version = await store.getPageVersion(id, versions[value]!.id);
-    await store.upsertPage({id, name: `page-${n}`, data: version!.data}, undefined, {captureMode: 'force'});
+    const snapshots = await Promise.all(versions.map(version => store.getPageVersion(id, version.id)));
+    const version = snapshots.find(candidate => contentOf(candidate!.data) === wanted)!;
+    await store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
   }
 }
 
-test('W1-W4,W7 replay every tree-model trace: two pages, depth two, compare full forest and reload each edge', async () => {
-  const model = treeModel({pageCount: 2, maxDepth: 2});
+test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-store reads', async () => {
+  const model = treeModel({pageCount: 3, maxDepth: 2});
   const graph = explore(model);
   expect(graph.complete).toBe(true);
-  expect([graph.states, graph.transitions]).toEqual([38, 83]);
+  expect([graph.states, graph.transitions]).toEqual([89, 222]);
   assertHolds(graph);
-  let traces = 0;
-  const walk = async (s: TreeState, path: {action: string; state: TreeState}[]): Promise<void> => {
-    const edges = model.next(s);
-    if (!edges.length) {
-      await seed(2);
-      for (const edge of path) {await apply(edge.action, edge.state); await compare(edge.state);}
-      traces++;
+  type Edge = {action: string; state: TreeState};
+  const initial = model.init()[0]!;
+  const queue: {state: TreeState; path: Edge[]}[] = [{state: initial, path: []}];
+  const visited = new Set([canonicalKey(initial)]);
+  let edges = 0;
+  const started = performance.now();
+  for (let index = 0; index < queue.length; index++) {
+    const node = queue[index]!;
+    for (const edge of model.next(node.state)) {
+      if (performance.now() - started > 40_000) throw new Error('tree replay exceeded its 40s budget');
+      await seed(3);
+      let before = initial;
+      const path = [...node.path, edge];
+      for (const step of path) {
+        await apply(step.action, before, step.state);
+        await compare(step.state);
+        before = step.state;
+      }
+      edges++;
+      const key = canonicalKey(edge.state);
+      if (!visited.has(key)) {
+        visited.add(key);
+        queue.push({state: edge.state, path});
+      }
     }
-    for (const edge of edges) await walk(edge.state, [...path, edge]);
-  };
-  await walk(model.init()[0]!, []);
-  expect(traces).toBeGreaterThan(100);
-  process.stdout.write(`Tree depth-two traces: ${traces}\n`);
-}, 30_000);
+  }
+  expect(edges).toBe(graph.transitions);
+  expect(visited.size).toBe(graph.states);
+  process.stdout.write(`Tree: ${visited.size} states, ${edges} edges replayed at depth two\n`);
+}, 55_000);
 
-test('KNOWN VIOLATION W4-COLLISION same transaction timestamp merges distinct nested trash batches', async () => {
-  await seed(2);
-  // now() is transaction-scoped: no mocked SQL or clock needed.
-  await db.begin(async tx => {
-    const active = new PageStore(tx);
-    await active.deletePage(ids[1]!);
-    await active.deletePage(ids[0]!);
-  });
-  await store.restorePage(ids[0]!);
-  expect(await new PageStore(db).getPage(ids[1]!), 'W4-COLLISION fixed? Remove registry entry and assert the child stays trashed.').not.toBeNull();
-});
+for (const transport of ['store', 'HTTP'] as const) {
+  test(`KNOWN VIOLATION W4-COLLISION PGlite millisecond timestamps across separate ${transport} deletes`, async () => {
+    const trials = 80;
+    let collisions = 0;
+    let wrongRestores = 0;
+    const app = createApp(store);
+    for (let attempt = 0; attempt < trials; attempt++) {
+      await seed(2);
+      if (transport === 'store') {
+        // Independent calls: no shared enclosing transaction and no injected clock.
+        await store.deletePage(ids[1]!);
+        await store.deletePage(ids[0]!);
+      } else {
+        const responses = await Promise.all([ids[1]!, ids[0]!].map(id =>
+          app.request(`/api/pages/${id}`, {method: 'DELETE', headers: {[CLIENT_HEADER]: '1'}})));
+        expect(responses.map(response => response.status)).toEqual([204, 204]);
+      }
+      const [row] = await db.query<{same: boolean}>(`
+        SELECT (SELECT deleted_at FROM pages WHERE id = $1) =
+               (SELECT deleted_at FROM pages WHERE id = $2) AS same`, [ids[0], ids[1]]);
+      if (row!.same) collisions++;
+      await store.restorePage(ids[0]!);
+      if (await new PageStore(db).getPage(ids[1]!)) wrongRestores++;
+    }
+    const message = `W4-COLLISION ${transport}: ${collisions}/${trials} collisions, `
+      + `${wrongRestores}/${trials} wrong restores. No hit: investigate timing or a fix; update the registry.`;
+    process.stdout.write(`${message}\n`);
+    expect(collisions, message).toBeGreaterThan(0);
+    expect(wrongRestores, message).toBe(collisions);
+  }, 15_000);
+}
 
-test('W4 distinct-time nested trash stays trashed; trash/restore preserves tree structure', async () => {
+test('W4 distinct-time nested trash stays trashed', async () => {
   await seed(3);
   await store.deletePage(ids[1]!);
   await db.query('UPDATE pages SET deleted_at = \'2000-01-01\' WHERE deleted_at IS NOT NULL');
@@ -104,13 +188,24 @@ test('W4 distinct-time nested trash stays trashed; trash/restore preserves tree 
   expect(await fresh.getPage(ids[2]!)).toBeNull();
 });
 
-test('KNOWN VIOLATION W4-GAP restore stops at an older trashed ancestor inside the subtree', async () => {
+test('KNOWN VIOLATION W4-GAP hidden leaf survives restore then retention purges it unseen', async () => {
   await seed(3);
-  await store.deletePage(ids[1]!); // middle and leaf, batch 1
+  await store.deletePage(ids[1]!);
   await db.query('UPDATE pages SET deleted_at = \'2000-01-01\' WHERE deleted_at IS NOT NULL');
-  await store.restorePage(ids[2]!); // leaf live under trashed middle
-  await store.deletePage(ids[0]!); // root and leaf, batch 2
+  // The UI only lists the middle trash root; restoring this unlisted leaf
+  // requires its ID through the API/in-process client.
+  expect((await store.listTrash()).map(page => page.id)).toEqual([ids[1]]);
+  const app = createApp(store);
+  const response = await app.request(`/api/pages/${ids[2]}/restore`, {
+    method: 'POST', headers: {[CLIENT_HEADER]: '1'},
+  });
+  expect(response.status).toBe(200);
+  await store.deletePage(ids[0]!);
   await store.restorePage(ids[0]!);
-  expect(await new PageStore(db).getPage(ids[2]!), 'W4-GAP fixed? Remove registry row and restore the whole second batch.').toBeNull();
+  const message = 'W4-GAP fixed? Remove the registry row and restore the whole second batch.';
+  expect(await new PageStore(db).getPage(ids[2]!), message).toBeNull();
   expect(await store.getPage(ids[0]!)).not.toBeNull();
+  expect((await store.listTrash()).map(page => page.id), message).not.toContain(ids[2]);
+  await store.purgeExpired(0);
+  expect(await db.query('SELECT id FROM pages WHERE id = $1', [ids[2]]), message).toEqual([]);
 });

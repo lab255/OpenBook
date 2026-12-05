@@ -8,6 +8,20 @@ interface Row {
   fingerprint: number;
   response: number;
 }
+const Phase = {
+  Ready: 0,
+  Claimed: 1,
+  Executed: 2,
+  Captured: 3,
+  Finished: 4,
+  Lookup: 5,
+} as const;
+const advance = {
+  [Phase.Claimed]: {action: 'execute', phase: Phase.Executed},
+  [Phase.Executed]: {action: 'capture', phase: Phase.Captured},
+  [Phase.Captured]: {action: 'commit', phase: Phase.Finished},
+};
+
 export interface LedgerState {
   // 0 ready, 1 claimed, 2 executed, 3 captured, 4 finished, 5 conflict lookup.
   pc: number[];
@@ -33,7 +47,10 @@ export const ledgerPredicates = {
   probe: (s: LedgerState): boolean => observationMatches(s, 'probe'),
 };
 
-/** Slots abstract the composite (actor_scope, idempotency_key).
+/** Trace generator, NOT independent evidence for replay/fingerprint/probe:
+ * those observations encode the intended response directly. Mutation probes
+ * test generator consistency only. Real server trace replay is the evidence.
+ * Slots abstract the composite (actor_scope, idempotency_key).
  * READ COMMITTED unique-key waits are disabled transitions. PGlite additionally
  * excludes transactions on other slots. Crash rolls back at every owned phase.
  * Conflict lookup is a separate statement: GC can remove its row, causing the
@@ -51,7 +68,7 @@ export function ledgerModel({requests, backend, fault}: {
   return {
     name: `ledger(${backend},${JSON.stringify(requests)},${fault ?? 'sound'})`,
     init: () => [{
-      pc: requests.map(() => 0),
+      pc: requests.map(() => Phase.Ready),
       active: null,
       retries: requests.map(() => 0),
       rows: Array(slots).fill(null),
@@ -72,25 +89,25 @@ export function ledgerModel({requests, backend, fault}: {
       requests.forEach((r, i) => {
         const pc = s.pc[i]!;
         const row = s.rows[r.slot];
-        if (pc === 0) {
+        if (pc === Phase.Ready) {
           if (s.owners[r.slot] !== null || (serialized && s.active !== null)) return;
           if (row) {
             add(`${i}.conflict`, t => {
-              t.pc[i] = 5;
+              t.pc[i] = Phase.Lookup;
               if (serialized) t.active = i;
             });
           } else {
             add(`${i}.claim`, t => {
-              t.pc[i] = 1;
+              t.pc[i] = Phase.Claimed;
               t.owners[r.slot] = i;
               if (serialized) t.active = i;
             });
           }
-        } else if (pc === 5) {
+        } else if (pc === Phase.Lookup) {
           if (row) {
             const same = row.fingerprint === r.fingerprint;
             add(`${i}.${same ? 'replay' : 'reject'}`, t => {
-              t.pc[i] = 4;
+              t.pc[i] = Phase.Finished;
               if (serialized) t.active = null;
               t.observation = same
                 ? {kind: 'replay', expected: row.response, actual: fault === 'replay' ? -1 : row.response}
@@ -103,14 +120,15 @@ export function ledgerModel({requests, backend, fault}: {
           } else {
             add(`${i}.invisible-retry`, t => {
               t.retries[i]!++;
-              t.pc[i] = t.retries[i]! < 2 ? 0 : 4;
+              t.pc[i] = t.retries[i]! < 2 ? Phase.Ready : Phase.Finished;
               if (serialized) t.active = null;
             });
           }
-        } else if (pc < 4) {
-          add(`${i}.${['', 'execute', 'capture', 'commit'][pc]}`, t => {
-            t.pc[i] = pc + 1;
-            if (pc === 3) {
+        } else if (pc === Phase.Claimed || pc === Phase.Executed || pc === Phase.Captured) {
+          const step = advance[pc];
+          add(`${i}.${step.action}`, t => {
+            t.pc[i] = step.phase;
+            if (pc === Phase.Captured) {
               t.rows[r.slot] = {fingerprint: r.fingerprint, response: i};
               t.effects[r.slot]!++;
               t.total[r.slot]!++;
@@ -120,7 +138,7 @@ export function ledgerModel({requests, backend, fault}: {
           });
           for (const reason of ['non-2xx', 'crash']) {
             add(`${i}.${reason}`, t => {
-              t.pc[i] = 4;
+              t.pc[i] = Phase.Finished;
               t.owners[r.slot] = null;
               if (serialized) t.active = null;
               if (fault === 'abort') t.rows[r.slot] = {fingerprint: r.fingerprint, response: i};
@@ -155,7 +173,8 @@ export function ledgerModel({requests, backend, fault}: {
   };
 }
 
-// Atomic API projection used to replay every trace, including retries after
+// Input/expected-state trace generator, with NO safety invariants. Enumeration
+// completeness is a coverage check, not a proof. Used for retries after
 // failure and after expiry. Phases above check the transactional assumption.
 export type LedgerAction = 'write0' | 'write1' | 'fail' | 'crash' | 'gc' | 'probe0' | 'probe1';
 export interface LedgerApiState {
