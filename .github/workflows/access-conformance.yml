@@ -2,7 +2,7 @@ name: Access conformance
 on:
   pull_request:
   push:
-    branches: [main, verify/access]
+    branches: [main]
 permissions:
   contents: read
 jobs:

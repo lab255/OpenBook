@@ -250,7 +250,7 @@ describe('scope-gate confinement', () => {
       ['DELETE', '/api/agent-tokens/some-id'],
     ];
     for (const [method, path] of privileged) {
-      const res = await req(a, path, {headers: bearer(token)});
+      const res = await req(a, path, {method, headers: bearer(token)});
       expect(res.status, `${method} ${path} must be scope-gate-denied`).toBe(403);
     }
   });

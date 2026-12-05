@@ -5,7 +5,7 @@ Audited at: `af72550c`. No production behavior or production source lines change
 ## Decision domain and golden schema
 
 `packages/verify/src/models/access.ts` is an independent finite specification.
-It imports SDK **types only**; its explorer accepts an injected decision function.
+It owns structural input types and has no SDK dependency; its explorer accepts an injected decision function.
 The SDK conformance test injects the real `authorize`, explores the same domain,
 and regenerates the golden byte-for-byte. The model test independently regenerates
 that same golden from the specification.
@@ -14,6 +14,10 @@ The domain has **943,488** points: 2 principal kinds × 6 verification modes ×
 6 roster/ownership cases (none, owner, admin, viewer, invited, suspended) ×
 2 claim states × 3 guest policies × 4 effective visibility scopes ×
 2 principal-issuer authority relations × 273 ordered ACLs.
+**95,004 distinct inputs** remain after projecting onto fields read by `authorize`
+(348 distinct contexts × 273 ACLs). Principal kind/name/issuer and redundant
+roster/claim combinations inflate the generated count; neither count is an
+unbounded proof. A test pins both counts.
 There are 16 ACL atoms: subject matches/does not match, or email matches/does not
 match with pinned/foreign/absent entry issuer, each at read/write level.
 ACLs include the empty list, all 16 singletons, and all 256 ordered pairs,
@@ -46,15 +50,18 @@ REGENERATE_ACCESS_GOLDEN=1 pnpm --filter @book.dev/verify exec vitest run src/mo
 Normal tests never rewrite the golden. Each verification-mode partition asserts
 157,248 states, zero transitions (a static decision relation), and complete search.
 The six partitions cover every point. Mutation probes separately break A1–A5.
-A5 removes all nonmatching subject entries from every bounded ACL, covering
+The dormant portion of A4 is not proved by this model: its generator already
+nulls those roles. The real server roster resolver supplies that evidence.
+A5 removes all nonmatching subject and email entries from every bounded ACL, covering
 addition/removal locality within this domain; it is not an unbounded proof.
 
 ## Mirrors
 
 Server conformance uses real roster storage, including dormant rows, and the same
 943,488 page inputs. `blanketRead !== null` must equal `authorize.canRead`;
-`listingPrivileged` implies read; effective owner/admin implies write.
-Viewer is not equated to a universal write denial because an ACL can grant write.
+`listingPrivileged` equals local OR authenticated owner-subject OR admin; effective owner/admin implies write.
+An email-persona roster row also checks bound subject, case-normalized email,
+principal issuer, authority pin and JWS status. Viewer is not equated to a universal write denial because an ACL can grant write.
 
 UI conformance uses the same domain. Admin implies write. Coarse write differences
 are explicitly limited to optimistic signed-in/owner-subject hints and pessimistic
@@ -71,28 +78,33 @@ registrations are excluded; endpoint `ALL` registrations remain included.
 Every entry declares a gate, enumeration flag and explicit allowed PAT scopes.
 A newly registered route without a reviewed entry fails set equality.
 
-The status matrix covers 11 principal classes × 141 entries = 1,551 requests:
-guest, stranger, active viewer, suspended admin, ACL reader, ACL writer, active
-admin, owner, trusted local owner, owner-bound read PAT and owner-bound write PAT.
-The `ALL /api/mcp` registration is exercised as POST. The sweep supplies real
-methods and JSON fixtures, and separately requires exact scope-gate denial bytes
-for inventory-declared PAT exclusions. Rate limiting cannot mask a refusal.
-Page/database nonreader existence probes compare response bytes as well as status.
+The matrix covers 11 principal classes × 141 entries = 1,551 requests.
+Each principal gets a fresh database, configuration and app. Fixtures seed the
+ledger, a referenced audio asset, form view, stored version, row and trash before
+requests run. Mutating content requests get fresh resources. Asset upload carries
+`pageId` in its query. One app is reused per class; PATs rotate before rate limits.
 
-This is a finite fixture audit, **not a proof for every payload/configuration**.
-Some privileged probes reach validation or deliberately unavailable services
-(501/503); those statuses do not prove successful privileged operations. The AI
-engine is off, external downloads are stubbed, OIDC discovery is offline, optional
-backup/roster/MCP-client services are absent, and ledger business invariants are
-outside this card. A status golden records these distinctions; it is not a license
-to replace the explicit denial checks. Gate classes can be composite: page creation
-also supports write-gated upsert, and inference applies provider-dependent gates.
+`testUtils/accessExpectations.ts` declares gate × principal outcomes independently:
+`admitted` requires 2xx; `gate-denied` requires the gate's exact status and JSON
+error. Middleware guest-write and PAT-scope refusals take precedence. Each protected
+route must demonstrate both outcomes or carry an explicit `unexercised` reason in
+the inventory: **54 of 127 protected entries are unexercised for admission**;
+73 demonstrate both outcomes. Denial assertions still run on unexercised routes; the exception is
+only for demonstrating successful admission. The status JSON is solely a change
+detector and is regenerated only after declared checks pass.
+
+Transcription is `asset-read+paid-inference`: it first hides inaccessible assets,
+then checks paid-inference authority after choosing the backend. The old malformed
+fixture failed before both gates; accepting arbitrary 4xx had hidden the inaccurate
+class. Provider-off requests do not establish paid inference coverage. Optional
+services and business payloads not exercised are identified per route, not treated
+as successful authorization evidence. `ALL /api/mcp` is exercised as POST.
 
 The inventory drives all 11 marked enumeration surfaces, including list, trash,
 graph, backlinks, search, database rows and initial live/list/row stream frames;
 admin export and ledger discovery are included. Live subsequent event revocation
 is checked separately. Enumeration tests include readable unlisted pages, an
-unlisted trash root and an unlisted database row, plus positive controls.
+unlisted trash root and an unlisted database row, plus an owner positive control on every surface. An empty response cannot pass.
 
 Regenerate the HTTP status matrix only after reviewing behavior:
 
@@ -102,20 +114,24 @@ REGENERATE_ACCESS_STATUSES=1 pnpm --filter @book.dev/server exec vitest run src/
 
 ## Revocation, trash and capabilities
 
-Each revocation experiment opens a real page SSE response and waits until the
-subscription is registered and warms its decision cache. Two concurrent tasks revoke and publish, each with
-one scheduler pause; all six schedules run with `complete === true`. PAT revocation
-has a counterexample; roster and ACL removal suppress publications started after
-revocation. Stale-gate mutations break those checks. These bounds do not explore
-internal DB awaits or promise races inside the cache, and do not claim JWS expiry
-or issuer revocation behavior.
+Each revocation experiment opens and warms a real page SSE or `/api/live`
+response. It checks two sequential endpoint orders: revoke then publish, and
+publish then revoke. The earlier six scheduler runs collapsed to those two orders;
+there is no internal race exploration or L4 claim. PAT revocation leaks in the
+revoke-first order on both channels. Roster and ACL removal suppress the next
+publication; a seeded stale-allow observation breaks that check.
 
-Every registered `/api/pages/:…` route is requested on a freshly trashed page;
-versions use a real saved version. A11 counterexamples are pinned. Restore is
-explicitly intended and not itself a violation. A12 characterizes parent move, trash,
-restore and purge affecting an unreadable child, without labeling it a defect.
+Trash is not a violation: the documented decision deliberately ignores trash,
+while main-page retrieval filters deleted rows. Read sub-route probes check that
+trash grants nothing beyond the page's own read/write decision, including reader
+refusal on the write-gated ACL endpoint. Separately, writer PUT/PATCH, visibility,
+comment and suggestion creation on trash succeed: an owner decision, not a defect.
+Relay updates return 204 but remain non-durable on trash even with the persister
+enabled and flushed; a fresh store still sees no live page and SQL data is unchanged.
+A12 characterizes subtree operations affecting an unreadable child.
 
-A13's block-form model enumerates 1,024 combinations of ten boolean guards and
+A13 is an **L1 exhaustive truth table**, not L3: the model's baseline implication
+is X ⇒ X, so independent evidence comes from the real gate conformance. It enumerates 1,024 combinations of ten boolean guards and
 both submission/upload operations (2,048 real gate calls). All 2,045 denials have
 identical 404 JSON bytes; three calls grant the designated operation. Each guard
 has an omission mutation. A second conformance enumeration covers 64 combinations

@@ -1,4 +1,39 @@
-import type { AccessCtx, AccessPage, AclEntry, Decision, Principal } from '@book.dev/sdk';
+// Structural input contract owned by the model; no product-package dependency.
+export interface Principal {
+  kind: 'guest' | 'user';
+  verifiedVia: 'guest' | 'unverified' | 'synced' | 'jws' | 'local' | 'pat';
+  subject: string;
+  issuer: string;
+  name: string;
+  email?: string;
+}
+export interface AclEntry {
+  subject?: string;
+  email?: string;
+  issuer?: string;
+  level: 'read' | 'write';
+}
+type Visibility = 'public' | 'authenticated' | 'members' | 'restricted';
+export interface AccessPage {
+  visibility: Visibility;
+  acl: AclEntry[];
+}
+export interface AccessCtx {
+  config: {
+    guestAccess: 'off' | 'read' | 'write';
+    ownerSubject?: string;
+    defaultVisibility: Visibility;
+    emailAuthority?: string;
+  };
+  role: 'admin' | 'viewer' | null;
+  effectiveVisibility: Visibility;
+  emailIsAuthoritative: boolean;
+}
+export interface Decision {
+  canRead: boolean;
+  canWrite: boolean;
+  reason: string;
+}
 import type { Model } from '../explore';
 export const vias = ['guest', 'unverified', 'synced', 'jws', 'local', 'pat'] as const;
 export const rosters = ['none', 'owner', 'admin', 'viewer', 'invited', 'suspended'] as const;
@@ -18,17 +53,34 @@ export interface ContextPoint {
 }
 export function contexts(via?: Principal['verifiedVia']): ContextPoint[] {
   const points: ContextPoint[] = [];
-  for (const kind of ['guest', 'user'] as const)
-    for (const verifiedVia of via ? [via] : vias)
-      for (const roster of rosters)
-        for (const claimed of [false, true])
-          for (const guestAccess of ['off', 'read', 'write'] as const)
-            for (const effectiveVisibility of scopes)
+  for (const kind of ['guest', 'user'] as const) {
+    for (const verifiedVia of via ? [via] : vias) {
+      for (const roster of rosters) {
+        for (const claimed of [false, true]) {
+          for (const guestAccess of ['off', 'read', 'write'] as const) {
+            for (const effectiveVisibility of scopes) {
               for (const issuer of [authority, 'https://other.test']) {
-                const principal: Principal = { kind, verifiedVia, subject, issuer, name: 'p', ...(verifiedVia === 'pat' ? {} : { email: 'P@example.test' }) };
-                const config: AccessCtx['config'] = { guestAccess, ownerSubject: claimed ? (roster === 'owner' ? subject : 'owner') : undefined, defaultVisibility: effectiveVisibility, emailAuthority: authority };
-                points.push({ principal, roster, ctx: { config, effectiveVisibility, role: verifiedVia === 'jws' && (roster === 'admin' || roster === 'viewer') ? roster : null, emailIsAuthoritative: principal.verifiedVia === 'jws' && principal.issuer === config.emailAuthority } });
+                const principal: Principal = {
+                  kind, verifiedVia, subject, issuer, name: 'p', ...(verifiedVia === 'pat' ? {} : { email: 'P@example.test' })
+                };
+                const config: AccessCtx['config'] = {
+                  guestAccess, ownerSubject: claimed ? (roster === 'owner' ? subject : 'owner') : undefined, defaultVisibility: effectiveVisibility, emailAuthority: authority
+                };
+                points.push({
+                  principal, roster, ctx: {
+                    config,
+                    effectiveVisibility,
+                    role: verifiedVia === 'jws' && (roster === 'admin' || roster === 'viewer') ? roster : null,
+                    emailIsAuthoritative: principal.verifiedVia === 'jws' && principal.issuer === config.emailAuthority
+                  }
+                });
               }
+            }
+          }
+        }
+      }
+    }
+  }
   return points;
 }
 export type Decide = (principal: Principal, page: AccessPage, ctx: AccessCtx) => Decision;
@@ -39,7 +91,9 @@ export const decide: Decide = (p, page, c) => {
   const authenticated = p.verifiedVia === 'jws' || p.verifiedVia === 'pat';
   const local = p.verifiedVia === 'local';
   if (c.config.ownerSubject === undefined) {
-    return { canRead: authenticated || local || c.config.guestAccess !== 'off', canWrite: authenticated || local || c.config.guestAccess === 'write', reason: 'legacy-guest-gate' };
+    return {
+      canRead: authenticated || local || c.config.guestAccess !== 'off', canWrite: authenticated || local || c.config.guestAccess === 'write', reason: 'legacy-guest-gate'
+    };
   }
   const matched = page.acl.filter((entry) => entry.subject
     ? authenticated && entry.subject === p.subject
@@ -58,26 +112,44 @@ export function pageAt(aclIndex: number, ctx: AccessCtx): AccessPage { return { 
 const equal = (a: Decision, b: Decision) => a.canRead === b.canRead && a.canWrite === b.canWrite && a.reason === b.reason;
 /** Independent declarative grants, not the implementation's precedence ladder. */
 export function grants(p: Principal, page: AccessPage, c: AccessCtx): boolean {
-  if (c.config.ownerSubject === undefined)
-    return c.config.guestAccess !== 'off' || ['jws', 'local', 'pat'].includes(p.verifiedVia);
-  if (p.verifiedVia === 'local' || (['jws', 'pat'].includes(p.verifiedVia) && p.subject === c.config.ownerSubject) || c.role === 'admin')
+  const authenticated = ['jws', 'pat'].includes(p.verifiedVia);
+  const local = p.verifiedVia === 'local';
+  if (c.config.ownerSubject === undefined) {
+    return c.config.guestAccess !== 'off' || authenticated || local;
+  }
+  if (local || (authenticated && p.subject === c.config.ownerSubject) || c.role === 'admin') {
     return true;
-  if (page.acl.some((a) => a.subject ? ['jws', 'pat'].includes(p.verifiedVia) && a.subject === p.subject : c.emailIsAuthoritative && !!p.email && a.email?.toLowerCase() === p.email.toLowerCase() && a.issuer === c.config.emailAuthority))
-    return true;
-  return (c.effectiveVisibility === 'public' && (c.config.guestAccess !== 'off' || ['jws', 'local', 'pat'].includes(p.verifiedVia))) || (c.effectiveVisibility === 'authenticated' && ['jws', 'pat'].includes(p.verifiedVia)) || (c.effectiveVisibility === 'members' && c.role !== null);
+  }
+  const aclGrant = page.acl.some((entry) => {
+    if (entry.subject) return authenticated && entry.subject === p.subject;
+    return c.emailIsAuthoritative && !!p.email
+      && entry.email?.toLowerCase() === p.email.toLowerCase()
+      && entry.issuer === c.config.emailAuthority;
+  });
+  if (aclGrant) return true;
+  const publicRead = c.effectiveVisibility === 'public'
+    && (c.config.guestAccess !== 'off' || authenticated || local);
+  const authenticatedRead = c.effectiveVisibility === 'authenticated' && authenticated;
+  const memberRead = c.effectiveVisibility === 'members' && c.role !== null;
+  return publicRead || authenticatedRead || memberRead;
 }
 export function laws(point: ContextPoint, page: AccessPage, run: Decide = decide): Record<string, boolean> {
-  const { principal: p, ctx: c, roster } = point;
+  const { principal: p, ctx: c } = point;
   const d = run(p, page, c);
   const unauthenticated = !['jws', 'local', 'pat'].includes(p.verifiedVia);
   const withoutForeignSubjects = { ...page, acl: page.acl.filter((a) => !a.subject || a.subject === p.subject) };
-  const withoutUntrustedEmails = { ...page, acl: page.acl.filter((a) => !a.email || (c.emailIsAuthoritative && a.issuer === c.config.emailAuthority)) };
+  const withoutUntrustedEmails = {
+    ...page, acl: page.acl.filter((a) => !a.email || (c.emailIsAuthoritative && a.issuer === c.config.emailAuthority))
+  };
+  const withoutForeignEmails = {
+    ...page, acl: page.acl.filter((a) => !a.email || a.email.toLowerCase() === p.email?.toLowerCase())
+  };
   return {
     A1: !d.canWrite || d.canRead,
     A2: grants(p, page, c) || (!d.canRead && !d.canWrite),
     A3: c.config.ownerSubject === undefined || !unauthenticated || !d.canWrite,
-    A4: equal(d, run(p, withoutUntrustedEmails, c)) && (!(roster === 'invited' || roster === 'suspended') || equal(d, run(p, page, { ...c, role: null }))),
-    A5: equal(d, run(p, withoutForeignSubjects, c)),
+    A4: equal(d, run(p, withoutUntrustedEmails, c)),
+    A5: equal(d, run(p, withoutForeignSubjects, c)) && equal(d, run(p, withoutForeignEmails, c)),
   };
 }
 export function accessModel(via: Principal['verifiedVia'], run: Decide): Model<number> {
@@ -90,14 +162,16 @@ export function accessModel(via: Principal['verifiedVia'], run: Decide): Model<n
     key: String,
     next: () => [],
     terminal: () => true,
-    invariants: Object.fromEntries(['A1', 'A2', 'A3', 'A4', 'A5'].map((law) => [law, (index: number) => {
-      if (lastIndex !== index) {
-        const point = points[Math.floor(index / acls.length)]!;
-        checks = laws(point, pageAt(index % acls.length, point.ctx), run);
-        lastIndex = index;
+    invariants: Object.fromEntries(['A1', 'A2', 'A3', 'A4', 'A5'].map((law) => [
+      law, (index: number) => {
+        if (lastIndex !== index) {
+          const point = points[Math.floor(index / acls.length)]!;
+          checks = laws(point, pageAt(index % acls.length, point.ctx), run);
+          lastIndex = index;
+        }
+        return checks[law]!;
       }
-      return checks[law]!;
-    }])),
+    ])),
   };
 }
 // Plain JSON factorised table: rows are context indexes; columns are ACL indexes.
