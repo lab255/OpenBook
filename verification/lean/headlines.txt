@@ -35,3 +35,4 @@ OpenBook.Authorize.guestAdminMutation
 OpenBook.Authorize.emailAuthorityMutation
 OpenBook.OrderKeys.invalidDigitMutation
 OpenBook.OrderKeys.identicalKeyMutation
+OpenBook.Authorize.emailIssuerMutation

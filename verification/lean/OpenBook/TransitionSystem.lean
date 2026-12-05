@@ -23,7 +23,7 @@ theorem inductiveInvariant (T : TransitionSystem) (inv : T.State → Prop)
   | next _ h ih => exact preserved _ _ ih h
 
 /-- Finite instance supplied explicitly; the list must cover the state type.
-    Completeness of this allStates is part of the input, not an assumption hidden
+    Completeness of this state universe is part of the input, not an assumption hidden
     in the enumeration algorithm. -/
 structure FiniteInstance (T : TransitionSystem) where
   allStates : List T.State

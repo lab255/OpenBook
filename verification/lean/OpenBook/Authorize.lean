@@ -168,24 +168,52 @@ theorem decision_locality (p : Principal) (c : Context) (before after : List Ent
     authorize p c (before ++ e :: after) = authorize p c (before ++ after) := by
   simp only [authorize, acl_locality p c before after e unrelated]
 
-/-- Seeded faults: write without read; a default write grant; dormant admin
-    retained; wrong-subject grant treated as matching; email authority ignored. -/
-theorem writeReadMutation : ¬ ((true : Bool) = true → (false : Bool) = true) := by decide
-
-theorem defaultGrantMutation : ¬ ((true : Bool) = false) := by decide
-
-theorem dormantMutation : (some Role.admin) ≠ activeRole false (some .admin) := by decide
-
+/-- Seeded decision faults are checked against the same predicates as the laws. -/
 def guest : Principal := ⟨.other, 1, none⟩
+def signedIn : Principal := ⟨.jws, 1, some 3⟩
 def context : Context := ⟨some 0, .off, none, .restricted, some 0, false⟩
 def unrelatedEntry : Entry := ⟨some 2, none, none, .write⟩
 
-theorem localityMutation : entryMatches guest context unrelatedEntry ≠ true := by decide
+def writeWithoutRead : Decision :=
+  {authorize guest context [] with canWrite := true, canRead := false}
+
+theorem writeReadMutation :
+    ¬ (writeWithoutRead.canWrite = true → writeWithoutRead.canRead = true) := by decide
+
+def defaultGrant : Decision := {authorize guest context [] with canWrite := true}
+
+theorem defaultGrantMutation :
+    (authorize guest context []).canWrite = false ∧ defaultGrant.canWrite ≠ false := by decide
+
+theorem dormantMutation :
+    (authorize signedIn {context with role := activeRole false (some .admin)} []).canWrite = false ∧
+    (authorize signedIn {context with role := some .admin} []).canWrite = true := by decide
+
+/-- Mutant ignores the principal when selecting an ACL grant. -/
+def ignoreSubjectAcl : List Entry → Option Level
+  | [] => none
+  | e :: _ => some e.level
+
+def ignoreSubjectDecision (acl : List Entry) : Decision :=
+  claimedDecision false false false false false false (ignoreSubjectAcl acl)
+
+theorem localityMutation :
+    (authorize signedIn context [unrelatedEntry]).canWrite = false ∧
+    ignoreSubjectDecision [unrelatedEntry] ≠ ignoreSubjectDecision [] := by decide
 
 theorem guestAdminMutation :
+    (authorize guest context []).canWrite = false ∧
     (authorize guest {context with role := some .admin} []).canWrite = true := by decide
 
 theorem emailAuthorityMutation :
-    entryMatches ⟨.jws, 1, some 3⟩ context ⟨none, some 3, some 0, .write⟩ ≠ true := by decide
+    entryMatches signedIn context ⟨none, some 3, some 0, .write⟩ = false ∧
+    entryMatches signedIn {context with emailAuthoritative := true}
+      ⟨none, some 3, some 0, .write⟩ = true := by decide
+
+theorem emailIssuerMutation :
+    entryMatches signedIn {context with emailAuthoritative := true}
+      ⟨none, some 3, some 1, .write⟩ = false ∧
+    entryMatches signedIn {context with emailAuthoritative := true, emailAuthority := some 1}
+      ⟨none, some 3, some 1, .write⟩ = true := by decide
 
 end OpenBook.Authorize

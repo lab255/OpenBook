@@ -60,6 +60,7 @@ borrowing the upper head, extending the lower tail and upward rounding. Examples
 are kernel-checked reductions, **not** exhaustive search or unbounded proofs.
 The mutation witnesses replace a strict midpoint with its lower endpoint, and
 replace a canonical output with `[0]`; the respective predicates reject them.
+Additional probes reject a digit outside base 62 and equality in strict key order.
 
 TypeScript string conformance and `keysBetween` ordering remain open in `OPEN.md`. No L4 is claimed: the design
 requires L3 conformance and model agreement in addition to the proof link.
@@ -74,7 +75,7 @@ No production source is changed. M1 has a model-only counterexample; no concurre
 | `execute` | `store.ts:1079` | Callback effects remain transactional; executing does not yet increment durable effects. |
 | `capture` | `store.ts:1080–1098` | Successful status and complete serialization before capture. Response is an opaque ID representing all stored bytes/headers. |
 | `commit` | outer `db.begin`, `store.ts:1042–1101` | Empty ledger becomes stored response and durable effect count increments together. |
-| `retry`, `reject` | `store.ts:1061–1076`, `capturedIdempotencyOutcome` | Match fingerprint and replay stored response; mismatch returns no replay. |
+| `retry`, `reject` | `store.ts:1061–1076`, `store.ts:310–330` | Match fingerprint and replay stored response; mismatch returns no replay. |
 | `abort`, `crash`, `reload` | transaction failure, `store.ts:1102–1110`; contract §4.3 | Clear volatile phase/reply, retain only committed data. |
 
 `safe` ties the durable effect count to the presence of the stored row and
@@ -145,7 +146,8 @@ The recursive ACL fold has the same grant precedence as the loop; it does not
 model execution cost or short-circuit iteration effects (the source is pure).
 
 Mutation witnesses cover write-without-read, default grant, retaining dormant
-admin, accepting an unrelated subject, and ignoring email authority. A guest
+admin, accepting an unrelated subject, and ignoring email authority/pinned issuer. Each probe compares the ordinary
+decision with the seeded bad grant or bypass. A guest
 with a forged admin context can write (`guestAdminMutation`): this refutes the
 unqualified law for arbitrary inconsistent contexts, **not** the actual route
 contract. The caller assumptions are explicit rather than silently weakening
