@@ -59,13 +59,13 @@ def enumerate (T : TransitionSystem) (F : FiniteInstance T) (fuel : Nat) : Explo
       seen := expanded
     return ⟨seen, 0, false⟩
 
-/-- Mutation probe: omit preservation and the one-step counter escapes. -/
+/-- Non-triviality witness: omit preservation and the one-step counter escapes. -/
 abbrev brokenCounter : TransitionSystem where
   State := Nat
   init := (· = 0)
   step := fun s t => t = s + 1
 
-theorem preservationRequired :
+theorem preservationNontrivialityWitness :
     Reachable brokenCounter 1 ∧ ¬ (1 = (0 : Nat)) := by
   constructor
   · exact .next (.initial rfl) rfl

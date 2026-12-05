@@ -3,9 +3,9 @@ name: Verification
 on:
   push:
     branches: ['verify/**']
-    paths: ['verification/**', 'packages/verify/**', '.github/workflows/verification.yml']
+    paths: ['verification/**', 'packages/verify/**', 'packages/sdk/src/orderKeys.ts', 'packages/sdk/src/authorize.ts', 'packages/server/src/store.ts', '.github/workflows/verification.yml']
   pull_request:
-    paths: ['verification/**', 'packages/verify/**', '.github/workflows/verification.yml']
+    paths: ['verification/**', 'packages/verify/**', 'packages/sdk/src/orderKeys.ts', 'packages/sdk/src/authorize.ts', 'packages/server/src/store.ts', '.github/workflows/verification.yml']
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
           sh "$RUNNER_TEMP/elan-init.sh" -y --no-modify-path --default-toolchain "$(cat lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build proofs
-        run: lake build
+        run: python3 scripts/build.py
       - name: Audit headline axioms
         run: python3 scripts/audit.py
       - name: Exercise bounded enumerator

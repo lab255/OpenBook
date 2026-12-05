@@ -88,19 +88,19 @@ theorem above_valid (a : List Nat) (valid : ValidDigits a) : ValidDigits (above 
       · exact hx
       · exact ih ht d hd
 
-private theorem lex_nonempty {a b : List Nat} (h : LexLT a b) : b ≠ [] := by
+theorem lex_nonempty {a b : List Nat} (h : LexLT a b) : b ≠ [] := by
   cases h <;> simp
 
-private theorem end_nonempty {a : List Nat} (h : NonzeroEnd a) : a ≠ [] := by
+theorem end_nonempty {a : List Nat} (h : NonzeroEnd a) : a ≠ [] := by
   obtain ⟨p, d, rfl, _⟩ := h
   simp
 
-private theorem end_cons (x : Nat) {a : List Nat} (h : NonzeroEnd a) :
+theorem end_cons (x : Nat) {a : List Nat} (h : NonzeroEnd a) :
     NonzeroEnd (x :: a) := by
   obtain ⟨p, d, rfl, hd⟩ := h
   exact ⟨x :: p, d, rfl, hd⟩
 
-private theorem end_tail {x : Nat} {xs : List Nat}
+theorem end_tail {x : Nat} {xs : List Nat}
     (h : NonzeroEnd (x :: xs)) (ne : xs ≠ []) : NonzeroEnd xs := by
   obtain ⟨p, d, h, hd⟩ := h
   cases p with
@@ -109,12 +109,12 @@ private theorem end_tail {x : Nat} {xs : List Nat}
     simp only [List.cons_append, List.cons.injEq] at h
     exact ⟨zs, d, h.2, hd⟩
 
-private theorem digits_tail {x : Nat} {xs : List Nat}
+theorem digits_tail {x : Nat} {xs : List Nat}
     (h : ValidDigits (x :: xs)) : ValidDigits xs := by
   intro d hd
   exact h d (by simp [hd])
 
-private theorem digits_cons {x : Nat} {xs : List Nat}
+theorem digits_cons {x : Nat} {xs : List Nat}
     (h : x < 62) (hs : ValidDigits xs) : ValidDigits (x :: xs) := by
   intro d hd
   simp only [List.mem_cons] at hd
@@ -122,7 +122,7 @@ private theorem digits_cons {x : Nat} {xs : List Nat}
   · exact h
   · exact hs d hd
 
-private theorem digits_single {x : Nat} (h : x < 62) : ValidDigits [x] := by
+theorem digits_single {x : Nat} (h : x < 62) : ValidDigits [x] := by
   intro d hd
   have eq : d = x := by simpa using hd
   subst d
@@ -212,11 +212,28 @@ theorem between_correct (b : List Nat) : ∀ a,
               ite_eq_right eq, ite_eq_right gap, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
             exact ⟨.head xy, .tail .empty, digits_single hy, ⟨[], y, rfl, by omega⟩⟩
 
-/-- Mutation probes: returning an endpoint breaks strictness; returning zero
-    breaks the canonical-key invariant. These are kernel-checked negations. -/
-theorem endpointMutation : ¬ (10 < (10 : Nat) ∧ (10 : Nat) < 12) := by omega
+/-- Optional upper endpoint law: none denotes the open upper sentinel. -/
+def BelowUpper (key : List Nat) : Option (List Nat) → Prop
+  | none => True
+  | some upper => LexLT key upper
 
-theorem zeroMutation : ¬ NonzeroEnd [0] := by
+theorem keyBetween_correct (a b : Option (List Nat))
+    (lowerValid : ValidDigits (a.getD []))
+    (upperValid : ∀ upper, b = some upper → ValidDigits upper ∧ NonzeroEnd upper ∧
+      LexLT (a.getD []) upper) :
+    LexLT (a.getD []) (keyBetween a b) ∧ BelowUpper (keyBetween a b) b ∧
+    ValidDigits (keyBetween a b) ∧ NonzeroEnd (keyBetween a b) := by
+  cases b with
+  | none => exact ⟨above_greater _, trivial, above_valid _ lowerValid, above_nonzero _⟩
+  | some upper =>
+    obtain ⟨valid, ending, ordered⟩ := upperValid upper rfl
+    exact between_correct upper (a.getD []) lowerValid valid ending ordered
+
+/-- Non-triviality witnesses: returning an endpoint breaks strictness; returning zero
+    breaks the canonical-key invariant. These are kernel-checked negations. -/
+theorem endpointNontrivialityWitness : ¬ (10 < (10 : Nat) ∧ (10 : Nat) < 12) := by omega
+
+theorem zeroNontrivialityWitness : ¬ NonzeroEnd [0] := by
   rintro ⟨pre, digit, h, positive⟩
   have len := congrArg List.length h
   simp at len
@@ -225,12 +242,12 @@ theorem zeroMutation : ¬ NonzeroEnd [0] := by
   simp at h
   omega
 
-theorem invalidDigitMutation : ¬ ValidDigits [62] := by
+theorem invalidDigitNontrivialityWitness : ¬ ValidDigits [62] := by
   intro h
   have impossible := h 62 (by simp)
   omega
 
-theorem identicalKeyMutation : ¬ LexLT [10] [10] := by
+theorem identicalKeyNontrivialityWitness : ¬ LexLT [10] [10] := by
   intro h
   cases h with
   | head h => omega
@@ -238,10 +255,10 @@ theorem identicalKeyMutation : ¬ LexLT [10] [10] := by
 
 /-- Examples cover shared zero pre, adjacent digits with upper tail,
     extension of lower tail, open endpoints, and rounding upward. -/
-example : keyBetween none none = [31] := by decide
-example : keyBetween none (some [0, 1]) = [0, 0, 31] := by decide
-example : keyBetween (some [10]) (some [11, 1]) = [11] := by decide
-example : keyBetween (some [10, 61]) (some [11]) = [10, 61, 31] := by decide
-example : keyBetween (some [10]) (some [13]) = [12] := by decide
+theorem openEndpointsExample : keyBetween none none = [31] := by decide
+theorem zeroPrefixExample : keyBetween none (some [0, 1]) = [0, 0, 31] := by decide
+theorem borrowUpperExample : keyBetween (some [10]) (some [11, 1]) = [11] := by decide
+theorem extendLowerExample : keyBetween (some [10, 61]) (some [11]) = [10, 61, 31] := by decide
+theorem roundUpExample : keyBetween (some [10]) (some [13]) = [12] := by decide
 
 end OpenBook.OrderKeys

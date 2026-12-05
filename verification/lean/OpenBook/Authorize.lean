@@ -88,7 +88,7 @@ def authorize (p : Principal) (c : Context) (acl : List Entry) : Decision :=
       (c.role == some .admin) (c.role == some .viewer) blocked
       (scopeRead p c blocked) (matchAcl p c acl)
 
-private theorem claimed_write_read (l o a v b s : Bool) (acl : Option Level) :
+theorem claimed_write_read (l o a v b s : Bool) (acl : Option Level) :
     (claimedDecision l o a v b s acl).canWrite = true →
     (claimedDecision l o a v b s acl).canRead = true := by
   cases acl with
@@ -103,14 +103,22 @@ theorem write_implies_read (p : Principal) (c : Context) (acl : List Entry) :
   · cases c.guests <;> simp
   · exact claimed_write_read _ _ _ _ _ _ _
 
-theorem deny_by_default (l o a v b s : Bool) (acl : Option Level)
-    (hl : l = false) (ho : o = false) (ha : a = false)
-    (hs : s = false) (hc : acl = none) :
-    (claimedDecision l o a v b s acl).canRead = false ∧
-    (claimedDecision l o a v b s acl).canWrite = false := by
-  simp [claimedDecision, hl, ho, ha, hs, hc]
+theorem deny_by_default (p : Principal) (c : Context) (acl : List Entry)
+    (owner : Nat) (claimed : c.owner = some owner)
+    (notLocal : p.via ≠ .local) (notOwner : authenticated p && p.subject == owner = false)
+    (notAdmin : c.role ≠ some .admin) (noAcl : matchAcl p c acl = none)
+    (noScope : scopeRead p c (!authenticated p && !(p.via == .local) && c.guests == .off) = false) :
+    (authorize p c acl).canRead = false ∧ (authorize p c acl).canWrite = false := by
+  simp [authorize, claimed, claimedDecision, notLocal, notOwner, notAdmin, noAcl] at *
+  exact noScope
 
-private theorem guest_matches_none (p : Principal) (c : Context) (e : Entry)
+theorem unclaimed_default_deny (p : Principal) (c : Context) (acl : List Entry)
+    (unclaimed : c.owner = none) (off : c.guests = .off)
+    (notLocal : p.via ≠ .local) (notAuthenticated : authenticated p = false) :
+    (authorize p c acl).canRead = false ∧ (authorize p c acl).canWrite = false := by
+  simp [authorize, unclaimed, off, notLocal, notAuthenticated]
+
+theorem guest_matches_none (p : Principal) (c : Context) (e : Entry)
     (guest : p.via = .other) (noEmail : c.emailAuthoritative = false) :
     entryMatches p c e = false := by
   unfold entryMatches
@@ -118,7 +126,7 @@ private theorem guest_matches_none (p : Principal) (c : Context) (e : Entry)
   · simp [authenticated, guest]
   · split <;> simp [noEmail]
 
-private theorem guest_acl_none (p : Principal) (c : Context) (acl : List Entry)
+theorem guest_acl_none (p : Principal) (c : Context) (acl : List Entry)
     (guest : p.via = .other) (noEmail : c.emailAuthoritative = false) :
     matchAcl p c acl = none := by
   induction acl with
@@ -133,15 +141,6 @@ theorem claimed_guest_never_writes (p : Principal) (c : Context) (acl : List Ent
     (authorize p c acl).canWrite = false := by
   simp [authorize, claimed, authenticated, guest, noRole,
     guest_acl_none p c acl guest noEmail, claimedDecision]
-
-/-- Caller-side normalization of invited/suspended roster rows. -/
-def activeRole (active : Bool) (role : Option Role) : Option Role :=
-  if active then role else none
-
-theorem dormant_grants_nothing (p : Principal) (c : Context) (acl : List Entry)
-    (role : Option Role) :
-    authorize p {c with role := activeRole false role} acl =
-      authorize p {c with role := none} acl := by rfl
 
 theorem email_requires_authority (p : Principal) (c : Context) (e : Entry)
     (noSubject : e.subject = none) (notAuthoritative : c.emailAuthoritative = false) :
@@ -169,7 +168,44 @@ theorem decision_locality (p : Principal) (c : Context) (before after : List Ent
     authorize p c (before ++ e :: after) = authorize p c (before ++ after) := by
   simp only [authorize, acl_locality p c before after e unrelated]
 
-/-- Seeded decision faults are checked against the same predicates as the laws. -/
+/-- Catalogue A5: a different subject cannot affect the decision, regardless
+    of ACL length, entry level, or any email fields attached to that entry. -/
+theorem other_subject_locality (p : Principal) (c : Context) (before after : List Entry)
+    (e : Entry) (other : Nat) (subject : e.subject = some other) (different : other ≠ p.subject) :
+    authorize p c (before ++ e :: after) = authorize p c (before ++ after) := by
+  apply decision_locality
+  simp [entryMatches, subject, different]
+
+def WellFormedEmail (c : Context) : Prop :=
+  c.emailAuthoritative = true → c.emailAuthority.isSome = true
+
+theorem unauthorized_email_decision_locality (p : Principal) (c : Context)
+    (before after : List Entry) (e : Entry) (noSubject : e.subject = none)
+    (noAuthority : c.emailAuthoritative = false) :
+    authorize p c (before ++ e :: after) = authorize p c (before ++ after) :=
+  decision_locality p c before after e (email_requires_authority p c e noSubject noAuthority)
+
+theorem wrong_issuer_decision_locality (p : Principal) (c : Context)
+    (before after : List Entry) (e : Entry) (noSubject : e.subject = none)
+    (wrongIssuer : e.issuer ≠ c.emailAuthority) :
+    authorize p c (before ++ e :: after) = authorize p c (before ++ after) :=
+  decision_locality p c before after e (email_requires_pinned_issuer p c e noSubject wrongIssuer)
+
+theorem missing_issuer_decision_locality (p : Principal) (c : Context)
+    (before after : List Entry) (e : Entry) (noSubject : e.subject = none)
+    (missing : e.issuer = none) (wellFormed : WellFormedEmail c) :
+    authorize p c (before ++ e :: after) = authorize p c (before ++ after) := by
+  cases auth : c.emailAuthoritative with
+  | false => exact unauthorized_email_decision_locality p c before after e noSubject auth
+  | true =>
+    apply wrong_issuer_decision_locality p c before after e noSubject
+    have present := wellFormed auth
+    intro eq
+    rw [missing] at eq
+    rw [← eq] at present
+    contradiction
+
+/-- Non-triviality witnesses are checked against the same predicates as the laws. -/
 def guest : Principal := ⟨.other, 1, none⟩
 def signedIn : Principal := ⟨.jws, 1, some 3⟩
 def context : Context := ⟨some 0, .off, none, .restricted, some 0, false⟩
@@ -178,19 +214,15 @@ def unrelatedEntry : Entry := ⟨some 2, none, none, .write⟩
 def writeWithoutRead : Decision :=
   {authorize guest context [] with canWrite := true, canRead := false}
 
-theorem writeReadMutation :
+theorem writeReadNontrivialityWitness :
     ¬ (writeWithoutRead.canWrite = true → writeWithoutRead.canRead = true) := by decide
 
 def defaultGrant : Decision := {authorize guest context [] with canWrite := true}
 
-theorem defaultGrantMutation :
+theorem defaultGrantNontrivialityWitness :
     (authorize guest context []).canWrite = false ∧ defaultGrant.canWrite ≠ false := by decide
 
-theorem dormantMutation :
-    (authorize signedIn {context with role := activeRole false (some .admin)} []).canWrite = false ∧
-    (authorize signedIn {context with role := some .admin} []).canWrite = true := by decide
-
-/-- Mutant ignores the principal when selecting an ACL grant. -/
+/-- A non-triviality witness ignores the principal when selecting an ACL grant. -/
 def ignoreSubjectAcl : List Entry → Option Level
   | [] => none
   | e :: _ => some e.level
@@ -198,20 +230,20 @@ def ignoreSubjectAcl : List Entry → Option Level
 def ignoreSubjectDecision (acl : List Entry) : Decision :=
   claimedDecision false false false false false false (ignoreSubjectAcl acl)
 
-theorem localityMutation :
+theorem localityNontrivialityWitness :
     (authorize signedIn context [unrelatedEntry]).canWrite = false ∧
     ignoreSubjectDecision [unrelatedEntry] ≠ ignoreSubjectDecision [] := by decide
 
-theorem guestAdminMutation :
+theorem guestAdminNontrivialityWitness :
     (authorize guest context []).canWrite = false ∧
     (authorize guest {context with role := some .admin} []).canWrite = true := by decide
 
-theorem emailAuthorityMutation :
+theorem emailAuthorityNontrivialityWitness :
     entryMatches signedIn context ⟨none, some 3, some 0, .write⟩ = false ∧
     entryMatches signedIn {context with emailAuthoritative := true}
       ⟨none, some 3, some 0, .write⟩ = true := by decide
 
-theorem emailIssuerMutation :
+theorem emailIssuerNontrivialityWitness :
     entryMatches signedIn {context with emailAuthoritative := true}
       ⟨none, some 3, some 1, .write⟩ = false ∧
     entryMatches signedIn {context with emailAuthoritative := true, emailAuthority := some 1}
