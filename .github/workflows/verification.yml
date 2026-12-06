@@ -1,0 +1,44 @@
+name: Verification
+
+on:
+  push:
+    branches: ['verify/**']
+    paths: ['verification/**', 'packages/verify/**', 'packages/sdk/src/orderKeys.ts', 'packages/sdk/src/authorize.ts', 'packages/server/src/store.ts', '.github/workflows/verification.yml']
+  pull_request:
+    paths: ['verification/**', 'packages/verify/**', 'packages/sdk/src/orderKeys.ts', 'packages/sdk/src/authorize.ts', 'packages/server/src/store.ts', '.github/workflows/verification.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: verification/lean
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache toolchain and Lake artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            verification/lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('verification/lean/lean-toolchain', 'verification/lean/lakefile.toml') }}-${{ github.sha }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('verification/lean/lean-toolchain', 'verification/lean/lakefile.toml') }}-
+      - name: Install elan and pinned stable Lean (CI only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --no-modify-path --default-toolchain "$(cat lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build proofs
+        run: python3 scripts/build.py
+      - name: Audit headline axioms
+        run: python3 scripts/audit.py
+      - name: Exercise bounded enumerator
+        run: lake exe enumerate

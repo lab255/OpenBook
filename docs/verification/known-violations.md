@@ -112,3 +112,13 @@ and matching state vectors prevent `decodeSnapshot`'s JSON fallback from masking
 | A7-DIRECT | Secondary page agent-edits gate | Owner-bound write PAT; page mode `suggest`; PUT → 403, DELETE → 204; POST restore → 200; comment DELETE → 204; suggestion PATCH → 200 and DELETE → 204, including token-created review items. | `accessTrash.conformance.test.ts`, `KNOWN VIOLATION A7-DIRECT`; `app.ts` DELETE page / POST restore handlers | Decide whether trash/restore and review-item removal/resolution require direct-edit policy and enforce consistently. |
 | A7-MANAGED | Secondary managed-page gate | Managed-page predicate true; owner PUT → 403, POST valid empty Yjs update to `/updates` → 204. | `accessTrash.conformance.test.ts`, `KNOWN VIOLATION A7-MANAGED`; `app.ts` `/updates` | Decide relay policy for managed usage pages; admission only; non-durable unless the server persister is on. Usage figures live in row properties and are unaffected. The relay route’s “Persists NOTHING” comment is stale when the persister is enabled; durable block-document replacement is not claimed here. |
 | A10 | Immediate PAT stream revocation | Open page SSE or `/api/live` using valid PAT → revoke PAT → publish page → existing stream gate admits content. Two sequential endpoint orders per channel; no internal race-schedule claim. | `accessRevocation.conformance.test.ts`, `KNOWN VIOLATION A10`; `access.ts:streamGates`, `store.ts:revokeAgentToken` | Decide stream credential revalidation/termination semantics, then add it without stale allow. |
+
+## Lean proofs (VER-6, #460)
+
+| ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
+|----|-----------|-------------------------|--------------|-----------------|
+
+| M1 (Lean model only) | Timestamp guard permits an import to overwrite a version it was not based on. | `beginImport(baseVersion=0, stamp=0) → commitWrite(version=1, stamp=0) → finishImport(receipt=(0,1))`; three actions, with writer commit between import start and finish. | `verification/lean/OpenBook/MirrorGuard.lean:timestamp_counterexample`; executable test `KNOWN VIOLATION M1 equal timestamp model` in `verification/lean/Main.lean`. This proves the abstract guard counterexample, **not** a concurrent reproduction against Postgres/PGlite. | Decide on an atomic monotonic-version guard; VER-2 must establish real-code conformance. An equal timestamp does not imply an unchanged version. |
+
+The M1 entry is a confirmed mathematical counterexample to the modeled guard.
+It does not claim a new L2/L3 result or a confirmed production execution.
