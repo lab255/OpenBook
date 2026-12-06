@@ -1,0 +1,46 @@
+{
+  "scope": "C1-MOVE resolved live block identities in the lossless export viewer",
+  "baseline": {
+    "commit": "d739575f449f43e6f19af78dfc63fbf5db8edf98",
+    "rawBytes": 1942405,
+    "artifactSha256": "60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4",
+    "graphSha256": "246a94f0f36e26136b0c045140ec33042422258fd1bcc3567331163a3b1e25f8",
+    "selectorEmitted": false
+  },
+  "beforeOptimization": {
+    "bytes": 1943245,
+    "sha256": "4d07a225ba8bbf94ba2eb73c4a65fef347f64512e487d3ff02f2b50542f19773"
+  },
+  "final": {
+    "rawBytes": 1943146,
+    "artifactSha256": "57f7d0863a4ecfff7e6bba52d9d73eb9d6659e6426651c31d912ec6ce96f9709",
+    "graphSha256": "3a1fa85be14cb90e8a480e0514058916238eb6f1da8e9a7c695e20bc6fbfcf1b",
+    "selectorRenderedBytes": 812,
+    "motionRenderedBytes": 211511
+  },
+  "featureRawCostBytes": 741,
+  "optimizationSavingsRawBytes": 99,
+  "historicalEndpointRawBytes": 1932375,
+  "nonMotionCoordinateBytes": 10771,
+  "previousNonMotionAllowanceBytes": 10086,
+  "nonMotionAllowanceBytes": 10771,
+  "preAdoptionRawBytes": 1846513,
+  "hardDeltaCeilingBytes": 262144,
+  "totalDeltaBytes": 96633,
+  "remainingHeadroomBytes": 165511,
+  "blockOwnBytesCeiling": 2048,
+  "viewerImportPath": [
+    "src/viewer/ViewerApp.tsx:PageView",
+    "src/blockeditor/model.ts:visibleBlocks",
+    "workspace/sdk/dist/index.js:liveBlockIdentities re-export",
+    "workspace/sdk/dist/blockIdentityRepair.js:liveBlockIdentities"
+  ],
+  "whyExecuted": "toHtml pageIsland preserves the lossless rawSnapshot through sanitizeSnapshotForExport. Without form capability stripping, its binary update still contains suppressed move copies. Viewer PageView prefers those binary bytes through decodeSnapshot, then resolves them for rendering. Unique saved JSON does not make the binary tree unique. Export island losslessness and binary-first hydration remain unchanged.",
+  "executionTest": "packages/ui/src/viewer/__tests__/blockMoveExport.test.tsx",
+  "commands": [
+    "pnpm --filter @book.dev/sdk build",
+    "pnpm --filter @book.dev/ui build:viewer",
+    "pnpm --filter @book.dev/ui exec vitest run scripts/motionFeatureLedger.test.ts --maxWorkers=1"
+  ],
+  "measurementMethod": "Baseline: temporarily restore existing production sources from origin/main in this worktree, build SDK and viewer, record bytes/hashes, then restore all sources in finally and rebuild. No test, ledger or other worktree changed for the control. Final measurement is whole-IIFE UTF-8 byte length including CSS; module rendered bytes are a distinct pre-minification diagnostic."
+}
