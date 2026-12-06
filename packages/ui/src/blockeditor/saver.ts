@@ -144,6 +144,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let updateVersion = 0;
   let localEditVersion = 0;
   let persistedLocalVersion = 0;
+  let lastLocalClock = localClock(doc);
+  let clockAdvancingLocalVersion = 0;
   const hasOwnEdits = (): boolean => localEditVersion > persistedLocalVersion;
   let repairFailures = 0;
   let retryAt = 0;
@@ -295,7 +297,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     updateVersion++;
     const local = isLocalEditOrigin(doc, origin) || origin == null ||
       (origin instanceof Y.UndoManager && origin.doc === doc);
-    if (local) localEditVersion++;
+    if (local) {
+      localEditVersion++;
+      const clock = localClock(doc);
+      if (clock > lastLocalClock) clockAdvancingLocalVersion = localEditVersion;
+      lastLocalClock = clock;
+    }
     // Server merges are already durable; every other update is fresh unsaved
     // work, whether authored here or relayed by another editor.
     if (origin === 'server') {
@@ -352,9 +359,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     // A fresh `saved` SV from the saver may now confirm (or no longer cover) our edits.
     if (!saver) {
       if (!unconfirmedLocal()) {
-        // Keep the local generation bookkeeping aligned with the same saver
-        // confirmation that stands down the backstop and the Saved indicator.
-        persistedLocalVersion = localEditVersion;
+        // A state vector confirms clock-advancing edits, not later deletions.
+        // Leave deletion-only work pending until a covering snapshot or own save.
+        persistedLocalVersion = Math.max(persistedLocalVersion, clockAdvancingLocalVersion);
         if (backstopTimer) clearTimeout(backstopTimer);
         backstopTimer = null;
       } else {
