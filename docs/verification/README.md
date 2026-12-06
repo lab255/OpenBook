@@ -1,6 +1,6 @@
 # Formal verification for OpenBook
 
-Status: design, 2026-12-05. Scope set by the owner: **concurrency and storage
+Status: design plus first round of results, 2026-12-06. Scope set by the owner: **concurrency and storage
 integrity** first — collaboration convergence, the write path and book mirror,
 and access control. The ledger is out of scope for this round.
 
@@ -56,6 +56,11 @@ Stated so that nobody mistakes it for covered ground:
 - **Postgres and PGlite.** READ COMMITTED semantics and row locks are modelled,
   not verified. PGlite is modelled as fully serialised by its process mutex.
 - **The filesystem.** `rename` is atomic; `link` is create-or-fail.
+- **Clocks are not trusted.** PGlite's `now()` has millisecond resolution, so two
+  writes routinely share a stamp; Postgres stamps a transaction at its start,
+  not its commit. Any invariant that leans on timestamps being distinct or
+  ordered must say so, and two first-round findings (M1, W4) come from exactly
+  that assumption.
 - **The abstraction itself.** Models drop detail on purpose. §3.3 is the
   defence; it is strong for control flow and weak for data shapes, which stay
   with ordinary tests.
@@ -93,6 +98,13 @@ store), so production code is not edited. It re-runs the scenario once per
 schedule and backtracks depth-first. A released task that neither yields nor
 finishes is treated as blocked; all-blocked is reported as a deadlock with the
 schedule that produced it.
+
+Blocking is inferred from a settle timeout, so a slow step can be misread as
+blocked. A test that reports a deadlock must therefore assert which task
+blocked and after which pause, and use a settle time with real headroom for
+database-backed scenarios. On PGlite, whose process mutex serialises whole
+transactions, schedule exploration reduces to the serial orders of those
+transactions; it is informative there only for code that awaits outside one.
 
 This is the instrument for PGlite-side and in-process races (the collaboration
 persister, the save election, the idempotency wrapper). For races that only
@@ -147,6 +159,16 @@ found here is not fixed in the PR that finds it. It is recorded:
   its catalogue ID;
 - with a row in `docs/verification/known-violations.md`: ID, shortest trace,
   affected code, and the decision needed.
+
+A registry row states the backend, the configuration it needs (several findings
+need a default-off flag), the concrete production trigger, and a severity. A
+finding whose reproduction forces state that production cannot reach is
+labelled theoretical, and documented, accepted behaviour is recorded as a
+characterisation test and an owner decision, not as a violation.
+
+A probabilistic outcome never gates CI. A probe that depends on timing (for
+example two writes landing in one millisecond) reports loudly when it does not
+hit and asserts the consequence when it does.
 
 That test is green because of a defect, so it must never be mistaken for a
 guard: its name starts with `KNOWN VIOLATION`, and it fails loudly when the
@@ -214,7 +236,7 @@ read the code before relying on them.
 | A8 | An agent token never reaches sharing, policy or admin routes. | L1, weak | L3 | The existing test's helper appears to send every listed request as a GET. |
 | A9 | Unlisted pages never appear in any enumeration for an unprivileged caller. | L1 | L3 | |
 | A10 | Revocation is immediate, including on streams that are already open. | L1 requests only, suspected | L2 + reproduction | The principal is fixed at connect. |
-| A11 | A trashed page is unreachable on every sub-route. | L0, suspected | L3 | The decision ignores `deleted_at`; only the main read path filters. |
+| A11 | Trashing a page grants nobody access beyond the page's own decision. | L1 | L3 | Originally worded "a trashed page is unreachable on every sub-route". That contradicts the documented design: the decision deliberately ignores trash state so restore and history work. Whether a writer may still *write* to a trashed page is an owner decision. |
 | A12 | A subtree operation (trash, restore, purge, move) never acts on a page the caller could not act on directly. | L0, suspected | decision | There is no permission inheritance, so a child can be stricter than its parent. Needs an owner ruling on intended behaviour before it is an invariant. |
 | A13 | A form capability grants exactly one row-create or upload-staging operation, and every denial is byte-identical. | L1 | L3 | |
 
@@ -279,7 +301,52 @@ evidence in the body.
 | VER-7 | Model agreement between Lean and TypeScript for every proved protocol. | — |
 | later | Streams (C9), ownership and boot (L1, L2), the Rust sidecar supervisor and IPC parser, the export sandbox interpreter, the ledger. | |
 
-## 8. What this does not give you
+## 8. First-round results (2026-12-06)
+
+Six cards ran, each reviewed by an independent reviewer whose job was to
+falsify the card's claims. The registry rows live with each card's PR; this is
+the cross-card summary. "Default" means reachable with shipped defaults and
+shipped clients.
+
+| Finding | What happens | Reachable | Card |
+|---------|--------------|-----------|------|
+| C1-MOVE | Two concurrent moves of one block (drag, indent, outdent, multi-drag, side-drop) leave the block in the document twice with the same id. Converged, survives reload. Id-addressed operations then act on the wrong copy. | Default; one offline or poll-mode client is enough | VER-4 |
+| C5 | A later stale whole-page save removes an edit that was already saved, and the save election never repairs it. | Default; clients that cannot see each other, or any stale whole-page write | VER-3 |
+| A10 | A revoked agent token keeps receiving frames on a stream opened before revocation, on the page stream and the library stream. | Default, for a token holder with an open stream | VER-5 |
+| A7-DIRECT | A suggest-mode agent token is refused on save but can trash and restore pages, delete comments, and update or delete suggestions. | Default (suggest is the default mode) | VER-5 |
+| W4-COLLISION | Two pages trashed in the same millisecond share a stamp; restoring one restores the other. | Default on PGlite via agents, scripts or concurrent deletes | VER-1 |
+| W4-GAP | A leaf restored under a trashed parent stays trashed and hidden after the root is trashed and restored. | API only | VER-1 |
+| W2-PUBLISH | A no-op save over HTTP still publishes, writes an audit row and enqueues a mirror write. | Default | VER-1 |
+| M1 | An import replaces a newer database write when the two share a stamp and a stale file is written back. | Default with a book directory; rare | VER-2 |
+| M3-drain | A write enqueued while the previous mirror write is in flight is dropped; the file stays stale until the next reconcile. | Default with a book directory | VER-2 |
+| A7-DB-ORACLE | A missing database and an unreadable one return different 404 messages. | Default; one bit, needs a candidate id | VER-5 |
+| W3-PG | Two concurrent opposite moves create a cycle in the page tree. | External Postgres | VER-1 |
+| W8-CHECKPOINT | A collaboration checkpoint reverts a concurrent rename. | External Postgres with the server persister (default off) | VER-1 |
+| M6 | A collaboration checkpoint overwrites an imported external edit. | Server persister (default off) with a book directory | VER-2 |
+| C6 | Deadlock between an idempotent transaction and a checkpoint or base load on PGlite; every database call hangs until restart. | Latent: needs the server persister and an `Idempotency-Key`, which no shipped client sends | VER-3 |
+| C1 projections | The server's JSON projection keeps physical table-row order and drops the canvas point-arity tag, so exports of server-persisted pages show wrong row order and lose pressure strokes. | Server persister (default off) | VER-4 |
+| W8-STAMP, W8-COALESCE, A7-MANAGED, C3 variants | Cosmetic, inconsistent or latent; see the cards. | — | — |
+| W6 | The write-contract document says a server advertising `writeContract: 1` returns `rev`; no `rev` exists. Document and flag drift, not a concurrency defect. | — | VER-1 |
+
+Hypotheses refuted: the unlocked read in restore does not select a stale batch;
+roster and ACL removal do cut off open streams; journal persistence being
+fire-and-forget does not by itself lose a write with a strictly newer stamp;
+the fence invariants (C4) hold at the model's bounds.
+
+Levels reached. Nothing is at L4. The Lean lane proves the order-key
+digit-list core, the idempotency ledger with concurrent claimants (mutual
+exclusion derived, at-most-once between purges), the authorization laws A1,
+A3 (under stated caller assumptions) and A5 for ACLs of any length, but none of
+those models is yet bound to its TypeScript twin by model agreement (VER-7).
+W1, W3 (sequential), W5 and W7 are conformant at small bounds on PGlite; the
+decision laws A1–A5 are checked on the full bounded domain of the real
+`authorize`; the route inventory fails on any unregistered route, with 54
+routes still unexercised for admission.
+
+Open follow-ups: the export island and HTML-parser boundary (M5, by reading
+only); model agreement (VER-7); streams (C9); ownership and boot (L1, L2).
+
+## 9. What this does not give you
 
 - Proof that the TypeScript matches the model beyond what conformance exercises.
 - Anything about performance, rendering, or WKWebView behaviour.
