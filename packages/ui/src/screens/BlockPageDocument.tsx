@@ -159,7 +159,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
-  const loadedBinary = useRef<Uint8Array | null>(null);
+  const loadedBinary = useRef<Uint8Array | null | undefined>(undefined);
   // The editor's positioned wrapper — inline review indicators portal into it.
   const editorWrapRef = useRef<HTMLDivElement | null>(null);
   // The title and the editor form one continuous caret surface: each holds an
@@ -188,7 +188,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       if (cancelled) return;
       lastSnapshot.current = snap ?? null;
       const update = (snap?.blockdoc as BlockDocSnapshot | undefined)?.update;
-      loadedBinary.current = update ? Uint8Array.from(atob(update), char => char.charCodeAt(0)) : null;
+      // Deterministic legacy/new-page seeds need no open-only PUT. Random JSON
+      // fallback bases do need a binary seed, including corrupt/empty updates.
+      loadedBinary.current = snap?.blockdoc ? null : undefined;
+      if (update) {
+        try {
+          const bytes = Uint8Array.from(atob(update), char => char.charCodeAt(0));
+          Y.decodeUpdate(bytes);
+          loadedBinary.current = bytes;
+        } catch { /* decodeSnapshot below preserves the JSON fallback */ }
+      }
       if (snap?.blockdoc) {
         setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;

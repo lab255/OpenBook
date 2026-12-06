@@ -8,8 +8,9 @@ import type {AwarenessState} from './awareness';
  * Single-saver election and binary snapshot repair (Collab T3 / C5).
  * The lowest write-capable client persists converged local/relayed edits. Other
  * writers use an 8 s backstop for their own unconfirmed state or an observed
- * regression. Coverage includes delete sets; an awareness vector confirms only
- * structs. Full observations and outgoing captures are the durability evidence.
+ * regression. Coverage includes delete sets; vectors certify structs and local
+ * deletions co-delivered with them, never deletion-only frames. Full observations
+ * and outgoing captures provide the remaining durability evidence.
  *
  * Scheduling, retry policy and the indicator follow the same derived coverage
  * facts. Ordinary work keeps the debounce/backstop policy; rejected pure repairs
@@ -93,10 +94,17 @@ function contains(have: Y.Snapshot, want: Y.Snapshot): boolean {
   return true;
 }
 const empty = (): Y.Snapshot => Y.createSnapshot(Y.createDeleteSet(), new Map());
-function summary(update: Uint8Array): Y.Snapshot {
+function summary(update: Uint8Array, incremental = false): Y.Snapshot {
   const decoded = Y.decodeUpdate(update);
   const sv = new Map<number, number>();
-  for (const struct of decoded.structs) sv.set(struct.id.client, Math.max(sv.get(struct.id.client) ?? 0, struct.id.clock + struct.length));
+  for (const struct of decoded.structs) {
+    const clock = sv.get(struct.id.client) ?? 0;
+    // Full updates may encode pending structs beyond a lost relay frame. A gap
+    // or Skip cannot certify the absent prefix. Deltas only describe obligations.
+    if (incremental || (!(struct instanceof Y.Skip) && struct.id.clock <= clock)) {
+      sv.set(struct.id.client, Math.max(clock, struct.id.clock + struct.length));
+    }
+  }
   return Y.createSnapshot(decoded.ds, sv);
 }
 function union(a: Y.Snapshot, b: Y.Snapshot): Y.Snapshot {
@@ -137,7 +145,7 @@ function intersection(a: Y.Snapshot, b: Y.Snapshot): Y.Snapshot {
   return Y.createSnapshot(ds, sv);
 }
 
-type EvidenceChange = 'update' | 'settled';
+type EvidenceChange = 'update' | 'settled' | 'rebound-settled';
 interface Flight {
   capture: Y.Snapshot;
   observation?: Y.Snapshot;
@@ -149,9 +157,12 @@ interface Checkpoint {
   repairTarget: Y.Snapshot;
   lastOutgoing?: Y.Snapshot;
   ownChanges: Y.Snapshot;
+  ownDeleteProofs: Array<{clock: number; deletions: Y.Snapshot['ds']}>;
   freshChanges: Y.Snapshot;
   ages: Array<{change: Y.Snapshot; at: number}>;
   seenConfirmations: Map<number, string>;
+  confirmationLimits: Map<number, {ceiling: number; held: number}>;
+  canWrite: boolean;
   listeners: Set<(reason: EvidenceChange) => void>;
   flight?: Flight;
   departureNeedsFlush?: boolean;
@@ -172,14 +183,18 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const current = Y.snapshot(doc);
   let stored = checkpoints.get(doc);
   if (!stored) {
-    const durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current;
+    let durable = current;
+    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current; }
+    catch { durable = empty(); } // JSON fallback was decoded from unreadable binary.
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, freshChanges: seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
-      seenConfirmations: new Map(), listeners: new Set(), failures: 0, retryAt: 0};
+      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), failures: 0, retryAt: 0};
     checkpoints.set(doc, stored);
   } else stored.current = current;
   const checkpoint = stored;
+  const gainedWrite = opts.canWrite && !checkpoint.canWrite;
+  checkpoint.canWrite = opts.canWrite;
   checkpoint.departureNeedsFlush = false;
   let resumeAt = checkpoint.resumeAt;
   checkpoint.resumeAt = undefined;
@@ -208,13 +223,15 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   };
   const publishEvidence = (reason: EvidenceChange = 'update') => {
     checkpoint.ages = checkpoint.ages.filter(item => !contains(checkpoint.durable, item.change));
-    if (contains(checkpoint.durable, checkpoint.ownChanges)) checkpoint.ownChanges = empty();
     if (contains(checkpoint.durable, checkpoint.freshChanges)) checkpoint.freshChanges = empty();
     state = derive();
     checkpoint.listeners.forEach(listener => listener(reason));
   };
   const acknowledge = (snapshot: Y.Snapshot) => {
     checkpoint.durable = snapshot;
+    for (const [client, limit] of checkpoint.confirmationLimits) {
+      if ((snapshot.sv.get(client) ?? 0) >= limit.held) checkpoint.confirmationLimits.delete(client);
+    }
     checkpoint.repairTarget = union(checkpoint.repairTarget, snapshot);
     publishEvidence();
   };
@@ -235,6 +252,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     if (!mayWrite() || (disposed && !teardown) || !((teardown && checkpoint.departureNeedsFlush && state.missing) || needsSave(teardown))) return;
     if (checkpoint.flight) return checkpoint.flight.promise;
     if (!bypassCooldown && !state.fresh && Date.now() < checkpoint.retryAt) { schedule(); return; }
+    checkpoint.departureNeedsFlush = false;
+    let succeeded = false;
     const repairing = state.repair;
     const dispatched = checkpoint.current;
     const flight: Flight = {capture: dispatched, promise: Promise.resolve()};
@@ -248,6 +267,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.
         const covered = flight.observation ? intersection(flight.capture, flight.observation) : flight.capture;
+        succeeded = true;
         acknowledge(covered);
         checkpoint.failures = 0; checkpoint.retryAt = 0; checkpoint.lastFailure = undefined;
         if (saver && awareness && !disposed) {
@@ -265,8 +285,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       })
       .finally(() => {
         checkpoint.flight = undefined;
-        publishEvidence('settled');
-        if (disposed && !teardown && checkpoint.listeners.size === 0) void dispatch({teardown: true, bypassCooldown: true});
+        publishEvidence(disposed ? 'rebound-settled' : 'settled');
+        if (disposed && checkpoint.listeners.size === 0 && (succeeded || checkpoint.departureNeedsFlush)) void dispatch({teardown: true, bypassCooldown: true});
       });
     if (!saver && !teardown) schedule();
     refreshStatus();
@@ -275,18 +295,20 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const onEvidence = (reason: EvidenceChange) => {
     if (disposed || !opts.canWrite) return;
     state = derive();
-    if (reason === 'settled') schedule(saver);
+    if (reason !== 'update') schedule(reason === 'settled' && saver);
     refreshStatus();
   };
   const onDocUpdate = (update: Uint8Array, origin: unknown) => {
     if (disposed || !opts.canWrite) return;
     checkpoint.current = Y.snapshot(doc);
     if (origin === 'server') { state = derive(); return; }
-    const change = summary(update);
+    const change = summary(update, true);
     checkpoint.ages.push({change, at: Date.now()});
     checkpoint.freshChanges = union(checkpoint.freshChanges, change);
     if (isLocalEditOrigin(doc, origin) || origin == null || (origin instanceof Y.UndoManager && origin.doc === doc)) {
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
+      const clock = change.sv.get(doc.clientID);
+      if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
     publishEvidence();
     checkpoint.failures = 0; checkpoint.retryAt = 0;
@@ -305,7 +327,21 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       if (id != null && encoded && checkpoint.seenConfirmations.get(id) !== encoded) {
         try {
           checkpoint.seenConfirmations.set(id, encoded);
-          acknowledge(union(checkpoint.durable, Y.createSnapshot(Y.createDeleteSet(), Y.decodeStateVector(fromBase64(encoded)))));
+          const confirmed = Y.decodeStateVector(fromBase64(encoded));
+          for (const [client, {ceiling, held}] of checkpoint.confirmationLimits) {
+            // Only our own clock above the locally observed bound proves the
+            // confirming write happened after that observation. A remote clock
+            // may already have existed elsewhere, so it cannot release this guard.
+            if (client === doc.clientID && (confirmed.get(client) ?? 0) > held) continue;
+            if (confirmed.has(client)) confirmed.set(client, Math.min(ceiling, confirmed.get(client)!));
+          }
+          let evidence = Y.createSnapshot(Y.createDeleteSet(), confirmed);
+          // A new local struct and a deletion emitted in the SAME original
+          // transaction travel together. A deletion-only frame has no such proof.
+          for (const proof of checkpoint.ownDeleteProofs) {
+            if ((confirmed.get(doc.clientID) ?? 0) >= proof.clock) evidence = union(evidence, Y.createSnapshot(proof.deletions, new Map()));
+          }
+          acknowledge(union(checkpoint.durable, evidence));
         } catch { /* malformed advisory vector */ }
       }
       if (!needsSave()) cancel();
@@ -326,17 +362,25 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     awareness.on('change', onAwareness);
   }
   doc.on('update', onDocUpdate);
-  recompute(true);
+  recompute(!gainedWrite);
+  if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;
       checkpoint.current = Y.snapshot(doc);
       const observed = summary(update);
+      checkpoint.confirmationLimits.clear();
+      for (const [client, clock] of checkpoint.current.sv) {
+        if ((observed.sv.get(client) ?? 0) < clock) checkpoint.confirmationLimits.set(client, {ceiling: observed.sv.get(client) ?? 0, held: clock});
+      }
       if (!checkpoint.lastOutgoing || !Y.equalSnapshots(checkpoint.lastOutgoing, observed)) {
         checkpoint.repairTarget = union(checkpoint.repairTarget, checkpoint.current);
         if (checkpoint.flight) checkpoint.flight.observation = observed;
       }
+      // An accepted later full observation can settle earlier uncertainty even
+      // when its bytes equal our capture. The component filters stale echoes.
+      if (checkpoint.flight?.observation) checkpoint.flight.observation = observed;
       checkpoint.ages.push({change: checkpoint.current, at: Date.now()});
       acknowledge(observed);
       if (!state.missing) cancel();
