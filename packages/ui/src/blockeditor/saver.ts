@@ -45,6 +45,7 @@ import type {AwarenessState} from './awareness';
 
 /** Debounce window for the elected saver's snapshot save (ms). Exported for tuning. */
 export const SAVER_DEBOUNCE_MS = 600;
+export const SAVER_REPAIR_RETRY_MAX_MS = 30_000;
 
 /**
  * Grace window before a non-saver falls back to saving its OWN edits when the elected
@@ -57,6 +58,8 @@ export const SAVER_BACKSTOP_MS = 8_000;
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
+  /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
+  observeServerSnapshot(snapshot: Uint8Array): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   disconnect(): void;
 }
@@ -69,8 +72,11 @@ export interface ConnectSaverOptions {
    * Resolves on success, REJECTS on failure — the controller relies on that to keep
    * a failed save "unconfirmed" (so the backstop / next debounce retries it). Called at
    * most once per debounce window, only when elected (or on a backstop / final flush).
+   * `repair` bypasses any last-saved snapshot cache: that snapshot may have been overwritten.
+   * Call `onCaptured` with the exact binary state projected into the outgoing PUT,
+   * before awaiting it. Without a projection adapter, the synchronous doc capture is used.
    */
-  save: () => Promise<void> | void;
+  save: (options?: {repair: boolean; onCaptured?: (snapshot: Uint8Array) => void}) => Promise<void> | void;
   /** Called when this client gains un-persisted edits (→ a "saving" indicator). */
   onPending?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
@@ -109,6 +115,20 @@ const clockFor = (svB64: string | undefined, clientId: number): number => {
   }
 };
 
+/** Compare replicated structs and deletions, never projection text or timestamps. */
+function snapshotLacksState(doc: Y.Doc, snapshot: Uint8Array): boolean {
+  const durable = new Y.Doc();
+  try {
+    Y.applyUpdate(durable, snapshot);
+    let missing = false;
+    durable.on('update', () => { missing = true; });
+    Y.applyUpdate(durable, Y.encodeStateAsUpdate(doc));
+    return missing;
+  } finally {
+    durable.destroy();
+  }
+}
+
 export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: ConnectSaverOptions): SaverConnection {
   const debounceMs = opts.debounceMs ?? SAVER_DEBOUNCE_MS;
   const backstopMs = opts.backstopMs ?? SAVER_BACKSTOP_MS;
@@ -118,7 +138,15 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   // The converged doc has changes not yet persisted by this client (drives the saver's
   // debounce + dirty-on-election). Set on any non-'server' update, cleared optimistically
   // when a save is dispatched (re-set if it fails or new edits land during the write).
+  // Full server snapshots also dirty it when binary coverage reveals missing local state.
   let dirty = false;
+  let repairNeeded = false;
+  let updateVersion = 0;
+  let localEditVersion = 0;
+  let persistedLocalVersion = 0;
+  const hasOwnEdits = (): boolean => localEditVersion > persistedLocalVersion;
+  let repairFailures = 0;
+  let retryAt = 0;
   let saving = false;
   let resaveQueued = false;
   // The highest local clock THIS client has itself durably persisted (its own saves).
@@ -126,6 +154,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let lastBusy = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let backstopTimer: ReturnType<typeof setTimeout> | null = null;
+  let backstopCooldownExtended = false;
 
   const states = (): Map<number, AwarenessState> =>
     (awareness ? awareness.getStates() : new Map()) as Map<number, AwarenessState>;
@@ -142,8 +171,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   /** The highest clock of OUR ops known durably persisted — by us, or by the saver. */
   const confirmedClock = (): number => Math.max(ownPersistedClock, clockFor(saverSavedSV(), doc.clientID));
 
-  /** We authored ops neither we nor the elected saver have confirmed persisting. */
-  const unconfirmedLocal = (): boolean => localClock(doc) > confirmedClock();
+  /** Unconfirmed own ops, or any held state missing from the latest durable snapshot. */
+  const unconfirmedLocal = (): boolean => repairNeeded || localClock(doc) > confirmedClock();
 
   const refreshStatus = (): void => {
     const busy = saving || debounceTimer != null || backstopTimer != null || (saver ? dirty : unconfirmedLocal());
@@ -159,13 +188,16 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       debounceTimer = null;
       if (!disposed && saver) dispatchSave();
       refreshStatus();
-    }, debounceMs);
+    }, Math.max(debounceMs, retryAt - Date.now()));
   };
 
   const armBackstop = (): void => {
-    if (disposed || saver || backstopTimer || !unconfirmedLocal()) return;
+    if (disposed || !opts.canWrite || saver || backstopTimer || !unconfirmedLocal()) return;
+    const delay = Math.max(backstopMs, retryAt - Date.now());
+    backstopCooldownExtended = delay > backstopMs;
     backstopTimer = setTimeout(() => {
       backstopTimer = null;
+      backstopCooldownExtended = false;
       // The elected saver hasn't confirmed persisting our edits within the grace window
       // (degraded relay / stalled saver). Save our own so they reach the store — never
       // lose an edit to a dead relay. Re-arm while still unconfirmed.
@@ -174,24 +206,49 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         armBackstop();
       }
       refreshStatus();
-    }, backstopMs);
+    }, delay);
   };
 
   const dispatchSave = (): void => {
-    if (disposed) return;
+    if (disposed || !opts.canWrite) return;
+    if (!hasOwnEdits() && Date.now() < retryAt) {
+      if (saver) scheduleDebounced();
+      else armBackstop();
+      return;
+    }
     if (saving) {
       resaveQueued = true;
       return;
     }
-    // Capture the state vector this save persists BEFORE it runs (the save reads the doc
-    // synchronously), so publishing it can't over-claim edits that land mid-write.
-    const sv = Y.encodeStateVector(doc);
+    // The adapter may project asynchronously; retain exactly what it sent, not
+    // what the doc contains when the HTTP response eventually arrives.
+    let captured = Y.encodeStateAsUpdate(doc);
+    // Kept conservatively at dispatch if the adapter projects asynchronously:
+    // an intervening update may justify a check, but cannot be missed.
+    const capturedVersion = updateVersion;
+    const capturedLocalVersion = localEditVersion;
     const wasDirty = dirty;
+    const repairing = repairNeeded;
+    repairNeeded = false;
     dirty = false;
     saving = true;
     void Promise.resolve()
-      .then(() => opts.save())
+      .then(() => opts.save({repair: repairing, onCaptured: snapshot => { captured = snapshot; }}))
       .then(() => {
+        repairFailures = 0;
+        retryAt = 0;
+        // Our own echo may be dropped. A newer covering notification may also
+        // have cleared dirty while this older PUT was still in flight.
+        persistedLocalVersion = Math.max(persistedLocalVersion, capturedLocalVersion);
+        if (hasOwnEdits()) {
+          // Typing (including undo/deletion) during this PUT is ordinary dirty
+          // work. Let the projection's identical-JSON skip decide whether to write.
+          dirty = true;
+        } else if (updateVersion !== capturedVersion && snapshotLacksState(doc, captured)) {
+          repairNeeded = true;
+          dirty = true;
+        }
+        const sv = Y.encodeStateVectorFromUpdate(captured);
         ownPersistedClock = Math.max(ownPersistedClock, Y.decodeStateVector(sv).get(doc.clientID) ?? 0);
         // Tell non-savers exactly how far the durable store now is, so they can confirm
         // their relayed edits landed and stand down their backstop.
@@ -204,11 +261,22 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         }
       })
       .catch(() => {
+        repairNeeded = repairNeeded || repairing;
+        if (repairNeeded && !hasOwnEdits()) {
+          repairFailures++;
+          retryAt = Date.now() + Math.min(SAVER_REPAIR_RETRY_MAX_MS, 1200 * 2 ** Math.min(repairFailures - 1, 5));
+        }
         dirty = dirty || wasDirty; // failed → still un-persisted; a retry/backstop covers it
       })
       .finally(() => {
         saving = false;
-        if (disposed) return;
+        if (disposed) {
+          // A snapshot can regress (or an edit land) while the departing save is in flight.
+          if (opts.canWrite && (dirty || repairNeeded || hasOwnEdits())) {
+            void Promise.resolve().then(() => opts.save({repair: repairNeeded})).catch(() => undefined);
+          }
+          return;
+        }
         if (resaveQueued) {
           resaveQueued = false;
           if (saver) scheduleDebounced();
@@ -224,17 +292,30 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     if (disposed) return;
-    // A 'server' snapshot merge is already durable in the store — it doesn't make our
-    // local ops un-persisted, so it neither dirties the doc nor schedules a save.
+    updateVersion++;
+    const local = isLocalEditOrigin(doc, origin) || origin == null ||
+      (origin instanceof Y.UndoManager && origin.doc === doc);
+    if (local) localEditVersion++;
+    // Server merges are already durable; every other update is fresh unsaved
+    // work, whether authored here or relayed by another editor.
     if (origin === 'server') {
       refreshStatus();
       return;
+    }
+    repairFailures = 0;
+    retryAt = 0;
+    // Preserve the first-edit deadline of an ordinary backstop. Only shorten a
+    // timer extended by repair cooldown; sustained typing must not postpone it.
+    if (backstopTimer && backstopCooldownExtended) {
+      clearTimeout(backstopTimer);
+      backstopTimer = null;
+      backstopCooldownExtended = false;
     }
     dirty = true; // local / relayed 'net' / sibling 'bc-remote' — converged content advanced
     if (saver) {
       // The single saver persists the converged doc whoever authored the change.
       scheduleDebounced();
-    } else if (isLocalEditOrigin(doc, origin) || origin == null) {
+    } else if (local || repairNeeded) {
       // Our own edit while a peer is the saver: the relay carries it to the saver who
       // persists it; we only arm the backstop in case that confirmation never arrives.
       armBackstop();
@@ -270,8 +351,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }
     // A fresh `saved` SV from the saver may now confirm (or no longer cover) our edits.
     if (!saver) {
-      if (!unconfirmedLocal() && backstopTimer) {
-        clearTimeout(backstopTimer);
+      if (!unconfirmedLocal()) {
+        // Keep the local generation bookkeeping aligned with the same saver
+        // confirmation that stands down the backstop and the Saved indicator.
+        persistedLocalVersion = localEditVersion;
+        if (backstopTimer) clearTimeout(backstopTimer);
         backstopTimer = null;
       } else {
         armBackstop();
@@ -296,6 +380,26 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   return {
     isSaver: () => saver,
+    observeServerSnapshot(snapshot) {
+      if (disposed || !opts.canWrite) return;
+      const missing = snapshotLacksState(doc, snapshot);
+      // An echo can lack our in-flight typing/undo without regressing confirmed
+      // state. Keep that work ordinary (and eligible for the JSON no-op skip).
+      // A repair already known before the edit remains a repair obligation.
+      repairNeeded = missing && (repairNeeded || !hasOwnEdits());
+      dirty = missing;
+      if (missing) {
+        if (saver) scheduleDebounced();
+        else armBackstop();
+      } else {
+        ownPersistedClock = localClock(doc);
+        persistedLocalVersion = localEditVersion;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        if (backstopTimer) clearTimeout(backstopTimer);
+        debounceTimer = backstopTimer = null;
+      }
+      refreshStatus();
+    },
     disconnect() {
       if (disposed) return;
       disposed = true;
@@ -308,9 +412,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       // edits: flush if we're the saver with a dirty doc, or (any client) we still hold
       // our own unconfirmed local edits. Fire-and-forget — a surviving peer re-elects and
       // dirty-on-election saves too, so there's no gap either way.
-      if (!saving && ((saver && dirty) || unconfirmedLocal())) {
+      if (opts.canWrite && !saving && ((saver && dirty) || hasOwnEdits() || unconfirmedLocal())) {
         void Promise.resolve()
-          .then(() => opts.save())
+          .then(() => opts.save({repair: repairNeeded}))
           .catch(() => undefined);
       }
     },
