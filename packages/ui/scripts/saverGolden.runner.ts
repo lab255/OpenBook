@@ -1,0 +1,17 @@
+import {writeFileSync} from 'node:fs';
+import {expect, test, vi} from 'vitest';
+import {paritySeeds, soloTranscript, type Connector} from '../src/blockeditor/__tests__/saver.acceptance.harness';
+
+test('generate main saver transcripts from the temporary git source', async () => {
+  const reference = process.env.OPENBOOK_SAVER_REFERENCE;
+  expect(reference, 'run through scripts/generateSaverGolden.mjs').toBeTruthy();
+  // A variable import avoids resolving the transient source in ordinary builds.
+  const modulePath = '../src/blockeditor/.saver-main.generated.ts';
+  const {connectPageSaver} = await import(modulePath) as {connectPageSaver: Connector};
+  vi.useFakeTimers();
+  try {
+    const transcripts: Record<string, number[]> = {};
+    for (const seed of paritySeeds) transcripts[seed] = await soloTranscript(connectPageSaver, seed);
+    writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts}, null, 2) + '\n');
+  } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+});
