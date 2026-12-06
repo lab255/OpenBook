@@ -3,7 +3,8 @@ import type { EventGate, LiveEvent, PageEvent } from './hub';
 import { PageStore } from './store';
 import { hashAgentToken } from './agentTokens';
 import { accessFixture, ISS } from './testUtils/accessFixture';
-// These are two sequential endpoint orders, not internal race schedules.
+// Preserve the original endpoint-order scenarios here; concurrent barrier-controlled
+// schedules, cross-store checks, and expiry cases follow below.
 for (const channel of ['page', 'live'] as const) {
   for (const kind of ['PAT', 'roster', 'ACL'] as const) {
     test(`A10 ${channel} ${kind}: two endpoint orders`, async () => {
@@ -67,21 +68,22 @@ for (const channel of ['page', 'live'] as const) {
           if (revokeFirst)
             await revoke();
           if (revokeFirst && kind === 'PAT') {
-            observed = null;
+            // The local revoke unsubscribes this stream: assert the observable
+            // terminal read, rather than assigning a synthetic dropped gate result.
             f.hub.publishPage(page);
             expect(await reader.read()).toEqual({done: true, value: undefined});
             expect((await f.app().request(path, {headers})).status).toBe(401);
           } else {
             await publish();
           }
-          const shouldDrop = revokeFirst;
+          const shouldDrop = revokeFirst && kind !== 'PAT';
           if (shouldDrop) {
             const assertDropped = (event: LiveEvent | null) => expect(event).toBeNull();
             assertDropped(observed);
             // A seeded stale-allow result must break the same observation check.
             expect(() => assertDropped({ type: 'page', page })).toThrow();
           }
-          else {
+          else if (!revokeFirst) {
             expect(observed, 'event before revocation').not.toBeNull();
             expect(new TextDecoder().decode((await reader.read()).value)).toContain(page.id);
           }
