@@ -2038,6 +2038,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.delete(`${API.pages}/:id`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'write', id);
+    await requireAgentDirectWrite(c, id);
     await rejectManagedPage(id);
     // Learn the page's database membership before it's gone, so we can refresh
     // the owning database's row list after the delete.
@@ -2590,6 +2591,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // decision reads without a deleted_at filter).
   app.post(`${API.pages}/:id/restore`, async (c) => {
     await requireAccess(c, store, 'write', c.req.param('id'));
+    await requireAgentDirectWrite(c, c.req.param('id'));
     const response = await executeDurableWrite(c, async (activeStore) => {
       const page = await activeStore.restorePage(c.req.param('id'));
       return page
@@ -3525,6 +3527,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const existing = await store.getSuggestion(c.req.param('id'));
     if (!existing) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
+    await requireAgentDirectWrite(c, existing.pageId);
     const patch = await c.req.json<SuggestionUpdate>();
     const suggestion = await store.updateSuggestion(c.req.param('id'), patch);
     if (!suggestion) return c.json({error: 'suggestion not found'}, 404);
@@ -3535,6 +3538,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const existing = await store.getSuggestion(c.req.param('id'));
     if (!existing) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
+    await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteSuggestion(c.req.param('id'));
     if (!deleted) return c.json({error: 'suggestion not found'}, 404);
     return c.body(null, 204);
@@ -3560,6 +3564,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const existing = await store.getComment(c.req.param('id'));
     if (!existing) return c.json({error: 'comment not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
+    await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteComment(c.req.param('id'));
     if (!deleted) return c.json({error: 'comment not found'}, 404);
     return c.body(null, 204);

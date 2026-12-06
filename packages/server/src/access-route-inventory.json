@@ -293,7 +293,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "existing-page-gated-new-page-exempt"
   },
   {
     "method": "POST",
@@ -303,7 +304,8 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditDecision": "form-capability-no-existing-page-edit"
   },
   {
     "method": "GET",
@@ -322,7 +324,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "PATCH",
@@ -331,7 +334,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "PATCH",
@@ -340,7 +344,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "POST",
@@ -350,7 +355,8 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditDecision": "form-capability-no-existing-page-edit"
   },
   {
     "method": "POST",
@@ -378,7 +384,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "POST",
@@ -388,7 +395,8 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate."
+    "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate.",
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "POST",
@@ -397,7 +405,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "read-sync-or-presence-exempt"
   },
   {
     "method": "POST",
@@ -407,7 +416,8 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised."
+    "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised.",
+    "agentEditDecision": "read-sync-or-presence-exempt"
   },
   {
     "method": "GET",
@@ -463,7 +473,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "PUT",
@@ -472,7 +483,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "DELETE",
@@ -481,7 +493,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "POST",
@@ -593,7 +606,8 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "DELETE",
@@ -601,7 +615,8 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -615,7 +630,8 @@
     "path": "/api/pages/:id/visibility",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -632,7 +648,8 @@
     "path": "/api/pages/:id/agent-edits",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -685,21 +702,24 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "DELETE",
     "path": "/api/trash/:id",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "DELETE",
     "path": "/api/trash",
     "gate": "create",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "POST",
@@ -707,7 +727,8 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate."
+    "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -724,7 +745,8 @@
     "path": "/api/databases/:id",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -738,7 +760,8 @@
     "path": "/api/databases/:databaseId/views/:viewId/capability",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "DELETE",
@@ -746,7 +769,8 @@
     "gate": "database-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate."
+    "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "POST",
@@ -754,7 +778,8 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "POST",
@@ -762,7 +787,8 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "POST",
@@ -770,14 +796,16 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "DELETE",
     "path": "/api/databases/:id",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": []
+    "patScopes": [],
+    "agentEditDecision": "PAT-scope-denied"
   },
   {
     "method": "GET",
@@ -806,7 +834,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "new-row-exempt"
   },
   {
     "method": "PUT",
@@ -815,7 +844,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "row-order-not-gated-outside-card-handlers"
   },
   {
     "method": "PATCH",
@@ -824,7 +854,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "GET",
@@ -1072,7 +1103,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "review-create-exempt"
   },
   {
     "method": "PATCH",
@@ -1081,7 +1113,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "DELETE",
@@ -1090,7 +1123,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "GET",
@@ -1109,7 +1143,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "review-create-exempt"
   },
   {
     "method": "DELETE",
@@ -1118,7 +1153,8 @@
     "enumeration": false,
     "patScopes": [
       "write"
-    ]
+    ],
+    "agentEditDecision": "direct-write-gated"
   },
   {
     "method": "GET",
