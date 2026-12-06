@@ -5,7 +5,11 @@
   "description": "Verification kernel for OpenBook: an explicit-state model checker, a systematic schedule explorer, and the protocol models they check.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./models/*": "./src/models/*.ts",
+    "./replicas": "./src/models/replicas.ts",
+    "./access": "./src/models/access.ts",
+    "./form-access": "./src/models/form-access.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",

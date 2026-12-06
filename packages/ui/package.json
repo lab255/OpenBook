@@ -23,7 +23,11 @@
       "import": "./dist/index.js"
     },
     "./style.css": "./dist/style.css",
-    "./app-font.css": "./fonts/app-font.css"
+    "./app-font.css": "./fonts/app-font.css",
+    "./verification": {
+      "types": "./dist/blockeditor/__tests__/verification.d.ts",
+      "default": "./src/blockeditor/__tests__/verification.ts"
+    }
   },
   "module": "dist/index.js",
   "scripts": {
@@ -89,6 +93,7 @@
     "yjs": "^13.6.31"
   },
   "devDependencies": {
+    "@book.dev/verify": "workspace:*",
     "@tailwindcss/cli": "^4.3.0",
     "@tailwindcss/postcss": "^4.3.0",
     "@testing-library/react": "^16.3.2",
@@ -105,7 +110,8 @@
     "tailwindcss": "^4.3.0",
     "typescript": "^6.0.3",
     "vite": "^8.0.0",
-    "vitest": "^4.1.0"
+    "vitest": "^4.1.0",
+    "@book.dev/verify": "workspace:*"
   },
   "peerDependencies": {
     "lucide-react": "^1.0.0",

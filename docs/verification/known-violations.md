@@ -5,6 +5,116 @@ Defects found by verification and not yet fixed. See
 named `KNOWN VIOLATION <ID>` that asserts the counterexample still exists and
 fails when it stops existing.
 
+Rows are grouped by the verification card that found them; each group keeps the
+columns and caveats its card recorded.
+
+## Write path (VER-1, #461)
+
+Read [the verification policy](README.md#35-known-violations) before changing a
+`KNOWN VIOLATION` test. These tests assert the undesired outcome; a repair must
+remove/update the row and turn the reproduction into a positive assertion.
+Severity below is a triage judgment, with the deployment and trigger stated
+explicitly. The W8 mechanisms were reproduced on real Postgres by PR #461 CI;
+they are not merely model predictions. W3-PG adds a separate concurrency case.
+
+| ID | Severity / impact | Backend and trigger | Shortest trace / reproduction | Decision needed |
+|---|---|---|---|---|
+| W8-CHECKPOINT | **High — silent metadata/content-facet loss** | External Postgres, server persistence enabled (`OPENBOOK_SERVER_PERSIST` or `serverPersist`, **default off**), concurrent rename or snapshot-facet save. | Checkpoint reads old `name,data` → concurrent metadata write commits → checkpoint spreads the stale snapshot and passes its old name to `upsertPageTx`. Name is reverted; the same stale spread covers `values`, `names`, and other non-blockdoc facets. `writePath.pg.ts` asserts name, values and names; `write-rmw.test.ts` only restates the hypothesis. | Serialize the metadata read through checkpoint, or write only checkpoint-owned fields. |
+| W3-PG | **High — corrupt tree / recursive-query risk** | External Postgres; two concurrent opposite `movePage` calls, no experimental feature needed. PGlite serializes these transactions. | Separate roots A,B → both cycle checks see no descendant → A moves under B → B moves under A. Reloaded parents form a cycle. `write-move.test.ts`, `writePath.pg.ts`; `store.ts: movePage`. Recursive `UNION ALL` consumers can then fail to terminate. | Serialize the cross-page cycle decision and moves; a lock on just each moved row is not enough. |
+| W4-GAP | **High — hidden trash can be purged unseen** | Both SQL backends; **API/in-process-ID-only precondition**: restore a leaf beneath a trashed middle page. The UI exposes only roots from `listTrash`, not this leaf action. | Three-page chain: trash middle → restore leaf by ID → trash root → restore root. Leaf remains trashed, absent from the trash list; retention purge can delete it without a separately visible trash item. `writeTree.conformance.test.ts` verifies the HTTP leaf restore, hidden list state and purge; `write-tree.test.ts` finds the four-step trace. | Define nested-restore semantics, then traverse older trashed ancestors when selecting a batch or prevent the unsupported operation. |
+| W4-COLLISION | **Medium — independently deleted pages reappear** | **PGlite:** rapid separate store calls (agents, MCP, scripts, desktop LocalDataClient) or concurrent DELETE routes. `now()` collisions are frequent at millisecond resolution in measured runs. On external Postgres an equal timestamp remains theoretical/rare here, not measured. | Trash child → independently trash parent in the same clock millisecond → restore parent restores child too. `writeTree.conformance.test.ts` runs 80 untouched-clock trials through separate store calls and 80 through concurrent HTTP DELETEs, prints hit rates, and fails if no collision reproduces. The earlier shared-transaction construction was not a production trigger. | Give each trash operation a batch ID independent of time. |
+| W2-PUBLISH | **Low — avoidable work, log noise and mirror enqueueing** | Both backends, identical HTTP PUT. Search invalidation needs an AI service; mirror enqueueing needs an enabled book mirror. The holding no-op claim is only about **PageStore.upsertPage**, not the HTTP route. | Seed page → PUT identical stored snapshot. Page row/xmin/updated_at and versions stay unchanged, but the route publishes a page, calls `listPages`/publishes the list, invalidates search, inserts `edit_log`, and enqueues a mirror write. `writeHttp.conformance.test.ts` uses real `startServer` wiring and spies on these effects. Enqueueing does not claim a guaranteed changed file. | Carry a no-op signal to side-effect wiring, or narrow the no-effect contract. |
+| W8-STAMP | **Low / cosmetic — attribution metadata changes** | External Postgres; concurrent same-content saves based on the same old snapshot. | A reads old → B reads old → A writes new content as A → B writes identical content as B. The two responses disagree on the unchanged block's author. `writePath.pg.ts`; `upsertPageTx` prior-data read. | Serialize stamping or explicitly revise attribution semantics. |
+| W8-COALESCE | **Low / cosmetic — duplicate history/storage noise** | External Postgres; concurrent content saves in one coalescing window. | Both capture snapshots see no recent version → both commit the same prior snapshot as separate versions. `writePath.pg.ts`; `upsertPageTx` `INSERT ... SELECT ... NOT EXISTS`. | Serialize the coalescing decision/capture per page. |
+| W6 | **Documentation/capability drift, not a demonstrated shipped-client concurrency defect** | Both backends; a synthetic client sends a legal positive `expectedRev` despite no returned `rev`. No shipped caller currently sends that field. | Instance advertises `writeContract: 1`; page lacks `rev`; PUT with `expectedRev: 1` is accepted and the field ignored. `writeHttp.conformance.test.ts`. The accepted contract **spike** changes no runtime behavior; revision implementation belongs to unlanded CWD-2. SDK `InstanceInfo` documents the flag as durable-write/idempotent-replay capability, while the spike also requires revisions. | **Amend the document or implement rev**, reconciling flag meaning. Do not turn this diagnostic into a two-writer CAS assertion against `expectedRev: 0` (which the spike defines as invalid input). |
+
+Evidence limits:
+
+- Tree replay deliberately overwrites `deleted_at` with model stamps after each
+  trash (after checking which rows were trashed). **It masks timestamp collisions**;
+  the separate untouched-clock store/HTTP trials carry W4-COLLISION evidence.
+  Reported hit rates are empirical and timing-dependent, not a portable probability.
+- Ledger replay/fingerprint/probe predicates encode their answers by construction;
+  the ledger models are **trace generators/consistency checks**, not independent
+  safety evidence. The API generator has no invariants. The real-store replay is
+  the evidence. PGlite schedule exploration reduces to serial transaction orders
+  because the real transaction mutex remains in place.
+- The W8 scalar models restate hypotheses. Their Postgres tests carry the evidence.
+  The restore variant now compares actual cleared row IDs with the pre-transition
+  batch membership, rather than assigning `actual = expected`. Neither that tiny
+  model nor the one real restore/retrash example proves every restore/purge race.
+- Postgres rendezvous have deadlines and a fault sink. Stable-prefix matching
+  recognizes appended locking clauses. On a locking read, pauses are cancelled
+  **before** acquiring the lock, so repaired code runs to the final-state check.
+  Three real-Postgres `FOR UPDATE` mutations verify the intended “fixed?” message.
+
+## Mirror (VER-2, #458)
+
+| ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
+|----|-----------|-------------------------|--------------|-----------------|
+| M1 | DB wins on import | `upsert(R) → read R/base → upsert(W with same stamp) → external editor writes an R-based edit → import.update`: W is replaced without a copy. Equal stamps alone are not a defect; the file/editor must still hold R and subsequently write R-based content back. A sync daemon reapplying divergent R-based content or M3-drain can provide that stale-file state. | `mirrorReachability.conformance.test.ts`: unforced PGlite API loop, at most 400 rounds, a reachability probe that does not gate CI (a run with no natural collision warns and passes; the reviewer measured 6 hits in 400 rounds locally, CI measured 0 in 400); file serialization/import and durable reload. SQL-forced cases in `mirror.conformance.test.ts` are only guard examples. PostgreSQL older transaction-start stamps are plausible from code reading, unexecuted. | Use an atomic revision comparison covering every writer; the model only proves its bounded atomic abstraction. |
+| M3-theoretical | Committed write reaches mirror after crash | Forced equal row/index stamps + crash before durable enqueue → boot skips stale file. A natural route requires a same-millisecond double write and crash within milliseconds. | `mirror.conformance.test.ts`: direct SQL forces stamps; `persistState` is patched for the enqueue-before-persist cut; lifecycle teardown emulates other cuts. This is a theoretical crash route, not an observed process crash. | Reconcile by revision/content or make enqueue durable with commit. |
+| M3-drain | A flush retains a write enqueued while its previous write is in flight | `enqueue R → flush reads R [gate] → commit W → enqueue W → resume R file write → pending.delete(id)`. W's re-enqueue is discarded; file remains R after debounce and another flush, without a crash. | `mirrorReachability.conformance.test.ts`: real BookMirror with gated getPage; natural different stamps and separately SQL-forced equal stamps; fresh store/mirror reload. Reconcile repairs different stamps only. The equal-stamp variant is a feeder state for M1 if an external actor writes R-based content back. | Track pending generations or only clear the entry consumed by the write. |
+| M6 | Import survives live collaboration checkpoint | Seed and dirty live document → import external snapshot → checkpoint old live document; persisted page loses external snapshot. Requires `OPENBOOK_SERVER_PERSIST` (default off), or explicit `serverPersist: true`, together with a book directory. Zero exposure with default settings. | `mirrorCollab.conformance.test.ts`: import/checkpoint orderings and fresh durable reload; server bootstrap confirms opt-in gating. | Route import through snapshot fence/reseed policy; decide how external snapshots merge with live CRDT edits. |
+
+## Collaboration durability (VER-3, #459)
+
+Audited at `af72550c`. See [the verification policy](README.md#35-known-violations).
+A green `KNOWN VIOLATION` test pins a mechanism, not its prevalence or an assurance
+level. Model-shortest traces are minimal only in their hand-written abstraction;
+implementation witnesses are not globally minimal. C3 concerns **ingested** ops:
+`POST /api/pages/:id/updates` returns 204 without awaiting the persister ingest,
+and production describes that channel as a lossy nudge, not a durability ack.
+
+| ID | Mechanism and trace | Reachable today? | Evidence and limits | Decision needed |
+|---|---|---|---|---|
+| C6 | Checkpoint begins → outer transaction holds PGlite mutex → snapshot fence waits for owning-store work needing that mutex. | **Latent, default off.** Requires `OPENBOOK_SERVER_PERSIST` / `opts.serverPersist`, PGlite, and an `Idempotency-Key` on a snapshot `PUT /api/pages/:id` or existing-page `POST /api/pages`. No shipped client sends that header. A debounce checkpoint or overlapping seed must be in flight; the TTL variant instead requires another expired dirty page during merge finalization. | `collabDeadlock.conformance.test.ts`: real PGlite, exact blocked-task labels, 100 ms settle window. The TTL variant is **one deterministic self-deadlock**, with the other page's `touched = 0` forced by seeding at clock zero. `collab-deadlock.ts` is a hand-written, unbound abstraction (shortest 3 steps); real-code schedules are the implementation evidence. | Choose transaction/fence ordering and transaction-aware checkpoint/load ownership. |
+| C5 (W6 consequence) | Two clients edit and capture snapshots; one confirms its save; the other's stale whole-snapshot PUT overwrites it; `server` merge does not schedule repair; disconnect and reload expose missing edits. | **Yes, default configuration.** Two editors cannot see each other's awareness/relay frames (poll-mode tunnel, partition, join race), or another caller submits a stale whole-page PUT. Server persister is off by default. This is a consequence of W6 last-writer-wins replacement, not an election-agreement failure. | `saver.conformance.test.ts`: two real Y.Docs, two real savers, each authors an edit and saves; awareness is deliberately disconnected, not claimed converged. Store notifications merge as `server`. Confirmation uses the public `onPersisted` callback; reload uses only the final snapshot. Model includes a general stale REST writer, with shortest 7-step witness. | Decide W6 durable merge/version checking, or whether clients must repair later durable regressions. |
+| C3-frozen | Ingest → checkpoint → stale snapshot write pauses inside fence → maintenance drops clean but frozen canonical entry → finalizer finds no union → reload lacks ingested op. | **Opt-in only.** Requires server persister and an overlapping snapshot PUT plus another page's ingest. LRU needs capacity pressure (production fixed at **256**, test bound **1**). TTL needs target idle beyond the production **5-minute TTL** while the write is paused, then another page's ingest triggers the lazy sweep. No idempotency header is required. | `collabPersist.conformance.test.ts`: separate concurrent LRU and TTL variants; TTL advances a controlled clock past expiry during the write. Both `isClean` drop paths lack a frozen check. Cold-page writes are excluded from this test and characterised below. | Decide whether maintenance must retain frozen entries until finalization. |
+| C3-rollback | Ingest → overwrite fence drops canonical doc → outer transaction fails → database rolls back but memory does not → reload lacks pending op. | **Latent, default off.** Requires persister, an `Idempotency-Key` (no shipped client sends it), and a commit-time or response-capture SQL failure after the version-restore route (`POST /api/pages/:id/versions/:vid/restore`) finalizes its fence. A still-open client can re-save; terminal loss requires no such recovery. | `collabDeadlock.conformance.test.ts` injects failure in the callback **where production only returns a value**. It demonstrates rollback asymmetry, not a reproduced production transaction-completion failure or an ordinary reachable route branch. Real PGlite and fresh reload. | Coordinate finalization with commit/rollback if this latent combination is to be supported. |
+
+Accepted behavior and open policy decisions (ordinary characterization tests,
+**not defect claims**):
+
+| ID | Behavior / trace | Reachable today? | Evidence | Decision needed |
+|---|---|---|---|---|
+| C3-shutdown (replaces C3-close) | Ingest → `flushAll()` checkpoint fails → failure logged, dirty cache retained → shutdown exits → reload lacks ingested op. | **Opt-in only.** Persister enabled, dirty cache at shutdown, storage write failure, and no client recovery. Production `server.ts` explicitly accepts best-effort flush failure and continues shutdown. `ServerAuthoritativePersister.close()` has no production caller. | Ordinary `C3 policy characterisation` test calls **`flushAll()`**, verifies its log and retained live entry, then simulates process exit by reloading durable state alone. `close()` is used only for test cleanup. Model's `shutdown.exit` is process-memory loss, not a method call. | **Retry or block shutdown?** Current best-effort behavior is documented. |
+| W6-cold | Clean checkpointed document is evicted → later stale PUT writes directly → old op is absent on reload. | **Yes as W6 last-writer-wins behavior.** Without the persister, ordinary stale whole-page PUT already replaces state. With the opt-in persister, a cold page explicitly follows the same direct-write contract. Test uses capacity 1; production cap is 256. | Ordinary `W6 characterisation` test; `collabPersist.ts:mergeSnapshot` explicitly documents that a cold-page PUT must not manufacture a canonical doc. This assertion was removed from the C3 frozen-entry violation. | W6 product decision; not an independent C3 defect. |
+
+C4 passes its finite model predicates, with mutation probes and selected real-code
+schedules. This does not establish unbounded correctness or PostgreSQL MVCC
+behavior. The dirty-drop C3 mutation now runs against a reduced **passing**
+baseline excluding shutdown and snapshot writers; its shortest failure is
+`ingest → evict/TTL`, so existing C3 failures cannot make that probe vacuous.
+
+## Convergence (VER-4, #463)
+
+| ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
+|----|-----------|-------------------------|--------------|-----------------|
+| C1-MOVE | C1 structural uniqueness (replicas still converge) | Two peers clone/delete/insert the same stable-ID block before delivery; first delivery leaves two live copies. Three events expose it; four complete delivery. `moveBlock` and `moveBlocks` both do this. Entry points include drag/reorder, multi-drag, side-drop into columns, Tab indent, Shift+Tab outdent and Backspace-outdent. Outdent moves every following sibling, so a move of any later sibling also conflicts. Offline/reconnect or poll-mode snapshot exchange suffices; simultaneous gestures are unnecessary. | `blocks.conformance.test.ts` pins exact duplicate histograms for every original op pair; `moveConflicts.conformance.test.ts` pins each move shape and same-target races; `blockIdentity.conformance.test.ts` pins downstream identity damage. | Decide clone/delete conflict semantics. No dedupe/repair occurs in the exercised sync/reload paths. Duplicate React keys collide; `findBlock` returns the first clone, so id-addressed edits/removal can hit the wrong copy (removing the first leaves the edited second). Mtime/author arrays retain duplicate entries but id-keyed maps collapse them; unchanged duplicate snapshots can spuriously advance mtime, and server attribution assigns both copies to the last writer. No fix here. |
+| C1-MOVE-RESURRECT | C1 delete intent (replicas still converge) | `A.removeBlock(a)` concurrently with `B.moveBlock(a)` or indent of `a`, then exchange: the cloned `a` survives and the delete is lost. Two local ops plus one delivery expose it; four events complete delivery. | `moveConflicts.conformance.test.ts`; same-target delete/text remains deleted. Concurrent typing lost during `moveBlocks` is separately labelled an **accepted tradeoff**, as documented in `model.ts`, not a new defect. | Decide delete-versus-clone semantics. No fix here. |
+| C1-TABLE-PROJECTION | C1 server/client projection parity | Seed a 2×2 table; move its first row to index 1; persist. The server uses physical child order, violating its own “byte-identical to a client-saved one” contract. Client and binary reload use render order. | `blockProjection.conformance.test.ts` and `blockSequences.conformance.test.ts` compare full projections after normalizing **only table children**, including column moves and merges. HTML and Markdown use physical row order (wrong row becomes the header); legacy export also trusts child order. SDK table snapshots and MCP's `snapshotTableView` re-sort. | Align table-child projection, including columns/spans. Affects server-persisted JSON with `serverPersist` enabled (default off), especially array-order consumers. Binary reload is unaffected. No fix here. |
+| C1-CANVAS-PROJECTION | C1 server/client projection parity and retained strokes | Seed one variable-pressure stroke and persist: server JSON omits `pointArity`; JSON readers default to 2, quarantine it for disagreeing with variable pressure, and drop the stroke. Client JSON retains it; binary reload restores it. No post-seed edit is needed. Constant-pressure omission is harmless to these readers. | `blockProjection.conformance.test.ts` asserts both `readCanvas` and `readViewerCanvas` diagnostics and surviving shape IDs for constant and variable pressure. Static canvas export uses `readViewerCanvas`, so pressure strokes are dropped there too. | Preserve the canvas codec's discriminant in server-persisted JSON. Gate: server persister enabled via `serverPersist` (default off). No fix here. |
+
+Test basenames above live beside the UI block editor or server persister. These are
+bounded characterisations, not claims about all transports or all downstream UI
+behaviour. Transport triggers are represented by delayed full-state exchange; the
+HTTP polling implementation itself is not run. The React key binding is asserted
+against the actual rendering source; the tests do not mount React. JSON-only reload
+(`update: ''`) is explicitly outside the reload claim: fresh Y.Doc binary application
+and matching state vectors prevent `decodeSnapshot`'s JSON fallback from masking it.
+
+## Access control (VER-5, #462)
+
+| ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
+|----|-----------|-------------------------|--------------|-----------------|
+| A7-DB-ORACLE | A7 existence hiding | Claimed instance, restricted host with database; guest GET existing database → 404 `page not found`, guest GET missing database → 404 `database not found`. | `accessEnumeration.conformance.test.ts`, `KNOWN VIOLATION A7-DB-ORACLE`; `access.ts:requireDbAccess` | All 43 differing pairs (34 database, 9 comment/suggestion) are pinned in `access-oracle-pairs.json`. Decide uniform denial envelopes; then turn reproduction into a guard. |
+| A7-DIRECT | Secondary page agent-edits gate | Owner-bound write PAT; page mode `suggest`; PUT → 403, DELETE → 204; POST restore → 200; comment DELETE → 204; suggestion PATCH → 200 and DELETE → 204, including token-created review items. | `accessTrash.conformance.test.ts`, `KNOWN VIOLATION A7-DIRECT`; `app.ts` DELETE page / POST restore handlers | Decide whether trash/restore and review-item removal/resolution require direct-edit policy and enforce consistently. |
+| A7-MANAGED | Secondary managed-page gate | Managed-page predicate true; owner PUT → 403, POST valid empty Yjs update to `/updates` → 204. | `accessTrash.conformance.test.ts`, `KNOWN VIOLATION A7-MANAGED`; `app.ts` `/updates` | Decide relay policy for managed usage pages; admission only; non-durable unless the server persister is on. Usage figures live in row properties and are unaffected. The relay route’s “Persists NOTHING” comment is stale when the persister is enabled; durable block-document replacement is not claimed here. |
+| A10 | Immediate PAT stream revocation | Open page SSE or `/api/live` using valid PAT → revoke PAT → publish page → existing stream gate admits content. Two sequential endpoint orders per channel; no internal race-schedule claim. | `accessRevocation.conformance.test.ts`, `KNOWN VIOLATION A10`; `access.ts:streamGates`, `store.ts:revokeAgentToken` | Decide stream credential revalidation/termination semantics, then add it without stale allow. |
+
+## Lean proofs (VER-6, #460)
+
 | ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
 |----|-----------|-------------------------|--------------|-----------------|
 

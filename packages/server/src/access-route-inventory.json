@@ -1,0 +1,1174 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/ai/status",
+    "gate": "authenticated",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/config",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/index",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/search",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/tasks",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/generate",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/complete",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/transcribe",
+    "gate": "asset-read+paid-inference",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/models/download",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No configured model download payload; downloads are deliberately stubbed to prevent network activity."
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent/chat",
+    "gate": "inference",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI provider is off; paid inference and successful engine execution are not exercised."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/skills",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/skills",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Fixture lacks a valid skill definition; owner reaches input validation, not successful installation."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ai/skills/:name",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/pricing",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/pricing",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI usage/pricing service is absent; authorized mutation requests stop at 503 unavailable."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/usage",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/usage/retention",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "AI usage/pricing service is absent; authorized mutation requests stop at 503 unavailable."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai/mcp",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ai/mcp",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "MCP configuration service is absent; authorized mutation stops at 503 unavailable."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/mcp/test",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "ALL",
+    "path": "/api/mcp",
+    "gate": "PAT-only",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ],
+    "unexercised": "This finite request lacks the route-specific valid business payload or configured service; no admission is claimed."
+  },
+  {
+    "method": "GET",
+    "path": "/api/plugins",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/plugins",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/plugins/:id",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/plugins/:id",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No plugin is installed and no valid plugin bundle is supplied; install/update/delete admission is unexercised."
+  },
+  {
+    "method": "GET",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/agent-tokens",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/agent-tokens/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Delete path uses a non-token UUID; token-scope denial is checked but successful revocation is not exercised here."
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oauth2/authorize/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/auth/oauth2/callback/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ],
+    "unexercised": "Offline OIDC fixture supplies neither a callback authorization code nor a refresh credential."
+  },
+  {
+    "method": "POST",
+    "path": "/api/auth/oauth2/refresh/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ],
+    "unexercised": "Offline OIDC fixture supplies neither a callback authorization code nor a refresh credential."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/auth/oauth2/refresh/able",
+    "gate": "public-oidc",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ],
+    "unexercised": "Offline OIDC fixture supplies neither a callback authorization code nor a refresh credential."
+  },
+  {
+    "method": "GET",
+    "path": "/health",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:pageId/forms/:formId/submissions",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/pages/:id/properties",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:pageId/forms/:formId/uploads",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+  },
+  {
+    "method": "POST",
+    "path": "/api/assets",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/assets/:id",
+    "gate": "asset-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/updates",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/updates/apply",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate."
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/sync",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/awareness",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/awareness",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/backlinks",
+    "gate": "page-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/page-graph",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/versions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/versions/:vid",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/versions/:vid/restore",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/move",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/pages/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/maintenance/compact",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "App is not configured as embedded; compaction refuses with 409 after the create gate."
+  },
+  {
+    "method": "GET",
+    "path": "/api/export",
+    "gate": "admin",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/import",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/instance",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/instance",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/members",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/members",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/members/:id",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/members/:id",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "No valid roster mutation target/input is supplied; authorized requests reach validation or missing-member lookup."
+  },
+  {
+    "method": "GET",
+    "path": "/api/library/sync",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/library/sync",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Roster controller is absent; authorized sync requests stop at 501 unavailable."
+  },
+  {
+    "method": "GET",
+    "path": "/api/workspace/sync",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/workspace/sync",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Roster controller is absent; authorized sync requests stop at 501 unavailable."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/pages/:id/acl",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/visibility",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/visibility",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/agent-edits",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/pages/:id/agent-edits",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/edits",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/backups",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/backups",
+    "gate": "owner",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
+  },
+  {
+    "method": "POST",
+    "path": "/api/backups/run",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Backup controller is absent; authorized requests stop at the explicit 501 unavailable response."
+  },
+  {
+    "method": "GET",
+    "path": "/api/trash",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/restore",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/trash/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/trash",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate."
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id",
+    "gate": "database-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/databases/:id",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-read",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/databases/:databaseId/views/:viewId/capability",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate."
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/form",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/uploads",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:databaseId/views/:viewId/submissions",
+    "gate": "capability",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/databases/:id",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/database",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id/rows",
+    "gate": "database-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/databases/:id/rows",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/api/databases/:id/rows/order",
+    "gate": "database-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/databases/:id/rows/:rowId",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger",
+    "gate": "create",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/restore-section",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Fixture does not supply a valid empty-target ledger restore section; admin denial remains checked."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/accounts",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/accounts",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "A real account is seeded; generic body lacks valid account creation/update fields."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/accounts/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/accounts/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "A real account is seeded; generic body lacks valid account creation/update fields."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/transactions",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/ledger/transactions/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions/:id/post",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/transactions/:id/reverse",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no transaction is seeded and no balanced draft is supplied; business admission is unexercised."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ledger/postings/:id/cleared",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no posting target or valid cleared-state payload is seeded."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/reconciliations",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/reconciliations/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/ledger/reconciliations/:id",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "PUT",
+    "path": "/api/ledger/reconciliations/:id/postings/:postingId",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/finish",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/reopen",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/reconciliations/:id/abandon",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no reconciliation/posting target or valid reconciliation input is seeded."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/periods",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/periods",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no closed period or valid close-period input is seeded."
+  },
+  {
+    "method": "POST",
+    "path": "/api/ledger/periods/:id/reopen",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "Ledger is initialized but no closed period or valid close-period input is seeded."
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/export.csv",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/export.beancount",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/verify",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/ledger/audit",
+    "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/suggestions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/suggestions",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/suggestions/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/suggestions/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/comments",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/comments",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/comments/:id",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/live",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/stream",
+    "gate": "enumeration",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/stream",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/databases/:id/stream",
+    "gate": "database-read",
+    "enumeration": true,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/*",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ],
+    "unexercised": "Static UI directory is intentionally empty; wildcard delivery returns 404 and has no authorization gate."
+  }
+]

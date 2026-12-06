@@ -1,0 +1,61 @@
+import type { PrincipalClass } from './accessFixture';
+export interface Route {
+  method: string;
+  path: string;
+  gate: string;
+  enumeration: boolean;
+  patScopes: string[];
+  unexercised?: string;
+}
+export type Outcome = {
+  kind: 'admitted';
+} | {
+  kind: 'gate-denied';
+  status: number;
+  error: string;
+};
+const admitted: Outcome = { kind: 'admitted' };
+const denied = (status: number, error: string): Outcome => ({ kind: 'gate-denied', status, error });
+const readers = ['reader', 'writer', 'admin', 'owner', 'local', 'read-pat', 'write-pat'];
+const writers = ['writer', 'admin', 'owner', 'local', 'read-pat', 'write-pat'];
+const admins = ['admin', 'owner', 'local'];
+const creators = [...admins, 'read-pat', 'write-pat'];
+const page = (who: PrincipalClass, {write}: {write: boolean}): Outcome => !readers.includes(who)
+  ? denied(404, 'page not found')
+  : write && !writers.includes(who)
+    ? denied(403, 'you do not have write access to this page') : admitted;
+// Independent declaration: this table is not generated from observed responses.
+export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcome> = {
+  'page-read': (who) => page(who, {write: false}),
+  'page-write': (who) => page(who, {write: true}),
+  'database-read': (who) => page(who, {write: false}),
+  'database-write': (who) => page(who, {write: true}),
+  ledger: (who, route) => page(who, {write: route.method !== 'GET'}),
+  'asset-read': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
+  'asset-read+paid-inference': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
+  authenticated: (who) => who === 'guest' ? denied(401, 'sign in to view this on this instance') : admitted,
+  create: (who) => creators.includes(who) ? admitted : denied(403, 'you do not have write access on this instance'),
+  admin: (who) => admins.includes(who) ? admitted
+    : denied(403, 'only the instance owner or an admin can export or import the whole library'),
+  roster: (who) => admins.includes(who) ? admitted
+    : denied(403, 'only the instance owner or an admin can manage the roster'),
+  owner: (who) => ['owner', 'local'].includes(who) ? admitted
+    : denied(403, 'only the instance owner can change host-sensitive configuration'),
+  'PAT-only': (who) => who.endsWith('-pat') ? admitted : denied(401, 'unauthorized'),
+  capability: () => denied(404, 'form not found'),
+  // Provider off: paid-inference admission itself is not exercised.
+  inference: () => admitted,
+  enumeration: () => admitted,
+  public: () => admitted,
+  'public-oidc': () => admitted,
+};
+export function expectedOutcome(route: Route, who: PrincipalClass): Outcome {
+  if (who.endsWith('-pat') && !route.patScopes.includes(who === 'read-pat' ? 'read' : 'write')) {
+    return denied(403, 'this agent token is not permitted to access this resource');
+  }
+  if (who === 'guest' && !['GET', 'HEAD', 'OPTIONS'].includes(route.method)
+    && !['capability', 'public-oidc'].includes(route.gate)) {
+    return denied(403, 'guest access is read-only on this instance');
+  }
+  return gates[route.gate]!(who, route);
+}
