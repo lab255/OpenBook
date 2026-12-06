@@ -2753,15 +2753,25 @@ export class PageStore {
         if (parentId) pages.push(parentId);
         return {pages, databases: [], policy: [id, ...plan.filter(row => row.crosses).map(row => row.id)]};
       }, async (store, policy) => {
+        // Readability is decided before membership, with one status and message,
+        // so a refusal never tells the token whether an id it cannot read is a
+        // live child of the destination. A sibling the token cannot read may be
+        // neither named, rewritten nor passed.
+        const readable = await store.agentOrderReader(author);
+        const unreadable = new HTTPException(403, {
+          message: 'Cannot reorder pages this token cannot read; omit orderedIds to move the page without reordering its siblings',
+        });
+        for (const key of orderedIds) {
+          if (key !== id && !await readable(key)) throw unreadable;
+        }
         const live = new Set([id, ...plan.map(row => row.id)]);
         if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(key => !live.has(key))) {
-          throw new HTTPException(400, {message: 'Page order must contain unique live siblings'});
+          throw new HTTPException(400, {
+            message: 'Page order must contain unique live siblings; list pages again and retry',
+          });
         }
-        // A sibling the token cannot read may be neither rewritten nor passed.
         for (const row of plan) {
-          if ((row.written || row.crosses) && !await store.canReadPage(author, row.id)) {
-            throw new HTTPException(403, {message: 'Cannot reorder inaccessible pages'});
-          }
+          if ((row.written || row.crosses) && !await readable(row.id)) throw unreadable;
         }
         await store.requireAgentEditSet(store.db, policy);
         // The human path owns the ledger, existence and cycle rules and the parent
@@ -3031,6 +3041,14 @@ export class PageStore {
       }
     }
     throw new HTTPException(409, {message: 'Concurrent page changes prevented the operation; retry the request'});
+  }
+
+  /** Read check for ids a token supplies in an order. Anything that is not a page
+   * id this token can read answers false, malformed ids included. */
+  private async agentOrderReader(author: Principal): Promise<(key: unknown) => Promise<boolean>> {
+    const base = await this.accessBase(author);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    return async (key) => typeof key === 'string' && uuid.test(key) && this.canReadPage(author, key, base);
   }
 
   private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
@@ -3618,8 +3636,19 @@ export class PageStore {
         return {pages, databases: databases.map(d => d.id), policy: pages};
       }, async (store, policy) => {
         const rows = await store.db.query<{id: string}>('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [databaseId]);
+        // As in the token branch of movePage: readability first, one answer.
+        const readable = await store.agentOrderReader(author);
+        for (const key of orderedIds) {
+          if (!await readable(key)) {
+            throw new HTTPException(403, {
+              message: 'Cannot reorder rows this token cannot read; list rows again and send only those ids',
+            });
+          }
+        }
         if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(id => !rows.some(r => r.id === id))) {
-          throw new HTTPException(400, {message: 'Row order must contain unique live rows of this database'});
+          throw new HTTPException(400, {
+            message: 'Row order must contain unique live rows of this database; list rows again and retry',
+          });
         }
         await store.requireAgentEditSet(store.db, policy);
         return store.reorderRows(databaseId, orderedIds);

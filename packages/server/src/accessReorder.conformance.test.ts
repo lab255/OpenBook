@@ -192,3 +192,71 @@ for (const code of ['40P01', '40001']) {
     });
   }
 }
+
+test('Y5 an order id the token cannot read gets one refusal, whether or not it is a live child', async () => {
+  const {parent, s1, s2, x} = await siblings();
+  await f.store.setPageVisibility(s1.id, 'restricted');
+  await f.store.setPageVisibility(s2.id, 'restricted');
+  const foreign = await f.page();
+  // The writer fixture normally has a grant; remove it for this foreign page.
+  await f.db.query('DELETE FROM page_acl WHERE page_id = $1', [foreign.id]);
+  const trashed = await f.store.upsertPage({parentId: parent.id, data: snapshot});
+  await f.store.setPageVisibility(trashed.id, 'restricted');
+  await f.store.deletePage(trashed.id);
+  const token = await f.mint('write', 'writer');
+  const app = f.app();
+  const move = async (orderedIds?: unknown[]) => {
+    const response = await app.request(`/api/pages/${x.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...token.headers},
+      body: JSON.stringify({parentId: parent.id, ...(orderedIds ? {orderedIds} : {})}),
+    });
+    return {status: response.status, body: await response.text()};
+  };
+  const before = await order(parent.id);
+  // Live unreadable child (unchanged index), unreadable foreign page, unreadable
+  // trashed child, an id that names no page, and values that are not page ids.
+  const refusals = [];
+  for (const key of [s1.id, foreign.id, trashed.id, '00000000-0000-4000-8000-00000000dead', 'not-a-page-id', 7]) {
+    refusals.push(await move(key === s1.id ? [s1.id, x.id] : [x.id, key]));
+  }
+  for (const refusal of refusals) expect(refusal).toEqual(refusals[0]);
+  expect(refusals[0].status).toBe(403);
+  expect(refusals[0].body).toContain('omit orderedIds');
+  expect(await order(parent.id)).toEqual(before);
+  // The remedy the message names works for the same token.
+  expect((await move()).status).toBe(200);
+  expect(await order(parent.id)).toEqual(before);
+});
+
+test('Y5 a readable id that is not a live sibling is still a 400 that says to list again', async () => {
+  const {parent, s1, x} = await siblings();
+  const elsewhere = await f.page();
+  const response = await f.app().request(`/api/pages/${x.id}/move`, {method: 'PUT',
+    headers: {'Content-Type': 'application/json', ...f.headers['write-pat']},
+    body: JSON.stringify({parentId: parent.id, orderedIds: [s1.id, x.id, elsewhere.id]}),
+  });
+  expect(response.status).toBe(400);
+  // `movePageTool` in the SDK recognises this phrase to list again and retry once.
+  expect(await response.text()).toContain('Page order must contain unique live siblings; list pages again');
+});
+
+test('Y5 row order ids the token cannot read get one refusal', async () => {
+  const host = await f.page();
+  await f.store.setPageAgentEdits(host.id, 'direct');
+  const db = await f.store.createDatabase({pageId: host.id});
+  const row = await f.store.createRow(db.id, {});
+  await f.store.setPageAgentEdits(row.id, 'direct');
+  const foreign = await f.page();
+  await f.db.query('DELETE FROM page_acl WHERE page_id = $1', [foreign.id]);
+  const token = await f.mint('write', 'writer');
+  const refusals = [];
+  for (const key of [foreign.id, '00000000-0000-4000-8000-00000000dead', 'not-a-page-id']) {
+    const response = await f.app().request(`/api/databases/${db.id}/rows/order`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json', ...token.headers}, body: JSON.stringify({orderedIds: [row.id, key]}),
+    });
+    refusals.push({status: response.status, body: await response.text()});
+  }
+  for (const refusal of refusals) expect(refusal).toEqual(refusals[0]);
+  expect(refusals[0].status).toBe(403);
+  expect(refusals[0].body).toContain('list rows again');
+  expect((await new PageStore(f.db).listRows(db.id)).map(r => r.id)).toEqual([row.id]);
+});

@@ -173,10 +173,21 @@ export function buildMovePlan(pages: PageMeta[], input: PageToolMoveInput): {par
   return {parentId: input.parentId, orderedIds: siblings};
 }
 
+/** The server's refusal of an agent token's order that names a page which is no
+ * longer a live sibling under the destination (trashed or moved since the list). */
+const STALE_PAGE_ORDER = /Page order must contain unique live siblings/;
+
 export async function movePageTool(store: PageToolStore, input: PageToolMoveInput): Promise<StoredPage> {
   await page(store, input.pageId);
-  const move = buildMovePlan(await store.listPages(), input);
-  const moved = await store.movePage(input.pageId, move);
+  const attempt = async () => store.movePage(input.pageId, buildMovePlan(await store.listPages(), input));
+  let moved: StoredPage | null;
+  try {
+    moved = await attempt();
+  } catch (error) {
+    // The sibling list was read before the move was sent. List again, once.
+    if (!(error instanceof Error) || error instanceof PageToolError || !STALE_PAGE_ORDER.test(error.message)) throw error;
+    moved = await attempt();
+  }
   if (!moved) throw new PageToolError('invalid_move', 'The move was refused.');
   return moved;
 }
