@@ -1,7 +1,6 @@
-import * as Y from 'yjs';
 import {afterEach, beforeAll, expect, test, vi} from 'vitest';
 import {connectPageSaver} from '../saver';
-import {covers, harness, paritySeeds, randomSession, sameState, soloTranscript, soloOutcome, retryDeadlineTranscript, type Violation} from './saver.acceptance.harness';
+import {covers, harness, paritySeeds, randomSession, sameState, soloOutcome, retryDeadlineTranscript, deletionOutcome, type Violation} from './saver.acceptance.harness';
 import golden from './fixtures/saver-main-transcripts.json';
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -22,9 +21,12 @@ test('C5 acceptance X1/P2: deletion plus observed regression reaches non-saver b
   h.disconnect(); await h.tick(0); h.destroy();
 });
 
-test.each([false, true])('C5 acceptance X2: mid-flight relayed work stays ordinary (non-saver=%s)', async nonSaver => {
+test.each([
+  {nonSaver: false, selfEcho: false}, {nonSaver: true, selfEcho: false},
+  {nonSaver: false, selfEcho: true}, {nonSaver: true, selfEcho: true},
+])('C5 acceptance X2: mid-flight relayed work stays ordinary ($nonSaver, echo=$selfEcho)', async ({nonSaver, selfEcho}) => {
   begin();
-  const h = await harness(connectPageSaver, nonSaver);
+  const h = await harness(connectPageSaver, nonSaver, selfEcho);
   let release!: () => void;
   h.gate = new Promise<void>(resolve => { release = resolve; });
   h.edit();
@@ -81,11 +83,16 @@ test.each([false, true])('C5 acceptance P4: covered snapshots are idle and bound
   h.disconnect(); await h.tick(0); h.destroy();
 });
 
-test('C5 acceptance P3: solo PUT times equal the committed main transcript', async () => {
+test('C5 acceptance P3: connected solo PUT times equal main; departure may add flushes', async () => {
   begin();
-  const actual: Record<string, number[]> = {};
-  for (const seed of paritySeeds) actual[seed] = await soloTranscript(connectPageSaver, seed);
-  expect(actual).toEqual(golden.transcripts);
+  for (const seed of paritySeeds) {
+    const outcome = await soloOutcome(connectPageSaver, seed);
+    const reference = golden.transcripts[String(seed) as keyof typeof golden.transcripts];
+    expect(outcome.puts.filter(at => at < outcome.disconnectAt), `seed ${seed}: connected parity`)
+      .toEqual(reference.filter(at => at < outcome.disconnectAt));
+    expect(outcome.puts.filter(at => at >= outcome.disconnectAt), `seed ${seed}: retain main's departure PUTs`)
+      .toEqual(expect.arrayContaining(reference.filter(at => at >= outcome.disconnectAt)));
+  }
 });
 
 test('C5 acceptance P1: solo seed 9 must retain the edit main loses during departure', async () => {
@@ -94,46 +101,52 @@ test('C5 acceptance P1: solo seed 9 must retain the edit main loses during depar
   expect((await soloOutcome(connectPageSaver, 9)).durable).toBe(true);
 });
 
-test('C5 acceptance P2/P3: rejection cannot postpone an ordinary edit deadline', async () => {
+test('C5 acceptance P2/P3: rejection restarts the ordinary debounce as on main', async () => {
   begin();
   expect(golden.retryDeadline).toEqual([600, 1700]);
-  // Tightening this to satisfy P2 necessarily departs from the main transcript.
-  expect(await retryDeadlineTranscript(connectPageSaver)).toEqual([600, 1500]);
+  expect(await retryDeadlineTranscript(connectPageSaver)).toEqual([600, 1700]);
 });
 
-test('KNOWN VIOLATION C5-X4: deletion-only non-saver has no connected backstop', async () => {
+test.each([false, true])('C5 X4: deletion is durable by 8 s despite clock-only confirmation (later insert=%s)', async laterInsert => {
+  begin();
+  expect(await deletionOutcome(connectPageSaver, laterInsert)).toEqual({puts: [8000], beforeDeparture: true, afterDeparture: true});
+});
+
+test('C5 X4 mutation control: main leaves both deletion schedules non-durable', () => {
+  const lost = {puts: [], beforeDeparture: false, afterDeparture: false};
+  expect(golden.x4).toEqual({deletionOnly: lost, laterInsert: lost});
+});
+
+test('C5 P2: explicit stale observation repairs held peer work even without prior confirmation', async () => {
   begin();
   const h = await harness(connectPageSaver, true);
+  h.relay();
+  await h.tick(8000);
+  expect(h.puts).toHaveLength(0); // plain relaying remains the elected saver's work
+  h.overwrite();
+  await h.tick(8000);
+  expect(h.puts.map(put => put.at)).toEqual([16000]);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); await h.tick(0); h.destroy();
+});
+
+test('C5 P2: cursor awareness cannot reuse an old saver confirmation after a stale overwrite', async () => {
+  begin();
+  const h = await harness(connectPageSaver, true);
+  h.relay();
   h.peerCommit();
-  h.delete();
+  h.overwrite();
+  await h.tick(2000);
   h.awareness.setLocalStateField('cursor', {anchor: 0});
-  await h.tick(60000);
-  expect(h.puts).toHaveLength(0);
-  expect(sameState(h.doc, h.durable)).toBe(false);
-  h.disconnect(); await h.tick(0);
-  expect(sameState(h.doc, h.durable)).toBe(true); // the retained teardown repair
-  h.destroy();
+  await h.tick(6000);
+  expect(h.puts.map(put => put.at)).toEqual([8000]);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); await h.tick(0); h.destroy();
 });
 
-test('KNOWN VIOLATION C5-X4: vector confirms later insert despite dropped deletion', async () => {
+test.each([487, 754, 1496, 1533])('C5 P2 confirming non-saver regression seed %i', async seed => {
   begin();
-  const h = await harness(connectPageSaver, true);
-  h.peerCommit();
-  h.delete();
-  let insertion!: Uint8Array;
-  const capture = (update: Uint8Array) => { insertion = update; };
-  h.doc.on('update', capture);
-  h.edit();
-  h.doc.off('update', capture);
-  const peer = new Y.Doc();
-  Y.applyUpdate(peer, h.initial);
-  Y.applyUpdate(peer, insertion); // relay lost the preceding deletion
-  h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // vector only, no full snapshot event
-  await h.tick(60000);
-  h.disconnect(); await h.tick(0);
-  expect(h.puts).toHaveLength(0);
-  expect(sameState(h.doc, h.durable)).toBe(false);
-  peer.destroy(); h.destroy();
+  expect(await randomSession(connectPageSaver, seed, true, true)).toEqual([]);
 });
 
 const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';

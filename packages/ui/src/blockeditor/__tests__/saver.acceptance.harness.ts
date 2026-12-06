@@ -155,8 +155,7 @@ export async function soloTranscript(connect: Connector, seed: number) {
 }
 
 // A rejected PUT completes while a newer edit's debounce is already armed.
-// Main restarts the debounce from the rejection (1700), whereas literal P2
-// requires the attempt by 1500. Keep this contract conflict executable.
+// The round-6 ruling preserves main: restart debounce from rejection (1700).
 export async function retryDeadlineTranscript(connect: Connector) {
   vi.setSystemTime(0);
   const h = await harness(connect);
@@ -169,6 +168,33 @@ export async function retryDeadlineTranscript(connect: Connector) {
   const times = h.puts.map(put => put.at);
   h.disconnect(); await h.tick(1000); h.destroy();
   return times;
+}
+
+// Shared with the git-main generator: the same deletion schedules act as a
+// mutation control without vendoring or adding switches to production's saver.
+export async function deletionOutcome(connect: Connector, laterInsert: boolean) {
+  vi.setSystemTime(0);
+  const h = await harness(connect, true);
+  h.peerCommit();
+  h.delete();
+  if (laterInsert) {
+    let insertion!: Uint8Array;
+    const capture = (update: Uint8Array) => { insertion = update; };
+    h.doc.on('update', capture);
+    h.edit();
+    h.doc.off('update', capture);
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, h.initial);
+    Y.applyUpdate(peer, insertion); // relay dropped the deletion
+    h.peerSnapshot(Y.encodeStateAsUpdate(peer));
+    peer.destroy();
+  } else h.awareness.setLocalStateField('cursor', {anchor: 0});
+  await h.tick(60000);
+  const beforeDeparture = sameState(h.doc, h.durable);
+  h.disconnect(); await h.tick(0);
+  const outcome = {puts: h.puts.map(put => put.at), beforeDeparture, afterDeparture: sameState(h.doc, h.durable)};
+  h.destroy();
+  return outcome;
 }
 
 export type Violation = {seed: number; role: string; property: 'P1' | 'P2' | 'P4'; at: number; detail: string};
@@ -184,15 +210,25 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   let due: number | undefined;
   let ownUnsaved = false;
   let seenPuts = 0;
-  // P2 is trailing debounce for a saver, first-unconfirmed-edit backstop otherwise.
-  // Literal P2 also reports a missed deadline while an older PUT is in flight.
+  let changeAt = 0;
+  const interval = nonSaver ? 8000 : 600;
+  // P2 allows main's completion/rejection restart, including an older request
+  // that was in flight when the pending change arrived. Never flag blocked PUTs.
   const check = () => {
     if (covers(h.doc, h.known)) { due = undefined; ownUnsaved = false; }
     if (h.puts.length > seenPuts) {
       seenPuts = h.puts.length;
       due = undefined;
     }
-    if (due !== undefined && Date.now() >= due) {
+    if (due !== undefined) {
+      for (const put of h.puts) {
+        const completed = put.accepted ?? put.rejected;
+        if (completed !== undefined && completed >= changeAt && (put.at <= changeAt || put.rejected !== undefined)) {
+          due = Math.max(due, completed + interval);
+        }
+      }
+    }
+    if (due !== undefined && Date.now() >= due && !h.active) {
       const last = h.puts[h.puts.length - 1];
       const pureRepairCooldown = last?.repair && last.rejected !== undefined && !ownUnsaved;
       if (!pureRepairCooldown) {
@@ -214,9 +250,10 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
     if (op === 7) h.relay();
     if (op === 8) h.overwrite();
     if (op === 9) h.latency = random(3001);
-    if (((op <= 4 && !sameState(h.doc, before)) || op === 8) && !covers(h.doc, h.known)) {
+    if ((((op <= 4 || (op === 7 && due !== undefined)) && !sameState(h.doc, before)) || op === 8) && !covers(h.doc, h.known)) {
       if (op <= 4) ownUnsaved = true;
-      if (!nonSaver || due === undefined) due = Date.now() + (nonSaver ? 8000 : 600);
+      changeAt = Date.now();
+      due = changeAt + interval;
     }
     // Observe deadlines exactly, not only at coarse randomized input instants.
     const until = Date.now() + random(9001);

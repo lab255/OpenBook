@@ -401,5 +401,17 @@
   "retryDeadline": [
     600,
     1700
-  ]
+  ],
+  "x4": {
+    "deletionOnly": {
+      "puts": [],
+      "beforeDeparture": false,
+      "afterDeparture": false
+    },
+    "laterInsert": {
+      "puts": [],
+      "beforeDeparture": false,
+      "afterDeparture": false
+    }
+  }
 }
