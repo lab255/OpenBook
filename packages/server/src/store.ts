@@ -1,4 +1,4 @@
-import {PageTrashedError} from '@book.dev/sdk';
+import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {encodeServerBlockDoc} from './collabPersist';
 import {HTTPException} from 'hono/http-exception';
@@ -2832,6 +2832,13 @@ export class PageStore {
     )).map(row => row.id);
   }
 
+  async restoredDependents(id: string): Promise<StoredPage[]> {
+    const ids = await this.dependentPageIds(id);
+    return (await this.db.query<PageRow>(
+      `SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`, [ids],
+    )).map(pageFromRow);
+  }
+
   /** Update only a page's name, leaving its data untouched. */
   async renamePage(id: string, name: string | null): Promise<StoredPage | null> {
     await this.assertNotLedgerPage(id); // LGR-3 (an account rename goes through the ledger API)
@@ -2995,39 +3002,45 @@ export class PageStore {
     await this.assertNotLedgerPage(id);
     const rows = await this.pageWriteTx(async (tx) => {
       await this.assertRowHostLiveTx(tx, id);
-      // Lock the entire current subtree before the UPDATE's fresh statement
-      // snapshot. A child can commit while an earlier lock is awaited: repeat
-      // until every discovered destination is pinned against new attachments.
-      const locked = new Set<string>();
-      for (;;) {
-        const subtree = await tx.query<{id: string}>(
-          `WITH RECURSIVE subtree AS (
-             SELECT id FROM pages WHERE id = $1
-             UNION SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
-             JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
-           ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id ORDER BY p.id FOR UPDATE OF p`, [id],
-        );
-        const added = subtree.some(row => !locked.has(row.id));
-        for (const row of subtree) locked.add(row.id);
-        if (!added) break;
-      }
-      return tx.query<{id: string}>(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION
-           SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
-             JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
-         )
-         UPDATE pages SET deleted_at = now()
-         WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL
-         RETURNING id`,
-        [id],
-      );
+      const root = await tx.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = $1', [id]);
+      if (!root.length || root[0].deleted_at != null) return [];
+      return this.trashPagesTx(tx, [id]);
     });
     // Trashing a page removes it from every reader's view — invalidate the live
     // read-gate cache so an open relay stops emitting its updates (Collab T1).
     if (rows.length > 0) this.bumpAccess();
     return rows.length > 0;
+  }
+
+  private async trashPagesTx(tx: Db, ids: string[]): Promise<{id: string}[]> {
+    // Lock the entire current subtree before the UPDATE's fresh statement
+    // snapshot. A child can commit while an earlier lock is awaited: repeat
+    // until every discovered destination is pinned against new attachments.
+    const locked = new Set<string>();
+    for (;;) {
+      const subtree = await tx.query<{id: string}>(
+        `WITH RECURSIVE subtree AS (
+           SELECT id FROM pages WHERE id = ANY($1::uuid[])
+           UNION SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
+           JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
+         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id ORDER BY p.id FOR UPDATE OF p`, [ids],
+      );
+      const added = subtree.some(row => !locked.has(row.id));
+      for (const row of subtree) locked.add(row.id);
+      if (!added) break;
+    }
+    return tx.query<{id: string}>(
+      `WITH RECURSIVE subtree AS (
+         SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+         UNION
+         SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
+           JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
+       )
+       UPDATE pages SET deleted_at = now()
+       WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL
+       RETURNING id`,
+      [ids],
+    );
   }
 
   /**
@@ -3040,9 +3053,8 @@ export class PageStore {
    * original name — even when a live page created meanwhile carries the same one.
    */
   async restorePage(id: string): Promise<StoredPage | null> {
-    const ok = await this.db.begin(async (tx) => {
-      const membership = await tx.query<{database_id: string | null}>('SELECT database_id FROM pages WHERE id = $1', [id]);
-      if (membership[0]?.database_id) await this.assertDatabaseHostLiveTx(tx, membership[0].database_id);
+    const ok = await this.pageWriteTx(async (tx) => {
+      await this.assertTrashRootTx(tx, id);
 
       const root = await tx.query<{deleted_at: Date | string | null}>(
         'SELECT deleted_at FROM pages WHERE id = $1',
@@ -3069,22 +3081,42 @@ export class PageStore {
     return ok ? this.getPage(id) : null;
   }
 
+  private async assertTrashRootTx(tx: Db, id: string): Promise<void> {
+    try { await this.assertRowHostLiveTx(tx, id); }
+    catch (error) {
+      if (error instanceof PageTrashedError) throw new TrashOperationBlockedError('ancestor');
+      throw error;
+    }
+  }
+
+  /** All trashed dependents, including those reached through database hosts. */
+  private trashDependentsSql(): string {
+    return `WITH RECURSIVE dependents(id) AS (
+      SELECT child.id FROM pages root LEFT JOIN databases d ON d.page_id = root.id
+      JOIN pages child ON child.parent_id = root.id OR child.database_id = d.id
+      WHERE root.deleted_at IS NOT NULL
+      UNION
+      SELECT child.id FROM dependents a LEFT JOIN databases d ON d.page_id = a.id
+      JOIN pages child ON child.parent_id = a.id OR child.database_id = d.id
+    )`;
+  }
+
   /**
-   * List the trash: trashed pages whose parent isn't itself trashed (the roots
-   * of each deleted subtree), most-recently-deleted first. A row deleted on its
+   * List only independent trash roots across parent and database-host edges
+   * at every depth, most-recently-deleted first. A row deleted on its
    * own appears here (it can be restored back into its database), but rows whose
    * host page was deleted do not — they ride along with the host and reappear
    * when it is restored.
    */
   async listTrash(): Promise<PageMeta[]> {
     const rows = await this.db.query<PageRow>(
-      `SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
+      `${this.trashDependentsSql()}
+       SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
               (p.properties->>'sys_icon') AS icon
        FROM pages p
        LEFT JOIN databases d ON d.page_id = p.id
-       LEFT JOIN pages par ON par.id = p.parent_id
        WHERE p.deleted_at IS NOT NULL
-         AND (p.parent_id IS NULL OR par.deleted_at IS NULL)
+         AND p.id NOT IN (SELECT id FROM dependents)
        ORDER BY p.deleted_at DESC`,
     );
     return rows.map(metaFromRow);
@@ -3098,6 +3130,7 @@ export class PageStore {
     // refuse to hard-delete one under any circumstance.
     await this.assertNotLedgerPage(id);
     return this.pageWriteTx(async tx => {
+      await this.assertTrashRootTx(tx, id);
       const closure = await tx.query<{id: string; deleted_at: unknown}>(
         `WITH RECURSIVE affected(id) AS (
            SELECT id FROM pages WHERE id = $1
@@ -3107,7 +3140,8 @@ export class PageStore {
          ) SELECT p.id, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
            ORDER BY p.id FOR UPDATE OF p`, [id],
       );
-      if (!closure.length || closure.some(row => row.deleted_at == null)) return false;
+      if (!closure.length || closure.find(row => row.id === id)?.deleted_at == null) return false;
+      if (closure.some(row => row.deleted_at == null)) throw new TrashOperationBlockedError('live-descendant');
       return (await tx.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [id])).length > 0;
     });
   }
@@ -3145,12 +3179,15 @@ export class PageStore {
   async purgeExpired(retentionMs: number): Promise<number> {
     const excl = await this.ledgerPurgeExclusion(2);
     const rows = await this.db.query<{id: string}>(
-      `SELECT id FROM pages WHERE deleted_at IS NOT NULL
-         AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`,
+      `${this.trashDependentsSql()} SELECT id FROM pages WHERE deleted_at IS NOT NULL
+         AND id NOT IN (SELECT id FROM dependents) AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`,
       [Math.max(0, Math.trunc(retentionMs)), ...excl.params],
     );
     let count = 0;
-    for (const row of rows) if (await this.purgePage(row.id)) count++;
+    for (const row of rows) {
+      try { if (await this.purgePage(row.id)) count++; }
+      catch (error) { if (!(error instanceof TrashOperationBlockedError)) throw error; }
+    }
     return count;
   }
 
@@ -3193,46 +3230,34 @@ export class PageStore {
       const rule = resolveAutoExpiry(schema);
       if (!rule) continue;
       const cutoffIso = new Date(now.getTime() - rule.days * 86_400_000).toISOString();
-      if (rule.kind === 'created' || rule.kind === 'lastEdited') {
-        // A single bounded UPDATE, scoped to THIS database only.
-        const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
-        const expired = await this.db.query<{id: string}>(
-          `SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz`,
-          [raw.id, cutoffIso],
-        );
-        for (const row of expired) {
-          try { if (await this.deletePage(row.id)) trashed++; }
-          catch (error) { if (!(error instanceof PageTrashedError)) throw error; }
-        }
-        continue;
-      }
-      // date-property basis: the date lives in `pages.properties` (JSONB, not a
-      // comparable column), so scan the database's live rows and parse each value.
-      // Bounded to this database's rows.
-      //
-      // NOTE: date-property expiry is DAY-GRANULAR. `parseDay` normalises the
-      // stored value to a local-midnight Date and compares it against a `cutoffMs`
-      // derived from a UTC `now − days`. Because the day is anchored at local
-      // midnight while the cutoff is a UTC instant, the effective boundary can
-      // shift by up to ~a day relative to a naive UTC-day reading. That coarseness
-      // is acceptable for a retention feature (nothing is hard-deleted — rows only
-      // move to the restorable trash); do not treat it as sub-day-precise.
-      const scan = await this.db.query<{id: string; properties?: Record<string, unknown> | string | null}>(
-        'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL',
-        [raw.id],
-      );
-      const cutoffMs = new Date(cutoffIso).getTime();
-      const expired: string[] = [];
-      for (const r of scan) {
-        const props = parseJson<Record<string, unknown>>(r.properties, {});
-        const day = parseDay(dateStart(props[rule.propertyId]));
-        if (day && day.getTime() <= cutoffMs) expired.push(r.id);
-      }
-      if (expired.length === 0) continue;
-      for (const id of expired) {
-        try { if (await this.deletePage(id)) trashed++; }
-        catch (error) { if (!(error instanceof PageTrashedError)) throw error; }
-      }
+      try {
+        trashed += await this.pageWriteTx(async tx => {
+          await this.assertDatabaseHostLiveTx(tx, raw.id);
+          // Pin the live row set before reading expiry criteria in a fresh
+          // statement snapshot. Concurrent edits cannot expire a freshly saved row.
+          await tx.query('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL ORDER BY id FOR UPDATE', [raw.id]);
+          let expired: string[];
+          if (rule.kind === 'created' || rule.kind === 'lastEdited') {
+            const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
+            expired = (await tx.query<{id: string}>(
+              `SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz`,
+              [raw.id, cutoffIso],
+            )).map(row => row.id);
+          } else {
+            // Date-property expiry retains the existing local-day semantics.
+            const scan = await tx.query<{id: string; properties?: Record<string, unknown> | string | null}>(
+              'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [raw.id],
+            );
+            expired = scan.flatMap(row => {
+              const day = parseDay(dateStart(parseJson<Record<string, unknown>>(row.properties, {})[rule.propertyId]));
+              return day && day.getTime() <= new Date(cutoffIso).getTime() ? [row.id] : [];
+            });
+          }
+          if (!expired.length) return 0;
+          const changed = new Set((await this.trashPagesTx(tx, expired)).map(row => row.id));
+          return expired.filter(id => changed.has(id)).length;
+        });
+      } catch (error) { if (!(error instanceof PageTrashedError)) throw error; }
     }
     // Trashed rows leave every reader's view — invalidate the live read-gate cache
     // (Collab T1), matching deletePage's bumpAccess.

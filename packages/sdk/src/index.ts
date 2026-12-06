@@ -810,4 +810,4 @@ export {
 } from './ledgerBeancountFixture';
 export * from './formSchema';
 
-export {PageTrashedError, isPageTrashedError} from './pageTrash';
+export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';

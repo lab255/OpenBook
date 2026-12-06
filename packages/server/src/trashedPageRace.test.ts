@@ -22,3 +22,7 @@ for (const kind of boundaryRaceWriters) {
 for (const purgeFirst of [true, false]) {
   test(`W1 purge/restore concurrent, purge first=${purgeFirst}`, () => purgeRestoreRace(db, db, purgeFirst));
 }
+
+for (const purgeFirst of [true, false]) {
+  test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, () => purgeRestoreRace(db, db, purgeFirst, true));
+}

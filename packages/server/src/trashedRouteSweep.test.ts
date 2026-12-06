@@ -122,7 +122,6 @@ for (const who of ['owner', 'writer'] as const) {
         if (route.path === '/api/ledger/accounts/:id') body = {name: `Assets:Renamed-${page.id}`};
         const headers = f.headers[who];
         await f.store.deletePage(page.id);
-        if (key === 'DELETE /api/trash/:id' || key === 'DELETE /api/trash') await f.store.restorePage(resource.subpage.id);
         const before = await f.db.query('SELECT * FROM pages WHERE id = $1 OR database_id = $2 ORDER BY id', [page.id, resource.database.id]);
         const effects = await trashEffects(f.db);
         const res = await app.request(path, {
@@ -149,7 +148,7 @@ for (const who of ['owner', 'writer'] as const) {
           expect(await f.store.getPage(page.id)).not.toBeNull();
         }
         if (key === 'DELETE /api/trash/:id' || (key === 'DELETE /api/trash' && who === 'owner')) {
-          expect(await f.db.query('SELECT id FROM pages WHERE id = $1', [page.id])).toHaveLength(1);
+          expect(await f.db.query('SELECT id FROM pages WHERE id = $1', [page.id])).toHaveLength(0);
         }
       }
       awareness.destroy();

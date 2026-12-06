@@ -1,3 +1,4 @@
+import {legacyTrash} from './testUtils/legacyTrash';
 import type {Db} from './dbCore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {PageStore} from './store';
@@ -22,6 +23,15 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+  for (const purgeFirst of [true, false]) {
+    test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {
+      const [writer] = await fixture.participants(1);
+      await purgeRestoreRace(fixture.db, writer!, purgeFirst, true);
+    });
+  }
+  for (const action of ['restore', 'purge', 'repeat'] as const) {
+    test(`Z2 legacy migration ${action}`, () => legacyTrash(fixture.db, action));
+  }
   for (const kind of trashRaceWriters) {
     for (const trashFirst of [true, false]) {
       test(`${kind}, trash launched first=${trashFirst}`, async () => {

@@ -15,7 +15,7 @@ export interface TreeState {
   pages: TreePage[];
   lastTrash: {root: number; before: string} | null;
 }
-export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent' | 'trash-ancestor' | 'live-purge';
+export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent' | 'trash-ancestor' | 'live-purge' | 'restore-dependent';
 export interface TreeOptions {
   pageCount?: number;
   maxDepth?: number;
@@ -126,6 +126,7 @@ export function treeModel({
           }
         }
         add(`trash:${id}`, t => {
+          if (p.stamp !== null) return;
           if (ancestorTrashed(s.pages, id) && fault !== 'trash-ancestor') return;
           if (p.stamp === null) t.lastTrash = {root: id, before: treeProjection(s)};
           for (const child of descendants(s.pages, id)) {
@@ -137,6 +138,7 @@ export function treeModel({
         });
         if (p.stamp !== null) {
           add(`restore:${id}`, t => {
+            if (ancestorTrashed(s.pages, id) && fault !== 'restore-dependent' && fault !== 'live-purge' && fault !== 'trash-ancestor') return;
             const restored = new Set([id]);
             for (let n = 0; n < pageCount; n++) {
               t.pages.forEach((q, child) => {
@@ -151,6 +153,7 @@ export function treeModel({
             }
           });
           add(`purge:${id}`, t => {
+            if (ancestorTrashed(s.pages, id) && fault !== 'live-purge') return;
             if (descendants(s.pages, id).some(child => s.pages[child]!.stamp === null) && fault !== 'live-purge') return;
             for (const child of descendants(s.pages, id)) {
               t.pages[child]!.exists = false;
@@ -193,6 +196,7 @@ export function treeModel({
       W4: (s, a, t) => {
         if (!a.startsWith('restore:')) return true;
         const root = Number(a.split(':')[1]);
+        if (ancestorTrashed(s.pages, root) && JSON.stringify(s.pages) === JSON.stringify(t.pages)) return true;
         const batch = s.pages[root]!.batch;
         const subtree = descendants(s.pages, root);
         return s.pages.every((p, i) =>

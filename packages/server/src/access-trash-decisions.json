@@ -424,11 +424,11 @@
     }
   },
   "DELETE /api/trash/:id": {
-    "decision": "refused",
-    "reason": "Explicit purge is allowed only when its entire FK cascade is stamped trashed; this fixture has an independently restored descendant and must be refused.",
+    "decision": "exempt",
+    "reason": "Explicit purge removes a fully trashed root and its dependencies; live descendants are refused separately in trashLifecycle.test.ts.",
     "status": {
-      "owner": 404,
-      "writer": 404
+      "owner": 204,
+      "writer": 204
     }
   },
   "DELETE /api/trash": {

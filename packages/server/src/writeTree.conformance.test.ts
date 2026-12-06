@@ -103,8 +103,11 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
       await db.query('UPDATE pages SET deleted_at = $2 WHERE id = $1', [row.id, new Date(stamp * 1000)]);
     }
   }
-  if (operation === 'restore') await store.restorePage(id);
-  if (operation === 'purge') await store.purgePage(id);
+  if (operation === 'restore' || operation === 'purge') {
+    const result = operation === 'restore' ? store.restorePage(id) : store.purgePage(id);
+    if (ancestorTrashed(before.pages, n)) await expect(result).rejects.toMatchObject({code: 'trash-blocked'});
+    else await result;
+  }
   if (operation === 'version') {
     const wanted = before.pages[n]!.versions[value];
     const versions = await store.listPageVersions(id);
@@ -120,7 +123,7 @@ test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-s
   const model = treeModel({pageCount: 3, maxDepth: 2});
   const graph = explore(model);
   expect(graph.complete).toBe(true);
-  expect([graph.states, graph.transitions]).toEqual([83, 222]);
+  expect([graph.states, graph.transitions]).toEqual([77, 222]);
   assertHolds(graph);
   type Edge = {action: string; state: TreeState};
   const initial = model.init()[0]!;
@@ -222,7 +225,7 @@ test('W4 distinct-time nested trash stays trashed', async () => {
   expect(await fresh.getPage(ids[2]!)).toBeNull();
 });
 
-test('KNOWN VIOLATION W4-GAP hidden leaf survives restore then retention purges it unseen', async () => {
+test('W4-GAP dependent restore is refused; retention purges only the visible middle root', async () => {
   await seed(3);
   await store.deletePage(ids[1]!);
   await db.query('UPDATE pages SET deleted_at = \'2000-01-01\' WHERE deleted_at IS NOT NULL');
@@ -233,13 +236,15 @@ test('KNOWN VIOLATION W4-GAP hidden leaf survives restore then retention purges 
   const response = await app.request(`/api/pages/${ids[2]}/restore`, {
     method: 'POST', headers: {[CLIENT_HEADER]: '1'},
   });
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({code: 'trash-blocked', reason: 'ancestor'});
   await store.deletePage(ids[0]!);
   await store.restorePage(ids[0]!);
-  const message = 'W4-GAP fixed? Remove the registry row and restore the whole second batch.';
+  const message = 'The prior middle trash batch remains intact and visible.';
   expect(await new PageStore(db).getPage(ids[2]!), message).toBeNull();
   expect(await store.getPage(ids[0]!)).not.toBeNull();
   expect((await store.listTrash()).map(page => page.id), message).not.toContain(ids[2]);
+  expect((await store.listTrash()).map(page => page.id)).toEqual([ids[1]]);
   await store.purgeExpired(0);
-  expect(await db.query('SELECT id FROM pages WHERE id = $1', [ids[2]]), message).toEqual([]);
+  expect(await db.query('SELECT id FROM pages WHERE id = ANY($1)', [[ids[1], ids[2]]]), message).toEqual([]);
 });

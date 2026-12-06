@@ -1,4 +1,5 @@
 import {useCallback, useState} from 'react';
+import {showToast} from '@/components/ui/toast';
 import type {PageMeta} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useConfirm, useTranslation} from '@/providers';
@@ -73,6 +74,8 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
       try {
         await client.purgePage(item.id);
         await refresh();
+      } catch (error) {
+        showToast({message: error instanceof Error ? error.message : String(error)});
       } finally {
         setBusy(null);
       }

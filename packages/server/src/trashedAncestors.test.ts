@@ -20,7 +20,7 @@ for (const operation of ['save', 'rename', 'comment', 'trash', 'nested-database'
   test(`W1 transitive row/host/parent ancestry refuses ${operation}`, async () => {
     const t = await tree();
     await f.store.deletePage(t.host.id);
-    await f.store.restorePage(t.child.id); // lifecycle restore is allowed; inherited trash must still refuse edits
+    await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = ANY($1)', [await f.store.dependentPageIds(t.child.id)]); // legacy independently restored subtree
     expect(await f.store.getPage(t.leaf.id)).not.toBeNull();
     const fresh = new PageStore(f.db);
     const before = await f.db.query('SELECT * FROM pages ORDER BY id');
@@ -39,8 +39,8 @@ for (const operation of ['purgePage', 'emptyTrash', 'purgeExpired'] as const) {
   test(`W1 ${operation} cannot cascade into unstamped rows or sub-pages`, async () => {
     const t = await tree();
     await f.store.deletePage(t.host.id);
-    await f.store.restorePage(t.leaf.id); // explicit lifecycle restore creates a live cascade target
-    if (operation === 'purgePage') await expect(f.store.purgePage(t.host.id)).resolves.toBe(false);
+    await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [t.leaf.id]); // legacy live cascade target
+    if (operation === 'purgePage') await expect(f.store.purgePage(t.host.id)).rejects.toMatchObject({code: 'trash-blocked', reason: 'live-descendant'});
     else if (operation === 'emptyTrash') await f.store.emptyTrash();
     else await f.store.purgeExpired(0);
     expect(await new PageStore(f.db).getPage(t.leaf.id)).not.toBeNull();

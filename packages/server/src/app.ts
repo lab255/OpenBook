@@ -1,4 +1,4 @@
-import {PageTrashedError} from '@book.dev/sdk';
+import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {Hono, type Context} from 'hono';
@@ -2606,10 +2606,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     });
     if (!response.replayed && response.status === 200) {
       const page = response.body as NonNullable<Awaited<ReturnType<typeof store.restorePage>>>;
-      for (const affected of await store.dependentPageIds(page.id)) {
-        const restored = await store.getPage(affected);
-        if (restored) hub.publishPage(restored);
-      }
+      for (const restored of await store.restoredDependents(page.id)) hub.publishPage(restored);
       await broadcastList();
       if (page.databaseId) await broadcastRows(page.databaseId);
       logEdit(c, page.id, 'page.restore', page.name ?? '');
@@ -3688,6 +3685,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
   app.onError((err, c) => {
+    if (err instanceof TrashOperationBlockedError) return c.json({error: err.message, code: err.code, reason: err.reason}, 409);
     if (err instanceof PageTrashedError) {
       // Capability endpoints keep their byte-identical unavailable-form envelope.
       if (/\/forms\/|\/views\/[^/]+\/(form|uploads|submissions)$/.test(c.req.path)) return c.json({error: 'form not found'}, 404);

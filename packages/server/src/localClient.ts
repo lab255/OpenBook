@@ -271,10 +271,7 @@ export class LocalDataClient implements DataClient {
   async restorePage(id: string): Promise<StoredPage | null> {
     const page = await this.store.restorePage(id);
     if (!page) return null;
-    for (const affected of await this.store.dependentPageIds(id)) {
-      const restored = await this.store.getPage(affected);
-      if (restored) this.hub.publishPage(restored);
-    }
+    for (const restored of await this.store.restoredDependents(id)) this.hub.publishPage(restored);
     await this.broadcastList();
     if (page.databaseId) await this.broadcastRows(page.databaseId);
     return page;

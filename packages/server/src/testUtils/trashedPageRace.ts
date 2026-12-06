@@ -164,7 +164,7 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   expect(await new PageStore(db).getPage(host.id)).toBeNull();
 }
 
-export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean): Promise<void> {
+export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean, restoreRoot = false): Promise<void> {
   const store = new PageStore(db);
   const writer = new PageStore(writerDb);
   const host = await store.upsertPage({data: emptyPageSnapshot()});
@@ -176,7 +176,10 @@ export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean
   let restored = false;
   const faults: unknown[] = [];
   const purge = async () => {purged = await store.purgePage(host.id);};
-  const restore = async () => {restored = (await writer.restorePage(child.id)) !== null;};
+  const restore = async () => {
+    try { restored = (await writer.restorePage(restoreRoot ? host.id : child.id)) !== null; }
+    catch (error) { if (restoreRoot || (error as {code?: string}).code !== 'trash-blocked') throw error; }
+  };
   await runConcurrently(purgeFirst ? [purge, restore] : [restore, purge], faults);
   expect(faults).toEqual([]);
   expect(purged && restored).toBe(false);
