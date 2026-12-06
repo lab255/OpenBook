@@ -401,6 +401,7 @@ export const ja: PartialMessages = {
     saving: '保存中…',
     saved: '保存済み',
     saveFailed: '保存できませんでした',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'ページはゴミ箱にあります — 最新の変更は保存されていません'}),
     publishedAt: '公開中 — リンクを知っている人なら誰でも {host} で開けます',
     actions: 'ページ操作',
     delete: 'ゴミ箱へ移動',

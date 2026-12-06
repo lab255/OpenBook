@@ -38,3 +38,30 @@ test('R4 rename keeps its pending title, reports trash, stops retries and resume
   resumePageSaves('title-trash');
   expect(renamePage).toHaveBeenCalledTimes(2);
 });
+
+test('W2 title flush terminates after edit and unmount during the rename', async () => {
+  let resolve!: (page: unknown) => void;
+  renamePage.mockImplementationOnce(() => new Promise(r => {resolve = r;})).mockResolvedValue({name: 'second', updatedAt: '2030'});
+  const mounted = render(<ConnectedPageDocument pageId="title-dispose" />);
+  await act(async () => {props.onTitleChange('first');});
+  const flush = flushPageSaves('title-dispose');
+  await act(async () => {props.onTitleChange('second');});
+  mounted.unmount();
+  resolve({name: 'first', updatedAt: '2030'});
+  await flush;
+  expect(renamePage.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+test('W3 title probes on editing without restore events and bounds live-event retries', async () => {
+  vi.useFakeTimers();
+  renamePage.mockRejectedValueOnce(Object.assign(new Error('trash'), {code: 'page-trashed'})).mockResolvedValue({name: 'latest', updatedAt: '2030'});
+  render(<ConnectedPageDocument pageId="title-probe" />);
+  await act(async () => {props.onTitleChange('first'); await vi.advanceTimersByTimeAsync(600);});
+  await act(async () => {
+    for (let i = 0; i < 20; i++) {resumePageSaves('title-probe'); await vi.advanceTimersByTimeAsync(100);}
+  });
+  expect(renamePage).toHaveBeenCalledTimes(1);
+  await act(async () => {props.onTitleChange('latest'); await vi.advanceTimersByTimeAsync(61000);});
+  expect(renamePage).toHaveBeenCalledTimes(2);
+  expect(renamePage).toHaveBeenLastCalledWith('title-probe', 'latest');
+});

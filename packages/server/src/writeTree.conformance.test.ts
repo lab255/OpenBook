@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, expect, test} from 'vitest';
 import {assertHolds, canonicalKey, explore} from '@book.dev/verify';
-import {treeModel, type TreeState} from '@book.dev/verify/models/write-tree';
+import {ancestorTrashed, treeModel, type TreeState} from '@book.dev/verify/models/write-tree';
 import {CLIENT_HEADER, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -78,7 +78,7 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
   if (operation === 'save') {
     const prior = await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id]);
     const save = store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
-    if (before.pages[n]!.stamp !== null) await expect(save).rejects.toThrow('page is in trash');
+    if (before.pages[n]!.stamp !== null || ancestorTrashed(before.pages, n)) await expect(save).rejects.toThrow('page is in trash');
     else await save;
     if (contentOf(prior[0]!.data as PageSnapshot) === value) {
       expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(prior);
@@ -86,11 +86,12 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
   }
   if (operation === 'move') {
     const move = store.movePage(id, value < 0 ? null : ids[value]!, [id]);
-    if (value >= 0 && before.pages[value]!.stamp !== null) await expect(move).rejects.toThrow('page is in trash');
+    if (ancestorTrashed(before.pages, n) || (value >= 0 && (before.pages[value]!.stamp !== null || ancestorTrashed(before.pages, value)))) await expect(move).rejects.toThrow('page is in trash');
     else await move;
   }
   if (operation === 'trash') {
-    await store.deletePage(id);
+    if (ancestorTrashed(before.pages, n)) await expect(store.deletePage(id)).rejects.toThrow('page is in trash');
+    else await store.deletePage(id);
     const trashed = await db.query<{id: string}>('SELECT id FROM pages WHERE deleted_at IS NOT NULL');
     const expected = after.pages.flatMap((page, i) => page.exists && page.stamp !== null ? [ids[i]] : []);
     expect(trashed.map(row => row.id).sort()).toEqual(expected.sort());
@@ -110,7 +111,7 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
     const snapshots = await Promise.all(versions.map(version => store.getPageVersion(id, version.id)));
     const version = snapshots.find(candidate => contentOf(candidate!.data) === wanted)!;
     const save = store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
-    if (before.pages[n]!.stamp !== null) await expect(save).rejects.toThrow('page is in trash');
+    if (before.pages[n]!.stamp !== null || ancestorTrashed(before.pages, n)) await expect(save).rejects.toThrow('page is in trash');
     else await save;
   }
 }

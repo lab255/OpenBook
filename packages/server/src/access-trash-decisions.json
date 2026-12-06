@@ -24,16 +24,16 @@
     }
   },
   "POST /api/ai/tasks": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "POST /api/ai/generate": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
       "writer": 400
@@ -48,32 +48,32 @@
     }
   },
   "POST /api/ai/transcribe": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ai/models/download": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
       "writer": 403
     }
   },
   "POST /api/agent/chat": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "PUT /api/ai/skills": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 400,
       "writer": 403
@@ -88,24 +88,24 @@
     }
   },
   "PUT /api/ai/pricing": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 503,
       "writer": 403
     }
   },
   "PUT /api/ai/usage/retention": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 503,
       "writer": 403
     }
   },
   "PUT /api/ai/mcp": {
-    "decision": "exempt",
-    "reason": "Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Service/configuration or inference endpoint; page-writing tools still use guarded store methods. Provider is off in this fixture.",
     "status": {
       "owner": 503,
       "writer": 403
@@ -120,32 +120,32 @@
     }
   },
   "ALL /api/mcp": {
-    "decision": "exempt",
-    "reason": "Transport dispatch requires a PAT; nested page tools use guarded DataClient/store methods.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Transport dispatch requires a PAT; nested page tools use guarded DataClient/store methods.",
     "status": {
       "owner": 401,
       "writer": 401
     }
   },
   "POST /api/plugins": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 400,
       "writer": 403
     }
   },
   "PATCH /api/plugins/:id": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 400,
       "writer": 403
     }
   },
   "DELETE /api/plugins/:id": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 404,
       "writer": 403
@@ -168,24 +168,24 @@
     }
   },
   "DELETE /api/agent-tokens/:id": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 404,
       "writer": 403
     }
   },
   "POST /api/auth/oauth2/refresh/able": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 401,
       "writer": 401
     }
   },
   "DELETE /api/auth/oauth2/refresh/able": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 401,
       "writer": 401
@@ -304,8 +304,8 @@
     }
   },
   "POST /api/maintenance/compact": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 409,
       "writer": 403
@@ -328,40 +328,40 @@
     }
   },
   "POST /api/members": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 400,
       "writer": 403
     }
   },
   "PATCH /api/members/:id": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 400,
       "writer": 403
     }
   },
   "DELETE /api/members/:id": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 404,
       "writer": 403
     }
   },
   "POST /api/library/sync": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 501,
       "writer": 403
     }
   },
   "POST /api/workspace/sync": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 501,
       "writer": 403
@@ -400,16 +400,16 @@
     }
   },
   "PUT /api/backups": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 501,
       "writer": 403
     }
   },
   "POST /api/backups/run": {
-    "decision": "exempt",
-    "reason": "Instance administration or service operation; no page target is mutated.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
     "status": {
       "owner": 501,
       "writer": 403
@@ -424,11 +424,11 @@
     }
   },
   "DELETE /api/trash/:id": {
-    "decision": "exempt",
-    "reason": "Explicit permanent purge of trash is allowed by design.",
+    "decision": "refused",
+    "reason": "Explicit purge is allowed only when its entire FK cascade is stamped trashed; this fixture has an independently restored descendant and must be refused.",
     "status": {
-      "owner": 204,
-      "writer": 204
+      "owner": 404,
+      "writer": 404
     }
   },
   "DELETE /api/trash": {
@@ -536,8 +536,8 @@
     }
   },
   "POST /api/ledger/restore-section": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 403
@@ -545,127 +545,127 @@
   },
   "POST /api/ledger/accounts": {
     "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages. Valid account creation/rename is exercised.",
     "status": {
-      "owner": 400,
-      "writer": 400
+      "owner": 201,
+      "writer": 201
     }
   },
   "PATCH /api/ledger/accounts/:id": {
     "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages. Valid account creation/rename is exercised.",
     "status": {
-      "owner": 400,
-      "writer": 400
+      "owner": 200,
+      "writer": 200
     }
   },
   "POST /api/ledger/transactions": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "PATCH /api/ledger/transactions/:id": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "DELETE /api/ledger/transactions/:id": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ledger/transactions/:id/post": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ledger/transactions/:id/reverse": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "PUT /api/ledger/postings/:id/cleared": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "POST /api/ledger/reconciliations": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "PATCH /api/ledger/reconciliations/:id": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "PUT /api/ledger/reconciliations/:id/postings/:postingId": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "POST /api/ledger/reconciliations/:id/finish": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ledger/reconciliations/:id/reopen": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ledger/reconciliations/:id/abandon": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404
     }
   },
   "POST /api/ledger/periods": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 400,
       "writer": 400
     }
   },
   "POST /api/ledger/periods/:id/reopen": {
-    "decision": "exempt",
-    "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Managed ledger has its own state machine; generic trash cannot target ledger pages.",
     "status": {
       "owner": 404,
       "writer": 404

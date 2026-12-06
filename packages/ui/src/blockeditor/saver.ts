@@ -1,3 +1,4 @@
+import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isPageTrashedError, PageTrashedError} from '@book.dev/sdk';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
@@ -127,6 +128,19 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let dirty = false;
   let saving = false;
   let trashed = false;
+  let trashProbeAt = 0;
+  let trashProbeTimer: ReturnType<typeof setTimeout> | null = null;
+  const probeTrash = (): void => {
+    if (disposed || !trashed || trashProbeTimer) return;
+    trashProbeTimer = setTimeout(() => {
+      trashProbeTimer = null;
+      if (disposed || !trashed) return;
+      trashed = false;
+      lastBusy = false;
+      dispatchSave();
+      refreshStatus();
+    }, Math.max(0, trashProbeAt - Date.now()));
+  };
   let inFlight: Promise<void> = Promise.resolve();
   let saveError: unknown;
   let resaveQueued = false;
@@ -187,11 +201,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }, backstopMs);
   };
 
-  const dispatchSave = (): void => {
-    if (disposed || trashed) return;
+  const dispatchSave = (): boolean => {
+    if (disposed || trashed || !opts.canWrite) return false;
     if (saving) {
       resaveQueued = true;
-      return;
+      return false;
     }
     // Capture the state vector this save persists BEFORE it runs (the save reads the doc
     // synchronously), so publishing it can't over-claim edits that land mid-write.
@@ -218,6 +232,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         saveError = error;
         if (isPageTrashedError(error)) {
           trashed = true;
+          trashProbeAt = Date.now() + TRASH_PROBE_MS;
           if (debounceTimer) clearTimeout(debounceTimer);
           if (backstopTimer) clearTimeout(backstopTimer);
           debounceTimer = backstopTimer = null;
@@ -227,7 +242,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       })
       .finally(() => {
         saving = false;
-        if (disposed) return;
+        if (disposed) {
+          if ((dirty || unconfirmedLocal()) && opts.canWrite) void Promise.resolve().then(() => opts.save()).catch(() => undefined);
+          return;
+        }
         if (resaveQueued) {
           resaveQueued = false;
           if (saver) scheduleDebounced();
@@ -239,6 +257,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         }
         refreshStatus();
       });
+    return true;
   };
 
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
@@ -249,6 +268,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       refreshStatus();
       return;
     }
+    if (trashed) probeTrash();
     dirty = true; // local / relayed 'net' / sibling 'bc-remote' — converged content advanced
     if (saver) {
       // The single saver persists the converged doc whoever authored the change.
@@ -317,30 +337,29 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     isSaver: () => saver,
     async flush() {
       if (disposed || !opts.canWrite) return;
+      const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = null;
-      if (trashed) throw new PageTrashedError();
-      if (saving) {
-        await inFlight;
-        if (saveError) throw saveError;
-      }
-      while (dirty || unconfirmedLocal()) {
-        dispatchSave();
-        await inFlight;
+      if (saving && !await waitForSave(inFlight, deadline)) return;
+      // At most two dispatched snapshots. Each attempt must actually dispatch;
+      // cooldown/read-only/disposal guards added by other saver work must return false.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (disposed || !opts.canWrite || Date.now() >= deadline) return;
+        if (trashed) throw new PageTrashedError();
+        if (!dirty && !unconfirmedLocal()) return;
+        if (!dispatchSave()) return;
+        if (!await waitForSave(inFlight, deadline)) return;
         if (saveError) throw saveError;
       }
     },
     resume() {
       if (disposed || !trashed) return;
-      trashed = false;
-      lastBusy = false;
-      saveError = undefined;
-      if (dirty || unconfirmedLocal()) dispatchSave();
-      refreshStatus();
+      probeTrash();
     },
     disconnect() {
       if (disposed) return;
       disposed = true;
+      if (trashProbeTimer) clearTimeout(trashProbeTimer);
       doc.off('update', onDocUpdate);
       if (awareness) awareness.off('change', recompute);
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -350,7 +369,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       // edits: flush if we're the saver with a dirty doc, or (any client) we still hold
       // our own unconfirmed local edits. Fire-and-forget — a surviving peer re-elects and
       // dirty-on-election saves too, so there's no gap either way.
-      if (!trashed && !saving && ((saver && dirty) || unconfirmedLocal())) {
+      if (opts.canWrite && !saving && ((saver && dirty) || unconfirmedLocal())) {
         void Promise.resolve()
           .then(() => opts.save())
           .catch(() => undefined);

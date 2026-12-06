@@ -2049,7 +2049,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       ? {status: 204, body: null}
       : {status: 404, body: {error: 'page not found'}});
     if (!response.replayed && response.status === 204) {
-      hub.publishDeleted(id);
+      for (const affected of await store.dependentPageIds(id)) {
+        hub.publishDeleted(affected);
+        relay.forget(affected);
+        persister?.forget(affected);
+        awarenessRelay.forget(affected);
+      }
       relay.forget(id); // free the page's relay doc (Collab T1); reseeds if restored
       persister?.forget(id); // drop the canonical doc WITHOUT persisting (Collab T9)
       awarenessRelay.forget(id); // drop any lingering presence (Collab T4)
@@ -2601,7 +2606,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     });
     if (!response.replayed && response.status === 200) {
       const page = response.body as NonNullable<Awaited<ReturnType<typeof store.restorePage>>>;
-      hub.publishPage(page);
+      for (const affected of await store.dependentPageIds(page.id)) {
+        const restored = await store.getPage(affected);
+        if (restored) hub.publishPage(restored);
+      }
       await broadcastList();
       if (page.databaseId) await broadcastRows(page.databaseId);
       logEdit(c, page.id, 'page.restore', page.name ?? '');

@@ -1,3 +1,4 @@
+import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {isPageTrashedError, PageTrashedError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
@@ -45,6 +46,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const nameRef = useRef<string | null>(null);
   const renameBlocked = useRef(false);
+  const renameProbeAt = useRef(0);
   const renameError = useRef<unknown>(undefined);
   const renameFlight = useRef<Promise<void> | null>(null);
   const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,7 +114,15 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       renameTimer.current = null;
     }
     if (renameFlight.current) return renameFlight.current;
-    if (!hasPendingRenameRef.current || renameBlocked.current || disposedRef.current) return Promise.resolve();
+    if (!hasPendingRenameRef.current || disposedRef.current) return Promise.resolve();
+    if (renameBlocked.current) {
+      const delay = renameProbeAt.current - Date.now();
+      if (delay > 0) {
+        renameTimer.current = setTimeout(commitRename, delay);
+        return Promise.resolve();
+      }
+      renameBlocked.current = false;
+    }
     renameError.current = undefined;
     const flight = client
       .renamePage(pageId, nameRef.current)
@@ -127,6 +137,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       .catch((error: unknown) => {
         renameError.current = error;
         renameBlocked.current = isPageTrashedError(error);
+        if (renameBlocked.current) renameProbeAt.current = Date.now() + TRASH_PROBE_MS;
         // Keep the unconfirmed title while trash blocks edits.
         // Surface it in the save-status pill and retry; the pending guard stays
         // up so the unconfirmed title is never clobbered by a stale echo.
@@ -148,17 +159,20 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   useEffect(() => registerPageSaver(pageId, {
     async flush() {
-      if (renameFlight.current) await renameFlight.current;
-      while (hasPendingRenameRef.current) {
+      if (disposedRef.current) return;
+      const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
+      if (renameFlight.current && !await waitForSave(renameFlight.current, deadline)) return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (disposedRef.current || !hasPendingRenameRef.current || Date.now() >= deadline) return;
         if (renameBlocked.current) throw new PageTrashedError();
-        await commitRename();
+        const work = commitRename();
+        if (!renameFlight.current) return;
+        if (!await waitForSave(work, deadline)) return;
         if (renameError.current) throw renameError.current;
       }
     },
     resume() {
-      if (!renameBlocked.current) return;
-      renameBlocked.current = false;
-      void commitRename();
+      if (renameBlocked.current) void commitRename();
     },
   }), [pageId, commitRename]);
 
@@ -180,6 +194,11 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     return () => {
       disposedRef.current = true;
       if (renameTimer.current) clearTimeout(renameTimer.current);
+      const depart = () => {
+        if (hasPendingRenameRef.current) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
+      };
+      if (renameFlight.current) void renameFlight.current.then(depart);
+      else if (renameBlocked.current) depart();
     };
   }, [pageId]);
 
@@ -216,7 +235,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       hasPendingRenameRef.current = true;
       setPageHint(pageId, nameRef.current);
       if (renameTimer.current) clearTimeout(renameTimer.current);
-      renameTimer.current = setTimeout(commitRename, 600);
+      renameTimer.current = setTimeout(commitRename, renameBlocked.current ? Math.max(0, renameProbeAt.current - Date.now()) : 600);
     },
     [pageId, setPageHint, commitRename],
   );

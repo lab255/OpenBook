@@ -402,6 +402,7 @@ export const de: PartialMessages = {
     saving: 'Speichern…',
     saved: 'Gespeichert',
     saveFailed: 'Speichern fehlgeschlagen',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),
     publishedAt: 'Veröffentlicht — jeder mit dem Link kann dies unter {host} öffnen',
     actions: 'Seitenaktionen',
     delete: 'In den Papierkorb',

@@ -1,10 +1,18 @@
+import type {Db} from './dbCore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {PageStore} from './store';
 import {emptyPageSnapshot} from '@book.dev/sdk';
 import {WritePathRace} from './testUtils/writePathRace';
 import {runConcurrently} from './testUtils/concurrency';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
-import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace} from './testUtils/trashedPageRace';
+import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace, purgeRestoreRace} from './testUtils/trashedPageRace';
+function intercept(db: Db, before: (db: Db, sql: string, params?: unknown[]) => Promise<void>): Db {
+  return {
+    ...db,
+    query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {await before(db, sql, params); return db.query<T>(sql, params);},
+    begin: fn => db.begin(tx => fn(intercept(tx, before))),
+  };
+}
 const url = externalPgUrl();
 if (!url) process.stderr.write('[A11] Postgres races skipped: set OPENBOOK_TEST_DATABASE_URL.\n');
 test('A11 Postgres is configured when required by CI', () => {
@@ -89,5 +97,76 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect([...race.matched]).toEqual(['import']);
     expect(await new PageStore(fixture.db).getPage(page.id)).toBeNull();
   });
+
+  test('W6 comment liveness pin permits an overlapping snapshot save', async () => {
+    const store = new PageStore(fixture.db);
+    const page = await store.upsertPage({data: emptyPageSnapshot()});
+    const [db] = await fixture.participants(1);
+    let held!: () => void;
+    let release!: () => void;
+    const pinned = new Promise<void>(r => {held = r;});
+    const resume = new Promise<void>(r => {release = r;});
+    const commenter = new PageStore(intercept(db!, async (_tx, sql) => {
+      if (sql.includes('INSERT INTO comments')) {held(); await resume;}
+    }));
+    const comment = commenter.createComment({pageId: page.id, authorName: 'writer', body: []});
+    await pinned;
+    try {
+      const save = await Promise.race([
+        store.upsertPage({id: page.id, name: 'saved', data: emptyPageSnapshot()}),
+        new Promise<never>((_r, reject) => setTimeout(() => reject(new Error('comment blocked save')), 2000)),
+      ]);
+      expect(save.name).toBe('saved');
+    } finally {release(); await comment;}
+  });
+
+  test('W6 trash versus X-to-P move with X.id < P.id retries a deadlock victim cleanly', async () => {
+    const root = '00000000-0000-4000-8000-000000000003';
+    const x = '00000000-0000-4000-8000-000000000001';
+    const p = '00000000-0000-4000-8000-000000000002';
+    const store = new PageStore(fixture.db);
+    await store.upsertPage({id: root, data: emptyPageSnapshot()});
+    await store.upsertPage({id: x, parentId: root, data: emptyPageSnapshot()});
+    await store.upsertPage({id: p, parentId: root, data: emptyPageSnapshot()});
+    const [trashDb, moveDb] = await fixture.participants(2);
+    let lockedX!: () => void;
+    let lockedP!: () => void;
+    const hasX = new Promise<void>(r => {lockedX = r;});
+    const hasP = new Promise<void>(r => {lockedP = r;});
+    let gatedTrash = false;
+    let gatedMove = false;
+    const trash = new PageStore(intercept(trashDb!, async (tx, sql) => {
+      if (!gatedTrash && sql.includes('FOR UPDATE OF p')) {
+        gatedTrash = true;
+        await tx.query('SELECT id FROM pages WHERE id = $1 FOR UPDATE', [x]);
+        lockedX();
+        await hasP;
+      }
+    }));
+    const move = new PageStore(intercept(moveDb!, async (_tx, sql) => {
+      if (!gatedMove && sql.startsWith('UPDATE pages SET parent_id')) {
+        gatedMove = true;
+        lockedP();
+        await hasX;
+      }
+    }));
+    const faults: unknown[] = [];
+    await runConcurrently([
+      async () => {await trash.deletePage(root);},
+      async () => {try {await move.movePage(x, p, [x]);} catch (error) {expect(String(error)).toContain('page is in trash');}},
+    ], faults);
+    expect(faults).toEqual([]);
+    expect(gatedTrash && gatedMove).toBe(true);
+    const rows = await fixture.db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = ANY($1)', [[root, x, p]]);
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => row.deleted_at != null)).toBe(true);
+  });
+
+  for (const purgeFirst of [true, false]) {
+    test(`W1 purge/restore concurrent, purge first=${purgeFirst}`, async () => {
+      const [writer] = await fixture.participants(1);
+      await purgeRestoreRace(fixture.db, writer!, purgeFirst);
+    });
+  }
 
 });

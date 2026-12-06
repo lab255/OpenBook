@@ -68,7 +68,7 @@ export const boundaryRaceWriters = [
   'schema', 'drop-database', 'create-row', 'update-row', 'order-rows', 'publish-form', 'revoke-form',
   'row-save', 'row-rename', 'row-properties', 'row-move', 'row-trash', 'row-comment', 'row-suggestion',
   'row-visibility', 'row-agent-policy', 'row-acl', 'row-unshare', 'row-checkpoint', 'row-mirror',
-  'create-child', 'move-child', 'upload', 'ref', 'unref', 'stage-upload', 'claim-upload', 'consume-upload', 'form-source', 'row-apply', 'row-restore',
+  'create-child', 'move-child', 'upload', 'ref', 'unref', 'stage-upload', 'claim-upload', 'consume-upload', 'form-source', 'row-apply', 'row-restore', 'nested-save', 'nested-comment', 'nested-database', 'retention',
 ] as const;
 export type BoundaryRaceWriter = typeof boundaryRaceWriters[number];
 
@@ -90,10 +90,15 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   const token = `token-${host.id}`;
   await store.stageFormUpload(new Uint8Array([7, 8]), 'image/png', {token, pageId: host.id, formId: 'form', fieldId: 'files', name: 'seed'}, {maxFormBytes: 10000, maxFormStagedBytes: 10000});
   if (kind === 'consume-upload') await store.claimFormUploads(host.id, 'form', [{fieldId: 'files', tokens: [token]}], 'key', 60000);
-  if (kind === 'row-restore') await store.deletePage(row.id);
   const doc = new Y.Doc();
   const update = Y.encodeStateAsUpdate(doc);
   doc.destroy();
+  const child = await store.upsertPage({parentId: row.id, data: emptyPageSnapshot()});
+  const nested = await store.createDatabase({pageId: child.id});
+  const nestedRow = await store.createRow(nested.id);
+  const leaf = await store.upsertPage({parentId: nestedRow.id, data: emptyPageSnapshot()});
+  if (kind === 'row-restore') await store.deletePage(row.id);
+  if (kind === 'retention') await store.updateDatabase(database.id, {schema: {...database.schema, autoExpiry: {enabled: true, days: 1, basis: 'created'}}});
   const writes: Record<BoundaryRaceWriter, () => Promise<unknown>> = {
     'stage-upload': () => writer.stageFormUpload(new Uint8Array([9]), 'image/png', {token: `late-${host.id}`, pageId: host.id, formId: 'form', fieldId: 'files', name: 'late'}, {maxFormBytes: 10000, maxFormStagedBytes: 10000}),
     'claim-upload': () => writer.claimFormUploads(host.id, 'form', [{fieldId: 'files', tokens: [token]}], 'late', 60000),
@@ -101,6 +106,10 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
     'form-source': () => writer.createRow(otherDb.id, {name: 'late'}, undefined, {formPageId: host.id, idempotency: {scope: host.id, key: 'late'}}),
     'row-apply': () => writer.applyPageUpdate(row.id, update, {kind: 'user', subject: 'owner'} as never),
     'row-restore': () => writer.restorePage(row.id),
+    'nested-save': () => writer.upsertPage({id: leaf.id, name: 'late', data: emptyPageSnapshot()}),
+    'nested-comment': () => writer.createComment({pageId: leaf.id, authorName: 'late', body: []}),
+    'nested-database': () => writer.updateDatabase(nested.id, {name: 'late'}),
+    retention: () => writer.sweepExpiredRows({now: new Date('2100-01-01')}),
     schema: () => writer.updateDatabase(database.id, {name: 'late'}),
     'drop-database': () => writer.deleteDatabase(database.id),
     'create-row': () => writer.createRow(database.id, {name: 'late'}),
@@ -153,4 +162,25 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   expect(faults).toEqual([]);
   expect(await snapshot(db)).toEqual(atTrash);
   expect(await new PageStore(db).getPage(host.id)).toBeNull();
+}
+
+export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean): Promise<void> {
+  const store = new PageStore(db);
+  const writer = new PageStore(writerDb);
+  const host = await store.upsertPage({data: emptyPageSnapshot()});
+  const database = await store.createDatabase({pageId: host.id});
+  const row = await store.createRow(database.id);
+  const child = await store.upsertPage({parentId: row.id, data: emptyPageSnapshot()});
+  await store.deletePage(host.id);
+  let purged = false;
+  let restored = false;
+  const faults: unknown[] = [];
+  const purge = async () => {purged = await store.purgePage(host.id);};
+  const restore = async () => {restored = (await writer.restorePage(child.id)) !== null;};
+  await runConcurrently(purgeFirst ? [purge, restore] : [restore, purge], faults);
+  expect(faults).toEqual([]);
+  expect(purged && restored).toBe(false);
+  const fresh = await new PageStore(db).getPage(child.id);
+  if (restored) expect(fresh).not.toBeNull();
+  if (purged) expect(fresh).toBeNull();
 }

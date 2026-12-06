@@ -242,7 +242,11 @@ export class LocalDataClient implements DataClient {
     const existing = await this.store.getPage(id);
     const deleted = await this.store.deletePage(id);
     if (!deleted) return false;
-    this.hub.publishDeleted(id);
+    for (const affected of await this.store.dependentPageIds(id)) {
+      this.hub.publishDeleted(affected);
+      this.relay.forget(affected);
+      this.awarenessRelay.forget(affected);
+    }
     this.relay.forget(id); // free the page's relay doc (Collab T1); reseeds if restored
     this.awarenessRelay.forget(id); // drop any lingering presence (Collab T4)
     await this.broadcastList();
@@ -267,7 +271,10 @@ export class LocalDataClient implements DataClient {
   async restorePage(id: string): Promise<StoredPage | null> {
     const page = await this.store.restorePage(id);
     if (!page) return null;
-    this.hub.publishPage(page);
+    for (const affected of await this.store.dependentPageIds(id)) {
+      const restored = await this.store.getPage(affected);
+      if (restored) this.hub.publishPage(restored);
+    }
     await this.broadcastList();
     if (page.databaseId) await this.broadcastRows(page.databaseId);
     return page;
@@ -382,9 +389,7 @@ export class LocalDataClient implements DataClient {
   // store is single-user (the implicit local owner reads their own assets).
 
   async putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}> {
-    const {id} = await this.store.putAsset(bytes, mime);
-    await this.store.refAsset(id, pageId);
-    return {id};
+    return this.store.putAssetAndRef(bytes, mime, pageId);
   }
 
   async getAsset(id: string): Promise<{bytes: Uint8Array; mime: string} | null> {

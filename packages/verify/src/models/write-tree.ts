@@ -15,7 +15,7 @@ export interface TreeState {
   pages: TreePage[];
   lastTrash: {root: number; before: string} | null;
 }
-export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent';
+export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent' | 'trash-ancestor' | 'live-purge';
 export interface TreeOptions {
   pageCount?: number;
   maxDepth?: number;
@@ -33,6 +33,16 @@ export function descendants(pages: TreePage[], root: number): number[] {
     });
   }
   return [...found];
+}
+export function ancestorTrashed(pages: TreePage[], id: number): boolean {
+  const visited = new Set<number>([id]);
+  let next = pages[id]!.parent;
+  while (next >= 0 && !visited.has(next)) {
+    visited.add(next);
+    if (pages[next]!.stamp !== null) return true;
+    next = pages[next]!.parent;
+  }
+  return false;
 }
 export const forest = (s: TreeState): boolean => s.pages.every((p, id) => {
   if (!p.exists) return true;
@@ -89,6 +99,7 @@ export function treeModel({
           add(`save:${id}:${content}`, t => {
             const q = t.pages[id]!;
             if (p.stamp !== null && fault !== 'trashed-write') return;
+            if (ancestorTrashed(s.pages, id) && fault !== 'trash-ancestor') return;
             if (content !== p.content) {
               if (!q.versions.length) q.versions.push(p.content);
               q.content = content;
@@ -105,7 +116,8 @@ export function treeModel({
             if (parent !== -1 && !s.pages[parent]!.exists) continue;
             const target = parent;
             add(`move:${id}:${target}`, t => {
-              if (target >= 0 && s.pages[target]!.stamp !== null && fault !== 'trash-parent') return;
+              if (ancestorTrashed(s.pages, id) && fault !== 'trash-ancestor') return;
+              if (target >= 0 && (s.pages[target]!.stamp !== null || ancestorTrashed(s.pages, target)) && fault !== 'trash-parent') return;
               if (fault === 'cycle' || !descendants(s.pages, id).includes(target)) {
                 t.pages[id]!.parent = target;
                 t.pages[id]!.position = 0;
@@ -114,6 +126,7 @@ export function treeModel({
           }
         }
         add(`trash:${id}`, t => {
+          if (ancestorTrashed(s.pages, id) && fault !== 'trash-ancestor') return;
           if (p.stamp === null) t.lastTrash = {root: id, before: treeProjection(s)};
           for (const child of descendants(s.pages, id)) {
             if (t.pages[child]!.stamp === null) {
@@ -138,6 +151,7 @@ export function treeModel({
             }
           });
           add(`purge:${id}`, t => {
+            if (descendants(s.pages, id).some(child => s.pages[child]!.stamp === null) && fault !== 'live-purge') return;
             for (const child of descendants(s.pages, id)) {
               t.pages[child]!.exists = false;
               t.pages[child]!.versions = [];
@@ -148,6 +162,7 @@ export function treeModel({
           add(`version:${id}:${version}`, t => {
             const q = t.pages[id]!;
             if (p.stamp !== null && fault !== 'trashed-write') return;
+            if (ancestorTrashed(s.pages, id) && fault !== 'trash-ancestor') return;
             if (content !== p.content) {
               if (fault !== 'version') q.versions.push(p.content);
               q.content = content;
@@ -160,8 +175,11 @@ export function treeModel({
     },
     invariants: {W3: forest},
     transitionInvariants: {
+      A11ancestor: (s, a, t) => !/^(save|version|move|trash):/.test(a)
+        || !ancestorTrashed(s.pages, Number(a.split(':')[1])) || JSON.stringify(s.pages) === JSON.stringify(t.pages),
+      A11purge: (s, a, t) => !a.startsWith('purge:') || s.pages.every((p, i) => !p.exists || p.stamp !== null || t.pages[i]!.exists),
       A11parent: (s, a, t) => !a.startsWith('move:') || Number(a.split(':')[2]) < 0
-        || s.pages[Number(a.split(':')[2])]!.stamp === null
+        || (s.pages[Number(a.split(':')[2])]!.stamp === null && !ancestorTrashed(s.pages, Number(a.split(':')[2])))
         || JSON.stringify(s.pages) === JSON.stringify(t.pages),
       A11: (s, a, t) => !/^(save|version):/.test(a) || s.pages.every((p, i) =>
         p.stamp === null || JSON.stringify(p) === JSON.stringify(t.pages[i])),
