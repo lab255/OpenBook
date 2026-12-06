@@ -55,7 +55,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
@@ -349,6 +349,7 @@ class IdempotencyClaimNotVisibleError extends Error {
 interface PageStoreSharedState {
   conflictCopiesMinted: number;
   accessGeneration: number;
+  agentTokenRevocations: Set<(id: string) => void>;
   ledgerIdsCache: LedgerIds | undefined;
 }
 
@@ -972,6 +973,7 @@ export class PageStore {
     private readonly sharedState: PageStoreSharedState = {
       conflictCopiesMinted: 0,
       accessGeneration: 0,
+      agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
     },
   ) {}
@@ -2901,6 +2903,57 @@ export class PageStore {
     return rows.map((row) => row.id);
   }
 
+  /** Freeze membership AND policy until a PAT bulk mutation commits. Row locks
+   * alone miss children/rows inserted or reparented into the affected set. These
+   * transaction-scoped table locks also exclude non-PAT writers without requiring
+   * every write entry point to cooperate. Only the three bulk PAT paths use them.
+   */
+  private async lockAgentEditSet(tx: Db): Promise<void> {
+    await tx.query('LOCK TABLE databases, pages, settings IN SHARE ROW EXCLUSIVE MODE');
+  }
+
+  private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
+    const rows = await tx.query<{id: string; agent_edits: AgentEditsPolicy}>(
+      `WITH RECURSIVE affected AS (
+         SELECT id, agent_edits FROM pages WHERE id = ANY($1::uuid[])
+         UNION
+         SELECT p.id, p.agent_edits FROM pages p LEFT JOIN databases d ON p.database_id = d.id
+           JOIN affected a ON d.page_id = a.id OR p.parent_id = a.id
+         WHERE $2::boolean AND p.deleted_at IS NULL
+       ) SELECT id, agent_edits FROM affected`, [ids, includeHostedRows],
+    );
+    const config = await new PageStore(tx, this.sharedState).getInstanceConfig();
+    for (const row of rows) {
+      if (resolveAgentEdits(row.agent_edits, config.agentEdits) !== 'direct') {
+        throw new HTTPException(403, {
+          message: 'Direct edits are disabled for one or more affected pages; submit a suggestion instead',
+        });
+      }
+    }
+  }
+
+  private async withAgentTreeWrite<T>(id: string, restoring: boolean, write: (store: PageStore) => Promise<T>): Promise<T> {
+    return this.db.begin(async (tx) => {
+      await this.lockAgentEditSet(tx);
+      // Same parent walk and deleted-at predicates as deletePage/restorePage.
+      // Hosted live rows also lose/regain availability with their database host.
+      const rows = await tx.query<{id: string}>(
+        `WITH RECURSIVE subtree AS (
+           SELECT id FROM pages WHERE id = $1
+           UNION ALL
+           SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
+           WHERE NOT $2::boolean OR p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
+         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id
+           WHERE CASE WHEN $2::boolean THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END`,
+        [id, restoring],
+      );
+      await this.requireAgentEditSet(tx, rows.map((row) => row.id), true);
+      // Repeating the original operation's query cannot change its set while the
+      // locks are held; use the original operation to preserve human semantics.
+      return write(new PageStore(tx, this.sharedState));
+    });
+  }
+
   /**
    * Soft-delete a page: move it (and its whole `parent_id` subtree) to the
    * trash by stamping `deleted_at`, instead of removing the rows. All affected
@@ -2910,7 +2963,8 @@ export class PageStore {
    * hosted database and its rows are left in place; they ride along with the
    * host on restore and are removed by the FK cascade when it's finally purged.
    */
-  async deletePage(id: string): Promise<boolean> {
+  async deletePage(id: string, author?: Principal): Promise<boolean> {
+    if (author?.verifiedVia === 'pat') return this.withAgentTreeWrite(id, false, (store) => store.deletePage(id));
     // LGR-3: ledger rows (drafts included) and the ledger host never pass through
     // the generic soft-delete — a trash restore could otherwise resurrect state
     // behind the ledger's back. Draft deletion goes through `ledger.deleteDraft`.
@@ -2941,7 +2995,8 @@ export class PageStore {
    * Names are not unique (migration 0015), so a restore always keeps the page's
    * original name — even when a live page created meanwhile carries the same one.
    */
-  async restorePage(id: string): Promise<StoredPage | null> {
+  async restorePage(id: string, author?: Principal): Promise<StoredPage | null> {
+    if (author?.verifiedVia === 'pat') return this.withAgentTreeWrite(id, true, (store) => store.restorePage(id));
     const ok = await this.db.begin(async (tx) => {
       const root = await tx.query<{deleted_at: Date | string | null}>(
         'SELECT deleted_at FROM pages WHERE id = $1',
@@ -3428,9 +3483,19 @@ export class PageStore {
    * one transaction so the list never observes a half-reorder. Ids not belonging
    * to the database are ignored. Returns `true` once applied.
    */
-  async reorderRows(databaseId: string, orderedIds: string[]): Promise<boolean> {
+  async reorderRows(databaseId: string, orderedIds: string[], author?: Principal): Promise<boolean> {
     await this.assertNotLedgerDatabase(databaseId); // LGR-3: managed rows aren't user-orderable
     await this.db.begin(async (tx) => {
+      if (author?.verifiedVia === 'pat') {
+        await this.lockAgentEditSet(tx);
+        const affected = await tx.query<{id: string}>(
+          `SELECT DISTINCT p.id FROM pages p
+             JOIN unnest($2::uuid[]) WITH ORDINALITY AS ordered(id, ordinal) ON p.id = ordered.id
+           WHERE p.database_id = $1 AND p.position IS DISTINCT FROM ordered.ordinal - 1`,
+          [databaseId, orderedIds],
+        );
+        await this.requireAgentEditSet(tx, affected.map((row) => row.id));
+      }
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): the `position IS DISTINCT FROM $3` guard (the pattern
         // `upsertPage` uses) writes only rows that actually moved, so a reorder that
@@ -3955,6 +4020,23 @@ export class PageStore {
     );
   }
 
+  /** Fresh durable credential state for an already authenticated stream. Never cached. */
+  async getStreamAgentToken(id: string): Promise<AgentTokenMeta | null> {
+    const rows = await this.db.query<AgentTokenDbRow>(
+      `SELECT id, name, preview, subject, issuer, scope, created_by, created_at,
+              expires_at, last_used_at, revoked_at, remote_ok
+       FROM agent_tokens WHERE id = $1 AND revoked_at IS NULL
+         AND (expires_at IS NULL OR expires_at > now())`, [id],
+    );
+    return rows.length ? agentTokenMetaFromRow(rows[0]) : null;
+  }
+
+  /** Local eager termination; remote processes also recheck the durable row per event. */
+  onAgentTokenRevoked(listener: (id: string) => void): () => void {
+    this.sharedState.agentTokenRevocations.add(listener);
+    return () => { this.sharedState.agentTokenRevocations.delete(listener); };
+  }
+
   /** Revoke a token by id (sets `revoked_at`; the row lingers for provenance).
    *  Returns `true` when a not-yet-revoked row was revoked. */
   async revokeAgentToken(id: string): Promise<boolean> {
@@ -3962,6 +4044,9 @@ export class PageStore {
       'UPDATE agent_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id',
       [id],
     );
+    if (rows.length) {
+      for (const listener of this.sharedState.agentTokenRevocations) listener(id);
+    }
     return rows.length > 0;
   }
 
