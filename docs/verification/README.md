@@ -1,0 +1,354 @@
+# Formal verification for OpenBook
+
+Status: design plus first round of results, 2026-12-06. Scope set by the owner: **concurrency and storage
+integrity** first — collaboration convergence, the write path and book mirror,
+and access control. The ledger is out of scope for this round.
+
+This document says what we claim, how each claim is checked, and what is
+trusted without proof. The first slices land alongside it; the rest are cut as
+cards in [§7](#7-cards).
+
+---
+
+## 1. What "verified" means here
+
+OpenBook is ~1,000 TypeScript files over Postgres/PGlite, Yjs and a filesystem.
+Nobody is going to prove that code correct line by line, and a proof about a
+model that has drifted from the code is worth nothing. So every claim is held
+by a chain with four links, and a claim is only as strong as its weakest one:
+
+| Link | Question it answers | Instrument |
+|------|---------------------|------------|
+| **Spec** | What exactly must hold? | A named invariant in the catalogue (§4) |
+| **Model** | Is the *design* right, under every interleaving? | A transition system, exhaustively explored at small bounds |
+| **Proof** | Is the design right at *every* size, not just the bounds? | A machine-checked inductive proof (Lean 4) |
+| **Conformance** | Does the *code* behave like the model? | The real implementation driven through the model's traces and through every schedule of its own yield points |
+
+Each invariant in the catalogue carries an assurance level, so nobody has to
+guess how much weight a green check can bear:
+
+- **L0 stated** — written down, with an ID. Not checked.
+- **L1 tested** — example tests exist (where most of the repo is today).
+- **L2 model-checked** — holds in every reachable state of a model at stated bounds.
+- **L3 conformant** — L2, and the implementation is bound to the model (§3.3).
+- **L4 proved** — L3, and the model's invariant is proved for unbounded instances.
+
+A level is claimed only when the gate that enforces it runs in CI.
+
+### Why small bounds are enough to find bugs
+
+Concurrency defects almost always need few actors and few steps: two writers,
+one crash, one retry. Exhaustive search at those bounds finds them, with the
+shortest possible counterexample. What exhaustive search cannot do is promise
+that nothing new appears at a larger size; that is the proof link's job, and it
+is spent only where an unbounded claim matters (number of writers, number of
+retries, length of an ACL).
+
+---
+
+## 2. What is trusted
+
+Stated so that nobody mistakes it for covered ground:
+
+- **Yjs.** Its CRDT merge is assumed commutative, associative and idempotent.
+  We verify what OpenBook builds on it (projections, persistence, undo), using
+  the real library, not a model of it.
+- **Postgres and PGlite.** READ COMMITTED semantics and row locks are modelled,
+  not verified. PGlite is modelled as fully serialised by its process mutex.
+- **The filesystem.** `rename` is atomic; `link` is create-or-fail.
+- **Clocks are not trusted.** PGlite's `now()` has millisecond resolution, so two
+  writes routinely share a stamp; Postgres stamps a transaction at its start,
+  not its commit. Any invariant that leans on timestamps being distinct or
+  ordered must say so, and two first-round findings (M1, W4) come from exactly
+  that assumption.
+- **The abstraction itself.** Models drop detail on purpose. §3.3 is the
+  defence; it is strong for control flow and weak for data shapes, which stay
+  with ordinary tests.
+- **Lean's kernel**, and the three standard axioms (`propext`, `Quot.sound`,
+  `Classical.choice`). `sorryAx` and any project axiom fail the build.
+
+---
+
+## 3. The instruments
+
+### 3.1 Models and exhaustive exploration — `@book.dev/verify`
+
+`packages/verify` is a private, dependency-free workspace package.
+
+`explore(model)` is an explicit-state model checker. A model is plain
+TypeScript: initial states plus a `next` function returning every enabled
+transition. The search is breadth-first, so a reported counterexample is a
+shortest one. It checks state invariants, transition invariants, and deadlock
+(a successor-free state that the model does not declare terminal). If the
+state fuse trips, the result is marked incomplete and `assertHolds` refuses it:
+a truncated search never reads as a pass.
+
+Models are written in TypeScript rather than TLA+ or Quint for one reason:
+**a model can call the production function it abstracts around.** The access
+model calls the real `authorize`; the mirror model calls the real conflict
+decision once that is extracted as a pure function. Where that is possible the
+model and the code cannot drift, because they share the code.
+
+### 3.2 Schedule exploration of real code
+
+`exploreSchedules(scenario)` runs the actual implementation under every
+interleaving of a few concurrent tasks. Tasks yield at `pause(label)` points,
+normally injected by wrapping a dependency (the `Db` handle, a timer, the
+store), so production code is not edited. It re-runs the scenario once per
+schedule and backtracks depth-first. A released task that neither yields nor
+finishes is treated as blocked; all-blocked is reported as a deadlock with the
+schedule that produced it.
+
+Blocking is inferred from a settle timeout, so a slow step can be misread as
+blocked. A test that reports a deadlock must therefore assert which task
+blocked and after which pause, and use a settle time with real headroom for
+database-backed scenarios. On PGlite, whose process mutex serialises whole
+transactions, schedule exploration reduces to the serial orders of those
+transactions; it is informative there only for code that awaits outside one.
+
+This is the instrument for PGlite-side and in-process races (the collaboration
+persister, the save election, the idempotency wrapper). For races that only
+exist under Postgres MVCC, the existing barrier harness
+(`packages/server/src/testUtils/concurrency.ts`, `*.pg.ts`) stays the tool, and
+model counterexamples are the source of its scenarios.
+
+### 3.3 Conformance: binding code to model
+
+A model earns L3 by at least one of these, in order of preference:
+
+1. **Shared kernel.** The decision logic is a pure function used by both the
+   implementation and the model.
+2. **Trace replay.** Every trace of the model up to the stated bounds (or every
+   edge of its state graph) is replayed against the real implementation, and
+   the implementation's observable state is compared with the model's after
+   each step.
+3. **Schedule exploration.** The real code is run under all schedules and
+   checked against the same invariant predicates the model uses.
+
+Two rules carried over from earlier epics apply to every conformance test:
+
+- A race named in a spec or found by a model is reproduced **concurrently**,
+  never as a sequential approximation.
+- Any convergence or durability claim includes a **reload leg**: a fresh
+  replica or store built only from persisted state must agree with the live
+  ones.
+
+### 3.4 Proofs — Lean 4
+
+Lean is used for claims that must hold at every size. Each proved protocol has:
+
+- the transition system (state, actions, step relation), small enough to read
+  against its TypeScript twin;
+- an inductive invariant `Inv` with `Init → Inv`, `Inv ∧ Step → Inv'`, and
+  `Inv → Safety`;
+- a **model-agreement check**: Lean enumerates the reachable states at the same
+  bounds as the TypeScript model and the two state counts and digests must
+  match (`ExploreResult.stateSetDigest`). This is what stops the Lean model and
+  the TypeScript model from quietly becoming two different protocols.
+
+Lean with no Mathlib dependency, toolchain pinned in `verification/lean/lean-toolchain`.
+Proofs are checked in CI by a dedicated job; a local toolchain is optional.
+
+### 3.5 Known violations
+
+Verification will find defects; several are already suspected (§4). A defect
+found here is not fixed in the PR that finds it. It is recorded:
+
+- as a test that **asserts the counterexample exists** (`assertViolates`, or a
+  reproduction against real code that asserts the wrong outcome), named with
+  its catalogue ID;
+- with a row in `docs/verification/known-violations.md`: ID, shortest trace,
+  affected code, and the decision needed.
+
+A registry row states the backend, the configuration it needs (several findings
+need a default-off flag), the concrete production trigger, and a severity. A
+finding whose reproduction forces state that production cannot reach is
+labelled theoretical, and documented, accepted behaviour is recorded as a
+characterisation test and an owner decision, not as a violation.
+
+A probabilistic outcome never gates CI. A probe that depends on timing (for
+example two writes landing in one millisecond) reports loudly when it does not
+hit and asserts the consequence when it does.
+
+That test is green because of a defect, so it must never be mistaken for a
+guard: its name starts with `KNOWN VIOLATION`, and it fails loudly when the
+defect disappears, telling the fixer to delete the row and flip the test into
+an ordinary invariant check. The registry is the single list an owner reads.
+
+---
+
+## 4. Invariant catalogue
+
+Status column: the level held **today**, before this work. "Suspected" marks a
+violation hypothesised from reading the code; none is confirmed until a card
+produces a reproduction. File references are entry points, not contracts —
+read the code before relying on them.
+
+### 4.1 Write path (`W`)
+
+| ID | Invariant | Today | Target | Notes |
+|----|-----------|-------|--------|-------|
+| W1 | A content save never changes a page's parent or position. | L1 | L3 | `upsertPageTx` writes `parent_id` on insert only. |
+| W2 | A no-op save writes nothing: no version row, no `updated_at` change, no publish. | L1 | L3 | |
+| W3 | The page tree is a forest: no operation creates a cycle. | L1 | L4 | `movePage` cycle check; unbounded depth, so worth a proof. |
+| W4 | Restore brings back exactly the set of pages trashed together, and trash then restore is the identity on the tree. | L1 | L4 | Keyed on shared `deleted_at`; two trashes in the same instant are the interesting case. |
+| W5 | Idempotency: for one `(scope, key)`, the effect happens at most once; a same-fingerprint retry returns the stored response and causes no write, publish or version; a different fingerprint is rejected; a failed attempt consumes no key. | L1 (PGlite only) | L4 | Concurrent same-key path is untested on real Postgres. |
+| W6 | A write based on a stale read is rejected (`rev` / `expectedRev`), per `docs/write-contract.md` §3. | **L0, not implemented** | decision | The server advertises `writeContract: 1` but has no `rev`. Every page write is last-writer-wins. Recorded as a known violation of the documented contract; implementing it is a product decision. |
+| W7 | Version restore is never destructive: the pre-restore state is always recoverable. | L1 | L3 | |
+| W8 | On Postgres, concurrent writers to one page cannot mis-stamp mtimes/authors or drop or duplicate a version capture. | L0, suspected | L3 | Prior state is read without `FOR UPDATE` in several paths. |
+
+### 4.2 Book mirror (`M`)
+
+| ID | Invariant | Today | Target | Notes |
+|----|-----------|-------|--------|-------|
+| M1 | **DB wins.** An import never overwrites a committed database write that the imported file was not based on. | L1 sequential, suspected | L4 | The guard compares `updated_at` timestamps. Equal-millisecond writes, and Postgres stamping at transaction start, both look able to defeat it. Paths that do not bump `updated_at` are a second route. |
+| M2 | One external divergence yields at most one conflict copy per (page, content). | L1 | L3 | Guards against the conflict-copy storm (OB-241). |
+| M3 | No committed write is missing from the mirror after any crash and reboot. | L1 clean restart only | L3 | Journal persistence is fire-and-forget and a failed drain clears its entry; recovery leans on reconcile. Crash points are untested. |
+| M4 | The mirror never reacts to its own writes, and a converged workspace performs zero disk writes. | L1 | L2 | |
+| M5 | `bookHtmlToPage(pageToBookHtml(p)) = p` for every page, including hostile text. | L1 examples | L3 | Suspected gap: `<!--` is not escaped in the JSON island. |
+| M6 | An external edit imported while a live collaboration document exists is not silently dropped. | L0, suspected | L3 | The import's update path bypasses the persister fence. |
+
+### 4.3 Collaboration (`C`)
+
+| ID | Invariant | Today | Target | Notes |
+|----|-----------|-------|--------|-------|
+| C1 | **Convergence.** Replicas that have applied the same set of updates have equal projections (block JSON, canvas scene), in any delivery order. | L1 hand-enumerated | L3 | Yjs trusted; the projections and repair logic are ours. |
+| C2 | **Reload equivalence.** A replica built only from persisted state equals the live replicas. | L1 partial | L3 | |
+| C3 | **Durability (server persister).** Every update the server acknowledged is in durable state or held by a dirty in-memory document; eviction, TTL and shutdown never drop a dirty document. | L1 | L4 | |
+| C4 | **Fence.** Within a snapshot-write fence the snapshot upsert is the last durable write; a checkpoint never resurrects a deleted page; one writer cannot clear another's freeze. | L1 | L4 | |
+| C5 | **Durability (client save election).** Every edit is durable or held by a live client that will save it. | L0, suspected | L2 + reproduction | A stale whole-snapshot write after a save was confirmed looks able to remove durable edits with nobody left dirty. |
+| C6 | No deadlock among the snapshot fence, an in-flight checkpoint, and an enclosing idempotent transaction on PGlite. | L0, suspected | L3 | Latent today: needs the server persister on and an `Idempotency-Key`, which the SDK does not send yet. |
+| C7 | Canvas undo/redo across replicas: every scene after every transaction has complete, finite geometry, on live and reloaded replicas. | L1 hand-enumerated | L3 | Generalise the hand-written race matrices to generated schedules. |
+| C8 | Order keys: `a < keyBetween(a, b) < b`, no key ends in `0`, `keysBetween` is strictly ascending. | L1 | L4 | Small pure function; a good first proof. |
+| C9 | A client's view never regresses: events for one page are applied in publish order, and no event published during subscribe is lost. | L0, suspected | L2 | Stream gates are async per event; the live stream writes its initial list before subscribing. |
+
+### 4.4 Access control (`A`)
+
+| ID | Invariant | Today | Target | Notes |
+|----|-----------|-------|--------|-------|
+| A1 | `canWrite` implies `canRead`, for every input. | L1 | L4 | |
+| A2 | Deny by default: no rule matching means no access. | L1 | L4 | |
+| A3 | On a claimed instance a guest never writes. | L1 | L4 | |
+| A4 | Dormant roster rows grant nothing; email grants match only the pinned authority. | L1 | L4 | |
+| A5 | **ACL locality.** Adding or removing an entry for one subject never changes the decision for a different principal. | L0 | L4 | ACLs are unbounded lists, so this is a proof obligation, not an enumeration. |
+| A6 | The hand-written mirrors of the decision ladder (`blanketRead`, `listingPrivileged`, `resolveEffectiveRole`, the UI gates) agree with `authorize` on every input. | L0 | L3 | One drift has already been fixed by hand. |
+| A7 | **Route inventory.** Every registered route declares its gate, and the declared gate is the observed behaviour. | L0 | L3 | No test enumerates routes today; each handler calls its gate by hand. |
+| A8 | An agent token never reaches sharing, policy or admin routes. | L1, weak | L3 | The existing test's helper appears to send every listed request as a GET. |
+| A9 | Unlisted pages never appear in any enumeration for an unprivileged caller. | L1 | L3 | |
+| A10 | Revocation is immediate, including on streams that are already open. | L1 requests only, suspected | L2 + reproduction | The principal is fixed at connect. |
+| A11 | Trashing a page grants nobody access beyond the page's own decision. | L1 | L3 | Originally worded "a trashed page is unreachable on every sub-route". That contradicts the documented design: the decision deliberately ignores trash state so restore and history work. Whether a writer may still *write* to a trashed page is an owner decision. |
+| A12 | A subtree operation (trash, restore, purge, move) never acts on a page the caller could not act on directly. | L0, suspected | decision | There is no permission inheritance, so a child can be stricter than its parent. Needs an owner ruling on intended behaviour before it is an invariant. |
+| A13 | A form capability grants exactly one row-create or upload-staging operation, and every denial is byte-identical. | L1 | L3 | |
+
+### 4.5 Ownership and boot (`L`)
+
+| ID | Invariant | Today | Target | Notes |
+|----|-----------|-------|--------|-------|
+| L1 | At most one process owns a data directory. | L1 stress | L2 | One residual window (ER-5) is knowingly accepted; a model would bound it. |
+| L2 | Two servers booting against one Postgres cannot half-apply a migration. | L0, suspected | L2 | No advisory lock around `runMigrations`. |
+
+---
+
+## 5. Repository layout
+
+```
+packages/verify/                  kernel + protocol models (TypeScript)
+  src/explore.ts                  explicit-state model checker
+  src/schedule.ts                 schedule explorer for real async code
+  src/models/<protocol>.ts        one model per protocol, with its own test
+packages/server/src/*.conformance.test.ts
+packages/ui/src/**/__tests__/*.conformance.test.ts
+                                  real code bound to a model (§3.3)
+verification/lean/                Lake project: transition systems and proofs
+docs/verification/README.md       this document
+docs/verification/known-violations.md
+```
+
+Conformance tests live beside the code they bind, so a refactor that breaks the
+binding fails in the package being refactored.
+
+## 6. Gates
+
+| Gate | Runs | Where |
+|------|------|-------|
+| Kernel and model checks (`@book.dev/verify`) | every push and PR | pre-push allowlist; CI `gate` job |
+| UI conformance tests | every push and PR | already in the UI unit suite |
+| Server conformance tests | every PR | a dedicated CI job listing the conformance files, because the full server suite runs only nightly |
+| Postgres race reproductions | every PR | the existing `postgres-concurrency` job |
+| Lean proofs, axiom audit, model agreement | every PR touching `verification/` or `packages/verify/`, and nightly | new `verification` CI job |
+
+Budgets: the pre-push hook must stay under four minutes, so every model check
+states its state count and wall time in its test, and anything over ~5 s moves
+to the CI-only job.
+
+## 7. Cards
+
+Each card delivers: the model(s), the exhaustive check with its bounds stated,
+the conformance binding, a row per invariant in a results table (level reached,
+bounds, state count), and a registry row plus reproduction for every violation
+found. Definition of done is a pushed branch and an open draft PR with that
+evidence in the body.
+
+| Card | Scope | Invariants |
+|------|-------|------------|
+| VER-0 | Kernel, this design, gate wiring. | — |
+| VER-1 | Write path: idempotency ledger; tree and trash. | W1–W5, W7, W8 |
+| VER-2 | Book mirror: import vs. write, crash points, round-trip. | M1–M6 |
+| VER-3 | Collaboration durability: persister fence, save election, deadlock. | C3–C6 |
+| VER-4 | Collaboration convergence: generated replica schedules with reload leg; order keys. | C1, C2, C7, C8 |
+| VER-5 | Access control: decision laws, mirror agreement, route inventory. | A1–A11, A13 |
+| VER-6 | Lean lane: project, transition-system library, CI job; first proofs. | W5, M1, A1–A5, C8 |
+| VER-7 | Model agreement between Lean and TypeScript for every proved protocol. | — |
+| later | Streams (C9), ownership and boot (L1, L2), the Rust sidecar supervisor and IPC parser, the export sandbox interpreter, the ledger. | |
+
+## 8. First-round results (2026-12-06)
+
+Six cards ran, each reviewed by an independent reviewer whose job was to
+falsify the card's claims. The registry rows live with each card's PR; this is
+the cross-card summary. "Default" means reachable with shipped defaults and
+shipped clients.
+
+| Finding | What happens | Reachable | Card |
+|---------|--------------|-----------|------|
+| C1-MOVE | Two concurrent moves of one block (drag, indent, outdent, multi-drag, side-drop) leave the block in the document twice with the same id. Converged, survives reload. Id-addressed operations then act on the wrong copy. | Default; one offline or poll-mode client is enough | VER-4 |
+| C5 | A later stale whole-page save removes an edit that was already saved, and the save election never repairs it. | Default; clients that cannot see each other, or any stale whole-page write | VER-3 |
+| A10 | A revoked agent token keeps receiving frames on a stream opened before revocation, on the page stream and the library stream. | Default, for a token holder with an open stream | VER-5 |
+| A7-DIRECT | A suggest-mode agent token is refused on save but can trash and restore pages, delete comments, and update or delete suggestions. | Default (suggest is the default mode) | VER-5 |
+| W4-COLLISION | Two pages trashed in the same millisecond share a stamp; restoring one restores the other. | Default on PGlite via agents, scripts or concurrent deletes | VER-1 |
+| W4-GAP | A leaf restored under a trashed parent stays trashed and hidden after the root is trashed and restored. | API only | VER-1 |
+| W2-PUBLISH | A no-op save over HTTP still publishes, writes an audit row and enqueues a mirror write. | Default | VER-1 |
+| M1 | An import replaces a newer database write when the two share a stamp and a stale file is written back. | Default with a book directory; rare | VER-2 |
+| M3-drain | A write enqueued while the previous mirror write is in flight is dropped; the file stays stale until the next reconcile. | Default with a book directory | VER-2 |
+| A7-DB-ORACLE | A missing database and an unreadable one return different 404 messages. | Default; one bit, needs a candidate id | VER-5 |
+| W3-PG | Two concurrent opposite moves create a cycle in the page tree. | External Postgres | VER-1 |
+| W8-CHECKPOINT | A collaboration checkpoint reverts a concurrent rename. | External Postgres with the server persister (default off) | VER-1 |
+| M6 | A collaboration checkpoint overwrites an imported external edit. | Server persister (default off) with a book directory | VER-2 |
+| C6 | Deadlock between an idempotent transaction and a checkpoint or base load on PGlite; every database call hangs until restart. | Latent: needs the server persister and an `Idempotency-Key`, which no shipped client sends | VER-3 |
+| C1 projections | The server's JSON projection keeps physical table-row order and drops the canvas point-arity tag, so exports of server-persisted pages show wrong row order and lose pressure strokes. | Server persister (default off) | VER-4 |
+| W8-STAMP, W8-COALESCE, A7-MANAGED, C3 variants | Cosmetic, inconsistent or latent; see the cards. | — | — |
+| W6 | The write-contract document says a server advertising `writeContract: 1` returns `rev`; no `rev` exists. Document and flag drift, not a concurrency defect. | — | VER-1 |
+
+Hypotheses refuted: the unlocked read in restore does not select a stale batch;
+roster and ACL removal do cut off open streams; journal persistence being
+fire-and-forget does not by itself lose a write with a strictly newer stamp;
+the fence invariants (C4) hold at the model's bounds.
+
+Levels reached. Nothing is at L4. The Lean lane proves the order-key
+digit-list core, the idempotency ledger with concurrent claimants (mutual
+exclusion derived, at-most-once between purges), the authorization laws A1,
+A3 (under stated caller assumptions) and A5 for ACLs of any length, but none of
+those models is yet bound to its TypeScript twin by model agreement (VER-7).
+W1, W3 (sequential), W5 and W7 are conformant at small bounds on PGlite; the
+decision laws A1–A5 are checked on the full bounded domain of the real
+`authorize`; the route inventory fails on any unregistered route, with 54
+routes still unexercised for admission.
+
+Open follow-ups: the export island and HTML-parser boundary (M5, by reading
+only); model agreement (VER-7); streams (C9); ownership and boot (L1, L2).
+
+## 9. What this does not give you
+
+- Proof that the TypeScript matches the model beyond what conformance exercises.
+- Anything about performance, rendering, or WKWebView behaviour.
+- Coverage of code no invariant names. The catalogue is the boundary; extending
+  assurance means adding a row first.
