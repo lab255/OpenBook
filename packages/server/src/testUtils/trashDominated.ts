@@ -51,7 +51,7 @@ async function mainClosureCycle(db: Db, size: number): Promise<Record<string, nu
   await time('purge', () => db.query('DELETE FROM pages WHERE id=$1 AND deleted_at IS NOT NULL RETURNING id', [id]));
   return times;
 }
-export async function dominatedCycles(db: Db, kind: DominatedKind, size: number): Promise<void> {
+export async function dominatedCycles(db: Db, kind: DominatedKind, size: number, backend: 'pglite' | 'postgres' = 'pglite'): Promise<void> {
   const store = new PageStore(db);
   const reference = await mainClosureCycle(db, size);
   reference.empty = reference.purge;
@@ -85,7 +85,10 @@ export async function dominatedCycles(db: Db, kind: DominatedKind, size: number)
       // Cap that cold case at 2x its recorded CI cost; the independent 5x
       // equal-work bound above remains mandatory on every machine.
       const ceiling = size === 3000 && op === 'trash' ? 226.2 * 2 : measured[op as keyof typeof measured] * 3;
-      expect(ms).toBeLessThanOrEqual(ceiling);
+      // The absolute measurements above are PGlite costs. PostgreSQL has
+      // different FK/IPC costs (CI 10k purge 1461ms vs its own 1362ms reference).
+      // It enforces the same-run 5x bound above, not another backend's clock.
+      if (backend === 'pglite') expect(ms).toBeLessThanOrEqual(ceiling);
     }
   }
 }

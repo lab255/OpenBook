@@ -54,7 +54,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     });
   }
   for (const kind of ['parent', 'database'] as const) for (const size of [3000, 10000]) {
-    test(`dominated ${kind} ${size}, three cycles and plans`, () => dominatedCycles(fixture.db, kind, size), 120000);
+    test(`dominated ${kind} ${size}, three cycles and plans`, () => dominatedCycles(fixture.db, kind, size, 'postgres'), 120000);
   }
   for (const action of ['restore', 'partial restore', 'parent trash', 're-trash'] as const) {
     test(`bulk purge rechecks committed ${action} after candidates and before locking`, async () => {
