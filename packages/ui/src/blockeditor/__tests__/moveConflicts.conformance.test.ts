@@ -117,7 +117,8 @@ test('C1-MOVE id-addressed deletion removes only the edited copy and preserves i
     const otherId = blockId(other);
     blockText(copies[0].block)!.insert(0, 'edited:');
     removeBlock(doc, 'a');
-    expect(findBlock(doc, 'a')).toBeNull();
+    expect(findBlock(doc, 'a')?.block).toBe(other);
+    expect([...walkBlocks(rootBlocks(doc))].some(({block}) => block === copies[0].block)).toBe(false);
     expect(findBlock(doc, otherId)?.block).toBe(other);
     expect(blockText(other)!.toString()).toBe('abc');
     expect(duplicateIds(docToJSON(doc))).toEqual({});

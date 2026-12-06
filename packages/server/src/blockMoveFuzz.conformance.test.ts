@@ -1,5 +1,5 @@
 import {expect, test} from 'vitest';
-import {runMoveFuzz} from '@book.dev/ui/verification';
+import {runMoveFuzz, runOnlineIdentityFuzz} from '@book.dev/ui/verification';
 import {docToBlocksJSON} from './collabPersist';
 test('Q5 client and server projections agree across 3000 move fuzz seeds including tables and reloads', () => {
   runMoveFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json));
@@ -19,3 +19,5 @@ test('Q5 legacy duplicate tables retain both grids with the same client/server i
     expect(projected).toEqual(docToJSON(doc));
   } finally { doc.destroy(); }
 });
+
+test('R4 online identity lifecycle projects equally on server, every replica and reload', () => runOnlineIdentityFuzz((doc,json)=>expect(docToBlocksJSON(doc)).toEqual(json)),120_000);

@@ -1,33 +1,54 @@
-# C1 move loss differential (round 3)
+# C1 move loss differential (round 4)
 
-Run `node packages/ui/scripts/c1MoveDifferential.mjs` from the repository root. It extracts `origin/main`'s real model beside head, runs the same generated schedules through each, writes `c1-move-differential.json`, and removes the extracted source. Set `OPENBOOK_C1_BASELINE` to reproduce the recorded base, `891283e4451a97e34693b5cc89adfb9903612df7`. `OPENBOOK_C1_SEEDS` permits a smaller diagnostic run; the committed result uses 3,000 per variant.
+Run `node packages/ui/scripts/c1MoveDifferential.mjs`. It extracts the actual `origin/main` model beside head, runs identical schedules, writes this directory's JSON results and typing measurements, and removes its temporary sources. The recorded baseline is `891283e4451a97e34693b5cc89adfb9903612df7`; use `OPENBOOK_C1_BASELINE` to pin it. `OPENBOOK_C1_SEEDS` selects a smaller corpus; `OPENBOOK_C1_SEED` diagnoses one seed.
 
-The xorshift32 corpus has fixed initial block/client IDs and deterministic per-operation generated IDs, 2–4 replicas, three quiescence phases, eight operations per phase, partial delivery, all five move entry points, nested toggles, columns, table row moves, typing, and insertion or deletion. A partial frame is delivered only from its recorded sender. Both models receive identical schedules. Inapplicable operations retain the production no-op/error semantics; errors are recorded, not silently counted as successful operations.
+The main corpus has 3,000 seeds with deletes and 3,000 without: fixed initial IDs and per-operation generated IDs, 2–4 replicas, partial delivery, three quiescence phases, all five move operations, nested toggles, columns and table row moves. Another 300 seeds per variant replace the movers with new observers at the first checkpoint and advance real repair fallback timers through a fake clock. Both models receive identical schedules. Each checkpoint checks every replica and fresh binary reloads. The committed result records operation errors rather than treating them as successful operations.
 
-The oracle tracks initial/inserted block witnesses and unique text-edit tokens, independently of repaired IDs. Physical insertion ancestry and clone edges identify the operation deleting a branch. Explicit deletion cancels the corresponding branch obligation. At **each corresponding quiescence checkpoint**, every replica is inspected and a fresh replica reloads its binary state. A head-only loss requires the baseline actually to contain that token on every replica at that checkpoint; an edit never made on baseline is not counted as something baseline kept. Loss records are per token/checkpoint; seed counts count each schedule once. Separate regular fuzz/generated tests check every raw live copy's identity/content against the projection and client/server parity.
+The oracle uses independent block/text witnesses, physical insertion ancestry and clone edges. Explicit deletion cancels that branch's obligation. A differential loss requires the other model actually to contain the witness at the same checkpoint; a never-created edit is not counted as preserved. Classification is guaranteed for head-only losses, not asserted for reverse losses.
 
-| Variant | Head loses / main keeps seeds | Main loses / head keeps seeds | Seeds with any operation error |
-|---|---:|---:|---:|
-| No deletes | 84 | 236 | 37 |
-| With deletes | 65 | 198 | 51 |
+| Deletes | Departed movers / fallback | Seeds | Head loses / main keeps | Main loses / head keeps | Error seeds |
+|---|---|---:|---:|---:|---:|
+| False | False | 3000 | 79 | 234 | 37 |
+| True | False | 3000 | 59 | 186 | 50 |
+| False | True | 300 | 10 | 20 | 2 |
+| True | True | 300 | 5 | 15 | 6 |
 
-Every head-only loss is classified mechanically from physical deletion/clone ancestry, synchronous token disappearance, and the main/head target lineage chosen at each operation:
+Observed **581 timer-window repair transactions** in the fallback corpus. Zero head-only projection omissions or unclassified losses. This is bounded evidence, not an unbounded proof.
 
-| Classification | Token/checkpoint records |
+The mechanism is plain: head initially addresses the lowest-client move copy, while main addresses the first in document order. That difference also changes `moveBlocks`' second operand and its top-most/ancestor filtering, feeding losses already present in main. Online alias retention and sole-survivor reclamation further define which physical copy an ID addresses. No new underlying loss mechanism was found; the extracted-main probe demonstrates move/edit loss, move into descendant, insertion into a concurrently pruned column, explicit delete/unseen edit, and empty-layout normalization.
+
+Each classification now requires positive evidence:
+
+- **Move versus unseen content:** a physical lineage/ancestor was actually cloned, and its captured clone snapshot lacks the lost witness. A move-caused deletion alone is insufficient.
+- **Insertion into concurrently pruned column:** a newly inserted physical node lies under a column/layout normalized by another peer. Normalization requires every locally visible non-layout descendant witness to survive the operation.
+- **Explicit delete:** an actual `removeBlock` operation deleted the physical lineage/ancestor. This precedes move/edit classification.
+- **Move into descendant:** the operation's destination was inside its source, and the lost physical lineage/ancestor was deleted by that operation. Other copies may still have been visible locally.
+- **Empty layout:** the layout witness disappeared while every locally visible non-layout descendant witness survived.
+- **ID routing prefix:** actual source/target lineages or the multi-operation's top-most selection differ from baseline. Clone lineage records distinguish multiple same-ID children cloned by the same operation.
+- Anything matching none is **unclassified**, and the test fails. Raw-live witnesses missing only in projection are separately labelled projection omissions.
+
+The review regressions are explicit classifier checks: seed 91 includes the multi-operation's second operand/top-most routing; seed 1782 with deletes is explicit-delete routing; seed 273 is insertion into a concurrently pruned column. The large result is written through a temporary JSON file, so test-reporter output cannot corrupt it.
+
+| Head-only classification | Witness/checkpoint records |
 |---|---:|
-| Clone/delete move-versus-edit | 93 |
-| Different ID target followed by existing clone/delete loss | 115 |
-| Existing move-into-descendant loss | 51 |
-| Existing empty-layout normalization | 63 |
-| Projection omission / unclassified | 0 / 0 |
+| ID routing -> empty-layout normalization | 20 |
+| ID routing -> move versus unseen content | 54 |
+| ID routing -> insert into concurrently pruned column | 124 |
+| insert into concurrently pruned column | 23 |
+| empty-layout normalization | 32 |
+| move versus unseen content | 27 |
+| ID routing -> move into descendant | 36 |
+| ID routing -> explicit delete of an unseen branch | 15 |
 
-No new underlying loss mechanism was found. Changed ID routing does change which schedules encounter existing losses. A separate executable test against the extracted baseline proves the three underlying mechanisms: offline typing concurrent with clone/delete is lost; `dropBeside(T, x)` where `x` is inside `T` deletes that subtree; moving both children out of columns removes the empty layout. These are findings, not repaired in this card. The script asserts that unclassified head-only losses are zero. It retains errors from both versions, including operations on structures removed by earlier concurrent moves.
+The JSON contains every seed and one single-event-deletion-minimal trace per class, retaining all three checkpoints. These are not claimed to be globally shortest traces. Each trace records selected main/head lineages and the positive causal predicate. In the compact traces below, P is a zero-based peer, `sync` is a checkpoint, `multi` also includes `b` (or `c` if the primary ID is `b`), and side-drop targets `b` when target is null.
 
-The JSON records every seed/loss and one **single-event-deletion-minimal** trace per classification, keeping all three checkpoint events. This is not a claim of globally shortest traces. Its `selectedMain`/`selectedHead` fields identify chosen physical lineages. Readable examples below use zero-based peers and `sync` for a quiescence phase; omitted empty final phases remain in the JSON. `multi(id,target,index)` also moves `b` (or `c` when `id=b`), exactly as in the generator.
+- **ID routing -> empty-layout normalization**, seed 91 (2 replicas): P0 multi(r,R,@0); P1 move(b,U,@1); P0 move(r,L,@2); sync; P0 multi(U,U,@3); sync; sync.
+- **ID routing -> move versus unseen content**, seed 91 (2 replicas): P0 multi(r,R,@0); P1 move(b,U,@1); sync; P1 type(b,root,@1); P0 multi(U,U,@3); sync; sync.
+- **ID routing -> insert into concurrently pruned column**, seed 142 (2 replicas): P1 multi(a,root,@3); P0 multi(y,R,@2); sync; P0 side(T,root,@3); P1 side(l,R,@0); sync; sync.
+- **insert into concurrently pruned column**, seed 273 (4 replicas): P2 outdent(x,L,@1); P0 move(y,L,@0); sync; P1 side(y,U,@1); sync; P2 multi(l,T,@0); P0 multi(b,L,@0); sync.
+- **empty-layout normalization**, seed 273 (4 replicas): P2 outdent(x,L,@1); P0 move(y,L,@0); sync; P1 side(y,U,@1); sync; P2 multi(l,T,@0); sync.
+- **move versus unseen content**, seed 295 (4 replicas): P1 side(U,root,@2); P3 side(c,T,@1); sync; P0 type(U,T,@1); P1 multi(a,T,@0); sync; sync.
+- **ID routing -> move into descendant**, seed 1098 (4 replicas): P1 move(T,root,@2); P1 multi(y,U,@2); P3 side(U,T,@1); sync; P1 side(T,root,@1); sync; sync.
+- **ID routing -> explicit delete of an unseen branch**, seed 83 (2 replicas): P0 type(y,root,@0); P1 side(T,root,@0); P0 move(T,L,@3); sync; P0 delete(U,U,@1); sync; sync.
 
-- **Move-versus-edit, seed 91:** P0 multi(r,R,0); P1 move(b,U,1); sync; P1 type(b); P0 multi(U,U,3); sync. The edit was made in a branch another peer clones/deletes without seeing it.
-- **ID routing then clone/delete, seed 91:** the preceding trace, then P0 outdent(x); sync. The final checkpoint records the different target lineage and ensuing branch deletion; the earlier checkpoint also records the underlying move/edit loss.
-- **Move into descendant, seed 110 (four replicas):** P1 multi(b,U,2); sync; P2 multi(r,L,3); P0 multi(T,root,0); sync; P1 dropBeside(T,b,right); sync. `b` resolves inside `T` on head. Main's first-match target differs.
-- **Empty-layout normalization, seed 91:** P0 multi(r,R,0); P1 move(b,U,1); P0 move(r,L,2); sync; P0 multi(U,U,3); sync. The previous ambiguous-ID first match and the new canonical target leave different empty layouts. Only the layout witnesses P/L/R are assigned this classification.
-
-This bounded corpus does not establish that future schedules cannot expose another mechanism. Main review findings (4/3,000 empty documents and seed 1169 `dropBeside(a,c2)` throwing “Length exceeded!”) are separately recorded, not claims that this different corpus reproduces the same counts/seeds.
+Round-three counts were 84/65 head-only and 236/198 reverse; the new counts reflect the explicit survivor/alias rules, complete operand tracking, physical lineage evidence and corrected classification—not a claim to reproduce the reviewer's throwaway corpus. Main findings (4/3,000 empty documents; seed 1169 `dropBeside(a,c2)` “Length exceeded!”) remain separate report-only observations.

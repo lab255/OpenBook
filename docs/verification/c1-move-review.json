@@ -1,12 +1,12 @@
 {
-  "round": 3,
-  "design": "Both physical copies visible; smallest insertion client/clock keeps original ID, other copies use ~client.clock. Pure projection plus deferred compact _blockIds alias batches; one designated editor and bounded fallback; explicit block-identity relay origin.",
+  "round": 4,
+  "design": "Both copies remain visible. Ordinary render keys are logical IDs; collisions preserve mounted maps. SDK projection groups original IDs; sole survivor reclaims original; aliases follow online clones/undo in one live _a field per affected block. Initial compact batch and writable-only designated/fallback repair remain.",
   "baseCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
   "redAgainstReviewedHead": {
-    "relayAndLifecycleFailures": 4,
-    "serverReadPurityFailures": 1,
-    "legacySplitFailures": 2,
-    "logs": "B1 typed text stayed b; B2 synchronous update/render warning; M1 multiple writes/oversize; server read mutated; M3 width 4 instead of 2"
+    "ordinaryMoveAndReadOnlyFailures": 3,
+    "onlineIdentityFailures": 4,
+    "additionalDeleteUndoFailure": 1,
+    "result": "Rendered local/remote focused reorders remounted; read-only fallback wrote; survivor ID and undo aliases changed. Each now has a passing regression."
   },
   "constituentMarker": {
     "key": "_c",
@@ -17,41 +17,17 @@
     "ordinaryBlocksCost": 0
   },
   "performance": {
-    "shape": "500 toggles, 9 children each, 5000 blocks",
-    "clients": [
-      1,
-      200
-    ],
-    "guard": "same-worker alternating main-reference/current CPU medians, 12 warmups + 24 cold samples, ratio < 3 for find/JSON/move",
-    "latestMeasurementsMs": {
-      "oneClient": [
-        [
-          0.91,
-          2.227
-        ],
-        [
-          0.863,
-          1.112
-        ],
-        [
-          2.078,
-          3.362
-        ]
-      ],
-      "twoHundredClients": [
-        [
-          0.948,
-          1.904
-        ],
-        [
-          0.741,
-          1.074
-        ],
-        [
-          2.124,
-          3.335
-        ]
-      ]
+    "policy": "CPU timings are report-only, no 3x CI gate. Old restricted hand-written reference remains explicitly labelled diagnostic. Actual-main measurements use extracted production sources. Text-only transactions retain the identity view instead of rescanning the document.",
+    "typing": {
+      "method": "median CPU milliseconds for Y.Text insertion plus JSON materialization; 20 warmups, 100 samples; excludes DOM",
+      "blocks": 5000,
+      "unrepairedBlocks": 5010,
+      "samples": {
+        "main": 0.739,
+        "head": 0.706,
+        "head-unrepaired": 0.836
+      },
+      "baseline": "891283e4451a97e34693b5cc89adfb9903612df7"
     }
   },
   "viewer": "see c1-move-viewer.json",
@@ -135,13 +111,19 @@
         "repaired": 6782
       }
     ],
-    "retention": "No move copies hidden. Alias batches remain live, about 40\u201345 additional bytes per conflict in the repeated fixture. Explicit/single-writer compaction is a follow-up, not built."
+    "retention": "No move copies hidden. Alias batches remain live, about 40\u201345 additional bytes per conflict in the repeated fixture. Explicit/single-writer compaction is a follow-up, not built.",
+    "isolatedObservers": {
+      "count": 8,
+      "maximumBatchesPerObserverPerConflictCohort": 1,
+      "maximumCombinedBatches": 8,
+      "compaction": "none, owner accepted bound"
+    }
   },
   "lifecycle": {
-    "reads": "Client projection does not synchronously write; microtask/afterTransaction repair never joins local undo. Server projection/digest/checkpoint never repairs canonical doc. Physical insertion React keys preserve DOM/caret across aliases.",
+    "reads": "Pure reads; no Yjs writes during render. Ordinary moves use main logical keys; coexisting copies preserve mounted nodes. Read-only host permission is installed before loaded documents are exposed and checked again by repair timers. Server projection remains pure.",
     "relay": "block-identity explicitly relayed along with local edits; real two-relay test checks subsequent text and pendingStructs null",
     "saver": "unchanged production saver; identity not own unsaved user work; burst coalesces into one elected PUT, no departure PUT by non-elected repairer",
-    "undo": "Each mover undo restores its copy at origin, retains the other peer copy; redo moves again. Alias batches are outside local history."
+    "undo": "Aliases travel in one live _a field per affected map. UndoManager restoration copies that alias onto the restored node outside local history; 20 undo/redo cycles keep the append-only ledger constant. Undo of deletion also restores the same alias. Ordinary Yjs history still grows with user actions."
   },
   "validation": {
     "uiFocused": {
@@ -154,7 +136,7 @@
     },
     "server": {
       "files": 7,
-      "tests": 35
+      "tests": 36
     },
     "largeSchedules": {
       "files": 3,
@@ -173,34 +155,121 @@
       "ui/viewer",
       "server",
       "mcp"
-    ]
+    ],
+    "adjacentUI": {
+      "files": 32,
+      "tests": 286
+    },
+    "saverAndLifecycle": {
+      "files": 12,
+      "tests": 138
+    },
+    "onlineIdentityFuzzSeeds": 300,
+    "foldedViewerDifferentialSeeds": 300,
+    "finalTargetedUI": {
+      "files": 6,
+      "tests": 32
+    }
   },
   "differential": {
+    "fallbackWrites": 581,
     "seedsPerVariant": 3000,
     "replicas": "2\u20134",
     "phases": 3,
     "operationsPerPhase": 8,
     "classifications": {
-      "existing empty-layout normalization": 63,
-      "clone/delete move-versus-edit": 93,
-      "ID routing followed by existing clone/delete loss": 115,
-      "existing move-into-descendant loss": 51
+      "ID routing -> empty-layout normalization": 20,
+      "ID routing -> move versus unseen content": 54,
+      "ID routing -> insert into concurrently pruned column": 124,
+      "insert into concurrently pruned column": 23,
+      "empty-layout normalization": 32,
+      "move versus unseen content": 27,
+      "ID routing -> move into descendant": 36,
+      "ID routing -> explicit delete of an unseen branch": 15
     },
     "variants": [
       {
         "deletes": false,
-        "headLosesMainKeeps": 84,
-        "mainLosesHeadKeeps": 236,
+        "fallback": false,
+        "headLosesMainKeeps": 79,
+        "mainLosesHeadKeeps": 234,
         "operationErrorSeeds": 37
       },
       {
         "deletes": true,
-        "headLosesMainKeeps": 65,
-        "mainLosesHeadKeeps": 198,
-        "operationErrorSeeds": 51
+        "fallback": false,
+        "headLosesMainKeeps": 59,
+        "mainLosesHeadKeeps": 186,
+        "operationErrorSeeds": 50
+      },
+      {
+        "deletes": false,
+        "fallback": true,
+        "headLosesMainKeeps": 10,
+        "mainLosesHeadKeeps": 20,
+        "operationErrorSeeds": 2
+      },
+      {
+        "deletes": true,
+        "fallback": true,
+        "headLosesMainKeeps": 5,
+        "mainLosesHeadKeeps": 15,
+        "operationErrorSeeds": 6
       }
     ],
-    "newMechanismsFound": false,
-    "reproduction": "node packages/ui/scripts/c1MoveDifferential.mjs"
+    "positivePredicates": true,
+    "newUnderlyingLossMechanismsFound": false,
+    "routing": "Head initially addresses the lowest-client move copy while main addresses the first in document order; differing source selection/ancestor filtering feeds losses main already has. Includes moveBlocks second operand and top-most filtering."
+  },
+  "identityLifetime": {
+    "soleSurvivor": "original id wins regardless of batch/delete order; retired aliases resolve when known, with insertion-alias fallback before stabilization",
+    "multipleAliasedSurvivors": "deleting the keeper preserves remaining aliases; original id is reclaimed only when one copy remains",
+    "fields": "_a is bounded to one string per affected live map, copied on subsequent moves/restores; no per-undo ledger entries",
+    "offlineLimit": "C1-ID-STABILITY remains for movers that have not seen identity repair"
+  },
+  "reviewedHeadCI": {
+    "sha": "37fc6693b3b47ee59a61c3ba5d506e66fdab0610",
+    "initial": "Playwright shard 4 failed local-pglite startup before New page appeared",
+    "rerunAttempt": 2,
+    "rerunConclusion": "success",
+    "shardResult": "108 passed (6.2m), no flaky cases reported",
+    "job": "https://github.com/lab255/OpenBook/actions/runs/47825590030/job/146662129977",
+    "assessment": "Same-SHA rerun passed; evidence of an intermittent failure, not a claim to have proved its root cause."
+  },
+  "conversionsRound4": [
+    {
+      "test": "moveConflicts.conformance: id-addressed deletion",
+      "old": "findBlock(a) null after keeper deletion",
+      "new": "surviving sibling answers to a; removed copy absent; retired alias addresses survivor",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMoveRepair: later moves/deletes and undo",
+      "old": "original id absent after keeper deletion/redo",
+      "new": "remaining root copy reclaims original id, content/copy count preserved",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMoveIdentityOnly: two offline movers",
+      "old": "sole survivor keeps alias in JSON",
+      "new": "survivor and descendants reclaim originals; content unchanged",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMovePerformance",
+      "old": "hand-written-reference CPU ratio gates at 3x",
+      "new": "report only; actual production-main typing benchmark committed",
+      "reason": "explicit round-four performance ruling"
+    }
+  ],
+  "aliasMarkerCost": {
+    "field": "_a",
+    "when": "only known aliased clones/restores; none on ordinary blocks or initial conflict repair",
+    "paragraphBaseBytes": 66,
+    "withShortAliasBytes": 80,
+    "withLongAliasBytes": 92,
+    "shortAlias": "~k.0",
+    "longAlias": "~1z141z3.1z141z3",
+    "liveBound": "one string per affected live map; repeated undo/redo does not append ledger entries"
   }
 }

@@ -30,7 +30,7 @@ for (const count of [2, 3]) test(`R1 ${count} offline movers keep every copy, ed
   moveBlock(docs[0], moved.id, null, 0); settle(docs);
   expect(docToJSON(docs[0]).find(b => b.id === moved.id)).toEqual(moved);
   removeBlock(docs[0], 'T'); settle(docs);
-  expect(docToJSON(docs[0]).find(b => b.id === moved.id)).toEqual(moved);
+  expect(docToJSON(docs[0]).find(b => b.id === (count === 2 ? 'T' : moved.id))).toEqual(count === 2 ? {...moved, id: 'T', children: moved.children?.map(child => ({...child, id: 'x'}))} : moved);
   const fresh = decodeSnapshot(encodeSnapshot(docs[0]));
   expect(docToJSON(fresh)).toEqual(docToJSON(docs[0]));
   fresh.destroy(); docs.forEach(d => d.destroy());

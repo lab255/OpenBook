@@ -107,9 +107,11 @@ export type BlockMap = Y.Map<unknown>;
 export type AnyBlockType = BlockType | (string & {});
 
 const constituent = /* @__PURE__ */ Symbol('constituent');
+const identityAlias = /* @__PURE__ */ Symbol('identityAlias');
 
 export interface NewBlock {
   [constituent]?: boolean;
+  [identityAlias]?: string;
   type: AnyBlockType;
   text?: string | TextRun[];
   props?: Record<string, unknown>;
@@ -119,7 +121,7 @@ export interface NewBlock {
 
 /** User-created copies must never carry document identities into an existing tree. */
 export function freshBlockInput(input: NewBlock): NewBlock {
-  return {...input, [constituent]: undefined, id: undefined, ...(input.children ? {children: input.children.map(freshBlockInput)} : {})};
+  return {...input, [constituent]: undefined, [identityAlias]: undefined, id: undefined, ...(input.children ? {children: input.children.map(freshBlockInput)} : {})};
 }
 
 /** Build a detached block Y.Map (insert it into an array before editing). */
@@ -160,6 +162,7 @@ export function makeBlock(input: NewBlock): BlockMap {
     const block = new Y.Map<unknown>();
     block.set('id', input.id ?? shortId('b'));
     if (input[constituent] !== undefined) block.set(BLOCK_CONSTITUENT, input[constituent]);
+    if (input[identityAlias]) block.set('_a', input[identityAlias]);
     block.set('type', input.type);
     if (TEXT_BLOCKS.has(input.type as BlockType)) {
       const text = new Y.Text();
@@ -291,8 +294,33 @@ export function createSeededDoc(blocks: NewBlock[], seedTag = 'seed'): Y.Doc {
 // ── Accessors ────────────────────────────────────────────────────────────────
 
 export const blockId = (b: BlockMap): string => !__OB_SAFE_EXPORT_VIEWER__ && b.doc ? (resolvedCache.get(b.doc) ?? resolvedBlocks(b.doc)).id(b) : b.get('id') as string;
-/** React identity follows the physical map even when its address is repaired. */
-export const blockRenderKey = (b: BlockMap): string => blockInsertionIdentity(b);
+// Render keys are local presentation state, never replicated identity. Preserve
+// main's logical-ID key through ordinary clone/reorders. When copies coexist,
+// preserve already mounted maps first (including the focused losing copy).
+const renderKeys = new WeakMap<Y.Doc, {view: IdentityView; keys: Map<BlockMap, string>; addresses: Map<string, string>}>();
+export function blockRenderKey(b: BlockMap): string {
+  if (!b.doc) return String(b.get('id'));
+  const view = resolvedBlocks(b.doc);
+  const previous = renderKeys.get(b.doc);
+  if (previous?.view === view) return previous.keys.get(b) ?? view.id(b);
+  const all: BlockMap[] = [];
+  const visit = (list: Y.Array<BlockMap>) => { for (const node of view.blocks(list) as BlockMap[]) { all.push(node); const children = blockChildren(node); if (children) visit(children); } };
+  visit(rootBlocks(b.doc));
+  const keys = new Map<BlockMap, string>(), used = new Set<string>();
+  const conflicts = new Set(all.map(node => String(node.get('id')))).size !== all.length;
+  for (const node of all) {
+    const retained = conflicts ? previous?.keys.get(node) : view.id(node);
+    if (retained !== undefined) { keys.set(node, retained); used.add(retained); }
+  }
+  for (const node of all) if (!keys.has(node)) {
+    let key = previous?.addresses.get(view.id(node)) ?? view.id(node);
+    if (used.has(key)) key = `render:${blockInsertionIdentity(node)}`;
+    while (used.has(key)) key += '~';
+    keys.set(node, key); used.add(key);
+  }
+  renderKeys.set(b.doc, {view, keys, addresses: new Map(all.map(node => [view.id(node), keys.get(node)!]))});
+  return keys.get(b)!;
+}
 export const blockType = (b: BlockMap): BlockType => b.get('type') as BlockType;
 export const blockText = (b: BlockMap): Y.Text | undefined => b.get('text') as Y.Text | undefined;
 export const blockChildren = (b: BlockMap): Y.Array<BlockMap> | undefined =>
@@ -342,9 +370,19 @@ const blockIdentityTypes = {
 const observedDocs = new WeakSet<Y.Doc>();
 const resolvedCache = new WeakMap<Y.Doc, ReturnType<typeof liveBlockIdentities>>();
 type IdentityView = ReturnType<typeof liveBlockIdentities>;
+const identityWritable = new WeakMap<Y.Doc, boolean>();
+/** Hosts must set permission before exposing a loaded document to readers. */
+export function setIdentityRepairWritable(doc: Y.Doc, writable: boolean): void {
+  identityWritable.set(doc, writable);
+  if (!writable) {
+    const pending = pendingIdentity.get(doc);
+    if (pending?.timer) clearTimeout(pending.timer);
+    pendingIdentity.delete(doc);
+  }
+}
 const pendingIdentity = new WeakMap<Y.Doc, {plans: IdentityView[]; queued: boolean; running: boolean; timer?: ReturnType<typeof setTimeout>}>();
 function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
-  if (!view.renames || doc.isDestroyed) return;
+  if (!view.renames || doc.isDestroyed || identityWritable.get(doc) === false) return;
   let pending = pendingIdentity.get(doc);
   if (!pending) { pending = {plans: [], queued: false, running: false}; pendingIdentity.set(doc, pending); }
   if (pending.running) return;
@@ -353,11 +391,11 @@ function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
   pending.queued = true;
   queueMicrotask(() => {
     pending!.queued = false;
-    if (doc.isDestroyed || pending!.running) return;
+    if (doc.isDestroyed || identityWritable.get(doc) === false || pending!.running) return;
     if (doc._transaction) { queueIdentityRepair(doc, view); return; }
     const run = () => {
       pending!.timer = undefined;
-      if (doc.isDestroyed) return;
+      if (doc.isDestroyed || identityWritable.get(doc) === false) return;
       pending!.running = true;
       try {
         const plans = pending!.plans.splice(0);
@@ -377,9 +415,46 @@ function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
 export function resolvedBlocks(doc: Y.Doc): IdentityView {
   if (!observedDocs.has(doc)) {
     observedDocs.add(doc);
-    doc.on('beforeObserverCalls', () => resolvedCache.delete(doc));
+    let undoAliases: Map<string, string> | undefined;
+    let beforeUndo: Set<BlockMap> | undefined;
+    doc.on('beforeTransaction', (transaction: Y.Transaction) => {
+      if (!(transaction.origin instanceof Y.UndoManager)) return;
+      const view = resolvedCache.get(doc) ?? liveBlockIdentities(doc, blockIdentityTypes);
+      undoAliases = new Map(); beforeUndo = new Set();
+      const visit = (list: Y.Array<BlockMap>) => { for (const block of list) { beforeUndo!.add(block); const alias = view.alias(block); if (alias) undoAliases!.set(blockInsertionIdentity(block), alias); const children = blockChildren(block); if (children) visit(children); } };
+      visit(rootBlocks(doc));
+    });
+    const textOnly = (transaction: Y.Transaction) => transaction.changed.size > 0 && [...transaction.changed.keys()].every(type => type instanceof Y.Text);
+    doc.on('beforeObserverCalls', (transaction: Y.Transaction) => { if (!textOnly(transaction)) resolvedCache.delete(doc); });
     doc.on('afterTransaction', (transaction: Y.Transaction) => {
-      if (!transaction.changed.size && !transaction.deleteSet.clients.size) return;
+      if (textOnly(transaction) || (!transaction.changed.size && !transaction.deleteSet.clients.size)) return;
+      if (transaction.origin instanceof Y.UndoManager && beforeUndo && undoAliases && identityWritable.get(doc) !== false) {
+        const removed = new Map<string, Array<string | undefined>>();
+        for (const block of beforeUndo) if (block._item?.deleted) {
+          const alias = undoAliases.get(blockInsertionIdentity(block));
+          // Deleted Y.Map fields are retained by UndoManager but get() hides them.
+          const original = block._map.get('id')?.content.getContent()[0];
+          if (typeof original === 'string') { const copies = removed.get(original) ?? []; copies.push(alias); removed.set(original, copies); }
+        }
+        const restored = new Map<BlockMap, string>();
+        const visit = (list: Y.Array<BlockMap>) => { for (const block of list) { if (!beforeUndo!.has(block)) { const alias = removed.get(String(block.get('id')))?.shift(); if (alias) restored.set(block, alias); } const children = blockChildren(block); if (children) visit(children); } };
+        visit(rootBlocks(doc));
+        const historyItem = transaction.origin.currStackItem;
+        const identityForUndo = resolvedCache.get(doc) ?? liveBlockIdentities(doc, blockIdentityTypes);
+        if (historyItem) Y.iterateDeletedStructs(transaction, historyItem.deletions, source => {
+          if (!(source instanceof Y.Item) || source.parentSub !== null) return;
+          const original = source.content.getContent()[0];
+          if (!(original instanceof Y.Map)) return;
+          const alias = original._map.get('_a')?.content.getContent()[0] ?? identityForUndo.alias(original);
+          if (typeof alias !== 'string') return;
+          let item = source;
+          while (item.redone) item = Y.getItem(doc.store, item.redone);
+          const block = item.content.getContent()[0];
+          if (!item.deleted && block instanceof Y.Map && !restored.has(block)) restored.set(block, alias);
+        });
+        queueMicrotask(() => { if (!doc.isDestroyed && identityWritable.get(doc) !== false) doc.transact(() => { for (const [block, alias] of restored) if (!block._item?.deleted && block.get('_a') !== alias) block.set('_a', alias); }, 'block-identity'); });
+        beforeUndo = undefined; undoAliases = undefined;
+      }
       if (!pendingIdentity.get(doc)?.running) {
         const view = liveBlockIdentities(doc, blockIdentityTypes);
         resolvedCache.set(doc, view); queueIdentityRepair(doc, view);
@@ -515,10 +590,14 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
 
   } else {
 
-    const strip = (node: BlockJSON): NewBlock => ({id: freshIds ? undefined : node.id,
-      [constituent]: node.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(node.id) ? false : undefined,
-      type: node.type, text: node.text, props: node.props, children: node.children?.map(strip)});
-    return strip(projectBlock(b, b.doc ? resolvedBlocks(b.doc) : undefined));
+    const view = b.doc ? resolvedBlocks(b.doc) : undefined;
+    const strip = (json: BlockJSON, node: BlockMap): NewBlock => ({...json,
+      id: freshIds ? undefined : String(node.get('id')),
+      [identityAlias]: freshIds ? undefined : view?.alias(node),
+      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node.get('id'))) ? false : undefined,
+      children: json.children?.map(child => strip(child, view?.node(child.id) as BlockMap)),
+    });
+    return strip(projectBlock(b, view), b);
 
   }
 }
@@ -600,8 +679,7 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
         }
         if (targetParentId === id) return;
       }
-      const input = (node: BlockJSON): NewBlock => ({...node, [constituent]: node.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(node.id) ? false : undefined, children: node.children?.map(input)});
-      const clone = makeBlock(input(projectBlock(found.block, view)));
+      const clone = cloneBlock(found.block);
       const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex, view);
       target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
       if (view.hasLayout) pruneEmptyContainers(doc);

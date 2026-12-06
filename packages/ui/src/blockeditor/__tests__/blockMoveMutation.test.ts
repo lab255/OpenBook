@@ -23,7 +23,7 @@ vi.mock('@book.dev/sdk', async original => ({
       return walk(doc.getArray('blocks'));
     };
     return {
-      node, has: () => true, hasLayout: true,
+      alias: () => undefined, node, has: () => true, hasLayout: true,
       id: (block: Block) => block.get('id'),
       parent: (block: Block) => block.parent,
       blocks: (list: List) => list.toArray(),

@@ -1,8 +1,9 @@
 import * as Y from 'yjs';
 import {afterEach, expect, test, vi} from 'vitest';
-import {act, cleanup, render} from '@testing-library/react';
+import {act, cleanup, render, waitFor} from '@testing-library/react';
+import {setAssetBridge} from '@/lib/assetBridge';
 import {BlockEditor} from '../BlockEditor';
-import {createSeededDoc, moveBlock, docToJSON, rootBlocks} from '../model';
+import {createSeededDoc, moveBlock, docToJSON, rootBlocks, blockRenderKey, findBlock} from '../model';
 import {writeSelection, readSelection} from '../richtext';
 afterEach(cleanup);
 const seed = () => createSeededDoc([{id:'T',type:'togglelist',children:[]},{id:'a',type:'paragraph',text:'aaa'},{id:'b',type:'paragraph',text:'b'}]);
@@ -74,4 +75,39 @@ test('M1 repeated conflicts append one compact batch per conflict',async()=>{
     }
     (globalThis as unknown as {process:{stdout:{write(s:string):void}}}).process.stdout.write('M1_REPEATED '+JSON.stringify(measurements)+'\n');
   } finally {base.destroy();docs.forEach(d=>d.destroy());}
+});
+test.each(['remote-focused','local-focused','remote-sibling'])('R4 ordinary %s reorder preserves DOM, focus and caret',async mode=>{
+  const a=seed(),b=seed();a.clientID=30;b.clientID=10;
+  const {container}=render(<BlockEditor doc={a}/>);
+  const text=container.querySelector<HTMLElement>('[data-block-text="a"]')!;
+  act(()=>{text.focus();writeSelection(text,2);});
+  await act(async()=>{if(mode==='local-focused')moveBlock(a,'a',null,0);else {moveBlock(b,mode==='remote-focused'?'a':'b',null,0);Y.applyUpdate(a,Y.encodeStateAsUpdate(b),'net');}});
+  expect(text.isConnected).toBe(true);expect(document.activeElement).toBe(text);expect(readSelection(text)?.start).toBe(2);
+  expect(blockRenderKey(findBlock(a,'a')!.block)).toBe('a');
+  a.destroy();b.destroy();
+});
+test('R4 read-only conflict viewer never repairs, including the fallback timer',async()=>{
+  vi.useFakeTimers();const doc=conflict();doc.clientID=30;let writes=0;doc.on('update',()=>writes++);
+  try {render(<BlockEditor doc={doc} readOnly/>);await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});expect(writes).toBe(0);expect(doc.share.has('_blockIds')).toBe(false);}
+  finally {doc.destroy();vi.useRealTimers();}
+});
+
+test('R4 an ordinary moved container keeps its iframe mounted',async()=>{
+  setAssetBridge({putAsset:async()=>({id:'asset'}),getAsset:async()=>({bytes:new TextEncoder().encode('<p>embed</p>'),mime:'text/html'})});
+  const doc=createSeededDoc([{id:'T',type:'togglelist',children:[{id:'frame',type:'htmlArtifact',props:{assetId:'asset',title:'frame'}}]},{id:'z',type:'paragraph'}]);
+  try {
+    const {container}=render(<BlockEditor doc={doc}/>);await waitFor(()=>expect(container.querySelector('iframe')).not.toBeNull());
+    const frame=container.querySelector('iframe');await act(async()=>moveBlock(doc,'T',null,2));
+    expect(container.querySelector('iframe')).toBe(frame);expect(frame!.isConnected).toBe(true);
+  } finally {doc.destroy();setAssetBridge(null);}
+});
+test('R4 partitioned fallback appends at most one batch per observer per conflict',async()=>{
+  vi.useFakeTimers();const raw=conflict(10),bytes=Y.encodeStateAsUpdate(raw);
+  const docs=Array.from({length:8},(_,i)=>{const d=new Y.Doc();Y.applyUpdate(d,bytes);d.clientID=100+i;return d;});
+  try {
+    docs.forEach(docToJSON);await Promise.resolve();await vi.advanceTimersByTimeAsync(10000);
+    docs.forEach(d=>expect(d.getArray('_blockIds').length).toBe(1));
+    const updates=docs.map(d=>Y.encodeStateAsUpdate(d));docs.forEach(d=>updates.forEach(u=>Y.applyUpdate(d,u,'net')));
+    await vi.advanceTimersByTimeAsync(10000);docs.forEach(d=>expect(d.getArray('_blockIds').length).toBe(8));
+  } finally {docs.forEach(d=>d.destroy());raw.destroy();vi.useRealTimers();}
 });

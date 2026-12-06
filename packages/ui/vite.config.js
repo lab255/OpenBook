@@ -1,4 +1,5 @@
 //vite.config.js
+import {viewerModelDifferential} from "./scripts/viewerModelDifferential.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
 import { realpathSync } from "fs";
 import { resolve, isAbsolute } from "path";
@@ -15,7 +16,7 @@ const isWatch = process.argv.includes("--watch");
 const quickJSPackageRoot = realpathSync(resolve(__dirname, "node_modules/@jitl/quickjs-wasmfile-release-sync"));
 
 export default defineConfig ({
-  plugins: [motionBoundary("app")],
+  plugins: [motionBoundary("app"), viewerModelDifferential()],
   define: {
     __OB_SAFE_EXPORT_VIEWER__: 'false',
   },

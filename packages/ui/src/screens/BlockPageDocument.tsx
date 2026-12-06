@@ -7,6 +7,7 @@ import {BlockEditor, type BlockEditorHandle, type LocalSelection} from '@/blocke
 import {
   createSeededDoc,
   decodeSnapshot,
+  setIdentityRepairWritable,
   encodeSnapshot,
   migrateLegacyBlocks,
   type BlockDocSnapshot,
@@ -156,6 +157,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // — see useCanWrite. Defaults writable, so the owner case never flashes locked.
   const canWrite = useCanWrite();
   const [doc, setDoc] = useState<Y.Doc | null>(null);
+  const identityPermission = useRef(canWrite);
+  identityPermission.current = canWrite;
+  if (doc) setIdentityRepairWritable(doc, canWrite);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
@@ -199,7 +203,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         } catch { /* decodeSnapshot below preserves the JSON fallback */ }
       }
       if (snap?.blockdoc) {
-        setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
+        const loaded = decodeSnapshot(snap.blockdoc as BlockDocSnapshot);
+        setIdentityRepairWritable(loaded, identityPermission.current);
+        setDoc(loaded);
         return;
       }
       const legacy = (snap?.editorjs as {blocks?: {type: string; data: Record<string, unknown>}[]} | undefined)?.blocks ?? [];

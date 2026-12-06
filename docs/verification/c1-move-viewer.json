@@ -21,5 +21,10 @@
     "tests": 123,
     "command": "pnpm --filter @book.dev/ui test:viewer-model",
     "mechanism": "actual __OB_SAFE_EXPORT_VIEWER__ branches specialized by the same TS-AST plugin as production; also run by the UI test script"
+  },
+  "differential": {
+    "seeds": 300,
+    "test": "blockMoveViewerDifferential.test.ts",
+    "method": "shared SDK identity projection compared with the actual folded viewer model after the real exporter rebuild, including conflicting documents and reloads"
   }
 }

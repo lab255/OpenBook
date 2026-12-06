@@ -153,7 +153,8 @@ test('C1-MOVE identity-only repair exposes both copies; later moves and deletes 
     try {
       removeBlock(docs[0], 'group');
       exchange(docs);
-      expect(findBlock(docs[0], 'group')).toBeNull();
+      expect(findBlock(docs[0], 'group')!.parent).toBe(rootBlocks(docs[0]));
+      expect(docToJSON(docs[0]).filter(b => b.type === 'togglelist')).toHaveLength(2);
       history.undo();
       exchange(docs);
       assertReplicas(docs);
@@ -161,7 +162,8 @@ test('C1-MOVE identity-only repair exposes both copies; later moves and deletes 
       history.redo();
       exchange(docs);
       assertReplicas(docs);
-      expect(findBlock(docs[0], 'group')).toBeNull();
+      expect(findBlock(docs[0], 'group')!.parent).toBe(rootBlocks(docs[0]));
+      expect(docToJSON(docs[0]).filter(b => b.type === 'togglelist')).toHaveLength(2);
     } finally { history.destroy(); }
   } finally { docs.forEach(doc => doc.destroy()); }
 });

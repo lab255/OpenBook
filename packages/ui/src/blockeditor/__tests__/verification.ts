@@ -7,4 +7,4 @@ export {createShape, projectCanvas, readCanvas} from '../canvas/schema';
 export {readViewerCanvas} from '../../viewer/canvasScene';
 export * from '../exportBlocks';
 export * from './extendedFixtures';
-export {runMoveFuzz} from './moveFuzz';
+export {runMoveFuzz, runOnlineIdentityFuzz} from './moveFuzz';

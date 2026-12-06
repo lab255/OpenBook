@@ -53,3 +53,31 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
     finally { docs.forEach(d => d.destroy()); }
   }
 }
+
+/** Online identity lifetime: delivered conflict, optional further move, undo/redo,
+ * keeper deletion and reload. Separate from the unchanged offline schedule corpus. */
+export async function runOnlineIdentityFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, count=300): Promise<void> {
+  const {removeBlock, rootBlocks} = await import('../model');
+  const settle = async (docs:Y.Doc[]) => {
+    for(let i=0;i<3;i++){docs.forEach(docToJSON);await Promise.resolve();const updates=docs.map(d=>Y.encodeStateAsUpdate(d));docs.forEach(d=>updates.forEach(u=>Y.applyUpdate(d,u,'net')));}
+    for(const doc of docs){assertNoHiddenLiveIds(doc);assertStructure(docToJSON(doc));expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));check?.(doc,docToJSON(doc));const fresh=binaryReload(encodeSnapshot(doc));expect(docToJSON(fresh)).toEqual(docToJSON(doc));check?.(fresh,docToJSON(fresh));fresh.destroy();}
+  };
+  const ids=(blocks:BlockJSON[]):string[]=>blocks.flatMap(b=>[b.id,...ids(b.children??[])]);
+  for(let seedNumber=1;seedNumber<=count;seedNumber++){
+    let state=seedNumber;const random=(n:number)=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)%n;};
+    const base=createSeededDoc([{id:'T',type:'togglelist',children:Array.from({length:1+random(5)},(_,i)=>({id:`child${i}`,type:'togglelist',text:`child${i}`,children:[{id:`leaf${i}`,type:'paragraph',text:`seed${seedNumber}`}]}))},{id:'tail',type:'paragraph'}]);
+    const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});base.destroy();
+    const history=new Y.UndoManager(rootBlocks(docs[1]),{trackedOrigins:new Set(['local']),captureTimeout:0});
+    try{
+      docs.forEach((d,i)=>moveBlock(d,'T',null,i?0:2));await settle(docs);
+      const copy=docToJSON(docs[1]).find(b=>b.type==='togglelist'&&b.id!=='T')!;const aliases=ids([copy]);
+      if(random(2))moveBlock(docs[1],copy.id,null,random(4));
+      history.undo();await settle(docs);expect(ids(docToJSON(docs[0]))).toEqual(expect.arrayContaining(aliases));
+      history.redo();await settle(docs);expect(ids(docToJSON(docs[0]))).toEqual(expect.arrayContaining(aliases));
+      removeBlock(docs[0],'T');await settle(docs);
+      expect(docToJSON(docs[0]).filter(b=>b.type==='togglelist').map(b=>b.id)).toEqual(['T']);
+      expect(findBlock(docs[0],copy.id)?.block).toBe(findBlock(docs[0],'T')?.block);
+    }catch(error){throw new Error(`online identity seed ${seedNumber}: ${String(error)}`);}
+    finally{history.destroy();docs.forEach(d=>d.destroy());}
+  }
+}

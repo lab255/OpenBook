@@ -1,4 +1,4 @@
-import {blockId as resolvedBlockId} from './model';
+import {setIdentityRepairWritable, blockId as resolvedBlockId} from './model';
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import * as Y from 'yjs';
 import {
@@ -84,6 +84,7 @@ export interface BlockEditorController {
 }
 
 export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorController {
+  if (!__OB_SAFE_EXPORT_VIEWER__) setIdentityRepairWritable(doc, !readOnly);
   const [, force] = useState(0);
   const versionRef = useRef(0);
   const evalCache = useMemo(() => new ReactiveEvalCache(doc), [doc]);
