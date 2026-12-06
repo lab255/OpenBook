@@ -5,7 +5,7 @@ export function assertDrivenPageScans(value: unknown): void {
   const visit=(value:unknown,recursive=false):void=>{
     if(!value||typeof value!=='object')return;
     const node=value as Record<string,unknown>;
-    if(recursive&&node['Relation Name']==='pages'&&String(node['Node Type']).includes('Scan')){
+    if((recursive || Number(node['Actual Loops']) > 1)&&node['Relation Name']==='pages'&&String(node['Node Type']).includes('Scan')){
       const condition=String(node['Index Cond']??node['Recheck Cond']??'');
       expect(condition,JSON.stringify(node)).toMatch(/(?:\bid\b|parent_id|database_id).*=/);
     }
@@ -68,4 +68,19 @@ export async function sparseRetention(db:Db,depth:number):Promise<void>{
     process.stdout.write(`SPARSE RETENTION ${JSON.stringify({depth,pages:110001+depth,expired,main,current:ms,bound,samples:current})}\n`);
     expect(ms).toBeLessThan(bound);
   }
+}
+
+export async function retentionProbePlan(db: Db): Promise<void> {
+  await db.query('INSERT INTO pages(id) SELECT gen_random_uuid() FROM generate_series(1,120000)');
+  let captured = '';
+  const wrap = (connection: Db): Db => ({
+    close: async () => {}, begin: fn => connection.begin(tx => fn(wrap(tx))),
+    query: async (sql, params) => {if (sql.includes('LIMIT 1') && sql.includes('deleted_at <= now()')) captured = sql; return connection.query(sql, params);},
+  });
+  expect(await new PageStore(wrap(db)).purgeExpired(30 * 86400000)).toBe(0);
+  expect(captured).not.toBe('');
+  const plan = await db.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${captured}`, [30 * 86400000]);
+  expect(JSON.stringify(plan)).toContain('pages_deleted_at_idx');
+  expect(JSON.stringify(plan)).not.toContain('Seq Scan');
+  process.stdout.write('Retention admission without ANALYZE: pages_deleted_at_idx, no sequential scan\n');
 }

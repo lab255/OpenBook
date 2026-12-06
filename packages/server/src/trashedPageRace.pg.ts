@@ -1,6 +1,6 @@
 import {dependencyTransaction, dependentChildren} from './pageDependencies';
 import {importTrashRace} from './testUtils/trashImportRace';
-import {sparseRetention} from './testUtils/trashSparse';
+import {retentionProbePlan, sparseRetention} from './testUtils/trashSparse';
 import {smallOperation,smallOperations} from './testUtils/trashSmall';
 import {dominatedCycles} from './testUtils/trashDominated';
 import {checkTrashPlan} from './testUtils/trashPlan';
@@ -201,6 +201,8 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
       expect(await outer.query('SHOW enable_seqscan')).toEqual(before);
     });
   });
+
+  test('retention admission uses its index without statistics', () => retentionProbePlan(fixture.db), 30000);
 
   test('AA2 expiry rechecks an edited candidate after acquiring locks', async () => {
     const store = new PageStore(fixture.db);

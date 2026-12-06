@@ -54,3 +54,25 @@ test('bundle may restore a container and create a child in the same transaction'
   expect(await f.store.getPage(parent.id)).not.toBeNull();
   expect((await f.store.getPage(child.id))?.parentId).toBe(parent.id);
 });
+
+test('existing page and database may be rehomed under trash by overwrite', async () => {
+  const trashed = await f.page(), live = await f.page(), host = await f.page();
+  const database = await f.store.createDatabase({pageId: host.id});
+  await f.store.deletePage(trashed.id);
+  const result = await f.app().request('/api/import', {method: 'POST', headers: f.headers.owner,
+    body: JSON.stringify({mode: 'overwrite', pages: [{...live, parentId: trashed.id}], databases: [{...database, pageId: trashed.id}]})});
+  expect(result.status).toBe(200);
+  expect((await f.store.getPage(live.id))?.parentId).toBe(trashed.id);
+  expect((await f.store.getDatabase(database.id))?.pageId).toBe(trashed.id);
+});
+
+for (const kind of ['external database', 'bundle parent', 'new database'] as const) test(`batch import checks ${kind} boundary ancestry`, async () => {
+  const root = await f.page(), parent = await f.store.upsertPage({parentId: root.id, data: snapshot});
+  const database = await f.store.createDatabase({pageId: kind === 'new database' ? (await f.page()).id : parent.id});
+  await f.store.deletePage(root.id);
+  const child = {...parent, id: crypto.randomUUID(), parentId: null, databaseId: database.id};
+  const pages = kind === 'external database' ? [child] : kind === 'bundle parent' ? [parent, {...child, parentId: parent.id, databaseId: null}] : [parent];
+  const databases = kind === 'new database' ? [{...database, id: crypto.randomUUID(), pageId: parent.id}] : [];
+  await expect(f.store.importBundle({mode: 'overwrite', pages, databases})).rejects.toMatchObject({code: 'page-trashed'});
+  expect(await f.store.getPage(parent.id)).toBeNull(); // Entire bundle rolls back.
+});

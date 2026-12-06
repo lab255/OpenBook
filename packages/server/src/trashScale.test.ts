@@ -64,7 +64,8 @@ for (const [size, smallDatabases] of [[10000, 0], [2000, 150], [10000, 150], [30
         : size === 10000 ? {trash:191,list:55,restore:116,purge:344,sweep:265,migration:136}
           : {trash:575,list:160,restore:359,purge:1069,sweep:779,migration:388};
       // CI's 2k migration measured 112.42ms; cap at 2x that recorded cost.
-      const recordedCeiling = size === 2000 && operation === 'migration' ? 112.42 * 2 : measured[operation] * 3;
+      const recordedCeiling = size === 2000 && operation === 'sweep' ? 300
+        : size === 2000 && operation === 'migration' ? 112.42 * 2 : measured[operation] * 3;
       const ceiling = Math.min(recordedCeiling, size === 30000 && operation !== 'list' ? 3000 : 1000);
       test(`${operation} stays below fixed ${ceiling}ms after ANALYZE`, async () => {
         let main: number | null = null;

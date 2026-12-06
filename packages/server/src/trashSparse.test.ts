@@ -1,4 +1,4 @@
-import {assertDrivenPageScans, sparseRetention} from './testUtils/trashSparse';
+import {assertDrivenPageScans, retentionProbePlan, sparseRetention} from './testUtils/trashSparse';
 import {expect,test} from 'vitest';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -19,5 +19,14 @@ test('plan guard rejects full index scans as well as sequential scans inside rec
   for (const type of ['Seq Scan', 'Index Scan']) {
     const scan = {'Node Type': type, 'Relation Name': 'pages', 'Actual Loops': 200};
     expect(() => assertDrivenPageScans({'Node Type': 'Recursive Union', Plans: [{}, scan]})).toThrow();
+    expect(() => assertDrivenPageScans({'Node Type': 'Nested Loop', Plans: [{}, scan]})).toThrow();
   }
+});
+
+test('retention admission uses deleted-at index without ANALYZE', async () => {
+  const db = await PgliteDb.create('memory://');
+  try {
+    await new PageStore(db).migrate();
+    await retentionProbePlan(db);
+  } finally {await db.close();}
 });

@@ -2273,8 +2273,7 @@ export class PageStore {
     // Only new content is guarded: restoring an existing page remains an
     // admin backup exemption. Validate after all bundle links are installed so
     // a parent restored by this same bundle is live before we check it.
-    for (const p of rp) await this.assertPageLiveTx(tx, p.id);
-    for (const d of rd) if (d.pageId) await this.assertPageLiveTx(tx, d.pageId);
+    await this.assertImportedPagesLiveTx(tx, rp, rd, rp.map(p => p.id), rd.flatMap(d => d.pageId ? [d.pageId] : []));
     return {created: rp.length, overwritten: 0, renamed, idMap};
   }
 
@@ -2321,9 +2320,45 @@ export class PageStore {
     for (const p of pages) {
       await tx.query('UPDATE pages SET parent_id = $2, database_id = $3 WHERE id = $1', [p.id, p.parentId, p.databaseId]);
     }
-    for (const id of newPages) await this.assertPageLiveTx(tx, id);
-    for (const id of newHosts) await this.assertPageLiveTx(tx, id);
+    await this.assertImportedPagesLiveTx(tx, pages, databases, newPages, newHosts);
     return {created, overwritten, renamed: 0, idMap};
+  }
+
+  /** Bundle pages are already inserted/restored and write-locked. Walk their
+   * in-memory edges once; only roots and external boundaries need SQL ancestry
+   * pins. Starting at new content preserves the existing-content exemption. */
+  private async assertImportedPagesLiveTx(tx: Db, pages: StoredPage[], databases: StoredDatabase[], newPages: string[], newHosts: string[]): Promise<void> {
+    if (!newPages.length && !newHosts.length) return;
+    const byId = new Map(pages.map(p => [p.id, p]));
+    const hosts = new Map<string, string | null>(databases.map(d => [d.id, d.pageId]));
+    const externalDatabases = [...new Set(pages.flatMap(p => p.databaseId && !hosts.has(p.databaseId) ? [p.databaseId] : []))];
+    if (externalDatabases.length) for (const d of await tx.query<{id: string; page_id: string | null}>(
+      'SELECT id, page_id FROM databases WHERE id = ANY($1::uuid[])', [externalDatabases],
+    )) hosts.set(d.id, d.page_id);
+    const pending = [...newPages, ...newHosts], visited = new Set<string>(), boundaries = new Set<string>();
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const page = byId.get(id);
+      if (!page) {boundaries.add(id); continue;}
+      const host = page.databaseId ? hosts.get(page.databaseId) : null;
+      if (!page.parentId && !host) boundaries.add(id);
+      if (page.parentId) pending.push(page.parentId);
+      if (host) pending.push(host);
+    }
+    if (!boundaries.size) return; // A closed bundle cycle contains only live imported pages.
+    const rows = await tx.query<{id: string; deleted_at: unknown}>(`/* dependency-indexes */ WITH RECURSIVE ancestors(id) AS (
+      SELECT id FROM pages WHERE id = ANY($1::uuid[])
+      UNION SELECT edge.id FROM ancestors a
+      JOIN LATERAL (SELECT parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
+      LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
+      CROSS JOIN LATERAL (VALUES (p.parent_id), (d.page_id)) edge(id) WHERE edge.id IS NOT NULL
+    ) SELECT p.id, p.deleted_at FROM ancestors a
+      JOIN LATERAL (SELECT id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
+      ORDER BY p.id FOR KEY SHARE OF p`, [[...boundaries]]);
+    const trashed = rows.find(row => row.deleted_at != null);
+    if (trashed) throw new PageTrashedError(!newHosts.includes(trashed.id));
   }
 
   /**
@@ -3278,7 +3313,7 @@ export class PageStore {
     return this.pageWriteTx(async tx => {
       const readCandidates = async () => {
         const eligible = await tx.query(`SELECT id FROM pages WHERE deleted_at IS NOT NULL
-          AND deleted_at <= now() - ($1::bigint * interval '1 millisecond') LIMIT 1`, [cutoff]);
+          AND deleted_at <= now() - ($1::bigint * interval '1 millisecond') ORDER BY deleted_at LIMIT 1`, [cutoff]);
         if (!eligible.length) return [];
         const ordinary = await tx.query<{id: string}>(`${this.trashDependentsSql()}
           SELECT id FROM pages WHERE deleted_at IS NOT NULL

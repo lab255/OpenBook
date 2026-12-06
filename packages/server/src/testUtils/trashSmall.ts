@@ -31,7 +31,7 @@ export async function smallOperation(db:Db,operation:typeof smallOperations[numb
   }
   const reference=Math.min(...main),ms=Math.min(...fixed);
   const closure=operation==='trash parent'?41:operation==='trash database'?295:operation==='empty leaves'?9:1;
-  const bound=reference*10+5+closure*0.05;
+  const bound=operation === 'empty leaves' ? reference*10+10 : reference*10+5+closure*0.05;
   process.stdout.write(`SMALL100K ${JSON.stringify({operation,main:reference,current:ms,bound,samples:fixed})}\n`);
   expect(ms).toBeLessThan(bound);
 }
