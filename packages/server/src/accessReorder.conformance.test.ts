@@ -167,3 +167,28 @@ test('Y3 a root move locks the moved page and rewritten siblings, not stationary
   const roots = (await new PageStore(f.db).listPages()).filter(p => p.parentId == null).map(p => p.id);
   expect(roots.filter(key => [stationary.id, shifted.id, moved.id].includes(key))).toEqual([stationary.id, moved.id, shifted.id]);
 });
+
+for (const code of ['40P01', '40001']) {
+  for (const persistent of [false, true]) {
+    test(`Y4 ${code} from the database is retried, then ends in 409: persistent=${persistent}`, async () => {
+      const page = await f.page();
+      await f.store.setPageAgentEdits(page.id, 'direct');
+      let failures = 0;
+      type Db = import('./db').Db;
+      const wrap = (db: Db): Db => ({
+        query: async (sql, params) => {
+          if (sql.includes('FOR SHARE') && (persistent || failures === 0)) {
+            failures++; throw Object.assign(new Error('forced transaction conflict'), {code});
+          }
+          return db.query(sql, params);
+        },
+        begin: (fn, options) => db.begin(tx => fn(wrap(tx)), options), close: () => db.close(),
+      });
+      const result = new PageStore(wrap(f.db)).deletePage(page.id, {
+        kind: 'user', name: 'agent', subject: 'https://account.book.pub#owner', issuer: 'https://account.book.pub', verifiedVia: 'pat',
+      });
+      if (persistent) { await expect(result).rejects.toMatchObject({status: 409}); expect(failures).toBe(8); }
+      else { expect(await result).toBe(true); expect(failures).toBe(1); }
+    });
+  }
+}

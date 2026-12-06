@@ -1,7 +1,10 @@
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
-import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
+import {emptyPageSnapshot, LOCAL_OWNER_HEADER, type Principal} from '@book.dev/sdk';
 import type {Db} from './db';
 import {PageStore} from './store';
+import {createApp} from './app';
+import {PageHub} from './hub';
+import {generateAgentToken} from './agentTokens';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
 
@@ -10,6 +13,13 @@ const token: Principal = {kind: 'user', name: 'agent', subject: 'https://verify.
 test('agent edit races require Postgres in CI', () => {
   if (process.env.OPENBOOK_REQUIRE_CONCURRENCY_PG === '1') expect(url).not.toBeNull();
 });
+async function mintPat(store: PageStore): Promise<string> {
+  await store.setSetting('agentApi', {enabled: true});
+  const minted = generateAgentToken();
+  await store.createAgentToken({name: 'race', tokenHash: minted.hash, preview: minted.preview,
+    subject: token.subject!, issuer: token.issuer!, scope: 'write', createdBy: 'test', expiresAt: null});
+  return minted.token;
+}
 async function until(predicate: () => Promise<boolean>, description: string) {
   const deadline = Date.now() + 5_000;
   while (!await predicate()) {
@@ -191,4 +201,63 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
     const roots = (await new PageStore(fixture.db).listPages()).map(page => page.id);
     expect(roots.indexOf(p.id)).toBeLessThan(roots.indexOf(q.id));
   });
+
+  for (const victim of ['token', 'human'] as const) {
+    test(`Y4 forced human move deadlock, ${victim} detects first`, async () => {
+      const setup = new PageStore(fixture.db);
+      await setup.updateInstanceConfig({agentEdits: 'direct', ownerSubject: token.subject});
+      const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
+      const moved = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000002', data: emptyPageSnapshot()});
+      await setup.movePage(parent.id, null, [moved.id, parent.id]);
+      const credential = await mintPat(setup);
+      const [tokenDb, humanDb] = await fixture.participants(2);
+      const barrier = createBarrier(2);
+      const seen = {token: 0, human: 0};
+      const coordinate = (db: Db, actor: 'token' | 'human'): Db => {
+        let paused = false;
+        const wrap = (inner: Db): Db => ({
+          query: async (sql, params) => {
+            try {
+              const matches = actor === 'token' ? sql.startsWith('SELECT id FROM pages WHERE id = ANY') && sql.includes('FOR UPDATE')
+                : sql.startsWith('UPDATE pages SET parent_id');
+              if (!paused && matches) {
+                paused = true;
+                await inner.query(`SET LOCAL deadlock_timeout = '${victim === actor ? '500ms' : '10s'}'`);
+                // Pin the first lock each real path takes, then let both real
+                // statements ask for the other's row. The barrier is one-shot:
+                // a token retry runs without pausing again.
+                await inner.query('SELECT id FROM pages WHERE id = $1 FOR UPDATE', [actor === 'token' ? parent.id : moved.id]);
+                const waiting = barrier.arriveAndWait();
+                await until(async () => barrier.arrived === 2, 'both deadlock participants hold their first row');
+                await waiting;
+              }
+              return await inner.query(sql, params);
+            } catch (error) {
+              if (typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01') seen[actor]++;
+              throw error;
+            }
+          }, begin: (fn, options) => inner.begin(tx => fn(wrap(tx)), options), close: () => inner.close(),
+        });
+        return wrap(db);
+      };
+      const tokenApp = createApp(new PageStore(coordinate(tokenDb, 'token')), undefined, new PageHub());
+      const humanApp = createApp(new PageStore(coordinate(humanDb, 'human')), undefined, new PageHub(), {localOwnerSecret: 'pg-human'});
+      const [tokenResponse, humanResponse] = await Promise.all([
+        tokenApp.request(`/api/pages/${parent.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${credential}`},
+          body: JSON.stringify({parentId: null, orderedIds: [parent.id, moved.id]})}),
+        humanApp.request(`/api/pages/${moved.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', [LOCAL_OWNER_HEADER]: 'pg-human'},
+          body: JSON.stringify({parentId: parent.id, orderedIds: [moved.id]})}),
+      ]);
+      // The side with the short deadlock_timeout is the one Postgres aborts.
+      expect(seen[victim]).toBeGreaterThan(0);
+      expect(tokenResponse.status).not.toBe(500);
+      expect([200, 400, 409]).toContain(tokenResponse.status);
+      expect([200, 500]).toContain(humanResponse.status);
+      if (seen.human) expect(humanResponse.status).toBe(500);
+      if (seen.token) expect(humanResponse.status).toBe(200);
+      const reload = new PageStore(fixture.db);
+      expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(humanResponse.status === 200 ? parent.id : null);
+      process.stdout.write(`Y4 ${victim}-first: token=${tokenResponse.status}, human=${humanResponse.status}, deadlocks=${JSON.stringify(seen)}\n`);
+    });
+  }
 });

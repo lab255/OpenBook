@@ -3023,10 +3023,14 @@ export class PageStore {
           return write(new PageStore(tx, this.sharedState), after.policy);
         });
       } catch (error) {
-        if (error !== changed) throw error;
+        // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was
+        // rolled back (to its savepoint under Idempotency-Key), releasing the
+        // locks it took, so the other transaction can finish before the retry.
+        const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+        if (error !== changed && code !== '40P01' && code !== '40001') throw error;
       }
     }
-    throw new HTTPException(409, {message: 'Page membership changed; retry the operation'});
+    throw new HTTPException(409, {message: 'Concurrent page changes prevented the operation; retry the request'});
   }
 
   private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
