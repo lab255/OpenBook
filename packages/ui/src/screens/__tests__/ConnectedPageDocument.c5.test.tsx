@@ -21,7 +21,7 @@ vi.mock('../BlockPageDocument', () => ({default: (value: PageDocumentProps) => {
 import ConnectedPageDocument from '../ConnectedPageDocument';
 afterEach(cleanup);
 
-test('KNOWN VIOLATION C5-OBSERVATION equal updatedAt suppresses a distinct peer snapshot', async () => {
+test.each(['2026-12-06T00:00:02.000Z', '2026-12-06T00:00:01.500Z'])('KNOWN VIOLATION C5-OBSERVATION non-increasing updatedAt %s suppresses a distinct peer snapshot', async stamp => {
   const page: StoredPage = {
     id: 'p', name: 'Page', data: {editorjs: {blocks: []}, values: [], names: []},
     hostedDatabaseId: null, databaseId: null, parentId: null, properties: {}, deletedAt: null,
@@ -39,7 +39,7 @@ test('KNOWN VIOLATION C5-OBSERVATION equal updatedAt suppresses a distinct peer 
   render(<ConnectedPageDocument pageId="p" />);
   await waitFor(() => expect(onPage).toBeDefined());
   await act(async () => { await props.onLoad!(); await props.onSave!(page.data); });
-  const stale = {...saved, data: {...page.data, editorjs: {blocks: [{type: 'paragraph', data: {text: 'different peer snapshot'}}]}}};
+  const stale = {...saved, updatedAt: stamp, data: {...page.data, editorjs: {blocks: [{type: 'paragraph', data: {text: 'different peer snapshot'}}]}}};
   act(() => { onPage(stale); });
   expect(props.incoming).toBeUndefined();
   act(() => { onPage({...stale, updatedAt: '2026-12-06T00:00:03.000Z'}); });

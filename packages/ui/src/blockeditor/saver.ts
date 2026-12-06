@@ -141,6 +141,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   // Full server snapshots also dirty it when binary coverage reveals missing local state.
   let dirty = false;
   let repairNeeded = false;
+  let updateVersion = 0;
+  let localEditVersion = 0;
+  let persistedLocalVersion = 0;
+  const hasOwnEdits = (): boolean => localEditVersion > persistedLocalVersion;
   let repairFailures = 0;
   let retryAt = 0;
   let saving = false;
@@ -203,7 +207,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   const dispatchSave = (): void => {
     if (disposed || !opts.canWrite) return;
-    if (Date.now() < retryAt) {
+    if (!hasOwnEdits() && Date.now() < retryAt) {
       if (saver) scheduleDebounced();
       else armBackstop();
       return;
@@ -215,6 +219,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     // The adapter may project asynchronously; retain exactly what it sent, not
     // what the doc contains when the HTTP response eventually arrives.
     let captured = Y.encodeStateAsUpdate(doc);
+    // Kept conservatively at dispatch if the adapter projects asynchronously:
+    // an intervening update may justify a check, but cannot be missed.
+    const capturedVersion = updateVersion;
+    const capturedLocalVersion = localEditVersion;
     const wasDirty = dirty;
     const repairing = repairNeeded;
     repairNeeded = false;
@@ -227,7 +235,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         retryAt = 0;
         // Our own echo may be dropped. A newer covering notification may also
         // have cleared dirty while this older PUT was still in flight.
-        if (snapshotLacksState(doc, captured)) {
+        persistedLocalVersion = Math.max(persistedLocalVersion, capturedLocalVersion);
+        if (hasOwnEdits()) {
+          // Typing (including undo/deletion) during this PUT is ordinary dirty
+          // work. Let the projection's identical-JSON skip decide whether to write.
+          dirty = true;
+        } else if (updateVersion !== capturedVersion && snapshotLacksState(doc, captured)) {
           repairNeeded = true;
           dirty = true;
         }
@@ -245,7 +258,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       })
       .catch(() => {
         repairNeeded = repairNeeded || repairing;
-        if (repairNeeded) {
+        if (repairNeeded && !hasOwnEdits()) {
           repairFailures++;
           retryAt = Date.now() + Math.min(SAVER_REPAIR_RETRY_MAX_MS, 1200 * 2 ** Math.min(repairFailures - 1, 5));
         }
@@ -255,7 +268,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         saving = false;
         if (disposed) {
           // A snapshot can regress (or an edit land) while the departing save is in flight.
-          if (opts.canWrite && Date.now() >= retryAt && (dirty || repairNeeded)) {
+          if (opts.canWrite && (dirty || repairNeeded || hasOwnEdits())) {
             void Promise.resolve().then(() => opts.save({repair: repairNeeded})).catch(() => undefined);
           }
           return;
@@ -275,6 +288,17 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     if (disposed) return;
+    updateVersion++;
+    const local = isLocalEditOrigin(doc, origin) || origin == null;
+    if (local) {
+      localEditVersion++;
+      // Only pure repair retries back off. Fresh typing starts an ordinary save
+      // at the usual debounce/backstop, even after a prolonged repair outage.
+      repairFailures = 0;
+      retryAt = 0;
+      if (backstopTimer) clearTimeout(backstopTimer);
+      backstopTimer = null;
+    }
     // Full snapshot coverage is checked by observeServerSnapshot, including no-op merges.
     if (origin === 'server') {
       refreshStatus();
@@ -284,7 +308,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     if (saver) {
       // The single saver persists the converged doc whoever authored the change.
       scheduleDebounced();
-    } else if (isLocalEditOrigin(doc, origin) || origin == null) {
+    } else if (local) {
       // Our own edit while a peer is the saver: the relay carries it to the saver who
       // persists it; we only arm the backstop in case that confirmation never arrives.
       armBackstop();
@@ -349,13 +373,17 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     observeServerSnapshot(snapshot) {
       if (disposed || !opts.canWrite) return;
       const missing = snapshotLacksState(doc, snapshot);
-      repairNeeded = missing;
+      // An echo can lack our in-flight typing/undo without regressing confirmed
+      // state. Keep that work ordinary (and eligible for the JSON no-op skip).
+      // A repair already known before the edit remains a repair obligation.
+      repairNeeded = missing && (repairNeeded || !hasOwnEdits());
       dirty = missing;
       if (missing) {
         if (saver) scheduleDebounced();
         else armBackstop();
       } else {
         ownPersistedClock = localClock(doc);
+        persistedLocalVersion = localEditVersion;
         if (debounceTimer) clearTimeout(debounceTimer);
         if (backstopTimer) clearTimeout(backstopTimer);
         debounceTimer = backstopTimer = null;
@@ -374,7 +402,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       // edits: flush if we're the saver with a dirty doc, or (any client) we still hold
       // our own unconfirmed local edits. Fire-and-forget — a surviving peer re-elects and
       // dirty-on-election saves too, so there's no gap either way.
-      if (opts.canWrite && Date.now() >= retryAt && !saving && ((saver && dirty) || unconfirmedLocal())) {
+      if (opts.canWrite && !saving && ((saver && dirty) || hasOwnEdits() || unconfirmedLocal())) {
         void Promise.resolve()
           .then(() => opts.save({repair: repairNeeded}))
           .catch(() => undefined);

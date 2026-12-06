@@ -156,3 +156,118 @@ test.each([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])(
     }
   },
 );
+
+// A bounded second slice starts after the two initial stale captures have both
+// committed. EVERY PUT (repair and teardown included) has a capture/commit gate.
+// Keeping this prefix fixed lets us exhaust repair interleavings without replacing
+// or truncating the original 20 initial-write schedules above.
+async function gatedRepairs() {
+  const docs = [new Y.Doc(), new Y.Doc()];
+  const live = [true, true];
+  const captures = docs.map(() => Array.from({length: 4}, completion));
+  const puts: {commit: () => void; done: Promise<void>}[][] = [[], []];
+  const trace: string[] = [];
+  let durable = Y.encodeStateAsUpdate(docs[0]);
+  let disposed = false;
+  const connections = docs.map((doc, id) => connectPageSaver(doc, null, {
+    canWrite: true, debounceMs: 1,
+    async save() {
+      const index = puts[id].length;
+      if (index >= 4) throw new Error('bounded repair harness exceeded four captures per client');
+      const snapshot = Y.encodeStateAsUpdate(doc);
+      const gate = completion();
+      const done = completion();
+      puts[id].push({commit: gate.finish, done: done.promise});
+      captures[id][index].finish();
+      if (!disposed) await gate.promise;
+      durable = snapshot;
+      trace.push(`${id}.${index}`);
+      docs.forEach((peer, other) => {
+        if (other === id || !live[other]) return;
+        Y.applyUpdate(peer, snapshot, 'server');
+        connections[other].observeServerSnapshot(snapshot);
+      });
+      done.finish();
+    },
+  }));
+  docs[0].getMap('ops').set('a', true);
+  docs[1].getMap('ops').set('b', true);
+  await Promise.all(captures.map(client => client[0].promise));
+  puts[0][0].commit();
+  puts[1][0].commit();
+  await Promise.all(captures.map(client => client[1].promise));
+  const peerFinished = completion();
+  return {docs, live, captures, puts, trace, connections, peerFinished,
+    snapshot: () => durable,
+    async cleanup() {
+      disposed = true;
+      live.fill(false);
+      connections.forEach(connection => connection.disconnect());
+      puts.flat().forEach(put => put.commit());
+      await nextEventLoopTurn();
+      docs.forEach(doc => doc.destroy());
+    },
+  };
+}
+
+test('C5 explores repair PUTs interleaved with the R1 late edit and teardown', async () => {
+  let r1Orders = 0;
+  let maxPuts = 0;
+  const result = await exploreSchedules({
+    setup: gatedRepairs,
+    tasks: [
+      async (context: Awaited<ReturnType<typeof gatedRepairs>>, pause: Pause) => {
+        await pause('c0 repair captured; commit PUT');
+        context.puts[0][1].commit();
+        await context.puts[0][1].done;
+        await pause('c0 repair response');
+        await context.peerFinished.promise;
+        // Only one further union repair is necessary after the last peer write.
+        await nextEventLoopTurn();
+        const reload = new Y.Doc();
+        Y.applyUpdate(reload, context.snapshot());
+        const missing = reload.getMap('ops').size !== 3;
+        reload.destroy();
+        if (missing || context.puts[0].length > 2) {
+          await context.captures[0][2].promise;
+          await pause('c0 final repair captured; commit PUT');
+          context.puts[0][2].commit();
+          await context.puts[0][2].done;
+        }
+      },
+      async (context: Awaited<ReturnType<typeof gatedRepairs>>, pause: Pause) => {
+        await pause('c1 repair captured; commit PUT');
+        context.puts[1][1].commit();
+        await context.puts[1][1].done;
+        await nextEventLoopTurn();
+        await pause('c1 late edit and disconnect');
+        context.docs[1].getMap('ops').set('b2', true);
+        context.live[1] = false;
+        context.connections[1].disconnect();
+        await context.captures[1][2].promise;
+        await pause('c1 teardown captured; commit PUT');
+        context.puts[1][2].commit();
+        await context.puts[1][2].done;
+        context.peerFinished.finish();
+      },
+    ],
+    async check(context) {
+      await nextEventLoopTurn();
+      const puts = context.puts.flat().length;
+      maxPuts = Math.max(maxPuts, puts);
+      expect(puts).toBeLessThanOrEqual(6);
+      if (context.trace.indexOf('1.2') < context.trace.indexOf('0.1')) r1Orders++;
+      await nextEventLoopTurn();
+      expect(context.puts.flat()).toHaveLength(puts);
+      const reload = new Y.Doc();
+      Y.applyUpdate(reload, context.snapshot());
+      expect([...reload.getMap('ops').keys()].sort()).toEqual(['a', 'b', 'b2']);
+      reload.destroy();
+    },
+    teardown: context => context.cleanup(),
+  }, {maxSchedules: 500, stopOnFailure: false});
+  expect(result.complete).toBe(true);
+  expect(result.failures).toEqual([]);
+  expect(r1Orders).toBeGreaterThan(0);
+  console.info('C5 explored repair PUTs', {schedules: result.schedules, r1Orders, maxPuts});
+}, 30_000);

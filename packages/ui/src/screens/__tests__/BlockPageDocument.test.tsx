@@ -258,6 +258,13 @@ describe('BlockPageDocument save checkpoint', () => {
       expect(findBlock(loadedDoc!, 'agent-0')).toBeNull(); // live doc did not adopt agent JSON
       expect(blockText(findBlock(reload, 'agent-0')!.block)!.toString()).toBe('agent addition');
     } finally { reload.destroy(); }
+    act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(14, '!'); });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+    const afterTyping = decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+    try {
+      expect(findBlock(afterTyping, 'agent-0')).toBeNull();
+      expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe('base user edit!');
+    } finally { afterTyping.destroy(); }
   });
 
 });
