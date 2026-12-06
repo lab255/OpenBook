@@ -170,11 +170,36 @@ for (const transport of ['store', 'HTTP'] as const) {
     }
     const message = `W4-COLLISION ${transport}: ${collisions}/${trials} collisions, `
       + `${wrongRestores}/${trials} wrong restores. No hit: investigate timing or a fix; update the registry.`;
-    process.stdout.write(`${message}\n`);
-    expect(collisions, message).toBeGreaterThan(0);
+    // Whether two independent deletes share a millisecond depends on the
+    // machine (a laptop hits it within 80 trials; a CI runner may never). A
+    // probabilistic outcome must not gate CI, so a run without a collision says
+    // so loudly and passes. Every collision that does occur must restore the
+    // wrong page. The deterministic pin of the mechanism is the next test.
+    if (collisions === 0) {
+      console.warn(`[W4-COLLISION] NOT DEMONSTRATED on this run (${transport}): ${message}`);
+    } else {
+      process.stdout.write(`${message}\n`);
+    }
     expect(wrongRestores, message).toBe(collisions);
   }, 15_000);
 }
+
+test('KNOWN VIOLATION W4-COLLISION mechanism: restore groups independent deletes by equal stamp', async () => {
+  await seed(2);
+  await store.deletePage(ids[1]!);
+  await store.deletePage(ids[0]!);
+  // Two separate deletes; only the stamp equality that a shared millisecond
+  // produces naturally is forced here, so the restore rule is pinned on every run.
+  await db.query(
+    'UPDATE pages SET deleted_at = (SELECT deleted_at FROM pages WHERE id = $1) WHERE id = $2',
+    [ids[0], ids[1]],
+  );
+  await store.restorePage(ids[0]!);
+  expect(
+    await new PageStore(db).getPage(ids[1]!),
+    'W4-COLLISION fixed? Assert the independently deleted page stays trashed and remove the registry row.',
+  ).toBeTruthy();
+});
 
 test('W4 distinct-time nested trash stays trashed', async () => {
   await seed(3);
