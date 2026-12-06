@@ -3022,9 +3022,11 @@ export class PageStore {
         `WITH RECURSIVE subtree AS (
            SELECT id FROM pages WHERE id = ANY($1::uuid[])
            UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
-         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id ORDER BY p.id FOR UPDATE OF p`, [ids],
+         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id
+           WHERE NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) held(id) WHERE held.id = p.id)
+           ORDER BY p.id FOR UPDATE OF p`, [ids, [...locked]],
       );
-      const added = subtree.some(row => !locked.has(row.id));
+      const added = subtree.length > 0;
       for (const row of subtree) locked.add(row.id);
       if (!added) break;
     }
@@ -3130,17 +3132,20 @@ export class PageStore {
     await this.assertNotLedgerPage(id);
     return this.pageWriteTx(async tx => {
       await this.assertTrashRootTx(tx, id);
-      const closure = await tx.query<{id: string; name: string | null; deleted_at: unknown}>(
+      const [closure] = await tx.query<{root_trashed: boolean | null; live: {id: string; name: string | null} | null}>(
         `WITH RECURSIVE affected(id) AS (
            SELECT id FROM pages WHERE id = $1
            UNION
            SELECT p.id FROM affected a ${dependentChildren('a', 'p')}
-         ) SELECT p.id, p.name, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
-           ORDER BY p.id FOR UPDATE OF p`, [id],
+         ), locked AS MATERIALIZED (
+           SELECT p.id, p.name, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
+           ORDER BY p.id FOR UPDATE OF p
+         ) SELECT bool_or(id = $1 AND deleted_at IS NOT NULL) AS root_trashed,
+             (SELECT jsonb_build_object('id', id, 'name', name) FROM locked WHERE deleted_at IS NULL LIMIT 1) AS live
+           FROM locked`, [id],
       );
-      if (!closure.length || closure.find(row => row.id === id)?.deleted_at == null) return false;
-      const live = closure.find(row => row.deleted_at == null);
-      if (live) throw new TrashOperationBlockedError('live-descendant', {id: live.id, name: live.name});
+      if (!closure?.root_trashed) return false;
+      if (closure.live) throw new TrashOperationBlockedError('live-descendant', closure.live);
       return (await tx.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [id])).length > 0;
     });
   }
