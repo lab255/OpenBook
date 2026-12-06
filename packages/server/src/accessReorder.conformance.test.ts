@@ -215,9 +215,9 @@ test('Y5 an order id the token cannot read gets one refusal, whether or not it i
   };
   const before = await order(parent.id);
   // Live unreadable child (unchanged index), unreadable foreign page, unreadable
-  // trashed child, an id that names no page, and values that are not page ids.
+  // trashed child, an id that names no page, and a string that is not a page id.
   const refusals = [];
-  for (const key of [s1.id, foreign.id, trashed.id, '00000000-0000-4000-8000-00000000dead', 'not-a-page-id', 7]) {
+  for (const key of [s1.id, foreign.id, trashed.id, '00000000-0000-4000-8000-00000000dead', 'not-a-page-id']) {
     refusals.push(await move(key === s1.id ? [s1.id, x.id] : [x.id, key]));
   }
   for (const refusal of refusals) expect(refusal).toEqual(refusals[0]);
@@ -294,4 +294,55 @@ test('Y4 a deadlock in a page move: the token route retries or answers 409, the 
   const human = failing(1);
   expect((await move(human.app, f.headers.local)).status).toBe(500);
   expect(human.state.failures).toBe(1);
+});
+
+// G1: a malformed order body must be refused before any SQL. Bound to the token
+// move plan it made PGlite fail mid-transaction and wedged the only connection.
+const malformedOrders: Array<[string, (id: string) => unknown, {token: number; human: number}]> = [
+  ['a number', () => 5, {token: 400, human: 200}],
+  ['an object', () => ({a: 1}), {token: 400, human: 200}],
+  ['a string', () => 'abc', {token: 400, human: 500}],
+  ['a nested array', id => [[id]], {token: 400, human: 200}],
+  ['an array holding an object', id => [id, {}], {token: 400, human: 500}],
+  ['true', () => true, {token: 400, human: 200}],
+  ['null', () => null, {token: 200, human: 200}],
+];
+for (const route of ['page move', 'row order'] as const) {
+  for (const [label, make, expected] of malformedOrders) {
+    for (const caller of ['token', 'human'] as const) {
+      test(`G1 ${route} with orderedIds ${label}: ${caller} gets ${expected[caller]} and the store stays usable`, async () => {
+        const {parent, s1, x} = await siblings();
+        await f.store.setPageAgentEdits(parent.id, 'direct');
+        await f.store.setPageAgentEdits(s1.id, 'direct');
+        const db = await f.store.createDatabase({pageId: parent.id});
+        const row = await f.store.createRow(db.id, {});
+        await f.store.setPageAgentEdits(row.id, 'direct');
+        const app = f.app();
+        const send = (headers: Record<string, string>, orderedIds: unknown) => route === 'page move'
+          ? app.request(`/api/pages/${x.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...headers},
+            body: JSON.stringify({parentId: parent.id, orderedIds})})
+          : app.request(`/api/databases/${db.id}/rows/order`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...headers},
+            body: JSON.stringify({orderedIds})});
+        const response = await send(caller === 'token' ? f.headers['write-pat'] : f.headers.local, make(route === 'page move' ? s1.id : row.id));
+        // Human statuses are main's for the same body, 500s included; they are pinned, not endorsed.
+        expect(response.status).toBe(expected[caller]);
+        // A following valid request by another principal succeeds.
+        const next = await send(caller === 'token' ? f.headers.local : f.headers['write-pat'], route === 'page move' ? [s1.id, x.id] : [row.id]);
+        expect(next.status).toBe(200);
+        expect((await app.request(`/api/pages/${parent.id}`, {headers: f.headers.owner})).status).toBe(200);
+      });
+    }
+  }
+}
+
+test('G1 a token move with a parentId that is not a string or null is a 400', async () => {
+  const {parent, x} = await siblings();
+  const app = f.app();
+  for (const parentId of [5, {a: 1}, [[parent.id]], true]) {
+    const response = await app.request(`/api/pages/${x.id}/move`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json', ...f.headers['write-pat']}, body: JSON.stringify({parentId, orderedIds: []}),
+    });
+    expect(response.status, JSON.stringify(parentId)).toBe(400);
+  }
+  expect((await app.request(`/api/pages/${parent.id}`, {headers: f.headers.local})).status).toBe(200);
 });

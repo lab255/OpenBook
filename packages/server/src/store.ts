@@ -541,6 +541,8 @@ const AGENT_MOVE_PLAN = `
       AND NOT ((b.place < b2.place AND a.place < a2.place) OR (b.place > b2.place AND a.place > a2.place))
   ) AS crosses
   FROM before b JOIN after a ON a.id = b.id`;
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string');
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
@@ -2733,6 +2735,11 @@ export class PageStore {
     author?: Principal,
   ): Promise<StoredPage | null> {
     if (author?.verifiedVia === 'pat') {
+      // The body is caller-supplied JSON. Refuse anything but ids before any SQL:
+      // a non-array bound to the plan's array parameter is a protocol error.
+      if ((parentId !== null && typeof parentId !== 'string') || !isStringArray(orderedIds)) {
+        throw new HTTPException(400, {message: 'orderedIds must be an array of page ids, and parentId a page id or null'});
+      }
       // Lock only what the decision reads and the write touches: the moved page,
       // the destination parent, siblings whose position is rewritten, and siblings
       // whose listing place relative to another can change (their mode decides).
@@ -3629,6 +3636,9 @@ export class PageStore {
    */
   async reorderRows(databaseId: string, orderedIds: string[], author?: Principal): Promise<boolean> {
     if (author?.verifiedVia === 'pat') {
+      if (!isStringArray(orderedIds)) {
+        throw new HTTPException(400, {message: 'orderedIds must be an array of row ids'});
+      }
       return this.withAgentEditLocks(async (tx) => {
         const databases = await tx.query<{id: string; page_id: string}>('SELECT id, page_id FROM databases WHERE id = $1', [databaseId]);
         const rows = await tx.query<{id: string}>('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [databaseId]);
