@@ -1,6 +1,6 @@
 import type * as Y from 'yjs';
 import {KIT_VALUE_BLOCK_TYPES} from '@book.dev/sdk';
-import {blockChildren, blockId, blockProp, blockType, rootBlocks, setBlockProp, type TextRun, walkBlocks, type BlockMap} from '../model';
+import {blockChildren, blockId, blockProp, blockType, rootBlocks, visibleBlocks, setBlockProp, type TextRun, walkBlocks, type BlockMap} from '../model';
 import {varNameFromLabel} from './options';
 import {containerCompletions} from './completion';
 import type {DbChartSeriesMap} from './chartData';
@@ -46,7 +46,7 @@ export function groupKey(block: BlockMap): string {
 
 /** Walk inputs depth-first, tracking the nearest enclosing group's key. */
 function eachInput(list: Y.Array<BlockMap>, group: string, cb: (block: BlockMap, group: string) => void): void {
-  for (const block of list) {
+  for (const block of visibleBlocks(list)) {
     const type = blockType(block) as string;
     if (INPUT_TYPES.has(type)) cb(block, group);
     const children = blockChildren(block);
@@ -183,7 +183,7 @@ export function setInputValue(block: BlockMap, value: unknown): void {
 export function groupInputs(group: BlockMap): Map<string, BlockMap> {
   const map = new Map<string, BlockMap>();
   const visit = (list: Y.Array<BlockMap>): void => {
-    for (const block of list) {
+    for (const block of visibleBlocks(list)) {
       const type = blockType(block) as string;
       if (INPUT_TYPES.has(type)) {
         const field = publishedName(block);

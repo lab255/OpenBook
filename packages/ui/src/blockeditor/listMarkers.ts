@@ -1,5 +1,5 @@
 import type * as Y from 'yjs';
-import {blockId, blockProp, blockType, findBlock, type BlockMap} from './model';
+import {blockId, blockProp, blockType, findBlock, visibleBlocks, type BlockMap} from './model';
 
 /** Spreadsheet-style lowercase alphabetic numbering, starting at one. */
 export function alpha(n: number): string {
@@ -26,8 +26,9 @@ export function listNumber(doc: Y.Doc, block: BlockMap): number {
   if (!found) return 1;
   const depth = blockProp<number>(block, 'indent') ?? 0;
   let n = 1;
-  for (let i = found.index - 1; i >= 0; i -= 1) {
-    const prev = found.parent.get(i);
+  const siblings = visibleBlocks(found.parent);
+  for (let i = siblings.indexOf(found.block) - 1; i >= 0; i -= 1) {
+    const prev = siblings[i];
     const d = blockProp<number>(prev, 'indent') ?? 0;
     if (blockType(prev) === 'list' && d > depth) continue;
     if (blockType(prev) === 'list' && d === depth && blockProp<string>(prev, 'kind') === 'number') { n += 1; continue; }
