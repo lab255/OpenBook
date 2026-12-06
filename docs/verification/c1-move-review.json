@@ -54,18 +54,18 @@
   "formerAbsoluteGuardFailure": "Under the full parallel pre-push suite, JSON wall time was 16.035ms; absolute machine-specific bounds were replaced by the same 3x calibrated comparison, not raised.",
   "finalPairedCpuMedianMs": [
     [
-      0.807,
-      1.536
+      0.703,
+      1.303
     ],
     [
-      0.891,
-      2.273
+      0.676,
+      1.045
     ],
     [
-      2.228,
-      2.53
+      1.466,
+      2.387
     ]
   ],
-  "finalPairedCpuOrder": "[main reference, fixed], find / JSON / move",
+  "finalPairedCpuOrder": "[main reference, fixed], find / JSON / move; includes single-pass unique snapshot projection",
   "fixedMedianMsNote": "Isolated wall-clock measurements before the final validated-child-array cache refinement; final paired CPU measurements are separate."
 }

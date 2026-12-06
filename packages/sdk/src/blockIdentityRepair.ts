@@ -84,6 +84,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   }
   const selected = new Set<BlockNode>();
   const winners = new Map<string, BlockNode>();
+  const aliases = new Map<BlockArray, BlockArray>();
   const parents = new Map<BlockNode, BlockArray>();
   const lists = new Map<BlockArray, BlockNode[]>();
   let level: {list: BlockArray; candidates: BlockNode[]}[] = [{list: root, candidates: nodes(root)}];
@@ -105,7 +106,8 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
         const merged = [...nodes(c)];
         for (const other of copies) {
           if (other === b) continue;
-          const oc = children(other); if (oc) merged.push(...nodes(oc));
+          const oc = children(other);
+          if (oc) { aliases.set(oc, c); merged.push(...nodes(oc)); }
         }
         next.push({list: c, candidates: merged});
       }
@@ -119,7 +121,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     parent: (b: BlockNode) => parents.get(b),
     has: (b: BlockNode) => selected.has(b),
     id: (b: BlockNode) => ids.get(b) ?? String(b.get('id')),
-    blocks: (a: BlockArray) => lists.get(a) ?? [],
+    blocks: (a: BlockArray) => lists.get(aliases.get(a) ?? a) ?? [],
     copies: (b: BlockNode) => groups.get(keys.get(b)!) ?? [b],
     changed: selected.size !== pending.length || pending.some(b => ids.get(b) !== b.get('id')),
   };

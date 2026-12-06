@@ -181,3 +181,29 @@ test('Q3 arbitrary replicated origin strings cannot break alias projection', () 
   expect(docToJSON(doc)).toHaveLength(2);
   doc.destroy();
 });
+
+test('Q1 rescued children remain addressable by outdent through their logical parent', async () => {
+  const {nestInToggle, parentBlockOf} = await import('../model');
+  const a = seed(), b = seed(); a.clientID = 10; b.clientID = 20;
+  moveBlock(a, 'T', null, 4); moveBlock(a, 'y', 'T', 0);
+  moveBlock(b, 'T', null, 2); exchange(a, b);
+  expect(parentBlockOf(a, findBlock(a, 'y')!.parent)).toBe(findBlock(a, 'T')!.block);
+  expect(nestInToggle(a, 'y', true)).toBe(true);
+  expect(docToJSON(a).some(block => block.id === 'y')).toBe(true);
+  exchange(a, b); expect(docToJSON(a)).toEqual(docToJSON(b));
+  const fresh = decodeSnapshot(encodeSnapshot(a)); expect(docToJSON(fresh)).toEqual(docToJSON(a));
+  a.destroy(); b.destroy(); fresh.destroy();
+});
+
+test('Q5 deleting a row after concurrent table moves consumes its observed copies', async () => {
+  const {makeTable, tableGrid, tableDeleteRow} = await import('../model');
+  const initial = createSeededDoc([{...makeTable(2, 2), id: 'table'}, {id: 'tail', type: 'paragraph'}]);
+  const docs = [10, 20].map(client => { const doc = new Y.Doc(); Y.applyUpdate(doc, Y.encodeStateAsUpdate(initial)); doc.clientID = client; return doc; });
+  moveBlock(docs[0], 'table', null, 2); moveBlock(docs[1], 'table', null, 0); exchange(...docs as [Y.Doc, Y.Doc]);
+  tableDeleteRow(docs[0], 'table', 0);
+  expect(tableGrid(findBlock(docs[0], 'table')!.block).rows).toHaveLength(1);
+  exchange(...docs as [Y.Doc, Y.Doc]);
+  const fresh = decodeSnapshot(encodeSnapshot(docs[0]));
+  for (const doc of [docs[1], fresh]) expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));
+  initial.destroy(); docs.forEach(d => d.destroy()); fresh.destroy();
+});

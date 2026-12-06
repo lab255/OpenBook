@@ -3,6 +3,7 @@ import {AppWindow, Columns2, Copy, ExternalLink, Pencil, Unlink} from 'lucide-re
 import * as Y from 'yjs';
 import {
   blockChildren,
+  blockParent,
   blockId,
   nestInToggle,
   blockProp,
@@ -1015,7 +1016,7 @@ function mergeNext(editor: BlockEditorController, id: string, nextId: string): b
 
     const here = findBlock(editor.doc, id);
     const next = findBlock(editor.doc, nextId);
-    if (!here || !next || here.parent !== next.parent || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
+    if (!here || !next || blockParent(here.block) !== blockParent(next.block) || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
     if (blockChildren(next.block)?.length) return false;
     const target = blockText(here.block);
     const source = blockText(next.block);

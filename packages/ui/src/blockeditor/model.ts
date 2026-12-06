@@ -807,7 +807,7 @@ export function nestInToggle(doc: Y.Doc, id: string, outdent = false): boolean {
       if (!owner || blockType(owner) !== 'togglelist') return false;
       const parent = findBlock(doc, blockId(owner))!;
       const grandparent = parentBlockOf(doc, parent.parent);
-      moveBlocks(doc, visibleBlocks(found.parent).filter(block => found.parent.toArray().indexOf(block) >= found.index).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
+      moveBlocks(doc, visibleBlocks(found.parent).slice(visibleBlocks(found.parent).indexOf(found.block)).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
       return true;
     }
     const siblings = visibleBlocks(found.parent);
@@ -1209,6 +1209,11 @@ export function enclosingBlock(
 
 /** The block whose `children` array is `arr`, or null for the root list. */
 export function parentBlockOf(doc: Y.Doc, arr: Y.Array<BlockMap>): BlockMap | null {
+  if (!__OB_SAFE_EXPORT_VIEWER__ && arr.parent instanceof Y.Map) {
+    const view = resolvedBlocks(doc);
+    const owner = view.node(view.id(arr.parent));
+    return owner && view.copies(owner).includes(arr.parent) ? owner as BlockMap : null;
+  }
   if (arr === rootBlocks(doc)) return null;
   for (const entry of walkBlocks(rootBlocks(doc))) {
     if (blockChildren(entry.block) === arr) return entry.block;
@@ -1223,6 +1228,10 @@ function indexOfBlock(arr: Y.Array<BlockMap>, id: string): number {
 
 /** Delete every CRDT element carrying one logical block id (concurrent idempotent materialisation may create twins). */
 function deleteBlocksById(arr: Y.Array<BlockMap>, id: string): void {
+  if (!__OB_SAFE_EXPORT_VIEWER__ && arr.doc) {
+    deleteBlockCopies(arr.doc, new Set([id]));
+    return;
+  }
   for (let i = arr.length - 1; i >= 0; i -= 1) if (blockId(arr.get(i)) === id) arr.delete(i, 1);
 }
 
@@ -1988,7 +1997,11 @@ function tableDeleteRowInTx(doc: Y.Doc, tableId: string, rowIndex: number): void
     }
   }
   const arrayIndex = indexOfBlock(rowsArr, blockId(grid.rows[rowIndex]));
-  if (arrayIndex >= 0) rowsArr.delete(arrayIndex, 1);
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    if (arrayIndex >= 0) rowsArr.delete(arrayIndex, 1);
+  } else {
+    deleteBlockCopies(doc, new Set([blockId(grid.rows[rowIndex])]));
+  }
 }
 
 /** Delete the row at sorted position `rowIndex`; the last row removes the table. */
@@ -2847,8 +2860,14 @@ export function blockToJSON(b: BlockMap): BlockJSON {
 
   }
 }
-function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>): BlockJSON {
+const needsResolvedProjection = /* @__PURE__ */ Symbol('needsResolvedProjection');
+function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>, seen?: Set<string>): BlockJSON {
+  if (seen && !(b instanceof Y.Map)) throw needsResolvedProjection;
   const json: BlockJSON = {id: view?.changed ? view.id(b) : b.get('id') as string, type: blockType(b)};
+  if (seen) {
+    if (typeof json.id !== 'string' || seen.has(json.id) || json.type === 'table') throw needsResolvedProjection;
+    seen.add(json.id);
+  }
   const text = blockText(b);
   if (text) {
     json.text = (text.toDelta() as {insert: string; attributes?: InlineAttrs}[]).map((op) => ({
@@ -2859,7 +2878,9 @@ function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>
   const props = b.get('props') as Y.Map<unknown> | undefined;
   if (props && props.size > 0) json.props = propsProjections.get(json.type)?.(props) ?? Object.fromEntries(props.entries());
   const children = blockChildren(b);
-  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : (view ? view.blocks(children) as BlockMap[] : children.toArray()).map(child => projectBlock(child, view));
+  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : view
+    ? (view.blocks(children) as BlockMap[]).map(child => projectBlock(child, view))
+    : children.map(child => projectBlock(child, undefined, seen));
   return json;
 }
 
@@ -2914,6 +2935,13 @@ export function docToJSON(doc: Y.Doc): BlockJSON[] {
 
   } else {
 
+    // Cold, unique non-table snapshots validate IDs while serializing once.
+    // Conflicts and tables use the shared canonical projection below.
+    if (!resolvedCache.has(doc)) {
+      const seen = new Set<string>();
+      try { return rootBlocks(doc).map(block => projectBlock(block, undefined, seen)); }
+      catch (error) { if (error !== needsResolvedProjection) throw error; }
+    }
     const view = resolvedBlocks(doc);
     return (view.blocks(rootBlocks(doc)) as BlockMap[]).map(block => projectBlock(block, view));
 
