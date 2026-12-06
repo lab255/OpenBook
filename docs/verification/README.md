@@ -214,7 +214,7 @@ read the code before relying on them.
 |----|-----------|-------|--------|-------|
 | C1 | **Convergence.** Replicas that have applied the same set of updates have equal projections (block JSON, canvas scene), in any delivery order. | L1 hand-enumerated | L3 | Yjs trusted; the projections and repair logic are ours. |
 | C2 | **Reload equivalence.** A replica built only from persisted state equals the live replicas. | L1 partial | L3 | |
-| C3 | **Durability (server persister).** Every update the server acknowledged is in durable state or held by a dirty in-memory document; eviction, TTL and shutdown never drop a dirty document. | L1 | L4 | |
+| C3 | **Durability (server persister).** Every update ingested by the server persister is in durable state or held by a dirty in-memory document; eviction, TTL and shutdown never drop a dirty document. | L1 | L4 | Opt-in only; `/updates` returns before ingest completes. Best-effort shutdown is a policy exception under review. |
 | C4 | **Fence.** Within a snapshot-write fence the snapshot upsert is the last durable write; a checkpoint never resurrects a deleted page; one writer cannot clear another's freeze. | L1 | L4 | |
 | C5 | **Durability (client save election).** Every edit is durable or held by a live client that will save it. | L0, suspected | L2 + reproduction | A stale whole-snapshot write after a save was confirmed looks able to remove durable edits with nobody left dirty. |
 | C6 | No deadlock among the snapshot fence, an in-flight checkpoint, and an enclosing idempotent transaction on PGlite. | L0, suspected | L3 | Latent today: needs the server persister on and an `Idempotency-Key`, which the SDK does not send yet. |

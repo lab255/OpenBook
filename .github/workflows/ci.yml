@@ -72,6 +72,20 @@ jobs:
       - run: pnpm --filter @book.dev/sdk build
       - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorReachability.conformance.test.ts src/mirrorCollab.conformance.test.ts
 
+  collaboration-conformance:
+    name: Collaboration durability conformance (VER-3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - run: pnpm --filter @book.dev/server exec vitest run src/collabDeadlock.conformance.test.ts src/collabPersist.conformance.test.ts
+
   # Beancount reference gate (LGR-13): bean-check on the fixture exports plus
   # the Fava/OpenBook trial-balance parity comparison, against a PINNED Python
   # and a PINNED beancount. "Optional-but-gating": this job installs the
