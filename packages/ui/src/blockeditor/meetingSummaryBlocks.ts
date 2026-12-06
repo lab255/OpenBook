@@ -1,5 +1,5 @@
 import {t} from '@/i18n';
-import {visibleBlocks, blockText, blockChildren, blockId, blockProp, blockType, insertBlock, setBlockProp, type BlockMap, type NewBlock} from './model';
+import {replaceBlockChildren, visibleBlocks, blockText, blockChildren, blockId, blockProp, blockType, insertBlock, setBlockProp, type BlockMap, type NewBlock} from './model';
 import type * as Y from 'yjs';
 
 /** Concurrent lazy creation uses the same ID; readers select the first replica,
@@ -24,10 +24,14 @@ export function materializeMeetingSummary(doc: Y.Doc, meeting: BlockMap, blocks?
       container = children.get(0);
     } else if (blocks) {
       const children = blockChildren(container)!;
-      children.delete(0, children.length);
-      blocks.forEach((block, index) => insertBlock(doc, children, index, block));
+      if (__OB_SAFE_EXPORT_VIEWER__) {
+        children.delete(0, children.length);
+        blocks.forEach((block, index) => insertBlock(doc, children, index, block));
+      } else {
+        replaceBlockChildren(doc, container, blocks);
+      }
     }
-    if (!blockChildren(container)!.length) insertBlock(doc, blockChildren(container)!, 0, {type: 'paragraph'});
+    if (__OB_SAFE_EXPORT_VIEWER__ ? !blockChildren(container)!.length : !visibleBlocks(blockChildren(container)!).length) insertBlock(doc, blockChildren(container)!, 0, {type: 'paragraph'});
     setBlockProp(meeting, 'summary', '');
   }, 'local');
 }

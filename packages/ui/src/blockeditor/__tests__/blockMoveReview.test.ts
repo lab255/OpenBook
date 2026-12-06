@@ -207,3 +207,32 @@ test('Q5 deleting a row after concurrent table moves consumes its observed copie
   for (const doc of [docs[1], fresh]) expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));
   initial.destroy(); docs.forEach(d => d.destroy()); fresh.destroy();
 });
+
+
+test('Q5 Backspace nests after a toggle whose children were rescued', async () => {
+  const {mergeWithPrevious} = await import('../model');
+  const base = () => createSeededDoc([{id: 'T', type: 'togglelist', children: []}, {id: 'y', type: 'paragraph'}, {id: 'z', type: 'paragraph'}]);
+  const a = base(), b = base(); a.clientID = 10; b.clientID = 20;
+  moveBlock(a, 'T', null, 3); moveBlock(a, 'y', 'T', 0);
+  moveBlock(b, 'T', null, 1); exchange(a, b);
+  expect(mergeWithPrevious(a, 'z')).toEqual({id: 'z', offset: 0});
+  expect(docToJSON(a).find(block => block.id === 'T')!.children!.map(block => block.id)).toEqual(['z', 'y']); // Selected-copy children precede rescued children.
+  a.destroy(); b.destroy();
+});
+
+test('Q5 replacing a meeting summary removes rescued old children', async () => {
+  const {materializeMeetingSummary} = await import('../meetingSummaryBlocks');
+  const base = () => createSeededDoc([{id: 'M', type: 'meeting', children: [{id: 'S', type: 'meetingsummary', children: []}]}, {id: 'y', type: 'paragraph', text: 'old'}, {id: 'z', type: 'paragraph'}]);
+  const a = base(), b = base(); a.clientID = 10; b.clientID = 20;
+  moveBlock(a, 'M', null, 3); moveBlock(a, 'y', 'S', 0);
+  moveBlock(b, 'M', null, 1); exchange(a, b);
+  materializeMeetingSummary(a, findBlock(a, 'M')!.block, [{id: 'new', type: 'paragraph', text: 'replacement'}]);
+  exchange(a, b);
+  const fresh = decodeSnapshot(encodeSnapshot(a));
+  for (const doc of [a, b, fresh]) {
+    expect(ids(docToJSON(doc))).not.toContain('y');
+    expect(ids(docToJSON(doc))).toContain('new');
+    expect(docToJSON(doc)).toEqual(docToJSON(a));
+  }
+  [a, b, fresh].forEach(doc => doc.destroy());
+});

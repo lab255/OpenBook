@@ -1017,7 +1017,7 @@ function mergeNext(editor: BlockEditorController, id: string, nextId: string): b
     const here = findBlock(editor.doc, id);
     const next = findBlock(editor.doc, nextId);
     if (!here || !next || blockParent(here.block) !== blockParent(next.block) || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
-    if (blockChildren(next.block)?.length) return false;
+    if (blockChildren(next.block) && visibleBlocks(blockChildren(next.block)!).length) return false;
     const target = blockText(here.block);
     const source = blockText(next.block);
     if (!target || !source) return false;

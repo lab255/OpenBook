@@ -430,6 +430,15 @@ function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Arra
   return shift;
 }
 
+/** Replace logical children, including children rescued from other move copies. */
+export function replaceBlockChildren(doc: Y.Doc, block: BlockMap, children: NewBlock[]): void {
+  const list = blockChildren(block)!;
+  doc.transact(() => {
+    deleteBlockCopies(doc, new Set(visibleBlocks(list).map(blockId)));
+    list.insert(0, children.map(makeBlock));
+  }, 'local');
+}
+
 /** Locate a live block and its physical storage location. */
 export function findBlock(doc: Y.Doc, id: string): {block: BlockMap; parent: Y.Array<BlockMap>; index: number} | null {
   // Normalized export islands use the unchanged raw viewer implementation.
@@ -910,7 +919,7 @@ export function mergeWithPrevious(doc: Y.Doc, id: string): {id: string; offset: 
       const prevText = blockText(prev);
       const text = blockText(found.block);
       if (!prevText || !text) return;
-      if (blockType(prev) === 'togglelist' && !blockProp(prev, 'collapsed') && blockChildren(prev)?.length) {
+      if (blockType(prev) === 'togglelist' && !blockProp(prev, 'collapsed') && blockChildren(prev) && visibleBlocks(blockChildren(prev)!).length) {
         if (nestInToggle(doc, id)) result = {id, offset: 0};
         return;
       }
