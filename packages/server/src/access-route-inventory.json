@@ -28,6 +28,13 @@
     "patScopes": [
       "read",
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Lexical search is a read-only operation despite its POST method.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -161,7 +168,14 @@
       "read",
       "write"
     ],
-    "unexercised": "This finite request lacks the route-specific valid business payload or configured service; no admission is claimed."
+    "unexercised": "This finite request lacks the route-specific valid business payload or configured service; no admission is claimed.",
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "The MCP transport envelope is admitted; individual tool writes re-enter the guarded HTTP API.",
+        "fixture": "mcp-initialize"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -294,7 +308,18 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "existing-page-gated-new-page-exempt"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "fixture": "existing-page",
+        "reason": "Replacing an existing page is a direct edit."
+      },
+      {
+        "decision": "exempt",
+        "fixture": "new-under-suggest",
+        "reason": "Creating a new page under a suggest page does not edit existing parent content."
+      }
+    ]
   },
   {
     "method": "POST",
@@ -305,7 +330,13 @@
       "write"
     ],
     "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
-    "agentEditDecision": "form-capability-no-existing-page-edit"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A valid form capability permits response creation or upload staging, not existing-page edits.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -325,7 +356,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PATCH",
@@ -335,7 +372,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PATCH",
@@ -345,7 +388,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -356,7 +405,13 @@
       "write"
     ],
     "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
-    "agentEditDecision": "form-capability-no-existing-page-edit"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A valid form capability permits response creation or upload staging, not existing-page edits.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -365,6 +420,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Uploading an asset for a suggest page stages a resource without editing existing content.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -385,7 +447,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -396,7 +464,13 @@
       "write"
     ],
     "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate.",
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -406,7 +480,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "read-sync-or-presence-exempt"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Sync returns missing updates without changing page content.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -417,7 +497,13 @@
       "write"
     ],
     "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised.",
-    "agentEditDecision": "read-sync-or-presence-exempt"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Presence is an ephemeral collaboration signal, not a persisted page edit.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -474,7 +560,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PUT",
@@ -484,7 +576,18 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "direct-under-suggest",
+        "reason": "A direct-mode page may move under a suggest parent, consistent with create-under; parent content is unchanged."
+      }
+    ]
   },
   {
     "method": "DELETE",
@@ -494,7 +597,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -606,8 +715,7 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
   },
   {
     "method": "DELETE",
@@ -615,8 +723,7 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
   },
   {
     "method": "GET",
@@ -630,8 +737,7 @@
     "path": "/api/pages/:id/visibility",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "GET",
@@ -648,8 +754,7 @@
     "path": "/api/pages/:id/agent-edits",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "GET",
@@ -703,23 +808,27 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "DELETE",
     "path": "/api/trash/:id",
     "gate": "page-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "DELETE",
     "path": "/api/trash",
     "gate": "create",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "POST",
@@ -727,8 +836,7 @@
     "gate": "page-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "Fixture host already owns a database; creation conflicts with 409 after the page-write gate."
   },
   {
     "method": "GET",
@@ -745,8 +853,7 @@
     "path": "/api/databases/:id",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "GET",
@@ -760,8 +867,7 @@
     "path": "/api/databases/:databaseId/views/:viewId/capability",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "DELETE",
@@ -769,8 +875,7 @@
     "gate": "database-write",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "Fresh form view has no issued capability to revoke; authorized deletion returns 404 after the write gate."
   },
   {
     "method": "POST",
@@ -778,8 +883,7 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
   },
   {
     "method": "POST",
@@ -787,8 +891,7 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
   },
   {
     "method": "POST",
@@ -796,16 +899,14 @@
     "gate": "capability",
     "enumeration": false,
     "patScopes": [],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
-    "agentEditDecision": "PAT-scope-denied"
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
   },
   {
     "method": "DELETE",
     "path": "/api/databases/:id",
     "gate": "database-write",
     "enumeration": false,
-    "patScopes": [],
-    "agentEditDecision": "PAT-scope-denied"
+    "patScopes": []
   },
   {
     "method": "GET",
@@ -835,7 +936,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "new-row-exempt"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a new database row does not edit existing rows.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PUT",
@@ -845,7 +952,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "row-order-not-gated-outside-card-handlers"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PATCH",
@@ -855,7 +968,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -1104,7 +1223,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "review-create-exempt"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a review suggestion proposes an edit without applying it.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "PATCH",
@@ -1114,7 +1239,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "DELETE",
@@ -1124,7 +1255,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -1144,7 +1281,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "review-create-exempt"
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a comment adds review discussion without directly editing page content.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "DELETE",
@@ -1154,7 +1297,13 @@
     "patScopes": [
       "write"
     ],
-    "agentEditDecision": "direct-write-gated"
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",

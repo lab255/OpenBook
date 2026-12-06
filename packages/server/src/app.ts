@@ -2043,7 +2043,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // Learn the page's database membership before it's gone, so we can refresh
     // the owning database's row list after the delete.
     const existing = await store.getPage(id);
-    const response = await executeDurableWrite(c, async (activeStore) => (await activeStore.deletePage(id))
+    const response = await executeDurableWrite(c, async (activeStore) => (await activeStore.deletePage(id, c.get('principal')))
       ? {status: 204, body: null}
       : {status: 404, body: {error: 'page not found'}});
     if (!response.replayed && response.status === 204) {
@@ -2593,7 +2593,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'write', c.req.param('id'));
     await requireAgentDirectWrite(c, c.req.param('id'));
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const page = await activeStore.restorePage(c.req.param('id'));
+      const page = await activeStore.restorePage(c.req.param('id'), c.get('principal'));
       return page
         ? {status: 200, body: page}
         : {status: 404, body: {error: 'page not found in trash'}};
@@ -3080,7 +3080,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     rejectManaged(id);
     const {orderedIds} = await c.req.json<{orderedIds: string[]}>();
     const response = await executeDurableWrite(c, async (activeStore) => {
-      await activeStore.reorderRows(id, orderedIds ?? []);
+      await activeStore.reorderRows(id, orderedIds ?? [], c.get('principal'));
       return {status: 200, body: {ok: true}};
     });
     if (!response.replayed) await broadcastRows(id);
