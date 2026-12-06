@@ -1,4 +1,14 @@
-# Known violations and contract drift
+# Known violations
+
+Defects found by verification and not yet fixed. See
+[the design](README.md#35-known-violations) for the policy. Each row has a test
+named `KNOWN VIOLATION <ID>` that asserts the counterexample still exists and
+fails when it stops existing.
+
+Rows are grouped by the verification card that found them; each group keeps the
+columns and caveats its card recorded.
+
+## Write path (VER-1, #461)
 
 Read [the verification policy](README.md#35-known-violations) before changing a
 `KNOWN VIOLATION` test. These tests assert the undesired outcome; a repair must
@@ -37,3 +47,12 @@ Evidence limits:
   recognizes appended locking clauses. On a locking read, pauses are cancelled
   **before** acquiring the lock, so repaired code runs to the final-state check.
   Three real-Postgres `FOR UPDATE` mutations verify the intended “fixed?” message.
+
+## Mirror (VER-2, #458)
+
+| ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
+|----|-----------|-------------------------|--------------|-----------------|
+| M1 | DB wins on import | `upsert(R) → read R/base → upsert(W with same stamp) → external editor writes an R-based edit → import.update`: W is replaced without a copy. Equal stamps alone are not a defect; the file/editor must still hold R and subsequently write R-based content back. A sync daemon reapplying divergent R-based content or M3-drain can provide that stale-file state. | `mirrorReachability.conformance.test.ts`: unforced PGlite API loop, at most 400 rounds, a reachability probe that does not gate CI (a run with no natural collision warns and passes; the reviewer measured 6 hits in 400 rounds locally, CI measured 0 in 400); file serialization/import and durable reload. SQL-forced cases in `mirror.conformance.test.ts` are only guard examples. PostgreSQL older transaction-start stamps are plausible from code reading, unexecuted. | Use an atomic revision comparison covering every writer; the model only proves its bounded atomic abstraction. |
+| M3-theoretical | Committed write reaches mirror after crash | Forced equal row/index stamps + crash before durable enqueue → boot skips stale file. A natural route requires a same-millisecond double write and crash within milliseconds. | `mirror.conformance.test.ts`: direct SQL forces stamps; `persistState` is patched for the enqueue-before-persist cut; lifecycle teardown emulates other cuts. This is a theoretical crash route, not an observed process crash. | Reconcile by revision/content or make enqueue durable with commit. |
+| M3-drain | A flush retains a write enqueued while its previous write is in flight | `enqueue R → flush reads R [gate] → commit W → enqueue W → resume R file write → pending.delete(id)`. W's re-enqueue is discarded; file remains R after debounce and another flush, without a crash. | `mirrorReachability.conformance.test.ts`: real BookMirror with gated getPage; natural different stamps and separately SQL-forced equal stamps; fresh store/mirror reload. Reconcile repairs different stamps only. The equal-stamp variant is a feeder state for M1 if an external actor writes R-based content back. | Track pending generations or only clear the entry consumed by the write. |
+| M6 | Import survives live collaboration checkpoint | Seed and dirty live document → import external snapshot → checkpoint old live document; persisted page loses external snapshot. Requires `OPENBOOK_SERVER_PERSIST` (default off), or explicit `serverPersist: true`, together with a book directory. Zero exposure with default settings. | `mirrorCollab.conformance.test.ts`: import/checkpoint orderings and fresh durable reload; server bootstrap confirms opt-in gating. | Route import through snapshot fence/reseed policy; decide how external snapshots merge with live CRDT edits. |
