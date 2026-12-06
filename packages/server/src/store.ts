@@ -2830,7 +2830,8 @@ export class PageStore {
     // object with a plain `$2::jsonb` replace (portable across the embedded and
     // wire-protocol PGlite backends, unlike the jsonb `||` merge operator).
     return this.db.begin(async (tx) => {
-      await this.assertPageLiveTx(tx, id);
+      // Pin liveness against trash without changing the existing property-writer ordering.
+      await this.assertPageLiveTx(tx, id, 'FOR KEY SHARE');
       const current = await tx.query<PageRow>(
         'SELECT properties FROM pages WHERE id = $1 AND deleted_at IS NULL',
         [id],
