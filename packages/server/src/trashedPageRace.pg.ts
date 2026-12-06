@@ -7,7 +7,7 @@ import {emptyPageSnapshot} from '@book.dev/sdk';
 import {WritePathRace} from './testUtils/writePathRace';
 import {runConcurrently} from './testUtils/concurrency';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
-import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace, purgeRestoreRace} from './testUtils/trashedPageRace';
+import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace, purgeRestoreRace, bulkPurgeTrashRace} from './testUtils/trashedPageRace';
 function intercept(db: Db, before: (db: Db, sql: string, params?: unknown[]) => Promise<void>): Db {
   return {
     ...db,
@@ -29,6 +29,20 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {
       const [writer] = await fixture.participants(1);
       await purgeRestoreRace(fixture.db, writer!, purgeFirst, true);
+    });
+  }
+  test('mixed PostgreSQL restore, list and purge plans', () => checkTrashPlan(fixture.db, true));
+
+  for (const first of [true, false]) {
+    for (const restoreRoot of [true, false]) {
+      test(`bulk purge/restore root=${restoreRoot}, purge first=${first}`, async () => {
+        const [writer] = await fixture.participants(1);
+        await purgeRestoreRace(fixture.db, writer!, first, restoreRoot, true);
+      });
+    }
+    test(`bulk purge/trash, trash first=${first}`, async () => {
+      const [writer] = await fixture.participants(1);
+      await bulkPurgeTrashRace(fixture.db, writer!, first);
     });
   }
   for (const action of ['restore', 'purge', 'repeat'] as const) {

@@ -361,10 +361,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const pageVersionKeep = opts.pageVersionKeep ?? PAGE_VERSION_KEEP;
   const pageVersionMaxAgeMs = opts.pageVersionMaxAgeMs ?? PAGE_VERSION_MAX_AGE_MS;
   let cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  let blockedTrashSignature = '';
   const sweepTrash = async (): Promise<void> => {
     try {
       const {purged, blocked} = await store.purgeTrash(retentionMs);
-      if (blocked.length) console.warn('OpenBook trash cleanup: blocked roots (restore before managing contents)', blocked);
+      const signature = JSON.stringify([...blocked].sort((a, b) => a.id.localeCompare(b.id)));
+      if (blocked.length && signature !== blockedTrashSignature) console.warn('OpenBook trash cleanup: blocked roots (restore before managing contents)', {count: blocked.length, pages: blocked.slice(0, 5)});
+      blockedTrashSignature = signature;
       if (purged > 0) console.log(`OpenBook trash cleanup: purged ${purged} expired page(s)`);
       // Prune the change-provenance log in the same sweep (OB-165) so it can't
       // grow unbounded on the autovacuum-less embedded store.

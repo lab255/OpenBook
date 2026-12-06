@@ -131,6 +131,8 @@ export const de: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       blockedAncestor: 'Eine übergeordnete Seite ist im Papierkorb. Stelle sie zuerst wieder her oder lösche sie endgültig.',
       blockedLive: 'Diese Seite enthält die aktive Seite „{page}“ und kann nicht endgültig gelöscht werden. Stelle sie zuerst wieder her, um ihre Inhalte zu verwalten.',
+      blockedInaccessible: 'Diese Seite enthält eine aktive Seite, auf die du keinen Zugriff hast. Stelle diese Seite zuerst wieder her, um ihre Inhalte zu verwalten.',
+      moreNames: 'und {count} weitere',
       blockedBulk: '{count} Seite(n) konnten nicht endgültig gelöscht werden: {pages}. Stelle diese Seiten wieder her, um ihre aktiven Inhalte zu verwalten.',
     }),
     movedToast: '„{page}" in den Papierkorb verschoben',

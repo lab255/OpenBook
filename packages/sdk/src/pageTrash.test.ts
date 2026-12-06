@@ -9,7 +9,7 @@ for (const reason of ['ancestor', 'live-descendant'] as const) {
   test(`Z3 trash refusal preserves ${reason} and its explanation in the HTTP client`, async () => {
     const client = new HttpDataClient('', undefined, {fetchImpl: async () => new Response(JSON.stringify({code: 'trash-blocked', reason, page: {id: 'live', name: 'Live child'}}), {status: 409})});
     await expect(client.purgePage('p')).rejects.toMatchObject({code: 'trash-blocked', status: 409, reason, page: {id: 'live', name: 'Live child'}});
-    await expect(client.purgePage('p')).rejects.toThrow(`trash-blocked:${reason}`);
+    await expect(client.purgePage('p')).rejects.toThrow(reason === 'ancestor' ? 'containing page is in trash' : 'contains a live page');
   });
 }
 

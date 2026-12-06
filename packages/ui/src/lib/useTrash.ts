@@ -42,7 +42,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'trash-blocked') {
       const blocked = error as TrashOperationBlockedError;
       return blocked.reason === 'ancestor' ? t('trash.blockedAncestor')
-        : t('trash.blockedLive', {page: displayName(blocked.page?.name ?? null)});
+        : blocked.page ? t('trash.blockedLive', {page: displayName(blocked.page.name)}) : t('trash.blockedInaccessible');
     }
     return error instanceof Error ? error.message : String(error);
   }, [t]);
@@ -107,9 +107,11 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
       const result = client.emptyTrashDetails ? await client.emptyTrashDetails()
         : {purged: await client.emptyTrash(), blockedCount: 0, blocked: []};
       await refresh();
-      if (result.blockedCount) showToast({message: t('trash.blockedBulk', {
-        count: result.blockedCount, pages: result.blocked.map(page => displayName(page.name)).join(', '),
-      })});
+      if (result.blockedCount) {
+        const names = result.blocked.slice(0, 5).map(page => displayName(page.name));
+        if (result.blockedCount > names.length) names.push(t('trash.moreNames', {count: result.blockedCount - names.length}));
+        showToast({message: t('trash.blockedBulk', {count: result.blockedCount, pages: names.join(', ')})});
+      }
     } catch (error) {
       showToast({message: explain(error)});
     } finally {

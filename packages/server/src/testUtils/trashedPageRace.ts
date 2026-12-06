@@ -167,7 +167,7 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   expect(await new PageStore(db).getPage(host.id)).toBeNull();
 }
 
-export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean, restoreRoot = false): Promise<void> {
+export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean, restoreRoot = false, bulk = false): Promise<void> {
   const store = new PageStore(db);
   const writer = new PageStore(writerDb);
   const host = await store.upsertPage({data: emptyPageSnapshot()});
@@ -178,7 +178,10 @@ export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean
   let purged = false;
   let restored = false;
   const faults: unknown[] = [];
-  const purge = async () => {purged = await store.purgePage(host.id);};
+  const purge = async () => {
+    if (bulk) {await store.purgeTrash(); purged = (await db.query('SELECT id FROM pages WHERE id = $1', [host.id])).length === 0;}
+    else purged = await store.purgePage(host.id);
+  };
   const restore = async () => {
     try { restored = (await writer.restorePage(restoreRoot ? host.id : child.id)) !== null; }
     catch (error) { if (restoreRoot || (error as {code?: string}).code !== 'trash-blocked') throw error; }
@@ -189,4 +192,22 @@ export async function purgeRestoreRace(db: Db, writerDb: Db, purgeFirst: boolean
   const fresh = await new PageStore(db).getPage(child.id);
   if (restored) expect(fresh).not.toBeNull();
   if (purged) expect(fresh).toBeNull();
+}
+
+export async function bulkPurgeTrashRace(db: Db, writerDb: Db, trashFirst: boolean): Promise<void> {
+  const store = new PageStore(db);
+  const writer = new PageStore(writerDb);
+  const host = await store.upsertPage({data: emptyPageSnapshot()});
+  const database = await store.createDatabase({pageId: host.id});
+  const row = await store.createRow(database.id);
+  const child = await store.upsertPage({parentId: row.id, data: emptyPageSnapshot()});
+  const trash = async () => {expect(await writer.deletePage(host.id)).toBe(true);};
+  const purge = async () => {await store.purgeTrash();};
+  const faults: unknown[] = [];
+  await runConcurrently(trashFirst ? [trash, purge] : [purge, trash], faults);
+  expect(faults).toEqual([]);
+  const persisted = await db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = ANY($1)', [[host.id, row.id, child.id]]);
+  expect([0, 3]).toContain(persisted.length);
+  expect(persisted.every(p => p.deleted_at !== null)).toBe(true);
+  expect(await new PageStore(db).getPage(child.id)).toBeNull();
 }

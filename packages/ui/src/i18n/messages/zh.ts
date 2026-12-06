@@ -130,6 +130,8 @@ export const zh: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       blockedAncestor: '上级页面在回收站中。请先恢复或永久删除该页面。',
       blockedLive: '此页面包含未删除的页面“{page}”，无法永久删除。请先恢复此页面，再管理其内容。',
+      blockedInaccessible: '此页面包含你无权访问的未删除页面。请先恢复此页面，再管理其内容。',
+      moreNames: '另有 {count} 个',
       blockedBulk: '无法永久删除 {count} 个页面：{pages}。请先恢复这些页面，再管理其中未删除的内容。',
     }),
     movedToast: '已将"{page}"移至回收站',

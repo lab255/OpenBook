@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, test} from 'vitest';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
-import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace, purgeRestoreRace} from './testUtils/trashedPageRace';
+import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace, purgeRestoreRace, bulkPurgeTrashRace} from './testUtils/trashedPageRace';
 let db: PgliteDb;
 beforeAll(async () => { db = await PgliteDb.create('memory://'); await new PageStore(db).migrate(); });
 afterAll(async () => { await db.close(); });
@@ -25,4 +25,17 @@ for (const purgeFirst of [true, false]) {
 
 for (const purgeFirst of [true, false]) {
   test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, () => purgeRestoreRace(db, db, purgeFirst, true));
+}
+
+for (const first of [true, false]) {
+  for (const restoreRoot of [true, false]) {
+    test(`bulk purge/restore root=${restoreRoot}, purge first=${first}`, async () => {
+
+      await purgeRestoreRace(db, db, first, restoreRoot, true);
+    });
+  }
+  test(`bulk purge/trash, trash first=${first}`, async () => {
+
+    await bulkPurgeTrashRace(db, db, first);
+  });
 }

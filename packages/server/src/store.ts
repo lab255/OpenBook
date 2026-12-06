@@ -2780,7 +2780,7 @@ export class PageStore {
   }
 
   /** Follow both containment edges, with UNION terminating malformed cycles. */
-  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean): Promise<void> {
+  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<void> {
     const rows = await tx.query<{id: string; deleted_at: unknown}>(
       `WITH RECURSIVE ancestors(id) AS (
          SELECT id FROM pages WHERE id = $1
@@ -2793,7 +2793,7 @@ export class PageStore {
          WHERE ($2::boolean OR p.id <> $1) ORDER BY p.id ${lock ? 'FOR KEY SHARE OF p' : ''}`,
       [pageId, includeSelf],
     );
-    if (rows.some(row => row.deleted_at != null)) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
+    if (rows.some(row => row.deleted_at != null && !ignoreTrashIds?.has(row.id))) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
   }
 
   private async assertRowHostLiveTx(tx: Db, pageId: string): Promise<void> {
@@ -3058,7 +3058,10 @@ export class PageStore {
    */
   async restorePage(id: string): Promise<StoredPage | null> {
     const ok = await this.pageWriteTx(async (tx) => {
-      await this.assertTrashRootTx(tx, id);
+      try {await this.assertTrashRootTx(tx, id);}
+      catch (error) {
+        if (!(error instanceof TrashOperationBlockedError) || !await this.canRestoreParentCycleTx(tx, id)) throw error;
+      }
 
       const root = await tx.query<{deleted_at: Date | string | null}>(
         'SELECT deleted_at FROM pages WHERE id = $1',
@@ -3082,6 +3085,51 @@ export class PageStore {
     });
     if (ok) this.bumpAccess(); // restored pages re-enter readers' views (Collab T1)
     return ok ? this.getPage(id) : null;
+  }
+
+  /** Recovery exception for corrupt parent cycles, never for ordinary dependents. */
+  private async canRestoreParentCycleTx(tx: Db, id: string): Promise<boolean> {
+    const chain = await tx.query<{id: string; parent_id: string | null}>(
+      `WITH RECURSIVE chain AS (
+        SELECT id, parent_id FROM pages WHERE id = $1
+        UNION SELECT p.id, p.parent_id FROM pages p JOIN chain c ON p.id = c.parent_id
+      ) SELECT id, parent_id FROM chain`, [id],
+    );
+    if (!chain.some(page => page.parent_id === id)) return false;
+    try {await this.checkPageAncestry(tx, id, false, true, new Set(chain.map(page => page.id))); return true;}
+    catch (error) {if (error instanceof PageTrashedError) return false; throw error;}
+  }
+
+  /** Parent forests are reachable from null-parent pages. Inspect only the
+   * unreachable remainder for cycles, in linear time, and offer one trashed
+   * member per cycle for recovery. Ordinary descendants stay hidden. */
+  private async parentCycleRecoveryIds(): Promise<string[]> {
+    const rows = await this.db.query<{id: string; parent_id: string | null; deleted_at: unknown}>(
+      `WITH RECURSIVE reachable(id) AS (
+        SELECT id FROM pages WHERE parent_id IS NULL
+        UNION SELECT p.id FROM pages p JOIN reachable r ON p.parent_id = r.id
+      ) SELECT id, parent_id, deleted_at FROM pages p
+        WHERE NOT EXISTS (SELECT 1 FROM reachable r WHERE r.id = p.id)`,
+    );
+    const pages = new Map(rows.map(row => [row.id, row]));
+    const visited = new Set<string>();
+    const recovery: string[] = [];
+    for (const row of rows) {
+      const path: string[] = [];
+      const positions = new Map<string, number>();
+      let id: string | null = row.id;
+      while (id && pages.has(id) && !visited.has(id)) {
+        if (positions.has(id)) {
+          const trashed = path.slice(positions.get(id)!).filter(id => pages.get(id)!.deleted_at != null).sort();
+          if (trashed.length) recovery.push(trashed[0]);
+          break;
+        }
+        positions.set(id, path.length); path.push(id);
+        id = pages.get(id)!.parent_id;
+      }
+      for (const id of path) visited.add(id);
+    }
+    return recovery;
   }
 
   private async assertTrashRootTx(tx: Db, id: string): Promise<void> {
@@ -3120,6 +3168,20 @@ export class PageStore {
          AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = p.id)
        ORDER BY p.deleted_at DESC`,
     );
+    const cycles = await this.parentCycleRecoveryIds();
+    if (cycles.length) {
+      rows.push(...await this.db.query<PageRow>(
+        `WITH RECURSIVE covered(id) AS (
+          SELECT id FROM pages WHERE id = ANY($1::uuid[])
+          UNION SELECT p.id FROM covered a ${dependentChildren('a')}
+        ) SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at,
+            d.id AS hosted_database_id, (p.properties->>'sys_icon') AS icon
+          FROM pages p LEFT JOIN databases d ON d.page_id = p.id
+          WHERE p.id = ANY($2::uuid[]) AND NOT EXISTS (SELECT 1 FROM covered c WHERE c.id = p.id)`,
+        [rows.map(row => row.id), cycles],
+      ));
+      rows.sort((a, b) => new Date(b.deleted_at!).getTime() - new Date(a.deleted_at!).getTime());
+    }
     return rows.map(metaFromRow);
   }
 
@@ -3170,7 +3232,7 @@ export class PageStore {
   }
 
   /** Permanently delete everything currently in the trash. Returns the count of
-   *  directly-trashed pages removed (cascaded descendants aren't counted). */
+   *  pages removed, including dependent pages. */
   async emptyTrash(): Promise<number> {
     return this.purgeExpired(0);
   }
@@ -3178,7 +3240,7 @@ export class PageStore {
   /**
    * The cleanup job: permanently delete trashed pages whose `deleted_at` is
    * older than `retentionMs`. `retentionMs <= 0` purges the whole trash at the
-   * next sweep (no retention). Returns the count of directly-purged pages.
+   * next sweep (no retention). Returns the count of removed pages, including dependents.
    */
   async purgeExpired(retentionMs: number): Promise<number> {
     return (await this.purgeTrash(retentionMs)).purged;
@@ -3187,21 +3249,61 @@ export class PageStore {
   /** Detailed lifecycle result; legacy numeric methods preserve their contract. */
   async purgeTrash(retentionMs = 0): Promise<TrashPurgeResult> {
     const excl = await this.ledgerPurgeExclusion(2);
-    const rows = await this.db.query<{id: string; name: string | null}>(
-      `${this.trashDependentsSql()} SELECT id, name FROM pages WHERE deleted_at IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id) AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`,
-      [Math.max(0, Math.trunc(retentionMs)), ...excl.params],
-    );
-    const result: TrashPurgeResult = {purged: 0, blockedCount: 0, blocked: []};
-    for (const row of rows) {
-      try { if (await this.purgePage(row.id)) result.purged++; }
-      catch (error) {
-        if (!(error instanceof TrashOperationBlockedError)) throw error;
-        result.blocked.push(row);
+    const cutoff = Math.max(0, Math.trunc(retentionMs));
+    const candidates = `${this.trashDependentsSql()} SELECT id, name FROM pages WHERE deleted_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id)
+      AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`;
+    return this.pageWriteTx(async tx => {
+      const roots = await tx.query<{id: string; name: string | null}>(candidates, [cutoff, ...excl.params]);
+      const result: TrashPurgeResult = {purged: 0, blockedCount: 0, blocked: []};
+      if (!roots.length) return result;
+      const rootIds = roots.map(root => root.id);
+      const closure = `WITH RECURSIVE affected(root, id) AS (
+        SELECT id, id FROM pages WHERE id = ANY($1::uuid[])
+        UNION SELECT a.root, p.id FROM affected a ${dependentChildren('a')}
+      )`;
+      // Pin the entire selected set in the same global order as manual trash.
+      // Revisit after waits to include attachments committed before their parent
+      // lock was acquired. New independent roots wait for the next sweep.
+      const held = new Set<string>();
+      for (;;) {
+        const added = await tx.query<{id: string}>(`${closure}
+          SELECT p.id FROM pages p WHERE EXISTS (SELECT 1 FROM affected a WHERE a.id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) locked(id) WHERE locked.id = p.id)
+          ORDER BY p.id FOR UPDATE OF p`, [rootIds, [...held]]);
+        if (!added.length) break;
+        for (const page of added) held.add(page.id);
       }
-    }
-    result.blockedCount = result.blocked.length;
-    return result;
+      // A root may have been restored or become a dependent while locks waited.
+      const active = await tx.query<{id: string; name: string | null}>(`${candidates} AND id = ANY($${excl.params.length + 2}::uuid[])`, [cutoff, ...excl.params, rootIds]);
+      if (!active.length) return result;
+      const members = await tx.query<{root: string; id: string; live: boolean}>(`${closure}
+        SELECT a.root, p.id, p.deleted_at IS NULL AS live FROM affected a JOIN pages p ON p.id = a.id`, [active.map(root => root.id)]);
+      const byRoot = new Map<string, string[]>();
+      const owners = new Map<string, string[]>();
+      const blocked = new Set<string>();
+      for (const member of members) {
+        const pages = byRoot.get(member.root) ?? []; pages.push(member.id); byRoot.set(member.root, pages);
+        const roots = owners.get(member.id) ?? []; roots.push(member.root); owners.set(member.id, roots);
+        if (member.live) blocked.add(member.root);
+      }
+      // A page can have both a parent and a database host. Protect overlapping
+      // roots too: deleting a shared member must not hollow out a blocked root.
+      const queue = [...blocked];
+      const visited = new Set<string>();
+      for (let i = 0; i < queue.length; i++) {
+        for (const id of byRoot.get(queue[i]) ?? []) {
+          if (visited.has(id)) continue;
+          visited.add(id);
+          for (const root of owners.get(id) ?? []) if (!blocked.has(root)) {blocked.add(root); queue.push(root);}
+        }
+      }
+      result.blocked = active.filter(root => blocked.has(root.id));
+      result.blockedCount = result.blocked.length;
+      const ids = [...new Set(members.filter(member => !blocked.has(member.root)).map(member => member.id))];
+      if (ids.length) result.purged = (await tx.query('DELETE FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL RETURNING id', [ids])).length;
+      return result;
+    });
   }
 
   /**

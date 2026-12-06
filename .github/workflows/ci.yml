@@ -278,7 +278,7 @@ jobs:
       - run: pnpm --filter @book.dev/sdk run build
       - run: pnpm --filter @book.dev/mcp run build
       - name: Replay bounded models and explore store schedules
-        run: pnpm --filter @book.dev/server exec vitest run src/writeLedger.conformance.test.ts src/writeTree.conformance.test.ts src/writeHttp.conformance.test.ts src/writePathHarness.conformance.test.ts src/accessInventory.conformance.test.ts src/accessTrash.conformance.test.ts src/trashedPageWrites.test.ts src/trashedPageRace.test.ts src/trashedPageBoundaries.test.ts src/trashedAncestors.test.ts src/trashLifecycle.test.ts src/trashScale.test.ts src/migrations.test.ts src/autoExpiry.test.ts src/trashedRouteSweep.test.ts src/databaseFormUploads.test.ts
+        run: pnpm --filter @book.dev/server exec vitest run src/writeLedger.conformance.test.ts src/writeTree.conformance.test.ts src/writeHttp.conformance.test.ts src/writePathHarness.conformance.test.ts src/accessInventory.conformance.test.ts src/accessTrash.conformance.test.ts src/trashedPageWrites.test.ts src/trashedPageRace.test.ts src/trashedPageBoundaries.test.ts src/trashedAncestors.test.ts src/trashLifecycle.test.ts src/trashScale.test.ts src/trashBulk.test.ts src/trashCleanupLog.test.ts src/migrations.test.ts src/autoExpiry.test.ts src/trashedRouteSweep.test.ts src/databaseFormUploads.test.ts
 
   # Fast P1 core gate — a quick early canary on pull requests (OB-225). Runs only
   # the @p1 specs minus anything tagged @flaky (`test:e2e:core`): ~15 tests in a

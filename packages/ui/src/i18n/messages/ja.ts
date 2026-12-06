@@ -130,6 +130,8 @@ export const ja: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       blockedAncestor: '上位のページがゴミ箱にあります。先にそのページを復元するか、完全に削除してください。',
       blockedLive: 'このページにはゴミ箱に入っていないページ「{page}」が含まれているため、完全に削除できません。先に復元して内容を管理してください。',
+      blockedInaccessible: 'このページにはアクセスできない未削除のページが含まれています。このページを復元してから内容を管理してください。',
+      moreNames: 'ほか{count}件',
       blockedBulk: '{count}件のページを完全に削除できませんでした：{pages}。これらのページを復元して、ゴミ箱に入っていない内容を管理してください。',
     }),
     movedToast: '「{page}」をゴミ箱に移動しました',

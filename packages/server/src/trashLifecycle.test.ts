@@ -123,7 +123,7 @@ test('AA3 bulk purge identifies blocked roots and single purge identifies the li
   await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [t.child.id]);
   const single = await f.app().request(`/api/trash/${t.host.id}`, {method: 'DELETE', headers: f.headers.owner});
   expect(single.status).toBe(409);
-  expect(await single.json()).toMatchObject({code: 'trash-blocked', page: {id: t.child.id, name: 'Live child'}});
+  expect(await single.json()).toMatchObject({code: 'trash-blocked', error: 'This page contains a live page and cannot be permanently deleted. Restore it before managing its contents.', page: {id: t.child.id, name: 'Live child'}});
   const bulk = await f.app().request('/api/trash', {method: 'DELETE', headers: f.headers.owner});
   const body = await bulk.json();
   expect(body.blockedCount).toBeGreaterThanOrEqual(1);
@@ -152,4 +152,17 @@ test('AA3 an authorized root writer does not learn a private live descendant nam
   expect(body.page).toBeUndefined();
   expect(JSON.stringify(body)).not.toContain(child.id);
   expect(JSON.stringify(body)).not.toContain('Private child');
+});
+
+test('empty-trash route counts all removed pages, including database rows and sub-pages', async () => {
+  const t = await tree();
+  await f.store.deletePage(t.host.id);
+  const before = (await f.db.query('SELECT id FROM pages')).length;
+  const response = await f.app().request('/api/trash', {method: 'DELETE', headers: f.headers.owner});
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  const after = (await f.db.query('SELECT id FROM pages')).length;
+  expect(body.purged).toBe(before - after);
+  expect(body.purged).toBeGreaterThanOrEqual(5);
+  expect(await f.db.query('SELECT id FROM pages WHERE id = ANY($1)', [[t.host.id, ...t.rows.map(p => p.id), t.child.id]])).toEqual([]);
 });

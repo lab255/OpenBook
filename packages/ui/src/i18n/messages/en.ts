@@ -220,9 +220,11 @@ export const en = {
     moveToWindow: 'Move to new window',
   },
   trash: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {blockedAncestor: string; blockedLive: string; blockedBulk: string} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {blockedAncestor: string; blockedLive: string; blockedBulk: string; blockedInaccessible: string; moreNames: string} : {
       blockedAncestor: 'A containing page is in trash. Restore or delete that page first.',
       blockedLive: 'This page contains the live page “{page}” and cannot be permanently deleted. Restore it before managing its contents.',
+      blockedInaccessible: 'This page contains a live page you cannot access. Restore this page before managing its contents.',
+      moreNames: 'and {count} more',
       blockedBulk: '{count} page(s) could not be permanently deleted: {pages}. Restore these pages before managing their live contents.',
     }),
     movedToast: 'Moved "{page}" to trash',

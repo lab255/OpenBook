@@ -17,9 +17,11 @@ export class TrashOperationBlockedError extends Error {
   readonly code = 'trash-blocked';
   readonly status = 409;
   constructor(readonly reason: 'ancestor' | 'live-descendant', readonly page?: {id: string; name: string | null}) {
-    // Stable machine-readable diagnostic. User-facing explanations belong to
-    // the UI locale catalogues; the API carries reason and page separately.
-    super(`trash-blocked:${reason}`);
+    // Non-UI clients get a sentence; the UI translates the structured reason.
+    // Keep names out of this fallback: HTTP may withhold page identity.
+    super(reason === 'ancestor'
+      ? 'A containing page is in trash. Restore it first.'
+      : 'This page contains a live page and cannot be permanently deleted. Restore it before managing its contents.');
     this.name = 'TrashOperationBlockedError';
   }
 }
