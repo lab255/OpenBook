@@ -28,7 +28,11 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   const arrays = new Map<BlockArray, BlockNode[]>();
   const nodes = (a: BlockArray): BlockNode[] => {
     let list = arrays.get(a);
-    if (!list) { list = a.toArray().filter(types.isMap); arrays.set(a, list); }
+    if (!list) {
+      const raw = a.toArray();
+      list = raw.every(types.isMap) ? raw : raw.filter(types.isMap);
+      arrays.set(a, list);
+    }
     return list;
   };
   const all = [...nodes(doc.getArray('blocks'))];
@@ -40,7 +44,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     const previous = unique.get(id);
     if (previous) { const group = groups.get(id) ?? [previous]; group.push(b); groups.set(id, group); }
     else unique.set(id, b);
-    hasLayout ||= b.get('type') === 'column' || b.get('type') === 'columns';
+    if (!hasLayout) { const type = b.get('type'); hasLayout = type === 'column' || type === 'columns'; }
     const children = b.get('children'); if (types.isArray(children)) all.push(...nodes(children));
   }
   if (!groups.size) {

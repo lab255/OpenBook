@@ -61,20 +61,21 @@ test.each([1, 200])('R3 nested 5000-block operations with %i client IDs stay wit
     [doc => doc.getArray<BlockMap>('blocks').map(mainBlockJSON), doc => docToJSON(doc)],
     [mainMoveLastLeaf, doc => moveBlock(doc, 'p499-8', null, 0)],
   ];
+  // Warm both implementations before taking 24 samples; the 3x limit is unchanged.
   const measurements: number[][] = [];
   for (const [baseline, current] of operations) {
     const samples: number[][] = [[], []];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 36; i++) {
       for (const which of i % 2 ? [1, 0] : [0, 1]) {
         const doc = new Y.Doc(); Y.applyUpdate(doc, bytes);
         const start = workerProcess.cpuUsage();
         (which ? current : baseline)(doc);
         const elapsed = workerProcess.cpuUsage(start);
-        if (i >= 4) samples[which].push((elapsed.user + elapsed.system) / 1000);
+        if (i >= 12) samples[which].push((elapsed.user + elapsed.system) / 1000);
         doc.destroy();
       }
     }
-    const medians = samples.map(values => values.sort((a, b) => a - b)[6]);
+    const medians = samples.map(values => values.sort((a, b) => a - b)[12]);
     measurements.push(medians);
 
   }

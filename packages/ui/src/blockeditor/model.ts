@@ -2813,8 +2813,10 @@ function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>
   if (seen && !(b instanceof Y.Map)) throw needsResolvedProjection;
   const json: BlockJSON = {id: view?.changed ? view.id(b) : b.get('id') as string, type: blockType(b)};
   if (seen) {
-    if (typeof json.id !== 'string' || seen.has(json.id) || json.type === 'table') throw needsResolvedProjection;
+    if (typeof json.id !== 'string' || json.type === 'table') throw needsResolvedProjection;
+    const count = seen.size;
     seen.add(json.id);
+    if (seen.size === count) throw needsResolvedProjection;
   }
   const text = blockText(b);
   if (text) {
@@ -2826,7 +2828,7 @@ function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>
   const props = b.get('props') as Y.Map<unknown> | undefined;
   if (props && props.size > 0) json.props = propsProjections.get(json.type)?.(props) ?? Object.fromEntries(props.entries());
   const children = blockChildren(b);
-  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : view
+  if (children) json.children = json.type === 'table' ? tableChildrenToJSON(b) : view
     ? (view.blocks(children) as BlockMap[]).map(child => projectBlock(child, view))
     : children.map(child => projectBlock(child, undefined, seen));
   return json;

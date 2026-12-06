@@ -28,7 +28,8 @@
       1,
       200
     ],
-    "guard": "same-worker alternating main-reference/current CPU medians, 4 warmups + 12 cold samples, ratio < 3 for find/JSON/move"
+    "guard": "same-worker alternating main-reference/current CPU medians, 12 warmups + 24 cold samples, ratio < 3 for find/JSON/move",
+    "pushGateFailure": "One full-suite run exceeded the unchanged 3x guard (find 1.112/3.416 ms, JSON 0.785/2.837 ms). Removed redundant array copies/type lookups and a second uniqueness-set lookup; increased warmup/sample counts without changing ratio."
   },
   "viewer": "see c1-move-viewer.json",
   "fuzz": {
