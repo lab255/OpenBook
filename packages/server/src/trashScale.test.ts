@@ -57,4 +57,12 @@ for (const operation of ['trash', 'list', 'restore', 'purge', 'sweep', 'migratio
   }, 90000);
 }
 
-test('AA1 indexed recursive expansion and required indexes after ANALYZE', () => checkTrashPlan(db));
+test('AA1 indexed recursive expansion and required indexes after ANALYZE', async () => {
+  // Match the real-Postgres fixture exactly, without prior benchmark databases
+  // changing cardinalities and making a one-time cached hash scan preferable.
+  const planDb = await PgliteDb.create('memory://');
+  try {
+    await new PageStore(planDb).migrate();
+    await checkTrashPlan(planDb);
+  } finally {await planDb.close();}
+});
