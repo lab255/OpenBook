@@ -33,7 +33,7 @@ vi.mock('@/providers', () => ({
 }));
 vi.mock('@/lib/pageIcon', () => ({hydratePageIcons: vi.fn(), usePageIcon: () => null, writePageIcon: vi.fn()}));
 vi.mock('@/lib/crashRecovery', () => ({markPageCrashed: vi.fn()}));
-vi.mock('@/lib/pageSaveStatus', () => ({pageSaveStatus: () => 'saved', setPageSaveStatus: vi.fn()}));
+vi.mock('@/lib/pageSaveStatus', async (importOriginal) => ({...await importOriginal<typeof import('@/lib/pageSaveStatus')>(), pageSaveStatus: () => 'saved', setPageSaveStatus: vi.fn()}));
 vi.mock('@/components/database/DatabaseView', () => ({DatabaseView: () => null}));
 vi.mock('../BlockPageDocument', () => ({default: ({title, onTitleChange, onTitleActiveChange}: {
   title: string; onTitleChange: (value: string) => void; onTitleActiveChange: (active: boolean) => void;
