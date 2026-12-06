@@ -1,0 +1,42 @@
+import {expect, test} from 'vitest';
+import {assertHolds, assertViolates, explore} from '../explore';
+import {treeModel, type TreeOptions} from './write-tree';
+
+function run(options: TreeOptions) {
+  const start = performance.now();
+  const result = explore(treeModel(options));
+  expect(result.complete).toBe(true);
+  console.info(result.model, {states: result.states, transitions: result.transitions, ms: performance.now() - start});
+  return result;
+}
+test('W1-W4,W7 three-page forest, all operations, depth three, distinct trash timestamps', () => {
+  const result = run({pageCount: 3, maxDepth: 3});
+  expect([result.states, result.transitions]).toEqual([601, 1674]);
+  assertHolds(result);
+});
+test('KNOWN VIOLATION W4-COLLISION two nested trashes share a timestamp', () => {
+  const result = run({pageCount: 2, maxDepth: 3, collideTrashTimestamps: true});
+  expect([result.states, result.transitions]).toEqual([174, 426]);
+  expect(assertViolates(result, 'W4').trace.map(s => s.action)).toEqual([null, 'trash:1', 'trash:0', 'restore:0']);
+  assertViolates(result, 'W4identity');
+});
+for (const [fault, property] of [
+  ['save-parent', 'W1'],
+  ['save-position', 'W1'],
+  ['noop', 'W2'],
+  ['cycle', 'W3'],
+  ['restore-all', 'W4'],
+  ['version', 'W7'],
+] as const) {
+  test(`${property} mutation ${fault}, two pages/depth three`, () => {
+    const result = run({pageCount: 2, maxDepth: 3, fault});
+    assertViolates(result, property);
+    if (fault === 'restore-all') assertViolates(result, 'W4identity');
+  });
+}
+test('KNOWN VIOLATION W4-GAP a separately trashed intermediate page hides a newly trashed descendant', () => {
+  const result = run({pageCount: 3, maxDepth: 4});
+  expect([result.states, result.transitions]).toEqual([3469, 10572]);
+  const violation = assertViolates(result, 'W4');
+  expect(violation.trace.map(s => s.action)).toEqual([null, 'trash:1', 'restore:2', 'trash:0', 'restore:0']);
+});
