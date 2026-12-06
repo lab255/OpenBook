@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./models/*": "./src/models/*.ts",
-    "./replicas": "./src/models/replicas.ts"
+    "./replicas": "./src/models/replicas.ts",
+    "./access": "./src/models/access.ts",
+    "./form-access": "./src/models/form-access.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
