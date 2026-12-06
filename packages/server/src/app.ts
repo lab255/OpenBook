@@ -1722,6 +1722,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     async (c) => {
       const id = c.req.param('id');
       await requireAccess(c, store, 'write', id);
+      if (!(await store.getPage(id))) throw new HTTPException(409, {message: 'page is in trash; restore it before editing'});
       // Block-level CRDT save: this folds an agent's edit into the server's canonical
       // doc (the persister below attributes changed blocks to the principal), so it is
       // a DIRECT content edit and must obey the same agent-edits gate as the PUT

@@ -2387,7 +2387,8 @@ export class PageStore {
                (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
             [record.id, JSON.stringify(stampSnapshotMtimes(current.data, record.data, nowIso))],
           );
-          return {action: 'updated' as const, page: pageFromRow(updated[0])};
+          if (updated.length > 0) return {action: 'updated' as const, page: pageFromRow(updated[0])};
+          // Trash won the race: preserve the disk edit as a separate live copy.
         }
       }
 
@@ -2604,19 +2605,22 @@ export class PageStore {
          SET name = EXCLUDED.name,
              data = EXCLUDED.data,
              updated_at = now()
-         WHERE pages.data IS DISTINCT FROM EXCLUDED.data
-            OR pages.name IS DISTINCT FROM EXCLUDED.name
+         WHERE pages.deleted_at IS NULL
+           AND (pages.data IS DISTINCT FROM EXCLUDED.data
+            OR pages.name IS DISTINCT FROM EXCLUDED.name)
        RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
          (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
       [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null],
     );
-    // Empty result ⇒ the no-op `WHERE` skipped the write; the stored row is
-    // already current, so return it unchanged.
+    // ON CONFLICT locks/rechecks the current row, including after a concurrent
+    // trash commits. Refusal rolls back the speculative version capture above.
+    // Otherwise an empty result is a no-op save; return the current row.
     if (rows.length === 0) {
       const existing = await tx.query<PageRow>(
         `SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.id = $1`,
         [id],
       );
+      if (existing[0].deleted_at != null) throw new HTTPException(409, {message: 'page is in trash; restore it before editing'});
       return pageFromRow(existing[0]);
     }
     return pageFromRow(rows[0]);
@@ -2721,7 +2725,8 @@ export class PageStore {
         if (cycle.length > 0) return false;
       }
 
-      await tx.query('UPDATE pages SET parent_id = $2, updated_at = now() WHERE id = $1', [id, parentId]);
+      const moved = await tx.query('UPDATE pages SET parent_id = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [id, parentId]);
+      if (moved.length === 0) return false;
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): only write rows whose position actually changes — the
         // same `IS DISTINCT FROM` guard `upsertPage` uses — so a renumber that leaves
@@ -2742,7 +2747,7 @@ export class PageStore {
         await tx.query(
           `UPDATE pages SET position = $2
              WHERE id = $1 AND position IS DISTINCT FROM $2
-               AND parent_id IS NOT DISTINCT FROM $3 AND database_id IS NULL`,
+               AND parent_id IS NOT DISTINCT FROM $3 AND database_id IS NULL AND deleted_at IS NULL`,
           [orderedIds[i], i, parentId],
         );
       }
@@ -2759,16 +2764,29 @@ export class PageStore {
     return ok ? this.getPage(id) : null;
   }
 
+  /** Serialize dependent-row mutations with trash on both database backends. */
+  private async assertPageLiveTx(tx: Db, pageId: string): Promise<void> {
+    const rows = await tx.query<{deleted_at: unknown}>(
+      'SELECT deleted_at FROM pages WHERE id = $1 FOR UPDATE', [pageId],
+    );
+    if (rows[0]?.deleted_at != null) {
+      throw new HTTPException(409, {message: 'page is in trash; restore it before editing'});
+    }
+  }
+
   /** Update only a page's name, leaving its data untouched. */
   async renamePage(id: string, name: string | null): Promise<StoredPage | null> {
     await this.assertNotLedgerPage(id); // LGR-3 (an account rename goes through the ledger API)
-    const rows = await this.db.query<PageRow>(
-      `UPDATE pages SET name = $2, updated_at = now() WHERE id = $1
-       RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
-         (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-      [id, name],
-    );
-    return rows.length > 0 ? pageFromRow(rows[0]) : null;
+    return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, id);
+      const rows = await tx.query<PageRow>(
+        `UPDATE pages SET name = $2, updated_at = now() WHERE id = $1
+         RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+           (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
+        [id, name],
+      );
+      return rows.length > 0 ? pageFromRow(rows[0]) : null;
+    });
   }
 
   /**
@@ -2786,6 +2804,7 @@ export class PageStore {
     // object with a plain `$2::jsonb` replace (portable across the embedded and
     // wire-protocol PGlite backends, unlike the jsonb `||` merge operator).
     return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, id);
       const current = await tx.query<PageRow>(
         'SELECT properties FROM pages WHERE id = $1 AND deleted_at IS NULL',
         [id],
@@ -3436,7 +3455,7 @@ export class PageStore {
         // `upsertPage` uses) writes only rows that actually moved, so a reorder that
         // leaves most rows in place doesn't leak a dead MVCC tuple per row (PGlite has
         // no autovacuum, OB-164).
-        await tx.query('UPDATE pages SET position = $3 WHERE id = $1 AND database_id = $2 AND position IS DISTINCT FROM $3', [
+        await tx.query('UPDATE pages SET position = $3 WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL AND position IS DISTINCT FROM $3', [
           orderedIds[i],
           databaseId,
           i,
@@ -3586,46 +3605,57 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
-    const id = input.id ?? randomUUID();
-    const rows = await this.db.query<SuggestionRow>(
-      `INSERT INTO suggestions
-         (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
-          author_subject, author_issuer, author_verified, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, now())
-       RETURNING ${SUGGESTION_COLS}`,
-      [
-        id,
-        input.pageId,
-        input.authorKind,
-        input.authorName,
-        input.kind,
-        JSON.stringify(input.target ?? {}),
-        input.before ?? '',
-        input.after ?? '',
-        JSON.stringify(input.payload ?? {}),
-        author?.subject ?? null,
-        author?.issuer ?? null,
-        author?.verifiedVia ?? null,
-      ],
-    );
-    return suggestionFromRow(rows[0]);
+    return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const id = input.id ?? randomUUID();
+      const rows = await tx.query<SuggestionRow>(
+        `INSERT INTO suggestions
+           (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
+            author_subject, author_issuer, author_verified, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, now())
+         RETURNING ${SUGGESTION_COLS}`,
+        [
+          id,
+          input.pageId,
+          input.authorKind,
+          input.authorName,
+          input.kind,
+          JSON.stringify(input.target ?? {}),
+          input.before ?? '',
+          input.after ?? '',
+          JSON.stringify(input.payload ?? {}),
+          author?.subject ?? null,
+          author?.issuer ?? null,
+          author?.verifiedVia ?? null,
+        ],
+      );
+      return suggestionFromRow(rows[0]);
+    });
   }
 
   async updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion | null> {
-    const rows = await this.db.query<SuggestionRow>(
-      `UPDATE suggestions
-         SET status = COALESCE($2, status),
-             updated_at = now()
-       WHERE id = $1
-       RETURNING ${SUGGESTION_COLS}`,
-      [id, patch.status === undefined ? null : patch.status],
-    );
-    return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
+    return this.db.begin(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM suggestions WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query<SuggestionRow>(
+        `UPDATE suggestions
+           SET status = COALESCE($2, status),
+               updated_at = now()
+         WHERE id = $1
+         RETURNING ${SUGGESTION_COLS}`,
+        [id, patch.status === undefined ? null : patch.status],
+      );
+      return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
+    });
   }
 
   async deleteSuggestion(id: string): Promise<boolean> {
-    const rows = await this.db.query('DELETE FROM suggestions WHERE id = $1 RETURNING id', [id]);
-    return rows.length > 0;
+    return this.db.begin(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM suggestions WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query('DELETE FROM suggestions WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    });
   }
 
   /** A page's comments, oldest first (a thread reads top-to-bottom). */
@@ -3638,27 +3668,30 @@ export class PageStore {
   }
 
   async createComment(input: CommentInput, author?: Principal): Promise<StoredComment> {
-    const id = input.id ?? randomUUID();
-    const rows = await this.db.query<CommentRowRecord>(
-      `INSERT INTO comments
-         (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
-          author_subject, author_issuer, author_verified)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
-       RETURNING ${COMMENT_COLS}`,
-      [
-        id,
-        input.pageId,
-        input.suggestionId ?? null,
-        input.blockId ?? null,
-        input.parentId ?? null,
-        input.authorName,
-        JSON.stringify(input.body ?? []),
-        author?.subject ?? null,
-        author?.issuer ?? null,
-        author?.verifiedVia ?? null,
-      ],
-    );
-    return commentFromRow(rows[0]);
+    return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const id = input.id ?? randomUUID();
+      const rows = await tx.query<CommentRowRecord>(
+        `INSERT INTO comments
+           (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
+            author_subject, author_issuer, author_verified)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+         RETURNING ${COMMENT_COLS}`,
+        [
+          id,
+          input.pageId,
+          input.suggestionId ?? null,
+          input.blockId ?? null,
+          input.parentId ?? null,
+          input.authorName,
+          JSON.stringify(input.body ?? []),
+          author?.subject ?? null,
+          author?.issuer ?? null,
+          author?.verifiedVia ?? null,
+        ],
+      );
+      return commentFromRow(rows[0]);
+    });
   }
 
   /** Fetch a single comment by id (for access gating on its parent page). */
@@ -3671,8 +3704,12 @@ export class PageStore {
   }
 
   async deleteComment(id: string): Promise<boolean> {
-    const rows = await this.db.query('DELETE FROM comments WHERE id = $1 RETURNING id', [id]);
-    return rows.length > 0;
+    return this.db.begin(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM comments WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query('DELETE FROM comments WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    });
   }
 
   // ── Multi-user: change provenance + instance policy (OB-165) ──────────────────
@@ -4642,6 +4679,7 @@ export class PageStore {
       );
     }
     const changed = await this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
       const rows = await tx.query<{visibility: string; listed: boolean}>(
         'SELECT visibility, listed FROM pages WHERE id = $1',
         [pageId],
@@ -4677,11 +4715,14 @@ export class PageStore {
    *  must not look like an edit to the mirror/mtimes. Enum-validated by the route;
    *  callers must pass a valid {@link AgentEditsPolicy}. */
   async setPageAgentEdits(pageId: string, policy: AgentEditsPolicy): Promise<boolean> {
-    const rows = await this.db.query(
-      'UPDATE pages SET agent_edits = $2 WHERE id = $1 RETURNING id',
-      [pageId, policy],
-    );
-    return rows.length > 0;
+    return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      const rows = await tx.query(
+        'UPDATE pages SET agent_edits = $2 WHERE id = $1 RETURNING id',
+        [pageId, policy],
+      );
+      return rows.length > 0;
+    });
   }
 
   /** Every ACL grant on a page (OB-182 §2.3), oldest first. */
@@ -4710,6 +4751,7 @@ export class PageStore {
       ? (grant.issuer ?? (await this.getInstanceConfig()).emailAuthority ?? DEFAULT_ACCOUNT_URL)
       : null;
     return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
       if (subject) {
         await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2', [pageId, subject]);
       } else {
@@ -4741,16 +4783,18 @@ export class PageStore {
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or
    *  `(page_id, lower(email))` [Quinn]. */
   async removePageAcl(pageId: string, key: AclKey): Promise<boolean> {
-    const rows =
-      'subject' in key
-        ? await this.db.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2 RETURNING page_id', [
+    const rows = await this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      return 'subject' in key
+        ? await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2 RETURNING page_id', [
           pageId,
           key.subject,
         ])
-        : await this.db.query(
+        : await tx.query(
           'DELETE FROM page_acl WHERE page_id = $1 AND lower(email) = $2 RETURNING page_id',
           [pageId, normalizeEmail(key.email)],
         );
+    });
     if (rows.length > 0) this.bumpAccess(); // a revoked grant removes read access (Collab T1)
     // LGR-3 F3: a revoked ledger grant is audited exactly like the grant was.
     if (rows.length > 0 && (await this.isLedgerPage(pageId))) {

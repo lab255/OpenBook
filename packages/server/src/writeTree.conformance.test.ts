@@ -77,7 +77,9 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
   const value = Number(rawValue);
   if (operation === 'save') {
     const prior = await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id]);
-    await store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
+    const save = store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
+    if (before.pages[n]!.stamp !== null) await expect(save).rejects.toThrow('page is in trash');
+    else await save;
     if (contentOf(prior[0]!.data as PageSnapshot) === value) {
       expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(prior);
     }
@@ -103,7 +105,9 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
     const versions = await store.listPageVersions(id);
     const snapshots = await Promise.all(versions.map(version => store.getPageVersion(id, version.id)));
     const version = snapshots.find(candidate => contentOf(candidate!.data) === wanted)!;
-    await store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
+    const save = store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
+    if (before.pages[n]!.stamp !== null) await expect(save).rejects.toThrow('page is in trash');
+    else await save;
   }
 }
 
@@ -111,7 +115,7 @@ test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-s
   const model = treeModel({pageCount: 3, maxDepth: 2});
   const graph = explore(model);
   expect(graph.complete).toBe(true);
-  expect([graph.states, graph.transitions]).toEqual([89, 222]);
+  expect([graph.states, graph.transitions]).toEqual([83, 222]);
   assertHolds(graph);
   type Edge = {action: string; state: TreeState};
   const initial = model.init()[0]!;
