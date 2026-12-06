@@ -1,5 +1,5 @@
 import type * as Y from 'yjs';
-import {blockChildren, blockProp, blockType, rootBlocks, type BlockMap} from '../model';
+import {blockChildren, blockProp, blockType, rootBlocks, visibleBlocks, type BlockMap} from '../model';
 import {INPUT_TYPES, inputValue, publishedName} from './scope';
 import {varNameFromLabel} from './options';
 
@@ -45,7 +45,7 @@ function isFilled(value: unknown): boolean {
  *  accordion) — each owns its own progress; ordinary containers (columns,
  *  group, table) are transparent. */
 function tally(list: Y.Array<BlockMap>, stat: CompletionStat): void {
-  for (const block of list) {
+  for (const block of visibleBlocks(list)) {
     const type = blockType(block) as string;
     if (INPUT_TYPES.has(type)) {
       stat.total += 1;
@@ -111,7 +111,7 @@ export function completionRead(block: BlockMap): CompletionRead {
 export function containerCompletions(doc: Y.Doc): Record<string, CompletionRead> {
   const out: Record<string, CompletionRead> = {};
   const visit = (list: Y.Array<BlockMap>): void => {
-    for (const block of list) {
+    for (const block of visibleBlocks(list)) {
       const type = blockType(block) as string;
       if (type === 'tabs' || type === 'accordion') {
         // Reuse the input-name resolution (explicit `name`, else from a label).

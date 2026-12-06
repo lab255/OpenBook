@@ -5,7 +5,7 @@ import {type BlockJSON, findBlock, tableColumns, tableMoveColumn, tableMergeCell
 import {docToBlocksJSON, encodeServerBlockDoc} from './collabPersist';
 import {createSeededDoc, binaryReload, docToJSON, migrateLegacyBlocks} from '@book.dev/ui/verification';
 import {create, operations, type Op} from '@book.dev/ui/verification';
-import {assertSame, replay, schedules} from '@book.dev/ui/verification';
+import {assertSame, assertStructure, replay, schedules} from '@book.dev/ui/verification';
 
 import {normalizeTableChildren} from './testUtils/tableProjection';
 
@@ -18,6 +18,7 @@ test('C1/C2 server parity on every non-table operation pair, including server bi
     replay({schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
       check: docs => {
         for (const doc of docs) {
+          assertStructure(docToJSON(doc));
           assertSame(docToBlocksJSON(doc), docToJSON(doc), 'C1 server projection');
           const fresh = binaryReload(encodeServerBlockDoc(doc));
           try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 server binary reload'); }
@@ -125,6 +126,7 @@ test('C1/C2 racing seed and legacy migration schedules also match the server', (
         },
         check: docs => {
           for (const doc of docs) {
+            assertStructure(docToJSON(doc));
             assertSame(docToBlocksJSON(doc), docToJSON(doc), 'C1 seeded server projection');
             const fresh = binaryReload(encodeServerBlockDoc(doc));
             try {

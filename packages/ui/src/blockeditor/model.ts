@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
+  liveBlockIdentities,
   richTextRuns,
   shortId,
   TABLE_COLUMN_MIN_WIDTH,
@@ -266,14 +267,46 @@ export function setBlockProp(b: BlockMap, key: string, value: unknown): void {
   else props.set(key, value);
 }
 
-/** Depth-first walk over every block in the tree. */
+/** Raw storage arrays retain losing move copies; consumers use this live view. */
+export function visibleBlocks(list: Y.Array<BlockMap>): BlockMap[] {
+  if (!list.doc) return list.toArray();
+  const live = liveBlockIdentities(list.doc, {
+    isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map,
+    isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array,
+  });
+  return list.toArray().filter(block => live.has(block));
+}
+
+/** Depth-first walk of live blocks, retaining physical indices for Yjs edits. */
 export function* walkBlocks(list: Y.Array<BlockMap>): Generator<{block: BlockMap; parent: Y.Array<BlockMap>; index: number}> {
-  for (let i = 0; i < list.length; i += 1) {
-    const block = list.get(i);
-    yield {block, parent: list, index: i};
+  const live = new Set(visibleBlocks(list));
+  for (let index = 0; index < list.length; index++) {
+    const block = list.get(index);
+    if (!live.has(block)) continue;
+    yield {block, parent: list, index};
     const children = blockChildren(block);
     if (children) yield* walkBlocks(children);
   }
+}
+
+/** Consume every observed copy, so a user move/delete cannot reveal an old loser.
+ * Returns the number removed before a destination's physical insertion index. */
+function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Array<BlockMap>, before = 0): number {
+  let shift = 0;
+  const remove = (list: Y.Array<BlockMap>): void => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const block = list.get(i);
+      if (ids.has(blockId(block))) {
+        if (list === target && i < before) shift++;
+        list.delete(i, 1);
+      } else {
+        const children = blockChildren(block);
+        if (children) remove(children);
+      }
+    }
+  };
+  remove(rootBlocks(doc));
+  return shift;
 }
 
 /** Locate a block (and its parent array + index) by id anywhere in the doc. */
@@ -317,7 +350,7 @@ export function insertBlock(doc: Y.Doc, parent: Y.Array<BlockMap>, index: number
 export function removeBlock(doc: Y.Doc, id: string): void {
   doc.transact(() => {
     const found = findBlock(doc, id);
-    if (found) found.parent.delete(found.index, 1);
+    if (found) deleteBlockCopies(doc, new Set([id]));
     pruneEmptyContainers(doc);
     ensureNotEmpty(doc);
   }, 'local');
@@ -342,10 +375,7 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
       if (targetParentId === id) return;
     }
     const clone = cloneBlock(found.block);
-    const sameParent = found.parent === target;
-    found.parent.delete(found.index, 1);
-    let at = toIndex;
-    if (sameParent && found.index < toIndex) at -= 1;
+    const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex);
     target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
     pruneEmptyContainers(doc);
     ensureNotEmpty(doc);
@@ -431,19 +461,13 @@ export function moveBlocks(doc: Y.Doc, ids: Iterable<string>, targetParentId: st
     // in the target array before the insertion point — each opens a one-slot gap
     // once removed, so the effective insert index shifts left by that many.
     const clones: BlockMap[] = [];
-    let shift = 0;
     for (const id of moving) {
       const found = findBlock(doc, id);
       if (!found) continue;
-      if (found.parent === target && found.index < toIndex) shift += 1;
       clones.push(cloneBlock(found.block));
     }
 
-    // Remove each mover (re-find by id — earlier deletes shift indices).
-    for (const id of moving) {
-      const found = findBlock(doc, id);
-      if (found) found.parent.delete(found.index, 1);
-    }
+    const shift = deleteBlockCopies(doc, new Set(moving), target, toIndex);
 
     const at = Math.max(0, Math.min(toIndex - shift, target.length));
     target.insert(at, clones);
@@ -461,10 +485,11 @@ export function nestInToggle(doc: Y.Doc, id: string, outdent = false): boolean {
     if (!owner || blockType(owner) !== 'togglelist') return false;
     const parent = findBlock(doc, blockId(owner))!;
     const grandparent = parentBlockOf(doc, parent.parent);
-    moveBlocks(doc, found.parent.toArray().slice(found.index).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
+    moveBlocks(doc, visibleBlocks(found.parent).filter(block => found.parent.toArray().indexOf(block) >= found.index).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
     return true;
   }
-  const previous = found.index > 0 ? found.parent.get(found.index - 1) : null;
+  const siblings = visibleBlocks(found.parent);
+  const previous = siblings[siblings.indexOf(found.block) - 1];
   if (!previous || blockType(previous) !== 'togglelist') return false;
   let depth = 1; // The preceding toggle becomes the immediate parent.
   let ancestor = owner;
@@ -527,7 +552,9 @@ export function mergeWithPrevious(doc: Y.Doc, id: string): {id: string; offset: 
   doc.transact(() => {
     const found = findBlock(doc, id);
     if (!found || found.index === 0) return;
-    const prev = found.parent.get(found.index - 1);
+    const siblings = visibleBlocks(found.parent);
+    const prev = siblings[siblings.indexOf(found.block) - 1];
+    if (!prev) return;
     const prevText = blockText(prev);
     const text = blockText(found.block);
     if (!prevText || !text) return;
@@ -542,7 +569,7 @@ export function mergeWithPrevious(doc: Y.Doc, id: string): {id: string; offset: 
       prevText.insert(at, op.insert, op.attributes ?? {});
       at += op.insert.length;
     }
-    found.parent.delete(found.index, 1);
+    deleteBlockCopies(doc, new Set([id]));
     result = {id: blockId(prev), offset};
   }, 'local');
   return result;
@@ -553,7 +580,7 @@ function unwrapToggleChildren(block: BlockMap): void {
   const parent = block.parent as Y.Array<BlockMap>;
   const index = parent.toArray().indexOf(block);
   const children = blockChildren(block);
-  if (children?.length) parent.insert(index + 1, children.toArray().map(child => cloneBlock(child)));
+  if (children?.length) parent.insert(index + 1, visibleBlocks(children).map(child => cloneBlock(child)));
   block.delete('children');
 }
 
@@ -721,7 +748,7 @@ export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 
       const columns = columnsBlock ? blockChildren(columnsBlock) : undefined;
       if (!columnsBlock || !columns || columns.length >= MAX_COLUMNS) return;
       const colIndex = indexOfBlock(columns, blockId(parentBlock));
-      moved.parent.delete(moved.index, 1);
+      deleteBlockCopies(doc, new Set([movedId]));
       const at = side === 'left' ? colIndex : colIndex + 1;
       columns.insert(at, [makeBlock({type: 'column', children: [movedJson]})]);
       distributeSpans(columns); // even out the widths as the layout grows
@@ -731,7 +758,7 @@ export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 
     }
 
     // Wrap target + moved in a fresh 2-column layout (re-find after delete).
-    moved.parent.delete(moved.index, 1);
+    deleteBlockCopies(doc, new Set([movedId]));
     const target2 = findBlock(doc, targetId);
     if (!target2) return;
     const targetJson = toJSONWithIds(target2.block, false);
@@ -740,8 +767,8 @@ export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 
       {type: 'column', children: [side === 'left' ? targetJson : movedJson]},
     ];
     const layout = makeBlock({type: 'columns', children: cols});
-    target2.parent.delete(target2.index, 1);
-    target2.parent.insert(target2.index, [layout]);
+    const targetIndex = target2.index - deleteBlockCopies(doc, new Set([targetId]), target2.parent, target2.index);
+    target2.parent.insert(targetIndex, [layout]);
     pruneEmptyContainers(doc);
     ensureNotEmpty(doc);
   }, 'local');
@@ -1914,7 +1941,7 @@ export function tableDeleteColumnRange(doc: Y.Doc, tableId: string, left: number
 
 function removeBlockInTx(doc: Y.Doc, id: string): void {
   const found = findBlock(doc, id);
-  if (found) found.parent.delete(found.index, 1);
+  if (found) deleteBlockCopies(doc, new Set([id]));
   ensureNotEmpty(doc);
 }
 
@@ -2211,7 +2238,7 @@ export function blockToJSON(b: BlockMap): BlockJSON {
   const props = b.get('props') as Y.Map<unknown> | undefined;
   if (props && props.size > 0) json.props = propsProjections.get(json.type)?.(props) ?? Object.fromEntries(props.entries());
   const children = blockChildren(b);
-  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : children.map(blockToJSON);
+  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : visibleBlocks(children).map(blockToJSON);
   return json;
 }
 
@@ -2260,7 +2287,7 @@ function tableChildrenToJSON(table: BlockMap): BlockJSON[] {
 }
 
 export function docToJSON(doc: Y.Doc): BlockJSON[] {
-  return rootBlocks(doc).map(blockToJSON);
+  return visibleBlocks(rootBlocks(doc)).map(blockToJSON);
 }
 
 /** The plain concatenated text of a block (search, summaries). */

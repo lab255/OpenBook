@@ -14,6 +14,8 @@ import {
   findBlock,
   htmlToBlocks,
   rootBlocks,
+  visibleBlocks,
+  removeBlock,
   setBlockProp,
   tableInsertRow,
   type BlockMap,
@@ -993,7 +995,7 @@ function nextSiblingTextId(editor: BlockEditorController, id: string): string | 
 function mergeNext(editor: BlockEditorController, id: string, nextId: string): boolean {
   const here = findBlock(editor.doc, id);
   const next = findBlock(editor.doc, nextId);
-  if (!here || !next || here.parent !== next.parent || next.index !== here.index + 1) return false;
+  if (!here || !next || here.parent !== next.parent || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
   if (blockChildren(next.block)?.length) return false;
   const target = blockText(here.block);
   const source = blockText(next.block);
@@ -1004,6 +1006,6 @@ function mergeNext(editor: BlockEditorController, id: string, nextId: string): b
     target.insert(at, op.insert, (op.attributes ?? {}) as Record<string, unknown>);
     at += op.insert.length;
   }
-  next.parent.delete(next.index, 1);
+  removeBlock(editor.doc, nextId);
   return true;
 }

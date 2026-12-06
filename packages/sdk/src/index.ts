@@ -809,3 +809,5 @@ export {
   type LedgerBeancountFixtureBook,
 } from './ledgerBeancountFixture';
 export * from './formSchema';
+
+export {liveBlockIdentities} from './blockIdentityRepair';

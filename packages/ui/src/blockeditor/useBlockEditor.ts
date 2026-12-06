@@ -14,6 +14,7 @@ import {
   moveBlock,
   removeBlock,
   rootBlocks,
+  visibleBlocks,
   splitBlock,
   TEXT_BLOCKS,
   turnInto,
@@ -155,7 +156,7 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
     const orderedTextIds = (): string[] => {
       const ids: string[] = [];
       const walk = (blocks: Y.Array<BlockMap>): void => {
-        for (const block of blocks.toArray()) {
+        for (const block of visibleBlocks(blocks)) {
           if (TEXT_BLOCKS.has(blockType(block)) && blockText(block)) ids.push(block.get('id') as string);
           if (blockType(block) === 'togglelist' && blockProp(block, 'collapsed')) continue;
           const children = blockChildren(block);
@@ -197,7 +198,7 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
           requestCaret({blockId, offset: 0});
           return;
         }
-        if (found.index === 0 && nestInToggle(doc, blockId, true)) {
+        if (visibleBlocks(found.parent)[0] === found.block && nestInToggle(doc, blockId, true)) {
           requestCaret({blockId, offset: 0});
           return;
         }
@@ -211,11 +212,12 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
         // lands on the previous text block, or the non-text neighbour gets
         // block-selected — never strand the user.
         const empty = (blockText(found.block)?.length ?? 0) === 0;
-        const onlyBlock = found.parent === rootBlocks(doc) && found.parent.length === 1;
+        const onlyBlock = found.parent === rootBlocks(doc) && visibleBlocks(found.parent).length === 1;
         if (!empty || onlyBlock || type === 'cell') return;
         const order = orderedTextIds();
         const prevText = order[order.indexOf(blockId) - 1];
-        const prevSibling = found.index > 0 ? found.parent.get(found.index - 1) : null;
+        const siblings = visibleBlocks(found.parent);
+        const prevSibling = siblings[siblings.indexOf(found.block) - 1];
         removeBlock(doc, blockId);
         if (prevText) requestCaret({blockId: prevText, offset: 'end'});
         else if (prevSibling) setSelection([prevSibling.get('id') as string]);

@@ -11,31 +11,24 @@ test('C1/C2 two replicas, one operation each, complete schedules and prefix relo
   const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';
   const start = performance.now();
   let count = 0;
-  const duplicatePairs: Record<string, Record<string, number>> = {
-    'move/move': {a: 2}, 'move/nest': {a: 2}, 'nest/move': {a: 2}, 'nest/nest': {a: 2},
-    'move/columns': {a: 2}, 'columns/move': {a: 2}, 'nest/columns': {a: 2}, 'columns/nest': {a: 2},
-    'unnest/unnest': {child: 2}, 'columns/columns': {a: 2, b: 2},
-  };
   for (const a of Object.keys(operations) as Op[]) for (const b of Object.keys(operations) as Op[]) {
     if (!large && b !== a && b !== 'text') continue;
     const histogram: Record<string, number> = {};
     for (const schedule of schedules([[a], [b]])) {
       replay({schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
+        afterStep: docs => docs.forEach(doc => assertStructure(docToJSON(doc))),
         check: docs => {
           const duplicates = duplicateIds(docToJSON(docs[0]));
           const key = JSON.stringify(duplicates);
           histogram[key] = (histogram[key] ?? 0) + 1;
-          for (const doc of docs) assertStructure(docToJSON(doc), duplicates);
+          for (const doc of docs) assertStructure(docToJSON(doc));
         }});
       count++;
     }
-    const duplicate = duplicatePairs[`${a}/${b}`];
-    expect(histogram, `C1-MOVE exact outcomes for ${a}/${b}`).toEqual(duplicate
-      ? {'{}': 2, [JSON.stringify(duplicate)]: 4}
-      : {'{}': 6});
+    expect(histogram, `C1-MOVE uniqueness for ${a}/${b}`).toEqual({'{}': 6});
   }
   expect(count).toBe(large ? 864 : 138);
-  console.info(`C1/C2: ${count} schedules, exact per-pair duplicate histograms, ${Math.round(performance.now() - start)}ms`);
+  console.info(`C1/C2: ${count} schedules, unique identities in every pair, ${Math.round(performance.now() - start)}ms`);
 }, 60_000);
 
 test('C1 structure on non-moving edits; 3 replicas with one writer, two delivery orders', () => {
@@ -83,9 +76,7 @@ test('C1/C2 racing deterministic seeds and legacy migrations: six schedules each
   }
 });
 
-test('KNOWN VIOLATION C1-MOVE concurrent moves duplicate a stable block id', async () => {
-  let violations = 0;
-  let shortest = Infinity;
+test('C1-MOVE concurrent moves retain one stable block id', async () => {
   const result = await exploreSchedules<{docs: Y.Doc[]; events: string[]}>({
     setup: () => ({docs: [create(0), create(1)], events: [] as string[]}),
     tasks: [0, 1].map(replica => async ({docs, events}, pause) => {
@@ -95,23 +86,22 @@ test('KNOWN VIOLATION C1-MOVE concurrent moves duplicate a stable block id', asy
       await pause('deliver');
       Y.applyUpdate(docs[1 - replica], update, 'net');
       events.push(`deliver:${replica}`);
-      if (docToJSON(docs[1 - replica]).filter(block => block.id === 'a').length === 2) {
-        shortest = Math.min(shortest, events.length);
-      }
+      assertStructure(docToJSON(docs[1 - replica]));
+
     }),
     check: ({docs}) => {
-      assertSame(docToJSON(docs[0]), docToJSON(docs[1]), 'C1 convergence despite duplicate ids');
+      assertSame(docToJSON(docs[0]), docToJSON(docs[1]), 'C1 repaired convergence');
       for (const doc of docs) {
         const fresh = binaryReload(encodeSnapshot(doc));
         try {
-          assertSame(docToJSON(fresh), docToJSON(doc), 'C2 reload despite duplicate ids');
+          assertSame(docToJSON(fresh), docToJSON(doc), 'C2 repaired reload');
         } finally {
           fresh.destroy();
         }
       }
-      if (docToJSON(docs[0]).filter(block => block.id === 'a').length === 2) {
-        expect(() => assertStructure(docToJSON(docs[0]))).toThrow(/duplicate ids/);
-        violations++;
+      for (const doc of docs) {
+        assertStructure(docToJSON(doc));
+        expect(docToJSON(doc).filter(block => block.id === 'a')).toHaveLength(1);
       }
     },
     teardown: ({docs}) => docs.forEach(doc => doc.destroy()),
@@ -119,8 +109,6 @@ test('KNOWN VIOLATION C1-MOVE concurrent moves duplicate a stable block id', asy
   expect(result.complete).toBe(true);
   expect(result.failures).toEqual([]);
   expect(result.schedules).toBe(6);
-  expect(shortest).toBe(3);
-  expect(violations, 'C1-MOVE disappeared: remove registry row and promote to invariant').toBe(4);
 });
 
 test('mutation probes: C1 divergence/duplicate/orphan/shape and C2 lost persisted edit', () => {
