@@ -10,6 +10,7 @@ afterAll(async () => { await f.close(); });
 // Every non-GET page/review route needs an explicit trash-state decision.
 const decisions: Record<string, number | string> = {
   'POST /api/pages': 409,
+  'POST /api/databases': 409,
   'PUT /api/pages/:id': 409,
   'PATCH /api/pages/:id': 409,
   'PATCH /api/pages/:id/properties': 409,
@@ -35,7 +36,7 @@ const decisions: Record<string, number | string> = {
 };
 test('A11 route inventory requires a trash-state decision for every page/review mutation', () => {
   const routes: Array<{method: string; path: string}> = JSON.parse(readFileSync(new URL('./access-route-inventory.json', import.meta.url), 'utf8'));
-  expect(routes.filter(r => r.method !== 'GET' && /^\/api\/(pages|comments|suggestions)(\/|$)/.test(r.path))
+  expect(routes.filter(r => r.method !== 'GET' && (/^\/api\/(pages|comments|suggestions)(\/|$)/.test(r.path) || r.method === 'POST' && r.path === '/api/databases'))
     .map(r => `${r.method} ${r.path}`).sort()).toEqual(Object.keys(decisions).sort());
 });
 for (const who of ['owner', 'writer', 'write-pat', 'stranger']) {
@@ -57,12 +58,12 @@ for (const who of ['owner', 'writer', 'write-pat', 'stranger']) {
       const versions = await f.store.listPageVersions(page.id);
       const id = template!.startsWith('/api/comments') ? comment.id : template!.startsWith('/api/suggestions') ? suggestion.id : page.id;
       const path = template!.replace(':vid', version.id).replace(':id', id) + (method === 'DELETE' && template!.endsWith('/acl') ? `?subject=${encodeURIComponent(`${ISS}#reader`)}` : '');
-      const body = {id: page.id, data: snapshot, name: 'must-not-land', properties: {x: 1}, visibility: 'public', agentEdits: 'direct', subject: `${ISS}#reader`, invitee: `${ISS}#reader`, level: 'write', authorName: 'writer', authorKind: 'human', kind: 'replace-text', body: [], status: 'accepted', parentId: null, orderedIds: [page.id], update: 'AAA='};
+      const body = {id: page.id, pageId: page.id, data: snapshot, name: 'must-not-land', properties: {x: 1}, visibility: 'public', agentEdits: 'direct', subject: `${ISS}#reader`, invitee: `${ISS}#reader`, level: 'write', authorName: 'writer', authorKind: 'human', kind: 'replace-text', body: [], status: 'accepted', parentId: null, orderedIds: [page.id], update: 'AAA='};
       const request = {method, headers: {'Content-Type': 'application/json', ...f.headers[who]}, body: JSON.stringify(body)};
       const response = await app.request(path, request);
-      const policyPat = who === 'write-pat' && /\/(acl|visibility|agent-edits)$/.test(template!);
+      const policyPat = who === 'write-pat' && (/\/(acl|visibility|agent-edits)$/.test(template!) || template === '/api/databases');
       if (who === 'stranger') {
-        const missing = await app.request(path.replace(id, randomUUID()), {...request, body: JSON.stringify({...body, id: randomUUID()})});
+        const missing = await app.request(path.replace(id, randomUUID()), {...request, body: JSON.stringify({...body, id: randomUUID(), pageId: randomUUID()})});
         if (/^\/api\/(comments|suggestions)/.test(template!)) {
           // Pre-existing A7-DB-ORACLE review-item envelopes are a separate fix card.
           expect(response.status, route).toBe(missing.status);
@@ -74,6 +75,7 @@ for (const who of ['owner', 'writer', 'write-pat', 'stranger']) {
         expect(response.status, `${who} ${route}: ${await response.text()}`).toBe(policyPat ? 403 : expected);
       }
       const fresh = new PageStore(f.db);
+      expect(await fresh.getDatabaseByPage(page.id)).toBeNull();
       expect(await fresh.getPage(page.id)).toBeNull();
       expect(await f.db.query('SELECT * FROM pages WHERE id = $1', [page.id])).toEqual(before);
       expect(await fresh.listPageVersions(page.id)).toEqual(versions);
@@ -89,6 +91,7 @@ test('A11 local client refuses saves, while explicit backup restore and trash re
   const page = await f.page();
   await f.store.deletePage(page.id);
   await expect(local.savePage({id: page.id, name: 'late', data: snapshot})).rejects.toThrow('page is in trash');
+  await expect(local.createDatabase({pageId: page.id})).rejects.toThrow('page is in trash');
   await expect(local.renamePage(page.id, 'late')).rejects.toThrow('page is in trash');
   await expect(local.createComment({pageId: page.id, authorName: 'late', body: []})).rejects.toThrow('page is in trash');
   const fresh = new PageStore(f.db);

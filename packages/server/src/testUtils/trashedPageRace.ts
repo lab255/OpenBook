@@ -4,7 +4,7 @@ import {PageStore} from '../store';
 import type {Db} from '../dbCore';
 import {createBarrier, runConcurrently} from './concurrency';
 
-export const trashRaceWriters = ['save', 'rename', 'properties', 'move', 'visibility', 'agent-edits', 'acl', 'unshare', 'comment', 'delete-comment', 'suggestion', 'resolve', 'delete-suggestion', 'checkpoint', 'mirror'] as const;
+export const trashRaceWriters = ['save', 'rename', 'properties', 'move', 'visibility', 'agent-edits', 'acl', 'unshare', 'comment', 'delete-comment', 'suggestion', 'resolve', 'delete-suggestion', 'checkpoint', 'mirror', 'database'] as const;
 export type TrashRaceWriter = typeof trashRaceWriters[number];
 
 /** Real concurrent calls, with an atomic snapshot at the trash transaction's end. */
@@ -20,9 +20,11 @@ export async function trashWriteRace(db: Db, writerDb: Db, kind: TrashRaceWriter
     comments: await q.query('SELECT * FROM comments WHERE page_id = $1 ORDER BY id', [page.id]),
     suggestions: await q.query('SELECT * FROM suggestions WHERE page_id = $1 ORDER BY id', [page.id]),
     acl: await q.query('SELECT * FROM page_acl WHERE page_id = $1 ORDER BY subject', [page.id]),
+    databases: await q.query('SELECT * FROM databases WHERE page_id = $1', [page.id]),
     versions: await q.query('SELECT * FROM page_versions WHERE page_id = $1 ORDER BY id', [page.id]),
   });
   const writes: Record<TrashRaceWriter, () => Promise<unknown>> = {
+    database: () => writer.createDatabase({pageId: page.id}),
     save: () => writer.upsertPage({id: page.id, name: 'after', data: emptyPageSnapshot()}),
     rename: () => writer.renamePage(page.id, 'after'),
     properties: () => writer.setPageProperties(page.id, {probe: true}),

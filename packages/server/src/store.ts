@@ -3165,13 +3165,16 @@ export class PageStore {
    */
   async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
     const id = input.id ?? randomUUID();
-    const rows = await this.db.query<DatabaseRowRecord>(
-      `INSERT INTO databases (id, page_id, name, schema, updated_at)
-       VALUES ($1, $2, $3, $4::jsonb, now())
-       RETURNING id, page_id, name, schema, created_at, updated_at`,
-      [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
-    );
-    return databaseFromRow(rows[0]);
+    return this.db.begin(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const rows = await tx.query<DatabaseRowRecord>(
+        `INSERT INTO databases (id, page_id, name, schema, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, now())
+         RETURNING id, page_id, name, schema, created_at, updated_at`,
+        [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
+      );
+      return databaseFromRow(rows[0]);
+    });
   }
 
   /** Fetch a database by id, or `null` if it does not exist. */
