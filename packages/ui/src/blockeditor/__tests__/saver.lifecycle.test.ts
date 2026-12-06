@@ -296,3 +296,32 @@ test('C5 D1/P4 departure during an ambiguous repair allows exactly one parallel 
   expect(new Set(windows).size).toBe(windows.length);
   expect(sameState(h.doc, h.durable)).toBe(true); h.destroy();
 });
+
+test.each([false, true])('C5 E2 rejected JSON seed uses repair backoff unless a user edited (edit=%s)', async edited => {
+  begin(); const h = await harness(connectPageSaver, false, false, {jsonOnly: true});
+  h.rejectUntil = 100000; h.latency = 50;
+  if (edited) { await h.tick(100); h.edit(); }
+  await h.tick(200 - Date.now()); h.rebind(); await h.tick(43000);
+  expect(h.puts.map(put => put.at)).toEqual(edited
+    ? Array.from({length: 67}, (_, i) => 200 + 650 * i)
+    : [200, 1450, 3900, 8750, 18400, 37650]);
+  h.disconnect(); await h.tick(100); h.destroy();
+});
+
+test('KNOWN VIOLATION C5-DEPART-PEER departure capture can erase a later peer edit after both leave', async () => {
+  begin(); const h = await harness(connectPageSaver); h.latency = 2000;
+  await h.tick(1000); h.edit(' a1'); await h.tick(1000); h.edit(' a2');
+  await h.tick(500); h.disconnect(); await h.tick(20);
+  const peer = new Y.Doc(); Y.applyUpdate(peer, Y.encodeStateAsUpdate(h.doc));
+  h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // B's 2520 save of relayed a2
+  const {blockText, findBlock} = await import('../model');
+  await h.tick(480); blockText(findBlock(peer, 'p')!.block)!.insert(0, 'b1 ');
+  await h.tick(630); h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // B3600 commits3630
+  await h.tick(370); expect(sameState(peer, h.durable)).toBe(true); // B leaves4000
+  await h.tick(500);
+  expect(h.puts.map(put => put.at)).toEqual([1600, 2500]);
+  const reload = new Y.Doc(); Y.applyUpdate(reload, h.durable);
+  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base a1 a2');
+  expect(sameState(peer, h.durable)).toBe(false);
+  peer.destroy(); reload.destroy(); h.destroy();
+});
