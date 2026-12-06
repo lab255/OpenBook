@@ -24,7 +24,7 @@ export function splitSlides(doc: Y.Doc): Slide[] {
     if (cur.content.length || cur.notes.length) slides.push(cur);
     cur = {content: [], notes: []};
   };
-  for (const block of visibleBlocks(rootBlocks(doc))) {
+  for (const block of (__OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(doc) : visibleBlocks(rootBlocks(doc)))) {
     const type = String(blockType(block));
     switch (type) {
     case 'divider':

@@ -72,8 +72,8 @@ export interface ServerBlockJSON {
  * (a denial-of-durability). At worst such a node is projected in a degraded/absent
  * form; the canonical CRDT `update` (persisted verbatim) still carries it.
  */
-function blockToJSON(b: Y.Map<unknown>, live: ReadonlySet<unknown>): ServerBlockJSON {
-  const id = b.get('id');
+function blockToJSON(b: Y.Map<unknown>, live: ReturnType<typeof liveBlockIdentities>): ServerBlockJSON {
+  const id = typeof b.get('id') === 'string' ? live.id(b) : '';
   const type = b.get('type');
   const json: ServerBlockJSON = {
     id: typeof id === 'string' ? id : '',
@@ -93,7 +93,7 @@ function blockToJSON(b: Y.Map<unknown>, live: ReadonlySet<unknown>): ServerBlock
   const children = b.get('children');
   if (children instanceof Y.Array) {
     const out: ServerBlockJSON[] = [];
-    for (const child of children) if (child instanceof Y.Map && live.has(child)) out.push(blockToJSON(child, live));
+    for (const child of live.blocks(children)) if (child instanceof Y.Map) out.push(blockToJSON(child, live));
     json.children = out;
   }
   return json;
@@ -105,7 +105,7 @@ function blockToJSON(b: Y.Map<unknown>, live: ReadonlySet<unknown>): ServerBlock
 export function docToBlocksJSON(doc: Y.Doc): ServerBlockJSON[] {
   const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
   const out: ServerBlockJSON[] = [];
-  for (const node of doc.getArray<unknown>('blocks')) if (node instanceof Y.Map && live.has(node)) out.push(blockToJSON(node, live));
+  for (const node of live.blocks(doc.getArray('blocks'))) if (node instanceof Y.Map) out.push(blockToJSON(node, live));
   return out;
 }
 

@@ -15,7 +15,7 @@ test('C1/C2 two replicas, one operation each, complete schedules and prefix relo
     if (!large && b !== a && b !== 'text') continue;
     const histogram: Record<string, number> = {};
     for (const schedule of schedules([[a], [b]])) {
-      replay({schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
+      replay({checkRawLiveIds: true, schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
         afterStep: docs => docs.forEach(doc => assertStructure(docToJSON(doc))),
         check: docs => {
           const duplicates = duplicateIds(docToJSON(docs[0]));
@@ -34,7 +34,7 @@ test('C1/C2 two replicas, one operation each, complete schedules and prefix relo
 test('C1 structure on non-moving edits; 3 replicas with one writer, two delivery orders', () => {
   for (const op of ['insert', 'delete', 'text', 'format', 'props', 'row', 'column', 'rowMove'] as Op[]) {
     for (const schedule of schedules([[op], [], []])) {
-      replay({schedule, replicas: 3, create, local: (doc, action, r) => { operations[action](doc, r); },
+      replay({checkRawLiveIds: true, schedule, replicas: 3, create, local: (doc, action, r) => { operations[action](doc, r); },
         check: docs => docs.forEach(doc => assertStructure(docToJSON(doc)))});
     }
   }
@@ -44,7 +44,7 @@ test('C1/C2 three replicas, two concurrent writers, all 80 schedules', () => {
   const all = schedules<Op>([['text'], ['format'], []]);
   expect(all).toHaveLength(80);
   for (const schedule of all) {
-    replay({schedule, replicas: 3, create,
+    replay({checkRawLiveIds: true, schedule, replicas: 3, create,
       local: (doc, op, r) => { operations[op](doc, r); },
       check: docs => docs.forEach(doc => assertStructure(docToJSON(doc)))});
   }
@@ -55,7 +55,7 @@ test('C1/C2 racing deterministic seeds and legacy migrations: six schedules each
     const blocks = legacy ? migrateLegacyBlocks([{type: 'paragraph', data: {text: 'legacy'}}, {type: 'table', data: {content: [['a', 'b']]}}]) : [{type: 'paragraph' as const, text: 'seed'}];
     for (const schedule of schedules([['seed'], ['seed']])) {
       // Initial empty docs are intentional; decodeSnapshot repairs empty docs.
-      replay({schedule: {...schedule, reloadPoints: [4]}, replicas: 2,
+      replay({checkRawLiveIds: true, schedule: {...schedule, reloadPoints: [4]}, replicas: 2,
         create: r => {
           const doc = new Y.Doc();
           doc.clientID = r + 10;
@@ -114,8 +114,8 @@ test('C1-MOVE concurrent moves retain one stable block id', async () => {
 test('mutation probes: C1 divergence/duplicate/orphan/shape and C2 lost persisted edit', () => {
   const schedule = schedules<Op>([['text'], ['props']])[0];
   const options = {schedule, replicas: 2, create, local: (doc: Y.Doc, op: Op, r: number) => { operations[op](doc, r); }};
-  expect(() => replay({...options, faults: {dropDelivery: {from: 0, to: 1, index: 0}}})).toThrow(/C1 final convergence/);
-  expect(() => replay({...options, faults: {staleReload: true}})).toThrow(/C2 binary reload/);
+  expect(() => replay({checkRawLiveIds: true, ...options, faults: {dropDelivery: {from: 0, to: 1, index: 0}}})).toThrow(/C1 final convergence/);
+  expect(() => replay({checkRawLiveIds: true, ...options, faults: {staleReload: true}})).toThrow(/C2 binary reload/);
   const doc = create(0);
   try {
     const snapshot = encodeSnapshot(doc);

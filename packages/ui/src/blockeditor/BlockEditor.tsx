@@ -643,8 +643,8 @@ export const BlockEditor: React.FC<{
   );
 
   const lastTopId = (): string | null => {
-    const root = visibleBlocks(rootBlocks(doc));
-    return root.length > 0 ? blockId(root[root.length - 1]) : null;
+    const root = __OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(doc) : visibleBlocks(rootBlocks(doc));
+    return root.length > 0 ? blockId(__OB_SAFE_EXPORT_VIEWER__ ? (root as Y.Array<BlockMap>).get(root.length - 1) : (root as BlockMap[])[root.length - 1]) : null;
   };
 
   const pasteIntoTable = useCallback(
@@ -847,7 +847,7 @@ export const BlockEditor: React.FC<{
       // Selected top-level blocks serialize three ways: markdown for text
       // consumers, HTML for rich editors, and the block JSON for a lossless
       // paste back into this (or any) OpenBook document.
-      const blocks = visibleBlocks(rootBlocks(doc))
+      const blocks = (__OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(doc) : visibleBlocks(rootBlocks(doc)))
         .map((b) => b)
         .filter((b) => editor.selection.has(blockId(b)))
         .map((b) => blockToJSON(b));
@@ -1402,8 +1402,8 @@ export const BlockEditor: React.FC<{
         const rows = rootRef.current.querySelectorAll(':scope > [data-block-row]');
         const lastRow = rows[rows.length - 1] as HTMLElement | undefined;
         if (lastRow && e.clientY <= lastRow.getBoundingClientRect().bottom) return;
-        const root = visibleBlocks(rootBlocks(doc));
-        const last = root[root.length - 1] ?? null;
+        const root = __OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(doc) : visibleBlocks(rootBlocks(doc));
+        const last = __OB_SAFE_EXPORT_VIEWER__ ? (root.length > 0 ? (root as Y.Array<BlockMap>).get(root.length - 1) : null) : (root as BlockMap[])[root.length - 1] ?? null;
         if (last && blockType(last) === 'paragraph' && (blockText(last)?.length ?? 0) === 0) {
           editor.requestCaret({blockId: blockId(last), offset: 0});
         } else {
@@ -1488,7 +1488,7 @@ export const BlockEditor: React.FC<{
   );
 };
 
-const topLevelIds = (doc: Y.Doc): string[] => visibleBlocks(rootBlocks(doc)).map((b) => blockId(b));
+const topLevelIds = (doc: Y.Doc): string[] => (__OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(doc) : visibleBlocks(rootBlocks(doc))).map((b) => blockId(b));
 
 // Multi-block drag ghost: a small pill showing how many blocks are moving.
 // setDragImage needs the node in the document when it snapshots, so the pill is
@@ -1526,16 +1526,32 @@ const scrollParent = (el: HTMLElement): HTMLElement | Window => {
 };
 
 function firstTextDescendant(doc: Y.Doc, id: string): string | null {
-  const found = findBlock(doc, id);
-  if (!found) return null;
-  if (TEXT_BLOCKS.has(blockType(found.block))) return id;
-  const children = blockChildren(found.block);
-  if (!children) return null;
-  for (const child of visibleBlocks(children)) {
-    const hit = firstTextDescendant(doc, blockId(child));
-    if (hit) return hit;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const found = findBlock(doc, id);
+    if (!found) return null;
+    if (TEXT_BLOCKS.has(blockType(found.block))) return id;
+    const children = blockChildren(found.block);
+    if (!children) return null;
+    for (let i = 0; i < children.length; i += 1) {
+      const hit = firstTextDescendant(doc, blockId(children.get(i)));
+      if (hit) return hit;
+    }
+    return null;
+  } else {
+
+    const found = findBlock(doc, id);
+    if (!found) return null;
+    if (TEXT_BLOCKS.has(blockType(found.block))) return id;
+    const children = blockChildren(found.block);
+    if (!children) return null;
+    for (const child of visibleBlocks(children)) {
+      const hit = firstTextDescendant(doc, blockId(child));
+      if (hit) return hit;
+    }
+    return null;
+
   }
-  return null;
 }
 
 // ── Block list + rows ─────────────────────────────────────────────────────────
@@ -1556,7 +1572,7 @@ export interface RowShared {
 
 const BlockList: React.FC<RowShared & {list: Y.Array<BlockMap>; skipSummary?: boolean}> = ({list, skipSummary, ...shared}) => (
   <>
-    {visibleBlocks(list).filter((block) => !skipSummary || String(blockType(block)) !== 'meetingsummary').map((block) => (
+    {(__OB_SAFE_EXPORT_VIEWER__ ? list.toArray() : visibleBlocks(list)).filter((block) => !skipSummary || String(blockType(block)) !== 'meetingsummary').map((block) => (
       <BlockRow key={blockId(block)} block={block} {...shared} />
     ))}
   </>
@@ -1679,7 +1695,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
             e.stopPropagation();
             (document.activeElement as HTMLElement | null)?.blur();
             document.getSelection()?.removeAllRanges();
-            const order = visibleBlocks(rootBlocks(editor.doc)).map((b) => blockId(b));
+            const order = (__OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(editor.doc) : visibleBlocks(rootBlocks(editor.doc))).map((b) => blockId(b));
             // Deliberate nearest-anchor (range-redefinition) semantics: the anchor
             // is the currently-selected block NEAREST the target, so each
             // shift-click REDEFINES the range from that anchor rather than only
@@ -1728,7 +1744,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
                 // moves the whole group; the ids are captured in document order.
                 const sel = editor.selection;
                 const multi = sel.has(id) && sel.size > 1;
-                const ids = multi ? visibleBlocks(rootBlocks(editor.doc)).map(blockId).filter((b) => sel.has(b)) : undefined;
+                const ids = multi ? (__OB_SAFE_EXPORT_VIEWER__ ? rootBlocks(editor.doc) : visibleBlocks(rootBlocks(editor.doc))).map(blockId).filter((b) => sel.has(b)) : undefined;
                 // dataTransfer is null on synthetic events (tests) — optional.
                 if (e.dataTransfer) {
                   e.dataTransfer.effectAllowed = 'move';
@@ -2275,17 +2291,17 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
   };
 
   // Per-tab completion (recomputed each version via the editor identity).
-  const stats = useMemo(() => visibleBlocks(tabs).map((tab) => sectionCompletion(tab)), [block, editor]);
+  const stats = useMemo(() => (__OB_SAFE_EXPORT_VIEWER__ ? tabs : visibleBlocks(tabs)).map((tab) => sectionCompletion(tab)), [block, editor]);
   // A gated tab is reachable once every PRIOR tab is complete.
   const reachable = (i: number): boolean => !gated || stats.slice(0, i).every((s) => s.complete);
-  const activeTab = visibleBlocks(tabs)[active] ?? null;
+  const activeTab = __OB_SAFE_EXPORT_VIEWER__ ? (tabs.length > 0 ? tabs.get(active) : null) : visibleBlocks(tabs)[active] ?? null;
   const activeLocked = parentLocked || (gated && !reachable(active));
 
   return (
     <section className="obe-cnt obe-tabs" data-kit-name={blockProp<string>(block, 'name') || undefined}>
       <header className="obe-cnt-head" contentEditable={false}>
         <div className="obe-tabs-strip" role="tablist" aria-label="Tabs">
-          {visibleBlocks(tabs).map((tab, i) => {
+          {(__OB_SAFE_EXPORT_VIEWER__ ? tabs : visibleBlocks(tabs)).map((tab, i) => {
             const locked = gated && !reachable(i);
             return (
               <button
@@ -2361,12 +2377,12 @@ const AccordionView: React.FC<RowShared & {block: BlockMap}> = ({block, ...share
     }, 'local');
   };
 
-  const stats = useMemo(() => visibleBlocks(sections).map((s) => sectionCompletion(s)), [block, editor]);
+  const stats = useMemo(() => (__OB_SAFE_EXPORT_VIEWER__ ? sections : visibleBlocks(sections)).map((s) => sectionCompletion(s)), [block, editor]);
   const reachable = (i: number): boolean => !gated || stats.slice(0, i).every((s) => s.complete);
 
   return (
     <section className="obe-cnt obe-accordion" data-kit-name={blockProp<string>(block, 'name') || undefined}>
-      {visibleBlocks(sections).map((section, i) => {
+      {(__OB_SAFE_EXPORT_VIEWER__ ? sections : visibleBlocks(sections)).map((section, i) => {
         const gateLocked = gated && !reachable(i);
         const locked = parentLocked || gateLocked;
         // Gating (and an author-locked group) force-collapses sections; a
@@ -2661,7 +2677,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
   const wrapRef = useRef<HTMLDivElement>(null);
   const cols = blockChildren(block)!;
   const spans = useMemo(
-    () => normalizeColumnSpans(visibleBlocks(cols).map((col) => blockProp<number>(col, 'span'))),
+    () => normalizeColumnSpans((__OB_SAFE_EXPORT_VIEWER__ ? cols : visibleBlocks(cols)).map((col) => blockProp<number>(col, 'span'))),
     [cols, editor.version],
   );
   const boundaryAt = (boundaryIndex: number): number =>
@@ -2743,7 +2759,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
 
   return (
     <div ref={wrapRef} className="obe-columns" data-cols={cols.length} role="group" aria-label={`${cols.length} columns`}>
-      {visibleBlocks(cols).map((col, i) => (
+      {(__OB_SAFE_EXPORT_VIEWER__ ? cols : visibleBlocks(cols)).map((col, i) => (
         <React.Fragment key={blockId(col)}>
           <div className="obe-column" style={{gridColumn: `span ${spans[i]}`}} data-block-row={blockId(col)}>
             {i > 0 && !editor.readOnly && (

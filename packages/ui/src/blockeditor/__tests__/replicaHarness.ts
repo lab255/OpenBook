@@ -59,6 +59,20 @@ export function assertStructure(blocks: BlockJSON[], expectedDuplicates: Record<
   walk(blocks);
 }
 
+/** A projection may resolve a move identity, but must retain every raw live ID. */
+export function assertNoHiddenLiveIds(doc: Y.Doc): void {
+  const visible = new Set<string>();
+  const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.add(b.id); visitJSON(b.children ?? []); } };
+  visitJSON(docToJSON(doc));
+  const visitRaw = (list: Y.Array<unknown>): void => {
+    for (const b of list) if (b instanceof Y.Map) {
+      expect(visible.has(b.get('id')), `live raw block ${b.get('id')} disappeared`).toBe(true);
+      const children = b.get('children'); if (children instanceof Y.Array) visitRaw(children);
+    }
+  };
+  visitRaw(doc.getArray('blocks'));
+}
+
 export function schedules<Op>(operations: readonly (readonly Op[])[]): ReplicaSchedule<Op>[] {
   const result = replicaSchedules({replicas: operations.length, operations, maxSteps: operations.flat().length * operations.length});
   expect(result.complete).toBe(true);
@@ -78,6 +92,7 @@ export function replay<Op>(options: {
   prepare?: (docs: Y.Doc[]) => void;
   faults?: {dropDelivery?: {from: number; to: number; index: number}; staleReload?: boolean};
   afterStep?: (docs: Y.Doc[]) => void;
+  checkRawLiveIds?: boolean;
   check?: (docs: Y.Doc[]) => void;
 }): void {
   const docs = Array.from({length: options.replicas}, (_, r) => options.create(r));
@@ -88,7 +103,7 @@ export function replay<Op>(options: {
     for (const [replica, doc] of docs.entries()) {
       const persisted = options.faults?.staleReload ? initialSnapshots[replica] : encodeSnapshot(doc);
       const fresh = binaryReload(persisted);
-      try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); }
+      try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); if (options.checkRawLiveIds) assertNoHiddenLiveIds(fresh); }
       finally { fresh.destroy(); }
     }
   };
@@ -110,6 +125,7 @@ export function replay<Op>(options: {
           Y.applyUpdate(docs[step.to], update, 'net');
         }
       }
+      if (options.checkRawLiveIds) docs.forEach(assertNoHiddenLiveIds);
       options.afterStep?.(docs);
       if (options.schedule.reloadPoints.includes(index + 1)) reload();
     }

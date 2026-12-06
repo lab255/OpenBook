@@ -9,7 +9,7 @@ import type {IslandPageJson} from '../types';
 
 afterEach(cleanup);
 
-it('C1-MOVE viewer resolves retained binary copies in a real lossless HTML export', () => {
+it('C1-MOVE export rebuilds conflicting binary for the unchanged viewer', () => {
   const a = createSeededDoc([
     {id: 'moving', type: 'togglelist', text: 'Moved heading', children: [
       {id: 'child', type: 'paragraph', text: 'Preserved child'},
@@ -32,13 +32,13 @@ it('C1-MOVE viewer resolves retained binary copies in a real lossless HTML expor
     };
     const html = toHtml(snapshot, 'Conflict export', '', undefined, {id: 'exported'});
     const island = readIsland<IslandPageJson>(html)!;
-    expect(island.data).toEqual(snapshot); // The source island is lossless, not flattened.
+    expect(island.data).not.toEqual(snapshot); // Conflict history stays in the source, not the export.
     const exported = island.data.blockdoc as BlockDocSnapshot;
     expect(exported.blocks.filter(block => block.id === 'moving')).toHaveLength(1);
     const fresh = decodeSnapshot(exported);
     try {
       // Viewer hydration prefers these binary bytes; unique JSON alone is insufficient.
-      expect(rootBlocks(fresh).toArray().filter(block => block.get('id') === 'moving')).toHaveLength(2);
+      expect(rootBlocks(fresh).toArray().filter(block => block.get('id') === 'moving')).toHaveLength(1);
     } finally { fresh.destroy(); }
     const {container} = render(<ViewerApp source={island} />);
     expect(container.querySelectorAll('[data-block-row="moving"]')).toHaveLength(1);

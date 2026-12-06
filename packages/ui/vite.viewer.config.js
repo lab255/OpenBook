@@ -11,6 +11,7 @@
 // the vendored d3/plot UMDs beside it. It builds BEFORE the main lib build in
 // the package's `build` script, so a future `?raw` consumer inside src always
 // sees a fresh bundle.
+import {viewerProjection} from "./scripts/viewerProjection.mjs";
 import {motionGraph} from "./scripts/motionGraph.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
 import { resolve } from "path";
@@ -49,7 +50,7 @@ const inlineCssPlugin = () => ({
 });
 
 export default defineConfig({
-  plugins: [inlineCssPlugin(), motionBoundary("viewer"), motionGraph()],
+  plugins: [viewerProjection(), inlineCssPlugin(), motionBoundary("viewer"), motionGraph()],
   define: {
     // Inlined React et al. read NODE_ENV; the IIFE must carry a production
     // value itself (lib builds don't substitute it by default).

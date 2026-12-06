@@ -31,6 +31,7 @@ import {
   blockType,
   cellPosition,
   coerceNewBlock,
+  freshBlockInput,
   encodeSnapshot,
   findBlock,
   insertBlock,
@@ -377,6 +378,7 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
       const built = raw
         .map(coerceNewBlock)
         .filter((b): b is NewBlock => b !== null)
+        .map(freshBlockInput)
         .map(makeBlock);
       if (built.length > 0) list.push(built);
     } else if (p.kind === 'move_block') {
@@ -404,7 +406,7 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
     } else if (p.kind === 'insert_blocks') {
       const parentId = typeof payload.parentId === 'string' ? payload.parentId : undefined;
       const raw = Array.isArray(payload.blocks) ? payload.blocks as AppendBlock[] : [];
-      const built = raw.map(coerceNewBlock).filter((block): block is NewBlock => block !== null);
+      const built = raw.map(coerceNewBlock).filter((block): block is NewBlock => block !== null).map(freshBlockInput);
       const request = {
         ...(parentId === undefined ? {} : {parentId}),
         ...(typeof payload.index === 'number' ? {index: payload.index} : {}),

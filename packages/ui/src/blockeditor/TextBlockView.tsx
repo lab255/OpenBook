@@ -12,6 +12,7 @@ import {
   cellPosition,
   enclosingBlock,
   findBlock,
+  freshBlockInput,
   htmlToBlocks,
   rootBlocks,
   visibleBlocks,
@@ -499,7 +500,7 @@ export const TextBlockView: React.FC<{
           const enclosingTable = enclosingBlock(editor.doc, id, TABLE_BLOCKS);
           let after: string | null = enclosingTable ? blockId(enclosingTable.block) : id;
           for (const b of pasted) {
-            after = editor.insertAfter(after, {...b, id: undefined});
+            after = editor.insertAfter(after, (__OB_SAFE_EXPORT_VIEWER__ ? {...b, id: undefined} : freshBlockInput(b)));
           }
           if (replaceHost) {
             const host = findBlock(editor.doc, id);
@@ -993,19 +994,40 @@ function nextSiblingTextId(editor: BlockEditorController, id: string): string | 
 
 /** Pull `nextId`'s text into `id` (forward-delete join). */
 function mergeNext(editor: BlockEditorController, id: string, nextId: string): boolean {
-  const here = findBlock(editor.doc, id);
-  const next = findBlock(editor.doc, nextId);
-  if (!here || !next || here.parent !== next.parent || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
-  if (blockChildren(next.block)?.length) return false;
-  const target = blockText(here.block);
-  const source = blockText(next.block);
-  if (!target || !source) return false;
-  const delta = source.toDelta() as {insert: string; attributes?: Record<string, unknown>}[];
-  let at = target.length;
-  for (const op of delta) {
-    target.insert(at, op.insert, (op.attributes ?? {}) as Record<string, unknown>);
-    at += op.insert.length;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const here = findBlock(editor.doc, id);
+    const next = findBlock(editor.doc, nextId);
+    if (!here || !next || here.parent !== next.parent || next.index !== here.index + 1) return false;
+    if (blockChildren(next.block)?.length) return false;
+    const target = blockText(here.block);
+    const source = blockText(next.block);
+    if (!target || !source) return false;
+    const delta = source.toDelta() as {insert: string; attributes?: Record<string, unknown>}[];
+    let at = target.length;
+    for (const op of delta) {
+      target.insert(at, op.insert, (op.attributes ?? {}) as Record<string, unknown>);
+      at += op.insert.length;
+    }
+    next.parent.delete(next.index, 1);
+    return true;
+  } else {
+
+    const here = findBlock(editor.doc, id);
+    const next = findBlock(editor.doc, nextId);
+    if (!here || !next || here.parent !== next.parent || visibleBlocks(here.parent).indexOf(next.block) !== visibleBlocks(here.parent).indexOf(here.block) + 1) return false;
+    if (blockChildren(next.block)?.length) return false;
+    const target = blockText(here.block);
+    const source = blockText(next.block);
+    if (!target || !source) return false;
+    const delta = source.toDelta() as {insert: string; attributes?: Record<string, unknown>}[];
+    let at = target.length;
+    for (const op of delta) {
+      target.insert(at, op.insert, (op.attributes ?? {}) as Record<string, unknown>);
+      at += op.insert.length;
+    }
+    removeBlock(editor.doc, nextId);
+    return true;
+
   }
-  removeBlock(editor.doc, nextId);
-  return true;
 }

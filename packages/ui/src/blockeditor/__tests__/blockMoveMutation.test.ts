@@ -3,11 +3,33 @@ import {docToJSON} from '../model';
 import {create, operations, type Op} from './blockFixtures';
 import {assertStructure, duplicateIds, replay, schedules} from './replicaHarness';
 
-// Actual old production behaviour: disable only the live identity selection.
+// Actual old production behaviour: disable only the resolved identity view.
 // The unchanged op-pair matrix must still detect the original duplicate counts.
 vi.mock('@book.dev/sdk', async original => ({
   ...await original<typeof import('@book.dev/sdk')>(),
-  liveBlockIdentities: () => ({has: () => true}),
+  liveBlockIdentities: (doc: import('yjs').Doc) => {
+    type Block = import('yjs').Map<unknown>;
+    type List = import('yjs').Array<Block>;
+    const node = (id: string): Block | undefined => {
+      const walk = (list: List): Block | undefined => {
+        for (const block of list.toArray()) {
+          if (block.get('id') === id) return block;
+          const children = block.get('children') as List | undefined;
+          const found = children && walk(children);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      return walk(doc.getArray('blocks'));
+    };
+    return {
+      node, has: () => true, hasLayout: true,
+      id: (block: Block) => block.get('id'),
+      parent: (block: Block) => block.parent,
+      blocks: (list: List) => list.toArray(),
+      copies: (block: Block) => [block], changed: false,
+    };
+  },
 }));
 
 // CI: every ordered pair (12² × 6 = 864 schedules). Default: every

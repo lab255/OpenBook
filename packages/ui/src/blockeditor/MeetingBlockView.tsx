@@ -3,7 +3,7 @@ import {useContext, useEffect, useMemo, useState, useSyncExternalStore} from 're
 import {t} from '@/i18n';
 import {assetBridge, subscribeAssetBridge} from '@/lib/assetBridge';
 import {getPageIdForDoc} from '@/lib/aiBridge';
-import {blockChildren, blockProp, blockType, insertBlock} from './model';
+import {visibleBlocks, blockChildren, blockProp, blockType, insertBlock} from './model';
 import type {CustomBlockDef, CustomBlockProps} from './registry';
 import {exportMeetingAudio} from './meetingAudioExport';
 import {hasMeetingSummary} from './meetingSummaryBlocks';
@@ -62,7 +62,7 @@ export function MeetingBlockView({block, editor, pageReadOnly, children, summary
       transcript={<MeetingTranscript saved={saved} completed={completed} transcript={transcript} session={session} readOnly={readOnly} canTranscribe={canTranscribe} />}
       summary={summary.content}
       notes={<section className="obe-meeting-notes" aria-label={t('meetingBlock.notes')}>{children}
-        {!readOnly && !blockChildren(block)?.toArray().some((child) => String(blockType(child)) !== 'meetingsummary') && <button type="button" onClick={() => editor.doc.transact(() => {
+        {!readOnly && (__OB_SAFE_EXPORT_VIEWER__ ? !blockChildren(block)?.toArray().some((child) => String(blockType(child)) !== 'meetingsummary') : !(blockChildren(block) ? visibleBlocks(blockChildren(block)!) : []).some((child) => String(blockType(child)) !== 'meetingsummary')) && <button type="button" onClick={() => editor.doc.transact(() => {
           const notes = blockChildren(block);
           if (notes) insertBlock(editor.doc, notes, notes.length, {type: 'paragraph'});
         }, 'local')}>{t('meetingBlock.addNote')}</button>}</section>} />

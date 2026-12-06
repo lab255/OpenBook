@@ -1,56 +1,120 @@
-/** Minimal Yjs read surface; the SDK has no Yjs runtime dependency. */
-interface BlockArray {
-  toArray(): unknown[];
-}
+/** Minimal Yjs read surface; no runtime dependency on Yjs. */
+interface BlockArray { toArray(): unknown[] }
 interface BlockNode {
   get(key: string): unknown;
   readonly _item: {readonly id: {readonly client: number; readonly clock: number}} | null;
 }
-interface BlockDocument {
-  getArray(name: string): BlockArray;
-}
+interface BlockDocument { getArray(name: string): BlockArray }
 interface BlockTypes {
   isArray(value: unknown): value is BlockArray;
   isMap(value: unknown): value is BlockNode;
 }
+export const BLOCK_MOVE_ORIGIN = '_openbookMoveOrigin';
+export function blockInsertionIdentity(node: BlockNode): string {
+  const id = node._item!.id;
+  return `${id.client}.${id.clock}`;
+}
 
-/**
- * The live block tree is a deterministic view of clone-based move conflicts.
- * Prefer the shallowest reachable copy, then the greatest immutable Yjs insertion
- * ID (client, clock). Process parents before children: a copy inside a suppressed
- * parent is never allowed to suppress a reachable copy elsewhere.
- *
- * Losing copies stay in replicated state, like retained conflict history. Never
- * delete them as a repair: with partial delivery, deleting a parent can destroy
- * the child another peer selected, and merging the two repairs loses every copy.
- * This read repair emits no updates, cannot ping-pong, and runs identically on
- * live clients, binary reloads, server projections and exports. Explicit user
- * moves/deletes consume all currently known copies of the affected logical IDs.
- */
-export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes): ReadonlySet<BlockNode> {
+/** Only explicitly marked clones share identity. Ambiguous legacy copies remain
+ * visible with deterministic projected IDs. Unique descendants of losing copies
+ * are appended to the winning container, in descending insertion-ID order of
+ * their source container. No replicated state is changed by this projection. */
+export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
+  const root = doc.getArray('blocks');
+  const nodes = (a: BlockArray): BlockNode[] => a.toArray().filter(types.isMap);
+  const children = (b: BlockNode): BlockArray | undefined => {
+    const c = b.get('children'); return types.isArray(c) ? c : undefined;
+  };
+  const compare = (a: BlockNode, b: BlockNode): number => {
+    const x = a._item!.id, y = b._item!.id;
+    return y.client - x.client || y.clock - x.clock;
+  };
+  const all = nodes(root);
+  const rawIds = new Map<unknown, BlockNode>();
+  let duplicates = false;
+  let hasLayout = false;
+  for (let i = 0; i < all.length; i++) {
+    const b = all[i], id = b.get('id');
+    hasLayout ||= b.get('type') === 'column' || b.get('type') === 'columns';
+    if (rawIds.has(id)) duplicates = true;
+    rawIds.set(id, b);
+    const c = children(b); if (c) all.push(...nodes(c));
+  }
+  if (!duplicates) return {
+    has: (b: BlockNode) => rawIds.get(b.get('id')) === b,
+    node: (id: string) => rawIds.get(id),
+    id: (b: BlockNode) => String(b.get('id')),
+    blocks: nodes,
+    copies: (b: BlockNode) => [b],
+    changed: false,
+    hasLayout,
+    parent: (b: BlockNode) => (b as BlockNode & {parent: BlockArray}).parent,
+  };
+  const groups = new Map<string, BlockNode[]>();
+  const keys = new Map<BlockNode, string>();
+  const pending = nodes(root);
+  for (let i = 0; i < pending.length; i++) {
+    const b = pending[i];
+    const origin = b.get(BLOCK_MOVE_ORIGIN);
+    const key = `${String(b.get('id'))}\0${typeof origin === 'string' ? origin : blockInsertionIdentity(b)}`;
+    keys.set(b, key);
+    const group = groups.get(key) ?? []; group.push(b); groups.set(key, group);
+    const c = children(b); if (c) pending.push(...nodes(c));
+  }
+  const ids = new Map<BlockNode, string>();
+  const used = new Set(pending.map(b => String(b.get('id'))));
+  const claimed = new Set<string>();
+  for (const [, group] of [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    group.sort(compare);
+    const original = String(group[0].get('id'));
+    let id = original;
+    if (claimed.has(id)) {
+      const origin = group[0].get(BLOCK_MOVE_ORIGIN) ?? blockInsertionIdentity(group[0]);
+      id = `${original}~${encodeURIComponent(String(origin))}`;
+      while (used.has(id)) id += '~';
+    }
+    claimed.add(original); used.add(id);
+    for (const b of group) ids.set(b, id);
+  }
   const selected = new Set<BlockNode>();
-  const ids = new Set<string>();
-  const nodes = (array: BlockArray): BlockNode[] => array.toArray().filter(types.isMap);
-  let level = nodes(doc.getArray('blocks'));
+  const winners = new Map<string, BlockNode>();
+  const parents = new Map<BlockNode, BlockArray>();
+  const lists = new Map<BlockArray, BlockNode[]>();
+  let level: {list: BlockArray; candidates: BlockNode[]}[] = [{list: root, candidates: nodes(root)}];
   while (level.length) {
-    level.sort((a, b) => {
-      // Maps reached through an integrated Y.Array always have an insertion item.
-      const x = a._item!.id;
-      const y = b._item!.id;
-      return y.client - x.client || y.clock - x.clock;
-    });
-    const next: BlockNode[] = [];
-    for (const node of level) {
-      const id = node.get('id');
-      if (typeof id === 'string') {
-        if (ids.has(id)) continue;
-        ids.add(id);
+    const candidates = level.flatMap(e => e.candidates).sort(compare);
+    for (const b of candidates) {
+      const key = keys.get(b)!;
+      if (!winners.has(key)) { winners.set(key, b); selected.add(b); }
+    }
+    const next: typeof level = [];
+    for (const {list, candidates: local} of level) {
+      const visible = local.filter(b => selected.has(b));
+      lists.set(list, visible);
+      for (const b of visible) parents.set(b, list);
+      for (const b of visible) {
+        const c = children(b);
+        if (!c) continue;
+        const copies = groups.get(keys.get(b)!)!;
+        const merged = nodes(c);
+        for (const other of copies) {
+          if (other === b) continue;
+          const oc = children(other); if (oc) merged.push(...nodes(oc));
+        }
+        next.push({list: c, candidates: merged});
       }
-      selected.add(node);
-      const children = node.get('children');
-      if (types.isArray(children)) next.push(...nodes(children));
     }
     level = next;
   }
-  return selected;
+  const byId = new Map([...selected].map(b => [ids.get(b)!, b]));
+  return {
+    node: (id: string) => byId.get(id),
+    hasLayout,
+    parent: (b: BlockNode) => parents.get(b),
+    has: (b: BlockNode) => selected.has(b),
+    id: (b: BlockNode) => ids.get(b) ?? String(b.get('id')),
+    blocks: (a: BlockArray) => lists.get(a) ?? [],
+    copies: (b: BlockNode) => groups.get(keys.get(b)!) ?? [b],
+    changed: selected.size !== pending.length || pending.some(b => ids.get(b) !== b.get('id')),
+  };
 }

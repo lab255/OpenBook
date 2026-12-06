@@ -46,7 +46,7 @@ test('C1-MOVE repaired ids stay unique in React keys, attribution and mtime iden
     // Bind the identity to the production React key expression, not a new mock renderer.
     const editor = readFileSync(new URL('../BlockEditor.tsx', import.meta.resolve('@book.dev/ui/verification')), 'utf8');
     expect(editor).toContain('<BlockRow key={blockId(block)}');
-    expect(editor).toContain('visibleBlocks(list).filter(');
+    expect(editor).toContain('__OB_SAFE_EXPORT_VIEWER__ ? list.toArray() : visibleBlocks(list)).filter(');
     const keys = stored!.blocks.map(block => block.id);
     expect(keys.filter(key => key === 'a')).toHaveLength(1);
     const fresh = binaryReload(stored!);

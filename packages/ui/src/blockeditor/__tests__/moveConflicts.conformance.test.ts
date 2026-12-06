@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import {expect, test} from 'vitest';
 import {exploreSchedules} from '@book.dev/verify';
 import {blockId, blockText, createSeededDoc, docToJSON, encodeSnapshot, findBlock, moveBlock, moveBlocks, nestInToggle, removeBlock, rootBlocks, dropBeside, walkBlocks} from '../model';
-import {assertSame, binaryReload, duplicateIds} from './replicaHarness';
+import {assertNoHiddenLiveIds, assertSame, binaryReload, duplicateIds} from './replicaHarness';
 
 const create = (id: number): Y.Doc => {
   const doc = createSeededDoc([
@@ -35,17 +35,19 @@ async function race(a: Edit, b: Edit, inspect: (doc: Y.Doc, offline: boolean) =>
     setup: () => ({docs: [create(10), create(20)], editsBeforeDelivery: 0, firstDelivery: false}),
     tasks: [a, b].map((edit, replica) => async (context, pause) => {
       edit(context.docs[replica]);
+      context.docs.forEach(assertNoHiddenLiveIds);
       if (!context.firstDelivery) context.editsBeforeDelivery++;
       const update = Y.encodeStateAsUpdate(context.docs[replica]);
       await pause('reconnect/poll-delivery');
       context.firstDelivery = true;
       Y.applyUpdate(context.docs[1 - replica], update, 'net');
+      context.docs.forEach(assertNoHiddenLiveIds);
     }),
     check: context => {
       assertSame(docToJSON(context.docs[0]), docToJSON(context.docs[1]), 'C1 convergence');
       for (const doc of context.docs) {
         const fresh = binaryReload(encodeSnapshot(doc));
-        try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); }
+        try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); assertNoHiddenLiveIds(fresh); }
         finally { fresh.destroy(); }
       }
       inspect(context.docs[0], context.editsBeforeDelivery === 2);

@@ -1,0 +1,53 @@
+{
+  "reviewedCommit": "7263bad9ac35ae373efa9c5a8fcd903cf0a99d35",
+  "performanceShape": {
+    "toggles": 500,
+    "childrenPerToggle": 9,
+    "totalBlocks": 5000,
+    "samples": 12,
+    "statistic": "upper median, cold document"
+  },
+  "operationOrder": [
+    "findBlock(last leaf)",
+    "docToJSON",
+    "moveBlock(last leaf to root)"
+  ],
+  "mainMedianMs": [
+    0.856083,
+    1.246042,
+    1.625375
+  ],
+  "reviewedMedianMs": [
+    423.52025,
+    407.641875,
+    904.539458
+  ],
+  "fixedMedianMs": [
+    1.4842499999999745,
+    2.629957999999988,
+    2.4204999999999472
+  ],
+  "testBoundsMs": [
+    2.7,
+    3.9,
+    5.1
+  ],
+  "retainedHistoryFixture": {
+    "rawNodes": 10,
+    "visibleNodes": 6,
+    "suppressedNodes": 4,
+    "suppressedPayloadJsonBytes": 340,
+    "rawBinaryBytes": 931,
+    "rebuiltBinaryBytes": 790
+  },
+  "fuzz": {
+    "generator": "xorshift32",
+    "seeds": 3000,
+    "operationsPerSeed": 8,
+    "peers": 2,
+    "operations": "container/leaf/whole-table move, unique child insertion, text edit",
+    "reviewedRedSeed": 34,
+    "reviewedMissingId": "new-0-0",
+    "checks": "raw-live-ID coverage after each operation and on both fully exchanged replicas and reloads; uniqueness, convergence, client/server equality (tables included)"
+  }
+}

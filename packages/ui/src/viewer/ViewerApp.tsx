@@ -3,7 +3,7 @@ import {ConfirmProvider} from '@/providers/ConfirmProvider';
 import React, {useEffect, useMemo, useState} from 'react';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
 import {FormOriginContext, formOriginUrl} from '@/blockeditor/FormBlockView';
-import {decodeSnapshot, rootBlocks, visibleBlocks, type BlockDocSnapshot} from '@/blockeditor/model';
+import {decodeSnapshot, rootBlocks, type BlockDocSnapshot} from '@/blockeditor/model';
 import {KitPageLockContext} from '@/blockeditor/kit/lock';
 import {StaticKeepContext, type StaticKeepNodes} from '@/blockeditor/staticKeep';
 import {SandboxCspContext} from '@/components/SandboxedHtml';
@@ -60,7 +60,7 @@ const PageView: React.FC<{page: ViewerPage; originUrl?: string}> = ({page, origi
   // The Y.Doc is rebuilt per page from the island snapshot (base64 update,
   // falling back to the JSON blocks projection) and lives only in memory.
   const doc = useMemo(() => decodeSnapshot(blockdocOf(page.data)), [page]);
-  const blocks = useMemo(() => visibleBlocks(rootBlocks(doc)), [doc]);
+  const blocks = useMemo(() => rootBlocks(doc).toArray(), [doc]);
   const title = (page.name ?? '').trim() || 'Untitled';
   return (
     <article className="ob-viewer-page" data-viewer-page={page.id}>
