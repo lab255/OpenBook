@@ -1,6 +1,7 @@
+import * as Y from 'yjs';
 import {afterEach, beforeAll, expect, test, vi} from 'vitest';
 import {connectPageSaver} from '../saver';
-import {covers, harness, paritySeeds, randomSession, sameState, soloTranscript, type Violation} from './saver.acceptance.harness';
+import {covers, harness, paritySeeds, randomSession, sameState, soloTranscript, soloOutcome, retryDeadlineTranscript, type Violation} from './saver.acceptance.harness';
 import golden from './fixtures/saver-main-transcripts.json';
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
@@ -85,6 +86,54 @@ test('C5 acceptance P3: solo PUT times equal the committed main transcript', asy
   const actual: Record<string, number[]> = {};
   for (const seed of paritySeeds) actual[seed] = await soloTranscript(connectPageSaver, seed);
   expect(actual).toEqual(golden.transcripts);
+});
+
+test('C5 acceptance P1: solo seed 9 must retain the edit main loses during departure', async () => {
+  begin();
+  expect(golden.outcomes['9'].durable).toBe(false);
+  expect((await soloOutcome(connectPageSaver, 9)).durable).toBe(true);
+});
+
+test('C5 acceptance P2/P3: rejection cannot postpone an ordinary edit deadline', async () => {
+  begin();
+  expect(golden.retryDeadline).toEqual([600, 1700]);
+  // Tightening this to satisfy P2 necessarily departs from the main transcript.
+  expect(await retryDeadlineTranscript(connectPageSaver)).toEqual([600, 1500]);
+});
+
+test('KNOWN VIOLATION C5-X4: deletion-only non-saver has no connected backstop', async () => {
+  begin();
+  const h = await harness(connectPageSaver, true);
+  h.peerCommit();
+  h.delete();
+  h.awareness.setLocalStateField('cursor', {anchor: 0});
+  await h.tick(60000);
+  expect(h.puts).toHaveLength(0);
+  expect(sameState(h.doc, h.durable)).toBe(false);
+  h.disconnect(); await h.tick(0);
+  expect(sameState(h.doc, h.durable)).toBe(true); // the retained teardown repair
+  h.destroy();
+});
+
+test('KNOWN VIOLATION C5-X4: vector confirms later insert despite dropped deletion', async () => {
+  begin();
+  const h = await harness(connectPageSaver, true);
+  h.peerCommit();
+  h.delete();
+  let insertion!: Uint8Array;
+  const capture = (update: Uint8Array) => { insertion = update; };
+  h.doc.on('update', capture);
+  h.edit();
+  h.doc.off('update', capture);
+  const peer = new Y.Doc();
+  Y.applyUpdate(peer, h.initial);
+  Y.applyUpdate(peer, insertion); // relay lost the preceding deletion
+  h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // vector only, no full snapshot event
+  await h.tick(60000);
+  h.disconnect(); await h.tick(0);
+  expect(h.puts).toHaveLength(0);
+  expect(sameState(h.doc, h.durable)).toBe(false);
+  peer.destroy(); h.destroy();
 });
 
 const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';

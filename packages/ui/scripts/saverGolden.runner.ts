@@ -1,6 +1,6 @@
 import {writeFileSync} from 'node:fs';
 import {expect, test, vi} from 'vitest';
-import {paritySeeds, soloTranscript, type Connector} from '../src/blockeditor/__tests__/saver.acceptance.harness';
+import {paritySeeds, soloOutcome, retryDeadlineTranscript, type Connector} from '../src/blockeditor/__tests__/saver.acceptance.harness';
 
 test('generate main saver transcripts from the temporary git source', async () => {
   const reference = process.env.OPENBOOK_SAVER_REFERENCE;
@@ -11,7 +11,13 @@ test('generate main saver transcripts from the temporary git source', async () =
   vi.useFakeTimers();
   try {
     const transcripts: Record<string, number[]> = {};
-    for (const seed of paritySeeds) transcripts[seed] = await soloTranscript(connectPageSaver, seed);
-    writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts}, null, 2) + '\n');
+    const outcomes: Record<string, {disconnectAt: number; durable: boolean}> = {};
+    for (const seed of paritySeeds) {
+      const {puts, ...outcome} = await soloOutcome(connectPageSaver, seed);
+      transcripts[seed] = puts;
+      outcomes[seed] = outcome;
+    }
+    const retryDeadline = await retryDeadlineTranscript(connectPageSaver);
+    writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts, outcomes, retryDeadline}, null, 2) + '\n');
   } finally { vi.clearAllTimers(); vi.useRealTimers(); }
 });

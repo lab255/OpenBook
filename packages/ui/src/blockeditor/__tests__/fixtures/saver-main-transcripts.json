@@ -331,5 +331,75 @@
       16920,
       19016
     ]
-  }
+  },
+  "outcomes": {
+    "1": {
+      "disconnectAt": 44103,
+      "durable": true
+    },
+    "2": {
+      "disconnectAt": 16995,
+      "durable": true
+    },
+    "3": {
+      "disconnectAt": 25270,
+      "durable": true
+    },
+    "4": {
+      "disconnectAt": 32862,
+      "durable": true
+    },
+    "5": {
+      "disconnectAt": 30972,
+      "durable": true
+    },
+    "6": {
+      "disconnectAt": 46975,
+      "durable": true
+    },
+    "7": {
+      "disconnectAt": 43082,
+      "durable": true
+    },
+    "8": {
+      "disconnectAt": 20933,
+      "durable": true
+    },
+    "9": {
+      "disconnectAt": 17723,
+      "durable": false
+    },
+    "10": {
+      "disconnectAt": 34374,
+      "durable": true
+    },
+    "11": {
+      "disconnectAt": 32176,
+      "durable": true
+    },
+    "12": {
+      "disconnectAt": 41039,
+      "durable": true
+    },
+    "13": {
+      "disconnectAt": 42464,
+      "durable": true
+    },
+    "14": {
+      "disconnectAt": 21441,
+      "durable": true
+    },
+    "15": {
+      "disconnectAt": 21295,
+      "durable": true
+    },
+    "16": {
+      "disconnectAt": 22763,
+      "durable": true
+    }
+  },
+  "retryDeadline": [
+    600,
+    1700
+  ]
 }

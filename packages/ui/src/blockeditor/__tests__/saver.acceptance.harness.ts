@@ -97,6 +97,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     observe, confirm,
     overwrite(snapshot = initial) { durable = snapshot; observe(snapshot); },
     peerCommit() { durable = Y.encodeStateAsUpdate(doc); confirm(); observe(durable); },
+    peerSnapshot(snapshot: Uint8Array) { durable = snapshot; confirm(); },
     edit(insert = 'x') { doc.transact(() => text.insert(text.length, insert), 'local'); },
     delete() { if (text.length) doc.transact(() => text.delete(0, 1), 'local'); },
     replace() { doc.transact(() => { if (text.length) text.delete(0, 1); text.insert(0, 'r'); }, 'local'); },
@@ -123,7 +124,7 @@ export function rng(seed: number) {
 export const paritySeeds = Array.from({length: 16}, (_, index) => index + 1);
 // No peer or stale observation, including optional self-echo, in-flight edits,
 // deletion/undo, outages and departure. The reference is generated from git main.
-export async function soloTranscript(connect: Connector, seed: number) {
+export async function soloOutcome(connect: Connector, seed: number) {
   vi.setSystemTime(0);
   const random = rng(seed);
   const h = await harness(connect, false, seed % 2 === 0);
@@ -141,11 +142,33 @@ export async function soloTranscript(connect: Connector, seed: number) {
   }
   // Permit the outage to end before random navigation; in-flight edits still occur.
   await h.tick(Math.max(0, h.rejectUntil - Date.now()) + random(5001));
+  const disconnectAt = Date.now();
   h.disconnect();
-  await h.tick(4000);
-  const transcript = h.puts.map(put => put.at);
+  await h.tick(6500);
+  const outcome = {puts: h.puts.map(put => put.at), disconnectAt, durable: sameState(h.doc, h.durable)};
   h.destroy();
-  return transcript;
+  return outcome;
+}
+
+export async function soloTranscript(connect: Connector, seed: number) {
+  return (await soloOutcome(connect, seed)).puts;
+}
+
+// A rejected PUT completes while a newer edit's debounce is already armed.
+// Main restarts the debounce from the rejection (1700), whereas literal P2
+// requires the attempt by 1500. Keep this contract conflict executable.
+export async function retryDeadlineTranscript(connect: Connector) {
+  vi.setSystemTime(0);
+  const h = await harness(connect);
+  h.latency = 500;
+  h.rejectUntil = 1200;
+  h.edit();
+  await h.tick(900);
+  h.edit();
+  await h.tick(1500);
+  const times = h.puts.map(put => put.at);
+  h.disconnect(); await h.tick(1000); h.destroy();
+  return times;
 }
 
 export type Violation = {seed: number; role: string; property: 'P1' | 'P2' | 'P4'; at: number; detail: string};
@@ -162,17 +185,19 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   let ownUnsaved = false;
   let seenPuts = 0;
   // P2 is trailing debounce for a saver, first-unconfirmed-edit backstop otherwise.
-  // A PUT already in flight can serialize the next attempt; record that separately.
+  // Literal P2 also reports a missed deadline while an older PUT is in flight.
   const check = () => {
     if (covers(h.doc, h.known)) { due = undefined; ownUnsaved = false; }
     if (h.puts.length > seenPuts) {
       seenPuts = h.puts.length;
       due = undefined;
     }
-    if (due !== undefined && Date.now() >= due && !h.active) {
+    if (due !== undefined && Date.now() >= due) {
       const last = h.puts[h.puts.length - 1];
       const pureRepairCooldown = last?.repair && last.rejected !== undefined && !ownUnsaved;
-      if (!pureRepairCooldown) issue('P2', `no attempt by deadline ${due}`);
+      if (!pureRepairCooldown) {
+        issue('P2', `no attempt by deadline ${due}; inFlight=${h.active}`);
+      }
       due = undefined;
     }
   };
