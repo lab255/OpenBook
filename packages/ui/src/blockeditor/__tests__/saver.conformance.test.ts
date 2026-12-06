@@ -1,9 +1,15 @@
-import {expect, test, vi} from 'vitest';
+import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 import * as Y from 'yjs';
 import {Awareness} from 'y-protocols/awareness';
 import {exploreSchedules, type Pause} from '@book.dev/verify';
 import {connectPageSaver} from '../saver';
 
+// schedule() reads Date.now twice. Wall-clock drift could turn the intercepted
+// 123456 ms delay into 123455 ms, accidentally arming a two-minute real timer.
+// This schedule harness tests ordering, not elapsed time; freeze only its clock
+// and retain explicit event-loop-turn barriers for timer/promise ordering.
+beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(0); });
+afterEach(() => { vi.restoreAllMocks(); });
 const DEBOUNCE_MS = 123_456;
 const noPause: Pause = async () => {};
 const nextEventLoopTurn = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -105,6 +111,7 @@ test.each([2])('C5 %i savers repair a later stale whole-snapshot overwrite (W6, 
     },
   }, {stopOnFailure: false});
   expect(result.complete).toBe(true);
+  expect(result.schedules).toBe(20);
   expect(result.failures).toEqual([]);
   expect(lost, 'Every final durable snapshot must retain both edits').toBe(0);
   expect(retained).toBeGreaterThan(0);

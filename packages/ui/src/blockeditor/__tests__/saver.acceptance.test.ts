@@ -174,5 +174,5 @@ test('C5 P4 ambiguous-order repair budget', () => {
   // Observed 367/5 order repairs; 653/8 departure duplicates (large/default).
   expect(stats.ambiguous).toBeLessThanOrEqual(large ? 400 : 6);
   expect(stats.departureDuplicates).toBeLessThanOrEqual(large ? 751 : 10);
-  expect(stats.hiddenPayload).toBeLessThanOrEqual(5);
+  expect(stats.hiddenPayload).toBeLessThanOrEqual(large ? 2 : 5);
 });

@@ -314,7 +314,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
   return {
     doc, text, awareness, history, initial, puts, commits, deliveries, oracleErrors,
     get connection() { return connection; },
-    rebind(canWrite = options.canWrite) { recordDeparture(); connection.disconnect(); options.canWrite = canWrite; connection = connect(doc, awareness, options); },
+    rebind(canWrite = options.canWrite) { connection.disconnect(); options.canWrite = canWrite; connection = connect(doc, awareness, options); },
     get durable() { return server.update; },
     get covered() { return knownCovers(); },
     set onObservation(callback: (ownEcho: boolean) => void) { onObservation = callback; },

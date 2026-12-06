@@ -185,10 +185,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let stored = checkpoints.get(doc);
   if (!stored) {
     let durable = current;
+    let needsSeed = opts.initialSnapshot === null;
     try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current; }
-    catch { durable = empty(); } // JSON fallback was decoded from unreadable binary.
+    catch { durable = empty(); needsSeed = true; } // JSON fallback was decoded from unreadable binary.
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     checkpoints.set(doc, stored);
@@ -279,7 +280,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
-        if (repairing && !state.fresh) {
+        // Seed-only flushes have no user work behind them, just like repairs.
+        if (!state.fresh) {
           checkpoint.failures++;
           checkpoint.retryAt = Date.now() + Math.min(SAVER_REPAIR_RETRY_MAX_MS, 1200 * 2 ** Math.min(checkpoint.failures - 1, 5));
         }

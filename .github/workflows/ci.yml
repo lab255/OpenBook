@@ -102,6 +102,10 @@ jobs:
         env:
           OPENBOOK_VERIFY_LARGE: "1"
         run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/blocks.conformance.test.ts src/blockeditor/__tests__/blockSequences.conformance.test.ts src/blockeditor/__tests__/tableSequences.conformance.test.ts src/blockeditor/__tests__/moveConflicts.conformance.test.ts src/blockeditor/__tests__/threeReplica.conformance.test.ts src/blockeditor/canvas/concurrentUndo.conformance.test.ts src/blockeditor/canvas/generated.conformance.test.ts src/blockeditor/canvas/generatedReverse.conformance.test.ts src/blockeditor/canvas/generatedScalars.conformance.test.ts src/blockeditor/canvas/generatedScalarsReverse.conformance.test.ts --maxWorkers=2
+      - name: Large saver acceptance and transport bounds
+        env:
+          OPENBOOK_VERIFY_LARGE: "1"
+        run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/saver.acceptance.test.ts src/blockeditor/__tests__/saver.transport.test.ts --maxWorkers=2
       - name: Server/client projection and binary reload parity
         run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts --maxWorkers=1
 

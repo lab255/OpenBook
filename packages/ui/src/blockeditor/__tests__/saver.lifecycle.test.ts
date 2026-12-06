@@ -91,7 +91,7 @@ test('C5 B7/P3 explicit re-bind parity and accepted retry/dedup differences', as
   expect(await rebindOutcome(connectPageSaver, 'early')).toEqual(golden.rebind.early);
   expect(await rebindOutcome(connectPageSaver, 'binary')).toEqual(golden.rebind.binary);
   expect(golden.rebind.reject).toEqual([200]);
-  expect(await rebindOutcome(connectPageSaver, 'reject')).toEqual([200, 800, 1400]);
+  expect(await rebindOutcome(connectPageSaver, 'reject')).toEqual([200, 1400]);
   expect(golden.rebind.overlap).toEqual([200, 400, 600]);
   expect(await rebindOutcome(connectPageSaver, 'overlap')).toEqual([200]);
 });
@@ -305,23 +305,90 @@ test.each([false, true])('C5 E2 rejected JSON seed uses repair backoff unless a 
   expect(h.puts.map(put => put.at)).toEqual(edited
     ? Array.from({length: 67}, (_, i) => 200 + 650 * i)
     : [200, 1450, 3900, 8750, 18400, 37650]);
+  if (!edited) {
+    await h.tick(60000);
+    expect(h.puts.map(put => put.at)).toEqual([200, 1450, 3900, 8750, 18400, 37650, 67700, 97750]);
+  }
   h.disconnect(); await h.tick(100); h.destroy();
 });
 
 test('KNOWN VIOLATION C5-DEPART-PEER departure capture can erase a later peer edit after both leave', async () => {
   begin(); const h = await harness(connectPageSaver); h.latency = 2000;
+  const {Awareness} = await import('y-protocols/awareness');
+  const {blockText, findBlock} = await import('../model');
+  const peer = new Y.Doc(); Y.applyUpdate(peer, h.initial); peer.clientID = h.doc.clientID + 1;
+  const awareness = new Awareness(peer);
+  awareness.getStates().set(h.doc.clientID, {canWrite: true});
+  const times: number[] = [];
+  const connection = connectPageSaver(peer, awareness, {canWrite: true, initialSnapshot: h.initial, async save() {
+    times.push(Date.now()); const capture = Y.encodeStateAsUpdate(peer);
+    await new Promise<void>(resolve => setTimeout(resolve, 30));
+    h.peerSnapshot(capture);
+  }});
+  const relay = (update: Uint8Array) => Y.applyUpdate(peer, update, 'net');
+  h.doc.on('update', relay);
   await h.tick(1000); h.edit(' a1'); await h.tick(1000); h.edit(' a2');
   await h.tick(500); h.disconnect(); await h.tick(20);
-  const peer = new Y.Doc(); Y.applyUpdate(peer, Y.encodeStateAsUpdate(h.doc));
-  h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // B's 2520 save of relayed a2
-  const {blockText, findBlock} = await import('../model');
+  awareness.getStates().delete(h.doc.clientID);
+  awareness.emit('change', [{added: [], updated: [], removed: [h.doc.clientID]}, 'test']);
   await h.tick(480); blockText(findBlock(peer, 'p')!.block)!.insert(0, 'b1 ');
-  await h.tick(630); h.peerSnapshot(Y.encodeStateAsUpdate(peer)); // B3600 commits3630
-  await h.tick(370); expect(sameState(peer, h.durable)).toBe(true); // B leaves4000
+  await h.tick(1000); connection.disconnect(); // B leaves4000 after committing3630
+  expect(sameState(peer, h.durable)).toBe(true);
   await h.tick(500);
   expect(h.puts.map(put => put.at)).toEqual([1600, 2500]);
+  expect(times).toEqual([2520, 3600]);
   const reload = new Y.Doc(); Y.applyUpdate(reload, h.durable);
   expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base a1 a2');
   expect(sameState(peer, h.durable)).toBe(false);
-  peer.destroy(); reload.destroy(); h.destroy();
+  h.doc.off('update', relay); awareness.destroy(); peer.destroy(); reload.destroy(); h.destroy();
+});
+
+
+test('C5 E3 a rebind duplicate receives no departure exemption', async () => {
+  begin(); let duplicate = false;
+  const mutant: typeof connectPageSaver = (doc, awareness, options) => {
+    const connection = connectPageSaver(doc, awareness, options);
+    return {...connection, disconnect() { connection.disconnect(); if (duplicate) void options.save({repair: true}); }};
+  };
+  const h = await harness(mutant, false, false, {asyncEvents: true});
+  h.responseDelay = 2000;
+  h.edit('a'); await h.tick(900); h.edit('b');
+  await h.tick(200); h.peerDelay = 300; h.peerCommit();
+  await h.tick(2200); duplicate = true; h.rebind(); duplicate = false;
+  await h.tick(10000);
+  const put = h.puts.find(item => item.at === 3300)!;
+  expect(put.covered).toBe(true);
+  expect(put.departureDuplicate).toBeUndefined();
+  expect(put.ambiguousWindow).toBeUndefined(); // strict P4 rejects this mutant
+  h.disconnect(); await h.tick(0); h.destroy();
+});
+
+test('C5 E2 seed backoff survives rebind and a user edit restores ordinary timing', async () => {
+  begin(); const h = await harness(connectPageSaver, false, false, {jsonOnly: true});
+  h.rejectUntil = 100000; h.latency = 50;
+  await h.tick(200); h.rebind(); await h.tick(300); h.rebind();
+  await h.tick(1500); expect(h.puts.map(put => put.at)).toEqual([200, 500]);
+  h.edit(); await h.tick(600);
+  expect(h.puts.map(put => put.at)).toEqual([200, 500, 2600]);
+  h.disconnect(); await h.tick(100); h.destroy();
+});
+
+test('C5 E1 same-binding departure preserves the solo edit main skips', async () => {
+  begin(); const h = await harness(connectPageSaver); h.latency = 2000;
+  await h.tick(1000); h.edit(' a1'); await h.tick(1000); h.edit(' a2');
+  await h.tick(500); h.disconnect(); await h.tick(5000);
+  expect(h.puts.map(put => put.at)).toEqual([1600, 2500]);
+  expect(sameState(h.doc, h.durable)).toBe(true); h.destroy();
+});
+
+test('C5 E2 edits present before binding a binary snapshot retain ordinary retries', async () => {
+  begin(); let first = true;
+  const connector: typeof connectPageSaver = (doc, awareness, options) => {
+    if (first) { first = false; doc.transact(() => doc.getText('before-bind').insert(0, 'user edit'), 'local'); }
+    return connectPageSaver(doc, awareness, options);
+  };
+  const h = await harness(connector); h.rejectUntil = 100000;
+  await h.tick(200); h.rebind(); await h.tick(1300);
+  expect(h.puts.map(put => put.at)).toEqual([200, 800, 1400]);
+  h.disconnect(); await h.tick(0); h.destroy();
 });
