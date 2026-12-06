@@ -1,10 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
-import {emptyPageSnapshot, LOCAL_OWNER_HEADER, type Principal} from '@book.dev/sdk';
+import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
 import type {Db} from './db';
 import {PageStore} from './store';
-import {createApp} from './app';
-import {PageHub} from './hub';
-import {generateAgentToken} from './agentTokens';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
 
@@ -13,13 +10,6 @@ const token: Principal = {kind: 'user', name: 'agent', subject: 'https://verify.
 test('agent edit races require Postgres in CI', () => {
   if (process.env.OPENBOOK_REQUIRE_CONCURRENCY_PG === '1') expect(url).not.toBeNull();
 });
-async function mintPat(store: PageStore): Promise<string> {
-  await store.setSetting('agentApi', {enabled: true});
-  const minted = generateAgentToken();
-  await store.createAgentToken({name: 'race', tokenHash: minted.hash, preview: minted.preview,
-    subject: token.subject!, issuer: token.issuer!, scope: 'write', createdBy: 'test', expiresAt: null});
-  return minted.token;
-}
 async function until(predicate: () => Promise<boolean>, description: string) {
   const deadline = Date.now() + 5_000;
   while (!await predicate()) {
@@ -120,13 +110,16 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   // the settings row (FOR SHARE); the row-creation cases wait only on the
   // database row (the new row's foreign key takes KEY SHARE on it); the
   // child-creation case waits on the parent page row. The Idempotency-Key case
-  // runs the same locks inside the request's outer transaction (a savepoint).
+  // runs the same locks inside the outer transaction of `idempotentWrite`, the
+  // store function the route calls for a keyed request (a savepoint). It is
+  // driven at the store because this job does not build the packages `app.ts`
+  // imports.
   for (const scenario of ['instance-default', 'row-created', 'child-created', 'hosted-row-created', 'idempotency-savepoint'] as const) {
     for (const changeFirst of [false, true]) {
       test(`Y2 ${scenario}, changeFirst=${changeFirst}`, async () => {
         const setup = new PageStore(fixture.db);
         const changesDefault = scenario === 'instance-default' || scenario === 'idempotency-savepoint';
-        await setup.updateInstanceConfig({agentEdits: changesDefault ? 'direct' : 'suggest', ownerSubject: token.subject});
+        await setup.updateInstanceConfig({agentEdits: changesDefault ? 'direct' : 'suggest'});
         const root = await setup.upsertPage({data: emptyPageSnapshot()});
         await setup.setPageAgentEdits(root.id, 'direct');
         const database = scenario === 'row-created' || scenario === 'hosted-row-created'
@@ -151,17 +144,15 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         });
         const operation = new PageStore(nesting(changeFirst ? operationDb : wrapped));
         const change = changeFirst ? wrapped : changeDb;
-        const app = createApp(operation, undefined, new PageHub());
-        let credential = '';
-        if (scenario === 'idempotency-savepoint') credential = await mintPat(setup);
         let operationFinished = false;
         let changeFinished = false;
         let newId: string | undefined;
         const mutate = async () => {
           try {
-            if (scenario === 'idempotency-savepoint') return (await app.request(`/api/pages/${root.id}`, {
-              method: 'DELETE', headers: {Authorization: `Bearer ${credential}`, 'Idempotency-Key': '018f90d8-4b62-7c31-9a2f-62c4d5ea3f17'},
-            })).status;
+            if (scenario === 'idempotency-savepoint') return (await operation.idempotentWrite({
+              actorScope: token.subject!, key: '018f90d8-4b62-7c31-9a2f-62c4d5ea3f17', fingerprint: 'y2', method: 'DELETE',
+              normalizedTarget: `/api/pages/${root.id}`,
+            }, async (store) => ({status: await store.deletePage(root.id, token) ? 204 : 404, body: null}))).status;
             if (scenario === 'row-created') await operation.reorderRows(database!.id, [second!.id, child.id], token);
             else await operation.deletePage(root.id, token);
             return 200;
@@ -291,12 +282,14 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
 
   for (const victim of ['token', 'human'] as const) {
     test(`Y4 forced human move deadlock, ${victim} detects first`, async () => {
+      // Token: locks its set in id order (parent, then moved). Human move of
+      // `moved` under `parent`: updates `moved`, then its foreign key asks for
+      // KEY SHARE on `parent`. Each side is held after its first row.
       const setup = new PageStore(fixture.db);
-      await setup.updateInstanceConfig({agentEdits: 'direct', ownerSubject: token.subject});
+      await setup.updateInstanceConfig({agentEdits: 'direct'});
       const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
       const moved = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000002', data: emptyPageSnapshot()});
       await setup.movePage(parent.id, null, [moved.id, parent.id]);
-      const credential = await mintPat(setup);
       const [tokenDb, humanDb] = await fixture.participants(2);
       const barrier = createBarrier(2);
       const seen = {token: 0, human: 0};
@@ -311,8 +304,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
                 paused = true;
                 await inner.query(`SET LOCAL deadlock_timeout = '${victim === actor ? '500ms' : '10s'}'`);
                 // Pin the first lock each real path takes, then let both real
-                // statements ask for the other's row. The barrier is one-shot:
-                // a token retry runs without pausing again.
+                // statements ask for the other's row. The pause is one-shot: a
+                // token retry runs without pausing again.
                 await inner.query('SELECT id FROM pages WHERE id = $1 FOR UPDATE', [actor === 'token' ? parent.id : moved.id]);
                 const waiting = barrier.arriveAndWait();
                 await until(async () => barrier.arrived === 2, 'both deadlock participants hold their first row');
@@ -327,24 +320,34 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         });
         return wrap(db);
       };
-      const tokenApp = createApp(new PageStore(coordinate(tokenDb, 'token')), undefined, new PageHub());
-      const humanApp = createApp(new PageStore(coordinate(humanDb, 'human')), undefined, new PageHub(), {localOwnerSecret: 'pg-human'});
-      const [tokenResponse, humanResponse] = await Promise.all([
-        tokenApp.request(`/api/pages/${parent.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${credential}`},
-          body: JSON.stringify({parentId: null, orderedIds: [parent.id, moved.id]})}),
-        humanApp.request(`/api/pages/${moved.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', [LOCAL_OWNER_HEADER]: 'pg-human'},
-          body: JSON.stringify({parentId: parent.id, orderedIds: [moved.id]})}),
+      // An HTTPException is an answer the route returns as is; anything else
+      // reaches the route's generic handler and becomes a 500.
+      const outcome = (call: Promise<unknown>) => call.then(() => 'done', (error: unknown) => {
+        if (typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number') return `http ${error.status}`;
+        if (typeof error === 'object' && error !== null && 'code' in error) return `database error ${String(error.code)}`;
+        throw error;
+      });
+      const [tokenOutcome, humanOutcome] = await Promise.all([
+        outcome(new PageStore(coordinate(tokenDb, 'token')).movePage(parent.id, null, [parent.id, moved.id], token)),
+        outcome(new PageStore(coordinate(humanDb, 'human')).movePage(moved.id, parent.id, [moved.id])),
       ]);
+      process.stdout.write(`Y4 ${victim}-first: token=${tokenOutcome}, human=${humanOutcome}, deadlocks=${JSON.stringify(seen)}\n`);
       // The side with the short deadlock_timeout is the one Postgres aborts.
       expect(seen[victim]).toBeGreaterThan(0);
-      expect(tokenResponse.status).not.toBe(500);
-      expect([200, 400, 409]).toContain(tokenResponse.status);
-      expect([200, 500]).toContain(humanResponse.status);
-      if (seen.human) expect(humanResponse.status).toBe(500);
-      if (seen.token) expect(humanResponse.status).toBe(200);
       const reload = new PageStore(fixture.db);
-      expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(humanResponse.status === 200 ? parent.id : null);
-      process.stdout.write(`Y4 ${victim}-first: token=${tokenResponse.status}, human=${humanResponse.status}, deadlocks=${JSON.stringify(seen)}\n`);
+      if (victim === 'token') {
+        // The token retried behind the human move. Its order now names a page
+        // that is no longer a root sibling.
+        expect(humanOutcome).toBe('done');
+        expect(tokenOutcome).toBe('http 400');
+        expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(parent.id);
+      } else {
+        // The human transaction is the victim and is not retried: recorded, not changed here.
+        expect(humanOutcome).toBe('database error 40P01');
+        expect(tokenOutcome).toBe('done');
+        expect((await reload.getPage(moved.id))?.parentId ?? null).toBeNull();
+        expect((await reload.listPages()).filter(page => page.parentId == null).map(page => page.id)).toEqual([parent.id, moved.id]);
+      }
     });
   }
 });

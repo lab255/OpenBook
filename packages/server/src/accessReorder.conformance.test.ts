@@ -1,6 +1,8 @@
 import {afterEach, beforeEach, expect, test} from 'vitest';
 import {accessFixture, snapshot, type AccessFixture} from './testUtils/accessFixture';
 import {PageStore} from './store';
+import {PageHub} from './hub';
+import {createApp} from './app';
 let f: AccessFixture;
 beforeEach(async () => { f = await accessFixture(); });
 afterEach(async () => { await f.close(); });
@@ -259,4 +261,37 @@ test('Y5 row order ids the token cannot read get one refusal', async () => {
   expect(refusals[0].status).toBe(403);
   expect(refusals[0].body).toContain('list rows again');
   expect((await new PageStore(f.db).listRows(db.id)).map(r => r.id)).toEqual([row.id]);
+});
+
+test('Y4 a deadlock in a page move: the token route retries or answers 409, the human route answers 500', async () => {
+  const {parent, s1, x} = await siblings();
+  await f.store.setPageAgentEdits(s1.id, 'direct');
+  type Db = import('./db').Db;
+  const failing = (limit: number) => {
+    const state = {failures: 0};
+    const wrap = (db: Db): Db => ({
+      query: async (sql, params) => {
+        if (sql.startsWith('UPDATE pages SET parent_id') && state.failures < limit) {
+          state.failures++; throw Object.assign(new Error('deadlock detected'), {code: '40P01'});
+        }
+        return db.query(sql, params);
+      }, begin: (fn, options) => db.begin(tx => fn(wrap(tx)), options), close: () => db.close(),
+    });
+    return {state, app: createApp(new PageStore(wrap(f.db)), undefined, new PageHub(), {localOwnerSecret: 'fixture-secret'})};
+  };
+  const move = (app: ReturnType<typeof createApp>, headers: Record<string, string>) => app.request(`/api/pages/${x.id}/move`, {method: 'PUT',
+    headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({parentId: parent.id, orderedIds: [x.id, s1.id]}),
+  });
+  const once = failing(1);
+  expect((await move(once.app, f.headers['write-pat'])).status).toBe(200);
+  expect(once.state.failures).toBe(1);
+  const always = failing(Infinity);
+  const refused = await move(always.app, f.headers['write-pat']);
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain('retry the request');
+  expect(always.state.failures).toBe(8);
+  // Recorded, not changed here: a human move chosen as the deadlock victim is not retried.
+  const human = failing(1);
+  expect((await move(human.app, f.headers.local)).status).toBe(500);
+  expect(human.state.failures).toBe(1);
 });
