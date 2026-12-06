@@ -64,13 +64,18 @@ export function assertNoHiddenLiveIds(doc: Y.Doc): void {
   const visible = new Map<string, BlockJSON>();
   const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.set(b.id, b); visitJSON(b.children ?? []); } };
   visitJSON(docToJSON(doc));
+  const rawIds = new Set<string>();
   const visitRaw = (list: Y.Array<unknown>): void => {
     for (const b of list) if (b instanceof Y.Map) {
       const projected = visible.get(b.get('id'));
       expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
       // TBL-8's marked deterministic concurrent creation is one logical cell.
       // No ordinary block or moved cell is exempt from content preservation.
-      if (b.get('_c') !== true) {
+      const equivalentCreation = b.get('_c') === true && b.get('type') === 'cell' && list.toArray().some(other =>
+        other !== b && other instanceof Y.Map && other.get('_c') === true && other.get('type') === 'cell' && other.get('id') === b.get('id'));
+      if (rawIds.has(b.get('id'))) expect(equivalentCreation, 'only deliberate constituent creation can share a raw ID').toBe(true);
+      rawIds.add(b.get('id'));
+      if (!equivalentCreation) {
         expect(projected!.type).toBe(b.get('type'));
         const text = b.get('text');
         if (text instanceof Y.Text) expect(projected!.text?.map(run => run.t).join('') ?? '').toBe(text.toString());
