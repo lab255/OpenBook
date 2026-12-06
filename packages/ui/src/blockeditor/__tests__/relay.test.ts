@@ -1,4 +1,6 @@
-import {describe, it, expect} from 'vitest';
+import {setIdentityRepairWritable} from '../model';
+import {describe, it, expect, vi} from 'vitest';
+import {connectPageSaver} from '../saver';
 import * as Y from 'yjs';
 import type {DataClient} from '@book.dev/sdk';
 import {connectPageRelay, isRemoteOrigin} from '../relay';
@@ -305,7 +307,7 @@ describe('Collab T2 — origin discipline + snapshot backstop', () => {
 it('B1 real relays deliver identity repair clocks before subsequent typing', async () => {
   const base = createSeededDoc([{id:'T',type:'togglelist',children:[]},{id:'a',type:'paragraph',text:'a'},{id:'b',type:'paragraph',text:'b'},{id:'c',type:'paragraph'}]);
   const hub=fakeRelay();hub.seed('identity',Y.encodeStateAsUpdate(base));
-  const docs=[11,22].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});
+  const docs=[11,22].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;setIdentityRepairWritable(d,true);return d;});
   const relays=docs.map(d=>connectPageRelay(d,'identity',hub.client));
   try {
     await wait(20);moveBlock(docs[0],'a',null,3);moveBlock(docs[1],'a','T',0);await wait(120);
@@ -315,4 +317,15 @@ it('B1 real relays deliver identity repair clocks before subsequent typing', asy
     expect(blockText(findBlock(docs[1],'b')!.block)!.toString()).toBe('typed:typed:typed:b');
     expect(docs[1].store.pendingStructs).toBeNull();
   } finally {relays.forEach(r=>r.disconnect());docs.forEach(d=>d.destroy());base.destroy();}
+});
+
+it('R5 unconfigured identity readers cause no relay POST or saver PUT',async()=>{
+  vi.useFakeTimers();
+  const base=createSeededDoc([{id:'a',type:'paragraph',text:'a'},{id:'tail',type:'paragraph'}]);
+  const movers=[11,22].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;moveBlock(d,'a',null,0);return d;});
+  const doc=new Y.Doc();movers.forEach(d=>Y.applyUpdate(doc,Y.encodeStateAsUpdate(d)));doc.clientID=11;
+  const hub=fakeRelay();hub.seed('readonly',Y.encodeStateAsUpdate(doc));const relay=connectPageRelay(doc,'readonly',hub.client);
+  const save=vi.fn();const saver=connectPageSaver(doc,null,{canWrite:true,initialSnapshot:Y.encodeStateAsUpdate(doc),save});let writes=0;doc.on('update',()=>writes++);
+  try{docToJSON(doc);await vi.advanceTimersByTimeAsync(10000);expect(writes).toBe(0);expect(hub.posts()).toBe(0);expect(save).not.toHaveBeenCalled();}
+  finally{relay.disconnect();saver.disconnect();[base,...movers,doc].forEach(d=>d.destroy());vi.clearAllTimers();vi.useRealTimers();}
 });

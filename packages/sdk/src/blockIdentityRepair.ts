@@ -98,11 +98,10 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   for (const [id, group] of groups) {
     group.sort((a, b) => Number(!!assignedAlias(a)) - Number(!!assignedAlias(b)) || compare(a, b));
     const keeper = group[0];
-    // Deleting the original holder does not steal another live copy's alias.
-    // Only a sole survivor reclaims the original address (the unique fast path).
-    let keeperId = group.every(b => !!assignedAlias(b)) ? assignedAlias(keeper)! : id;
-    if (keeperId !== id) { while (used.has(keeperId)) keeperId += '~'; used.add(keeperId); }
-    ids.set(keeper, keeperId);
+    // Every nonempty family has exactly one original-ID holder, including
+    // reclaimed copies that are cloned again. Existing alias metadata stays
+    // available as a secondary address; original references take precedence.
+    ids.set(keeper, id);
     const creationCell = (node: BlockNode) => node.get('type') === 'cell' && node.get(BLOCK_CONSTITUENT) !== false && (node.get(BLOCK_CONSTITUENT) === true || /.+:(?:split|row|col):.+:.+/.test(String(node.get('id'))));
     const creation = creationCell(keeper);
     const column = (node: BlockNode) => { const props = node.get('props'); return types.isMap(props) ? props.get('col') : undefined; };

@@ -1,13 +1,14 @@
+import {setIdentityRepairWritable} from '../model';
 import * as Y from 'yjs';
 import {expect,test} from 'vitest';
 import {createSeededDoc,moveBlock,removeBlock,findBlock,docToJSON,rootBlocks,blockText,encodeSnapshot,decodeSnapshot} from '../model';
 function setup(){
   const base=createSeededDoc([{id:'a',type:'paragraph',text:'copy'},{id:'z',type:'paragraph'}]);
-  const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});
+  const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;setIdentityRepairWritable(d,true);return d;});
   const histories=docs.map(d=>new Y.UndoManager(rootBlocks(d),{trackedOrigins:new Set(['local']),captureTimeout:0}));
   docs.forEach((d,i)=>{moveBlock(d,'a',null,i?0:2);blockText(findBlock(d,'a')!.block)!.insert(0,`${i}:`);});base.destroy();return {docs,histories};
 }
-async function settle(docs:Y.Doc[]){for(let i=0;i<3;i++){docs.forEach(docToJSON);await Promise.resolve();const bytes=docs.map(d=>Y.encodeStateAsUpdate(d));for(const d of docs)for(const b of bytes)Y.applyUpdate(d,b,'net');}}
+async function settle(docs:Y.Doc[]){for(let i=0;i<3;i++){docs.forEach(docToJSON);await Promise.resolve();await Promise.resolve();const bytes=docs.map(d=>Y.encodeStateAsUpdate(d));for(const d of docs)for(const b of bytes)Y.applyUpdate(d,b,'net');}}
 test.each([false,true])('R4 sole survivor reclaims original id with repair already delivered=%s',async repair=>{
   const {docs,histories}=setup();const bytes=docs.map(d=>Y.encodeStateAsUpdate(d));docs.forEach(d=>bytes.forEach(b=>Y.applyUpdate(d,b,'net')));
   if(repair)await settle(docs);
@@ -32,11 +33,11 @@ test('R4 repeated online undo/redo uses bounded live alias fields, not a growing
   finally {histories.forEach(h=>h.destroy());docs.forEach(d=>d.destroy());}
 });
 
-test('R4 deleting a keeper among three online copies preserves both remaining aliases until one survives',async()=>{
+test('R4 deleting a keeper among three online copies keeps one original holder and resolves both remaining aliases',async()=>{
   const base=createSeededDoc([{id:'a',type:'paragraph',text:'copy'},{id:'z',type:'paragraph'}]);
   const docs=[10,20,30].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;moveBlock(d,'a',null,0);return d;});base.destroy();
   try {await settle(docs);const aliases=docToJSON(docs[0]).filter(b=>b.id!=='a'&&b.id!=='z').map(b=>b.id);
-    removeBlock(docs[0],'a');await settle(docs);expect(docToJSON(docs[0]).filter(b=>b.id!=='z').map(b=>b.id).sort()).toEqual(aliases.sort());
+    removeBlock(docs[0],'a');await settle(docs);expect(docToJSON(docs[0]).filter(b=>b.id==='a')).toHaveLength(1);for(const alias of aliases)expect(findBlock(docs[0],alias)).not.toBeNull();
     removeBlock(docs[0],aliases[0]);await settle(docs);expect(docToJSON(docs[0]).filter(b=>b.id!=='z').map(b=>b.id)).toEqual(['a']);expect(findBlock(docs[0],aliases[1])?.block).toBe(findBlock(docs[0],'a')?.block);
   } finally {docs.forEach(d=>d.destroy());}
 });

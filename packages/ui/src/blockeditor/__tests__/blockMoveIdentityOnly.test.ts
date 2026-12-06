@@ -1,3 +1,4 @@
+import {setIdentityRepairWritable} from '../model';
 import * as Y from 'yjs';
 import {expect, test} from 'vitest';
 import {createSeededDoc, rootBlocks, moveBlock, blockText, findBlock, docToJSON, encodeSnapshot, decodeSnapshot, removeBlock, setBlockProp, type BlockJSON} from '../model';
@@ -39,12 +40,12 @@ test('R1 four observers plus an offline replica use one repair writer and quiesc
   const a = seed(), b = seed(); a.clientID = 10; b.clientID = 20;
   moveBlock(a, 'T', null, 2); moveBlock(b, 'T', null, 0);
   const updates = [a,b].map(d => Y.encodeStateAsUpdate(d));
-  const docs = Array.from({length: 5}, (_, i) => { const doc = new Y.Doc(); updates.forEach(u => Y.applyUpdate(doc, u)); doc.clientID = 10 * (i + 1); return doc; });
+  const docs = Array.from({length: 5}, (_, i) => { const doc = new Y.Doc(); updates.forEach(u => Y.applyUpdate(doc, u)); doc.clientID = 10 * (i + 1); setIdentityRepairWritable(doc,true); return doc; });
   const active = docs.slice(0,4);
   let writes = 0; docs.forEach(doc => doc.on('update', (_u: Uint8Array, origin: unknown) => { if (origin === 'block-identity') writes++; }));
-  settle(active); await Promise.resolve(); settle(active);
+  settle(active); await Promise.resolve();await Promise.resolve(); settle(active);
   expect(writes).toBe(1);
-  settle(docs); await Promise.resolve(); settle(docs);
+  settle(docs); await Promise.resolve();await Promise.resolve(); settle(docs);
   expect(writes).toBe(1); expect(settle(docs)).toBe(0);
   docs.forEach(doc => expect(docToJSON(doc)).toEqual(docToJSON(docs[0])));
   [...docs,a,b].forEach(d => d.destroy());
@@ -65,7 +66,7 @@ for (const kind of ['cell','row'] as const) test(`R1 concurrent ${kind} moves re
   tableMergeCells(base,'table',{top:0,left:0,bottom:1,right:1});tableSplitCell(base,anchor);
   const grid = tableGrid(findBlock(base,'table')!.block);
   const row = blockId(grid.rows[0]), cell = blockId(grid.cells[0][1]!);
-  const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});
+  const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;setIdentityRepairWritable(d,true);return d;});
   docs.forEach((d,i)=>moveBlock(d,kind==='row'?row:cell,kind==='row'?'table':row,i));
   settle(docs);
   for(const doc of docs) {

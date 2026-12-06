@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import {expect} from 'vitest';
-import {createSeededDoc, docToJSON, moveBlock, insertBlock, findBlock, blockChildren, blockText, makeTable, type BlockJSON} from '../model';
+import {createSeededDoc, docToJSON, moveBlock, insertBlock, findBlock, blockChildren, blockText, makeTable, setIdentityRepairWritable, type BlockJSON} from '../model';
 import {assertNoHiddenLiveIds, assertStructure, binaryReload} from './replicaHarness';
 import {encodeSnapshot} from '../model';
 
@@ -59,25 +59,36 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
 export async function runOnlineIdentityFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, count=300): Promise<void> {
   const {removeBlock, rootBlocks} = await import('../model');
   const settle = async (docs:Y.Doc[]) => {
-    for(let i=0;i<3;i++){docs.forEach(docToJSON);await Promise.resolve();const updates=docs.map(d=>Y.encodeStateAsUpdate(d));docs.forEach(d=>updates.forEach(u=>Y.applyUpdate(d,u,'net')));}
+    for(let i=0;i<4;i++){docs.forEach(docToJSON);await Promise.resolve();await Promise.resolve();const updates=docs.map(d=>Y.encodeStateAsUpdate(d));docs.forEach(d=>updates.forEach(u=>Y.applyUpdate(d,u,'net')));}
     for(const doc of docs){assertNoHiddenLiveIds(doc);assertStructure(docToJSON(doc));expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));check?.(doc,docToJSON(doc));const fresh=binaryReload(encodeSnapshot(doc));expect(docToJSON(fresh)).toEqual(docToJSON(doc));check?.(fresh,docToJSON(fresh));fresh.destroy();}
   };
   const ids=(blocks:BlockJSON[]):string[]=>blocks.flatMap(b=>[b.id,...ids(b.children??[])]);
-  for(let seedNumber=1;seedNumber<=count;seedNumber++){
+  for(let seedNumber=1;seedNumber<=count;seedNumber++)for(const clients of [[10,20,30],[10,30,20],[20,10,30],[20,30,10],[30,10,20],[30,20,10]]){
     let state=seedNumber;const random=(n:number)=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)%n;};
     const base=createSeededDoc([{id:'T',type:'togglelist',children:Array.from({length:1+random(5)},(_,i)=>({id:`child${i}`,type:'togglelist',text:`child${i}`,children:[{id:`leaf${i}`,type:'paragraph',text:`seed${seedNumber}`}]}))},{id:'tail',type:'paragraph'}]);
-    const docs=[10,20].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});base.destroy();
-    const history=new Y.UndoManager(rootBlocks(docs[1]),{trackedOrigins:new Set(['local']),captureTimeout:0});
+    const docs=clients.map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;setIdentityRepairWritable(d,true);return d;});base.destroy();
+    const mover=clients[0]>clients[1]?0:1;
+    const history=new Y.UndoManager(rootBlocks(docs[mover]),{trackedOrigins:new Set(['local']),captureTimeout:0});
+    const observer=new Y.UndoManager(rootBlocks(docs[2]),{trackedOrigins:new Set(['local']),captureTimeout:0});
     try{
-      docs.forEach((d,i)=>moveBlock(d,'T',null,i?0:2));await settle(docs);
+      docs.slice(0,2).forEach((d,i)=>moveBlock(d,'T',null,i?0:2));await settle(docs);
       const copy=docToJSON(docs[1]).find(b=>b.type==='togglelist'&&b.id!=='T')!;const aliases=ids([copy]);
-      if(random(2))moveBlock(docs[1],copy.id,null,random(4));
+      if(random(2))moveBlock(docs[mover],copy.id,null,random(4));
       history.undo();await settle(docs);expect(ids(docToJSON(docs[0]))).toEqual(expect.arrayContaining(aliases));
       history.redo();await settle(docs);expect(ids(docToJSON(docs[0]))).toEqual(expect.arrayContaining(aliases));
+      // A fully online third party restores the aliased branch, even when its
+      // insertion client sorts before the keeper. Check both undo and redo.
+      removeBlock(docs[2],copy.id);await settle(docs);
+      observer.undo();await settle(docs);expect(ids(docToJSON(docs[0]))).toEqual(expect.arrayContaining(aliases));
+      observer.redo();await settle(docs);observer.undo();await settle(docs);
       removeBlock(docs[0],'T');await settle(docs);
       expect(docToJSON(docs[0]).filter(b=>b.type==='togglelist').map(b=>b.id)).toEqual(['T']);
       expect(findBlock(docs[0],copy.id)?.block).toBe(findBlock(docs[0],'T')?.block);
-    }catch(error){throw new Error(`online identity seed ${seedNumber}: ${String(error)}`);}
-    finally{history.destroy();docs.forEach(d=>d.destroy());}
+      // Reclaimed lineage is concurrently cloned again, carrying equal _a.
+      docs.slice(0,2).forEach((d,i)=>moveBlock(d,'T',null,i?0:2));await settle(docs);
+      removeBlock(docs[2],'T');await settle(docs);
+      expect(docToJSON(docs[0]).filter(b=>b.type==='togglelist')).toHaveLength(1);
+    }catch(error){throw new Error(`online identity seed ${seedNumber} clients ${clients}: ${String(error)}`);}
+    finally{history.destroy();observer.destroy();docs.forEach(d=>d.destroy());}
   }
 }

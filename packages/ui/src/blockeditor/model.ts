@@ -371,9 +371,14 @@ const observedDocs = new WeakSet<Y.Doc>();
 const resolvedCache = new WeakMap<Y.Doc, ReturnType<typeof liveBlockIdentities>>();
 type IdentityView = ReturnType<typeof liveBlockIdentities>;
 const identityWritable = new WeakMap<Y.Doc, boolean>();
-/** Hosts must set permission before exposing a loaded document to readers. */
+/** Repair is disabled by default. Only a host that can save may enable it. */
 export function setIdentityRepairWritable(doc: Y.Doc, writable: boolean): void {
+  const wasWritable = identityWritable.get(doc) === true;
   identityWritable.set(doc, writable);
+  if (writable && !wasWritable) {
+    const view = resolvedCache.get(doc);
+    if (view) queueIdentityRepair(doc, view);
+  }
   if (!writable) {
     const pending = pendingIdentity.get(doc);
     if (pending?.timer) clearTimeout(pending.timer);
@@ -382,7 +387,7 @@ export function setIdentityRepairWritable(doc: Y.Doc, writable: boolean): void {
 }
 const pendingIdentity = new WeakMap<Y.Doc, {plans: IdentityView[]; queued: boolean; running: boolean; timer?: ReturnType<typeof setTimeout>}>();
 function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
-  if (!view.renames || doc.isDestroyed || identityWritable.get(doc) === false) return;
+  if (!view.renames || doc.isDestroyed || identityWritable.get(doc) !== true) return;
   let pending = pendingIdentity.get(doc);
   if (!pending) { pending = {plans: [], queued: false, running: false}; pendingIdentity.set(doc, pending); }
   if (pending.running) return;
@@ -391,20 +396,24 @@ function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
   pending.queued = true;
   queueMicrotask(() => {
     pending!.queued = false;
-    if (doc.isDestroyed || identityWritable.get(doc) === false || pending!.running) return;
+    if (doc.isDestroyed || identityWritable.get(doc) !== true || pending!.running) return;
     if (doc._transaction) { queueIdentityRepair(doc, view); return; }
     const run = () => {
       pending!.timer = undefined;
-      if (doc.isDestroyed || identityWritable.get(doc) === false) return;
+      if (doc.isDestroyed || identityWritable.get(doc) !== true) return;
       pending!.running = true;
       try {
-        const plans = pending!.plans.splice(0);
-        for (const plan of plans) plan.repair();
+        pending!.plans.splice(0);
+        // Queued projections may predate undo alias restoration or deletion.
+        // Never persist a stale choice of the original-ID holder.
+        liveBlockIdentities(doc, blockIdentityTypes).repair();
       } finally { pending!.running = false; }
     };
     if (pending!.plans.some(plan => plan.writer === doc.clientID)) {
       if (pending!.timer) clearTimeout(pending!.timer);
-      run();
+      // Undo restores lineage aliases in its own microtask, outside the user
+      // transaction. Let that finish before electing aliases to persist.
+      queueMicrotask(run);
     } else if (!pending!.timer) {
       // The mover with the smallest insertion client writes first. Observers
       // wait for it; disconnected writers have a bounded, staggered backstop.
@@ -428,7 +437,7 @@ export function resolvedBlocks(doc: Y.Doc): IdentityView {
     doc.on('beforeObserverCalls', (transaction: Y.Transaction) => { if (!textOnly(transaction)) resolvedCache.delete(doc); });
     doc.on('afterTransaction', (transaction: Y.Transaction) => {
       if (textOnly(transaction) || (!transaction.changed.size && !transaction.deleteSet.clients.size)) return;
-      if (transaction.origin instanceof Y.UndoManager && beforeUndo && undoAliases && identityWritable.get(doc) !== false) {
+      if (transaction.origin instanceof Y.UndoManager && beforeUndo && undoAliases && identityWritable.get(doc) === true) {
         const removed = new Map<string, Array<string | undefined>>();
         for (const block of beforeUndo) if (block._item?.deleted) {
           const alias = undoAliases.get(blockInsertionIdentity(block));
@@ -452,7 +461,7 @@ export function resolvedBlocks(doc: Y.Doc): IdentityView {
           const block = item.content.getContent()[0];
           if (!item.deleted && block instanceof Y.Map && !restored.has(block)) restored.set(block, alias);
         });
-        queueMicrotask(() => { if (!doc.isDestroyed && identityWritable.get(doc) !== false) doc.transact(() => { for (const [block, alias] of restored) if (!block._item?.deleted && block.get('_a') !== alias) block.set('_a', alias); }, 'block-identity'); });
+        queueMicrotask(() => { if (!doc.isDestroyed && identityWritable.get(doc) === true) doc.transact(() => { for (const [block, alias] of restored) if (!block._item?.deleted && block.get('_a') !== alias) block.set('_a', alias); }, 'block-identity'); });
         beforeUndo = undefined; undoAliases = undefined;
       }
       if (!pendingIdentity.get(doc)?.running) {
@@ -591,10 +600,11 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
   } else {
 
     const view = b.doc ? resolvedBlocks(b.doc) : undefined;
-    const strip = (json: BlockJSON, node: BlockMap): NewBlock => ({...json,
-      id: freshIds ? undefined : String(node.get('id')),
-      [identityAlias]: freshIds ? undefined : view?.alias(node),
-      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node.get('id'))) ? false : undefined,
+    const strip = (json: BlockJSON, node?: BlockMap): NewBlock => ({...json,
+      // Synthetic table void cells have no physical node or lineage metadata.
+      id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
+      [identityAlias]: freshIds || !node ? undefined : view?.alias(node),
+      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,
       children: json.children?.map(child => strip(child, view?.node(child.id) as BlockMap)),
     });
     return strip(projectBlock(b, view), b);
@@ -1215,6 +1225,19 @@ export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 
       const target = findBlock(doc, targetId);
       if (!moved || !target || movedId === targetId) return;
       if (blockType(moved.block) === 'columns' || blockType(moved.block) === 'column') return;
+
+      // Identity resolution can select a different copy from main's first raw
+      // match. If that copy contains the destination, moving it would delete
+      // the destination array before insertion. Refuse this ambiguous drop.
+      // Keep the pre-existing non-conflict move/descendant contract separate.
+      for (let parent: unknown = target.block.parent; parent; parent = (parent as {parent?: unknown}).parent) {
+        if (parent !== moved.block) continue;
+        for (const {block} of walkBlocks(rootBlocks(doc))) {
+          if ((block !== moved.block && block.get('id') === moved.block.get('id')) ||
+              (block !== target.block && block.get('id') === target.block.get('id'))) return;
+        }
+        break;
+      }
 
       const movedJson = toJSONWithIds(moved.block, false);
       // The target sits inside a column → add a sibling column (cap at 4).

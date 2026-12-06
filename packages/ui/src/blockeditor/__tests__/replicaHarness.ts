@@ -69,6 +69,8 @@ export function assertNoHiddenLiveIds(doc: Y.Doc): void {
   const view = resolvedBlocks(doc);
   const visitRaw = (list: Y.Array<unknown>): void => {
     for (const b of list) if (b instanceof Y.Map) {
+      expect(visible.has(String(b.get('id'))), `live family ${b.get('id')} has no original-ID holder`).toBe(true);
+      expect(view.id(view.node(String(b.get('id')))!), 'original lookup addresses its canonical holder').toBe(String(b.get('id')));
       const projected = visible.get(view.id(b));
       expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
       // TBL-8 deterministic concurrent creation (including legacy IDs) is one logical cell.
