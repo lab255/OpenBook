@@ -541,6 +541,8 @@ const AGENT_MOVE_PLAN = `
       AND NOT ((b.place < b2.place AND a.place < a2.place) OR (b.place > b2.place AND a.place > a2.place))
   ) AS crosses
   FROM before b JOIN after a ON a.id = b.id`;
+/** Transaction-scoped advisory lock serializing token moves among root pages. */
+const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
 
 /**
@@ -2731,12 +2733,23 @@ export class PageStore {
     author?: Principal,
   ): Promise<StoredPage | null> {
     if (author?.verifiedVia === 'pat') {
-      // The plan read by the last `select` call is taken after the row locks, so
-      // every row it uses for the decision is stable until commit.
+      // Lock only what the decision reads and the write touches: the moved page,
+      // the destination parent, siblings whose position is rewritten, and siblings
+      // whose listing place relative to another can change (their mode decides).
+      // Stationary siblings that nothing passes stay unlocked, so a human save of
+      // another root page is not blocked. No weaker row lock would help for them:
+      // every UPDATE of a row takes NO KEY UPDATE, which already conflicts with
+      // FOR SHARE, and KEY SHARE excludes none of position, mode or trash changes.
+      // A concurrent human change to an unlocked sibling is a blind write to a row
+      // this move does not write, so the outcome equals this move followed by
+      // that change. Token moves decide from
+      // what they read, so two of them in one parent must not interleave: the
+      // parent row lock does that below a page, the advisory lock at the root.
+      // The plan kept from the last `select` call is read after the row locks.
       let plan: AgentMovePlanRow[] = [];
       return this.withAgentEditLocks(async (tx) => {
         plan = await tx.query<AgentMovePlanRow>(AGENT_MOVE_PLAN, [id, parentId, orderedIds]);
-        const pages = [id, ...plan.map(row => row.id)];
+        const pages = [id, ...plan.filter(row => row.written || row.crosses).map(row => row.id)];
         if (parentId) pages.push(parentId);
         return {pages, databases: [], policy: [id, ...plan.filter(row => row.crosses).map(row => row.id)]};
       }, async (store, policy) => {
@@ -2766,7 +2779,7 @@ export class PageStore {
           );
         }
         return store.getPage(id);
-      });
+      }, parentId === null);
     }
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never
     // the DESTINATION parent — splicing a foreign page into the ledger subtree
@@ -2987,6 +3000,7 @@ export class PageStore {
   private async withAgentEditLocks<T>(
     select: (tx: Db) => Promise<{pages: string[]; databases: string[]; policy: string[]}>,
     write: (store: PageStore, policy: string[]) => Promise<T>,
+    serializeRootOrder = false,
   ): Promise<T> {
     const changed = Symbol('agent edit membership changed');
     const normalized = (set: {pages: string[]; databases: string[]; policy: string[]}) => ({
@@ -2998,6 +3012,8 @@ export class PageStore {
         return await this.db.begin(async (tx) => {
           await tx.query('INSERT INTO settings (key, value) VALUES (\'instance\', \'{}\'::jsonb) ON CONFLICT (key) DO NOTHING');
           await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
+          // Root siblings have no parent row to lock; see the token branch of movePage.
+          if (serializeRootOrder) await tx.query('SELECT pg_advisory_xact_lock($1)', [AGENT_ROOT_ORDER_LOCK]);
           const before = normalized(await select(tx));
           // Every PAT operation acquires categories and UUIDs in this order.
           await tx.query('SELECT id FROM databases WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.databases]);

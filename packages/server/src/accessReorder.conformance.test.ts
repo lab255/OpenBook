@@ -143,3 +143,27 @@ test('Y1 generated tied sibling orders preserve the relative listing order of no
   expect(seen.refused).toBeGreaterThan(10);
   expect(seen.reordered).toBeGreaterThan(0);
 });
+
+test('Y3 a root move locks the moved page and rewritten siblings, not stationary roots', async () => {
+  const [stationary, shifted, moved] = [await f.page(), await f.page(), await f.page()];
+  await f.store.movePage(moved.id, null, [stationary.id, shifted.id, moved.id]);
+  await f.store.setPageAgentEdits(moved.id, 'direct');
+  type Db = import('./db').Db;
+  const locked: string[] = [];
+  let advisory = 0;
+  const wrap = (db: Db): Db => ({
+    query: async (sql, params) => {
+      if (sql.startsWith('SELECT id FROM pages WHERE id = ANY') && sql.includes('FOR UPDATE')) locked.push(...params![0] as string[]);
+      if (sql.includes('pg_advisory_xact_lock')) advisory++;
+      return db.query(sql, params);
+    }, begin: (fn, options) => db.begin(tx => fn(wrap(tx)), options), close: () => db.close(),
+  });
+  // The supplied order names the stationary root at its unchanged index.
+  await new PageStore(wrap(f.db)).movePage(moved.id, null, [stationary.id, moved.id, shifted.id], {
+    kind: 'user', name: 'agent', subject: 'https://account.book.pub#owner', issuer: 'https://account.book.pub', verifiedVia: 'pat',
+  });
+  expect([...new Set(locked)].sort()).toEqual([moved.id, shifted.id].sort());
+  expect(advisory).toBe(1);
+  const roots = (await new PageStore(f.db).listPages()).filter(p => p.parentId == null).map(p => p.id);
+  expect(roots.filter(key => [stationary.id, shifted.id, moved.id].includes(key))).toEqual([stationary.id, moved.id, shifted.id]);
+});

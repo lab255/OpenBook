@@ -106,32 +106,89 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
     }
   }
 
-  test('an unrelated human page save completes while token trash is paused', async () => {
+  for (const operation of ['trash', 'root move'] as const) {
+    test(`an unrelated human page save completes while token ${operation} is paused`, async () => {
+      const setup = new PageStore(fixture.db);
+      await setup.updateInstanceConfig({agentEdits: 'direct'});
+      const root = await setup.upsertPage({data: emptyPageSnapshot()});
+      const unrelated = await setup.upsertPage({data: emptyPageSnapshot()});
+      const shifted = await setup.upsertPage({data: emptyPageSnapshot()});
+      await setup.movePage(root.id, null, [unrelated.id, shifted.id, root.id]);
+      const [tokenDb, humanDb] = await fixture.participants(2);
+      const barrier = createBarrier(2);
+      const faults: unknown[] = [];
+      const store = new PageStore(withQueryBarrier(tokenDb, {
+        barrier, matches: sql => sql.includes('SELECT id, agent_edits FROM affected'),
+        rendezvous: 'after-query', rendezvousTimeoutMs: 10_000, harnessFaults: faults,
+      }));
+      // The root move renumbers `shifted` and names `unrelated` at its unchanged
+      // index: the unrelated root is in the supplied order yet must stay unlocked.
+      const pending = operation === 'trash' ? store.deletePage(root.id, token)
+        : store.movePage(root.id, null, [unrelated.id, root.id, shifted.id], token);
+      let saving: Promise<unknown> | undefined;
+      let saved = false;
+      try {
+        await until(async () => barrier.arrived === 1, 'token policy read');
+        saving = new PageStore(humanDb).upsertPage({id: unrelated.id, name: 'human saved', data: emptyPageSnapshot()})
+          .then(() => { saved = true; });
+        await until(async () => saved, 'unrelated human save commits before token is released');
+        expect((await new PageStore(fixture.db).getPage(unrelated.id))?.name).toBe('human saved');
+      } finally {
+        await barrier.arriveAndWait();
+        await Promise.allSettled([pending, ...(saving ? [saving] : [])]);
+      }
+      expect(await pending).toBeTruthy();
+      expect(faults).toEqual([]);
+      if (operation === 'root move') {
+        const roots = (await new PageStore(fixture.db).listPages()).filter(page => page.parentId == null).map(page => page.id);
+        expect(roots).toEqual([unrelated.id, root.id, shifted.id]);
+      }
+    });
+  }
+
+  test('Y3 two token root moves that each keep suggest siblings in order cannot combine into a swap', async () => {
+    // Root siblings have no parent row. Each move alone passes nothing: the first
+    // pulls q down to 1 (p is at 0), the second pushes p up to 2 (q is at 20).
+    // Their row sets are disjoint, so only the root-order lock keeps the second
+    // from deciding on the order the first is about to change.
     const setup = new PageStore(fixture.db);
     await setup.updateInstanceConfig({agentEdits: 'direct'});
-    const root = await setup.upsertPage({data: emptyPageSnapshot()});
-    const unrelated = await setup.upsertPage({data: emptyPageSnapshot()});
-    const [tokenDb, humanDb] = await fixture.participants(2);
+    const [a0, p, q, x1, x2] = [
+      await setup.upsertPage({data: emptyPageSnapshot()}), await setup.upsertPage({data: emptyPageSnapshot()}),
+      await setup.upsertPage({data: emptyPageSnapshot()}), await setup.upsertPage({data: emptyPageSnapshot()}),
+      await setup.upsertPage({data: emptyPageSnapshot()}),
+    ];
+    for (const [page, position] of [[a0, -3], [p, 0], [q, 20], [x1, 30], [x2, 31]] as const) {
+      await fixture.db.query('UPDATE pages SET position = $2 WHERE id = $1', [page.id, position]);
+    }
+    await setup.setPageAgentEdits(p.id, 'suggest');
+    await setup.setPageAgentEdits(q.id, 'suggest');
+    const [firstDb, secondDb] = await fixture.participants(2);
+    const [{pid: secondPid}] = await secondDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
     const barrier = createBarrier(2);
     const faults: unknown[] = [];
-    const store = new PageStore(withQueryBarrier(tokenDb, {
+    const first = new PageStore(withQueryBarrier(firstDb, {
       barrier, matches: sql => sql.includes('SELECT id, agent_edits FROM affected'),
       rendezvous: 'after-query', rendezvousTimeoutMs: 10_000, harnessFaults: faults,
-    }));
-    const pending = store.deletePage(root.id, token);
-    let saving: Promise<unknown> | undefined;
-    let saved = false;
+    })).movePage(x1.id, null, [x1.id, q.id], token).then(() => 200);
+    let second: Promise<number> | undefined;
+    let secondFinished = false;
     try {
-      await until(async () => barrier.arrived === 1, 'token policy read');
-      saving = new PageStore(humanDb).upsertPage({id: unrelated.id, name: 'human saved', data: emptyPageSnapshot()})
-        .then(() => { saved = true; });
-      await until(async () => saved, 'unrelated human save commits before token is released');
-      expect((await new PageStore(fixture.db).getPage(unrelated.id))?.name).toBe('human saved');
+      await until(async () => barrier.arrived === 1, 'first token move reaches its policy read');
+      second = new PageStore(secondDb).movePage(x2.id, null, [a0.id, x2.id, p.id], token).then(() => 200, (error: unknown) => {
+        if (typeof error === 'object' && error !== null && 'status' in error && error.status === 403) return 403;
+        throw error;
+      }).finally(() => { secondFinished = true; });
+      expect(await blockedOrFinished(fixture.db, secondPid, () => secondFinished),
+        'second token root move must wait for the first').toBe(true);
     } finally {
       await barrier.arriveAndWait();
-      await Promise.allSettled([pending, ...(saving ? [saving] : [])]);
+      await Promise.allSettled([first, ...(second ? [second] : [])]);
     }
-    expect(await pending).toBe(true);
+    expect(await first).toBe(200);
+    expect(await second).toBe(403);
     expect(faults).toEqual([]);
+    const roots = (await new PageStore(fixture.db).listPages()).map(page => page.id);
+    expect(roots.indexOf(p.id)).toBeLessThan(roots.indexOf(q.id));
   });
 });
