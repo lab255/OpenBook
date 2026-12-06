@@ -2,6 +2,8 @@ import {afterEach, expect, test, vi} from 'vitest';
 import * as Y from 'yjs';
 import {connectPageSaver} from '../saver';
 import {registerLocalHistory} from '../localHistoryOrigin';
+import {blockText, createDoc, findBlock, type BlockDocSnapshot} from '../model';
+import {projectBlockPageSnapshot} from '../saveProjection';
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -103,22 +105,26 @@ test('C5 S3 unchanged capture completion does not reconstruct a coverage documen
   doc.destroy();
 });
 
-test.each([false, true])('C5 S3 mid-flight type then undo preserves the JSON skip (self-echo=%s)', async selfEcho => {
+test.each([false, true])('C5 S3 mid-flight type then undo uses the production binary projection (self-echo=%s)', async selfEcho => {
   vi.useFakeTimers();
-  const doc = new Y.Doc();
+  const doc = createDoc([{id: 'p', type: 'paragraph', text: ''}]);
+  const text = blockText(findBlock(doc, 'p')!.block)!;
   const first = deferred();
+  const captured = deferred();
   const repairFlags: boolean[] = [];
+  const updates: string[] = [];
   let lastJson = '';
   let puts = 0;
   let durable = Y.encodeStateAsUpdate(doc);
   const connection = connectPageSaver(doc, null, {canWrite: true, async save(options) {
     repairFlags.push(options?.repair ?? false);
-    // Adapter's identical-JSON contract: binary coverage must not turn an
-    // ordinary net-zero edit into a forced write. Component skip is tested separately.
-    const json = JSON.stringify({text: doc.getText('text').toString()});
+    const projected = await projectBlockPageSnapshot(doc, {editorjs: {blocks: []}, values: [], names: []});
+    updates.push((projected.blockdoc as BlockDocSnapshot).update);
+    const json = JSON.stringify(projected);
     if (!options?.repair && json === lastJson) return;
-    const snapshot = Y.encodeStateAsUpdate(doc);
-    if (++puts === 1) await first.promise;
+    const snapshot = Uint8Array.from(atob((projected.blockdoc as BlockDocSnapshot).update), char => char.charCodeAt(0));
+    options?.onCaptured?.(snapshot);
+    if (++puts === 1) { captured.resolve(); await first.promise; }
     durable = snapshot;
     lastJson = json;
     if (selfEcho) {
@@ -126,21 +132,25 @@ test.each([false, true])('C5 S3 mid-flight type then undo preserves the JSON ski
       connection.observeServerSnapshot(snapshot);
     }
   }});
-  doc.getText('text').insert(0, 'a');
+  text.insert(0, 'a');
   await vi.advanceTimersByTimeAsync(600);
-  const undo = new Y.UndoManager(doc.getText('text'), {trackedOrigins: new Set(['local'])});
+  await captured.promise;
+  const undo = new Y.UndoManager(text, {trackedOrigins: new Set(['local'])});
   const unregister = registerLocalHistory(doc, undo);
-  doc.transact(() => doc.getText('text').insert(1, 'b'), 'local');
+  doc.transact(() => text.insert(1, 'b'), 'local');
   undo.undo();
   first.resolve();
   await vi.advanceTimersByTimeAsync(1200);
   expect(repairFlags).toEqual([false, false]);
-  expect(puts).toBe(1);
+  // Text is unchanged, but the real JSON embeds a different binary history.
+  expect(text.toString()).toBe('a');
+  expect(updates[1]).not.toBe(updates[0]);
+  expect(puts).toBe(2);
   unregister();
   undo.destroy();
   const reload = new Y.Doc();
   Y.applyUpdate(reload, durable);
-  expect(reload.getText('text').toString()).toBe(doc.getText('text').toString());
+  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe(text.toString());
   connection.disconnect();
   reload.destroy();
   doc.destroy();

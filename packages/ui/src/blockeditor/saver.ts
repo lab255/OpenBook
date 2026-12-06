@@ -154,6 +154,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let lastBusy = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let backstopTimer: ReturnType<typeof setTimeout> | null = null;
+  let backstopCooldownExtended = false;
 
   const states = (): Map<number, AwarenessState> =>
     (awareness ? awareness.getStates() : new Map()) as Map<number, AwarenessState>;
@@ -192,8 +193,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   const armBackstop = (): void => {
     if (disposed || !opts.canWrite || saver || backstopTimer || !unconfirmedLocal()) return;
+    const delay = Math.max(backstopMs, retryAt - Date.now());
+    backstopCooldownExtended = delay > backstopMs;
     backstopTimer = setTimeout(() => {
       backstopTimer = null;
+      backstopCooldownExtended = false;
       // The elected saver hasn't confirmed persisting our edits within the grace window
       // (degraded relay / stalled saver). Save our own so they reach the store — never
       // lose an edit to a dead relay. Re-arm while still unconfirmed.
@@ -202,7 +206,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         armBackstop();
       }
       refreshStatus();
-    }, Math.max(backstopMs, retryAt - Date.now()));
+    }, delay);
   };
 
   const dispatchSave = (): void => {
@@ -289,26 +293,29 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
     if (disposed) return;
     updateVersion++;
-    const local = isLocalEditOrigin(doc, origin) || origin == null;
-    if (local) {
-      localEditVersion++;
-      // Only pure repair retries back off. Fresh typing starts an ordinary save
-      // at the usual debounce/backstop, even after a prolonged repair outage.
-      repairFailures = 0;
-      retryAt = 0;
-      if (backstopTimer) clearTimeout(backstopTimer);
-      backstopTimer = null;
-    }
-    // Full snapshot coverage is checked by observeServerSnapshot, including no-op merges.
+    const local = isLocalEditOrigin(doc, origin) || origin == null ||
+      (origin instanceof Y.UndoManager && origin.doc === doc);
+    if (local) localEditVersion++;
+    // Server merges are already durable; every other update is fresh unsaved
+    // work, whether authored here or relayed by another editor.
     if (origin === 'server') {
       refreshStatus();
       return;
+    }
+    repairFailures = 0;
+    retryAt = 0;
+    // Preserve the first-edit deadline of an ordinary backstop. Only shorten a
+    // timer extended by repair cooldown; sustained typing must not postpone it.
+    if (backstopTimer && backstopCooldownExtended) {
+      clearTimeout(backstopTimer);
+      backstopTimer = null;
+      backstopCooldownExtended = false;
     }
     dirty = true; // local / relayed 'net' / sibling 'bc-remote' — converged content advanced
     if (saver) {
       // The single saver persists the converged doc whoever authored the change.
       scheduleDebounced();
-    } else if (local) {
+    } else if (local || repairNeeded) {
       // Our own edit while a peer is the saver: the relay carries it to the saver who
       // persists it; we only arm the backstop in case that confirmation never arrives.
       armBackstop();
@@ -344,8 +351,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }
     // A fresh `saved` SV from the saver may now confirm (or no longer cover) our edits.
     if (!saver) {
-      if (!unconfirmedLocal() && backstopTimer) {
-        clearTimeout(backstopTimer);
+      if (!unconfirmedLocal()) {
+        // Keep the local generation bookkeeping aligned with the same saver
+        // confirmation that stands down the backstop and the Saved indicator.
+        persistedLocalVersion = localEditVersion;
+        if (backstopTimer) clearTimeout(backstopTimer);
         backstopTimer = null;
       } else {
         armBackstop();

@@ -268,6 +268,7 @@ test('C5 explores repair PUTs interleaved with the R1 late edit and teardown', a
   }, {maxSchedules: 500, stopOnFailure: false});
   expect(result.complete).toBe(true);
   expect(result.failures).toEqual([]);
-  expect(r1Orders).toBeGreaterThan(0);
+  expect(result.schedules).toBe(35);
+  expect(r1Orders).toBe(5);
   console.info('C5 explored repair PUTs', {schedules: result.schedules, r1Orders, maxPuts});
 }, 30_000);
