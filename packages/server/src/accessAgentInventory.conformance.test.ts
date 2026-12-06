@@ -66,6 +66,7 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
     update, clientId, parentId: null, orderedIds: [b.id, a.id], query: '', sv: 'AA==',
   };
   if (route.path.endsWith('/awareness')) body.update = presence;
+  let priorTrashStamp: string | undefined;
   let descendant: Awaited<ReturnType<typeof f.page>> | undefined;
   if (['move-suggest-descendants', 'previously-trashed-child', 'non-direct-descendant'].includes(decision.fixture)) {
     await f.store.setPageAgentEdits(page.id, 'direct');
@@ -77,6 +78,7 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
       await f.store.deletePage(descendant.id);
       // Make the earlier batch unambiguous even on millisecond-clock PGlite.
       await f.db.query('UPDATE pages SET deleted_at = deleted_at - interval \'1 second\' WHERE id = $1', [descendant.id]);
+      priorTrashStamp = (await f.db.query<{stamp: string}>('SELECT deleted_at::text AS stamp FROM pages WHERE id = $1', [descendant.id]))[0].stamp;
     }
     if (decision.fixture === 'move-suggest-descendants') {
       const parent = await f.page();
@@ -116,7 +118,12 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
   const label = `${route.method} ${route.path}: ${decision.fixture}: ${text}`;
   if (descendant) {
     if (decision.fixture === 'non-direct-descendant') expect(text).not.toContain(descendant.id);
-    if (decision.fixture === 'previously-trashed-child') expect(await f.store.getPage(descendant.id)).toBeNull();
+    if (decision.fixture === 'previously-trashed-child') {
+      expect(await f.store.getPage(descendant.id)).toBeNull();
+      const [row] = await f.db.query<{stamp: string}>('SELECT deleted_at::text AS stamp FROM pages WHERE id = $1', [descendant.id]);
+      expect(priorTrashStamp).toBeDefined();
+      expect(row.stamp).toBe(priorTrashStamp);
+    }
     if (decision.fixture === 'move-suggest-descendants') {
       const reloaded = await f.store.getPage(descendant.id);
       expect(reloaded?.parentId).toBe(page.id);
