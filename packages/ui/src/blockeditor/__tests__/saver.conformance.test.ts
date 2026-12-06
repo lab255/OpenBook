@@ -52,6 +52,7 @@ function partitionedClients(count = 2) {
       // Whole-page notifications arrive, but partitioned relay/awareness does
       // not. Every full snapshot is checked even when its merge emits no update.
       docs.forEach((doc, id) => {
+        if (id === client.id) return; // HTTP response may suppress the writer's SSE echo
         Y.applyUpdate(doc, snapshot, 'server');
         connections[id].observeServerSnapshot(snapshot);
       });

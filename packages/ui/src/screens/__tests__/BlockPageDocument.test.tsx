@@ -1,13 +1,14 @@
 import React from 'react';
 import {act, cleanup, render, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import type {DataClient, PageSnapshot} from '@book.dev/sdk';
+import {appendTextToSnapshot, type DataClient, type PageSnapshot} from '@book.dev/sdk';
 import type * as Y from 'yjs';
 import type {ConnectSaverOptions} from '@/blockeditor/saver';
-import {blockText, createDoc, findBlock} from '@/blockeditor/model';
+import {blockText, createDoc, findBlock, decodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {pageSaveStatus} from '@/lib/pageSaveStatus';
 
+let realSaver = false;
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
@@ -37,12 +38,16 @@ vi.mock('@/blockeditor/BlockEditor', () => ({
   },
 }));
 
-vi.mock('@/blockeditor/saver', () => ({
-  connectPageSaver: (_doc: Y.Doc, _awareness: unknown, options: ConnectSaverOptions) => {
-    saverOptions = options;
-    return {disconnect: vi.fn(), isSaver: () => true, observeServerSnapshot};
-  },
-}));
+vi.mock('@/blockeditor/saver', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/blockeditor/saver')>();
+  return {
+    connectPageSaver: (doc: Y.Doc, _awareness: unknown, options: ConnectSaverOptions) => {
+      saverOptions = options;
+      if (realSaver) return actual.connectPageSaver(doc, null, {...options, debounceMs: 10});
+      return {disconnect: vi.fn(), isSaver: () => true, observeServerSnapshot};
+    },
+  };
+});
 
 vi.mock('@/blockeditor/provider', () => ({
   connectBroadcast: () => ({disconnect: vi.fn()}),
@@ -127,6 +132,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 }
 
 beforeEach(() => {
+  realSaver = false;
   observeServerSnapshot.mockClear();
   loadedDoc = null;
   saverOptions = null;
@@ -204,7 +210,9 @@ describe('BlockPageDocument save checkpoint', () => {
     const initial = await snapshotWithParagraph('retained');
     const onSave = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
     await renderDocument('repair-page', initial, onSave);
-    await act(async () => { await saverOptions!.save({repair: true}); });
+    const onCaptured = vi.fn();
+    await act(async () => { await saverOptions!.save({repair: true, onCaptured}); });
+    expect(btoa(String.fromCharCode(...onCaptured.mock.calls[0][0]))).toBe((onSave.mock.calls[0][0].blockdoc as BlockDocSnapshot).update);
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0][0]).toEqual(initial);
   });
@@ -222,6 +230,34 @@ describe('BlockPageDocument save checkpoint', () => {
     const bytes = observeServerSnapshot.mock.calls[0][0] as Uint8Array;
     const blockdoc = initial.blockdoc as {update: string};
     expect(btoa(String.fromCharCode(...bytes))).toBe(blockdoc.update);
+  });
+
+  it('KNOWN VIOLATION C5-JSON stale JSON-only agent append loses a confirmed edit on reload', async () => {
+    realSaver = true;
+    const initial = await snapshotWithParagraph('base');
+    const staleAgentWrite = appendTextToSnapshot(initial, 'agent addition', 'agent');
+    let durable = initial;
+    const onSave = vi.fn(async (snapshot: PageSnapshot) => { durable = snapshot; });
+    const onLoad = () => Promise.resolve(initial);
+    const view = render(<BlockPageDocument pageId="json-page" onLoad={onLoad} onSave={onSave} />);
+    await waitFor(() => expect(loadedDoc).not.toBeNull());
+    act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' user edit'); });
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const confirmed = decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+    expect(blockText(findBlock(confirmed, 'p')!.block)!.toString()).toBe('base user edit');
+    confirmed.destroy();
+    durable = staleAgentWrite;
+    view.rerender(<BlockPageDocument pageId="json-page" onLoad={onLoad} onSave={onSave}
+      incoming={{version: 1, data: staleAgentWrite}} />);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const reload = decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+    try {
+      expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base');
+      expect(onSave).toHaveBeenCalledTimes(1); // no repair PUT
+      expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('base user edit');
+      expect(findBlock(loadedDoc!, 'agent-0')).toBeNull(); // live doc did not adopt agent JSON
+      expect(blockText(findBlock(reload, 'agent-0')!.block)!.toString()).toBe('agent addition');
+    } finally { reload.destroy(); }
   });
 
 });
