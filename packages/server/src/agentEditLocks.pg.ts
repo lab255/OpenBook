@@ -116,6 +116,93 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
     }
   }
 
+  // Y2: one race per lock, both orders. The instance-default cases wait only on
+  // the settings row (FOR SHARE); the row-creation cases wait only on the
+  // database row (the new row's foreign key takes KEY SHARE on it); the
+  // child-creation case waits on the parent page row. The Idempotency-Key case
+  // runs the same locks inside the request's outer transaction (a savepoint).
+  for (const scenario of ['instance-default', 'row-created', 'child-created', 'hosted-row-created', 'idempotency-savepoint'] as const) {
+    for (const changeFirst of [false, true]) {
+      test(`Y2 ${scenario}, changeFirst=${changeFirst}`, async () => {
+        const setup = new PageStore(fixture.db);
+        const changesDefault = scenario === 'instance-default' || scenario === 'idempotency-savepoint';
+        await setup.updateInstanceConfig({agentEdits: changesDefault ? 'direct' : 'suggest', ownerSubject: token.subject});
+        const root = await setup.upsertPage({data: emptyPageSnapshot()});
+        await setup.setPageAgentEdits(root.id, 'direct');
+        const database = scenario === 'row-created' || scenario === 'hosted-row-created'
+          ? await setup.createDatabase({pageId: root.id}) : null;
+        const child = database ? await setup.createRow(database.id, {}) : await setup.upsertPage({parentId: root.id, data: emptyPageSnapshot()});
+        if (!changesDefault) await setup.setPageAgentEdits(child.id, 'direct');
+        const second = database ? await setup.createRow(database.id, {}) : null;
+        if (second) await setup.setPageAgentEdits(second.id, 'direct');
+        const [operationDb, changeDb] = await fixture.participants(2);
+        const [{pid: operationPid}] = await operationDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const [{pid: changePid}] = await changeDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const barrier = createBarrier(2);
+        const faults: unknown[] = [];
+        const wrapped = withQueryBarrier(changeFirst ? changeDb : operationDb, {
+          barrier, matches: sql => changeFirst ? (changesDefault ? sql.startsWith('UPDATE settings SET value') : sql.includes('INSERT INTO pages'))
+            : sql.includes('SELECT id, agent_edits FROM affected'),
+          rendezvous: 'after-query', rendezvousTimeoutMs: 10_000, harnessFaults: faults,
+        });
+        let depthSeen = 0;
+        const nesting = (db: Db, depth = 0): Db => ({query: (sql, args) => db.query(sql, args), close: () => db.close(),
+          begin: (fn, options) => db.begin(tx => { depthSeen = Math.max(depthSeen, depth + 1); return fn(nesting(tx, depth + 1)); }, options),
+        });
+        const operation = new PageStore(nesting(changeFirst ? operationDb : wrapped));
+        const change = changeFirst ? wrapped : changeDb;
+        const app = createApp(operation, undefined, new PageHub());
+        let credential = '';
+        if (scenario === 'idempotency-savepoint') credential = await mintPat(setup);
+        let operationFinished = false;
+        let changeFinished = false;
+        let newId: string | undefined;
+        const mutate = async () => {
+          try {
+            if (scenario === 'idempotency-savepoint') return (await app.request(`/api/pages/${root.id}`, {
+              method: 'DELETE', headers: {Authorization: `Bearer ${credential}`, 'Idempotency-Key': '018f90d8-4b62-7c31-9a2f-62c4d5ea3f17'},
+            })).status;
+            if (scenario === 'row-created') await operation.reorderRows(database!.id, [second!.id, child.id], token);
+            else await operation.deletePage(root.id, token);
+            return 200;
+          } catch (error) {
+            if (typeof error === 'object' && error !== null && 'status' in error && error.status === 403) return 403;
+            throw error;
+          } finally { operationFinished = true; }
+        };
+        const alter = async () => {
+          try {
+            await change.begin(async tx => {
+              const store = new PageStore(tx);
+              if (changesDefault) await store.updateInstanceConfig({agentEdits: 'suggest'});
+              else newId = (database ? await store.createRow(database.id, {})
+                : await store.upsertPage({parentId: root.id, data: emptyPageSnapshot()})).id;
+            });
+          } finally { changeFinished = true; }
+        };
+        const first = changeFirst ? alter() : mutate();
+        let secondCall: Promise<unknown> | undefined;
+        try {
+          await until(async () => barrier.arrived === 1, 'first creation/default participant reaches barrier');
+          secondCall = changeFirst ? mutate() : alter();
+          expect(await blockedOrFinished(fixture.db, changeFirst ? operationPid : changePid,
+            () => changeFirst ? operationFinished : changeFinished), 'creation/default change must wait for its own protecting lock').toBe(true);
+        } finally {
+          await barrier.arriveAndWait();
+          await Promise.allSettled([first, ...(secondCall ? [secondCall] : [])]);
+        }
+        expect(await (changeFirst ? secondCall : first)).toBe(changeFirst ? 403 : scenario === 'idempotency-savepoint' ? 204 : 200);
+        expect(faults).toEqual([]);
+        if (scenario === 'idempotency-savepoint') expect(depthSeen).toBeGreaterThanOrEqual(2);
+        const reload = new PageStore(fixture.db);
+        if (scenario === 'row-created') expect((await reload.listRows(database!.id)).map(r => r.id)).toEqual(
+          changeFirst ? [child.id, second!.id, newId] : [second!.id, child.id, newId]);
+        else expect(Boolean(await reload.getPage(root.id))).toBe(changeFirst);
+        if (newId) expect((await fixture.db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = $1', [newId]))[0].deleted_at).toBeNull();
+      });
+    }
+  }
+
   for (const operation of ['trash', 'root move'] as const) {
     test(`an unrelated human page save completes while token ${operation} is paused`, async () => {
       const setup = new PageStore(fixture.db);
