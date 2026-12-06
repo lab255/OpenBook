@@ -349,6 +349,7 @@ class IdempotencyClaimNotVisibleError extends Error {
 interface PageStoreSharedState {
   conflictCopiesMinted: number;
   accessGeneration: number;
+  agentTokenRevocations: Set<(id: string) => void>;
   ledgerIdsCache: LedgerIds | undefined;
 }
 
@@ -972,6 +973,7 @@ export class PageStore {
     private readonly sharedState: PageStoreSharedState = {
       conflictCopiesMinted: 0,
       accessGeneration: 0,
+      agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
     },
   ) {}
@@ -3955,6 +3957,23 @@ export class PageStore {
     );
   }
 
+  /** Fresh durable credential state for an already authenticated stream. Never cached. */
+  async getStreamAgentToken(id: string): Promise<AgentTokenMeta | null> {
+    const rows = await this.db.query<AgentTokenDbRow>(
+      `SELECT id, name, preview, subject, issuer, scope, created_by, created_at,
+              expires_at, last_used_at, revoked_at, remote_ok
+       FROM agent_tokens WHERE id = $1 AND revoked_at IS NULL
+         AND (expires_at IS NULL OR expires_at > now())`, [id],
+    );
+    return rows.length ? agentTokenMetaFromRow(rows[0]) : null;
+  }
+
+  /** Local eager termination; remote processes also recheck the durable row per event. */
+  onAgentTokenRevoked(listener: (id: string) => void): () => void {
+    this.sharedState.agentTokenRevocations.add(listener);
+    return () => { this.sharedState.agentTokenRevocations.delete(listener); };
+  }
+
   /** Revoke a token by id (sets `revoked_at`; the row lingers for provenance).
    *  Returns `true` when a not-yet-revoked row was revoked. */
   async revokeAgentToken(id: string): Promise<boolean> {
@@ -3962,6 +3981,9 @@ export class PageStore {
       'UPDATE agent_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING id',
       [id],
     );
+    if (rows.length) {
+      for (const listener of this.sharedState.agentTokenRevocations) listener(id);
+    }
     return rows.length > 0;
   }
 

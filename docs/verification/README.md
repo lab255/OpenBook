@@ -235,7 +235,7 @@ read the code before relying on them.
 | A7 | **Route inventory.** Every registered route declares its gate, and the declared gate is the observed behaviour. | L0 | L3 | No test enumerates routes today; each handler calls its gate by hand. |
 | A8 | An agent token never reaches sharing, policy or admin routes. | L1, weak | L3 | The existing test's helper appears to send every listed request as a GET. |
 | A9 | Unlisted pages never appear in any enumeration for an unprivileged caller. | L1 | L3 | |
-| A10 | Revocation is immediate, including on streams that are already open. | L1 requests only, suspected | L2 + reproduction | The principal is fixed at connect. |
+| A10 | Revocation is immediate, including on streams that are already open. | L1 real-handler races | L2 + reproduction | PAT streams recheck durable credentials per event; local revoke closes eagerly, remote idle streams poll within one second. Expiry and scope changes close streams. |
 | A11 | Trashing a page grants nobody access beyond the page's own decision. | L1 | L3 | Originally worded "a trashed page is unreachable on every sub-route". That contradicts the documented design: the decision deliberately ignores trash state so restore and history work. Whether a writer may still *write* to a trashed page is an owner decision. |
 | A12 | A subtree operation (trash, restore, purge, move) never acts on a page the caller could not act on directly. | L0, suspected | decision | There is no permission inheritance, so a child can be stricter than its parent. Needs an owner ruling on intended behaviour before it is an invariant. |
 | A13 | A form capability grants exactly one row-create or upload-staging operation, and every denial is byte-identical. | L1 | L3 | |
@@ -312,7 +312,7 @@ shipped clients.
 |---------|--------------|-----------|------|
 | C1-MOVE | Two concurrent moves of one block (drag, indent, outdent, multi-drag, side-drop) leave the block in the document twice with the same id. Converged, survives reload. Id-addressed operations then act on the wrong copy. | Default; one offline or poll-mode client is enough | VER-4 |
 | C5 | A later stale whole-page save removes an edit that was already saved, and the save election never repairs it. | Default; clients that cannot see each other, or any stale whole-page write | VER-3 |
-| A10 | A revoked agent token keeps receiving frames on a stream opened before revocation, on the page stream and the library stream. | Default, for a token holder with an open stream | VER-5 |
+| A10 (fixed) | PAT streams close on revocation/expiry/scope change; durable per-event checks cover revocation through another store. Page/live handlers tested in both concurrent revoke/publish orders with other-principal controls and persisted-state reload. | Local close before revoke returns; remote idle close within one second, no later-produced content delivery | VER-5 |
 | A7-DIRECT | A suggest-mode agent token is refused on save but can trash and restore pages, delete comments, and update or delete suggestions. | Default (suggest is the default mode) | VER-5 |
 | W4-COLLISION | Two pages trashed in the same millisecond share a stamp; restoring one restores the other. | Default on PGlite via agents, scripts or concurrent deletes | VER-1 |
 | W4-GAP | A leaf restored under a trashed parent stays trashed and hidden after the root is trashed and restored. | API only | VER-1 |

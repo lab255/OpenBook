@@ -98,7 +98,7 @@ import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwa
 import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
-import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates} from './access';
+import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
   AGENT_RATE_WINDOW_MS,
@@ -3575,11 +3575,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // every subsequent event passes the per-subscriber `live` gate before it is
     // emitted — unreadable pages/rows are filtered out of each frame.
     const principal = c.get('principal');
-    const gates = streamGates(store, principal);
     return streamSSE(c, async (stream) => {
+      const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
+      stream.onAbort(credentials.dispose);
+      const gates = streamGates(store, principal, credentials.check);
+      if (!(await credentials.check())) return;
       // Initial snapshot uses the same envelope as live events so the client
       // parses every message uniformly.
-      await stream.writeSSE({event: 'list', data: JSON.stringify({type: 'list', pages: await store.listPagesFor(principal)})});
+      const pages = await store.listPagesFor(principal);
+      if (!(await credentials.check())) return;
+      await stream.writeSSE({event: 'list', data: JSON.stringify({type: 'list', pages})});
+      if (stream.aborted) return;
       const unsubscribe = hub.subscribeLive((event) => {
         void stream.writeSSE({event: event.type, data: JSON.stringify(event)}).catch(() => undefined);
       }, gates.live);
@@ -3587,9 +3593,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       try {
         while (!stream.aborted) {
           await stream.sleep(25_000);
+          if (!(await credentials.check())) break;
           await stream.writeSSE({event: 'ping', data: ''});
         }
       } finally {
+        credentials.dispose();
         unsubscribe();
       }
     });
@@ -3598,9 +3606,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(API.stream, (c) => {
     // The sidebar list stream: each frame is read-filtered per subscriber.
     const principal = c.get('principal');
-    const gates = streamGates(store, principal);
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({event: 'list', data: JSON.stringify(await store.listPagesFor(principal))});
+      const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
+      stream.onAbort(credentials.dispose);
+      const gates = streamGates(store, principal, credentials.check);
+      if (!(await credentials.check())) return;
+      const pages = await store.listPagesFor(principal);
+      if (!(await credentials.check())) return;
+      await stream.writeSSE({event: 'list', data: JSON.stringify(pages)});
+      if (stream.aborted) return;
       const unsubscribe = hub.subscribeList((event) => {
         void stream.writeSSE({event: 'list', data: JSON.stringify(event.pages)}).catch(() => undefined);
       }, gates.list);
@@ -3608,9 +3622,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       try {
         while (!stream.aborted) {
           await stream.sleep(25_000);
+          if (!(await credentials.check())) break;
           await stream.writeSSE({event: 'ping', data: ''});
         }
       } finally {
+        credentials.dispose();
         unsubscribe();
       }
     });
@@ -3622,10 +3638,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // 404 if the page isn't readable right now (hide existence at open time); the
     // per-event `page` gate then drops events should read access be lost later.
     await requireAccess(c, store, 'read', id);
-    const gates = streamGates(store, principal);
     return streamSSE(c, async (stream) => {
+      const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
+      stream.onAbort(credentials.dispose);
+      const gates = streamGates(store, principal, credentials.check);
+      if (!(await credentials.check())) return;
       const initial = await store.getPageFor(principal, id);
+      if (!(await credentials.check())) return;
       if (initial) await stream.writeSSE({event: 'page', data: JSON.stringify(initial)});
+      if (stream.aborted) return;
       const unsubscribe = hub.subscribePage(id, (event) => {
         if (event.type === 'page') {
           void stream.writeSSE({event: 'page', data: JSON.stringify(event.page)}).catch(() => undefined);
@@ -3637,9 +3658,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       try {
         while (!stream.aborted) {
           await stream.sleep(25_000);
+          if (!(await credentials.check())) break;
           await stream.writeSSE({event: 'ping', data: ''});
         }
       } finally {
+        credentials.dispose();
         unsubscribe();
       }
     });
@@ -3651,9 +3674,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // 404 if the database's host page isn't readable now; the per-event `rows`
     // gate filters/drops rows as access changes.
     await requireDbAccess(c, store, 'read', id);
-    const gates = streamGates(store, principal);
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({event: 'rows', data: JSON.stringify(await store.listRowsFor(principal, id))});
+      const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
+      stream.onAbort(credentials.dispose);
+      const gates = streamGates(store, principal, credentials.check);
+      if (!(await credentials.check())) return;
+      const rows = await store.listRowsFor(principal, id);
+      if (!(await credentials.check())) return;
+      await stream.writeSSE({event: 'rows', data: JSON.stringify(rows)});
+      if (stream.aborted) return;
       const unsubscribe = hub.subscribeRows(id, (event) => {
         void stream.writeSSE({event: 'rows', data: JSON.stringify(event.rows)}).catch(() => undefined);
       }, gates.rowsFor(id));
@@ -3661,9 +3690,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       try {
         while (!stream.aborted) {
           await stream.sleep(25_000);
+          if (!(await credentials.check())) break;
           await stream.writeSSE({event: 'ping', data: ''});
         }
       } finally {
+        credentials.dispose();
         unsubscribe();
       }
     });
