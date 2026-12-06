@@ -1,11 +1,11 @@
-import type {Db} from './dbCore';
+import type {Db, TransactionOptions} from './dbCore';
 
 /** Equality/LATERAL alone is not enough: under extreme skew PostgreSQL can
  * estimate every child probe as matching the dominant parent's entire table.
  * Scope the fallback to transactions that actually execute a dependency query.
  * SET LOCAL is reset by COMMIT/ROLLBACK, including exceptions and deadlock retries.
  * Plain writes never change the planner setting. */
-export function dependencyTransaction<T>(db: Db, run: (tx: Db) => Promise<T>): Promise<T> {
+export function dependencyTransaction<T>(db: Db, run: (tx: Db) => Promise<T>, options?: TransactionOptions): Promise<T> {
   return db.begin(async tx => {
     let indexed = false;
     let previous = {enable_seqscan: 'on', jit: 'off'};
@@ -19,11 +19,11 @@ export function dependencyTransaction<T>(db: Db, run: (tx: Db) => Promise<T>): P
       }
       return tx.query(sql, params);
     };
-    const result = await run({query, begin: (fn, options) => tx.begin(fn, options), close: () => tx.close()});
+    const result = await run({query, begin: (fn, nestedOptions) => dependencyTransaction(tx, fn, nestedOptions), close: () => tx.close()});
     // Also restore inside a caller-owned outer transaction/savepoint.
     if (indexed) await tx.query('SELECT set_config(\'enable_seqscan\', $1, true), set_config(\'jit\', $2, true)', [previous.enable_seqscan, previous.jit]);
     return result;
-  });
+  }, options);
 }
 
 /** Separate indexed containment edges; no workspace-wide host map. OFFSET 0

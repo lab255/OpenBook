@@ -1,3 +1,7 @@
+import {dependencyTransaction, dependentChildren} from './pageDependencies';
+import {importTrashRace} from './testUtils/trashImportRace';
+import {sparseRetention} from './testUtils/trashSparse';
+import {smallOperation,smallOperations} from './testUtils/trashSmall';
 import {dominatedCycles} from './testUtils/trashDominated';
 import {checkTrashPlan} from './testUtils/trashPlan';
 import {legacyTrash} from './testUtils/legacyTrash';
@@ -25,6 +29,11 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+  for(const depth of [200,2000])test(`sparse 110k retention, depth ${depth}`,()=>sparseRetention(fixture.db,depth),120000);
+  for(const operation of smallOperations)test(`100k small operation ${operation}`,()=>smallOperation(fixture.db,operation),60000);
+  for(const kind of ['page','database'] as const)for(const first of [true,false])test(`import ${kind}/trash concurrent, trash first=${first}`,async()=>{
+    const [writer]=await fixture.participants(1);await importTrashRace(fixture.db,writer!,kind,first);
+  });
   test('AA1 real PostgreSQL indexed closure after ANALYZE', () => checkTrashPlan(fixture.db));
   for (const purgeFirst of [true, false]) {
     test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {
@@ -182,6 +191,17 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect(await new PageStore(fixture.db).getPage(page.id)).toBeNull();
   });
 
+  test('nested dependency policy restores settings on its own connection', async () => {
+    await fixture.db.begin(async outer => {
+      const before = await outer.query('SHOW enable_seqscan');
+      await dependencyTransaction(outer, tx => tx.begin(async nested => {
+        await nested.query(`WITH a AS (SELECT id FROM pages) SELECT p.id FROM a ${dependentChildren('a')}`);
+        expect(await nested.query('SHOW enable_seqscan')).toEqual([{enable_seqscan: 'off'}]);
+      }));
+      expect(await outer.query('SHOW enable_seqscan')).toEqual(before);
+    });
+  });
+
   test('AA2 expiry rechecks an edited candidate after acquiring locks', async () => {
     const store = new PageStore(fixture.db);
     const host = await store.upsertPage({data: emptyPageSnapshot()});
@@ -193,7 +213,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     const [db] = await fixture.participants(1);
     let gated = false;
     const sweep = new PageStore(intercept(db!, async (_tx, sql) => {
-      if (!gated && sql.includes('FOR UPDATE OF p')) {
+      if (!gated && sql.includes('WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE')) {
         gated = true;
         race.release('selected');
         await race.wait('edited');
@@ -246,7 +266,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     let gatedTrash = false;
     let gatedMove = false;
     const trash = new PageStore(intercept(trashDb!, async (tx, sql) => {
-      if (!gatedTrash && sql.includes('FOR UPDATE OF p')) {
+      if (!gatedTrash && sql.includes('WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE')) {
         gatedTrash = true;
         await tx.query('SELECT id FROM pages WHERE id = $1 FOR UPDATE', [x]);
         lockedX();

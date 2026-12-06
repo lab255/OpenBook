@@ -29,3 +29,28 @@ test('owner bundle overwrite can leave a live child beneath a trashed root; edit
   await expect(f.store.renamePage(child.id,'late')).rejects.toMatchObject({code:'page-trashed'});
   await expect(f.store.purgePage(parent.id)).rejects.toMatchObject({code:'trash-blocked',reason:'live-descendant'});
 });
+for(const kind of ['new page','copied database'] as const)test(`import refuses ${kind} inside a trashed container`,async()=>{
+  const host=await f.page();const source=await f.page();const d=await f.store.createDatabase({pageId:source.id});
+  await f.store.deletePage(host.id);
+  const pages=kind==='new page'?[{...source,id:crypto.randomUUID(),parentId:host.id}]:[];
+  const databases=kind==='copied database'?[{...d,pageId:host.id}]:[];
+  const before=await f.db.query('SELECT id FROM pages');
+  const databasesBefore=await f.db.query('SELECT id FROM databases');
+  const claimsBefore=await f.db.query('SELECT key FROM import_log');
+  const response=await f.app().request('/api/import',{method:'POST',headers:f.headers.owner,body:JSON.stringify({mode:kind==='new page'?'overwrite':'copy',pages,databases})});
+  expect(response.status).toBe(409);expect(await response.json()).toMatchObject({code:'page-trashed'});
+  expect(await f.db.query('SELECT id FROM pages')).toEqual(before);
+  expect(await f.db.query('SELECT id FROM databases')).toEqual(databasesBefore);
+  expect(await f.db.query('SELECT key FROM import_log')).toEqual(claimsBefore);
+});
+
+test('bundle may restore a container and create a child in the same transaction', async () => {
+  const parent = await f.page();
+  await f.store.deletePage(parent.id);
+  const child = {...parent, id: crypto.randomUUID(), parentId: parent.id};
+  const response = await f.app().request('/api/import', {method: 'POST', headers: f.headers.owner,
+    body: JSON.stringify({mode: 'overwrite', pages: [child, parent], databases: []})});
+  expect(response.status).toBe(200);
+  expect(await f.store.getPage(parent.id)).not.toBeNull();
+  expect((await f.store.getPage(child.id))?.parentId).toBe(parent.id);
+});

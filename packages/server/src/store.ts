@@ -1651,7 +1651,7 @@ export class PageStore {
     // or the restricted host page. Read (cached) ids outside the tx like above.
     const ledgerIds = await this.ledgerIds();
     const key = await bundleKey(req);
-    const imported = await this.db.begin(async (tx) => {
+    const imported = await this.pageWriteTx(async (tx) => {
       const claim = await tx.query<{key: string}>(
         `INSERT INTO import_log (key, result) VALUES ($1, '{}'::jsonb)
          ON CONFLICT (key) DO NOTHING RETURNING key`,
@@ -2270,11 +2270,18 @@ export class PageStore {
         await tx.query('UPDATE pages SET parent_id = $2, database_id = $3 WHERE id = $1', [p.id, p.parentId, p.databaseId]);
       }
     }
+    // Only new content is guarded: restoring an existing page remains an
+    // admin backup exemption. Validate after all bundle links are installed so
+    // a parent restored by this same bundle is live before we check it.
+    for (const p of rp) await this.assertPageLiveTx(tx, p.id);
+    for (const d of rd) if (d.pageId) await this.assertPageLiveTx(tx, d.pageId);
     return {created: rp.length, overwritten: 0, renamed, idMap};
   }
 
   private async importOverwriteTx(tx: Db, pages: StoredPage[], databases: StoredDatabase[]): Promise<ImportResult> {
     let created = 0;
+    const newPages: string[] = [];
+    const newHosts: string[] = [];
     let overwritten = 0;
     const idMap: Record<string, string> = {};
     const taken = new Set<string>();
@@ -2282,7 +2289,7 @@ export class PageStore {
       idMap[p.id] = p.id;
       const existing = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1', [p.id]);
       if (existing.length > 0) overwritten += 1;
-      else created += 1;
+      else {created += 1; newPages.push(p.id);}
       // Keep the page's own name; suffix only if a *different* live page holds it.
       const name = p.name ? await freeName(tx, p.name, taken, 'imported', p.id) : null;
       if (name) taken.add(name);
@@ -2302,6 +2309,8 @@ export class PageStore {
       );
     }
     for (const d of databases) {
+      const exists = await tx.query('SELECT id FROM databases WHERE id = $1', [d.id]);
+      if (!exists.length && d.pageId) newHosts.push(d.pageId);
       await tx.query(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)
          VALUES ($1, $2, $3, $4::jsonb, now())
@@ -2312,6 +2321,8 @@ export class PageStore {
     for (const p of pages) {
       await tx.query('UPDATE pages SET parent_id = $2, database_id = $3 WHERE id = $1', [p.id, p.parentId, p.databaseId]);
     }
+    for (const id of newPages) await this.assertPageLiveTx(tx, id);
+    for (const id of newHosts) await this.assertPageLiveTx(tx, id);
     return {created, overwritten, renamed: 0, idMap};
   }
 
@@ -3012,39 +3023,38 @@ export class PageStore {
     return rows.length > 0;
   }
 
-  private async trashPagesTx(tx: Db, ids: string[], recheck?: () => Promise<string[]>): Promise<{id: string}[]> {
-    // Lock the entire current subtree before the UPDATE's fresh statement
-    // snapshot. A child can commit while an earlier lock is awaited: repeat
-    // until every discovered destination is pinned against new attachments.
-    const locked = new Set<string>();
+  private async dependencyIdsTx(tx: Db, ids: string[]): Promise<string[]> {
+    return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
+      SELECT id FROM pages WHERE id = ANY($1::uuid[])
+      UNION SELECT p.id FROM subtree s ${dependentChildren('s')}
+    ) SELECT id FROM subtree`, [ids])).map(row => row.id);
+  }
+
+  /** Materialize the small closure before locking. A join back to pages can
+   * scan the entire workspace even when the closure contains just one leaf. */
+  private async lockDependenciesTx(tx: Db, ids: string[]): Promise<void> {
+    const held = new Set<string>();
     for (;;) {
-      const subtree = await tx.query<{id: string}>(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = ANY($1::uuid[])
-           UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
-         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id
-           WHERE NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) held(id) WHERE held.id = p.id)
-           ORDER BY p.id FOR UPDATE OF p`, [ids, [...locked]],
-      );
-      const added = subtree.length > 0;
-      for (const row of subtree) locked.add(row.id);
-      if (!added) break;
+      const added = (await this.dependencyIdsTx(tx, ids)).filter(id => !held.has(id));
+      if (!added.length) return;
+      const locked = await tx.query<{id: string}>(
+        'SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [added]);
+      for (const page of locked) held.add(page.id);
+      // Re-read after waits: attachments committed before their destination
+      // lock was acquired must also be pinned before the final write.
     }
+  }
+
+  private async trashPagesTx(tx: Db, ids: string[], recheck?: () => Promise<string[]>): Promise<{id: string}[]> {
+    await this.lockDependenciesTx(tx, ids);
     if (recheck) {
       const lockedRoots = new Set(ids);
       ids = (await recheck()).filter(id => lockedRoots.has(id));
     }
-    return tx.query<{id: string}>(
-      `WITH RECURSIVE subtree AS (
-         SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
-         UNION
-         SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
-       )
-       UPDATE pages SET deleted_at = now()
-       WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL
-       RETURNING id`,
-      [ids],
-    );
+    const liveRoots = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL', [ids]);
+    if (!liveRoots.length) return [];
+    const affected = await this.dependencyIdsTx(tx, liveRoots.map(row => row.id));
+    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected]);
   }
 
   /**
@@ -3099,17 +3109,20 @@ export class PageStore {
 
   private async trashCycleGroups(tx: Db, seed?: string, coveredRoots: string[] = []): Promise<string[][]> {
     const rows = await tx.query<{id: string; parent_id: string | null; host: string | null; deleted_at: unknown}>(
-      `WITH RECURSIVE ${coveredRoots.length ? `covered(id) AS (
+      `/* dependency-indexes */ WITH RECURSIVE ${coveredRoots.length ? `covered(id) AS (
         SELECT id FROM pages WHERE id = ANY($1::uuid[])
         UNION SELECT p.id FROM covered a ${dependentChildren('a')}
       ),` : ''} ancestors(id) AS (
         SELECT id FROM pages WHERE ${seed ? 'id = $1' : 'deleted_at IS NOT NULL'} ${coveredRoots.length ? 'AND NOT EXISTS (SELECT 1 FROM covered WHERE covered.id = pages.id)' : ''}
-        UNION SELECT edge.id FROM ancestors a JOIN pages p ON p.id = a.id
-        LEFT JOIN databases d ON d.id = p.database_id
+        UNION SELECT edge.id FROM ancestors a
+        JOIN LATERAL (SELECT id, parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
+        LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
         CROSS JOIN LATERAL (SELECT p.parent_id AS id UNION SELECT d.page_id) edge
         WHERE edge.id IS NOT NULL
       ) SELECT p.id, p.parent_id, d.page_id AS host, p.deleted_at
-        FROM ancestors a JOIN pages p ON p.id = a.id LEFT JOIN databases d ON d.id = p.database_id`, seed ? [seed] : coveredRoots.length ? [coveredRoots] : [],
+        FROM ancestors a
+        JOIN LATERAL (SELECT id, parent_id, database_id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
+        LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true`, seed ? [seed] : coveredRoots.length ? [coveredRoots] : [],
     );
     const pages = new Map(rows.map(row => [row.id, row]));
     const edges = new Map(rows.map(row => [row.id, [row.parent_id, row.host].filter((id): id is string => id !== null && pages.has(id))]));
@@ -3210,20 +3223,13 @@ export class PageStore {
     return this.pageWriteTx(async tx => {
       try {await this.assertTrashRootTx(tx, id);}
       catch (error) {if (!(error instanceof TrashOperationBlockedError) || !await this.canRestoreParentCycleTx(tx, id)) throw error;}
-      const [closure] = await tx.query<{root_trashed: boolean | null; live: {id: string; name: string | null} | null}>(
-        `WITH RECURSIVE affected(id) AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION
-           SELECT p.id FROM affected a ${dependentChildren('a', 'p')}
-         ), locked AS MATERIALIZED (
-           SELECT p.id, p.name, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
-           ORDER BY p.id FOR UPDATE OF p
-         ) SELECT bool_or(id = $1 AND deleted_at IS NOT NULL) AS root_trashed,
-             (SELECT jsonb_build_object('id', id, 'name', name) FROM locked WHERE deleted_at IS NULL LIMIT 1) AS live
-           FROM locked`, [id],
-      );
-      if (!closure?.root_trashed) return false;
-      if (closure.live) throw new TrashOperationBlockedError('live-descendant', closure.live);
+      await this.lockDependenciesTx(tx, [id]);
+      const ids = await this.dependencyIdsTx(tx, [id]);
+      const pages = await tx.query<{id: string; name: string | null; deleted_at: unknown}>(
+        'SELECT id, name, deleted_at FROM pages WHERE id = ANY($1::uuid[])', [ids]);
+      if (!pages.some(page => page.id === id && page.deleted_at != null)) return false;
+      const live = pages.find(page => page.deleted_at == null);
+      if (live) throw new TrashOperationBlockedError('live-descendant', {id: live.id, name: live.name});
       return (await tx.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [id])).length > 0;
     });
   }
@@ -3266,14 +3272,22 @@ export class PageStore {
   async purgeTrash(retentionMs = 0): Promise<TrashPurgeResult> {
     const excl = await this.ledgerPurgeExclusion(3);
     const cutoff = Math.max(0, Math.trunc(retentionMs));
-    const candidates = `${this.trashDependentsSql()}, root_ids(id) AS (
-      SELECT id FROM pages WHERE deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id)
-      UNION SELECT unnest($2::uuid[])
-    ) SELECT id, name FROM pages JOIN root_ids USING (id) WHERE deleted_at IS NOT NULL
+    const candidates = `WITH root_ids(id) AS (SELECT unnest($2::uuid[]))
+      SELECT id, name FROM pages JOIN root_ids USING (id) WHERE deleted_at IS NOT NULL
       AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`;
     return this.pageWriteTx(async tx => {
-      const roots = await tx.query<{id: string; name: string | null}>(candidates, [cutoff, await this.parentCycleRecoveryIds(tx), ...excl.params]);
+      const readCandidates = async () => {
+        const eligible = await tx.query(`SELECT id FROM pages WHERE deleted_at IS NOT NULL
+          AND deleted_at <= now() - ($1::bigint * interval '1 millisecond') LIMIT 1`, [cutoff]);
+        if (!eligible.length) return [];
+        const ordinary = await tx.query<{id: string}>(`${this.trashDependentsSql()}
+          SELECT id FROM pages WHERE deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id)`);
+        const covered = ordinary.map(row => row.id);
+        const cycles = await this.parentCycleRecoveryIds(tx, covered);
+        return tx.query<{id: string; name: string | null}>(candidates, [cutoff, [...covered, ...cycles], ...excl.params]);
+      };
+      const roots = await readCandidates();
       const result: TrashPurgeResult = {purged: 0, blockedCount: 0, blocked: []};
       if (!roots.length) return result;
       const rootIds = roots.map(root => root.id);
@@ -3284,20 +3298,16 @@ export class PageStore {
       // Pin the entire selected set in the same global order as manual trash.
       // Revisit after waits to include attachments committed before their parent
       // lock was acquired. New independent roots wait for the next sweep.
-      const held = new Set<string>();
-      for (;;) {
-        const added = await tx.query<{id: string}>(`${closure}
-          SELECT p.id FROM pages p WHERE EXISTS (SELECT 1 FROM affected a WHERE a.id = p.id)
-          AND NOT EXISTS (SELECT 1 FROM unnest($2::uuid[]) locked(id) WHERE locked.id = p.id)
-          ORDER BY p.id FOR UPDATE OF p`, [rootIds, [...held]]);
-        if (!added.length) break;
-        for (const page of added) held.add(page.id);
-      }
-      // A root may have been restored or become a dependent while locks waited.
-      const active = await tx.query<{id: string; name: string | null}>(`${candidates} AND id = ANY($${excl.params.length + 3}::uuid[])`, [cutoff, await this.parentCycleRecoveryIds(tx), ...excl.params, rootIds]);
+      await this.lockDependenciesTx(tx, rootIds);
+      // Recheck after waits without admitting new independent roots.
+      const selected = new Set(rootIds);
+      const active = (await readCandidates()).filter(root => selected.has(root.id));
       if (!active.length) return result;
-      const members = await tx.query<{root: string; id: string; live: boolean}>(`${closure}
-        SELECT a.root, p.id, p.deleted_at IS NULL AS live FROM affected a JOIN pages p ON p.id = a.id`, [active.map(root => root.id)]);
+      const membership = await tx.query<{root: string; id: string}>(`${closure} SELECT root, id FROM affected`, [active.map(root => root.id)]);
+      const states = await tx.query<{id: string; live: boolean}>(
+        'SELECT id, deleted_at IS NULL AS live FROM pages WHERE id = ANY($1::uuid[])', [[...new Set(membership.map(row => row.id))]]);
+      const liveById = new Map(states.map(row => [row.id, row.live]));
+      const members = membership.filter(row => liveById.has(row.id)).map(row => ({...row, live: liveById.get(row.id)!}));
       const byRoot = new Map<string, string[]>();
       const owners = new Map<string, string[]>();
       const blocked = new Set<string>();

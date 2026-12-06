@@ -1,3 +1,4 @@
+import {assertDrivenPageScans} from './trashSparse';
 import {expect} from 'vitest';
 import type {Db} from '../dbCore';
 import {dependentChildren, dependencyTransaction} from '../pageDependencies';
@@ -36,11 +37,13 @@ export async function checkTrashPlan(database: Db, mixed = false): Promise<void>
       ];
       for (const [i, sql] of shapes.entries()) {
         const result = await db.query<{'QUERY PLAN': {Plan: Plan}[]}>(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, i === 0 ? [host] : []);
+        assertDrivenPageScans(result);
         const nodes = flatten(result[0]['QUERY PLAN'][0].Plan);
         expect(nodes.filter(p => p['Relation Name'] === 'databases' && p['Node Type'] === 'Seq Scan' && (p['Actual Loops'] ?? 0) > 1), i === 0 ? 'purge' : 'list').toEqual([]);
       }
       expect(flatten(plan[0]['QUERY PLAN'][0].Plan).filter(p => p['Relation Name'] === 'databases' && p['Node Type'] === 'Seq Scan' && (p['Actual Loops'] ?? 0) > 1), 'restore').toEqual([]);
     }
+    assertDrivenPageScans(plan);
     const nodes = flatten(plan[0]['QUERY PLAN'][0].Plan);
     const recursive = nodes.find(p => p['Node Type'] === 'Recursive Union')!;
     expect(recursive).toBeDefined();

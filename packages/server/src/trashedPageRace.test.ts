@@ -1,3 +1,4 @@
+import {importTrashRace} from './testUtils/trashImportRace';
 import {afterAll, beforeAll, test} from 'vitest';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -39,3 +40,5 @@ for (const first of [true, false]) {
     await bulkPurgeTrashRace(db, db, first);
   });
 }
+
+for(const kind of ['page','database'] as const)for(const first of [true,false])test(`import ${kind}/trash concurrent, trash first=${first}`,()=>importTrashRace(db,db,kind,first));
