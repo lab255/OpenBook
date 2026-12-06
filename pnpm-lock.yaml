@@ -237,6 +237,9 @@ importers:
         specifier: ^13.6.31
         version: 13.6.31
     devDependencies:
+      '@book.dev/ui':
+        specifier: workspace:*
+        version: link:../ui
       '@book.dev/verify':
         specifier: workspace:*
         version: link:../verify

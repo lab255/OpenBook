@@ -86,6 +86,25 @@ jobs:
       - run: pnpm --filter @book.dev/sdk run build
       - run: pnpm --filter @book.dev/server exec vitest run src/collabDeadlock.conformance.test.ts src/collabPersist.conformance.test.ts
 
+  convergence:
+    name: Collaboration convergence (generated schedules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - name: Larger block and canvas bounds (two operations per peer and concurrent undo)
+        env:
+          OPENBOOK_VERIFY_LARGE: "1"
+        run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/blocks.conformance.test.ts src/blockeditor/__tests__/blockSequences.conformance.test.ts src/blockeditor/__tests__/tableSequences.conformance.test.ts src/blockeditor/__tests__/moveConflicts.conformance.test.ts src/blockeditor/__tests__/threeReplica.conformance.test.ts src/blockeditor/canvas/concurrentUndo.conformance.test.ts src/blockeditor/canvas/generated.conformance.test.ts src/blockeditor/canvas/generatedReverse.conformance.test.ts src/blockeditor/canvas/generatedScalars.conformance.test.ts src/blockeditor/canvas/generatedScalarsReverse.conformance.test.ts --maxWorkers=2
+      - name: Server/client projection and binary reload parity
+        run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts --maxWorkers=1
+
   # Beancount reference gate (LGR-13): bean-check on the fixture exports plus
   # the Fava/OpenBook trial-balance parity comparison, against a PINNED Python
   # and a PINNED beancount. "Optional-but-gating": this job installs the
