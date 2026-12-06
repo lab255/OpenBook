@@ -33,7 +33,7 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
 
-  for (const scenario of ['trash-mode', 'trash-reparent', 'restore-mode', 'order-mode'] as const) {
+  for (const scenario of ['trash-mode', 'trash-reparent', 'restore-mode', 'order-mode', 'move-mode'] as const) {
     for (const changeFirst of [false, true]) {
       test(`${scenario}, changeFirst=${changeFirst}`, async () => {
         const setup = new PageStore(fixture.db);
@@ -43,7 +43,10 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         const child = database ? await setup.createRow(database.id, {}) : await setup.upsertPage({
           parentId: scenario === 'trash-reparent' ? null : parent.id, data: emptyPageSnapshot(),
         });
-        const second = database ? await setup.createRow(database.id, {}) : null;
+        const second = database ? await setup.createRow(database.id, {}) : scenario === 'move-mode'
+          ? await setup.upsertPage({parentId: parent.id, data: emptyPageSnapshot()}) : null;
+        const moved = scenario === 'move-mode' ? await setup.upsertPage({parentId: parent.id, data: emptyPageSnapshot()}) : null;
+        if (moved) await setup.movePage(moved.id, parent.id, [child.id, second!.id, moved.id]);
         if (scenario === 'trash-reparent') await setup.setPageAgentEdits(child.id, 'suggest');
         if (scenario === 'restore-mode') await setup.deletePage(parent.id);
         const [operationDb, changeDb] = await fixture.participants(2);
@@ -62,7 +65,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         let changeFinished = false;
         const mutate = async () => {
           try {
-            if (scenario === 'order-mode') await operation.reorderRows(database!.id, [second!.id, child.id], token);
+            if (scenario === 'move-mode') await operation.movePage(moved!.id, parent.id, [second!.id, child.id, moved!.id], token);
+            else if (scenario === 'order-mode') await operation.reorderRows(database!.id, [second!.id, child.id], token);
             else if (scenario === 'restore-mode') await operation.restorePage(parent.id, token);
             else await operation.deletePage(parent.id, token);
             return 200;
@@ -95,6 +99,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         const reload = new PageStore(fixture.db);
         if (database) expect((await reload.listRows(database.id)).map(r => r.id)).toEqual(
           changeFirst ? [child.id, second!.id] : [second!.id, child.id]);
+        else if (moved) expect((await reload.listPages()).filter(p => p.parentId === parent.id).map(p => p.id)).toEqual(
+          changeFirst ? [child.id, second!.id, moved.id] : [second!.id, child.id, moved.id]);
         else expect(Boolean(await reload.getPage(parent.id))).toBe(scenario === 'restore-mode' ? !changeFirst : changeFirst);
       });
     }

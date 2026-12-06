@@ -68,3 +68,19 @@ for (const variant of ['middle', 'padding', 'host'] as const) {
     expect((await new PageStore(f.db).listRows(db.id)).map((r) => r.id)).toEqual(rows.map((r) => r.id));
   });
 }
+
+for (const variant of ['unknown', 'duplicate'] as const) {
+  test(`U2 ${variant} IDs are rejected even when host and all rows are direct`, async () => {
+    const host = await f.page();
+    await f.store.setPageAgentEdits(host.id, 'direct');
+    const db = await f.store.createDatabase({pageId: host.id});
+    const row = await f.store.createRow(db.id, {});
+    await f.store.setPageAgentEdits(row.id, 'direct');
+    const ids = variant === 'unknown' ? [row.id, (await f.page()).id] : [row.id, row.id];
+    const response = await f.app().request(`/api/databases/${db.id}/rows/order`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json', ...f.headers['write-pat']}, body: JSON.stringify({orderedIds: ids}),
+    });
+    expect(response.status).toBe(400);
+    expect((await new PageStore(f.db).listRows(db.id)).map(r => r.id)).toEqual([row.id]);
+  });
+}
