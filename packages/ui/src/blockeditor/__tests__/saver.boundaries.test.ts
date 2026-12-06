@@ -153,7 +153,7 @@ test('C5 A3 departure preserves its flush obligation across an older own PUT', a
   h.edit(); await h.tick(8000);
   h.relay();
   h.disconnect(); await h.tick(5000);
-  expect(h.puts.map(put => put.at)).toEqual([8000, 10000]);
+  expect(h.puts.map(put => put.at)).toEqual([8000, 8000]);
   expect(sameState(h.doc, h.durable)).toBe(true);
   h.destroy();
 });

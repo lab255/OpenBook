@@ -38,7 +38,8 @@ test.each([
   h.rejectUntil = Date.now() + 45000;
   await h.tick(46000);
   if (nonSaver) {
-    expect.soft(h.puts.length, 'X2 a peer-only unsaved edit does not become our repair').toBe(1);
+    expect.soft(h.puts.map(put => put.at), 'D3 peer work retries on the ordinary backstop').toEqual([8000, 16000, 24000, 32000, 40000, 48000]);
+    expect.soft(h.puts.every(put => !put.repair), 'X2 peer work remains ordinary').toBe(true);
     expect.soft(h.pending, 'X2 non-saver peer-only status').toBe(false);
   } else {
     expect.soft(h.puts.slice(1).every(put => !put.repair), 'X2 relayed edits are ordinary work').toBe(true);
@@ -122,10 +123,10 @@ test('C5 P2: explicit stale observation repairs held peer work even without prio
   const h = await harness(connectPageSaver, true);
   h.relay();
   await h.tick(8000);
-  expect(h.puts).toHaveLength(0); // plain relaying remains the elected saver's work
+  expect(h.puts.map(put => put.at)).toEqual([8000]); // D3: stalled saver backstop
   h.overwrite();
   await h.tick(8000);
-  expect(h.puts.map(put => put.at)).toEqual([16000]);
+  expect(h.puts.map(put => put.at)).toEqual([8000, 16000]);
   expect(sameState(h.doc, h.durable)).toBe(true);
   h.disconnect(); await h.tick(0); h.destroy();
 });
@@ -152,7 +153,7 @@ test.each([487, 754, 1496, 1533])('C5 P2 confirming non-saver regression seed %i
 const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';
 const perRole = large ? 2000 : 32;
 let results: Violation[];
-const stats = {puts: 0, ambiguous: 0, hiddenPayload: 0, unobserved: 0};
+const stats = {puts: 0, ambiguous: 0, hiddenPayload: 0, departureDuplicates: 0, unobserved: 0};
 beforeAll(async () => {
   begin();
   results = [];
@@ -170,6 +171,8 @@ test.each(['P1', 'P2', 'P4'] as const)('C5 acceptance randomized %s', property =
 
 test('C5 P4 ambiguous-order repair budget', () => {
   console.info('C5 original acceptance', {sessions: perRole * 3, ...stats});
-  expect(stats.ambiguous).toBeLessThanOrEqual(large ? 1000 : 20);
-  expect(stats.hiddenPayload).toBeLessThanOrEqual(large ? 100 : 5);
+  // Observed 367/5 order repairs; 653/8 departure duplicates (large/default).
+  expect(stats.ambiguous).toBeLessThanOrEqual(large ? 400 : 6);
+  expect(stats.departureDuplicates).toBeLessThanOrEqual(large ? 751 : 10);
+  expect(stats.hiddenPayload).toBeLessThanOrEqual(5);
 });

@@ -1,14 +1,14 @@
 import * as Y from 'yjs';
 import {Awareness} from 'y-protocols/awareness';
 import {vi} from 'vitest';
-import type {connectPageSaver, ConnectSaverOptions, SaverConnection} from '../saver';
+import type {ConnectSaverOptions, SaverConnection} from '../saver';
 import {blockText, createDoc, createSeededDoc, decodeSnapshot, findBlock, type BlockDocSnapshot} from '../model';
 import {projectBlockPageSnapshot} from '../saveProjection';
 import {registerLocalHistory} from '../localHistoryOrigin';
 
 type Connection = Omit<SaverConnection, 'observeServerSnapshot'> & Partial<Pick<SaverConnection, 'observeServerSnapshot'>>;
 export type Connector = (doc: Y.Doc, awareness: Awareness | null, options: ConnectSaverOptions) => Connection;
-export type Put = {at: number; repair: boolean; committed?: number; accepted?: number; rejected?: number; covered: boolean; commitId?: number; responseOrder?: number; ambiguousWindow?: number; alternative?: number[]; pendingAlternative?: number[]; ambiguityClass?: 'commit-order' | 'hidden-payload'; omittedFrames?: number[]; startedOrder?: number};
+export type Put = {departureDuplicate?: number; at: number; repair: boolean; committed?: number; accepted?: number; rejected?: number; covered: boolean; commitId?: number; responseOrder?: number; ambiguousWindow?: number; alternative?: number[]; pendingAlternative?: number[]; ambiguityClass?: 'commit-order' | 'hidden-payload'; omittedFrames?: number[]; startedOrder?: number};
 const base = {editorjs: {blocks: []}, values: [], names: []};
 const bytes = (snapshot: Awaited<ReturnType<typeof projectBlockPageSnapshot>>) =>
   Uint8Array.from(atob((snapshot.blockdoc as BlockDocSnapshot).update), char => char.charCodeAt(0));
@@ -64,7 +64,6 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
   let known = server;
   let watermark = -Infinity;
   let vectorEvidence: Commit | undefined;
-  let lastOutgoing: Uint8Array | undefined;
   let onObservation: ((ownEcho: boolean) => void) | undefined;
   const ownHistory: Uint8Array[] = jsonOnly ? [initial] : [];
   const repairTargets: Uint8Array[] = [];
@@ -117,6 +116,11 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
   const projectedInitial = await projectBlockPageSnapshot(doc, base);
   let lastJson = JSON.stringify(jsonOnly ? {...projectedInitial, blockdoc: {...projectedInitial.blockdoc as BlockDocSnapshot, update: undefined}} : projectedInitial);
   const puts: Put[] = [];
+  const captures = new Map<Put, string>();
+  const departures: Array<{id: number; at: number; order: number; outstanding: Put[]}> = [];
+  const recordDeparture = () => departures.push({id: departures.length, at: Date.now(), order: ++order,
+    outstanding: puts.filter(put => put.accepted === undefined && put.rejected === undefined)});
+  const oracleErrors: Error[] = [];
   // Enumerate alternative linearizations of a completed own request and peer
   // requests inside its observable interval. Payloads and delivery times stay
   // fixed; only commit order varies. Applied replicas decide durable coverage.
@@ -138,6 +142,10 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
         lower = Math.min(lower, ...window.map(item => interval(item)[0]));
         upper = Math.max(upper, ...window.map(item => interval(item)[1]));
       }
+      if (window.length > 12) {
+        const error = new Error(`C5 ambiguity window has ${window.length} commits (maximum 12); refusing factorial enumeration`);
+        oracleErrors.push(error); throw error;
+      }
       // A later, non-overlapping acknowledged request settles prior uncertainty.
       if (window.length < 2) continue;
       const later = commits.filter(item => !window.includes(item) && interval(item)[0] > upper);
@@ -149,9 +157,15 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
       // Awareness carries no commit identity or delete set. A vector-only peer
       // write may still be pending in an indistinguishable execution, provided
       // the same vector can be explained by an earlier committed snapshot.
+      if (window.every(item => covers(doc, item.update))) continue;
       const optional = window.filter(item => !deliveries.some(message => message.commit === item.id && message.kind !== 'vector'));
       const required = window.filter(item => !optional.includes(item));
+      let explored = 0;
       const enumerate = (remaining: Commit[], chosen: Array<{entry: Commit; time: number}>, time: number): number[] | undefined => {
+        if (++explored > 100000) {
+          const error = new Error('C5 ambiguity enumeration exceeded 100000 prefixes');
+          oracleErrors.push(error); throw error;
+        }
         if (!remaining.length) {
           if (!chosen.length || covers(doc, chosen[chosen.length - 1].entry.update)) return undefined;
           const vectorsMatch = deliveries.filter(message => message.kind === 'vector').every(message => {
@@ -216,6 +230,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     events.add(timer);
   };
   let rejectUntil = 0;
+  let rejectNext = false;
   let gate: Promise<void> | undefined;
   let active = 0;
   let pending = false;
@@ -229,11 +244,15 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
       const projected = await projectBlockPageSnapshot(doc, base);
       const capture = bytes(projected);
       options?.onCaptured?.(capture);
-      lastOutgoing = capture;
       const json = JSON.stringify(projected);
       if (!options?.repair && json === lastJson) return;
       const put: Put = {at: Date.now(), repair: options?.repair ?? false, covered: knownCovers() && covers(doc, server.update), startedOrder: ++order};
-      if (put.covered) {
+      const departure = departures[departures.length - 1];
+      if (departure?.at === put.at && departure.order < put.startedOrder! && departure.outstanding.some(request => captures.get(request) === json)) {
+        put.departureDuplicate = departure.id;
+      }
+      captures.set(put, json);
+      if (put.covered && put.departureDuplicate === undefined) {
         const ambiguous = ambiguousOrder();
         put.ambiguousWindow = ambiguous?.window; put.alternative = ambiguous?.alternative; put.pendingAlternative = ambiguous?.pending;
         if (ambiguous) put.ambiguityClass = 'commit-order';
@@ -243,11 +262,12 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
         }
       }
       puts.push(put);
+      const rejectedRequest = rejectNext; rejectNext = false;
       active++;
       try {
         if (gate) await gate;
         if (latency) await new Promise<void>(resolve => setTimeout(resolve, latency));
-        if (Date.now() < rejectUntil) { put.rejected = Date.now(); throw new Error('offline'); }
+        if (rejectedRequest || Date.now() < rejectUntil) { put.rejected = Date.now(); throw new Error('offline'); }
         const entry = commit(capture, 'own'); server = entry;
         put.committed = Date.now(); put.commitId = entry.id;
         if (selfEcho) deliver(entry, echoDelay, () => !config.asyncEvents || put.accepted === undefined);
@@ -274,10 +294,10 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     if (config.updatedAt && entry.stamp <= watermark) return;
     watermark = entry.stamp;
     receive(entry, 'event');
-    const replica = new Y.Doc(); Y.applyUpdate(replica, snapshot);
-    const echo = lastOutgoing !== undefined && sameState(replica, lastOutgoing);
+    // Identify echo by the delivered commit identity, never the saver capture.
+    const delivered = deliveries[deliveries.length - 1];
+    const echo = commits[delivered.commit].source === 'own';
     if (!echo && !covers(doc, snapshot)) repairTargets.push(Y.encodeStateAsUpdate(doc));
-    replica.destroy();
     Y.applyUpdate(doc, snapshot, 'server');
     connection.observeServerSnapshot?.(snapshot);
     ages.push({update: Y.encodeStateAsUpdate(doc), at: Date.now()});
@@ -292,20 +312,21 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     awareness.emit('change', [{added: [], updated: [0], removed: []}, 'test']);
   }
   return {
-    doc, text, awareness, history, initial, puts, commits, deliveries,
+    doc, text, awareness, history, initial, puts, commits, deliveries, oracleErrors,
     get connection() { return connection; },
-    rebind(canWrite = options.canWrite) { connection.disconnect(); options.canWrite = canWrite; connection = connect(doc, awareness, options); },
+    rebind(canWrite = options.canWrite) { recordDeparture(); connection.disconnect(); options.canWrite = canWrite; connection = connect(doc, awareness, options); },
     get durable() { return server.update; },
     get covered() { return knownCovers(); },
     set onObservation(callback: (ownEcho: boolean) => void) { onObservation = callback; },
     get unobservedOverwrite() { return server.source === 'peer' && !deliveries.some(item => item.commit === server.id && item.kind === 'event'); },
     get mustFlush() { refreshEvidence(); return !nonSaver || ownHistory.some(update => !coversChange(update)) || ages.some(item => Date.now() - item.at >= 8000); },
-    get liveObligation() { return !nonSaver || ownHistory.some(update => !coversChange(update)) || repairTargets.some(update => !coversChange(update)); },
+    get liveObligation() { return !nonSaver || ownHistory.some(update => !coversChange(update)) || repairTargets.some(update => !coversChange(update)) || ages.some(item => Date.now() - item.at >= 8000); },
     get active() { return active; }, get pending() { return pending; },
     set latency(ms: number) { latency = ms; },
     set responseDelay(ms: number) { responseDelay = ms; },
     set echoDelay(ms: number | null) { echoDelay = ms; },
     set peerDelay(ms: number | null) { peerDelay = ms; },
+    set rejectNext(value: boolean) { rejectNext = value; },
     set rejectUntil(at: number) { rejectUntil = at; },
     get rejectUntil() { return rejectUntil; },
     set gate(promise: Promise<void> | undefined) { gate = promise; },
@@ -335,7 +356,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer), 'net');
       peer.destroy();
     },
-    disconnect() { disconnected = true; connection.disconnect(); },
+    disconnect() { if (!disconnected) recordDeparture(); disconnected = true; connection.disconnect(); },
     destroy() { events.forEach(timer => clearTimeout(timer)); doc.off('update', onChange); unregister(); history.destroy(); awareness.destroy(); doc.destroy(); },
   };
 }
@@ -424,9 +445,9 @@ export async function deletionOutcome(connect: Connector, laterInsert: boolean) 
   return outcome;
 }
 
-export type AcceptanceStats = {puts: number; ambiguous: number; hiddenPayload: number; unobserved: number};
+export type AcceptanceStats = {puts: number; ambiguous: number; hiddenPayload: number; departureDuplicates: number; unobserved: number};
 export type Violation = {seed: number; role: string; property: 'P1' | 'P2' | 'P4' | 'unobserved'; at: number; detail: string};
-export async function randomSession(connect: typeof connectPageSaver, seed: number, nonSaver: boolean, confirming: boolean, transport = false, stats?: AcceptanceStats) {
+export async function randomSession(connect: Connector, seed: number, nonSaver: boolean, confirming: boolean, transport = false, stats?: AcceptanceStats) {
   vi.setSystemTime(0);
   const random = rng(seed);
   const jsonOnly = transport && seed % 2 === 0;
@@ -516,20 +537,29 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
     if (h.puts.length !== settled || h.active) issue('P4', 'live holder did not quiesce');
   }
   const mustFlush = h.mustFlush;
+  const departedAt = Date.now();
   h.disconnect();
   await h.tick(10000);
+  if (h.puts.some(put => put.at > departedAt)) issue('P1', 'request started after departure');
   if (mustFlush && !sameState(h.doc, h.durable)) issue(h.unobservedOverwrite ? 'unobserved' : 'P1', 'persisted-only reload differs after successful flush opportunity');
 
   const settledPuts = h.puts.length;
   await h.tick(60000);
   if (h.puts.length !== settledPuts || h.active) issue('P4', 'not quiescent after departure');
+  const duplicateDepartures = new Set<number>();
+  for (const put of h.puts.filter(item => item.departureDuplicate !== undefined)) {
+    if (duplicateDepartures.has(put.departureDuplicate!)) issue('P4', 'second duplicate at the same departure');
+    duplicateDepartures.add(put.departureDuplicate!);
+    if (stats) stats.departureDuplicates++;
+  }
   const repairedWindows = new Set<number>();
-  for (const put of h.puts.filter(item => item.covered)) {
+  for (const put of h.puts.filter(item => item.covered && item.departureDuplicate === undefined)) {
     if (put.ambiguousWindow === undefined || repairedWindows.has(put.ambiguousWindow)) issue('P4', `covered PUT at ${put.at}, ambiguous window=${put.ambiguousWindow ?? 'none'}`);
     else { repairedWindows.add(put.ambiguousWindow); if (stats) { if (put.ambiguityClass === 'hidden-payload') stats.hiddenPayload++; else stats.ambiguous++; } }
   }
   if (stats) { stats.puts += h.puts.length; stats.unobserved += violations.filter(item => item.property === 'unobserved').length; }
   h.destroy();
+  if (h.oracleErrors.length) throw h.oracleErrors[0];
   return violations;
 }
 
@@ -555,13 +585,19 @@ export async function loadOutcome(connect: Connector, scenario: typeof loadCases
   await h.tick(9000); h.disconnect(); await h.tick(0);
   const puts = h.puts.map(put => put.at); h.destroy(); return puts;
 }
-export async function rebindOutcome(connect: Connector, scenario: 'debounce' | 'reject' | 'overlap') {
+export async function rebindOutcome(connect: Connector, scenario: 'debounce' | 'reject' | 'overlap' | 'early' | 'binary') {
   vi.setSystemTime(0);
-  const h = await harness(connect, false, false, {jsonOnly: true});
-  h.responseDelay = scenario === 'debounce' ? 1570 : scenario === 'overlap' ? 2000 : 0;
+  const h = await harness(connect, false, false, {jsonOnly: scenario !== 'binary'});
+  if (scenario === 'binary') {
+    h.responseDelay = 2000;
+    await h.tick(1000); h.edit(); await h.tick(1000); h.rebind(); await h.tick(300); h.edit();
+    await h.tick(6000);
+    const puts = h.puts.map(put => put.at); h.disconnect(); await h.tick(3000); h.destroy(); return puts;
+  }
+  h.responseDelay = scenario === 'debounce' || scenario === 'early' ? 1570 : scenario === 'overlap' ? 2000 : 0;
   if (scenario === 'reject') h.rejectUntil = 1000;
   await h.tick(200); h.rebind();
-  if (scenario === 'debounce') { await h.tick(1189); h.edit(); }
+  if (scenario === 'debounce' || scenario === 'early') { await h.tick(scenario === 'early' ? 200 : 1189); h.edit(); }
   if (scenario === 'overlap') { await h.tick(200); h.rebind(); await h.tick(200); h.rebind(); }
   await h.tick(5000);
   const puts = h.puts.map(put => put.at); h.disconnect(); await h.tick(3000); h.destroy(); return puts;

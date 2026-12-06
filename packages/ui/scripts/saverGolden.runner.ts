@@ -21,7 +21,7 @@ test('generate main saver transcripts from the temporary git source', async () =
     for (const scenario of jsonOpenCases) jsonOpens.push({scenario, ...await jsonOpenOutcome(connectPageSaver, scenario)});
     const loadPaths = [];
     for (const scenario of loadCases) loadPaths.push({scenario, puts: await loadOutcome(connectPageSaver, scenario)});
-    const rebind = {debounce: await rebindOutcome(connectPageSaver, 'debounce'), reject: await rebindOutcome(connectPageSaver, 'reject'), overlap: await rebindOutcome(connectPageSaver, 'overlap')};
+    const rebind = {early: await rebindOutcome(connectPageSaver, 'early'), binary: await rebindOutcome(connectPageSaver, 'binary'), debounce: await rebindOutcome(connectPageSaver, 'debounce'), reject: await rebindOutcome(connectPageSaver, 'reject'), overlap: await rebindOutcome(connectPageSaver, 'overlap')};
     const x4 = {deletionOnly: await deletionOutcome(connectPageSaver, false), laterInsert: await deletionOutcome(connectPageSaver, true)};
     const retryDeadline = await retryDeadlineTranscript(connectPageSaver);
     writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts, outcomes, retryDeadline, x4, jsonOpens, loadPaths, rebind}, null, 2) + '\n');
