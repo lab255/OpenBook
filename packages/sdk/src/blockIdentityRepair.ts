@@ -1,7 +1,6 @@
 /** Minimal Yjs read surface; the SDK has no Yjs runtime dependency. */
 interface BlockArray {
-  readonly length: number;
-  get(index: number): unknown;
+  toArray(): unknown[];
 }
 interface BlockNode {
   get(key: string): unknown;
@@ -31,26 +30,22 @@ interface BlockTypes {
 export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes): ReadonlySet<BlockNode> {
   const selected = new Set<BlockNode>();
   const ids = new Set<string>();
-  const nodes = (array: BlockArray): BlockNode[] => {
-    const result: BlockNode[] = [];
-    for (let i = 0; i < array.length; i++) {
-      const node = array.get(i);
-      if (types.isMap(node)) result.push(node);
-    }
-    return result;
-  };
+  const nodes = (array: BlockArray): BlockNode[] => array.toArray().filter(types.isMap);
   let level = nodes(doc.getArray('blocks'));
   while (level.length) {
     level.sort((a, b) => {
-      const x = a._item?.id;
-      const y = b._item?.id;
-      return (y?.client ?? 0) - (x?.client ?? 0) || (y?.clock ?? 0) - (x?.clock ?? 0);
+      // Maps reached through an integrated Y.Array always have an insertion item.
+      const x = a._item!.id;
+      const y = b._item!.id;
+      return y.client - x.client || y.clock - x.clock;
     });
     const next: BlockNode[] = [];
     for (const node of level) {
       const id = node.get('id');
-      if (typeof id === 'string' && ids.has(id)) continue;
-      if (typeof id === 'string') ids.add(id);
+      if (typeof id === 'string') {
+        if (ids.has(id)) continue;
+        ids.add(id);
+      }
       selected.add(node);
       const children = node.get('children');
       if (types.isArray(children)) next.push(...nodes(children));
