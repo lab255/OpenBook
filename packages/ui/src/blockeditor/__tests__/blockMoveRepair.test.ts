@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import {expect, test} from 'vitest';
-import {blockChildren, createSeededDoc, decodeSnapshot, docToJSON, encodeSnapshot, findBlock, moveBlock, moveBlocks, removeBlock, rootBlocks, visibleBlocks} from '../model';
+import {blockChildren, createSeededDoc, decodeSnapshot, docToJSON, encodeSnapshot, findBlock, moveBlock, moveBlocks, removeBlock, rootBlocks, visibleBlocks, blockId} from '../model';
 import {blocksToHtml, blocksToMarkdown} from '../exportBlocks';
 import {assertStructure, binaryReload} from './replicaHarness';
 
@@ -126,16 +126,19 @@ test('C1-MOVE a child moved concurrently inside competing parent copies is not d
 });
 
 
-test('C1-MOVE identity-only repair exposes both copies; later moves and deletes target only one', () => {
+test('C1-MOVE identity-only repair exposes both copies; later moves and deletes target only one', async () => {
   const docs = [10, 20].map(client => { const doc = seed(); doc.clientID = client; return doc; });
   try {
     moveBlock(docs[0], 'group', null, 3);
     moveBlock(docs[1], 'group', null, 1);
     exchange(docs);
+    docs.forEach(docToJSON);
+    await Promise.resolve();
+    exchange(docs);
     for (const doc of docs) {
       docToJSON(doc);
       expect(rootBlocks(doc).toArray().filter(block => block.get('type') === 'togglelist')).toHaveLength(3);
-      expect(visibleBlocks(rootBlocks(doc)).filter(block => block.get('id') === 'group')).toHaveLength(1);
+      expect(visibleBlocks(rootBlocks(doc)).filter(block => blockId(block) === 'group')).toHaveLength(1);
       const before = Y.encodeStateAsUpdate(doc);
       expect(blocksToHtml(docToJSON(doc)).match(/rich child/g)).toHaveLength(2);
       expect(blocksToMarkdown(docToJSON(doc)).match(/rich child/g)).toHaveLength(2);

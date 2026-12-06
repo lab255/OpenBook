@@ -3,6 +3,7 @@ import {
   CONTAINER_BLOCK_TYPES,
   liveBlockIdentities,
   BLOCK_CONSTITUENT,
+  blockInsertionIdentity,
   richTextRuns,
   shortId,
   TABLE_COLUMN_MIN_WIDTH,
@@ -158,7 +159,7 @@ export function makeBlock(input: NewBlock): BlockMap {
 
     const block = new Y.Map<unknown>();
     block.set('id', input.id ?? shortId('b'));
-    if (input[constituent]) block.set(BLOCK_CONSTITUENT, true);
+    if (input[constituent] !== undefined) block.set(BLOCK_CONSTITUENT, input[constituent]);
     block.set('type', input.type);
     if (TEXT_BLOCKS.has(input.type as BlockType)) {
       const text = new Y.Text();
@@ -289,7 +290,9 @@ export function createSeededDoc(blocks: NewBlock[], seedTag = 'seed'): Y.Doc {
 
 // ── Accessors ────────────────────────────────────────────────────────────────
 
-export const blockId = (b: BlockMap): string => b.get('id') as string;
+export const blockId = (b: BlockMap): string => !__OB_SAFE_EXPORT_VIEWER__ && b.doc ? (resolvedCache.get(b.doc) ?? resolvedBlocks(b.doc)).id(b) : b.get('id') as string;
+/** React identity follows the physical map even when its address is repaired. */
+export const blockRenderKey = (b: BlockMap): string => blockInsertionIdentity(b);
 export const blockType = (b: BlockMap): BlockType => b.get('type') as BlockType;
 export const blockText = (b: BlockMap): Y.Text | undefined => b.get('text') as Y.Text | undefined;
 export const blockChildren = (b: BlockMap): Y.Array<BlockMap> | undefined =>
@@ -337,24 +340,58 @@ const blockIdentityTypes = {
   isArray: (value: unknown): value is Y.Array<unknown> => value instanceof Y.Array,
 };
 const observedDocs = new WeakSet<Y.Doc>();
-const repairedDocs = new WeakSet<Y.Doc>();
-const repairingDocs = new WeakSet<Y.Doc>();
 const resolvedCache = new WeakMap<Y.Doc, ReturnType<typeof liveBlockIdentities>>();
-export function resolvedBlocks(doc: Y.Doc): ReturnType<typeof liveBlockIdentities> {
+type IdentityView = ReturnType<typeof liveBlockIdentities>;
+const pendingIdentity = new WeakMap<Y.Doc, {plans: IdentityView[]; queued: boolean; running: boolean; timer?: ReturnType<typeof setTimeout>}>();
+function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
+  if (!view.renames || doc.isDestroyed) return;
+  let pending = pendingIdentity.get(doc);
+  if (!pending) { pending = {plans: [], queued: false, running: false}; pendingIdentity.set(doc, pending); }
+  if (pending.running) return;
+  if (!pending.plans.includes(view)) pending.plans.push(view);
+  if (pending.queued) return;
+  pending.queued = true;
+  queueMicrotask(() => {
+    pending!.queued = false;
+    if (doc.isDestroyed || pending!.running) return;
+    if (doc._transaction) { queueIdentityRepair(doc, view); return; }
+    const run = () => {
+      pending!.timer = undefined;
+      if (doc.isDestroyed) return;
+      pending!.running = true;
+      try {
+        const plans = pending!.plans.splice(0);
+        for (const plan of plans) plan.repair();
+      } finally { pending!.running = false; }
+    };
+    if (pending!.plans.some(plan => plan.writer === doc.clientID)) {
+      if (pending!.timer) clearTimeout(pending!.timer);
+      run();
+    } else if (!pending!.timer) {
+      // The mover with the smallest insertion client writes first. Observers
+      // wait for it; disconnected writers have a bounded, staggered backstop.
+      pending!.timer = setTimeout(run, 2000 + doc.clientID % 1000);
+    }
+  });
+}
+export function resolvedBlocks(doc: Y.Doc): IdentityView {
   if (!observedDocs.has(doc)) {
     observedDocs.add(doc);
     doc.on('beforeObserverCalls', () => resolvedCache.delete(doc));
+    doc.on('afterTransaction', (transaction: Y.Transaction) => {
+      if (!transaction.changed.size && !transaction.deleteSet.clients.size) return;
+      if (!pendingIdentity.get(doc)?.running) {
+        const view = liveBlockIdentities(doc, blockIdentityTypes);
+        resolvedCache.set(doc, view); queueIdentityRepair(doc, view);
+      }
+    });
+    doc.on('destroy', () => { const timer = pendingIdentity.get(doc)?.timer; if (timer) clearTimeout(timer); pendingIdentity.delete(doc); });
   }
   const cached = resolvedCache.get(doc);
   if (cached && !doc._transaction) return cached;
   const view = liveBlockIdentities(doc, blockIdentityTypes);
-  if (!repairingDocs.has(doc)) {
-    repairingDocs.add(doc);
-    try { if (view.repair()) repairedDocs.add(doc); }
-    finally { repairingDocs.delete(doc); }
-  }
-  view.changed ||= repairedDocs.has(doc);
   resolvedCache.set(doc, view);
+  queueIdentityRepair(doc, view);
   return view;
 }
 
@@ -479,6 +516,7 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
   } else {
 
     const strip = (node: BlockJSON): NewBlock => ({id: freshIds ? undefined : node.id,
+      [constituent]: node.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(node.id) ? false : undefined,
       type: node.type, text: node.text, props: node.props, children: node.children?.map(strip)});
     return strip(projectBlock(b, b.doc ? resolvedBlocks(b.doc) : undefined));
 
@@ -562,7 +600,7 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
         }
         if (targetParentId === id) return;
       }
-      const input = (node: BlockJSON): NewBlock => ({...node, children: node.children?.map(input)});
+      const input = (node: BlockJSON): NewBlock => ({...node, [constituent]: node.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(node.id) ? false : undefined, children: node.children?.map(input)});
       const clone = makeBlock(input(projectBlock(found.block, view)));
       const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex, view);
       target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
@@ -2887,7 +2925,7 @@ export function docToJSON(doc: Y.Doc): BlockJSON[] {
 
     // Cold, unique non-table snapshots validate IDs while serializing once.
     // Conflicts and tables use the shared canonical projection below.
-    if (!resolvedCache.has(doc)) {
+    if (!resolvedCache.has(doc) && !doc.share.has('_blockIds')) {
       const seen = new Set<string>();
       try { return rootBlocks(doc).map(block => projectBlock(block, undefined, seen)); }
       catch (error) { if (error !== needsResolvedProjection) throw error; }

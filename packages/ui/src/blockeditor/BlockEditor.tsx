@@ -1,3 +1,4 @@
+import {blockRenderKey} from './model';
 import {MeetingPageContext} from './meetingPageContext';
 import {meetingSummaryContainer} from './meetingSummaryBlocks';
 import {shortId} from '@book.dev/sdk';
@@ -1573,7 +1574,7 @@ export interface RowShared {
 const BlockList: React.FC<RowShared & {list: Y.Array<BlockMap>; skipSummary?: boolean}> = ({list, skipSummary, ...shared}) => (
   <>
     {(__OB_SAFE_EXPORT_VIEWER__ ? list.toArray() : visibleBlocks(list)).filter((block) => !skipSummary || String(blockType(block)) !== 'meetingsummary').map((block) => (
-      <BlockRow key={blockId(block)} block={block} {...shared} />
+      <BlockRow key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(block) : blockRenderKey(block)} block={block} {...shared} />
     ))}
   </>
 );
@@ -1804,7 +1805,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
         </div>
       )}
       <div className={bodyClass}>
-        <BlockErrorBoundary key={blockId(block)}>
+        <BlockErrorBoundary key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(block) : blockRenderKey(block)}>
           <BlockBody block={block} {...shared} />
         </BlockErrorBoundary>
       </div>
@@ -2305,7 +2306,7 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
             const locked = gated && !reachable(i);
             return (
               <button
-                key={blockId(tab)}
+                key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(tab) : blockRenderKey(tab)}
                 type="button"
                 role="tab"
                 aria-selected={i === active}
@@ -2392,7 +2393,7 @@ const AccordionView: React.FC<RowShared & {block: BlockMap}> = ({block, ...share
         const forceCollapsed = gateLocked || (parentLocked && !pageLocked);
         const collapsed = forceCollapsed || Boolean(blockProp<boolean>(section, 'collapsed'));
         return (
-          <div key={blockId(section)} className={`obe-acc-section${locked ? ' obe-cnt-locked' : ''}`}>
+          <div key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(section) : blockRenderKey(section)} className={`obe-acc-section${locked ? ' obe-cnt-locked' : ''}`}>
             <header className="obe-acc-head" contentEditable={false}>
               <button
                 type="button"
@@ -2760,7 +2761,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
   return (
     <div ref={wrapRef} className="obe-columns" data-cols={cols.length} role="group" aria-label={`${cols.length} columns`}>
       {(__OB_SAFE_EXPORT_VIEWER__ ? cols : visibleBlocks(cols)).map((col, i) => (
-        <React.Fragment key={blockId(col)}>
+        <React.Fragment key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(col) : blockRenderKey(col)}>
           <div className="obe-column" style={{gridColumn: `span ${spans[i]}`}} data-block-row={blockId(col)}>
             {i > 0 && !editor.readOnly && (
               <div
@@ -3384,7 +3385,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
               .join(' ');
             return (
               <tr
-                key={rowId}
+                key={__OB_SAFE_EXPORT_VIEWER__ ? rowId : blockRenderKey(row)}
                 className={trClass || undefined}
                 data-table-row-id={rowId}
                 onDragOver={showHandles ? overRow(r) : undefined}
@@ -3534,7 +3535,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
                     // sibling): render a quiet fallback rather than feed a
                     // text-less block to TextBlockView (which would throw).
                     return (
-                      <td key={blockId(cell)} className={tdDropClass || undefined}>
+                      <td key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(cell) : blockRenderKey(cell)} className={tdDropClass || undefined}>
                         <div className="obe-unknown" contentEditable={false}>
                           Unsupported cell
                         </div>
@@ -3543,7 +3544,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
                   }
                   return (
                     <TableCellMenu
-                      key={blockId(cell)}
+                      key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(cell) : blockRenderKey(cell)}
                       cell={cell}
                       tableId={id}
                       editor={editor}

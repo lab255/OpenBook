@@ -1,22 +1,16 @@
 {
-  "round": 2,
-  "design": "identity-only, every move copy retained; smallest immutable insertion ID keeps original; other IDs persisted as ~client.clock (base36), collision suffix ~",
+  "round": 3,
+  "design": "Both physical copies visible; smallest insertion client/clock keeps original ID, other copies use ~client.clock. Pure projection plus deferred compact _blockIds alias batches; one designated editor and bounded fallback; explicit block-identity relay origin.",
   "baseCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
   "redAgainstReviewedHead": {
-    "newIdentityTestsFailed": 3,
-    "otherTestsPassed": 3
-  },
-  "sizeCorpus": {
-    "seeds": 3000,
-    "mainBytes": 3184130,
-    "fixedBytes": 3207469,
-    "aggregateRatio": 1.0073297886706887,
-    "maximumPerSeedRatio": 1.0811287477954146,
-    "method": "same seeded binary and xorshift32 offline operations through main/current production models; materialize on both peers and deliver concurrent repair writes before measuring quiescent binary"
+    "relayAndLifecycleFailures": 4,
+    "serverReadPurityFailures": 1,
+    "legacySplitFailures": 2,
+    "logs": "B1 typed text stayed b; B2 synchronous update/render warning; M1 multiple writes/oversize; server read mutated; M3 width 4 instead of 2"
   },
   "constituentMarker": {
     "key": "_c",
-    "purpose": "distinguish deliberate deterministic cell creation from moves, which omit it",
+    "purpose": "deterministic concurrent creation true; legacy same-row shape also eligible; moves of deterministic cells set false",
     "threeCellsMainBytes": 684,
     "threeCellsFixedBytes": 711,
     "measuredBytesPerCell": 9,
@@ -29,7 +23,36 @@
       200
     ],
     "guard": "same-worker alternating main-reference/current CPU medians, 12 warmups + 24 cold samples, ratio < 3 for find/JSON/move",
-    "pushGateFailure": "One full-suite run exceeded the unchanged 3x guard (find 1.112/3.416 ms, JSON 0.785/2.837 ms). Removed redundant array copies/type lookups and a second uniqueness-set lookup; increased warmup/sample counts without changing ratio."
+    "latestMeasurementsMs": {
+      "oneClient": [
+        [
+          0.91,
+          2.227
+        ],
+        [
+          0.863,
+          1.112
+        ],
+        [
+          2.078,
+          3.362
+        ]
+      ],
+      "twoHundredClients": [
+        [
+          0.948,
+          1.904
+        ],
+        [
+          0.741,
+          1.074
+        ],
+        [
+          2.124,
+          3.335
+        ]
+      ]
+    }
   },
   "viewer": "see c1-move-viewer.json",
   "fuzz": {
@@ -45,6 +68,139 @@
   "limits": [
     "existing table ordering/canvas projection known violations unchanged",
     "main review findings: 4/3000 empty docs; seed1169 dropBeside(a,c2) Length exceeded",
-    "no conflict-hint UI or history cleanup implemented"
-  ]
+    "no conflict-hint UI or history cleanup implemented",
+    "C1-ID-STABILITY: offline unseen repair changes alias on re-move; lower insertion-client unseen move can change original-ID lineage. Two executable known violations.",
+    "Legacy clients do not interpret _blockIds. Head/server/export projections agree; mixed-version old UI can still see raw duplicate IDs until upgraded.",
+    "Observer fallback may write redundant batches during partitions; exact single writer size claim covers connected common case, not coordinated consensus."
+  ],
+  "size": {
+    "fixture": "one concurrently moved toggle with ten text children",
+    "baselineBytes": 1377,
+    "observerCounts": [
+      2,
+      4,
+      8
+    ],
+    "repairedBytes": [
+      1422,
+      1422,
+      1422
+    ],
+    "overheadPercent": 3.2679738562091507,
+    "repairWrites": [
+      1,
+      1,
+      1
+    ],
+    "fallback": "designated insertion-client writer; observers wait 2000 + clientID % 1000 milliseconds, then skip registrations already delivered; partitions can produce redundant append-only batches, not ping-pong",
+    "repeatedThreeReplicas": [
+      {
+        "round": 1,
+        "raw": 1377,
+        "repaired": 1422
+      },
+      {
+        "round": 2,
+        "raw": 2174,
+        "repaired": 2214
+      },
+      {
+        "round": 3,
+        "raw": 2941,
+        "repaired": 2982
+      },
+      {
+        "round": 4,
+        "raw": 3701,
+        "repaired": 3742
+      },
+      {
+        "round": 5,
+        "raw": 4461,
+        "repaired": 4502
+      },
+      {
+        "round": 6,
+        "raw": 5221,
+        "repaired": 5262
+      },
+      {
+        "round": 7,
+        "raw": 5981,
+        "repaired": 6022
+      },
+      {
+        "round": 8,
+        "raw": 6741,
+        "repaired": 6782
+      }
+    ],
+    "retention": "No move copies hidden. Alias batches remain live, about 40\u201345 additional bytes per conflict in the repeated fixture. Explicit/single-writer compaction is a follow-up, not built."
+  },
+  "lifecycle": {
+    "reads": "Client projection does not synchronously write; microtask/afterTransaction repair never joins local undo. Server projection/digest/checkpoint never repairs canonical doc. Physical insertion React keys preserve DOM/caret across aliases.",
+    "relay": "block-identity explicitly relayed along with local edits; real two-relay test checks subsequent text and pendingStructs null",
+    "saver": "unchanged production saver; identity not own unsaved user work; burst coalesces into one elected PUT, no departure PUT by non-elected repairer",
+    "undo": "Each mover undo restores its copy at origin, retains the other peer copy; redo moves again. Alias batches are outside local history."
+  },
+  "validation": {
+    "uiFocused": {
+      "files": 16,
+      "tests": 84
+    },
+    "saverAndUndo": {
+      "files": 11,
+      "tests": 125
+    },
+    "server": {
+      "files": 7,
+      "tests": 35
+    },
+    "largeSchedules": {
+      "files": 3,
+      "tests": 24,
+      "operationPairSchedules": 864
+    },
+    "viewerModel": {
+      "files": 9,
+      "tests": 123
+    },
+    "viewerBudget": {
+      "tests": 9
+    },
+    "builds": [
+      "sdk",
+      "ui/viewer",
+      "server",
+      "mcp"
+    ]
+  },
+  "differential": {
+    "seedsPerVariant": 3000,
+    "replicas": "2\u20134",
+    "phases": 3,
+    "operationsPerPhase": 8,
+    "classifications": {
+      "existing empty-layout normalization": 63,
+      "clone/delete move-versus-edit": 93,
+      "ID routing followed by existing clone/delete loss": 115,
+      "existing move-into-descendant loss": 51
+    },
+    "variants": [
+      {
+        "deletes": false,
+        "headLosesMainKeeps": 84,
+        "mainLosesHeadKeeps": 236,
+        "operationErrorSeeds": 37
+      },
+      {
+        "deletes": true,
+        "headLosesMainKeeps": 65,
+        "mainLosesHeadKeeps": 198,
+        "operationErrorSeeds": 51
+      }
+    ],
+    "newMechanismsFound": false,
+    "reproduction": "node packages/ui/scripts/c1MoveDifferential.mjs"
+  }
 }

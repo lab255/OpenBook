@@ -107,15 +107,19 @@ test('characterisation: concurrent typing lost by moveBlocks is the documented a
   });
 });
 
-test('C1-MOVE id-addressed deletion removes the sole edited copy', async () => {
+test('C1-MOVE id-addressed deletion removes only the edited copy and preserves its sibling', async () => {
   await race(edits.move, edits.move, (doc, offline) => {
     if (!offline) return;
     const copies = [...walkBlocks(rootBlocks(doc))].filter(({block}) => blockId(block) === 'a');
     expect(findBlock(doc, 'a')!.block).toBe(copies[0].block);
     expect(copies).toHaveLength(1);
+    const other = [...walkBlocks(rootBlocks(doc))].find(({block}) => block !== copies[0].block && blockText(block)?.toString() === 'abc')!.block;
+    const otherId = blockId(other);
     blockText(copies[0].block)!.insert(0, 'edited:');
     removeBlock(doc, 'a');
     expect(findBlock(doc, 'a')).toBeNull();
+    expect(findBlock(doc, otherId)?.block).toBe(other);
+    expect(blockText(other)!.toString()).toBe('abc');
     expect(duplicateIds(docToJSON(doc))).toEqual({});
   });
 });

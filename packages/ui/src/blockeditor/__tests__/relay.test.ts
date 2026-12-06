@@ -2,7 +2,7 @@ import {describe, it, expect} from 'vitest';
 import * as Y from 'yjs';
 import type {DataClient} from '@book.dev/sdk';
 import {connectPageRelay, isRemoteOrigin} from '../relay';
-import {blockText, createDoc, decodeSnapshot, encodeSnapshot, findBlock} from '../model';
+import {blockText, createDoc, decodeSnapshot, encodeSnapshot, findBlock, moveBlock, createSeededDoc, docToJSON} from '../model';
 
 /**
  * Collab T2 — the client network provider (`connectPageRelay`). Pins the parts the
@@ -299,4 +299,20 @@ describe('Collab T2 — origin discipline + snapshot backstop', () => {
     expect(posts).toBe(0);
     conn.disconnect();
   });
+});
+
+
+it('B1 real relays deliver identity repair clocks before subsequent typing', async () => {
+  const base = createSeededDoc([{id:'T',type:'togglelist',children:[]},{id:'a',type:'paragraph',text:'a'},{id:'b',type:'paragraph',text:'b'},{id:'c',type:'paragraph'}]);
+  const hub=fakeRelay();hub.seed('identity',Y.encodeStateAsUpdate(base));
+  const docs=[11,22].map(client=>{const d=new Y.Doc();Y.applyUpdate(d,Y.encodeStateAsUpdate(base));d.clientID=client;return d;});
+  const relays=docs.map(d=>connectPageRelay(d,'identity',hub.client));
+  try {
+    await wait(20);moveBlock(docs[0],'a',null,3);moveBlock(docs[1],'a','T',0);await wait(120);
+    docs.forEach(docToJSON);await wait(120);
+    for(let i=0;i<3;i++) docs[0].transact(()=>blockText(findBlock(docs[0],'b')!.block)!.insert(0,'typed:'),'local');
+    await wait(120);
+    expect(blockText(findBlock(docs[1],'b')!.block)!.toString()).toBe('typed:typed:typed:b');
+    expect(docs[1].store.pendingStructs).toBeNull();
+  } finally {relays.forEach(r=>r.disconnect());docs.forEach(d=>d.destroy());base.destroy();}
 });

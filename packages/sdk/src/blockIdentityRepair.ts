@@ -1,30 +1,51 @@
 /** Minimal Yjs surface, shared by editor and server without a Yjs dependency. */
-interface BlockArray { toArray(): unknown[] }
+interface BlockArray { toArray(): unknown[]; push(items: unknown[]): void }
 interface BlockNode {
   get(key: string): unknown;
   set(key: string, value: unknown): unknown;
   readonly parent: unknown;
-  readonly _item: {readonly id: {readonly client: number; readonly clock: number}} | null;
+  readonly _item: {readonly id: {readonly client: number; readonly clock: number}; readonly deleted?: boolean} | null;
 }
-interface BlockDocument { getArray(name: string): BlockArray; transact(fn: () => void, origin?: unknown): void }
+interface BlockDocument { readonly share: ReadonlyMap<string, unknown>; getArray(name: string): BlockArray; transact(fn: () => void, origin?: unknown): void }
 interface BlockTypes {
   isArray(value: unknown): value is BlockArray;
   isMap(value: unknown): value is BlockNode;
 }
-/** Only concurrent deterministic cell creation uses this marker. Moves omit it. */
+/** Only concurrent deterministic cell creation uses this marker. Moves set false for deterministic cells. */
 export const BLOCK_CONSTITUENT = '_c';
 export function blockInsertionIdentity(node: BlockNode): string {
   const id = node._item!.id;
   return `${id.client.toString(36)}.${id.clock.toString(36)}`;
 }
 
+/** Append-only, compact alias batches. One Yjs item amortizes the metadata cost
+ * across a clone subtree; concurrent fallback batches cannot overwrite each other. */
+function persistedAliases(doc: BlockDocument): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!doc.share.has('_blockIds')) return result;
+  for (const batch of doc.getArray('_blockIds').toArray()) {
+    if (typeof batch !== 'string') continue;
+    if (batch.startsWith('!')) {
+      try { for (const [key, id] of JSON.parse(batch.slice(1)) as [string, string][]) result.set(key, id); } catch { /* Ignore malformed metadata. */ }
+    } else {
+      const [client, clocks] = batch.split(':');
+      if (!client || !clocks) continue;
+      for (const clock of clocks.split(',')) result.set(`${client}.${clock}`, `~${client}.${clock}`);
+    }
+  }
+  return result;
+}
+
 /** Identity-only projection. Every move copy keeps its complete physical subtree.
  * For a collision, the smallest immutable Yjs insertion ID keeps the original ID.
- * Renames are materialized before editing/saving, so later moves and deletion of
- * the original-ID copy cannot change the other copy's identity.
- * The sole structural exception here is explicitly marked concurrent creation of
- * the same deterministic cell in the same physical row (TBL-8). */
+ * Read aliases are immediate; a designated editor later appends a compact alias
+ * batch outside user transactions. Once received, that batch prevents deletion of
+ * the original-ID copy from reassigning its sibling. Offline unseen repairs remain
+ * a known stability limit. The structural exception is deterministic concurrent
+ * cell creation in the same physical row (including unmarked legacy cells). */
 export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
+  const persisted = persistedAliases(doc);
+  const effectiveId = persisted.size ? (b: BlockNode) => persisted.get(blockInsertionIdentity(b)) ?? String(b.get('id')) : (b: BlockNode) => String(b.get('id'));
   const arrays = new Map<BlockArray, BlockNode[]>();
   const nodes = (a: BlockArray): BlockNode[] => {
     let list = arrays.get(a);
@@ -40,7 +61,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   const unique = new Map<string, BlockNode>();
   let hasLayout = false;
   for (let i = 0; i < all.length; i++) {
-    const b = all[i], id = String(b.get('id'));
+    const b = all[i], id = effectiveId(b);
     const previous = unique.get(id);
     if (previous) { const group = groups.get(id) ?? [previous]; group.push(b); groups.set(id, group); }
     else unique.set(id, b);
@@ -49,11 +70,12 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   }
   if (!groups.size) {
     const byId = unique;
-    return {hasLayout, node: (id: string) => byId.get(id), id: (b: BlockNode) => String(b.get('id')),
+    return {hasLayout, node: (id: string) => byId.get(id), id: effectiveId,
       has: () => true, blocks: nodes, copies: (b: BlockNode) => [b], parent: (b: BlockNode) => b.parent as BlockArray,
-      changed: false, repair: () => 0};
+      changed: persisted.size > 0 && all.some(b => effectiveId(b) !== b.get('id')), writer: undefined as number | undefined, renames: 0, repair: () => 0};
   }
   for (const [id, b] of unique) if (!groups.has(id)) groups.set(id, [b]);
+  let writer: number | undefined;
   const ids = new Map<BlockNode, string>();
   const exceptions = new Map<BlockNode, BlockNode[]>();
   const excluded = new Set<BlockNode>();
@@ -62,12 +84,15 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   for (const [id, group] of groups) {
     group.sort(compare);
     const keeper = group[0]; ids.set(keeper, id);
-    const creation = keeper.get(BLOCK_CONSTITUENT) === true && keeper.get('type') === 'cell';
+    const creationCell = (node: BlockNode) => node.get('type') === 'cell' && node.get(BLOCK_CONSTITUENT) !== false && (node.get(BLOCK_CONSTITUENT) === true || /.+:(?:split|row|col):.+:.+/.test(String(node.get('id'))));
+    const creation = creationCell(keeper);
+    const column = (node: BlockNode) => { const props = node.get('props'); return types.isMap(props) ? props.get('col') : undefined; };
     const family = [keeper];
     for (const b of group.slice(1)) {
-      if (creation && b.get(BLOCK_CONSTITUENT) === true && b.get('type') === 'cell' && b.parent === keeper.parent) {
+      if (creation && creationCell(b) && b.parent === keeper.parent && column(b) === column(keeper)) {
         ids.set(b, id); excluded.add(b); family.push(b); continue;
       }
+      writer = Math.min(writer ?? Infinity, keeper._item!.id.client);
       let alias = `~${blockInsertionIdentity(b)}`;
       while (used.has(alias)) alias += '~';
       ids.set(b, alias); used.add(alias);
@@ -75,7 +100,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     for (const b of family) exceptions.set(b, family);
   }
   const byId = new Map(all.filter(b => !excluded.has(b)).map(b => [ids.get(b)!, b]));
-  const renames = all.filter(b => ids.get(b) !== b.get('id'));
+  const renames = all.filter(b => ids.get(b) !== effectiveId(b)).map(b => ({b, before: b.get('id')}));
   return {
     hasLayout,
     node: (id: string) => byId.get(id),
@@ -84,12 +109,24 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     blocks: (a: BlockArray) => nodes(a).filter(b => !excluded.has(b)),
     copies: (b: BlockNode) => exceptions.get(b) ?? [b],
     parent: (b: BlockNode) => b.parent as BlockArray,
-    changed: renames.length > 0 || excluded.size > 0,
+    changed: all.some(b => ids.get(b) !== b.get('id')) || excluded.size > 0,
+    writer, renames: renames.length,
     repair: () => {
-      if (renames.length) doc.transact(() => {
-        for (const b of renames) b.set('id', ids.get(b)!);
-      }, 'block-identity');
-      return renames.length;
+      const existing = persistedAliases(doc);
+      const pending = renames.filter(({b, before}) => !b._item?.deleted && b.get('id') === before && existing.get(blockInsertionIdentity(b)) !== ids.get(b));
+      if (!pending.length) return 0;
+      const clients = new Map<string, string[]>();
+      const special: [string, string][] = [];
+      for (const {b} of pending) {
+        const key = blockInsertionIdentity(b), id = ids.get(b)!;
+        if (id !== `~${key}`) { special.push([key, id]); continue; }
+        const [client, clock] = key.split('.');
+        const clocks = clients.get(client) ?? []; clocks.push(clock); clients.set(client, clocks);
+      }
+      const batches = [...clients].map(([client, clocks]) => `${client}:${clocks.join(',')}`);
+      if (special.length) batches.push(`!${JSON.stringify(special)}`);
+      doc.transact(() => doc.getArray('_blockIds').push(batches), 'block-identity');
+      return pending.length;
     },
   };
 }

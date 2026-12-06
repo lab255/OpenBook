@@ -35,15 +35,17 @@ for (const count of [2, 3]) test(`R1 ${count} offline movers keep every copy, ed
   expect(docToJSON(fresh)).toEqual(docToJSON(docs[0]));
   fresh.destroy(); docs.forEach(d => d.destroy());
 });
-test('R1 four concurrent repairers plus an offline replica quiesce with bounded writes', () => {
+test('R1 four observers plus an offline replica use one repair writer and quiesce', async () => {
   const a = seed(), b = seed(); a.clientID = 10; b.clientID = 20;
   moveBlock(a, 'T', null, 2); moveBlock(b, 'T', null, 0);
   const updates = [a,b].map(d => Y.encodeStateAsUpdate(d));
-  const docs = Array.from({length: 5}, () => { const doc = new Y.Doc(); updates.forEach(u => Y.applyUpdate(doc, u)); return doc; });
+  const docs = Array.from({length: 5}, (_, i) => { const doc = new Y.Doc(); updates.forEach(u => Y.applyUpdate(doc, u)); doc.clientID = 10 * (i + 1); return doc; });
   const active = docs.slice(0,4);
-  expect(settle(active)).toBe(4);
-  expect(settle(docs)).toBeLessThanOrEqual(1);
-  expect(settle(docs)).toBe(0);
+  let writes = 0; docs.forEach(doc => doc.on('update', (_u: Uint8Array, origin: unknown) => { if (origin === 'block-identity') writes++; }));
+  settle(active); await Promise.resolve(); settle(active);
+  expect(writes).toBe(1);
+  settle(docs); await Promise.resolve(); settle(docs);
+  expect(writes).toBe(1); expect(settle(docs)).toBe(0);
   docs.forEach(doc => expect(docToJSON(doc)).toEqual(docToJSON(docs[0])));
   [...docs,a,b].forEach(d => d.destroy());
 });

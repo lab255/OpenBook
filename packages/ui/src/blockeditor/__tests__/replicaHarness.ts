@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import {resolvedBlocks} from '../model';
 import {expect} from 'vitest';
 import {replicaSchedules, type ReplicaSchedule} from '@book.dev/verify/replicas';
 import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type BlockJSON} from '../model';
@@ -65,16 +66,17 @@ export function assertNoHiddenLiveIds(doc: Y.Doc): void {
   const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.set(b.id, b); visitJSON(b.children ?? []); } };
   visitJSON(docToJSON(doc));
   const rawIds = new Set<string>();
+  const view = resolvedBlocks(doc);
   const visitRaw = (list: Y.Array<unknown>): void => {
     for (const b of list) if (b instanceof Y.Map) {
-      const projected = visible.get(b.get('id'));
+      const projected = visible.get(view.id(b));
       expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
-      // TBL-8's marked deterministic concurrent creation is one logical cell.
+      // TBL-8 deterministic concurrent creation (including legacy IDs) is one logical cell.
       // No ordinary block or moved cell is exempt from content preservation.
-      const equivalentCreation = b.get('_c') === true && b.get('type') === 'cell' && list.toArray().some(other =>
-        other !== b && other instanceof Y.Map && other.get('_c') === true && other.get('type') === 'cell' && other.get('id') === b.get('id'));
-      if (rawIds.has(b.get('id'))) expect(equivalentCreation, 'only deliberate constituent creation can share a raw ID').toBe(true);
-      rawIds.add(b.get('id'));
+      const equivalentCreation = b.get('_c') !== false && (b.get('_c') === true || /.+:(?:split|row|col):.+:.+/.test(String(b.get('id')))) && b.get('type') === 'cell' && list.toArray().some(other =>
+        other !== b && other instanceof Y.Map && other.get('_c') !== false && other.get('type') === 'cell' && other.get('id') === b.get('id') && (other.get('props') as Y.Map<unknown> | undefined)?.get('col') === (b.get('props') as Y.Map<unknown> | undefined)?.get('col'));
+      if (rawIds.has(view.id(b))) expect(equivalentCreation, 'only deliberate constituent creation can share a projected ID').toBe(true);
+      rawIds.add(view.id(b));
       if (!equivalentCreation) {
         expect(projected!.type).toBe(b.get('type'));
         const text = b.get('text');

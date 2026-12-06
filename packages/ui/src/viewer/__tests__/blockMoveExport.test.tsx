@@ -32,8 +32,7 @@ it.each([false, true])('C1-MOVE export preserves both distinctly identified copi
     };
     const html = toHtml(snapshot, 'Conflict export', '', undefined, {id: 'exported'});
     const island = readIsland<IslandPageJson>(html)!;
-    if (raw) expect(island.data).not.toEqual(snapshot); // Rebuild unresolved binary with both copies.
-    else expect(island.data).toEqual(snapshot); // Unique IDs: preserve the island bytes.
+    expect(island.data).not.toEqual(snapshot); // Both unresolved and ledger-backed aliases need a normalized viewer island.
     const exported = island.data.blockdoc as BlockDocSnapshot;
     expect(exported.blocks.filter(block => block.id === 'moving')).toHaveLength(1);
     const fresh = decodeSnapshot(exported);
