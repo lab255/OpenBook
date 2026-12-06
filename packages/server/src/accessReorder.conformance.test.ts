@@ -346,3 +346,31 @@ test('G1 a token move with a parentId that is not a string or null is a 400', as
   }
   expect((await app.request(`/api/pages/${parent.id}`, {headers: f.headers.local})).status).toBe(200);
 });
+
+test('admitted position oracle: an order of readable ids is refused when one would pass a hidden sibling', async () => {
+  // Recorded as A7-ORDER-ORACLE in docs/verification/README.md section 8.
+  const run = async (withHidden: boolean) => {
+    const parent = await f.page();
+    const pages = [];
+    for (let i = 0; i < 3; i++) pages.push(await f.store.upsertPage({parentId: parent.id, data: snapshot}));
+    const [a, hidden, b] = pages;
+    const x = await f.page();
+    await f.store.movePage(x.id, parent.id, [a.id, hidden.id, b.id, x.id]);
+    for (const p of [a, hidden, b, x]) await f.store.setPageAgentEdits(p.id, 'direct');
+    for (const p of [a, b]) {
+      await f.store.setPageVisibility(p.id, 'restricted');
+      await f.store.setPageAcl(p.id, {subject: 'https://account.book.pub#writer', level: 'write'});
+    }
+    await f.store.setPageVisibility(hidden.id, 'restricted');
+    if (!withHidden) await f.store.setPageAcl(hidden.id, {subject: 'https://account.book.pub#writer', level: 'read'});
+    const token = await f.mint('write', 'writer');
+    const response = await f.app().request(`/api/pages/${x.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...token.headers},
+      body: JSON.stringify({parentId: parent.id, orderedIds: [b.id, a.id, x.id]}),
+    });
+    return {status: response.status, body: await response.text()};
+  };
+  const refused = await run(true);
+  expect(refused.status).toBe(403);
+  expect(refused.body).toContain('Cannot reorder pages this token cannot read');
+  expect((await run(false)).status).toBe(200);
+});

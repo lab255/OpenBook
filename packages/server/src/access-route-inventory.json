@@ -579,7 +579,7 @@
     "agentEditCases": [
       {
         "decision": "gated",
-        "reason": "The moved page and siblings whose relative order changes require direct mode; placement under a suggest parent without reordering other siblings remains admitted. For a token, every id in orderedIds must be a page it can read (403 with one message, whether or not the id is a live child of the destination) and a unique live sibling under the destination (400); other callers have such ids ignored. A sibling the token cannot read may be neither rewritten nor passed (403).",
+        "reason": "The moved page and siblings whose relative order changes require direct mode; placement under a suggest parent without reordering other siblings remains admitted. For a token, every id in orderedIds must be a page it can read (403 with one message, whether or not the id is a live child of the destination) and a unique live sibling under the destination (400); other callers have such ids ignored. A sibling the token cannot read may be neither rewritten nor passed (403). Admitted: that refusal can reach a token whose order names only readable ids, when a readable sibling would pass a hidden one, so it reveals that a hidden sibling exists and roughly where. Limit: two siblings with identical position and identical microsecond created_at have no defined listing order, and any admitted move can flip them; the token cannot choose it.",
         "fixture": "default"
       },
       {

@@ -320,6 +320,7 @@ shipped clients.
 | M1 | An import replaces a newer database write when the two share a stamp and a stale file is written back. | Default with a book directory; rare | VER-2 |
 | M3-drain | A write enqueued while the previous mirror write is in flight is dropped; the file stays stale until the next reconcile. | Default with a book directory | VER-2 |
 | A7-DB-ORACLE | A missing database and an unreadable one return different 404 messages. | Default; one bit, needs a candidate id | VER-5 |
+| A7-ORDER-ORACLE (admitted) | An agent token whose move order names only pages it can read is refused (403) when a readable sibling would pass a sibling it cannot read. The refusal reveals that a hidden sibling exists under that parent and roughly where it sits. Kept so a token cannot reorder around pages it cannot read; pinned by `accessReorder.conformance.test.ts`. | Write-scope agent token with write access to a page under a parent that has a sibling it cannot read | #466 |
 | W3-PG | Two concurrent opposite moves create a cycle in the page tree. | External Postgres | VER-1 |
 | W8-CHECKPOINT | A collaboration checkpoint reverts a concurrent rename. | External Postgres with the server persister (default off) | VER-1 |
 | M6 | A collaboration checkpoint overwrites an imported external edit. | Server persister (default off) with a book directory | VER-2 |

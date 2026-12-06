@@ -2752,6 +2752,10 @@ export class PageStore {
       // that change. Token moves decide from
       // what they read, so two of them in one parent must not interleave: the
       // parent row lock does that below a page, the advisory lock at the root.
+      // Human root moves do not take that advisory lock and need not: a human
+      // move is not subject to the suggest rule and decides nothing from sibling
+      // order, so it is the blind write described above; where it writes a row
+      // this move also writes or passes, the row locks order the two.
       // The plan kept from the last `select` call is read after the row locks.
       let plan: AgentMovePlanRow[] = [];
       return this.withAgentEditLocks(async (tx) => {
