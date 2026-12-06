@@ -413,5 +413,295 @@
       "beforeDeparture": false,
       "afterDeparture": false
     }
-  }
+  },
+  "jsonOpens": [
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        10000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        700
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        8000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        8000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    }
+  ]
 }

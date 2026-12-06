@@ -159,6 +159,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
+  const loadedBinary = useRef<Uint8Array | null>(null);
   // The editor's positioned wrapper — inline review indicators portal into it.
   const editorWrapRef = useRef<HTMLDivElement | null>(null);
   // The title and the editor form one continuous caret surface: each holds an
@@ -186,6 +187,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const snap = await onLoad?.();
       if (cancelled) return;
       lastSnapshot.current = snap ?? null;
+      const update = (snap?.blockdoc as BlockDocSnapshot | undefined)?.update;
+      loadedBinary.current = update ? Uint8Array.from(atob(update), char => char.charCodeAt(0)) : null;
       if (snap?.blockdoc) {
         setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;
@@ -292,6 +295,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
+      initialSnapshot: loadedBinary.current,
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),

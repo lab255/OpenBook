@@ -268,3 +268,15 @@ describe('BlockPageDocument save checkpoint', () => {
   });
 
 });
+
+
+it('C5 A1 seeds a JSON-only page on teardown without waiting for typing', async () => {
+  realSaver = true;
+  const binary = await snapshotWithParagraph('JSON page');
+  const initial = {...binary, blockdoc: {...binary.blockdoc as BlockDocSnapshot, update: undefined}};
+  const save = vi.fn(async () => undefined);
+  await renderDocument('json-seed', initial, save);
+  await act(async () => { cleanup(); });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect((save.mock.calls[0] as unknown as [PageSnapshot])[0].blockdoc).toHaveProperty('update', expect.any(String));
+});

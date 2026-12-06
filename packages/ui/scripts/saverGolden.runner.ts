@@ -1,6 +1,6 @@
 import {writeFileSync} from 'node:fs';
 import {expect, test, vi} from 'vitest';
-import {paritySeeds, soloOutcome, retryDeadlineTranscript, deletionOutcome, type Connector} from '../src/blockeditor/__tests__/saver.acceptance.harness';
+import {paritySeeds, soloOutcome, retryDeadlineTranscript, deletionOutcome, jsonOpenCases, jsonOpenOutcome, type Connector} from '../src/blockeditor/__tests__/saver.acceptance.harness';
 
 test('generate main saver transcripts from the temporary git source', async () => {
   const reference = process.env.OPENBOOK_SAVER_REFERENCE;
@@ -17,8 +17,10 @@ test('generate main saver transcripts from the temporary git source', async () =
       transcripts[seed] = puts;
       outcomes[seed] = outcome;
     }
+    const jsonOpens = [];
+    for (const scenario of jsonOpenCases) jsonOpens.push({scenario, ...await jsonOpenOutcome(connectPageSaver, scenario)});
     const x4 = {deletionOnly: await deletionOutcome(connectPageSaver, false), laterInsert: await deletionOutcome(connectPageSaver, true)};
     const retryDeadline = await retryDeadlineTranscript(connectPageSaver);
-    writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts, outcomes, retryDeadline, x4}, null, 2) + '\n');
+    writeFileSync('src/blockeditor/__tests__/fixtures/saver-main-transcripts.json', JSON.stringify({reference, seeds: paritySeeds, transcripts, outcomes, retryDeadline, x4, jsonOpens}, null, 2) + '\n');
   } finally { vi.clearAllTimers(); vi.useRealTimers(); }
 });
