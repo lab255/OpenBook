@@ -264,8 +264,7 @@ test('Y5 row order ids the token cannot read get one refusal', async () => {
 });
 
 test('Y4 a deadlock in a page move: the token route retries or answers 409, the human route answers 500', async () => {
-  const {parent, s1, x} = await siblings();
-  await f.store.setPageAgentEdits(s1.id, 'direct');
+  const {parent, s1, s2, x} = await siblings();
   type Db = import('./db').Db;
   const failing = (limit: number) => {
     const state = {failures: 0};
@@ -280,7 +279,9 @@ test('Y4 a deadlock in a page move: the token route retries or answers 409, the 
     return {state, app: createApp(new PageStore(wrap(f.db)), undefined, new PageHub(), {localOwnerSecret: 'fixture-secret'})};
   };
   const move = (app: ReturnType<typeof createApp>, headers: Record<string, string>) => app.request(`/api/pages/${x.id}/move`, {method: 'PUT',
-    headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({parentId: parent.id, orderedIds: [x.id, s1.id]}),
+    headers: {'Content-Type': 'application/json', ...headers}, // Every sibling gets a distinct position: on PGlite s1 and s2 can share a
+    // millisecond created_at, and a position tie between them would be refused.
+    body: JSON.stringify({parentId: parent.id, orderedIds: [x.id, s1.id, s2.id]}),
   });
   const once = failing(1);
   expect((await move(once.app, f.headers['write-pat'])).status).toBe(200);
