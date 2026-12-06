@@ -9,10 +9,10 @@
   "sizeCorpus": {
     "seeds": 3000,
     "mainBytes": 3184130,
-    "fixedBytes": 3196513,
-    "aggregateRatio": 1.0038889743823274,
-    "maximumPerSeedRatio": 1.052910052910053,
-    "method": "same seeded binary and xorshift32 offline operations run through main and current production model; compare merged Yjs binary after projection"
+    "fixedBytes": 3207469,
+    "aggregateRatio": 1.0073297886706887,
+    "maximumPerSeedRatio": 1.0811287477954146,
+    "method": "same seeded binary and xorshift32 offline operations through main/current production models; materialize on both peers and deliver concurrent repair writes before measuring quiescent binary"
   },
   "constituentMarker": {
     "key": "_c",

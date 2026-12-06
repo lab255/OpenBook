@@ -37,6 +37,10 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
       const updates = docs.map(d => Y.encodeStateAsUpdate(d));
       const order = random(2) ? [1, 0] : [0, 1];
       for (const peer of order) Y.applyUpdate(docs[peer], updates[1 - peer]);
+      // Materialize on both peers, then deliver the concurrent identity writes.
+      docs.forEach(docToJSON);
+      const repairs = docs.map(d => Y.encodeStateAsUpdate(d));
+      for (const peer of order) Y.applyUpdate(docs[peer], repairs[1 - peer]);
       for (const doc of docs) {
         assertNoHiddenLiveIds(doc); assertStructure(docToJSON(doc));
         expect(docToJSON(doc), `seed ${seedNumber}`).toEqual(docToJSON(docs[0]));
