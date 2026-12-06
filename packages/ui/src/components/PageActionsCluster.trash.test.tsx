@@ -16,6 +16,6 @@ afterEach(() => {cleanup(); setPageSaveStatus('trash-status', null);});
 test('R4 existing save status announces trash and unsaved changes', () => {
   setPageSaveStatus('trash-status', 'trashed');
   render(<PageActionsCluster pageId="trash-status" />);
-  const message = screen.getByText('Page is in trash — latest changes are not saved');
+  const message = screen.getByText('Page or containing page is in trash — latest changes are not saved');
   expect(message.getAttribute('aria-live')).toBe('polite');
 });

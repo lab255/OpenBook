@@ -1,4 +1,5 @@
-import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
+import {dependentChildren} from './pageDependencies';
+import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {encodeServerBlockDoc} from './collabPersist';
 import {HTTPException} from 'hono/http-exception';
@@ -2792,7 +2793,7 @@ export class PageStore {
          WHERE ($2::boolean OR p.id <> $1) ORDER BY p.id ${lock ? 'FOR KEY SHARE OF p' : ''}`,
       [pageId, includeSelf],
     );
-    if (rows.some(row => row.deleted_at != null)) throw new PageTrashedError();
+    if (rows.some(row => row.deleted_at != null)) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
   }
 
   private async assertRowHostLiveTx(tx: Db, pageId: string): Promise<void> {
@@ -2826,8 +2827,7 @@ export class PageStore {
       `WITH RECURSIVE affected(id) AS (
          SELECT id FROM pages WHERE id = $1
          UNION
-         SELECT p.id FROM affected a LEFT JOIN databases d ON d.page_id = a.id
-         JOIN pages p ON p.parent_id = a.id OR p.database_id = d.id
+         SELECT p.id FROM affected a ${dependentChildren('a', 'p')}
        ) SELECT id FROM affected ORDER BY id`, [id],
     )).map(row => row.id);
   }
@@ -3012,7 +3012,7 @@ export class PageStore {
     return rows.length > 0;
   }
 
-  private async trashPagesTx(tx: Db, ids: string[]): Promise<{id: string}[]> {
+  private async trashPagesTx(tx: Db, ids: string[], recheck?: () => Promise<string[]>): Promise<{id: string}[]> {
     // Lock the entire current subtree before the UPDATE's fresh statement
     // snapshot. A child can commit while an earlier lock is awaited: repeat
     // until every discovered destination is pinned against new attachments.
@@ -3021,20 +3021,22 @@ export class PageStore {
       const subtree = await tx.query<{id: string}>(
         `WITH RECURSIVE subtree AS (
            SELECT id FROM pages WHERE id = ANY($1::uuid[])
-           UNION SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
-           JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
+           UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
          ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id ORDER BY p.id FOR UPDATE OF p`, [ids],
       );
       const added = subtree.some(row => !locked.has(row.id));
       for (const row of subtree) locked.add(row.id);
       if (!added) break;
     }
+    if (recheck) {
+      const lockedRoots = new Set(ids);
+      ids = (await recheck()).filter(id => lockedRoots.has(id));
+    }
     return tx.query<{id: string}>(
       `WITH RECURSIVE subtree AS (
          SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
          UNION
-         SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
-           JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
+         SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
        )
        UPDATE pages SET deleted_at = now()
        WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL
@@ -3067,8 +3069,7 @@ export class PageStore {
         `WITH RECURSIVE subtree AS (
            SELECT id FROM pages WHERE id = $1
            UNION
-           SELECT p.id FROM subtree s LEFT JOIN databases d ON d.page_id = s.id
-             JOIN pages p ON p.parent_id = s.id OR p.database_id = d.id
+           SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
            WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
          )
          UPDATE pages SET deleted_at = NULL, updated_at = now()
@@ -3092,12 +3093,10 @@ export class PageStore {
   /** All trashed dependents, including those reached through database hosts. */
   private trashDependentsSql(): string {
     return `WITH RECURSIVE dependents(id) AS (
-      SELECT child.id FROM pages root LEFT JOIN databases d ON d.page_id = root.id
-      JOIN pages child ON child.parent_id = root.id OR child.database_id = d.id
+      SELECT child.id FROM pages root ${dependentChildren('root', 'child')}
       WHERE root.deleted_at IS NOT NULL
       UNION
-      SELECT child.id FROM dependents a LEFT JOIN databases d ON d.page_id = a.id
-      JOIN pages child ON child.parent_id = a.id OR child.database_id = d.id
+      SELECT child.id FROM dependents a ${dependentChildren('a', 'child')}
     )`;
   }
 
@@ -3116,7 +3115,7 @@ export class PageStore {
        FROM pages p
        LEFT JOIN databases d ON d.page_id = p.id
        WHERE p.deleted_at IS NOT NULL
-         AND p.id NOT IN (SELECT id FROM dependents)
+         AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = p.id)
        ORDER BY p.deleted_at DESC`,
     );
     return rows.map(metaFromRow);
@@ -3131,17 +3130,17 @@ export class PageStore {
     await this.assertNotLedgerPage(id);
     return this.pageWriteTx(async tx => {
       await this.assertTrashRootTx(tx, id);
-      const closure = await tx.query<{id: string; deleted_at: unknown}>(
+      const closure = await tx.query<{id: string; name: string | null; deleted_at: unknown}>(
         `WITH RECURSIVE affected(id) AS (
            SELECT id FROM pages WHERE id = $1
            UNION
-           SELECT p.id FROM affected a LEFT JOIN databases d ON d.page_id = a.id
-           JOIN pages p ON p.parent_id = a.id OR p.database_id = d.id
-         ) SELECT p.id, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
+           SELECT p.id FROM affected a ${dependentChildren('a', 'p')}
+         ) SELECT p.id, p.name, p.deleted_at FROM pages p JOIN affected a ON a.id = p.id
            ORDER BY p.id FOR UPDATE OF p`, [id],
       );
       if (!closure.length || closure.find(row => row.id === id)?.deleted_at == null) return false;
-      if (closure.some(row => row.deleted_at == null)) throw new TrashOperationBlockedError('live-descendant');
+      const live = closure.find(row => row.deleted_at == null);
+      if (live) throw new TrashOperationBlockedError('live-descendant', {id: live.id, name: live.name});
       return (await tx.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [id])).length > 0;
     });
   }
@@ -3177,18 +3176,27 @@ export class PageStore {
    * next sweep (no retention). Returns the count of directly-purged pages.
    */
   async purgeExpired(retentionMs: number): Promise<number> {
+    return (await this.purgeTrash(retentionMs)).purged;
+  }
+
+  /** Detailed lifecycle result; legacy numeric methods preserve their contract. */
+  async purgeTrash(retentionMs = 0): Promise<TrashPurgeResult> {
     const excl = await this.ledgerPurgeExclusion(2);
-    const rows = await this.db.query<{id: string}>(
-      `${this.trashDependentsSql()} SELECT id FROM pages WHERE deleted_at IS NOT NULL
-         AND id NOT IN (SELECT id FROM dependents) AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`,
+    const rows = await this.db.query<{id: string; name: string | null}>(
+      `${this.trashDependentsSql()} SELECT id, name FROM pages WHERE deleted_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id) AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`,
       [Math.max(0, Math.trunc(retentionMs)), ...excl.params],
     );
-    let count = 0;
+    const result: TrashPurgeResult = {purged: 0, blockedCount: 0, blocked: []};
     for (const row of rows) {
-      try { if (await this.purgePage(row.id)) count++; }
-      catch (error) { if (!(error instanceof TrashOperationBlockedError)) throw error; }
+      try { if (await this.purgePage(row.id)) result.purged++; }
+      catch (error) {
+        if (!(error instanceof TrashOperationBlockedError)) throw error;
+        result.blocked.push(row);
+      }
     }
-    return count;
+    result.blockedCount = result.blocked.length;
+    return result;
   }
 
   /**
@@ -3233,28 +3241,29 @@ export class PageStore {
       try {
         trashed += await this.pageWriteTx(async tx => {
           await this.assertDatabaseHostLiveTx(tx, raw.id);
-          // Pin the live row set before reading expiry criteria in a fresh
-          // statement snapshot. Concurrent edits cannot expire a freshly saved row.
-          await tx.query('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL ORDER BY id FOR UPDATE', [raw.id]);
-          let expired: string[];
-          if (rule.kind === 'created' || rule.kind === 'lastEdited') {
-            const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
-            expired = (await tx.query<{id: string}>(
-              `SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz`,
-              [raw.id, cutoffIso],
-            )).map(row => row.id);
-          } else {
-            // Date-property expiry retains the existing local-day semantics.
-            const scan = await tx.query<{id: string; properties?: Record<string, unknown> | string | null}>(
-              'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [raw.id],
-            );
-            expired = scan.flatMap(row => {
-              const day = parseDay(dateStart(parseJson<Record<string, unknown>>(row.properties, {})[rule.propertyId]));
-              return day && day.getTime() <= new Date(cutoffIso).getTime() ? [row.id] : [];
-            });
-          }
+          const selectExpired = async (): Promise<string[]> => {
+            let expired: string[];
+            if (rule.kind === 'created' || rule.kind === 'lastEdited') {
+              const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
+              expired = (await tx.query<{id: string}>(
+                `SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz`,
+                [raw.id, cutoffIso],
+              )).map(row => row.id);
+            } else {
+              // Date-property expiry retains the existing local-day semantics.
+              const scan = await tx.query<{id: string; properties?: Record<string, unknown> | string | null}>(
+                'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [raw.id],
+              );
+              expired = scan.flatMap(row => {
+                const day = parseDay(dateStart(parseJson<Record<string, unknown>>(row.properties, {})[rule.propertyId]));
+                return day && day.getTime() <= new Date(cutoffIso).getTime() ? [row.id] : [];
+              });
+            }
+            return expired;
+          };
+          const expired = await selectExpired();
           if (!expired.length) return 0;
-          const changed = new Set((await this.trashPagesTx(tx, expired)).map(row => row.id));
+          const changed = new Set((await this.trashPagesTx(tx, expired, selectExpired)).map(row => row.id));
           return expired.filter(id => changed.has(id)).length;
         });
       } catch (error) { if (!(error instanceof PageTrashedError)) throw error; }

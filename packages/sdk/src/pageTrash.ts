@@ -2,8 +2,8 @@
 export class PageTrashedError extends Error {
   readonly code = 'page-trashed';
   readonly status = 409;
-  constructor() {
-    super('page is in trash; restore it before editing');
+  constructor(readonly containing = false) {
+    super(containing ? 'containing page is in trash; restore it before editing' : 'page is in trash; restore it before editing');
     this.name = 'PageTrashedError';
   }
 }
@@ -16,10 +16,16 @@ export function isPageTrashedError(error: unknown): boolean {
 export class TrashOperationBlockedError extends Error {
   readonly code = 'trash-blocked';
   readonly status = 409;
-  constructor(readonly reason: 'ancestor' | 'live-descendant') {
-    super(reason === 'ancestor'
-      ? 'A containing page is in trash. Restore or delete that page first.'
-      : 'This page contains a live page and cannot be permanently deleted. Restore it before managing its contents.');
+  constructor(readonly reason: 'ancestor' | 'live-descendant', readonly page?: {id: string; name: string | null}) {
+    // Stable machine-readable diagnostic. User-facing explanations belong to
+    // the UI locale catalogues; the API carries reason and page separately.
+    super(`trash-blocked:${reason}`);
     this.name = 'TrashOperationBlockedError';
   }
+}
+
+export interface TrashPurgeResult {
+  purged: number;
+  blockedCount: number;
+  blocked: {id: string; name: string | null}[];
 }

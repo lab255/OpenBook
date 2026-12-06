@@ -281,6 +281,10 @@ export class LocalDataClient implements DataClient {
     return this.store.purgePage(id);
   }
 
+  emptyTrashDetails() {
+    return this.store.purgeTrash();
+  }
+
   emptyTrash(): Promise<number> {
     return this.store.emptyTrash();
   }

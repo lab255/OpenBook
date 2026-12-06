@@ -102,3 +102,54 @@ test('Z5 restore notifications read all dependents in a batch', async () => {
     expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
   } finally {reads.mockRestore();}
 });
+
+test('AA2 an empty expiry set takes no page UPDATE locks', async () => {
+  const host = await f.page();
+  const database = await f.store.createDatabase({pageId: host.id, schema: {properties: [], views: [], autoExpiry: {enabled: true, days: 1, basis: 'created'}}});
+  await f.store.createRow(database.id);
+  const locks: string[] = [];
+  const {PageStore} = await import('./store');
+  const store = new PageStore({close: f.db.close.bind(f.db), query: f.db.query.bind(f.db), begin: fn => f.db.begin(tx => fn({...tx,
+    query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {if (sql.includes('FOR UPDATE')) locks.push(sql); return tx.query<T>(sql, params);},
+  }))});
+  await store.sweepExpiredRows();
+  expect(locks).toEqual([]);
+});
+
+test('AA3 bulk purge identifies blocked roots and single purge identifies the live page', async () => {
+  const t = await tree();
+  await f.store.renamePage(t.child.id, 'Live child');
+  await f.store.deletePage(t.host.id);
+  await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [t.child.id]);
+  const single = await f.app().request(`/api/trash/${t.host.id}`, {method: 'DELETE', headers: f.headers.owner});
+  expect(single.status).toBe(409);
+  expect(await single.json()).toMatchObject({code: 'trash-blocked', page: {id: t.child.id, name: 'Live child'}});
+  const bulk = await f.app().request('/api/trash', {method: 'DELETE', headers: f.headers.owner});
+  const body = await bulk.json();
+  expect(body.blockedCount).toBeGreaterThanOrEqual(1);
+  expect(body.blocked).toContainEqual({id: t.host.id, name: t.host.name});
+  expect(await f.db.query('SELECT id FROM pages WHERE id = $1', [t.child.id])).toHaveLength(1);
+});
+
+test('AA3 editing a live descendant describes the containing trashed page', async () => {
+  const t = await tree();
+  await f.store.deletePage(t.host.id);
+  await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [t.child.id]);
+  await expect(f.store.renamePage(t.child.id, 'late')).rejects.toMatchObject({code: 'page-trashed', containing: true});
+  await expect(f.store.renamePage(t.child.id, 'late')).rejects.toThrow('containing page is in trash');
+});
+
+test('AA3 an authorized root writer does not learn a private live descendant name', async () => {
+  const root = await f.page();
+  const child = await f.store.upsertPage({parentId: root.id, name: 'Private child', data: snapshot});
+  await f.store.setPageVisibility(child.id, 'restricted');
+  await f.store.deletePage(root.id);
+  await f.db.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [child.id]);
+  const response = await f.app().request(`/api/trash/${root.id}`, {method: 'DELETE', headers: f.headers.writer});
+  expect(response.status).toBe(409);
+  const body = await response.json();
+  expect(body).toMatchObject({code: 'trash-blocked', reason: 'live-descendant'});
+  expect(body.page).toBeUndefined();
+  expect(JSON.stringify(body)).not.toContain(child.id);
+  expect(JSON.stringify(body)).not.toContain('Private child');
+});

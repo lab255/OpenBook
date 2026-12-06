@@ -2626,8 +2626,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // an instance writer (owner / admin / loopback), like creating at the root.
   app.delete(API.trash, async (c) => {
     await requireCreate(c, store);
-    const purged = await store.emptyTrash();
-    return c.json({purged});
+    return c.json(await store.purgeTrash());
   });
 
   // ── Databases ──────────────────────────────────────────────────────────────
@@ -3684,12 +3683,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // `uiDir` is set — the sidecar's default stays API-only (a UI request 404s).
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
-  app.onError((err, c) => {
-    if (err instanceof TrashOperationBlockedError) return c.json({error: err.message, code: err.code, reason: err.reason}, 409);
+  app.onError(async (err, c) => {
+    if (err instanceof TrashOperationBlockedError) {
+      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
+    }
     if (err instanceof PageTrashedError) {
       // Capability endpoints keep their byte-identical unavailable-form envelope.
       if (/\/forms\/|\/views\/[^/]+\/(form|uploads|submissions)$/.test(c.req.path)) return c.json({error: 'form not found'}, 404);
-      return c.json({error: err.message, code: err.code}, 409);
+      return c.json({error: err.message, code: err.code, containing: err.containing}, 409);
     }
     if (err instanceof InvalidIdempotencyInputError) {
       const body: ServerWriteErrorEnvelope<'invalid-input'> = {

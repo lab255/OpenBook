@@ -1,3 +1,4 @@
+import {checkTrashPlan} from './testUtils/trashPlan';
 import {legacyTrash} from './testUtils/legacyTrash';
 import type {Db} from './dbCore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
@@ -23,6 +24,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+  test('AA1 real PostgreSQL indexed closure after ANALYZE', () => checkTrashPlan(fixture.db));
   for (const purgeFirst of [true, false]) {
     test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {
       const [writer] = await fixture.participants(1);
@@ -106,6 +108,32 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect(faults).toEqual([]);
     expect([...race.matched]).toEqual(['import']);
     expect(await new PageStore(fixture.db).getPage(page.id)).toBeNull();
+  });
+
+  test('AA2 expiry rechecks an edited candidate after acquiring locks', async () => {
+    const store = new PageStore(fixture.db);
+    const host = await store.upsertPage({data: emptyPageSnapshot()});
+    const database = await store.createDatabase({pageId: host.id, schema: {properties: [], views: [], autoExpiry: {enabled: true, days: 1, basis: 'lastEdited'}}});
+    const row = await store.createRow(database.id);
+    await fixture.db.query('UPDATE pages SET updated_at = \'2000-01-01\' WHERE id = $1', [row.id]);
+    const faults: unknown[] = [];
+    const race = new WritePathRace(faults);
+    const [db] = await fixture.participants(1);
+    let gated = false;
+    const sweep = new PageStore(intercept(db!, async (_tx, sql) => {
+      if (!gated && sql.includes('FOR UPDATE OF p')) {
+        gated = true;
+        race.release('selected');
+        await race.wait('edited');
+      }
+    }));
+    await runConcurrently([
+      async () => {expect(await sweep.sweepExpiredRows()).toBe(0);},
+      async () => {await race.wait('selected'); await store.renamePage(row.id, 'Fresh edit'); race.release('edited');},
+    ], faults);
+    expect(faults).toEqual([]);
+    expect(gated).toBe(true);
+    expect((await new PageStore(fixture.db).getPage(row.id))?.name).toBe('Fresh edit');
   });
 
   test('W6 comment liveness pin permits an overlapping snapshot save', async () => {

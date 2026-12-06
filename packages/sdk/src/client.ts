@@ -1,4 +1,4 @@
-import {PageTrashedError, TrashOperationBlockedError} from './pageTrash';
+import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from './pageTrash';
 import {API, type ApiError, type CompactResult} from './routes';
 import type {PluginPackage, StoredPlugin} from './plugins';
 import type {
@@ -276,6 +276,8 @@ export interface DataClient {
   purgePage(id: string): Promise<boolean>;
   /** Permanently empty the whole trash. Resolves the number of pages purged. */
   emptyTrash(): Promise<number>;
+  /** Detailed bulk result; optional for older custom clients. */
+  emptyTrashDetails?(): Promise<TrashPurgeResult>;
   /**
    * Heavy on-demand compaction (VACUUM FULL) to physically reclaim database
    * bloat — embedded (PGlite) stores only; a remote external-Postgres server
@@ -1504,8 +1506,12 @@ export class HttpDataClient implements DataClient {
   }
 
   async emptyTrash(): Promise<number> {
-    const {purged} = await this.request<{purged: number}>('DELETE', API.trash);
-    return purged;
+    return (await this.emptyTrashDetails()).purged;
+  }
+
+  async emptyTrashDetails(): Promise<TrashPurgeResult> {
+    const result = await this.request<Partial<TrashPurgeResult> & {purged: number}>('DELETE', API.trash);
+    return {purged: result.purged, blockedCount: result.blockedCount ?? 0, blocked: result.blocked ?? []};
   }
 
   async compact(): Promise<CompactResult> {
@@ -2379,9 +2385,9 @@ function base64ToBytes(b64: string): Uint8Array {
 
 async function throwIfNotOk(res: Response): Promise<void> {
   if (res.ok) return;
-  const body = await res.clone().json().catch(() => null) as {code?: string; reason?: string} | null;
-  if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError();
-  if (res.status === 409 && body?.code === 'trash-blocked' && (body.reason === 'ancestor' || body.reason === 'live-descendant')) throw new TrashOperationBlockedError(body.reason);
+  const body = await res.clone().json().catch(() => null) as {code?: string; reason?: string; containing?: boolean; page?: {id: string; name: string | null}} | null;
+  if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError(body.containing);
+  if (res.status === 409 && body?.code === 'trash-blocked' && (body.reason === 'ancestor' || body.reason === 'live-descendant')) throw new TrashOperationBlockedError(body.reason, body.page);
   const detail = await readErrorDetail(res);
   throw new Error(`OpenBook request failed (${res.status} ${res.statusText})${detail ? `: ${detail}` : ''}`);
 }

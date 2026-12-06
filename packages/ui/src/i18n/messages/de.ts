@@ -128,6 +128,11 @@ export const de: PartialMessages = {
     moveToWindow: 'In neues Fenster verschieben',
   },
   trash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      blockedAncestor: 'Eine übergeordnete Seite ist im Papierkorb. Stelle sie zuerst wieder her oder lösche sie endgültig.',
+      blockedLive: 'Diese Seite enthält die aktive Seite „{page}“ und kann nicht endgültig gelöscht werden. Stelle sie zuerst wieder her, um ihre Inhalte zu verwalten.',
+      blockedBulk: '{count} Seite(n) konnten nicht endgültig gelöscht werden: {pages}. Stelle diese Seiten wieder her, um ihre aktiven Inhalte zu verwalten.',
+    }),
     movedToast: '„{page}" in den Papierkorb verschoben',
     description: 'Gelöschte Seiten bleiben hier, bis du sie wiederherstellst oder sie automatisch entfernt werden.',
     loading: 'Wird geladen…',
@@ -402,7 +407,7 @@ export const de: PartialMessages = {
     saving: 'Speichern…',
     saved: 'Gespeichert',
     saveFailed: 'Speichern fehlgeschlagen',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite oder eine übergeordnete Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),
     publishedAt: 'Veröffentlicht — jeder mit dem Link kann dies unter {host} öffnen',
     actions: 'Seitenaktionen',
     delete: 'In den Papierkorb',

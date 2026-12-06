@@ -155,7 +155,10 @@ export async function boundaryTrashRace(db: Db, writerDb: Db, kind: BoundaryRace
   const write = async () => {
     await barrier.arriveAndWait();
     try { await writes[kind](); }
-    catch (error) { expect(String(error)).toContain('page is in trash'); }
+    catch (error) {
+      if (kind === 'row-restore') expect(error).toMatchObject({code: 'trash-blocked', reason: 'ancestor'});
+      else expect(String(error)).toContain('page is in trash');
+    }
   };
   const faults: unknown[] = [];
   await runConcurrently(trashFirst ? [trash, write] : [write, trash], faults);

@@ -1,3 +1,4 @@
+import {dependentChildren} from './pageDependencies';
 import type {Db} from './dbCore';
 
 interface Migration {
@@ -748,8 +749,7 @@ const MIGRATIONS: Migration[] = [
          WHERE p.deleted_at IS NOT NULL
          UNION
          SELECT p.id, COALESCE(p.deleted_at, b.stamp)
-         FROM batches b LEFT JOIN databases d ON d.page_id = b.id
-         JOIN pages p ON p.parent_id = b.id OR p.database_id = d.id
+         FROM batches b ${dependentChildren('b', 'p')}
        ), inherited AS (SELECT id, min(stamp) AS stamp FROM batches GROUP BY id)
        UPDATE pages p SET deleted_at = inherited.stamp FROM inherited
        WHERE p.id = inherited.id AND p.deleted_at IS NULL;

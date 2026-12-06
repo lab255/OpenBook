@@ -220,6 +220,11 @@ export const en = {
     moveToWindow: 'Move to new window',
   },
   trash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {blockedAncestor: string; blockedLive: string; blockedBulk: string} : {
+      blockedAncestor: 'A containing page is in trash. Restore or delete that page first.',
+      blockedLive: 'This page contains the live page “{page}” and cannot be permanently deleted. Restore it before managing its contents.',
+      blockedBulk: '{count} page(s) could not be permanently deleted: {pages}. Restore these pages before managing their live contents.',
+    }),
     movedToast: 'Moved "{page}" to trash',
     description: 'Deleted pages stay here until you restore them or they are cleaned up automatically.',
     loading: 'Loading…',
@@ -563,7 +568,7 @@ export const en = {
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
     // Editing is absent from the standalone viewer; keep this editor-only copy out.
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page is in trash — latest changes are not saved'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page or containing page is in trash — latest changes are not saved'}),
     // GATE-6 titlebar indicator: this page is live at the published site address.
     publishedAt: 'Published — anyone with the link can open this at {host}',
     actions: 'Page actions',
