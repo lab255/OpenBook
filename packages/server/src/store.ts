@@ -2694,7 +2694,51 @@ export class PageStore {
     id: string,
     parentId: string | null,
     orderedIds: string[],
+    author?: Principal,
   ): Promise<StoredPage | null> {
+    if (author?.verifiedVia === 'pat') {
+      return this.withAgentEditLocks(async (tx) => {
+        const siblings = await tx.query<{id: string}>(
+          `SELECT id FROM pages WHERE id = $1 OR id = $2 OR
+           (parent_id IS NOT DISTINCT FROM $2 AND database_id IS NULL AND deleted_at IS NULL)`, [id, parentId]);
+        return {pages: siblings.map(r => r.id), databases: [], policy: [id]};
+      }, async (store) => {
+        const siblings = await store.db.query<{id: string; position: number; created_at: Date | string}>(
+          `SELECT id, position, created_at FROM pages WHERE id = $1 OR
+           (parent_id IS NOT DISTINCT FROM $2 AND database_id IS NULL AND deleted_at IS NULL)
+           ORDER BY position, created_at, id`, [id, parentId]);
+        if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(key => !siblings.some(r => r.id === key))) {
+          throw new HTTPException(400, {message: 'Page order must contain unique live siblings'});
+        }
+        const index = new Map(orderedIds.map((key, i) => [key, i]));
+        for (const sibling of siblings) {
+          if (sibling.id !== id && index.has(sibling.id) && index.get(sibling.id) !== sibling.position &&
+              !await store.canReadPage(author, sibling.id)) {
+            throw new HTTPException(403, {message: 'Cannot reorder inaccessible pages'});
+          }
+        }
+        const others = siblings.filter(r => r.id !== id);
+        const reordered = [...others].sort((a, b) =>
+          (index.get(a.id) ?? a.position) - (index.get(b.id) ?? b.position) ||
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id));
+        const rank = new Map(reordered.map((row, i) => [row.id, i]));
+        const affected = new Set([id]);
+        for (let i = 0; i < others.length; i++) {
+          for (let j = i + 1; j < others.length; j++) {
+            if (rank.get(others[i].id)! > rank.get(others[j].id)!) {
+              affected.add(others[i].id); affected.add(others[j].id);
+            }
+          }
+        }
+        for (const key of affected) {
+          if (key !== id && !await store.canReadPage(author, key)) {
+            throw new HTTPException(403, {message: 'Cannot reorder inaccessible pages'});
+          }
+        }
+        await store.requireAgentEditSet(store.db, [...affected]);
+        return store.movePage(id, parentId, orderedIds);
+      });
+    }
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never
     // the DESTINATION parent — splicing a foreign page into the ledger subtree
     // is exactly what `stripManagedLedger` refuses on the import path, so the
@@ -2903,13 +2947,41 @@ export class PageStore {
     return rows.map((row) => row.id);
   }
 
-  /** Freeze membership AND policy until a PAT bulk mutation commits. Row locks
-   * alone miss children/rows inserted or reparented into the affected set. These
-   * transaction-scoped table locks also exclude non-PAT writers without requiring
-   * every write entry point to cooperate. Only the three bulk PAT paths use them.
+  /** Lock the discovered set, then discover again under the locks. FOR UPDATE
+   * (not NO KEY UPDATE) conflicts with the FK KEY SHARE taken by an insertion
+   * or reparent into a locked page / database. Thus no predicate/table lock is
+   * needed for incoming children or rows. Membership may change while acquiring
+   * locks; retry from a new transaction rather than lock additional ids out of
+   * order. The singleton config lock stabilizes inherited agent-edit policy.
+   * Unrelated human page writes do not touch any of these rows.
    */
-  private async lockAgentEditSet(tx: Db): Promise<void> {
-    await tx.query('LOCK TABLE databases, pages, settings IN SHARE ROW EXCLUSIVE MODE');
+  private async withAgentEditLocks<T>(
+    select: (tx: Db) => Promise<{pages: string[]; databases: string[]; policy: string[]}>,
+    write: (store: PageStore, policy: string[]) => Promise<T>,
+  ): Promise<T> {
+    const changed = Symbol('agent edit membership changed');
+    const normalized = (set: {pages: string[]; databases: string[]; policy: string[]}) => ({
+      pages: [...new Set(set.pages)].sort(), databases: [...new Set(set.databases)].sort(),
+      policy: [...new Set(set.policy)].sort(),
+    });
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        return await this.db.begin(async (tx) => {
+          await tx.query('INSERT INTO settings (key, value) VALUES (\'instance\', \'{}\'::jsonb) ON CONFLICT (key) DO NOTHING');
+          await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
+          const before = normalized(await select(tx));
+          // Every PAT operation acquires categories and UUIDs in this order.
+          await tx.query('SELECT id FROM databases WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.databases]);
+          await tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.pages]);
+          const after = normalized(await select(tx));
+          if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
+          return write(new PageStore(tx, this.sharedState), after.policy);
+        });
+      } catch (error) {
+        if (error !== changed) throw error;
+      }
+    }
+    throw new HTTPException(409, {message: 'Page membership changed; retry the operation'});
   }
 
   private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
@@ -2933,24 +3005,29 @@ export class PageStore {
   }
 
   private async withAgentTreeWrite<T>(id: string, restoring: boolean, write: (store: PageStore) => Promise<T>): Promise<T> {
-    return this.db.begin(async (tx) => {
-      await this.lockAgentEditSet(tx);
-      // Same parent walk and deleted-at predicates as deletePage/restorePage.
-      // Hosted live rows also lose/regain availability with their database host.
-      const rows = await tx.query<{id: string}>(
+    return this.withAgentEditLocks(async (tx) => {
+      // Lock even previously trashed intermediate parents: delete's parent walk
+      // can traverse them to live descendants. Only affected pages enter policy.
+      const tree = await tx.query<{id: string; affected: boolean}>(
         `WITH RECURSIVE subtree AS (
            SELECT id FROM pages WHERE id = $1
-           UNION ALL
-           SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
+           UNION ALL SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
            WHERE NOT $2::boolean OR p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
-         ) SELECT p.id FROM pages p JOIN subtree s ON p.id = s.id
-           WHERE CASE WHEN $2::boolean THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END`,
-        [id, restoring],
-      );
-      await this.requireAgentEditSet(tx, rows.map((row) => row.id), true);
-      // Repeating the original operation's query cannot change its set while the
-      // locks are held; use the original operation to preserve human semantics.
-      return write(new PageStore(tx, this.sharedState));
+         ) SELECT p.id, CASE WHEN $2::boolean THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END AS affected
+           FROM pages p JOIN subtree s ON p.id = s.id`, [id, restoring]);
+      const policy = await tx.query<{id: string}>(
+        `WITH RECURSIVE affected AS (
+           SELECT id FROM pages WHERE id = ANY($1::uuid[])
+           UNION SELECT p.id FROM pages p LEFT JOIN databases d ON p.database_id = d.id
+             JOIN affected a ON d.page_id = a.id OR p.parent_id = a.id
+           WHERE p.deleted_at IS NULL
+         ) SELECT id FROM affected`, [tree.filter(r => r.affected).map(r => r.id)]);
+      const pages = [...tree.map(r => r.id), ...policy.map(r => r.id)];
+      const databases = await tx.query<{id: string}>('SELECT id FROM databases WHERE page_id = ANY($1::uuid[])', [pages]);
+      return {pages, databases: databases.map(r => r.id), policy: policy.map(r => r.id)};
+    }, async (store, policy) => {
+      await store.requireAgentEditSet(store.db, policy);
+      return write(store);
     });
   }
 
@@ -3484,18 +3561,23 @@ export class PageStore {
    * to the database are ignored. Returns `true` once applied.
    */
   async reorderRows(databaseId: string, orderedIds: string[], author?: Principal): Promise<boolean> {
+    if (author?.verifiedVia === 'pat') {
+      return this.withAgentEditLocks(async (tx) => {
+        const databases = await tx.query<{id: string; page_id: string}>('SELECT id, page_id FROM databases WHERE id = $1', [databaseId]);
+        const rows = await tx.query<{id: string}>('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [databaseId]);
+        const pages = [...databases.map(d => d.page_id), ...rows.map(r => r.id)];
+        return {pages, databases: databases.map(d => d.id), policy: pages};
+      }, async (store, policy) => {
+        const rows = await store.db.query<{id: string}>('SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [databaseId]);
+        if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(id => !rows.some(r => r.id === id))) {
+          throw new HTTPException(400, {message: 'Row order must contain unique live rows of this database'});
+        }
+        await store.requireAgentEditSet(store.db, policy);
+        return store.reorderRows(databaseId, orderedIds);
+      });
+    }
     await this.assertNotLedgerDatabase(databaseId); // LGR-3: managed rows aren't user-orderable
     await this.db.begin(async (tx) => {
-      if (author?.verifiedVia === 'pat') {
-        await this.lockAgentEditSet(tx);
-        const affected = await tx.query<{id: string}>(
-          `SELECT DISTINCT p.id FROM pages p
-             JOIN unnest($2::uuid[]) WITH ORDINALITY AS ordered(id, ordinal) ON p.id = ordered.id
-           WHERE p.database_id = $1 AND p.position IS DISTINCT FROM ordered.ordinal - 1`,
-          [databaseId, orderedIds],
-        );
-        await this.requireAgentEditSet(tx, affected.map((row) => row.id));
-      }
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): the `position IS DISTINCT FROM $3` guard (the pattern
         // `upsertPage` uses) writes only rows that actually moved, so a reorder that

@@ -52,7 +52,7 @@ test('R3 row ordering is atomic and checks all rows whose positions change', asy
 });
 
 // PGlite's transaction mutex supplies the same writer exclusion as the SQL
-// table locks on Postgres. Hold the real transaction after its policy read, not
+// affected-row locks on Postgres. Hold the real transaction after its policy read, not
 // merely at the HTTP authorization gate.
 for (const operation of ['trash', 'restore', 'order'] as const) {
   for (const changeFirst of [false, true]) {

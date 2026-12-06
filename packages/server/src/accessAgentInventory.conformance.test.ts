@@ -66,6 +66,23 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
     update, clientId, parentId: null, orderedIds: [b.id, a.id], query: '', sv: 'AA==',
   };
   if (route.path.endsWith('/awareness')) body.update = presence;
+  let descendant: Awaited<ReturnType<typeof f.page>> | undefined;
+  if (['move-suggest-descendants', 'previously-trashed-child', 'non-direct-descendant'].includes(decision.fixture)) {
+    await f.store.setPageAgentEdits(page.id, 'direct');
+    await f.store.setPageAgentEdits(a.id, 'direct');
+    await f.store.setPageAgentEdits(b.id, 'direct');
+    descendant = await f.store.upsertPage({parentId: page.id, data: snapshot});
+    await f.store.setPageAgentEdits(descendant.id, 'suggest');
+    if (decision.fixture === 'previously-trashed-child') {
+      await f.store.deletePage(descendant.id);
+      // Make the earlier batch unambiguous even on millisecond-clock PGlite.
+      await f.db.query('UPDATE pages SET deleted_at = deleted_at - interval \'1 second\' WHERE id = $1', [descendant.id]);
+    }
+    if (decision.fixture === 'move-suggest-descendants') {
+      const parent = await f.page();
+      body = {parentId: parent.id, orderedIds: [page.id]};
+    }
+  }
   if (route.path.endsWith('/:id/restore')) await f.store.deletePage(page.id);
   if (decision.fixture === 'new-under-suggest') body = {name: 'child', parentId: page.id, data: snapshot};
   if (decision.fixture === 'direct-under-suggest') {
@@ -97,6 +114,18 @@ async function exercise(f: AccessFixture, route: Route, decision: Case, app = f.
   });
   const text = await response.text();
   const label = `${route.method} ${route.path}: ${decision.fixture}: ${text}`;
+  if (descendant) {
+    if (decision.fixture === 'non-direct-descendant') expect(text).not.toContain(descendant.id);
+    if (decision.fixture === 'previously-trashed-child') expect(await f.store.getPage(descendant.id)).toBeNull();
+    if (decision.fixture === 'move-suggest-descendants') {
+      const reloaded = await f.store.getPage(descendant.id);
+      expect(reloaded?.parentId).toBe(page.id);
+      expect(reloaded?.data).toEqual(descendant.data);
+      const [row] = await f.db.query<{position: number}>('SELECT position FROM pages WHERE id = $1', [descendant.id]);
+      expect(row.position).toBe(0);
+    }
+  }
+
   if (decision.decision === 'gated') {
     expect(response.status, label).toBe(403);
     expect(text, label).toContain('Direct edits are disabled');

@@ -579,13 +579,18 @@
     "agentEditCases": [
       {
         "decision": "gated",
-        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "reason": "The moved page and siblings whose relative order changes require direct mode; placement under a suggest parent without reordering other siblings remains admitted.",
         "fixture": "default"
       },
       {
         "decision": "exempt",
         "fixture": "direct-under-suggest",
-        "reason": "A direct-mode page may move under a suggest parent, consistent with create-under; parent content is unchanged."
+        "reason": "Placing a direct page under a suggest parent is admitted like create-under, provided other siblings keep their relative order."
+      },
+      {
+        "decision": "exempt",
+        "fixture": "move-suggest-descendants",
+        "reason": "Moving a direct parent relocates suggest descendants without changing their content or relative place."
       }
     ]
   },
@@ -602,6 +607,16 @@
         "decision": "gated",
         "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
         "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "previously-trashed-child",
+        "reason": "A suggest child already in trash is outside the parent operation affected set and stays in its earlier trash batch."
+      },
+      {
+        "decision": "gated",
+        "fixture": "non-direct-descendant",
+        "reason": "Refusal reveals one bit that a non-direct descendant exists; the response carries no descendant identifier."
       }
     ]
   },
@@ -813,6 +828,16 @@
         "decision": "gated",
         "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
         "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "previously-trashed-child",
+        "reason": "A suggest child already in trash is outside the parent operation affected set and stays in its earlier trash batch."
+      },
+      {
+        "decision": "gated",
+        "fixture": "non-direct-descendant",
+        "reason": "Refusal reveals one bit that a non-direct descendant exists; the response carries no descendant identifier."
       }
     ]
   },
@@ -955,7 +980,7 @@
     "agentEditCases": [
       {
         "decision": "gated",
-        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "reason": "Reordering existing rows requires direct mode on the host and every live row, even rows whose own numeric index stays unchanged.",
         "fixture": "default"
       }
     ]

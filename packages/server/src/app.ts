@@ -2019,7 +2019,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const existing = await store.getPage(id);
     if (!existing) return c.json({error: 'page not found'}, 404);
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? []);
+      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? [], c.get('principal'));
       return page
         ? {status: 200, body: page}
         : {status: 409, body: {error: 'invalid move (would create a cycle)'}};
