@@ -66,11 +66,18 @@ test.each([
   {a: 'outdent', b: 'outdent', duplicates: {child: 2, later: 2}},
   {a: 'outdent', b: 'later', duplicates: {later: 2}},
   {a: 'side', b: 'side', duplicates: {a: 2, b: 2}},
-])('C1-MOVE $a/$b offline and poll-delayed edits retain unique identities', async ({a, b}) => {
+])('C1-MOVE $a/$b offline and poll-delayed edits retain unique identities', async ({a, b, duplicates}) => {
   let failures = 0;
   await race(edits[a], edits[b], (doc, offline) => {
     expect(duplicateIds(docToJSON(doc))).toEqual({});
-    if (offline) failures++;
+    if (offline) {
+      failures++;
+      for (const id of Object.keys(duplicates)) {
+        const original = findBlock(doc, id)!.block;
+        const matching = [...walkBlocks(rootBlocks(doc))].filter(({block}) => blockText(block)?.toString() === blockText(original)?.toString());
+        expect(matching).toHaveLength(2);
+      }
+    }
   });
   expect(failures).toBe(4);
 });
@@ -111,4 +118,26 @@ test('C1-MOVE id-addressed deletion removes the sole edited copy', async () => {
     expect(findBlock(doc, 'a')).toBeNull();
     expect(duplicateIds(docToJSON(doc))).toEqual({});
   });
+});
+
+
+test.each([['move','move'],['multi','multi'],['indent','indent'],['outdent','outdent'],['outdent','later'],['side','side']])('R2 three disconnected replicas %s/%s retain all move copies after reload', (a, b) => {
+  const docs = [10,20,30].map(create);
+  try {
+    [a,b,a].forEach((op, peer) => edits[op](docs[peer]));
+    const updates = docs.map(doc => Y.encodeStateAsUpdate(doc));
+    for (const doc of docs) for (const update of updates) Y.applyUpdate(doc, update);
+    for (let round = 0; round < 3; round++) {
+      docs.forEach(assertNoHiddenLiveIds);
+      const repairs = docs.map(doc => Y.encodeStateAsUpdate(doc));
+      for (const doc of docs) for (const repair of repairs) Y.applyUpdate(doc, repair);
+    }
+    for (const doc of docs) {
+      expect(duplicateIds(docToJSON(doc))).toEqual({});
+      expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));
+      const fresh = binaryReload(encodeSnapshot(doc));
+      try { assertNoHiddenLiveIds(fresh); expect(docToJSON(fresh)).toEqual(docToJSON(doc)); }
+      finally { fresh.destroy(); }
+    }
+  } finally { docs.forEach(doc => doc.destroy()); }
 });

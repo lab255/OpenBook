@@ -27,7 +27,7 @@ vi.mock('@book.dev/sdk', async original => ({
       id: (block: Block) => block.get('id'),
       parent: (block: Block) => block.parent,
       blocks: (list: List) => list.toArray(),
-      copies: (block: Block) => [block], changed: false,
+      copies: (block: Block) => [block], changed: false, repair: () => 0,
     };
   },
 }));

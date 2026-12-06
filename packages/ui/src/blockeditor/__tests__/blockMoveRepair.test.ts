@@ -50,6 +50,7 @@ test('C1-MOVE three disconnected container moves preserve the surviving subtree 
         expect(blockChildren(findBlock(doc, 'group')!.block)!.length).toBe(2);
       }
       // Repeated delivery must be quiescent: repairs cannot ping-pong.
+      exchange(docs, order); // Deliver the bounded identity writes produced by materialization.
       let emissions = 0;
       docs.forEach(doc => doc.on('update', () => { emissions++; }));
       exchange(docs, order);
@@ -125,22 +126,22 @@ test('C1-MOVE a child moved concurrently inside competing parent copies is not d
 });
 
 
-test('C1-MOVE resolved views retain conflict history; later moves and deletes consume all observed copies', () => {
+test('C1-MOVE identity-only repair exposes both copies; later moves and deletes target only one', () => {
   const docs = [10, 20].map(client => { const doc = seed(); doc.clientID = client; return doc; });
   try {
     moveBlock(docs[0], 'group', null, 3);
     moveBlock(docs[1], 'group', null, 1);
     exchange(docs);
     for (const doc of docs) {
-      // Suppressed storage copies are intentionally retained, never repair-deleted.
-      expect(rootBlocks(doc).toArray().filter(block => block.get('id') === 'group')).toHaveLength(2);
+      docToJSON(doc);
+      expect(rootBlocks(doc).toArray().filter(block => block.get('type') === 'togglelist')).toHaveLength(3);
       expect(visibleBlocks(rootBlocks(doc)).filter(block => block.get('id') === 'group')).toHaveLength(1);
       const before = Y.encodeStateAsUpdate(doc);
-      expect(blocksToHtml(docToJSON(doc)).match(/rich child/g)).toHaveLength(1);
-      expect(blocksToMarkdown(docToJSON(doc)).match(/rich child/g)).toHaveLength(1);
+      expect(blocksToHtml(docToJSON(doc)).match(/rich child/g)).toHaveLength(2);
+      expect(blocksToMarkdown(docToJSON(doc)).match(/rich child/g)).toHaveLength(2);
       expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
     }
-    // The lower-client-id peer must be able to move the resolved higher-id copy.
+    // Move the original-ID copy; its independently identified sibling stays put.
     moveBlocks(docs[0], ['group', 'tail'], 'target', 0);
     exchange(docs);
     assertReplicas(docs);

@@ -67,27 +67,28 @@ test('Q3 mixed-version unmarked moves and diverged legacy containers never hide 
   [a, old, fresh].forEach(d => d.destroy());
 });
 
-test('Q7 losing undo leaves the selected move; winning undo restores the origin', () => {
+test('R2 either peer undo restores its origin while retaining the other move copy', () => {
   for (const peer of [0, 1]) {
     const docs = [seed(), seed()]; docs[0].clientID = 10; docs[1].clientID = 20;
     const history = docs.map(d => new Y.UndoManager(rootBlocks(d), {trackedOrigins: new Set(['local']), captureTimeout: 0}));
     moveBlock(docs[0], 'T', null, 4); moveBlock(docs[1], 'T', null, 2); exchange(...docs as [Y.Doc, Y.Doc]);
-    const before = docToJSON(docs[0]);
+    expect(docToJSON(docs[0]).filter(b => b.type === 'togglelist')).toHaveLength(2);
     history[peer].undo(); exchange(...docs as [Y.Doc, Y.Doc]);
-    if (peer === 0) expect(docToJSON(docs[0])).toEqual(before);
-    else expect(docToJSON(docs[0])[0].id).toBe('T');
+    expect(docToJSON(docs[0])[0].type).toBe('togglelist');
+    expect(docToJSON(docs[0]).filter(b => b.type === 'togglelist')).toHaveLength(2);
+    expect(new Set(ids(docToJSON(docs[0]))).size).toBe(ids(docToJSON(docs[0])).length);
     history.forEach(h => h.destroy()); docs.forEach(d => d.destroy());
   }
 });
 
-test('Q5 Backspace merges a rescued child with its logical previous sibling', async () => {
+test('R2 Backspace does not merge a first child into a different move copy', async () => {
   const {mergeWithPrevious, blockPlainText} = await import('../model');
   const a = seed(), b = seed(); a.clientID = 10; b.clientID = 20;
   moveBlock(a, 'T', null, 4); moveBlock(a, 'y', 'T', 0);
   moveBlock(b, 'T', null, 2); exchange(a, b);
-  expect(mergeWithPrevious(a, 'y')).toEqual({id: 'x', offset: 8});
-  expect(blockPlainText(findBlock(a, 'x')!.block)).toBe('originalunique');
-  expect(findBlock(a, 'y')).toBeNull();
+  expect(mergeWithPrevious(a, 'y')).toBeNull();
+  expect(blockPlainText(findBlock(a, 'x')!.block)).toBe('original');
+  expect(findBlock(a, 'y')).not.toBeNull();
   exchange(a, b); expect(docToJSON(a)).toEqual(docToJSON(b));
   a.destroy(); b.destroy();
 });
@@ -112,7 +113,7 @@ test('Q3 pre-fix damaged containers with diverged content stay visible and indep
 test('Q3 moving an already re-identified copy keeps its distinct logical identity', () => {
   const doc = createSeededDoc([{id: 'same', type: 'paragraph', text: 'one'}, {id: 'same', type: 'paragraph', text: 'two'}, {id: 'tail', type: 'paragraph'}]);
   const before = docToJSON(doc);
-  const renamed = before.find(b => b.id.startsWith('same~'))!;
+  const renamed = before.find(b => b.id.startsWith('~'))!;
   moveBlock(doc, renamed.id, null, 3);
   expect(findBlock(doc, renamed.id)).not.toBeNull();
   expect(docToJSON(doc).find(b => b.id === renamed.id)?.text).toEqual(renamed.text);
@@ -120,7 +121,7 @@ test('Q3 moving an already re-identified copy keeps its distinct logical identit
   doc.destroy();
 });
 
-test('Q7 legacy source provenance survives undo of a newly marked move', () => {
+test('R2 undo of a legacy move restores the source without deleting the other copy', () => {
   const initial = seed();
   const strip = (list: ReturnType<typeof rootBlocks>): void => {
     for (const b of list) { b.delete('_openbookMoveOrigin'); const children = blockChildren(b); if (children) strip(children); }
@@ -129,9 +130,10 @@ test('Q7 legacy source provenance survives undo of a newly marked move', () => {
   const docs = [10, 20].map(client => { const d = new Y.Doc(); Y.applyUpdate(d, Y.encodeStateAsUpdate(initial)); d.clientID = client; return d; });
   const history = new Y.UndoManager(rootBlocks(docs[0]), {trackedOrigins: new Set(['local']), captureTimeout: 0});
   moveBlock(docs[0], 'T', null, 4); moveBlock(docs[1], 'T', null, 2); exchange(...docs as [Y.Doc, Y.Doc]);
-  const before = docToJSON(docs[0]); history.undo(); exchange(...docs as [Y.Doc, Y.Doc]);
-  expect(docToJSON(docs[0])).toEqual(before);
-  const fresh = decodeSnapshot(encodeSnapshot(docs[0])); expect(docToJSON(fresh)).toEqual(before);
+  docToJSON(docs[0]); history.undo(); exchange(...docs as [Y.Doc, Y.Doc]);
+  expect(docToJSON(docs[0])[0].type).toBe('togglelist');
+  expect(docToJSON(docs[0]).filter(b => b.type === 'togglelist')).toHaveLength(2);
+  const fresh = decodeSnapshot(encodeSnapshot(docs[0])); expect(docToJSON(fresh)).toEqual(docToJSON(docs[0]));
   history.destroy(); initial.destroy(); docs.forEach(d => d.destroy()); fresh.destroy();
 });
 
@@ -209,14 +211,15 @@ test('Q5 deleting a row after concurrent table moves consumes its observed copie
 });
 
 
-test('Q5 Backspace nests after a toggle whose children were rescued', async () => {
+test('R2 Backspace edits the adjacent empty copy and preserves the other copy children', async () => {
   const {mergeWithPrevious} = await import('../model');
   const base = () => createSeededDoc([{id: 'T', type: 'togglelist', children: []}, {id: 'y', type: 'paragraph'}, {id: 'z', type: 'paragraph'}]);
   const a = base(), b = base(); a.clientID = 10; b.clientID = 20;
   moveBlock(a, 'T', null, 3); moveBlock(a, 'y', 'T', 0);
   moveBlock(b, 'T', null, 1); exchange(a, b);
-  expect(mergeWithPrevious(a, 'z')).toEqual({id: 'z', offset: 0});
-  expect(docToJSON(a).find(block => block.id === 'T')!.children!.map(block => block.id)).toEqual(['z', 'y']); // Selected-copy children precede rescued children.
+  const adjacent = docToJSON(a).find(block => block.type === 'togglelist' && block.id !== 'T')!;
+  expect(mergeWithPrevious(a, 'z')).toEqual({id: adjacent.id, offset: 0});
+  expect(docToJSON(a).find(block => block.id === 'T')!.children!.map(block => block.id)).toEqual(['y']);
   a.destroy(); b.destroy();
 });
 

@@ -1,6 +1,6 @@
 {
   "scope": "C1-MOVE export normalization keeps the viewer byte-for-byte unchanged from main",
-  "baselineCommit": "d739575f449f43e6f19af78dfc63fbf5db8edf98",
+  "baselineCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
   "baselineRawBytes": 1942405,
   "finalRawBytes": 1942405,
   "baselineSha256": "60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4",
@@ -14,6 +14,6 @@
   "remainingHeadroomBytes": 166252,
   "blockOwnBytesCeiling": 2048,
   "ownerContractTouched": "export island is rebuilt for documents with move conflicts",
-  "rebuildCondition": "suppressed or re-identified copies, or existing stripped form submission keys; all other source islands remain byte-for-byte lossless",
+  "rebuildCondition": "unresolved duplicate IDs (all move copies retained with distinct IDs), deliberate creation duplicates, or stripped form keys; already unique islands remain byte-for-byte lossless",
   "verification": "pnpm --filter @book.dev/ui build:viewer; pnpm --filter @book.dev/ui exec vitest run scripts/motionFeatureLedger.test.ts --maxWorkers=1 (9 passed)"
 }

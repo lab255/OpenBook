@@ -61,12 +61,20 @@ export function assertStructure(blocks: BlockJSON[], expectedDuplicates: Record<
 
 /** A projection may resolve a move identity, but must retain every raw live ID. */
 export function assertNoHiddenLiveIds(doc: Y.Doc): void {
-  const visible = new Set<string>();
-  const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.add(b.id); visitJSON(b.children ?? []); } };
+  const visible = new Map<string, BlockJSON>();
+  const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.set(b.id, b); visitJSON(b.children ?? []); } };
   visitJSON(docToJSON(doc));
   const visitRaw = (list: Y.Array<unknown>): void => {
     for (const b of list) if (b instanceof Y.Map) {
-      expect(visible.has(b.get('id')), `live raw block ${b.get('id')} disappeared`).toBe(true);
+      const projected = visible.get(b.get('id'));
+      expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
+      // TBL-8's marked deterministic concurrent creation is one logical cell.
+      // No ordinary block or moved cell is exempt from content preservation.
+      if (b.get('_c') !== true) {
+        expect(projected!.type).toBe(b.get('type'));
+        const text = b.get('text');
+        if (text instanceof Y.Text) expect(projected!.text?.map(run => run.t).join('') ?? '').toBe(text.toString());
+      }
       const children = b.get('children'); if (children instanceof Y.Array) visitRaw(children);
     }
   };
@@ -96,6 +104,10 @@ export function replay<Op>(options: {
   check?: (docs: Y.Doc[]) => void;
 }): void {
   const docs = Array.from({length: options.replicas}, (_, r) => options.create(r));
+  const repairs: Uint8Array[] = [];
+  docs.forEach(doc => doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin === 'block-identity') repairs.push(update);
+  }));
   options.prepare?.(docs);
   const initialSnapshots = docs.map(encodeSnapshot);
   const messages = new Map<string, Uint8Array[]>();
@@ -128,6 +140,16 @@ export function replay<Op>(options: {
       if (options.checkRawLiveIds) docs.forEach(assertNoHiddenLiveIds);
       options.afterStep?.(docs);
       if (options.schedule.reloadPoints.includes(index + 1)) reload();
+    }
+    // Original operation/delivery schedules are unchanged. Drain only newly
+    // emitted identity-repair messages; never replay a dropped user message.
+    docs.forEach(docToJSON);
+    let repairsDelivered = 0;
+    while (repairs.length) {
+      if (++repairsDelivered > 1000) throw new Error('identity repair did not quiesce');
+      const update = repairs.shift()!;
+      docs.forEach(doc => Y.applyUpdate(doc, update, 'net'));
+      docs.forEach(docToJSON);
     }
     for (const doc of docs) assertSame(docToJSON(doc), docToJSON(docs[0]), 'C1 final convergence');
     options.check?.(docs);

@@ -9,7 +9,7 @@ import type {IslandPageJson} from '../types';
 
 afterEach(cleanup);
 
-it('C1-MOVE export rebuilds conflicting binary for the unchanged viewer', () => {
+it.each([false, true])('C1-MOVE export preserves both distinctly identified copies (raw duplicates: %s)', raw => {
   const a = createSeededDoc([
     {id: 'moving', type: 'togglelist', text: 'Moved heading', children: [
       {id: 'child', type: 'paragraph', text: 'Preserved child'},
@@ -28,11 +28,12 @@ it('C1-MOVE export rebuilds conflicting binary for the unchanged viewer', () => 
     Y.applyUpdate(a, updates[1], 'net');
     Y.applyUpdate(b, updates[0], 'net');
     const snapshot: PageSnapshot = {
-      editor: 'blocks', blockdoc: encodeSnapshot(a), editorjs: {blocks: []}, values: [], names: [],
+      editor: 'blocks', blockdoc: raw ? {v: 1, update: btoa(String.fromCharCode(...Y.encodeStateAsUpdate(a))), blocks: []} : encodeSnapshot(a), editorjs: {blocks: []}, values: [], names: [],
     };
     const html = toHtml(snapshot, 'Conflict export', '', undefined, {id: 'exported'});
     const island = readIsland<IslandPageJson>(html)!;
-    expect(island.data).not.toEqual(snapshot); // Conflict history stays in the source, not the export.
+    if (raw) expect(island.data).not.toEqual(snapshot); // Rebuild unresolved binary with both copies.
+    else expect(island.data).toEqual(snapshot); // Unique IDs: preserve the island bytes.
     const exported = island.data.blockdoc as BlockDocSnapshot;
     expect(exported.blocks.filter(block => block.id === 'moving')).toHaveLength(1);
     const fresh = decodeSnapshot(exported);
@@ -43,6 +44,6 @@ it('C1-MOVE export rebuilds conflicting binary for the unchanged viewer', () => 
     const {container} = render(<ViewerApp source={island} />);
     expect(container.querySelectorAll('[data-block-row="moving"]')).toHaveLength(1);
     expect(container.querySelectorAll('[data-block-row="child"]')).toHaveLength(1);
-    expect(container.textContent?.match(/Preserved child/g)).toHaveLength(1);
+    expect(container.textContent?.match(/Preserved child/g)).toHaveLength(2);
   } finally { a.destroy(); b.destroy(); }
 });

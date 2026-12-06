@@ -122,3 +122,9 @@ and matching state vectors prevent `decodeSnapshot`'s JSON fallback from masking
 
 The M1 entry is a confirmed mathematical counterexample to the modeled guard.
 It does not claim a new L2/L3 result or a confirmed production execution.
+
+## Fixed with a deliberate residual
+
+| ID | Fixed invariant | Residual and exceptions | Evidence |
+|---|---|---|---|
+| C1-MOVE | Move copies retain their complete subtrees and receive distinct persisted IDs. Every ID-addressed operation targets one copy; replicas and reloads agree after identity updates are delivered. | Both copies are visible by design; users delete the unwanted copy. Deliberate concurrent creation retains its existing contracts: TBL-8 deterministic constituent cells (`tableSpans.test.ts`) and meeting-summary singleton selection/export (`meetingSummaryBlocks.test.ts`). These are not move-copy suppression. The duplicate-move hint is a follow-up, not built. | Original six-schedule races and 138/864 matrix converted without reducing bounds; mutation histograms retained; two/three-peer races, offline edits, four repairers/offline peer, raw content coverage, 3,000-seed client/server corpus, reload and undo tests. |

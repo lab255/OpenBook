@@ -810,4 +810,4 @@ export {
 } from './ledgerBeancountFixture';
 export * from './formSchema';
 
-export {liveBlockIdentities, BLOCK_MOVE_ORIGIN, blockInsertionIdentity} from './blockIdentityRepair';
+export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair';

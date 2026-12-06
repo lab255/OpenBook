@@ -52,8 +52,9 @@ function mainMoveLastLeaf(doc: Y.Doc): void {
   }, 'local');
 }
 
-test('Q4 nested 5000-block operations stay within three times main in the same worker', () => {
+test.each([1, 200])('R3 nested 5000-block operations with %i client IDs stay within three times main', clients => {
   const seed = createSeededDoc(shape);
+  for (let i = 0; i < clients; i++) { seed.clientID = 1000 + i; seed.getMap('client-history').set(String(i), i); }
   const bytes = Y.encodeStateAsUpdate(seed); seed.destroy();
   const operations: Array<[(doc: Y.Doc) => unknown, (doc: Y.Doc) => unknown]> = [
     [doc => mainFind(doc, 'p499-8'), doc => findBlock(doc, 'p499-8')],

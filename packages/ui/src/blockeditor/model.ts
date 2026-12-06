@@ -2,8 +2,7 @@ import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
   liveBlockIdentities,
-  BLOCK_MOVE_ORIGIN,
-  blockInsertionIdentity,
+  BLOCK_CONSTITUENT,
   richTextRuns,
   shortId,
   TABLE_COLUMN_MIN_WIDTH,
@@ -106,10 +105,10 @@ export type BlockMap = Y.Map<unknown>;
 /** Core types plus registered custom types (registry.tsx). */
 export type AnyBlockType = BlockType | (string & {});
 
-const moveOrigin = /* @__PURE__ */ Symbol('moveOrigin');
+const constituent = /* @__PURE__ */ Symbol('constituent');
 
 export interface NewBlock {
-  [moveOrigin]?: string | null;
+  [constituent]?: boolean;
   type: AnyBlockType;
   text?: string | TextRun[];
   props?: Record<string, unknown>;
@@ -119,7 +118,7 @@ export interface NewBlock {
 
 /** User-created copies must never carry document identities into an existing tree. */
 export function freshBlockInput(input: NewBlock): NewBlock {
-  return {...input, [moveOrigin]: undefined, id: undefined, ...(input.children ? {children: input.children.map(freshBlockInput)} : {})};
+  return {...input, [constituent]: undefined, id: undefined, ...(input.children ? {children: input.children.map(freshBlockInput)} : {})};
 }
 
 /** Build a detached block Y.Map (insert it into an array before editing). */
@@ -159,7 +158,7 @@ export function makeBlock(input: NewBlock): BlockMap {
 
     const block = new Y.Map<unknown>();
     block.set('id', input.id ?? shortId('b'));
-    if (input[moveOrigin] !== null) block.set(BLOCK_MOVE_ORIGIN, input[moveOrigin] ?? shortId('move'));
+    if (input[constituent]) block.set(BLOCK_CONSTITUENT, true);
     block.set('type', input.type);
     if (TEXT_BLOCKS.has(input.type as BlockType)) {
       const text = new Y.Text();
@@ -275,8 +274,6 @@ export function createSeededDoc(blocks: NewBlock[], seedTag = 'seed'): Y.Doc {
       list.map((b, i) => ({
         ...b,
         id: b.id ?? `${prefix}-${i}`,
-        // Keep deterministic seed clocks compatible with older clients.
-        [moveOrigin]: null,
         children: b.children ? withIds(b.children, `${prefix}-${i}`) : undefined,
       }));
     const seed = new Y.Doc();
@@ -292,7 +289,7 @@ export function createSeededDoc(blocks: NewBlock[], seedTag = 'seed'): Y.Doc {
 
 // ── Accessors ────────────────────────────────────────────────────────────────
 
-export const blockId = (b: BlockMap): string => !__OB_SAFE_EXPORT_VIEWER__ && b.doc ? resolvedBlocks(b.doc).id(b) : b.get('id') as string;
+export const blockId = (b: BlockMap): string => b.get('id') as string;
 export const blockType = (b: BlockMap): BlockType => b.get('type') as BlockType;
 export const blockText = (b: BlockMap): Y.Text | undefined => b.get('text') as Y.Text | undefined;
 export const blockChildren = (b: BlockMap): Y.Array<BlockMap> | undefined =>
@@ -335,39 +332,39 @@ export function setBlockProp(b: BlockMap, key: string, value: unknown): void {
   else props.set(key, value);
 }
 
-// Cache outside and within transactions. Yjs insertion clocks and the current
-// transaction delete set change synchronously, including before observers run.
 const blockIdentityTypes = {
   isMap: (value: unknown): value is Y.Map<unknown> => value instanceof Y.Map,
   isArray: (value: unknown): value is Y.Array<unknown> => value instanceof Y.Array,
 };
 const observedDocs = new WeakSet<Y.Doc>();
-const resolvedCache = new WeakMap<Y.Doc, {stamp: string; view: ReturnType<typeof liveBlockIdentities>}>();
+const repairedDocs = new WeakSet<Y.Doc>();
+const repairingDocs = new WeakSet<Y.Doc>();
+const resolvedCache = new WeakMap<Y.Doc, ReturnType<typeof liveBlockIdentities>>();
 export function resolvedBlocks(doc: Y.Doc): ReturnType<typeof liveBlockIdentities> {
-  const stamp = [...doc.store.clients].map(([client, structs]) => {
-    const last = structs[structs.length - 1]; return `${client}:${last.id.clock + last.length}`;
-  }).join(',') + '/' + [...(doc._transaction?.deleteSet.clients ?? [])].map(([client, ranges]) =>
-    `${client}:${ranges.map(r => `${r.clock}:${r.len}`).join(',')}`).join(';');
-  const cached = resolvedCache.get(doc);
-  if (cached?.stamp === stamp) return cached.view;
-  const view = liveBlockIdentities(doc, blockIdentityTypes);
   if (!observedDocs.has(doc)) {
     observedDocs.add(doc);
     doc.on('beforeObserverCalls', () => resolvedCache.delete(doc));
   }
-  resolvedCache.set(doc, {stamp, view});
+  const cached = resolvedCache.get(doc);
+  if (cached && !doc._transaction) return cached;
+  const view = liveBlockIdentities(doc, blockIdentityTypes);
+  if (!repairingDocs.has(doc)) {
+    repairingDocs.add(doc);
+    try { if (view.repair()) repairedDocs.add(doc); }
+    finally { repairingDocs.delete(doc); }
+  }
+  view.changed ||= repairedDocs.has(doc);
+  resolvedCache.set(doc, view);
   return view;
 }
 
-/** Includes unique children retained in losing container copies. */
+/** Physical children, except deliberate concurrent constituent creation. */
 export function visibleBlocks(list: Y.Array<BlockMap>): BlockMap[] {
   return list.doc ? resolvedBlocks(list.doc).blocks(list) as BlockMap[] : list.toArray();
 }
 
 export function blockParent(block: BlockMap): Y.Array<BlockMap> {
-  return !__OB_SAFE_EXPORT_VIEWER__ && block.doc
-    ? (resolvedBlocks(block.doc).parent(block) ?? block.parent) as Y.Array<BlockMap>
-    : block.parent as Y.Array<BlockMap>;
+  return block.parent as Y.Array<BlockMap>;
 }
 
 /** Walk logical children; report physical locations so edits target their owner. */
@@ -405,10 +402,9 @@ export function* walkBlocks(list: Y.Array<BlockMap>): Generator<{block: BlockMap
   }
 }
 
-/** Consume every observed copy, so a user move/delete cannot reveal an old loser.
+/** Delete only the addressed identity (including its deliberate creation equivalents).
  * Returns the number removed before a destination's physical insertion index. */
-function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Array<BlockMap>, before = 0): number {
-  const view = resolvedBlocks(doc);
+function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Array<BlockMap>, before = 0, view = resolvedBlocks(doc)): number {
   const victims = new Map<Y.Array<BlockMap>, Set<BlockMap>>();
   for (const id of ids) {
     const block = view.node(id);
@@ -430,7 +426,7 @@ function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Arra
   return shift;
 }
 
-/** Replace logical children, including children rescued from other move copies. */
+/** Replace the addressed container children. */
 export function replaceBlockChildren(doc: Y.Doc, block: BlockMap, children: NewBlock[]): void {
   const list = blockChildren(block)!;
   doc.transact(() => {
@@ -462,52 +458,8 @@ export function findBlock(doc: Y.Doc, id: string): {block: BlockMap; parent: Y.A
 // All take the doc so they can run in one transaction (one undo step, one
 // broadcast). Yjs types can't be re-parented once attached, so moves clone.
 
-const moveUndoDocs = new WeakSet<Y.Doc>();
-/** Yjs undo can recreate an unmarked legacy source under a new insertion ID.
- * Record the explicit move lineage in the undo result, using Yjs's local redone
- * link as evidence. Only the resulting marker is replicated; readers never use
- * local undo history. The temporary origin set lives for one undo transaction. */
-function ensureMoveUndo(doc: Y.Doc): void {
-  if (moveUndoDocs.has(doc)) return;
-  moveUndoDocs.add(doc);
-  let origins: Set<string> | undefined;
-  doc.on('beforeTransaction', (transaction: Y.Transaction) => {
-    if (!(transaction.origin instanceof Y.UndoManager)) return;
-    origins = new Set<string>();
-    const scan = (list: Y.Array<BlockMap>): void => {
-      for (const block of list) {
-        const origin = block.get(BLOCK_MOVE_ORIGIN);
-        if (typeof origin === 'string' && /^\d+\.\d+$/.test(origin)) origins!.add(origin);
-        const children = blockChildren(block); if (children) scan(children);
-      }
-    };
-    scan(rootBlocks(doc));
-  });
-  doc.on('afterTransaction', (transaction: Y.Transaction) => {
-    if (!(transaction.origin instanceof Y.UndoManager) || !origins) return;
-    const pending = origins; origins = undefined;
-    const restored: [BlockMap, string][] = [];
-    for (const origin of pending) {
-      const [client, clock] = origin.split('.').map(Number);
-      const structs = doc.store.clients.get(client);
-      const last = structs?.[structs.length - 1];
-      if (!last || !Number.isSafeInteger(clock) || clock >= last.id.clock + last.length) continue;
-      let item = Y.getItem(doc.store, Y.createID(client, clock));
-      while (item instanceof Y.Item && item.redone) item = Y.getItem(doc.store, item.redone);
-      if (item instanceof Y.Item && !item.deleted && item.content instanceof Y.ContentType) {
-        const block = item.content.type;
-        if (block instanceof Y.Map && !block.has(BLOCK_MOVE_ORIGIN)) restored.push([block, origin]);
-      }
-    }
-    if (restored.length) doc.transact(() => {
-      for (const [block, origin] of restored) block.set(BLOCK_MOVE_ORIGIN, origin);
-    }, 'move-provenance');
-  });
-}
-
 /** Deep-clone a block into a fresh detached Y.Map (same ids). */
 export function cloneBlock(b: BlockMap, freshIds = false): BlockMap {
-  if (!__OB_SAFE_EXPORT_VIEWER__ && b.doc) ensureMoveUndo(b.doc);
   return makeBlock(toJSONWithIds(b, freshIds));
 }
 
@@ -526,19 +478,9 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
 
   } else {
 
-    const sources = new Map<string, BlockMap>([[blockId(b), b]]);
-    const children = blockChildren(b);
-    if (children) for (const {block} of walkBlocks(children)) sources.set(blockId(block), block);
-    const strip = (node: BlockJSON): NewBlock => {
-      const source = sources.get(node.id);
-      return {
-        id: freshIds ? undefined : source ? source.get('id') as string : node.id,
-        ...(!freshIds && source ? {[moveOrigin]: String(source.get(BLOCK_MOVE_ORIGIN) ?? blockInsertionIdentity(source))} : {}),
-        type: node.type, text: node.text, props: node.props,
-        children: node.children?.map(strip),
-      };
-    };
-    return strip(blockToJSON(b));
+    const strip = (node: BlockJSON): NewBlock => ({id: freshIds ? undefined : node.id,
+      type: node.type, text: node.text, props: node.props, children: node.children?.map(strip)});
+    return strip(projectBlock(b, b.doc ? resolvedBlocks(b.doc) : undefined));
 
   }
 }
@@ -606,9 +548,10 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
 
   } else {
 
-    ensureMoveUndo(doc);
     doc.transact(() => {
-      const found = findBlock(doc, id);
+      const view = resolvedBlocks(doc);
+      const block = view.node(id) as BlockMap | undefined;
+      const found = block ? {block, parent: block.parent as Y.Array<BlockMap>, index: (block.parent as Y.Array<BlockMap>).toArray().indexOf(block)} : null;
       if (!found) return;
       const target = targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
       if (!target) return;
@@ -619,10 +562,11 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
         }
         if (targetParentId === id) return;
       }
-      const clone = cloneBlock(found.block);
-      const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex);
+      const input = (node: BlockJSON): NewBlock => ({...node, children: node.children?.map(input)});
+      const clone = makeBlock(input(projectBlock(found.block, view)));
+      const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex, view);
       target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
-      pruneEmptyContainers(doc);
+      if (view.hasLayout) pruneEmptyContainers(doc);
       ensureNotEmpty(doc);
     }, 'local');
 
@@ -733,7 +677,6 @@ export function moveBlocks(doc: Y.Doc, ids: Iterable<string>, targetParentId: st
   } else {
 
     ids = [...ids];
-    ensureMoveUndo(doc);
     doc.transact(() => {
       const target =
       targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
@@ -808,7 +751,6 @@ export function nestInToggle(doc: Y.Doc, id: string, outdent = false): boolean {
 
   } else {
 
-    ensureMoveUndo(doc);
     const found = findBlock(doc, id);
     if (!found) return false;
     const owner = parentBlockOf(doc, found.parent);
@@ -1152,7 +1094,6 @@ export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 
 
   } else {
 
-    ensureMoveUndo(doc);
     doc.transact(() => {
       const moved = findBlock(doc, movedId);
       const target = findBlock(doc, targetId);
@@ -1219,9 +1160,7 @@ export function enclosingBlock(
 /** The block whose `children` array is `arr`, or null for the root list. */
 export function parentBlockOf(doc: Y.Doc, arr: Y.Array<BlockMap>): BlockMap | null {
   if (!__OB_SAFE_EXPORT_VIEWER__ && arr.parent instanceof Y.Map) {
-    const view = resolvedBlocks(doc);
-    const owner = view.node(view.id(arr.parent));
-    return owner && view.copies(owner).includes(arr.parent) ? owner as BlockMap : null;
+    return arr.parent;
   }
   if (arr === rootBlocks(doc)) return null;
   for (const entry of walkBlocks(rootBlocks(doc))) {
@@ -1992,7 +1931,7 @@ function tableDeleteRowInTx(doc: Y.Doc, tableId: string, rowIndex: number): void
       target.push([
         makeBlock({
           id: `${blockId(anchor)}:row:${blockId(grid.rows[r + 1])}:${colId}`,
-          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[moveOrigin]: `${blockId(anchor)}:row:${blockId(grid.rows[r + 1])}:${colId}`}),
+          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
           type: 'cell',
           text: cellRuns(anchor),
           props: {
@@ -2048,7 +1987,7 @@ function tableDeleteColumnInTx(doc: Y.Doc, tableId: string, colIndex: number): v
       target.push([
         makeBlock({
           id: `${blockId(anchor)}:col:${blockId(grid.rows[r])}:${nextColId}`,
-          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[moveOrigin]: `${blockId(anchor)}:col:${blockId(grid.rows[r])}:${nextColId}`}),
+          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
           type: 'cell',
           text: cellRuns(anchor),
           props: {
@@ -2821,7 +2760,7 @@ export function tableSplitCell(doc: Y.Doc, cellId: string): void {
           cellsArr.push([
             makeBlock({
               id: `${cellId}:split:${blockId(grid.rows[r])}:${colId}`,
-              ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[moveOrigin]: `${cellId}:split:${blockId(grid.rows[r])}:${colId}`}),
+              ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
               type: 'cell',
               props: {col: colId},
             }),
@@ -2972,6 +2911,7 @@ export interface BlockDocSnapshot {
 }
 
 export function encodeSnapshot(doc: Y.Doc): BlockDocSnapshot {
+  if (!__OB_SAFE_EXPORT_VIEWER__) resolvedBlocks(doc);
   const update = Y.encodeStateAsUpdate(doc);
   let binary = '';
   for (let i = 0; i < update.length; i += 1) binary += String.fromCharCode(update[i]);

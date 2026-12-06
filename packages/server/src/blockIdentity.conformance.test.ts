@@ -31,13 +31,16 @@ test('C1-MOVE repaired ids stay unique in React keys, attribution and mtime iden
     await persister.ingest('page', Y.encodeStateAsUpdate(b), 'bob');
     await persister.flushAll();
     const copies = stored!.blocks.filter(block => block.id === 'a');
-    expect(copies.map(block => block.text?.map(run => run.t).join(''))).toEqual(['bob:abc']);
-    expect(authors.get('a')).toBe('bob');
+    expect(copies.map(block => block.text?.map(run => run.t).join(''))).toEqual(['alice:abc']);
+    const other = stored!.blocks.find(block => block.text?.map(run => run.t).join('') === 'bob:abc')!;
+    expect(other.id).not.toBe('a');
+    expect(authors.get(other.id)).toBe('bob');
+    expect(authors.get('a')).toBe('alice');
     const next = {editor: 'blocks', blockdoc: stored} as PageSnapshot;
     const stamped = stampSnapshotAuthorsPerBlock(basePage, next, authors);
-    // The deterministic survivor is Bob's copy, with one matching attribution.
-    expect(stamped.authors!.filter(([id]) => id === 'a')).toEqual([['a', 'bob']]);
-    expect(new Map(stamped.authors).get('a')).toBe('bob');
+    // Alice retains the original ID; Bob retains his edited copy under its own ID.
+    expect(stamped.authors!.filter(([id]) => id === 'a')).toEqual([['a', 'alice']]);
+    expect(new Map(stamped.authors).get('a')).toBe('alice');
     const timed = stampSnapshotMtimes(null, next, '2026-01-01T00:00:00Z');
     expect(timed.mtimes!.filter(([id]) => id === 'a')).toHaveLength(1);
     expect(new Map(timed.mtimes).size).toBe(stored!.blocks.length);

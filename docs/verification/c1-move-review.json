@@ -1,71 +1,49 @@
 {
-  "reviewedCommit": "7263bad9ac35ae373efa9c5a8fcd903cf0a99d35",
-  "performanceShape": {
-    "toggles": 500,
-    "childrenPerToggle": 9,
-    "totalBlocks": 5000,
-    "samples": 12,
-    "statistic": "upper median, cold document"
+  "round": 2,
+  "design": "identity-only, every move copy retained; smallest immutable insertion ID keeps original; other IDs persisted as ~client.clock (base36), collision suffix ~",
+  "baseCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
+  "redAgainstReviewedHead": {
+    "newIdentityTestsFailed": 3,
+    "otherTestsPassed": 3
   },
-  "operationOrder": [
-    "findBlock(last leaf)",
-    "docToJSON",
-    "moveBlock(last leaf to root)"
-  ],
-  "mainMedianMs": [
-    0.856083,
-    1.246042,
-    1.625375
-  ],
-  "reviewedMedianMs": [
-    423.52025,
-    407.641875,
-    904.539458
-  ],
-  "fixedMedianMs": [
-    1.4842499999999745,
-    2.629957999999988,
-    2.4204999999999472
-  ],
-  "retainedHistoryFixture": {
-    "rawNodes": 10,
-    "visibleNodes": 6,
-    "suppressedNodes": 4,
-    "suppressedPayloadJsonBytes": 340,
-    "rawBinaryBytes": 931,
-    "rebuiltBinaryBytes": 790
-  },
-  "fuzz": {
-    "generator": "xorshift32",
+  "sizeCorpus": {
     "seeds": 3000,
-    "operationsPerSeed": 8,
-    "peers": 2,
-    "operations": "container/leaf/whole-table move, unique child insertion, text edit",
-    "reviewedRedSeed": 34,
-    "reviewedMissingId": "new-0-0",
-    "checks": "raw-live-ID coverage after each operation and on both fully exchanged replicas and reloads; uniqueness, convergence, client/server equality (tables included)"
+    "mainBytes": 3184130,
+    "fixedBytes": 3196513,
+    "aggregateRatio": 1.0038889743823274,
+    "maximumPerSeedRatio": 1.052910052910053,
+    "method": "same seeded binary and xorshift32 offline operations run through main and current production model; compare merged Yjs binary after projection"
   },
-  "testGuard": "same-worker paired main-reference/current CPU medians, alternating order, 4 warmup + 12 measured cold documents; current < 3 * main for each operation",
-  "formerAbsoluteTestBoundsMs": [
-    2.7,
-    3.9,
-    5.1
-  ],
-  "formerAbsoluteGuardFailure": "Under the full parallel pre-push suite, JSON wall time was 16.035ms; absolute machine-specific bounds were replaced by the same 3x calibrated comparison, not raised.",
-  "finalPairedCpuMedianMs": [
-    [
-      0.703,
-      1.303
+  "constituentMarker": {
+    "key": "_c",
+    "purpose": "distinguish deliberate deterministic cell creation from moves, which omit it",
+    "threeCellsMainBytes": 684,
+    "threeCellsFixedBytes": 711,
+    "measuredBytesPerCell": 9,
+    "ordinaryBlocksCost": 0
+  },
+  "performance": {
+    "shape": "500 toggles, 9 children each, 5000 blocks",
+    "clients": [
+      1,
+      200
     ],
-    [
-      0.676,
-      1.045
-    ],
-    [
-      1.466,
-      2.387
-    ]
+    "guard": "same-worker alternating main-reference/current CPU medians, 4 warmups + 12 cold samples, ratio < 3 for find/JSON/move"
+  },
+  "viewer": "see c1-move-viewer.json",
+  "fuzz": {
+    "seeds": 3000,
+    "generator": "xorshift32",
+    "operationsPerSeed": 8,
+    "checks": "raw live IDs and text/type content, unique IDs, client/server equality incl whole tables, binary reload"
+  },
+  "exceptions": [
+    "tableSpans.test.ts: deduplicates deterministic constituent cells from concurrent splits",
+    "meetingSummaryBlocks.test.ts: deduplicates concurrent container creation on read and export while preserving notes"
   ],
-  "finalPairedCpuOrder": "[main reference, fixed], find / JSON / move; includes single-pass unique snapshot projection",
-  "fixedMedianMsNote": "Isolated wall-clock measurements before the final validated-child-array cache refinement; final paired CPU measurements are separate."
+  "limits": [
+    "existing table ordering/canvas projection known violations unchanged",
+    "main review findings: 4/3000 empty docs; seed1169 dropBeside(a,c2) Length exceeded",
+    "no conflict-hint UI or history cleanup implemented"
+  ]
 }

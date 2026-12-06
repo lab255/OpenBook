@@ -104,6 +104,7 @@ function blockToJSON(b: Y.Map<unknown>, live: ReturnType<typeof liveBlockIdentit
  *  rather than allowed to throw — see {@link blockToJSON}. */
 export function docToBlocksJSON(doc: Y.Doc): ServerBlockJSON[] {
   const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
+  live.repair();
   const out: ServerBlockJSON[] = [];
   for (const node of live.blocks(doc.getArray('blocks'))) if (node instanceof Y.Map) out.push(blockToJSON(node, live));
   return out;
