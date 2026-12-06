@@ -106,6 +106,12 @@ and matching state vectors prevent `decodeSnapshot`'s JSON fallback from masking
 
 ## Access control (VER-5, #462)
 
+A11 trashed-page writes are now refused at the store boundary. This was an
+ordinary VER-5 owner-decision characterization, not a registry row; its scenario
+is retained as a refusal test. No unrelated registry row is removed. Open editors suspend trash retries, retain pending changes, resume after restoration,
+and flush before user trash. Closed-tab recovery remains outside this fix (see
+the A11 results in the verification README).
+
 | ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
 |----|-----------|-------------------------|--------------|-----------------|
 | A7-DB-ORACLE | A7 existence hiding | Claimed instance, restricted host with database; guest GET existing database → 404 `page not found`, guest GET missing database → 404 `database not found`. | `accessEnumeration.conformance.test.ts`, `KNOWN VIOLATION A7-DB-ORACLE`; `access.ts:requireDbAccess` | All 43 differing pairs (34 database, 9 comment/suggestion) are pinned in `access-oracle-pairs.json`. Decide uniform denial envelopes; then turn reproduction into a guard. |

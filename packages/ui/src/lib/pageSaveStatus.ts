@@ -5,7 +5,7 @@
  * {@link lib/pageDocActions} — so the documents and the chrome never reference
  * each other, and a split view can show each pane's page status independently.
  */
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed';
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed';
 
 const statuses = new Map<string, SaveStatus>();
 const listeners = new Set<() => void>();
@@ -14,6 +14,7 @@ let version = 0;
 /** Publish a page's save status (call from the document; clears on unmount). */
 export function setPageSaveStatus(pageId: string | null | undefined, status: SaveStatus | null): void {
   if (!pageId) return;
+  if (statuses.get(pageId) === 'trashed' && status !== null && status !== 'trashed') return;
   if (status === null) statuses.delete(pageId);
   else statuses.set(pageId, status);
   version += 1;
@@ -35,7 +36,37 @@ export const pageSaveStatusVersion = (): number => version;
  *  update scheduler's "is a restart risky right now?" probe. */
 export function anyPageSavePending(): boolean {
   for (const status of statuses.values()) {
-    if (status === 'saving' || status === 'save failed') return true;
+    if (status === 'saving' || status === 'save failed' || status === 'trashed') return true;
   }
   return false;
+}
+
+/** Open content/title savers register here so every trash affordance can flush. */
+export interface PageSaveLifecycle {
+  flush(): Promise<void>;
+  resume(): void;
+}
+const savers = new Map<string, Set<PageSaveLifecycle>>();
+export function registerPageSaver(pageId: string, saver: PageSaveLifecycle): () => void {
+  const entries = savers.get(pageId) ?? new Set<PageSaveLifecycle>();
+  entries.add(saver);
+  savers.set(pageId, entries);
+  return () => {
+    entries.delete(saver);
+    if (!entries.size) savers.delete(pageId);
+  };
+}
+export async function flushPageSaves(pageId: string): Promise<void> {
+  for (const saver of [...(savers.get(pageId) ?? [])]) await saver.flush();
+}
+export function resumePageSaves(pageId: string): void {
+  if (statuses.get(pageId) === 'trashed') {
+    statuses.delete(pageId);
+    setPageSaveStatus(pageId, 'save failed');
+  }
+  for (const saver of savers.get(pageId) ?? []) saver.resume();
+}
+export async function trashAfterSaving(pageId: string, remove: () => Promise<unknown>): Promise<void> {
+  await flushPageSaves(pageId);
+  await remove();
 }

@@ -1,3 +1,4 @@
+import {isPageTrashedError} from '@book.dev/sdk';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import * as Y from 'yjs';
@@ -41,7 +42,7 @@ import {PageCoverBanner} from '@/components/PageCover';
 import {usePageThemeStyle, usePageHasBackground} from '@/components/appearance/PageCustomiseBody';
 import {usePageFullWidth} from '@/lib/pageFullWidth';
 import {pageFontStyle, usePageFonts} from '@/lib/pageFont';
-import {setPageSaveStatus} from '@/lib/pageSaveStatus';
+import {setPageSaveStatus, registerPageSaver} from '@/lib/pageSaveStatus';
 import {showToast} from '@/components/ui/toast';
 import {pageHasPluginManifest} from '@/plugins';
 import {registerPageDocActions, type ExportKind} from '@/lib/pageDocActions';
@@ -156,7 +157,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // — see useCanWrite. Defaults writable, so the owner case never flashes locked.
   const canWrite = useCanWrite();
   const [doc, setDoc] = useState<Y.Doc | null>(null);
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed'>('idle');
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
   // The editor's positioned wrapper — inline review indicators portal into it.
@@ -245,7 +246,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       setStatus('saved');
     } catch (e) {
       // The 600ms constant-interval retry is unbounded until CWD-6/7 lands backoff/queueing.
-      setStatus('save failed');
+      setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
   }, [doc, onSave]);
@@ -290,9 +291,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       save: () => performSaveRef.current(),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
+      onTrashed: () => setStatus('trashed'),
     });
-    return () => conn.disconnect();
-  }, [doc, onSave, canWrite, awarenessInstance]);
+    const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
+    return () => { unregister(); conn.disconnect(); };
+  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).

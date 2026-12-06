@@ -1,3 +1,4 @@
+import {PageTrashedError} from './pageTrash';
 import {API, type ApiError, type CompactResult} from './routes';
 import type {PluginPackage, StoredPlugin} from './plugins';
 import type {
@@ -2378,6 +2379,8 @@ function base64ToBytes(b64: string): Uint8Array {
 
 async function throwIfNotOk(res: Response): Promise<void> {
   if (res.ok) return;
+  const body = await res.clone().json().catch(() => null) as {code?: string} | null;
+  if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError();
   const detail = await readErrorDetail(res);
   throw new Error(`OpenBook request failed (${res.status} ${res.statusText})${detail ? `: ${detail}` : ''}`);
 }

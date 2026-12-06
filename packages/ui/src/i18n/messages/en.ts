@@ -562,6 +562,8 @@ export const en = {
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
+    // Editing is absent from the standalone viewer; keep this editor-only copy out.
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page is in trash — latest changes are not saved'}),
     // GATE-6 titlebar indicator: this page is live at the published site address.
     publishedAt: 'Published — anyone with the link can open this at {host}',
     actions: 'Page actions',

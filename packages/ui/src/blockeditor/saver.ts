@@ -1,3 +1,4 @@
+import {isPageTrashedError, PageTrashedError} from '@book.dev/sdk';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
 import type {Awareness} from 'y-protocols/awareness';
@@ -57,6 +58,10 @@ export const SAVER_BACKSTOP_MS = 8_000;
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
+  /** Persist pending edits before a destructive user action. */
+  flush(): Promise<void>;
+  /** A live-page event after restoration releases the trash suspension. */
+  resume(): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   disconnect(): void;
 }
@@ -75,6 +80,7 @@ export interface ConnectSaverOptions {
   onPending?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
   onPersisted?: () => void;
+  onTrashed?: () => void;
   /** Called when the elected role flips (tests / a "you are the saver" affordance). */
   onRoleChange?: (isSaver: boolean) => void;
   /** Override the debounce window (ms). */
@@ -120,6 +126,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   // when a save is dispatched (re-set if it fails or new edits land during the write).
   let dirty = false;
   let saving = false;
+  let trashed = false;
+  let inFlight: Promise<void> = Promise.resolve();
+  let saveError: unknown;
   let resaveQueued = false;
   // The highest local clock THIS client has itself durably persisted (its own saves).
   let ownPersistedClock = 0;
@@ -146,6 +155,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const unconfirmedLocal = (): boolean => localClock(doc) > confirmedClock();
 
   const refreshStatus = (): void => {
+    if (trashed) return;
     const busy = saving || debounceTimer != null || backstopTimer != null || (saver ? dirty : unconfirmedLocal());
     if (busy === lastBusy) return;
     lastBusy = busy;
@@ -153,7 +163,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   };
 
   const scheduleDebounced = (): void => {
-    if (disposed || !saver) return;
+    if (disposed || trashed || !saver) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
@@ -163,7 +173,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   };
 
   const armBackstop = (): void => {
-    if (disposed || saver || backstopTimer || !unconfirmedLocal()) return;
+    if (disposed || trashed || saver || backstopTimer || !unconfirmedLocal()) return;
     backstopTimer = setTimeout(() => {
       backstopTimer = null;
       // The elected saver hasn't confirmed persisting our edits within the grace window
@@ -178,7 +188,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   };
 
   const dispatchSave = (): void => {
-    if (disposed) return;
+    if (disposed || trashed) return;
     if (saving) {
       resaveQueued = true;
       return;
@@ -189,7 +199,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const wasDirty = dirty;
     dirty = false;
     saving = true;
-    void Promise.resolve()
+    saveError = undefined;
+    inFlight = Promise.resolve()
       .then(() => opts.save())
       .then(() => {
         ownPersistedClock = Math.max(ownPersistedClock, Y.decodeStateVector(sv).get(doc.clientID) ?? 0);
@@ -203,7 +214,15 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           }
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        saveError = error;
+        if (isPageTrashedError(error)) {
+          trashed = true;
+          if (debounceTimer) clearTimeout(debounceTimer);
+          if (backstopTimer) clearTimeout(backstopTimer);
+          debounceTimer = backstopTimer = null;
+          opts.onTrashed?.();
+        }
         dirty = dirty || wasDirty; // failed → still un-persisted; a retry/backstop covers it
       })
       .finally(() => {
@@ -296,6 +315,29 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   return {
     isSaver: () => saver,
+    async flush() {
+      if (disposed || !opts.canWrite) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = null;
+      if (trashed) throw new PageTrashedError();
+      if (saving) {
+        await inFlight;
+        if (saveError) throw saveError;
+      }
+      while (dirty || unconfirmedLocal()) {
+        dispatchSave();
+        await inFlight;
+        if (saveError) throw saveError;
+      }
+    },
+    resume() {
+      if (disposed || !trashed) return;
+      trashed = false;
+      lastBusy = false;
+      saveError = undefined;
+      if (dirty || unconfirmedLocal()) dispatchSave();
+      refreshStatus();
+    },
     disconnect() {
       if (disposed) return;
       disposed = true;
@@ -308,7 +350,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       // edits: flush if we're the saver with a dirty doc, or (any client) we still hold
       // our own unconfirmed local edits. Fire-and-forget — a surviving peer re-elects and
       // dirty-on-election saves too, so there's no gap either way.
-      if (!saving && ((saver && dirty) || unconfirmedLocal())) {
+      if (!trashed && !saving && ((saver && dirty) || unconfirmedLocal())) {
         void Promise.resolve()
           .then(() => opts.save())
           .catch(() => undefined);

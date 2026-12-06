@@ -326,7 +326,8 @@ export class LocalDataClient implements DataClient {
     return true;
   }
 
-  postPageUpdate(id: string, update: string, clientId: number): Promise<void> {
+  async postPageUpdate(id: string, update: string, clientId: number): Promise<void> {
+    await this.store.assertPageWritable(id);
     this.hub.publishPageUpdate(id, update, clientId);
     return this.relay.ingest(id, Buffer.from(update, 'base64'), this.loadRelayBase);
   }
