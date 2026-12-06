@@ -375,3 +375,59 @@ test('admitted position oracle: an order of readable ids is refused when one wou
   expect(refused.body).toContain('Cannot reorder pages this token cannot read');
   expect((await run(false)).status).toBe(200);
 });
+
+// F1: an id that is not UUID-shaped (a NUL character included) never reaches SQL.
+// A token gets the same refusal as for any id it cannot read; humans keep main's answer.
+for (const route of ['page move', 'row order'] as const) {
+  for (const shape of ['alone', 'after a valid id'] as const) {
+    test(`F1 ${route} with a NUL-character id ${shape}: token gets the uniform 403`, async () => {
+      const {parent, x} = await siblings();
+      await f.store.setPageAgentEdits(parent.id, 'direct');
+      const db = await f.store.createDatabase({pageId: parent.id});
+      const row = await f.store.createRow(db.id, {});
+      await f.store.setPageAgentEdits(row.id, 'direct');
+      const foreign = await f.page();
+      await f.db.query('DELETE FROM page_acl WHERE page_id = $1', [foreign.id]);
+      const token = await f.mint('write', 'writer');
+      const app = f.app();
+      const send = async (orderedIds: string[]) => {
+        const response = route === 'page move'
+          ? await app.request(`/api/pages/${x.id}/move`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...token.headers},
+            body: JSON.stringify({parentId: parent.id, orderedIds})})
+          : await app.request(`/api/databases/${db.id}/rows/order`, {method: 'PUT', headers: {'Content-Type': 'application/json', ...token.headers},
+            body: JSON.stringify({orderedIds})});
+        return {status: response.status, body: await response.text()};
+      };
+      const valid = route === 'page move' ? x.id : row.id;
+      const refused = await send(shape === 'alone' ? ['a\u0000b'] : [valid, 'a\u0000b']);
+      expect(refused.status).toBe(403);
+      // Byte-identical to the refusal for a real page the token cannot read.
+      expect(refused).toEqual(await send([valid, foreign.id]));
+      expect((await app.request(`/api/pages/${parent.id}`, {headers: f.headers.local})).status).toBe(200);
+    });
+  }
+}
+
+test('F1 a self-parent move: 409 for a token with a clean order, the uniform 403 with a NUL-character id, 409 for a human either way', async () => {
+  const {x} = await siblings();
+  const app = f.app();
+  const move = async (headers: Record<string, string>, orderedIds: string[]) => (await app.request(`/api/pages/${x.id}/move`, {method: 'PUT',
+    headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({parentId: x.id, orderedIds})})).status;
+  expect(await move(f.headers['write-pat'], [])).toBe(409);
+  expect(await move(f.headers['write-pat'], ['a\u0000b'])).toBe(403);
+  // Human answers are main's: the cycle is refused before the order is read.
+  expect(await move(f.headers.local, [])).toBe(409);
+  expect(await move(f.headers.local, ['a\u0000b'])).toBe(409);
+});
+
+test('F1 a token move with a parentId that is not UUID-shaped is a 400', async () => {
+  const {parent, x} = await siblings();
+  const app = f.app();
+  for (const parentId of ['abc', 'a\u0000b']) {
+    const response = await app.request(`/api/pages/${x.id}/move`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json', ...f.headers['write-pat']}, body: JSON.stringify({parentId, orderedIds: []}),
+    });
+    expect(response.status, JSON.stringify(parentId)).toBe(400);
+  }
+  expect((await app.request(`/api/pages/${parent.id}`, {headers: f.headers.local})).status).toBe(200);
+});

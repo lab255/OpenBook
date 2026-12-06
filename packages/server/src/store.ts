@@ -541,6 +541,9 @@ const AGENT_MOVE_PLAN = `
       AND NOT ((b.place < b2.place AND a.place < a2.place) OR (b.place > b2.place AND a.place > a2.place))
   ) AS crosses
   FROM before b JOIN after a ON a.id = b.id`;
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const AGENT_ORDER_UNREADABLE =
+  'Cannot reorder pages this token cannot read; omit orderedIds to move the page without reordering its siblings';
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
@@ -2737,9 +2740,12 @@ export class PageStore {
     if (author?.verifiedVia === 'pat') {
       // The body is caller-supplied JSON. Refuse anything but ids before any SQL:
       // a non-array bound to the plan's array parameter is a protocol error.
-      if ((parentId !== null && typeof parentId !== 'string') || !isStringArray(orderedIds)) {
+      if ((parentId !== null && (typeof parentId !== 'string' || !UUID_SHAPE.test(parentId))) || !isStringArray(orderedIds)) {
         throw new HTTPException(400, {message: 'orderedIds must be an array of page ids, and parentId a page id or null'});
       }
+      // A string that is not UUID-shaped (a NUL character included) names no page.
+      // It gets the answer of any id the token cannot read, and never reaches SQL.
+      if (orderedIds.some(key => !UUID_SHAPE.test(key))) throw new HTTPException(403, {message: AGENT_ORDER_UNREADABLE});
       // Lock only what the decision reads and the write touches: the moved page,
       // the destination parent, siblings whose position is rewritten, and siblings
       // whose listing place relative to another can change (their mode decides).
@@ -2769,9 +2775,7 @@ export class PageStore {
         // live child of the destination. A sibling the token cannot read may be
         // neither named, rewritten nor passed.
         const readable = await store.agentOrderReader(author);
-        const unreadable = new HTTPException(403, {
-          message: 'Cannot reorder pages this token cannot read; omit orderedIds to move the page without reordering its siblings',
-        });
+        const unreadable = new HTTPException(403, {message: AGENT_ORDER_UNREADABLE});
         for (const key of orderedIds) {
           if (key !== id && !await readable(key)) throw unreadable;
         }
@@ -3058,8 +3062,7 @@ export class PageStore {
    * id this token can read answers false, malformed ids included. */
   private async agentOrderReader(author: Principal): Promise<(key: unknown) => Promise<boolean>> {
     const base = await this.accessBase(author);
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    return async (key) => typeof key === 'string' && uuid.test(key) && this.canReadPage(author, key, base);
+    return async (key) => typeof key === 'string' && UUID_SHAPE.test(key) && this.canReadPage(author, key, base);
   }
 
   private async requireAgentEditSet(tx: Db, ids: string[], includeHostedRows = false): Promise<void> {
