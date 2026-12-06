@@ -84,7 +84,11 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
       expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(prior);
     }
   }
-  if (operation === 'move') await store.movePage(id, value < 0 ? null : ids[value]!, [id]);
+  if (operation === 'move') {
+    const move = store.movePage(id, value < 0 ? null : ids[value]!, [id]);
+    if (value >= 0 && before.pages[value]!.stamp !== null) await expect(move).rejects.toThrow('page is in trash');
+    else await move;
+  }
   if (operation === 'trash') {
     await store.deletePage(id);
     const trashed = await db.query<{id: string}>('SELECT id FROM pages WHERE deleted_at IS NOT NULL');

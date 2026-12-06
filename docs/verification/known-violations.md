@@ -108,9 +108,9 @@ and matching state vectors prevent `decodeSnapshot`'s JSON fallback from masking
 
 A11 trashed-page writes are now refused at the store boundary. This was an
 ordinary VER-5 owner-decision characterization, not a registry row; its scenario
-is retained as a refusal test. No unrelated registry row is removed. The open
-editor still needs a recovery UX: save failures retry, and deletion events close
-the pane (see the A11 results in the verification README).
+is retained as a refusal test. No unrelated registry row is removed. Open editors suspend trash retries, retain pending changes, resume after restoration,
+and flush before user trash. Closed-tab recovery remains outside this fix (see
+the A11 results in the verification README).
 
 | ID | Invariant | Shortest counterexample | Reproduction | Decision needed |
 |----|-----------|-------------------------|--------------|-----------------|

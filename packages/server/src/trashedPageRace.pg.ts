@@ -4,7 +4,7 @@ import {emptyPageSnapshot} from '@book.dev/sdk';
 import {WritePathRace} from './testUtils/writePathRace';
 import {runConcurrently} from './testUtils/concurrency';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
-import {trashRaceWriters, trashWriteRace} from './testUtils/trashedPageRace';
+import {trashRaceWriters, trashWriteRace, boundaryRaceWriters, boundaryTrashRace} from './testUtils/trashedPageRace';
 const url = externalPgUrl();
 if (!url) process.stderr.write('[A11] Postgres races skipped: set OPENBOOK_TEST_DATABASE_URL.\n');
 test('A11 Postgres is configured when required by CI', () => {
@@ -19,6 +19,14 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
       test(`${kind}, trash launched first=${trashFirst}`, async () => {
         const [writer] = await fixture.participants(1);
         await trashWriteRace(fixture.db, writer!, kind, trashFirst);
+      });
+    }
+  }
+  for (const kind of boundaryRaceWriters) {
+    for (const trashFirst of [true, false]) {
+      test(`R1-R3 ${kind}, trash first=${trashFirst}`, async () => {
+        const [writer] = await fixture.participants(1);
+        await boundaryTrashRace(fixture.db, writer!, kind, trashFirst);
       });
     }
   }

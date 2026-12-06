@@ -236,7 +236,7 @@ read the code before relying on them.
 | A8 | An agent token never reaches sharing, policy or admin routes. | L1, weak | L3 | The existing test's helper appears to send every listed request as a GET. |
 | A9 | Unlisted pages never appear in any enumeration for an unprivileged caller. | L1 | L3 | |
 | A10 | Revocation is immediate, including on streams that are already open. | L1 requests only, suspected | L2 + reproduction | The principal is fixed at connect. |
-| A11 | Trash grants no additional access; a trashed page refuses content, metadata, review-item and sharing writes until restored. | L1; bounded L3 sequential saves | L3 | Store UPSERT state predicate and parent-row locks serialize writes with trash. Reads, trash restore, purge and backup restore retain their contracts; mirror import preserves divergent text in a live conflict copy. Tree model: 510 states / 1,570 transitions at three pages/depth three; all 222 edges at depth two replayed. Concurrent PGlite and CI Postgres tests cover 16 write paths; this is not an unbounded proof. |
+| A11 | Trash grants no additional access; a trashed page refuses content, metadata, review-item, sharing, asset and hosted-database writes until restored. | L1; bounded L3 sequential saves | L3 | Store UPSERT state predicate and parent-row locks serialize writes with trash. Reads, trash restore, purge and backup restore retain their contracts; mirror import preserves divergent text in a live conflict copy. Tree model: 500 states / 1,570 transitions at three pages/depth three; all 222 edges at depth two replayed. Concurrent PGlite and CI Postgres tests cover 47 write paths; this is not an unbounded proof. |
 | A12 | A subtree operation (trash, restore, purge, move) never acts on a page the caller could not act on directly. | L0, suspected | decision | There is no permission inheritance, so a child can be stricter than its parent. Needs an owner ruling on intended behaviour before it is an invariant. |
 | A13 | A form capability grants exactly one row-create or upload-staging operation, and every denial is byte-identical. | L1 | L3 | |
 
@@ -310,7 +310,7 @@ shipped clients.
 
 | A11 result | Evidence | Limits |
 |------------|----------|--------|
-| Trashed-page writes refused | Converted VER-5 characterization; 19-route mutation sweep for owner, writer, PAT and unreadable caller; 32 PGlite races with persisted-state reload; tree mutation probe retains the former behavior. | Postgres races run in the CI Postgres job, not locally. Editor retry/deletion UX remains a follow-up (the saver retries; deletion streams close panes). |
+| Trashed-page writes refused | Converted VER-5 characterization; 19-route mutation sweep for owner, writer, PAT and unreadable caller; all 89 mutating inventory routes exercised for owner/writer; 94 PGlite races with persisted-state reload; tree mutation probe retains the former behavior. | Postgres races run in the CI Postgres job, not locally. Open content/title savers suspend on typed trash refusal, resume on live-page events, and flush before user trash. Closed-tab recovery and descendants without deletion events remain outside this bound. |
 
 | Finding | What happens | Reachable | Card |
 |---------|--------------|-----------|------|

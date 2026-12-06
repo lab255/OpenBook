@@ -63,7 +63,9 @@ export class WritePathRace {
     const decorate = (inner: Db): Db => ({
       query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> => {
         const normalized = sql.replace(/\s+/g, ' ').trim();
-        if (/\bFOR (?:NO KEY |KEY )?(?:UPDATE|SHARE)\b/i.test(normalized)) {
+        // KEY SHARE only pins a destination against trash/purge; it does not
+        // serialize ordinary non-key updates, so keep those race schedules.
+        if (/\bFOR (?:(?:NO KEY )?UPDATE|SHARE)\b/i.test(normalized)) {
           this.lockingReads.push(normalized);
           this.cancelPauses();
         }

@@ -562,6 +562,7 @@ export const en = {
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
+    saveTrashed: 'Page is in trash — latest changes are not saved',
     // GATE-6 titlebar indicator: this page is live at the published site address.
     publishedAt: 'Published — anyone with the link can open this at {host}',
     actions: 'Page actions',

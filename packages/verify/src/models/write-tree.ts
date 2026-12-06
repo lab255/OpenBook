@@ -15,7 +15,7 @@ export interface TreeState {
   pages: TreePage[];
   lastTrash: {root: number; before: string} | null;
 }
-export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write';
+export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent';
 export interface TreeOptions {
   pageCount?: number;
   maxDepth?: number;
@@ -105,6 +105,7 @@ export function treeModel({
             if (parent !== -1 && !s.pages[parent]!.exists) continue;
             const target = parent;
             add(`move:${id}:${target}`, t => {
+              if (target >= 0 && s.pages[target]!.stamp !== null && fault !== 'trash-parent') return;
               if (fault === 'cycle' || !descendants(s.pages, id).includes(target)) {
                 t.pages[id]!.parent = target;
                 t.pages[id]!.position = 0;
@@ -159,6 +160,9 @@ export function treeModel({
     },
     invariants: {W3: forest},
     transitionInvariants: {
+      A11parent: (s, a, t) => !a.startsWith('move:') || Number(a.split(':')[2]) < 0
+        || s.pages[Number(a.split(':')[2])]!.stamp === null
+        || JSON.stringify(s.pages) === JSON.stringify(t.pages),
       A11: (s, a, t) => !/^(save|version):/.test(a) || s.pages.every((p, i) =>
         p.stamp === null || JSON.stringify(p) === JSON.stringify(t.pages[i])),
       W1: (s, a, t) => !a.startsWith('save:') || s.pages.every((p, i) =>
