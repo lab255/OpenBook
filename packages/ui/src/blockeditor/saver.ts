@@ -7,15 +7,16 @@ import type {AwarenessState} from './awareness';
 /**
  * Single-saver election and binary snapshot repair (Collab T3 / C5).
  * The lowest write-capable client persists converged local/relayed edits. Other
- * writers use an 8 s backstop for their own unconfirmed state or an observed
- * regression. Coverage includes delete sets; vectors certify structs and local
+ * writers use an 8 s backstop for any unconfirmed state. Coverage includes delete
+ * sets; vectors certify structs and local
  * deletions co-delivered with them, never deletion-only frames. Full observations
  * and outgoing captures provide the remaining durability evidence.
  *
  * Scheduling, retry policy and the indicator follow the same derived coverage
  * facts. Ordinary work keeps the debounce/backstop policy; rejected pure repairs
- * back off. Teardown performs a final best-effort flush, including after an older
- * in-flight PUT. No browser-exit or unobserved-overwrite guarantee is implied.
+ * back off. Teardown performs a final best-effort flush, in parallel with an older
+ * in-flight PUT, never after departure. No browser-exit or unobserved-overwrite
+ * guarantee is implied.
  */
 
 /** Debounce window for the elected saver's snapshot save (ms). Exported for tuning. */
@@ -23,7 +24,7 @@ export const SAVER_DEBOUNCE_MS = 600;
 export const SAVER_REPAIR_RETRY_MAX_MS = 30_000;
 
 /**
- * Grace window before a non-saver falls back to saving its OWN edits when the elected
+ * Grace window before a non-saver falls back to saving held edits when the elected
  * saver hasn't confirmed persisting them (ms). Long relative to the live save+confirm
  * round-trip (≈ debounce + a relay RTT), so it never fires while the relay is healthy,
  * only when convergence has genuinely degraded. Exported for tests/tuning.
@@ -150,6 +151,7 @@ interface Flight {
   capture: Y.Snapshot;
   observation?: Y.Snapshot;
   promise: Promise<void>;
+  ownerDisposed: () => boolean;
 }
 interface Checkpoint {
   current: Y.Snapshot;
@@ -164,8 +166,7 @@ interface Checkpoint {
   confirmationLimits: Map<number, {ceiling: number; held: number}>;
   canWrite: boolean;
   listeners: Set<(reason: EvidenceChange) => void>;
-  flight?: Flight;
-  departureNeedsFlush?: boolean;
+  flights: Set<Flight>;
   resumeAt?: number;
   lastFailure?: unknown;
   failures: number;
@@ -189,13 +190,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const seed = contains(durable, current) ? empty() : current;
     stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
-      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), failures: 0, retryAt: 0};
+      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     checkpoints.set(doc, stored);
   } else stored.current = current;
   const checkpoint = stored;
   const gainedWrite = opts.canWrite && !checkpoint.canWrite;
   checkpoint.canWrite = opts.canWrite;
-  checkpoint.departureNeedsFlush = false;
   let resumeAt = checkpoint.resumeAt;
   checkpoint.resumeAt = undefined;
   let lastBusy = false;
@@ -211,14 +211,13 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   });
   let state = derive();
   const mayWrite = () => opts.canWrite; // #467: add suspension here, including teardown.
-  const needsSave = (teardown = false) => state.missing && (saver || state.own || (teardown
-    ? checkpoint.ages.some(item => Date.now() - item.at >= backstopMs)
-    : state.repair));
+  const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
+    || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
     if (disposed || !opts.canWrite) return;
     // Obligation is separate from permission to dispatch, so suspension can keep
     // showing pending without issuing PUTs.
-    const busy = checkpoint.flight != null || needsSave();
+    const busy = checkpoint.flights.size > 0 || (state.missing && (saver || state.own || state.repair));
     if (busy !== lastBusy) { lastBusy = busy; (busy ? opts.onPending : opts.onPersisted)?.(); }
   };
   const publishEvidence = (reason: EvidenceChange = 'update') => {
@@ -245,20 +244,23 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     timer = setTimeout(() => { timer = null; deadline = 0; void dispatch(); }, Math.max(0, due - Date.now()));
     refreshStatus();
   };
-  // #467 can await this shared promise for a bounded flush and classify lastFailure.
+  // #467 can await the active promises for a bounded flush and classify lastFailure.
   // Bypassing retry delay is deliberately separate from teardown and write access.
   const dispatch = ({teardown = false, bypassCooldown = false}: {teardown?: boolean; bypassCooldown?: boolean} = {}): Promise<void> | undefined => {
     state = derive();
-    if (!mayWrite() || (disposed && !teardown) || !((teardown && checkpoint.departureNeedsFlush && state.missing) || needsSave(teardown))) return;
-    if (checkpoint.flight) return checkpoint.flight.promise;
+    if (!mayWrite() || (disposed && !teardown) || !needsSave(teardown)) return;
+    for (const active of checkpoint.flights) {
+      // A new binding owns its own debounce; teardown sends newer state now.
+      // Only connected work coalesces captures; departure must survive a rejected flight.
+      if (!teardown && (contains(active.capture, checkpoint.current) || !active.ownerDisposed())) return active.promise;
+    }
     if (!bypassCooldown && !state.fresh && Date.now() < checkpoint.retryAt) { schedule(); return; }
-    checkpoint.departureNeedsFlush = false;
-    let succeeded = false;
+    if (teardown) checkpoint.resumeAt = undefined;
     const repairing = state.repair;
     const dispatched = checkpoint.current;
-    const flight: Flight = {capture: dispatched, promise: Promise.resolve()};
+    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
     checkpoint.lastOutgoing = dispatched;
-    checkpoint.flight = flight;
+    checkpoint.flights.add(flight);
     flight.promise = Promise.resolve().then(() => opts.save({repair: repairing, onCaptured: update => {
       flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
       checkpoint.lastOutgoing = flight.capture;
@@ -267,7 +269,6 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.
         const covered = flight.observation ? intersection(flight.capture, flight.observation) : flight.capture;
-        succeeded = true;
         acknowledge(covered);
         checkpoint.failures = 0; checkpoint.retryAt = 0; checkpoint.lastFailure = undefined;
         if (saver && awareness && !disposed) {
@@ -284,9 +285,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         }
       })
       .finally(() => {
-        checkpoint.flight = undefined;
+        checkpoint.flights.delete(flight);
         publishEvidence(disposed ? 'rebound-settled' : 'settled');
-        if (disposed && checkpoint.listeners.size === 0 && (succeeded || checkpoint.departureNeedsFlush)) void dispatch({teardown: true, bypassCooldown: true});
       });
     if (!saver && !teardown) schedule();
     refreshStatus();
@@ -376,11 +376,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       }
       if (!checkpoint.lastOutgoing || !Y.equalSnapshots(checkpoint.lastOutgoing, observed)) {
         checkpoint.repairTarget = union(checkpoint.repairTarget, checkpoint.current);
-        if (checkpoint.flight) checkpoint.flight.observation = observed;
+        for (const flight of checkpoint.flights) flight.observation = observed;
       }
       // An accepted later full observation can settle earlier uncertainty even
       // when its bytes equal our capture. The component filters stale echoes.
-      if (checkpoint.flight?.observation) checkpoint.flight.observation = observed;
+      for (const flight of checkpoint.flights) if (flight.observation) flight.observation = observed;
       checkpoint.ages.push({change: checkpoint.current, at: Date.now()});
       acknowledge(observed);
       if (!state.missing) cancel();
@@ -390,14 +390,18 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     disconnect() {
       if (disposed) return;
       state = derive();
-      checkpoint.departureNeedsFlush = needsSave(true);
       disposed = true;
       doc.off('update', onDocUpdate);
       awareness?.off('change', onAwareness);
       checkpoint.listeners.delete(onEvidence);
       checkpoint.resumeAt = deadline || undefined;
       cancel();
-      void dispatch({teardown: true, bypassCooldown: true});
+      const flush = () => { void dispatch({teardown: true, bypassCooldown: true}); };
+      if ([...checkpoint.flights].some(flight => contains(flight.capture, checkpoint.current))) {
+        // Effect re-bind is synchronous. Coalesce its unchanged capture, but a
+        // real departure retries now: the outstanding request can still fail.
+        queueMicrotask(() => { if (checkpoint.listeners.size === 0) flush(); });
+      } else flush();
     },
   };
 }
