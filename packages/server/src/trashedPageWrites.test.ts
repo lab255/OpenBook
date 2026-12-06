@@ -93,6 +93,8 @@ test('A11 local client refuses saves, while explicit backup restore and trash re
   await expect(local.savePage({id: page.id, name: 'late', data: snapshot})).rejects.toThrow('page is in trash');
   await expect(local.createDatabase({pageId: page.id})).rejects.toThrow('page is in trash');
   await expect(local.renamePage(page.id, 'late')).rejects.toThrow('page is in trash');
+  await expect(local.putAsset(new Uint8Array([8, 9]), 'image/png', page.id)).rejects.toThrow('page is in trash');
+  expect(await f.db.query('SELECT asset_id FROM asset_refs WHERE page_id = $1', [page.id])).toEqual([]);
   await expect(local.createComment({pageId: page.id, authorName: 'late', body: []})).rejects.toThrow('page is in trash');
   const fresh = new PageStore(f.db);
   expect(await fresh.getPage(page.id)).toBeNull();
