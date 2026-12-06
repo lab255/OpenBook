@@ -1,4 +1,4 @@
-import {dependentChildren} from './pageDependencies';
+import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
 
 interface Migration {
@@ -770,7 +770,7 @@ export async function runMigrations(db: Db): Promise<void> {
 
   for (const migration of MIGRATIONS) {
     if (done.has(migration.name)) continue;
-    await db.begin(async (tx) => {
+    await dependencyTransaction(db, async (tx) => {
       for (const statement of migration.statements) {
         await tx.query(statement);
       }

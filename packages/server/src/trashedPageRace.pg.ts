@@ -1,3 +1,4 @@
+import {dominatedCycles} from './testUtils/trashDominated';
 import {checkTrashPlan} from './testUtils/trashPlan';
 import {legacyTrash} from './testUtils/legacyTrash';
 import type {Db} from './dbCore';
@@ -29,6 +30,63 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {
       const [writer] = await fixture.participants(1);
       await purgeRestoreRace(fixture.db, writer!, purgeFirst, true);
+    });
+  }
+  for (const action of ['restore', 'purge', 'empty'] as const) {
+    test(`mixed containment cycle recovery ${action}`, async () => {
+      const store = new PageStore(fixture.db);
+      const host = await store.upsertPage({data: emptyPageSnapshot()});
+      const database = await store.createDatabase({pageId: host.id});
+      const row = await store.createRow(database.id);
+      expect(await store.movePage(host.id, row.id, [host.id])).toBeNull();
+      await store.deletePage(host.id);
+      await fixture.db.query('UPDATE pages SET parent_id=$1 WHERE id=$2', [row.id, host.id]);
+      const root = (await store.listTrash())[0];
+      expect(root).toBeDefined();
+      if (action === 'restore') {
+        expect(await store.restorePage(root.id)).not.toBeNull();
+        expect(await new PageStore(fixture.db).getPage(row.id)).not.toBeNull();
+      } else {
+        if (action === 'purge') expect(await store.purgePage(root.id)).toBe(true);
+        else expect((await store.purgeTrash()).purged).toBe(2);
+        expect(await fixture.db.query('SELECT id FROM pages')).toEqual([]);
+      }
+    });
+  }
+  for (const kind of ['parent', 'database'] as const) for (const size of [3000, 10000]) {
+    test(`dominated ${kind} ${size}, three cycles and plans`, () => dominatedCycles(fixture.db, kind, size), 120000);
+  }
+  for (const action of ['restore', 'partial restore', 'parent trash', 're-trash'] as const) {
+    test(`bulk purge rechecks committed ${action} after candidates and before locking`, async () => {
+      const [writerDb] = await fixture.participants(1);
+      const writer = new PageStore(writerDb!);
+      const parent = await writer.upsertPage({data: emptyPageSnapshot()});
+      const root = await writer.upsertPage({parentId: parent.id, data: emptyPageSnapshot()});
+      const child = await writer.upsertPage({parentId: root.id, data: emptyPageSnapshot()});
+      await writer.deletePage(root.id);
+      await writerDb!.query('UPDATE pages SET deleted_at = now() - interval \'40 days\' WHERE id = ANY($1)', [[root.id, child.id]]);
+      let injected = false;
+      const wrap = (db: Db): Db => ({
+        close: () => db.close(), begin: fn => db.begin(tx => fn(wrap(tx))),
+        query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
+          const rows = await db.query<T>(sql, params);
+          if (!injected && sql.includes('SELECT id, name FROM pages JOIN root_ids')) {
+            injected = true;
+            if (action === 'restore') await writer.restorePage(root.id);
+            if (action === 'partial restore') await writerDb!.query('UPDATE pages SET deleted_at = NULL WHERE id = $1', [child.id]);
+            if (action === 'parent trash') await writer.deletePage(parent.id);
+            if (action === 're-trash') {await writer.restorePage(root.id); await writer.deletePage(root.id);}
+          }
+          return rows;
+        },
+      });
+      const result = await new PageStore(wrap(fixture.db)).purgeTrash(30 * 86400000);
+      expect(injected).toBe(true);
+      expect(result.purged).toBe(0);
+      expect(result.blockedCount).toBe(action === 'partial restore' ? 1 : 0);
+      expect(await fixture.db.query('SELECT id FROM pages WHERE id = ANY($1)', [[parent.id, root.id, child.id]])).toHaveLength(3);
+      const fresh = new PageStore(fixture.db);
+      expect(await fresh.getPage(child.id) !== null).toBe(action === 'restore' || action === 'partial restore');
     });
   }
   test('mixed PostgreSQL restore, list and purge plans', () => checkTrashPlan(fixture.db, true));
