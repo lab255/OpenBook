@@ -165,3 +165,19 @@ for (const edit of ['move', 'insert'] as const) test(`Q1 all 45 ${edit} schedule
     },
   });
 });
+
+test('Q3 identity tuple delimiters cannot conflate unrelated replicated IDs', () => {
+  const doc = createSeededDoc([{id: 'a\0b', type: 'paragraph'}, {id: 'a', type: 'paragraph'}, {id: 'a', type: 'paragraph'}]);
+  rootBlocks(doc).get(0).set('_openbookMoveOrigin', 'c');
+  rootBlocks(doc).get(1).set('_openbookMoveOrigin', 'b\0c');
+  rootBlocks(doc).get(2).set('_openbookMoveOrigin', 'z');
+  expect(docToJSON(doc)).toHaveLength(3);
+  doc.destroy();
+});
+test('Q3 arbitrary replicated origin strings cannot break alias projection', () => {
+  const doc = createSeededDoc([{id: 'a', type: 'paragraph'}, {id: 'a', type: 'paragraph'}]);
+  rootBlocks(doc).get(0).set('_openbookMoveOrigin', '\ud800');
+  rootBlocks(doc).get(1).set('_openbookMoveOrigin', 'ordinary');
+  expect(docToJSON(doc)).toHaveLength(2);
+  doc.destroy();
+});

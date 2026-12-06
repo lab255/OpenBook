@@ -337,6 +337,10 @@ export function setBlockProp(b: BlockMap, key: string, value: unknown): void {
 
 // Cache outside and within transactions. Yjs insertion clocks and the current
 // transaction delete set change synchronously, including before observers run.
+const blockIdentityTypes = {
+  isMap: (value: unknown): value is Y.Map<unknown> => value instanceof Y.Map,
+  isArray: (value: unknown): value is Y.Array<unknown> => value instanceof Y.Array,
+};
 const observedDocs = new WeakSet<Y.Doc>();
 const resolvedCache = new WeakMap<Y.Doc, {stamp: string; view: ReturnType<typeof liveBlockIdentities>}>();
 export function resolvedBlocks(doc: Y.Doc): ReturnType<typeof liveBlockIdentities> {
@@ -346,10 +350,7 @@ export function resolvedBlocks(doc: Y.Doc): ReturnType<typeof liveBlockIdentitie
     `${client}:${ranges.map(r => `${r.clock}:${r.len}`).join(',')}`).join(';');
   const cached = resolvedCache.get(doc);
   if (cached?.stamp === stamp) return cached.view;
-  const view = liveBlockIdentities(doc, {
-    isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map,
-    isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array,
-  });
+  const view = liveBlockIdentities(doc, blockIdentityTypes);
   if (!observedDocs.has(doc)) {
     observedDocs.add(doc);
     doc.on('beforeObserverCalls', () => resolvedCache.delete(doc));
@@ -2847,7 +2848,7 @@ export function blockToJSON(b: BlockMap): BlockJSON {
   }
 }
 function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>): BlockJSON {
-  const json: BlockJSON = {id: view ? view.id(b) : b.get('id') as string, type: blockType(b)};
+  const json: BlockJSON = {id: view?.changed ? view.id(b) : b.get('id') as string, type: blockType(b)};
   const text = blockText(b);
   if (text) {
     json.text = (text.toDelta() as {insert: string; attributes?: InlineAttrs}[]).map((op) => ({

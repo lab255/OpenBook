@@ -21,7 +21,12 @@ export function blockInsertionIdentity(node: BlockNode): string {
  * their source container. No replicated state is changed by this projection. */
 export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   const root = doc.getArray('blocks');
-  const nodes = (a: BlockArray): BlockNode[] => a.toArray().filter(types.isMap);
+  const arrays = new Map<BlockArray, BlockNode[]>();
+  const nodes = (a: BlockArray): BlockNode[] => {
+    let result = arrays.get(a);
+    if (!result) { result = a.toArray().filter(types.isMap); arrays.set(a, result); }
+    return result;
+  };
   const children = (b: BlockNode): BlockArray | undefined => {
     const c = b.get('children'); return types.isArray(c) ? c : undefined;
   };
@@ -29,13 +34,14 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     const x = a._item!.id, y = b._item!.id;
     return y.client - x.client || y.clock - x.clock;
   };
-  const all = nodes(root);
+  const all = [...nodes(root)];
   const rawIds = new Map<unknown, BlockNode>();
   let duplicates = false;
   let hasLayout = false;
   for (let i = 0; i < all.length; i++) {
     const b = all[i], id = b.get('id');
-    hasLayout ||= b.get('type') === 'column' || b.get('type') === 'columns';
+    const type = b.get('type');
+    hasLayout ||= type === 'column' || type === 'columns';
     if (rawIds.has(id)) duplicates = true;
     rawIds.set(id, b);
     const c = children(b); if (c) all.push(...nodes(c));
@@ -52,11 +58,11 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
   };
   const groups = new Map<string, BlockNode[]>();
   const keys = new Map<BlockNode, string>();
-  const pending = nodes(root);
+  const pending = [...nodes(root)];
   for (let i = 0; i < pending.length; i++) {
     const b = pending[i];
     const origin = b.get(BLOCK_MOVE_ORIGIN);
-    const key = `${String(b.get('id'))}\0${typeof origin === 'string' ? origin : blockInsertionIdentity(b)}`;
+    const key = JSON.stringify([String(b.get('id')), typeof origin === 'string' ? origin : blockInsertionIdentity(b)]);
     keys.set(b, key);
     const group = groups.get(key) ?? []; group.push(b); groups.set(key, group);
     const c = children(b); if (c) pending.push(...nodes(c));
@@ -70,7 +76,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
     let id = original;
     if (claimed.has(id)) {
       const origin = group[0].get(BLOCK_MOVE_ORIGIN) ?? blockInsertionIdentity(group[0]);
-      id = `${original}~${encodeURIComponent(String(origin))}`;
+      id = `${original}~${encodeURIComponent(JSON.stringify(String(origin)))}`;
       while (used.has(id)) id += '~';
     }
     claimed.add(original); used.add(id);
@@ -96,7 +102,7 @@ export function liveBlockIdentities(doc: BlockDocument, types: BlockTypes) {
         const c = children(b);
         if (!c) continue;
         const copies = groups.get(keys.get(b)!)!;
-        const merged = nodes(c);
+        const merged = [...nodes(c)];
         for (const other of copies) {
           if (other === b) continue;
           const oc = children(other); if (oc) merged.push(...nodes(oc));

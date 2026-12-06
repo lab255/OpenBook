@@ -27,11 +27,6 @@
     2.629957999999988,
     2.4204999999999472
   ],
-  "testBoundsMs": [
-    2.7,
-    3.9,
-    5.1
-  ],
   "retainedHistoryFixture": {
     "rawNodes": 10,
     "visibleNodes": 6,
@@ -49,5 +44,28 @@
     "reviewedRedSeed": 34,
     "reviewedMissingId": "new-0-0",
     "checks": "raw-live-ID coverage after each operation and on both fully exchanged replicas and reloads; uniqueness, convergence, client/server equality (tables included)"
-  }
+  },
+  "testGuard": "same-worker paired main-reference/current CPU medians, alternating order, 4 warmup + 12 measured cold documents; current < 3 * main for each operation",
+  "formerAbsoluteTestBoundsMs": [
+    2.7,
+    3.9,
+    5.1
+  ],
+  "formerAbsoluteGuardFailure": "Under the full parallel pre-push suite, JSON wall time was 16.035ms; absolute machine-specific bounds were replaced by the same 3x calibrated comparison, not raised.",
+  "finalPairedCpuMedianMs": [
+    [
+      0.807,
+      1.536
+    ],
+    [
+      0.891,
+      2.273
+    ],
+    [
+      2.228,
+      2.53
+    ]
+  ],
+  "finalPairedCpuOrder": "[main reference, fixed], find / JSON / move",
+  "fixedMedianMsNote": "Isolated wall-clock measurements before the final validated-child-array cache refinement; final paired CPU measurements are separate."
 }
