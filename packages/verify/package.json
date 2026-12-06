@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./models/*": "./src/models/*.ts",
+    "./replicas": "./src/models/replicas.ts",
     "./access": "./src/models/access.ts",
     "./form-access": "./src/models/form-access.ts"
   },

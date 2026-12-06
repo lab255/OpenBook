@@ -24,7 +24,8 @@
     // runtime (ui `hostModulesFor`). Mirrored for the test runner in
     // vitest.config.ts.
     "paths": {
-      "@book.dev/plugin-sdk": ["../sdk/dist/index.d.ts"]
+      "@book.dev/plugin-sdk": ["../sdk/dist/index.d.ts"],
+      "@/*": ["../ui/src/*"]
     }
   },
   "include": ["src"],

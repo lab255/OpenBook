@@ -58,6 +58,53 @@ jobs:
       - name: Unit tests (verify, sdk, ui, app, mcp)
         run: pnpm --filter @book.dev/verify --filter @book.dev/sdk --filter @book.dev/ui --filter @book.dev/app --filter @book.dev/mcp --if-present run test
 
+  mirror-verification:
+    name: Mirror conformance (VER-2)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk build
+      - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorReachability.conformance.test.ts src/mirrorCollab.conformance.test.ts
+
+  collaboration-conformance:
+    name: Collaboration durability conformance (VER-3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - run: pnpm --filter @book.dev/server exec vitest run src/collabDeadlock.conformance.test.ts src/collabPersist.conformance.test.ts
+
+  convergence:
+    name: Collaboration convergence (generated schedules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - name: Larger block and canvas bounds (two operations per peer and concurrent undo)
+        env:
+          OPENBOOK_VERIFY_LARGE: "1"
+        run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/blocks.conformance.test.ts src/blockeditor/__tests__/blockSequences.conformance.test.ts src/blockeditor/__tests__/tableSequences.conformance.test.ts src/blockeditor/__tests__/moveConflicts.conformance.test.ts src/blockeditor/__tests__/threeReplica.conformance.test.ts src/blockeditor/canvas/concurrentUndo.conformance.test.ts src/blockeditor/canvas/generated.conformance.test.ts src/blockeditor/canvas/generatedReverse.conformance.test.ts src/blockeditor/canvas/generatedScalars.conformance.test.ts src/blockeditor/canvas/generatedScalarsReverse.conformance.test.ts --maxWorkers=2
+      - name: Server/client projection and binary reload parity
+        run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts --maxWorkers=1
+
   # Beancount reference gate (LGR-13): bean-check on the fixture exports plus
   # the Fava/OpenBook trial-balance parity comparison, against a PINNED Python
   # and a PINNED beancount. "Optional-but-gating": this job installs the
@@ -216,6 +263,22 @@ jobs:
         run: pnpm --filter @book.dev/sdk run build
       - name: Exercise deterministic write races on real Postgres
         run: pnpm --filter @book.dev/server run test:pg
+
+  verification-write-path:
+    name: Write-path conformance (VER-1)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @book.dev/sdk run build
+      - run: pnpm --filter @book.dev/mcp run build
+      - name: Replay bounded models and explore store schedules
+        run: pnpm --filter @book.dev/server exec vitest run src/writeLedger.conformance.test.ts src/writeTree.conformance.test.ts src/writeHttp.conformance.test.ts src/writePathHarness.conformance.test.ts
 
   # Fast P1 core gate — a quick early canary on pull requests (OB-225). Runs only
   # the @p1 specs minus anything tagged @flaky (`test:e2e:core`): ~15 tests in a
