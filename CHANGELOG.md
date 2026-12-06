@@ -1,3 +1,14 @@
+## 3.31.0 (2026-12-06)
+
+### 🚀 Features
+
+- **verify:** VER-0 verification design, model checker and schedule explorer ([#457](https://github.com/lab255/OpenBook/pull/457))
+
+### ❤️ Thank You
+
+- Claude Fable 5.2
+- Eliot Lim @eliotlim
+
 ## 3.30.0 (2026-11-24)
 
 ### 🚀 Features
