@@ -23,7 +23,7 @@ import {useData} from '@/data';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
-import {connectPageSaver} from '@/blockeditor/saver';
+import {connectPageSaver, type SaverConnection} from '@/blockeditor/saver';
 import {connectPageAwareness, blockSelection} from '@/blockeditor/awareness';
 import {registerOpenAwareness, openAwareness, subscribeOpenAwareness} from '@/lib/openAwareness';
 import {PresenceAvatars} from '@/components/presence/PresenceAvatars';
@@ -217,7 +217,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // on failure — the saver controller relies on that to keep this client "unconfirmed"
   // and retry. Called by {@link connectPageSaver}, never directly on every keystroke,
   // so the timing/election lives in one place.
-  const performSave = useCallback(async (): Promise<void> => {
+  const performSave = useCallback(async (repair = false): Promise<void> => {
     if (!doc || !onSave) return;
     const prev = lastSnapshot.current;
     const base = prev ?? {editorjs: {blocks: []}, values: [], names: []};
@@ -231,7 +231,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // yielding identical values) shouldn't write — re-saving identical content only
     // churns a dead row version, and PGlite has no autovacuum to reclaim it (OB-164).
     // Same projection order each time, so a JSON compare is exact.
-    if (prev && JSON.stringify(snapshot) === JSON.stringify(prev)) {
+    if (!repair && prev && JSON.stringify(snapshot) === JSON.stringify(prev)) {
       setStatus('saved');
       return;
     }
@@ -283,15 +283,20 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // would leak a stale `canWrite:true` into awareness (the true→false re-run would just
   // early-return and never republish), letting it win the election ~1/N, 403 every
   // save, and strand real writers on the backstop — defeating the write-amp win.
+  const saverRef = useRef<SaverConnection | null>(null);
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
-      save: () => performSaveRef.current(),
+      save: (options) => performSaveRef.current(options?.repair),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
     });
-    return () => conn.disconnect();
+    saverRef.current = conn;
+    return () => {
+      saverRef.current = null;
+      conn.disconnect();
+    };
   }, [doc, onSave, canWrite, awarenessInstance]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
@@ -307,6 +312,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       Y.applyUpdate(doc, bytes, 'server');
+      saverRef.current?.observeServerSnapshot(bytes);
     } catch {
       // malformed remote update — ignore rather than corrupt local state
     }

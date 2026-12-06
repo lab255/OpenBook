@@ -11,6 +11,7 @@ import {pageSaveStatus} from '@/lib/pageSaveStatus';
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
+const observeServerSnapshot = vi.fn();
 
 vi.mock('@/data', () => ({useData: () => client}));
 
@@ -39,7 +40,7 @@ vi.mock('@/blockeditor/BlockEditor', () => ({
 vi.mock('@/blockeditor/saver', () => ({
   connectPageSaver: (_doc: Y.Doc, _awareness: unknown, options: ConnectSaverOptions) => {
     saverOptions = options;
-    return {disconnect: vi.fn(), isSaver: () => true};
+    return {disconnect: vi.fn(), isSaver: () => true, observeServerSnapshot};
   },
 }));
 
@@ -126,6 +127,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 }
 
 beforeEach(() => {
+  observeServerSnapshot.mockClear();
   loadedDoc = null;
   saverOptions = null;
   client = {
@@ -197,4 +199,29 @@ describe('BlockPageDocument save checkpoint', () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(pageSaveStatus('no-op-page')).toBe('saved');
   });
+
+  it('re-sends identical cached state when the saver detects a durable regression', async () => {
+    const initial = await snapshotWithParagraph('retained');
+    const onSave = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
+    await renderDocument('repair-page', initial, onSave);
+    await act(async () => { await saverOptions!.save({repair: true}); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).toEqual(initial);
+  });
+
+
+  it('passes full incoming snapshot bytes to the saver even when the merge is a no-op', async () => {
+    const initial = await snapshotWithParagraph('unchanged');
+    const onSave = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
+    const onLoad = () => Promise.resolve(initial);
+    const view = render(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave} />);
+    await waitFor(() => expect(saverOptions).not.toBeNull());
+    view.rerender(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave}
+      incoming={{version: 1, data: initial}} />);
+    await waitFor(() => expect(observeServerSnapshot).toHaveBeenCalledTimes(1));
+    const bytes = observeServerSnapshot.mock.calls[0][0] as Uint8Array;
+    const blockdoc = initial.blockdoc as {update: string};
+    expect(btoa(String.fromCharCode(...bytes))).toBe(blockdoc.update);
+  });
+
 });
