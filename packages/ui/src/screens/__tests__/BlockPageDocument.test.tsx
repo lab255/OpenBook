@@ -280,3 +280,16 @@ it('C5 A1 seeds a JSON-only page on teardown without waiting for typing', async 
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect((save.mock.calls[0] as unknown as [PageSnapshot])[0].blockdoc).toHaveProperty('update', expect.any(String));
 });
+
+it.each(['legacy', 'null', 'binary', 'empty', 'bad-base64', 'bad-update'])('C5 B4/B5 opens %s without losing the fallback or adding legacy seed saves', async kind => {
+  realSaver = true;
+  const binary = await snapshotWithParagraph('fallback');
+  const initial = kind === 'null' ? null : kind === 'legacy' ? {editorjs: {blocks: [{type: 'paragraph', data: {text: 'fallback'}}]}, values: [], names: []} :
+    {...binary, blockdoc: {...binary.blockdoc as BlockDocSnapshot, update: kind === 'empty' ? '' : kind === 'bad-base64' ? '%%%' : kind === 'bad-update' ? '/w==' : (binary.blockdoc as BlockDocSnapshot).update}};
+  const save = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
+  render(<BlockPageDocument pageId={`load-${kind}`} onLoad={() => Promise.resolve(initial)} onSave={save} />);
+  await waitFor(() => expect(loadedDoc).not.toBeNull());
+  if (!['legacy', 'null'].includes(kind)) expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('fallback');
+  await act(async () => { cleanup(); });
+  expect(save).toHaveBeenCalledTimes(['legacy', 'null', 'binary'].includes(kind) ? 0 : 1);
+});

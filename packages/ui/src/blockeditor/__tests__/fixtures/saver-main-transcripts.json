@@ -703,5 +703,405 @@
       ],
       "durable": true
     }
-  ]
+  ],
+  "loadPaths": [
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    }
+  ],
+  "rebind": {
+    "debounce": [
+      200,
+      1989
+    ],
+    "reject": [
+      200
+    ],
+    "overlap": [
+      200,
+      400,
+      600
+    ]
+  }
 }

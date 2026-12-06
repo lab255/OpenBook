@@ -152,11 +152,12 @@ test.each([487, 754, 1496, 1533])('C5 P2 confirming non-saver regression seed %i
 const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';
 const perRole = large ? 2000 : 32;
 let results: Violation[];
+const stats = {puts: 0, ambiguous: 0, hiddenPayload: 0, unobserved: 0};
 beforeAll(async () => {
   begin();
   results = [];
   for (const [nonSaver, confirming] of [[false, false], [true, false], [true, true]]) {
-    for (let seed = 1; seed <= perRole; seed++) results.push(...await randomSession(connectPageSaver, seed, nonSaver, confirming));
+    for (let seed = 1; seed <= perRole; seed++) results.push(...await randomSession(connectPageSaver, seed, nonSaver, confirming, false, stats));
   }
   vi.clearAllTimers(); vi.useRealTimers();
 }, large ? 120000 : 10000);
@@ -165,4 +166,10 @@ test.each(['P1', 'P2', 'P4'] as const)('C5 acceptance randomized %s', property =
   const failures = results.filter(result => result.property === property);
   // Bound diagnostics while preserving the full count and deterministic seed replay.
   expect({count: failures.length, first: failures.slice(0, 5)}).toEqual({count: 0, first: []});
+});
+
+test('C5 P4 ambiguous-order repair budget', () => {
+  console.info('C5 original acceptance', {sessions: perRole * 3, ...stats});
+  expect(stats.ambiguous).toBeLessThanOrEqual(large ? 1000 : 20);
+  expect(stats.hiddenPayload).toBeLessThanOrEqual(large ? 100 : 5);
 });

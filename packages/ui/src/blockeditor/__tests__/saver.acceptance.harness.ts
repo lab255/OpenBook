@@ -2,13 +2,13 @@ import * as Y from 'yjs';
 import {Awareness} from 'y-protocols/awareness';
 import {vi} from 'vitest';
 import type {connectPageSaver, ConnectSaverOptions, SaverConnection} from '../saver';
-import {blockText, createDoc, findBlock, type BlockDocSnapshot} from '../model';
+import {blockText, createDoc, createSeededDoc, decodeSnapshot, findBlock, type BlockDocSnapshot} from '../model';
 import {projectBlockPageSnapshot} from '../saveProjection';
 import {registerLocalHistory} from '../localHistoryOrigin';
 
 type Connection = Omit<SaverConnection, 'observeServerSnapshot'> & Partial<Pick<SaverConnection, 'observeServerSnapshot'>>;
 export type Connector = (doc: Y.Doc, awareness: Awareness | null, options: ConnectSaverOptions) => Connection;
-export type Put = {at: number; repair: boolean; committed?: number; accepted?: number; rejected?: number; covered: boolean};
+export type Put = {at: number; repair: boolean; committed?: number; accepted?: number; rejected?: number; covered: boolean; commitId?: number; responseOrder?: number; ambiguousWindow?: number; alternative?: number[]; pendingAlternative?: number[]; ambiguityClass?: 'commit-order' | 'hidden-payload'; omittedFrames?: number[]; startedOrder?: number};
 const base = {editorjs: {blocks: []}, values: [], names: []};
 const bytes = (snapshot: Awaited<ReturnType<typeof projectBlockPageSnapshot>>) =>
   Uint8Array.from(atob((snapshot.blockdoc as BlockDocSnapshot).update), char => char.charCodeAt(0));
@@ -32,55 +32,187 @@ export function covers(doc: Y.Doc, update: Uint8Array): boolean {
   return covered;
 }
 
-export async function harness(connect: Connector, nonSaver = false, selfEcho = false, config: {jsonOnly?: boolean; initiallySolo?: boolean; asyncEvents?: boolean} = {}) {
-  const doc = createDoc([{id: 'p', type: 'paragraph', text: 'base'}]);
+export type LoadKind = 'binary' | 'json' | 'legacy' | 'null' | 'empty' | 'bad-base64' | 'bad-update';
+export async function harness(connect: Connector, nonSaver = false, selfEcho = false, config: {jsonOnly?: boolean; initiallySolo?: boolean; asyncEvents?: boolean; canWrite?: boolean; updatedAt?: boolean; loadKind?: LoadKind} = {}) {
+  const kind = config.loadKind ?? (config.jsonOnly ? 'json' : 'binary');
+  const seeded = kind === 'legacy' || kind === 'null';
+  const jsonOnly = !seeded && kind !== 'binary';
+  const blocks = [{id: 'p', type: 'paragraph', text: kind === 'null' ? '' : 'base'}];
+  const doc = seeded ? createSeededDoc(blocks) : kind === 'bad-base64' || kind === 'bad-update' || kind === 'empty'
+    ? decodeSnapshot({v: 1, blocks: blocks.map(block => ({...block, text: [{t: block.text}]})), update: kind === 'empty' ? '' : kind === 'bad-base64' ? '%%%' : '/w=='} as BlockDocSnapshot)
+    : createDoc(blocks);
   const awareness = new Awareness(doc);
   if (nonSaver) awareness.getStates().set(0, {canWrite: true});
   const text = blockText(findBlock(doc, 'p')!.block)!;
   const history = new Y.UndoManager(text, {trackedOrigins: new Set(['local']), captureTimeout: 0});
   const unregister = registerLocalHistory(doc, history);
   const initial = Y.encodeStateAsUpdate(doc);
-  let durable: Uint8Array = config.jsonOnly ? new Uint8Array([0, 0]) : initial;
-  let evidence = [durable];
-  let confirmedVector = new Map<number, number>();
-  let lastConfirmation: string | undefined;
-  const projectedInitial = await projectBlockPageSnapshot(doc, base);
-  let lastJson = JSON.stringify(config.jsonOnly ? {...projectedInitial, blockdoc: {...projectedInitial.blockdoc as BlockDocSnapshot, update: undefined}} : projectedInitial);
-  let observations = 0;
-  let onObservation: ((ownEcho: boolean) => void) | undefined;
-  let externalCommit = 0;
-  let observedCommit = 0;
-  let durableIsExternal = false;
-  let lastObservation = durable;
+  // The oracle is an applied replica of the most recent server commit whose
+  // response/event was delivered. Commit order comes from the simulated server,
+  // never from the saver's capture/observation intersection or echo heuristic.
+  let order = 0;
+  const frames: Array<{id: number; at: number; update: Uint8Array; deletions: Y.Snapshot['ds']}> = [];
+  type Commit = {id: number; at: number; order: number; vector: string; update: Uint8Array; stamp: number; state: Y.Snapshot; source: 'initial' | 'own' | 'peer'; frames: number[]};
+  const commits: Commit[] = [];
+  const deliveries: Array<{commit: number; at: number; kind: 'event' | 'response' | 'vector'; order: number; held: Y.Snapshot}> = [];
+  const commit = (update: Uint8Array, source: Commit['source'], stamp = Date.now()): Commit => {
+    const replica = new Y.Doc(); Y.applyUpdate(replica, update);
+    const entry = {id: commits.length, at: Date.now(), order: ++order, vector: b64(Y.encodeStateVector(replica)), update, stamp, state: Y.snapshot(replica), source, frames: frames.map(frame => frame.id)};
+    replica.destroy(); commits.push(entry); return entry;
+  };
+  let server = commit(jsonOnly ? new Uint8Array([0, 0]) : initial, 'initial');
+  let known = server;
+  let watermark = -Infinity;
+  let vectorEvidence: Commit | undefined;
   let lastOutgoing: Uint8Array | undefined;
-  const pendingOwn: Uint8Array[] = config.jsonOnly ? [initial] : [];
-  let ages: Array<{update: Uint8Array; at: number}> = config.jsonOnly ? [{update: initial, at: Date.now()}] : [];
-  const knownCovers = () => coversChange(Y.encodeStateAsUpdate(doc));
-  const coversChange = (change: Uint8Array) => evidence.every(snapshot => {
-    const vector = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(snapshot));
-    for (const [client, clock] of confirmedVector) vector.set(client, Math.max(vector.get(client) ?? 0, clock));
-    const deletes = Y.decodeUpdate(snapshot).ds;
+  let onObservation: ((ownEcho: boolean) => void) | undefined;
+  const ownHistory: Uint8Array[] = jsonOnly ? [initial] : [];
+  const repairTargets: Uint8Array[] = [];
+  let ages: Array<{update: Uint8Array; at: number}> = jsonOnly ? [{update: initial, at: Date.now()}] : [];
+  const deleteProofCache = new Map<string, boolean>();
+  const vectorProvesDelete = (entry: Commit, id: Y.ID): boolean => {
+    const key = `${entry.id}:${id.client}:${id.clock}`;
+    const cached = deleteProofCache.get(key);
+    if (cached !== undefined) return cached;
+    // All valid schedules omitting this deletion are subsets of these real
+    // frames. If even their union cannot produce the delivered vector, that
+    // vector proves the deletion travelled with a required struct.
+    const peer = new Y.Doc(); Y.applyUpdate(peer, initial);
+    for (const frameId of entry.frames) {
+      const frame = frames[frameId];
+      if (!Y.isDeleted(frame.deletions, id)) Y.applyUpdate(peer, frame.update);
+    }
+    const state = Y.snapshot(peer);
+    const proof = Y.isDeleted(state.ds, id) || [...entry.state.sv].some(([client, clock]) => (state.sv.get(client) ?? 0) < clock);
+    peer.destroy(); deleteProofCache.set(key, proof); return proof;
+  };
+  const coversChange = (change: Uint8Array) => {
+    const vector = new Map(known.state.sv);
+    if (vectorEvidence && vectorEvidence.id > known.id) for (const [client, clock] of vectorEvidence.state.sv) {
+      // A bare vector has no page revision. Delivered contradictory content is
+      // not disproved by the oracle's hidden knowledge of its sender's commit id.
+      const contradicted = deliveries.some(message => message.kind === 'event'
+        && (commits[message.commit].state.sv.get(client) ?? 0) < (message.held.sv.get(client) ?? 0)
+        && (known.state.sv.get(client) ?? 0) < (message.held.sv.get(client) ?? 0));
+      if (!contradicted) vector.set(client, Math.max(vector.get(client) ?? 0, clock));
+    }
     const delta = Y.decodeUpdate(change);
     if (delta.structs.some(item => (vector.get(item.id.client) ?? 0) < item.id.clock + item.length)) return false;
     for (const [client, ranges] of delta.ds.clients) for (const {clock, len} of ranges) {
-      for (let index = clock; index < clock + len; index++) if (!Y.isDeleted(deletes, Y.createID(client, index))) return false;
+      for (let index = clock; index < clock + len; index++) {
+        const id = Y.createID(client, index);
+        if (!Y.isDeleted(known.state.ds, id) && !(vectorEvidence && vectorEvidence.id > known.id && vectorProvesDelete(vectorEvidence, id))) return false;
+      }
     }
     return true;
-  });
-  const refreshEvidence = () => {
-    ages = ages.filter(item => !coversChange(item.update));
-    for (let i = pendingOwn.length - 1; i >= 0; i--) if (coversChange(pendingOwn[i])) pendingOwn.splice(i, 1);
   };
+  const knownCovers = () => coversChange(Y.encodeStateAsUpdate(doc));
+  const receive = (entry: Commit, kind: 'event' | 'response' | 'vector') => {
+    deliveries.push({commit: entry.id, at: Date.now(), kind, order: ++order, held: Y.snapshot(doc)});
+    if (kind === 'vector') { if (!vectorEvidence || entry.id > vectorEvidence.id) vectorEvidence = entry; }
+    else if (entry.id >= known.id) known = entry;
+    return order;
+  };
+  const refreshEvidence = () => { ages = ages.filter(item => !coversChange(item.update)); };
+  const projectedInitial = await projectBlockPageSnapshot(doc, base);
+  let lastJson = JSON.stringify(jsonOnly ? {...projectedInitial, blockdoc: {...projectedInitial.blockdoc as BlockDocSnapshot, update: undefined}} : projectedInitial);
   const puts: Put[] = [];
+  // Enumerate alternative linearizations of a completed own request and peer
+  // requests inside its observable interval. Payloads and delivery times stay
+  // fixed; only commit order varies. Applied replicas decide durable coverage.
+  const ambiguousOrder = (): {window: number; alternative: number[]; pending: number[]} | undefined => {
+    const interval = (entry: Commit): [number, number] => {
+      const request = puts.find(item => item.commitId === entry.id);
+      const receipts = deliveries.filter(item => item.commit === entry.id && item.kind !== 'vector');
+      return [request ? request.at * 1e6 + request.startedOrder! : entry.at * 1e6,
+        receipts.length ? Math.min(...receipts.map(item => item.at * 1e6 + item.order)) : Date.now() * 1e6 + order];
+    };
+    for (const request of [...puts].reverse()) {
+      if (request.commitId === undefined || request.responseOrder === undefined) continue;
+      let [lower, upper] = interval(commits[request.commitId]);
+      let window: Commit[] = [];
+      for (;;) {
+        const overlapping = commits.filter(item => item.source !== 'initial' && deliveries.some(delivery => delivery.commit === item.id) && interval(item)[1] >= lower && interval(item)[0] <= upper);
+        if (overlapping.length === window.length) break;
+        window = overlapping;
+        lower = Math.min(lower, ...window.map(item => interval(item)[0]));
+        upper = Math.max(upper, ...window.map(item => interval(item)[1]));
+      }
+      // A later, non-overlapping acknowledged request settles prior uncertainty.
+      if (window.length < 2) continue;
+      const later = commits.filter(item => !window.includes(item) && interval(item)[0] > upper);
+      if (later.some(item => deliveries.some(message => message.commit === item.id && message.kind !== 'vector'))) continue;
+      // A later vector-only write need not have committed yet: the same vector
+      // may describe an earlier capture. A full response/event would settle it.
+      const pendingLater = later.filter(item => item.source === 'peer');
+      if (!window.some(item => item.id === server.id) && !pendingLater.includes(server)) continue;
+      // Awareness carries no commit identity or delete set. A vector-only peer
+      // write may still be pending in an indistinguishable execution, provided
+      // the same vector can be explained by an earlier committed snapshot.
+      const optional = window.filter(item => !deliveries.some(message => message.commit === item.id && message.kind !== 'vector'));
+      const required = window.filter(item => !optional.includes(item));
+      const enumerate = (remaining: Commit[], chosen: Array<{entry: Commit; time: number}>, time: number): number[] | undefined => {
+        if (!remaining.length) {
+          if (!chosen.length || covers(doc, chosen[chosen.length - 1].entry.update)) return undefined;
+          const vectorsMatch = deliveries.filter(message => message.kind === 'vector').every(message => {
+            const vector = commits[message.commit].vector;
+            const at = message.at * 1e6 + message.order;
+            return commits.some(item => !window.includes(item) && !pendingLater.includes(item) && item.at * 1e6 + item.order <= at && item.vector === vector)
+              || chosen.some(item => item.time <= at && item.entry.vector === vector);
+          });
+          return vectorsMatch ? chosen.map(item => item.entry.id) : undefined;
+        }
+        for (const item of remaining) {
+          const [start, end] = interval(item);
+          const next = Math.max(time, start);
+          if (next > end) continue;
+          const witness = enumerate(remaining.filter(other => other !== item), [...chosen, {entry: item, time: next}], next);
+          if (witness) return witness;
+        }
+        return undefined;
+      };
+      // Enumerate subsets of optional commits, then their possible orderings.
+      const choose = (index: number, included: Commit[]): {alternative: number[]; pending: number[]} | undefined => {
+        if (index === optional.length) {
+          const alternative = enumerate([...required, ...included], [], lower);
+          return alternative ? {alternative, pending: [...pendingLater, ...optional.filter(item => !included.includes(item))].map(item => item.id)} : undefined;
+        }
+        return choose(index + 1, included) ?? choose(index + 1, [...included, optional[index]]);
+      };
+      const witness = choose(0, []);
+      if (witness) return {window: request.commitId, ...witness};
+    }
+    return undefined;
+  };
+  const hiddenPayload = (): {window: number; alternative: number[]; omitted: number[]} | undefined => {
+    if (server.source !== 'peer' || deliveries.some(message => message.commit === server.id && message.kind !== 'vector')) return undefined;
+    // Replay real frames, never invent or edit a peer body. Omitting all frames
+    // deleting one required item is a real partial-delivery schedule. Preserve
+    // the exact vector bytes; only the undelivered delete set may differ.
+    for (const [client, ranges] of Y.snapshot(doc).ds.clients) for (const range of ranges) {
+      for (let clock = range.clock; clock < range.clock + range.len; clock++) {
+        const omitted = server.frames.filter(id => Y.isDeleted(frames[id].deletions, Y.createID(client, clock)));
+        if (!omitted.length) continue;
+        const peer = new Y.Doc(); Y.applyUpdate(peer, initial);
+        const delivered = server.frames.filter(id => !omitted.includes(id));
+        for (const id of delivered) Y.applyUpdate(peer, frames[id].update);
+        const vector = b64(Y.encodeStateVector(peer));
+        const differs = vector === server.vector && !covers(doc, Y.encodeStateAsUpdate(peer));
+        peer.destroy();
+        if (differs) return {window: server.id, alternative: delivered, omitted};
+      }
+    }
+    return undefined;
+  };
   let latency = 0;
   let responseDelay = 0;
   let echoDelay: number | null = 0;
   let peerDelay: number | null = 0;
   const events = new Set<ReturnType<typeof setTimeout>>();
-  const deliver = (snapshot: Uint8Array, delay: number | null, relevant = () => true, commit = 0) => {
+  const deliver = (entry: Commit, delay: number | null, relevant = () => true) => {
     if (delay == null) return;
-    if (!config.asyncEvents && delay === 0) { if (!disconnected && relevant()) observe(snapshot, commit); return; }
-    const timer = setTimeout(() => { events.delete(timer); if (!disconnected && relevant()) observe(snapshot, commit); }, delay);
+    if (!config.asyncEvents && delay === 0) { if (!disconnected && relevant()) observe(entry.update, entry.id); return; }
+    const timer = setTimeout(() => { events.delete(timer); if (!disconnected && relevant()) observe(entry.update, entry.id); }, delay);
     events.add(timer);
   };
   let rejectUntil = 0;
@@ -89,8 +221,8 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
   let pending = false;
   let disconnected = false;
   const options: ConnectSaverOptions & {initialSnapshot: Uint8Array | null} = {
-    canWrite: true,
-    initialSnapshot: config.jsonOnly ? null : initial,
+    canWrite: config.canWrite ?? true,
+    initialSnapshot: seeded ? initial : jsonOnly ? kind === 'bad-update' ? new Uint8Array([255]) : null : initial,
     onPending() { pending = true; },
     onPersisted() { pending = false; },
     async save(options) {
@@ -100,20 +232,28 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
       lastOutgoing = capture;
       const json = JSON.stringify(projected);
       if (!options?.repair && json === lastJson) return;
-      const put: Put = {at: Date.now(), repair: options?.repair ?? false, covered: knownCovers()};
+      const put: Put = {at: Date.now(), repair: options?.repair ?? false, covered: knownCovers() && covers(doc, server.update), startedOrder: ++order};
+      if (put.covered) {
+        const ambiguous = ambiguousOrder();
+        put.ambiguousWindow = ambiguous?.window; put.alternative = ambiguous?.alternative; put.pendingAlternative = ambiguous?.pending;
+        if (ambiguous) put.ambiguityClass = 'commit-order';
+        else {
+          const hidden = hiddenPayload();
+          if (hidden) { put.ambiguousWindow = hidden.window; put.ambiguityClass = 'hidden-payload'; put.omittedFrames = hidden.omitted; }
+        }
+      }
       puts.push(put);
       active++;
-      const observedAtStart = observations;
       try {
         if (gate) await gate;
         if (latency) await new Promise<void>(resolve => setTimeout(resolve, latency));
         if (Date.now() < rejectUntil) { put.rejected = Date.now(); throw new Error('offline'); }
-        durable = capture; durableIsExternal = false;
-        put.committed = Date.now();
-        if (selfEcho) deliver(capture, echoDelay, () => !config.asyncEvents || put.accepted === undefined);
+        const entry = commit(capture, 'own'); server = entry;
+        put.committed = Date.now(); put.commitId = entry.id;
+        if (selfEcho) deliver(entry, echoDelay, () => !config.asyncEvents || put.accepted === undefined);
         if (responseDelay) await new Promise<void>(resolve => setTimeout(resolve, responseDelay));
-        confirmedVector = new Map();
-        evidence = observations === observedAtStart ? [capture] : [capture, lastObservation];
+        put.responseOrder = receive(entry, 'response');
+        watermark = entry.stamp;
         refreshEvidence();
         put.accepted = Date.now();
         lastJson = json;
@@ -121,48 +261,46 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     },
   };
   const onChange = (update: Uint8Array, origin: unknown) => {
+    frames.push({id: frames.length, at: Date.now(), update, deletions: Y.decodeUpdate(update).ds});
     if (origin === 'server') return;
     ages.push({update, at: Date.now()});
-    if (origin === 'local' || origin == null || origin === history) pendingOwn.push(update);
+    if (origin === 'local' || origin == null || origin === history) ownHistory.push(update);
     refreshEvidence();
   };
   doc.on('update', onChange);
   let connection = connect(doc, config.initiallySolo ? null : awareness, options);
-  function observe(snapshot: Uint8Array, commit = 0) {
-    observedCommit = Math.max(observedCommit, commit);
-    // Production receives snapshot content, not authenticated writer identity.
+  function observe(snapshot: Uint8Array, id?: number) {
+    const entry = id === undefined ? [...commits].reverse().find(item => item.update === snapshot) ?? commit(snapshot, 'peer') : commits[id];
+    if (config.updatedAt && entry.stamp <= watermark) return;
+    watermark = entry.stamp;
+    receive(entry, 'event');
     const replica = new Y.Doc(); Y.applyUpdate(replica, snapshot);
     const echo = lastOutgoing !== undefined && sameState(replica, lastOutgoing);
+    if (!echo && !covers(doc, snapshot)) repairTargets.push(Y.encodeStateAsUpdate(doc));
     replica.destroy();
-    if (!echo) { observations++; lastObservation = snapshot; }
-    confirmedVector = new Map();
-    evidence = [snapshot];
     Y.applyUpdate(doc, snapshot, 'server');
     connection.observeServerSnapshot?.(snapshot);
     ages.push({update: Y.encodeStateAsUpdate(doc), at: Date.now()});
-    refreshEvidence();
-    onObservation?.(echo);
+    refreshEvidence(); onObservation?.(echo);
   }
-  function confirm() {
+  function confirm(id = server.id) {
     if (!nonSaver) return;
-    const saved = b64(Y.encodeStateVectorFromUpdate(durable));
-    if (saved !== lastConfirmation) {
-      lastConfirmation = saved;
-      for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVectorFromUpdate(durable))) confirmedVector.set(client, Math.max(confirmedVector.get(client) ?? 0, clock));
-      refreshEvidence();
-    }
+    const entry = commits[id];
+    receive(entry, 'vector'); refreshEvidence();
+    const saved = b64(Y.encodeStateVector(entry.state.sv));
     awareness.getStates().set(0, {canWrite: true, saved});
     awareness.emit('change', [{added: [], updated: [0], removed: []}, 'test']);
   }
   return {
-    doc, text, awareness, history, initial, puts,
+    doc, text, awareness, history, initial, puts, commits, deliveries,
     get connection() { return connection; },
-    rebind() { connection.disconnect(); connection = connect(doc, awareness, options); },
-    get durable() { return durable; },
+    rebind(canWrite = options.canWrite) { connection.disconnect(); options.canWrite = canWrite; connection = connect(doc, awareness, options); },
+    get durable() { return server.update; },
     get covered() { return knownCovers(); },
     set onObservation(callback: (ownEcho: boolean) => void) { onObservation = callback; },
-    get unobservedOverwrite() { return durableIsExternal && observedCommit < externalCommit; },
-    get mustFlush() { refreshEvidence(); return !nonSaver || pendingOwn.length > 0 || ages.some(item => Date.now() - item.at >= 8000); },
+    get unobservedOverwrite() { return server.source === 'peer' && !deliveries.some(item => item.commit === server.id && item.kind === 'event'); },
+    get mustFlush() { refreshEvidence(); return !nonSaver || ownHistory.some(update => !coversChange(update)) || ages.some(item => Date.now() - item.at >= 8000); },
+    get liveObligation() { return !nonSaver || ownHistory.some(update => !coversChange(update)) || repairTargets.some(update => !coversChange(update)); },
     get active() { return active; }, get pending() { return pending; },
     set latency(ms: number) { latency = ms; },
     set responseDelay(ms: number) { responseDelay = ms; },
@@ -173,9 +311,20 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     set gate(promise: Promise<void> | undefined) { gate = promise; },
     tick: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     observe, confirm,
-    overwrite(snapshot = initial) { durable = snapshot; durableIsExternal = true; deliver(snapshot, peerDelay, undefined, ++externalCommit); },
-    peerCommit() { durable = Y.encodeStateAsUpdate(doc); durableIsExternal = true; confirm(); deliver(durable, peerDelay, undefined, ++externalCommit); },
-    peerSnapshot(snapshot: Uint8Array) { durable = snapshot; confirm(); },
+    overwrite(snapshot = initial, stamp?: number) { server = commit(snapshot, 'peer', stamp); deliver(server, peerDelay); },
+    peerCommit() { server = commit(Y.encodeStateAsUpdate(doc), 'peer'); confirm(); deliver(server, peerDelay); },
+    peerSnapshot(snapshot: Uint8Array) { server = commit(snapshot, 'peer'); confirm(); },
+    loseFirstFrame() {
+      const peer = new Y.Doc(); Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+      const frames: Uint8Array[] = [];
+      const capture = (update: Uint8Array) => frames.push(update);
+      doc.on('update', capture);
+      doc.transact(() => text.insert(text.length, ' lost'), 'local');
+      doc.transact(() => text.insert(text.length, ' pending'), 'local');
+      doc.off('update', capture);
+      Y.applyUpdate(peer, frames[1]);
+      server = commit(Y.encodeStateAsUpdate(peer), 'peer'); deliver(server, peerDelay); peer.destroy();
+    },
     edit(insert = 'x') { doc.transact(() => text.insert(text.length, insert), 'local'); },
     delete() { if (text.length) doc.transact(() => text.delete(0, 1), 'local'); },
     replace() { doc.transact(() => { if (text.length) text.delete(0, 1); text.insert(0, 'r'); }, 'local'); },
@@ -275,13 +424,15 @@ export async function deletionOutcome(connect: Connector, laterInsert: boolean) 
   return outcome;
 }
 
+export type AcceptanceStats = {puts: number; ambiguous: number; hiddenPayload: number; unobserved: number};
 export type Violation = {seed: number; role: string; property: 'P1' | 'P2' | 'P4' | 'unobserved'; at: number; detail: string};
-export async function randomSession(connect: typeof connectPageSaver, seed: number, nonSaver: boolean, confirming: boolean, transport = false) {
+export async function randomSession(connect: typeof connectPageSaver, seed: number, nonSaver: boolean, confirming: boolean, transport = false, stats?: AcceptanceStats) {
   vi.setSystemTime(0);
   const random = rng(seed);
-  const jsonOnly = transport && seed % 4 === 0;
-  const h = await harness(connect, nonSaver, seed % 2 === 0, {jsonOnly, initiallySolo: jsonOnly, asyncEvents: transport});
-  if (jsonOnly) { await h.tick(200); h.rebind(); await h.tick(0); }
+  const jsonOnly = transport && seed % 2 === 0;
+  const loadKind: LoadKind = jsonOnly ? 'json' : transport
+    ? (['binary', 'legacy', 'null', 'empty', 'bad-base64', 'bad-update'] as const)[((seed - 1) / 2) % 6] : 'binary';
+  const h = await harness(connect, nonSaver, seed % 2 === 0, {jsonOnly, loadKind, initiallySolo: jsonOnly, asyncEvents: transport, updatedAt: transport});
   if (transport) {
     h.responseDelay = random(3001);
     h.echoDelay = seed % 3 === 0 ? null : random(3001);
@@ -289,10 +440,8 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   }
   h.latency = random(3001);
   h.rejectUntil = random(45001);
+  if (jsonOnly) { await h.tick(200); h.rebind(); await h.tick(0); }
   const violations: Violation[] = [];
-
-
-
   const role = nonSaver ? confirming ? 'confirming' : 'stalled' : 'saver';
   const issue = (property: Violation['property'], detail: string) => violations.push({seed, role, property, at: Date.now(), detail});
   let due: number | undefined;
@@ -306,7 +455,7 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   // P2 allows main's completion/rejection restart, including an older request
   // that was in flight when the pending change arrived. Never flag blocked PUTs.
   const check = () => {
-    if (h.covered) { due = undefined; ownUnsaved = false; }
+    if (h.covered || !h.liveObligation) { due = undefined; ownUnsaved = false; }
     if (h.puts.length > seenPuts) {
       seenPuts = h.puts.length;
       due = undefined;
@@ -329,7 +478,7 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
     }
   };
   for (let i = 0, steps = 12 + random(20); i < steps; i++) {
-    const op = random(10);
+    const op = random(transport ? 11 : 10);
     const before = Y.encodeStateAsUpdate(h.doc);
     if (op === 0) h.edit();
     if (op === 1) h.delete();
@@ -339,13 +488,14 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
     if (op === 5) h.awareness.setLocalStateField('cursor', {anchor: i});
     if (op === 6) { if (confirming) h.peerCommit(); else h.confirm(); }
     if (op === 7) h.relay();
-    if (op === 8) h.overwrite();
+    if (op === 8) h.overwrite(h.initial, transport && seed % 7 === 0 ? Date.now() - 100000 : undefined);
+    if (op === 10) h.loseFirstFrame();
     if (op === 9) {
       h.latency = random(3001);
       if (transport && i % 3 === 0) h.rebind();
     }
-    if ((((op <= 4 || (op === 7 && due !== undefined)) && !sameState(h.doc, before)) || (op === 8 && !transport)) && !h.covered) {
-      if (op <= 4) ownUnsaved = true;
+    if ((((op <= 4 || op === 10 || (op === 7 && due !== undefined)) && !sameState(h.doc, before)) || (op === 8 && !transport)) && !h.covered) {
+      if (op <= 4 || op === 10) ownUnsaved = true;
       changeAt = Date.now();
       due = changeAt + interval;
     }
@@ -358,6 +508,13 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   // Random disconnect; guarantee a successful final flush is possible. No external
   // writer commits at/after departure. Compare vector+deletions on persisted-only reload.
   h.rejectUntil = 0;
+  if (transport && seed % 4 < 2) {
+    await h.tick(60000);
+    if (h.liveObligation && !sameState(h.doc, h.durable)) issue(h.unobservedOverwrite ? 'unobserved' : 'P1', 'live holder not durable at edit-free quiescence');
+    const settled = h.puts.length;
+    await h.tick(60000);
+    if (h.puts.length !== settled || h.active) issue('P4', 'live holder did not quiesce');
+  }
   const mustFlush = h.mustFlush;
   h.disconnect();
   await h.tick(10000);
@@ -366,7 +523,12 @@ export async function randomSession(connect: typeof connectPageSaver, seed: numb
   const settledPuts = h.puts.length;
   await h.tick(60000);
   if (h.puts.length !== settledPuts || h.active) issue('P4', 'not quiescent after departure');
-  if (h.puts.some(put => put.covered)) issue('P4', 'PUT while last known durable snapshot covers the document');
+  const repairedWindows = new Set<number>();
+  for (const put of h.puts.filter(item => item.covered)) {
+    if (put.ambiguousWindow === undefined || repairedWindows.has(put.ambiguousWindow)) issue('P4', `covered PUT at ${put.at}, ambiguous window=${put.ambiguousWindow ?? 'none'}`);
+    else { repairedWindows.add(put.ambiguousWindow); if (stats) { if (put.ambiguityClass === 'hidden-payload') stats.hiddenPayload++; else stats.ambiguous++; } }
+  }
+  if (stats) { stats.puts += h.puts.length; stats.unobserved += violations.filter(item => item.property === 'unobserved').length; }
   h.destroy();
   return violations;
 }
@@ -382,4 +544,25 @@ export async function jsonOpenOutcome(connect: Connector, scenario: typeof jsonO
   h.disconnect(); await h.tick(0);
   const outcome = {puts: h.puts.map(put => put.at), durable: sameState(h.doc, h.durable)};
   h.destroy(); return outcome;
+}
+
+export const loadKinds: LoadKind[] = ['binary', 'json', 'legacy', 'null', 'empty', 'bad-base64', 'bad-update'];
+export const loadCases = loadKinds.flatMap(kind => [false, true].flatMap(nonSaver => (['writer', 'grant', 'viewer'] as const).map(access => ({kind, nonSaver, access}))));
+export async function loadOutcome(connect: Connector, scenario: typeof loadCases[number]) {
+  vi.setSystemTime(0);
+  const h = await harness(connect, scenario.nonSaver, false, {loadKind: scenario.kind, canWrite: scenario.access === 'writer'});
+  await h.tick(200); h.rebind(scenario.access !== 'viewer'); await h.tick(800); h.rebind();
+  await h.tick(9000); h.disconnect(); await h.tick(0);
+  const puts = h.puts.map(put => put.at); h.destroy(); return puts;
+}
+export async function rebindOutcome(connect: Connector, scenario: 'debounce' | 'reject' | 'overlap') {
+  vi.setSystemTime(0);
+  const h = await harness(connect, false, false, {jsonOnly: true});
+  h.responseDelay = scenario === 'debounce' ? 1570 : scenario === 'overlap' ? 2000 : 0;
+  if (scenario === 'reject') h.rejectUntil = 1000;
+  await h.tick(200); h.rebind();
+  if (scenario === 'debounce') { await h.tick(1189); h.edit(); }
+  if (scenario === 'overlap') { await h.tick(200); h.rebind(); await h.tick(200); h.rebind(); }
+  await h.tick(5000);
+  const puts = h.puts.map(put => put.at); h.disconnect(); await h.tick(3000); h.destroy(); return puts;
 }

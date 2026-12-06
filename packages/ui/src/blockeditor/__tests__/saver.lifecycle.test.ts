@@ -1,0 +1,192 @@
+import {afterEach, expect, test, vi} from 'vitest';
+import * as Y from 'yjs';
+import {connectPageSaver} from '../saver';
+import {harness, sameState} from './saver.acceptance.harness';
+const begin = () => { vi.useFakeTimers(); vi.setSystemTime(0); };
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+test.each([false, true])('C5 B1 own edit survives departure during a re-bind flush (JSON=%s)', async jsonOnly => {
+  begin();
+  const h = await harness(connectPageSaver, false, false, {jsonOnly});
+  h.responseDelay = jsonOnly ? 2000 : 400;
+  await h.tick(100); if (!jsonOnly) h.edit(' first');
+  await h.tick(100); h.rebind(); await h.tick(100); h.edit(' last');
+  await h.tick(jsonOnly ? 500 : 200); h.disconnect(); await h.tick(5000);
+  expect(h.puts).toHaveLength(2);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.destroy();
+});
+
+test('C5 B2 a pending second relay frame does not confirm the missing first frame', async () => {
+  begin(); const h = await harness(connectPageSaver, true);
+  const frames: Uint8Array[] = [];
+  h.doc.on('update', update => frames.push(update));
+  await h.tick(1000); h.edit(' first'); await h.tick(100); h.edit(' second');
+  const peer = new Y.Doc(); Y.applyUpdate(peer, h.initial); Y.applyUpdate(peer, frames[1]);
+  await h.tick(1900); h.overwrite(Y.encodeStateAsUpdate(peer));
+  await h.tick(6000);
+  expect(h.puts.map(put => put.at)).toEqual([9000]);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); h.destroy(); peer.destroy();
+});
+
+test('C5 B3 departure flushes an observed erasure of previously durable own work', async () => {
+  begin(); const h = await harness(connectPageSaver, true);
+  await h.tick(1000); h.edit(); await h.tick(19100); h.overwrite();
+  await h.tick(400); h.disconnect(); await h.tick(0);
+  expect(h.puts.map(put => put.at)).toEqual([9000, 20500]);
+  expect(sameState(h.doc, h.durable)).toBe(true); h.destroy();
+});
+
+test('C5 B4 granting write access seeds a JSON-only page immediately like main', async () => {
+  begin(); const h = await harness(connectPageSaver, false, false, {jsonOnly: true, canWrite: false});
+  await h.tick(200); h.rebind(true); await h.tick(0);
+  expect(h.puts.map(put => put.at)).toEqual([200]);
+  h.disconnect(); await h.tick(0); h.destroy();
+});
+
+test('C5 B5 an unreadable initial update cannot throw from saver setup', async () => {
+  begin(); const doc = new Y.Doc(); doc.getText('t').insert(0, 'fallback');
+  let conn: ReturnType<typeof connectPageSaver> | undefined;
+  expect(() => { conn = connectPageSaver(doc, null, {canWrite: true, initialSnapshot: new Uint8Array([255]), save() {}}); }).not.toThrow();
+  conn?.disconnect(); await vi.advanceTimersByTimeAsync(0); doc.destroy();
+});
+
+test('C5 B6 a late saved vector cannot contradict an observed stale snapshot', async () => {
+  begin(); const h = await harness(connectPageSaver, true);
+  h.edit(); const saved = Y.encodeStateVector(h.doc);
+  await h.tick(1000); h.overwrite();
+  await h.tick(400);
+  h.awareness.getStates().set(0, {canWrite: true, saved: btoa(String.fromCharCode(...saved))});
+  h.awareness.emit('change', [{added: [], updated: [0], removed: []}, 'test']);
+  await h.tick(6600);
+  expect(h.puts.map(put => put.at)).toEqual([8000]);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B7 a re-bind response preserves the newer binding edit debounce', async () => {
+  begin(); const h = await harness(connectPageSaver, false, false, {jsonOnly: true});
+  h.responseDelay = 1570;
+  await h.tick(200); h.rebind(); await h.tick(1189); h.edit();
+  await h.tick(1000);
+  expect(h.puts.map(put => put.at)).toEqual([200, 1989]);
+  h.disconnect(); await h.tick(4000); h.destroy();
+});
+
+test('C5 B4/B5/P3 all load paths follow main; viewers deliberately send no PUT', async () => {
+  begin();
+  const {loadOutcome} = await import('./saver.acceptance.harness');
+  const {default: golden} = await import('./fixtures/saver-main-transcripts.json');
+  for (const {scenario, puts} of golden.loadPaths) {
+    expect(await loadOutcome(connectPageSaver, scenario as Parameters<typeof loadOutcome>[1]), JSON.stringify(scenario)).toEqual(scenario.access === 'viewer' ? [] : puts);
+  }
+});
+
+test('C5 B7/P3 explicit re-bind parity and accepted retry/dedup differences', async () => {
+  begin();
+  const {rebindOutcome} = await import('./saver.acceptance.harness');
+  const {default: golden} = await import('./fixtures/saver-main-transcripts.json');
+  expect(await rebindOutcome(connectPageSaver, 'debounce')).toEqual(golden.rebind.debounce);
+  expect(golden.rebind.reject).toEqual([200]);
+  expect(await rebindOutcome(connectPageSaver, 'reject')).toEqual([200, 800, 1400]);
+  expect(golden.rebind.overlap).toEqual([200, 400, 600]);
+  expect(await rebindOutcome(connectPageSaver, 'overlap')).toEqual([200]);
+});
+
+test.each([false, true])('C5 B8 oracle enumerates one ambiguous repair (peer commits last=%s)', async peerLast => {
+  begin(); const h = await harness(connectPageSaver, false, false, {asyncEvents: true});
+  h.latency = peerLast ? 0 : 1400;
+  h.responseDelay = peerLast ? 2000 : 600;
+  h.edit('a'); await h.tick(900);
+  if (peerLast) h.edit('b');
+  await h.tick(200); h.peerDelay = 300;
+  if (peerLast) h.peerCommit(); else h.overwrite();
+  await h.tick(10000);
+  const redundant = h.puts.filter(put => put.covered);
+  expect(redundant).toHaveLength(1);
+  expect(redundant[0].ambiguousWindow).toBe(h.puts[0].commitId);
+  expect(redundant[0].alternative).toHaveLength(2);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B8 covering observation after a stale event settles the flight even when bytes equal its capture', async () => {
+  begin(); const h = await harness(connectPageSaver, false, true);
+  let release!: () => void; h.gate = new Promise<void>(resolve => { release = resolve; });
+  h.edit(); await h.tick(600);
+  await h.tick(200); h.overwrite();
+  await h.tick(200); h.peerCommit();
+  h.gate = undefined; release(); await h.tick(10000);
+  expect(h.puts).toHaveLength(1);
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B6 a successful covering repair lets later fresh edits use vector confirmation', async () => {
+  begin(); const h = await harness(connectPageSaver, true);
+  h.edit(); await h.tick(9000); h.overwrite(); await h.tick(9000);
+  expect(h.puts).toHaveLength(2);
+  h.edit(); h.peerSnapshot(Y.encodeStateAsUpdate(h.doc));
+  await h.tick(16000);
+  expect(h.puts).toHaveLength(2);
+  h.disconnect(); await h.tick(0); h.destroy();
+});
+
+test('C5 B8 updatedAt filtering distinguishes suppressed and delivered overwrites', async () => {
+  begin(); const h = await harness(connectPageSaver, false, true, {updatedAt: true, asyncEvents: true});
+  h.edit(); await h.tick(1000);
+  h.overwrite(h.initial, 600); await h.tick(1000);
+  expect(h.unobservedOverwrite).toBe(true);
+  expect(h.puts).toHaveLength(1);
+  h.overwrite(h.initial, 2000); await h.tick(1000);
+  expect(h.puts).toHaveLength(2);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B8 oracle rejects a second repair with no new ambiguity', async () => {
+  begin();
+  const mutant: typeof connectPageSaver = (doc, awareness, options) => connectPageSaver(doc, awareness, {...options, async save(capture) {
+    await options.save(capture);
+    if (capture?.repair) await options.save({...capture, repair: true});
+  }});
+  const h = await harness(mutant, false, false, {asyncEvents: true});
+  h.latency = 1400; h.responseDelay = 600;
+  h.edit(); await h.tick(1100); h.peerDelay = 300; h.overwrite(); await h.tick(10000);
+  const covered = h.puts.filter(put => put.covered);
+  expect(covered).toHaveLength(2);
+  expect(covered[0].ambiguousWindow).toBe(h.puts[0].commitId);
+  expect(covered[1].ambiguousWindow).toBeUndefined();
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B8 seed 579 has no hidden-payload exemption: coupled deletion is confirmed', async () => {
+  begin();
+  const {randomSession} = await import('./saver.acceptance.harness');
+  const stats = {puts: 0, ambiguous: 0, hiddenPayload: 0, unobserved: 0};
+  expect(await randomSession(connectPageSaver, 579, true, true, true, stats)).toEqual([]);
+  expect(stats.hiddenPayload).toBe(0);
+});
+
+test('C5 B6 a causally fresh own vector proves deletions co-delivered with its prefix', async () => {
+  begin(); const h = await harness(connectPageSaver, true);
+  h.replace(); await h.tick(9000); h.overwrite(); await h.tick(1000);
+  h.edit(); h.peerSnapshot(Y.encodeStateAsUpdate(h.doc));
+  await h.tick(16000);
+  expect(h.puts).toHaveLength(1);
+  h.disconnect(); h.destroy();
+});
+
+test('C5 B8 a hidden deletion-only frame yields the same saved vector and a real peer counterexample', async () => {
+  begin(); const h = await harness(connectPageSaver, true, false, {asyncEvents: true});
+  h.latency = 1000; h.responseDelay = 1000;
+  h.delete(); await h.tick(8200); h.peerDelay = 200; h.overwrite();
+  await h.tick(1900); h.edit(); await h.tick(100);
+  h.peerDelay = null; h.peerCommit(); await h.tick(16000);
+  const covered = h.puts.filter(put => put.covered);
+  expect(covered).toHaveLength(1);
+  expect(covered[0].ambiguityClass).toBe('hidden-payload');
+  expect(covered[0].omittedFrames!.length).toBeGreaterThan(0);
+  expect(sameState(h.doc, h.durable)).toBe(true);
+  h.disconnect(); h.destroy();
+});
