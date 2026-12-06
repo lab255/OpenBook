@@ -16,13 +16,14 @@ export async function dominatedPlan(db: Db, id: string): Promise<void> {
     const walk = (x: unknown): void => {
       if (!x || typeof x !== 'object') return;
       const n = x as Record<string, unknown>;
+      expect(n.JIT, 'dependency plans must not pay JIT compilation cost').toBeUndefined();
       if(n['Relation Name'] === 'pages' && n['Node Type'] === 'Seq Scan') expect(n['Actual Loops']).toBeLessThanOrEqual(1);
       for(const v of Object.values(n)) walk(v);
     };
     walk(plan);
   }
   expect(await db.query('SHOW enable_seqscan')).toEqual(before);
-  process.stdout.write('Dominated closure/list/purge: no pages Seq Scan with loops > 1; planner setting restored\n');
+  process.stdout.write('Dominated closure/list/purge: no pages Seq Scan with loops > 1; no JIT; planner setting restored\n');
 }
 export async function seedDominated(db: Db, kind: DominatedKind, size: number): Promise<string> {
   const [host] = await db.query<{id:string}>('INSERT INTO pages(id) VALUES(gen_random_uuid()) RETURNING id');

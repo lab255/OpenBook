@@ -8,18 +8,20 @@ import type {Db} from './dbCore';
 export function dependencyTransaction<T>(db: Db, run: (tx: Db) => Promise<T>): Promise<T> {
   return db.begin(async tx => {
     let indexed = false;
-    let previous = 'on';
+    let previous = {enable_seqscan: 'on', jit: 'off'};
     const query: Db['query'] = async (sql, params) => {
       if (!indexed && sql.includes('/* dependency-indexes */')) {
-        previous = (await tx.query<{enable_seqscan: string}>('SHOW enable_seqscan'))[0].enable_seqscan;
-        await tx.query('SET LOCAL enable_seqscan = off');
+        previous = (await tx.query<{enable_seqscan: string; jit: string}>('SELECT current_setting(\'enable_seqscan\') AS enable_seqscan, current_setting(\'jit\') AS jit'))[0];
+        // Disabled-path cost penalties can cross PostgreSQL's JIT threshold.
+        // These short recursive queries must not pay LLVM compilation overhead.
+        await tx.query('SELECT set_config(\'enable_seqscan\', \'off\', true), set_config(\'jit\', \'off\', true)');
         indexed = true;
       }
       return tx.query(sql, params);
     };
     const result = await run({query, begin: (fn, options) => tx.begin(fn, options), close: () => tx.close()});
     // Also restore inside a caller-owned outer transaction/savepoint.
-    if (indexed) await tx.query(previous === 'off' ? 'SET LOCAL enable_seqscan = off' : 'SET LOCAL enable_seqscan = on');
+    if (indexed) await tx.query('SELECT set_config(\'enable_seqscan\', $1, true), set_config(\'jit\', $2, true)', [previous.enable_seqscan, previous.jit]);
     return result;
   });
 }

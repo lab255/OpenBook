@@ -14,6 +14,14 @@ test('planner policy restores after success, rollback and inside caller-owned tr
     const sql=`WITH a AS (SELECT id FROM pages) SELECT p.id FROM a ${dependentChildren('a')}`;
     const before=await db.query('SHOW enable_seqscan');
     await db.begin(async outer=>{await dependencyTransaction(outer,tx=>tx.query(sql));expect(await outer.query('SHOW enable_seqscan')).toEqual(before);});
+    await db.begin(async outer => {
+      await outer.query('SET LOCAL jit = on');
+      await dependencyTransaction(outer, async tx => {
+        await tx.query(sql);
+        expect(await tx.query('SHOW jit')).toEqual([{jit: 'off'}]);
+      });
+      expect(await outer.query('SHOW jit')).toEqual([{jit: 'on'}]);
+    });
     await expect(dependencyTransaction(db,async tx=>{await tx.query(sql);throw new Error('rollback');})).rejects.toThrow('rollback');
     expect(await db.query('SHOW enable_seqscan')).toEqual(before);
   }finally{await db.close();}
