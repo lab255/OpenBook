@@ -17,7 +17,7 @@ import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {showToast} from '@/components/ui/toast';
 import {cn} from '@/lib/utils';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
-import {decodeSnapshot, rootBlocks, type BlockDocSnapshot, type BlockMap} from '@/blockeditor/model';
+import {decodeSnapshot, rootBlocks, visibleBlocks, type BlockDocSnapshot, type BlockMap} from '@/blockeditor/model';
 import {VersionDiff} from './VersionDiff';
 
 /** Relative "3m ago" style label; falls back to "just now" under a minute. */
@@ -79,7 +79,7 @@ function VersionPreview({pageId, versionId}: {pageId: string; versionId: string 
           | undefined;
         created = decodeSnapshot(snapshot);
         setDoc(created);
-        setBlocks(rootBlocks(created).toArray());
+        setBlocks(visibleBlocks(rootBlocks(created)));
       } catch {
         if (!cancelled) setError(true);
       } finally {

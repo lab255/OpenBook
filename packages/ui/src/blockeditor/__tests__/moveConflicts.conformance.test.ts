@@ -64,10 +64,10 @@ test.each([
   {a: 'outdent', b: 'outdent', duplicates: {child: 2, later: 2}},
   {a: 'outdent', b: 'later', duplicates: {later: 2}},
   {a: 'side', b: 'side', duplicates: {a: 2, b: 2}},
-])('KNOWN VIOLATION C1-MOVE $a/$b offline and poll-delayed edits duplicate identities', async ({a, b, duplicates}) => {
+])('C1-MOVE $a/$b offline and poll-delayed edits retain unique identities', async ({a, b}) => {
   let failures = 0;
   await race(edits[a], edits[b], (doc, offline) => {
-    expect(duplicateIds(docToJSON(doc)), 'C1-MOVE disappeared: remove registry entry and promote invariant').toEqual(offline ? duplicates : {});
+    expect(duplicateIds(docToJSON(doc))).toEqual({});
     if (offline) failures++;
   });
   expect(failures).toBe(4);
@@ -98,14 +98,15 @@ test('characterisation: concurrent typing lost by moveBlocks is the documented a
   });
 });
 
-test('KNOWN VIOLATION C1-MOVE id-addressed deletion targets the first clone and leaves the edited clone', async () => {
+test('C1-MOVE id-addressed deletion removes the sole edited copy', async () => {
   await race(edits.move, edits.move, (doc, offline) => {
     if (!offline) return;
     const copies = [...walkBlocks(rootBlocks(doc))].filter(({block}) => blockId(block) === 'a');
     expect(findBlock(doc, 'a')!.block).toBe(copies[0].block);
-    blockText(copies[1].block)!.insert(0, 'edited:');
+    expect(copies).toHaveLength(1);
+    blockText(copies[0].block)!.insert(0, 'edited:');
     removeBlock(doc, 'a');
-    expect(blockText(findBlock(doc, 'a')!.block)!.toString()).toBe('edited:abc');
+    expect(findBlock(doc, 'a')).toBeNull();
     expect(duplicateIds(docToJSON(doc))).toEqual({});
   });
 });

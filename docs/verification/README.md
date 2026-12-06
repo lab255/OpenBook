@@ -212,7 +212,7 @@ read the code before relying on them.
 
 | ID | Invariant | Today | Target | Notes |
 |----|-----------|-------|--------|-------|
-| C1 | **Convergence.** Replicas that have applied the same set of updates have equal projections (block JSON, canvas scene), in any delivery order. | L1 hand-enumerated | L3 | Yjs trusted; the projections and repair logic are ours. |
+| C1 | **Convergence.** Replicas that have applied the same set of updates have equal projections (block JSON, canvas scene), in any delivery order. | L3 bounded schedules for the live block tree | L3 | Clone-move conflicts resolve by reachable depth then immutable Yjs insertion ID; suppressed copies remain in binary history. Delete/move and table/canvas projection findings remain. Yjs is trusted. |
 | C2 | **Reload equivalence.** A replica built only from persisted state equals the live replicas. | L1 partial | L3 | |
 | C3 | **Durability (server persister).** Every update ingested by the server persister is in durable state or held by a dirty in-memory document; eviction, TTL and shutdown never drop a dirty document. | L1 | L4 | Opt-in only; `/updates` returns before ingest completes. Best-effort shutdown is a policy exception under review. |
 | C4 | **Fence.** Within a snapshot-write fence the snapshot upsert is the last durable write; a checkpoint never resurrects a deleted page; one writer cannot clear another's freeze. | L1 | L4 | |
@@ -310,7 +310,7 @@ shipped clients.
 
 | Finding | What happens | Reachable | Card |
 |---------|--------------|-----------|------|
-| C1-MOVE | Two concurrent moves of one block (drag, indent, outdent, multi-drag, side-drop) leave the block in the document twice with the same id. Converged, survives reload. Id-addressed operations then act on the wrong copy. | Default; one offline or poll-mode client is enough | VER-4 |
+| C1-MOVE — fixed | The live tree resolves clone conflicts deterministically without destructive repair. Client rendering/addressing, server JSON, exports and binary reload use one copy per ID; binary history retains suppressed copies. Explicit moves/deletes consume observed copies. | 138 default / 864 large op-pair schedules, prefix reloads, nested three-peer races and undo/redo; old histograms retained as a repair-disabled mutation probe | VER-4 |
 | C5 | A later stale whole-page save removes an edit that was already saved, and the save election never repairs it. | Default; clients that cannot see each other, or any stale whole-page write | VER-3 |
 | A10 | A revoked agent token keeps receiving frames on a stream opened before revocation, on the page stream and the library stream. | Default, for a token holder with an open stream | VER-5 |
 | A7-DIRECT | A suggest-mode agent token is refused on save but can trash and restore pages, delete comments, and update or delete suggestions. | Default (suggest is the default mode) | VER-5 |

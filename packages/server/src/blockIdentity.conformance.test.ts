@@ -5,7 +5,7 @@ import {stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, type PageSnapshot} fr
 import {create, operations, blockText, findBlock, docToJSON, binaryReload} from '@book.dev/ui/verification';
 import {ServerAuthoritativePersister, type ServerBlockDoc} from './collabPersist';
 
-test('KNOWN VIOLATION C1-MOVE duplicate ids collide in React keys, attribution and mtime identity maps', async () => {
+test('C1-MOVE repaired ids stay unique in React keys, attribution and mtime identity maps', async () => {
   const a = create(0);
   const b = create(1);
   const base = Y.encodeStateAsUpdate(a);
@@ -31,23 +31,24 @@ test('KNOWN VIOLATION C1-MOVE duplicate ids collide in React keys, attribution a
     await persister.ingest('page', Y.encodeStateAsUpdate(b), 'bob');
     await persister.flushAll();
     const copies = stored!.blocks.filter(block => block.id === 'a');
-    expect(copies.map(block => block.text?.map(run => run.t).join('')).sort(), 'C1-MOVE disappeared: promote this invariant').toEqual(['alice:abc', 'bob:abc']);
+    expect(copies.map(block => block.text?.map(run => run.t).join(''))).toEqual(['bob:abc']);
     expect(authors.get('a')).toBe('bob');
     const next = {editor: 'blocks', blockdoc: stored} as PageSnapshot;
     const stamped = stampSnapshotAuthorsPerBlock(basePage, next, authors);
-    // Alice's distinct copy is also attributed to Bob by the real persister map.
-    expect(stamped.authors!.filter(([id]) => id === 'a')).toEqual([['a', 'bob'], ['a', 'bob']]);
+    // The deterministic survivor is Bob's copy, with one matching attribution.
+    expect(stamped.authors!.filter(([id]) => id === 'a')).toEqual([['a', 'bob']]);
     expect(new Map(stamped.authors).get('a')).toBe('bob');
     const timed = stampSnapshotMtimes(null, next, '2026-01-01T00:00:00Z');
-    expect(timed.mtimes!.filter(([id]) => id === 'a')).toHaveLength(2);
-    expect(new Map(timed.mtimes).size).toBe(stored!.blocks.length - 1);
+    expect(timed.mtimes!.filter(([id]) => id === 'a')).toHaveLength(1);
+    expect(new Map(timed.mtimes).size).toBe(stored!.blocks.length);
     const repeated = stampSnapshotMtimes(timed, timed, '2026-01-02T00:00:00Z');
-    expect(repeated.mtimes!.filter(([id]) => id === 'a').map(([, time]) => time)).toEqual(['2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z']);
-    // Bind the collision to the production React key expression, not a new mock renderer.
+    expect(repeated.mtimes!.filter(([id]) => id === 'a').map(([, time]) => time)).toEqual(['2026-01-01T00:00:00Z']);
+    // Bind the identity to the production React key expression, not a new mock renderer.
     const editor = readFileSync(new URL('../BlockEditor.tsx', import.meta.resolve('@book.dev/ui/verification')), 'utf8');
     expect(editor).toContain('<BlockRow key={blockId(block)}');
+    expect(editor).toContain('visibleBlocks(list).filter(');
     const keys = stored!.blocks.map(block => block.id);
-    expect(keys.filter(key => key === 'a')).toHaveLength(2);
+    expect(keys.filter(key => key === 'a')).toHaveLength(1);
     const fresh = binaryReload(stored!);
     try { expect(docToJSON(fresh)).toEqual(stored!.blocks); }
     finally { fresh.destroy(); }

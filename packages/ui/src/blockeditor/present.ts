@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {rootBlocks, blockType, type BlockMap} from './model';
+import {rootBlocks, visibleBlocks, blockType, type BlockMap} from './model';
 
 /**
  * Present mode splits a page into slides at every top-level `divider` block.
@@ -24,7 +24,7 @@ export function splitSlides(doc: Y.Doc): Slide[] {
     if (cur.content.length || cur.notes.length) slides.push(cur);
     cur = {content: [], notes: []};
   };
-  for (const block of rootBlocks(doc)) {
+  for (const block of visibleBlocks(rootBlocks(doc))) {
     const type = String(blockType(block));
     switch (type) {
     case 'divider':

@@ -1,6 +1,7 @@
+import * as Y from 'yjs';
 import {describe, expect, it} from 'vitest';
 import {insertBlocks, moveBlock, setBlockText, type PageSnapshot} from '@book.dev/sdk';
-import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
+import {decodeSnapshot, docToJSON, encodeSnapshot, moveBlock as moveEditorBlock, type BlockDocSnapshot} from '@/blockeditor/model';
 import {applyProposalToDoc} from '../aiBridge';
 
 const page = (): PageSnapshot => ({
@@ -97,4 +98,34 @@ describe('aiBridge generic block operation parity', () => {
     applyProposalToDoc(doc, {id: 'plain', kind: 'update_block', summary: '', payload: {blockId: 'a', text: '**a**', plain: true}});
     expect(docToJSON(doc)[0].text).toEqual([{t: '**a**'}]);
   });
+});
+
+
+it.each(['insert', 'move'] as const)('C1-MOVE AI %s addresses the resolved tree after concurrent moves', action => {
+  const a = open();
+  const b = new Y.Doc();
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  a.clientID = 10;
+  b.clientID = 20;
+  try {
+    moveEditorBlock(a, 'a', null, 0);
+    moveEditorBlock(b, 'a', null, 3);
+    const updates = [a, b].map(doc => Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(a, updates[1], 'net');
+    Y.applyUpdate(b, updates[0], 'net');
+    const before = {...page(), blockdoc: encodeSnapshot(a)};
+    const payload = action === 'insert'
+      ? {index: 1, blocks: [{type: 'paragraph', text: 'inserted'}]}
+      : {blockId: 'c', afterId: 'a'};
+    const expected = action === 'insert'
+      ? insertBlocks(before, payload as Parameters<typeof insertBlocks>[1])
+      : moveBlock(before, payload as Parameters<typeof moveBlock>[1]);
+    applyProposalToDoc(a, {id: action, kind: action === 'insert' ? 'insert_blocks' : 'move_block', summary: '', payload});
+    expect(shape(docToJSON(a))).toEqual(shape((expected.blockdoc as BlockDocSnapshot).blocks));
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a), 'net');
+    expect(docToJSON(b)).toEqual(docToJSON(a));
+    const fresh = decodeSnapshot(encodeSnapshot(a));
+    try { expect(docToJSON(fresh)).toEqual(docToJSON(a)); }
+    finally { fresh.destroy(); }
+  } finally { a.destroy(); b.destroy(); }
 });
