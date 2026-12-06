@@ -507,7 +507,41 @@ const stripConflictSuffix = (name: string): string => {
 const PAGE_COLUMNS =
   'p.id, p.name, p.data, p.database_id, p.parent_id, p.properties, p.deleted_at, p.position, p.created_at, p.updated_at, ' +
   'd.id AS hosted_database_id';
+// The sidebar listing key. Shared by `listPages` and the token move plan so the
+// predicted order can never drift from the real one (µs `created_at`, no id tie-break).
+const PAGE_LIST_ORDER = 'p.position ASC, p.created_at ASC';
 const PAGE_FROM = 'pages p LEFT JOIN databases d ON d.page_id = p.id';
+
+/**
+ * One-snapshot plan for a token move ($1 moved page, $2 destination parent,
+ * $3 supplied order): every live destination sibling other than the moved page,
+ * the position the supplied order would give it, whether that rewrites it, and
+ * whether its listing place relative to any other sibling can change. Places are
+ * `rank()` over {@link PAGE_LIST_ORDER} before and after. Two rows that tie on
+ * that key have no defined listing order, so a tie counts as a change whenever
+ * either row is rewritten. Ids are compared as text so a malformed supplied id
+ * matches nothing instead of failing the cast.
+ */
+const AGENT_MOVE_PLAN = `
+  WITH before AS (
+    SELECT p.id, p.position, p.created_at, rank() OVER (ORDER BY ${PAGE_LIST_ORDER}) AS place
+    FROM pages p
+    WHERE p.id <> $1 AND p.parent_id IS NOT DISTINCT FROM $2 AND p.database_id IS NULL AND p.deleted_at IS NULL
+  ), after AS (
+    SELECT p.id, p.position, p.position <> p.was AS written, rank() OVER (ORDER BY ${PAGE_LIST_ORDER}) AS place
+    FROM (
+      SELECT b.id, b.position AS was, b.created_at,
+             COALESCE(array_position($3::text[], b.id::text) - 1, b.position) AS position
+      FROM before b
+    ) p
+  )
+  SELECT b.id, a.position AS next_position, a.written, EXISTS (
+    SELECT 1 FROM before b2 JOIN after a2 ON a2.id = b2.id
+    WHERE b2.id <> b.id AND (a.written OR a2.written)
+      AND NOT ((b.place < b2.place AND a.place < a2.place) OR (b.place > b2.place AND a.place > a2.place))
+  ) AS crosses
+  FROM before b JOIN after a ON a.id = b.id`;
+interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
 
 /**
  * Atomically claim one `(scope, key)` and create under its stable page id.
@@ -1343,7 +1377,7 @@ export class PageStore {
               (p.properties->>'sys_icon') AS icon
        FROM ${PAGE_FROM}
        WHERE p.database_id IS NULL AND p.deleted_at IS NULL
-       ORDER BY p.position ASC, p.created_at ASC`,
+       ORDER BY ${PAGE_LIST_ORDER}`,
     );
     return rows.map(metaFromRow);
   }
@@ -2697,46 +2731,41 @@ export class PageStore {
     author?: Principal,
   ): Promise<StoredPage | null> {
     if (author?.verifiedVia === 'pat') {
+      // The plan read by the last `select` call is taken after the row locks, so
+      // every row it uses for the decision is stable until commit.
+      let plan: AgentMovePlanRow[] = [];
       return this.withAgentEditLocks(async (tx) => {
-        const siblings = await tx.query<{id: string}>(
-          `SELECT id FROM pages WHERE id = $1 OR id = $2 OR
-           (parent_id IS NOT DISTINCT FROM $2 AND database_id IS NULL AND deleted_at IS NULL)`, [id, parentId]);
-        return {pages: siblings.map(r => r.id), databases: [], policy: [id]};
-      }, async (store) => {
-        const siblings = await store.db.query<{id: string; position: number; created_at: Date | string}>(
-          `SELECT id, position, created_at FROM pages WHERE id = $1 OR
-           (parent_id IS NOT DISTINCT FROM $2 AND database_id IS NULL AND deleted_at IS NULL)
-           ORDER BY position, created_at, id`, [id, parentId]);
-        if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(key => !siblings.some(r => r.id === key))) {
+        plan = await tx.query<AgentMovePlanRow>(AGENT_MOVE_PLAN, [id, parentId, orderedIds]);
+        const pages = [id, ...plan.map(row => row.id)];
+        if (parentId) pages.push(parentId);
+        return {pages, databases: [], policy: [id, ...plan.filter(row => row.crosses).map(row => row.id)]};
+      }, async (store, policy) => {
+        const live = new Set([id, ...plan.map(row => row.id)]);
+        if (new Set(orderedIds).size !== orderedIds.length || orderedIds.some(key => !live.has(key))) {
           throw new HTTPException(400, {message: 'Page order must contain unique live siblings'});
         }
-        const index = new Map(orderedIds.map((key, i) => [key, i]));
-        for (const sibling of siblings) {
-          if (sibling.id !== id && index.has(sibling.id) && index.get(sibling.id) !== sibling.position &&
-              !await store.canReadPage(author, sibling.id)) {
+        // A sibling the token cannot read may be neither rewritten nor passed.
+        for (const row of plan) {
+          if ((row.written || row.crosses) && !await store.canReadPage(author, row.id)) {
             throw new HTTPException(403, {message: 'Cannot reorder inaccessible pages'});
           }
         }
-        const others = siblings.filter(r => r.id !== id);
-        const reordered = [...others].sort((a, b) =>
-          (index.get(a.id) ?? a.position) - (index.get(b.id) ?? b.position) ||
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id));
-        const rank = new Map(reordered.map((row, i) => [row.id, i]));
-        const affected = new Set([id]);
-        for (let i = 0; i < others.length; i++) {
-          for (let j = i + 1; j < others.length; j++) {
-            if (rank.get(others[i].id)! > rank.get(others[j].id)!) {
-              affected.add(others[i].id); affected.add(others[j].id);
-            }
-          }
+        await store.requireAgentEditSet(store.db, policy);
+        // The human path owns the ledger, existence and cycle rules and the parent
+        // write. Positions are then written only where the locked plan says they
+        // change (the same no-op skip as the human path).
+        if (!await store.movePage(id, parentId, [])) return null;
+        const positions = plan.filter(row => row.written).map(row => [row.id, Number(row.next_position)] as const);
+        if (orderedIds.includes(id)) positions.push([id, orderedIds.indexOf(id)]);
+        for (const [key, position] of positions) {
+          await store.db.query(
+            `UPDATE pages SET position = $2
+               WHERE id = $1 AND position IS DISTINCT FROM $2
+                 AND parent_id IS NOT DISTINCT FROM $3 AND database_id IS NULL`,
+            [key, position, parentId],
+          );
         }
-        for (const key of affected) {
-          if (key !== id && !await store.canReadPage(author, key)) {
-            throw new HTTPException(403, {message: 'Cannot reorder inaccessible pages'});
-          }
-        }
-        await store.requireAgentEditSet(store.db, [...affected]);
-        return store.movePage(id, parentId, orderedIds);
+        return store.getPage(id);
       });
     }
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never

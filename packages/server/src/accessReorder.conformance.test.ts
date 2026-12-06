@@ -84,3 +84,62 @@ for (const variant of ['unknown', 'duplicate'] as const) {
     expect((await new PageStore(f.db).listRows(db.id)).map(r => r.id)).toEqual([row.id]);
   });
 }
+
+test('Y1 sub-millisecond listing order cannot be reversed through a position tie', async () => {
+  const {parent, s1, s2, x} = await siblings();
+  const [a, b] = [s1, s2].sort((l, r) => l.id.localeCompare(r.id));
+  await f.db.query('UPDATE pages SET position = 0, created_at = \'2026-01-01T00:00:00.000600Z\' WHERE id = $1', [a.id]);
+  await f.db.query('UPDATE pages SET position = 1, created_at = \'2026-01-01T00:00:00.000100Z\' WHERE id = $1', [b.id]);
+  const response = await f.app().request(`/api/pages/${x.id}/move`, {method: 'PUT',
+    headers: {'Content-Type': 'application/json', ...f.headers['write-pat']},
+    body: JSON.stringify({parentId: parent.id, orderedIds: [b.id, x.id]}),
+  });
+  expect(response.status).toBe(403);
+  expect((await order(parent.id)).filter(id => id !== x.id)).toEqual([a.id, b.id]);
+});
+
+test('Y1 generated tied sibling orders preserve the relative listing order of non-direct pages', async () => {
+  // Reproducible property generator: position ties, exact timestamp ties,
+  // microsecond differences within a millisecond, mixed modes, subsets and
+  // permutations. A pair with a non-direct member must keep its listing order.
+  let seed = 0x712ab;
+  const random = (n: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return (seed >>> 8) % n; };
+  const app = f.app();
+  const seen = {admitted: 0, refused: 0, reordered: 0};
+  for (let sample = 0; sample < 120; sample++) {
+    const parent = await f.page();
+    const pages = [];
+    const direct = new Set<string>();
+    for (let i = 0, size = 3 + random(4); i < size; i++) {
+      const p = await f.store.upsertPage({parentId: parent.id, data: snapshot});
+      await f.db.query('UPDATE pages SET position = $2, created_at = \'2026-01-01\'::timestamptz + $3 * interval \'1 microsecond\' WHERE id = $1',
+        [p.id, random(4), random(5) * 100]);
+      if (random(2) === 0) { await f.store.setPageAgentEdits(p.id, 'direct'); direct.add(p.id); }
+      pages.push(p);
+    }
+    const moved = pages.pop()!;
+    await f.store.setPageAgentEdits(moved.id, 'direct');
+    const before = (await order(parent.id)).filter(id => id !== moved.id);
+    const ids = [...pages.map(p => p.id), moved.id];
+    for (let i = ids.length - 1; i > 0; i--) { const j = random(i + 1); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    ids.length = random(ids.length + 1);
+    const response = await app.request(`/api/pages/${moved.id}/move`, {method: 'PUT',
+      headers: {'Content-Type': 'application/json', ...f.headers['write-pat']}, body: JSON.stringify({parentId: parent.id, orderedIds: ids}),
+    });
+    expect([200, 403], `sample ${sample}`).toContain(response.status);
+    const after = (await order(parent.id)).filter(id => id !== moved.id);
+    if (response.status === 200) seen.admitted++; else { seen.refused++; expect(after, `sample ${sample}`).toEqual(before); }
+    if (after.join() !== before.join()) seen.reordered++;
+    for (const [i, first] of before.entries()) {
+      for (const second of before.slice(i + 1)) {
+        if (direct.has(first) && direct.has(second)) continue;
+        expect(after.indexOf(first), `sample ${sample}: ${first} must stay before ${second}`).toBeLessThan(after.indexOf(second));
+      }
+    }
+  }
+  // Not vacuous: the generator reaches admitted moves, refusals, and admitted
+  // moves that really reorder direct siblings.
+  expect(seen.admitted).toBeGreaterThan(10);
+  expect(seen.refused).toBeGreaterThan(10);
+  expect(seen.reordered).toBeGreaterThan(0);
+});
