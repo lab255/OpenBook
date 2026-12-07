@@ -38,11 +38,13 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     const store = new PageStore(fixture.db);
     const host = await store.upsertPage({data: emptyPageSnapshot()});
     const source = await store.upsertPage({data: emptyPageSnapshot()});
+    const directHost = await store.upsertPage({data: emptyPageSnapshot()});
     const database = await store.createDatabase({pageId: source.id});
     await store.deletePage(host.id);
+    await store.deletePage(directHost.id);
     await expect(store.importBundle({mode: 'overwrite',
       pages: [{...source, id: crypto.randomUUID(), parentId: host.id}],
-      databases: [{...database, id: crypto.randomUUID(), pageId: host.id}],
+      databases: [{...database, id: crypto.randomUUID(), pageId: directHost.id}],
     })).rejects.toMatchObject({code: 'page-trashed', containing: true});
     expect(await store.getDatabase(database.id)).not.toBeNull();
   });

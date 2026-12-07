@@ -329,8 +329,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   for (const victim of ['token', 'human'] as const) {
     test(`Y4 forced human move deadlock, ${victim} detects first`, async () => {
       // Token: locks its set in id order (parent, then moved). Human move of
-      // `moved` under `parent`: updates `moved`, then its foreign key asks for
-      // KEY SHARE on `parent`. Each side is held after its first row.
+      // `moved` under `parent`: its ancestry guard now asks for KEY SHARE
+      // before UPDATE. Pin moved before that guard to force the same real cycle.
       const setup = new PageStore(fixture.db);
       await setup.updateInstanceConfig({agentEdits: 'direct'});
       const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
@@ -339,13 +339,14 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
       const [tokenDb, humanDb] = await fixture.participants(2);
       const barrier = createBarrier(2);
       const seen = {token: 0, human: 0};
+      const deadlockAttempts: Record<'token' | 'human', number[]> = {token: [], human: []};
       const coordinate = (db: Db, actor: 'token' | 'human'): Db => {
-        let paused = false;
+        let paused = false, attempt = 0;
         const wrap = (inner: Db): Db => ({
           query: async (sql, params) => {
             try {
               const matches = actor === 'token' ? sql.startsWith('SELECT id FROM pages WHERE id = ANY') && sql.includes('FOR UPDATE')
-                : sql.startsWith('UPDATE pages SET parent_id');
+                : sql.startsWith('WITH RECURSIVE ancestors(id)');
               if (!paused && matches) {
                 paused = true;
                 await inner.query(`SET LOCAL deadlock_timeout = '${victim === actor ? '500ms' : '10s'}'`);
@@ -359,10 +360,10 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
               }
               return await inner.query(sql, params);
             } catch (error) {
-              if (typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01') seen[actor]++;
+              if (typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01') {seen[actor]++; deadlockAttempts[actor].push(attempt);}
               throw error;
             }
-          }, begin: (fn, options) => inner.begin(tx => fn(wrap(tx)), options), close: () => inner.close(),
+          }, begin: (fn, options) => {if (inner === db) attempt++; return inner.begin(tx => fn(wrap(tx)), options);}, close: () => inner.close(),
         });
         return wrap(db);
       };
@@ -380,6 +381,7 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
       process.stdout.write(`Y4 ${victim}-first: token=${tokenOutcome}, human=${humanOutcome}, deadlocks=${JSON.stringify(seen)}\n`);
       // The side with the short deadlock_timeout is the one Postgres aborts.
       expect(seen[victim]).toBeGreaterThan(0);
+      expect(deadlockAttempts[victim]).toEqual([1]);
       const reload = new PageStore(fixture.db);
       if (victim === 'token') {
         // The token retried behind the human move. Its order now names a page
@@ -388,11 +390,18 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         expect(tokenOutcome).toBe('http 400');
         expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(parent.id);
       } else {
-        // The human transaction is the victim and is not retried: recorded, not changed here.
-        expect(humanOutcome).toBe('database error 40P01');
+        // The human victim now retries in a fresh transaction.
+        expect(humanOutcome).toBe('done');
         expect(tokenOutcome).toBe('done');
-        expect((await reload.getPage(moved.id))?.parentId ?? null).toBeNull();
-        expect((await reload.listPages()).filter(page => page.parentId == null).map(page => page.id)).toEqual([parent.id, moved.id]);
+        expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(parent.id);
+        expect((await reload.listPages()).filter(page => page.parentId == null).map(page => page.id)).toEqual([parent.id]);
+        const state = () => fixture.db.query('SELECT id, parent_id, position FROM pages ORDER BY id');
+        const retried = await state();
+        // Reset the same fixture and replay the successful serial order without faults.
+        await reload.movePage(moved.id, null, [moved.id, parent.id]);
+        await reload.movePage(parent.id, null, [parent.id, moved.id], token);
+        await reload.movePage(moved.id, parent.id, [moved.id]);
+        expect(await state()).toEqual(retried);
       }
     });
   }
