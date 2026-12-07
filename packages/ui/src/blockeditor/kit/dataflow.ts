@@ -1,3 +1,4 @@
+import {blockId as resolvedBlockId} from '../model';
 import type * as Y from 'yjs';
 import {blockProp, blockType, rootBlocks, walkBlocks, type BlockMap} from '../model';
 import {formatValue, INPUT_TYPES, publishedName, type ComputedScope} from './scope';
@@ -91,7 +92,7 @@ export function dataflowGraph(doc: Y.Doc, computed: ComputedScope, outlets: Data
   // First pass: who publishes which name (last publisher wins, like the scope).
   const publisherOf = new Map<string, string>();
   for (const {block} of walkBlocks(rootBlocks(doc))) {
-    const id = String(block.get('id'));
+    const id = (__OB_SAFE_EXPORT_VIEWER__ ? String(block.get('id')) : resolvedBlockId(block));
     const type = blockType(block) as string;
     const name = publishedName(block);
     const isLiveCode = type === 'code' && Boolean(blockProp<boolean>(block, 'live'));
@@ -110,7 +111,7 @@ export function dataflowGraph(doc: Y.Doc, computed: ComputedScope, outlets: Data
   };
 
   for (const {block} of walkBlocks(rootBlocks(doc))) {
-    const id = String(block.get('id'));
+    const id = (__OB_SAFE_EXPORT_VIEWER__ ? String(block.get('id')) : resolvedBlockId(block));
     const type = blockType(block) as string;
     const name = publishedName(block);
     const result = results.get(id);

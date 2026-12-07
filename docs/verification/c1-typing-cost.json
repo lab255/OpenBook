@@ -1,0 +1,11 @@
+{
+  "method": "median CPU milliseconds for Y.Text insertion plus JSON materialization; 20 warmups, 100 samples; excludes DOM",
+  "blocks": 5000,
+  "unrepairedBlocks": 5010,
+  "samples": {
+    "main": 0.583,
+    "head": 0.582,
+    "head-unrepaired": 0.589
+  },
+  "baseline": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3"
+}

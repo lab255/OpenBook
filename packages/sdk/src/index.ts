@@ -810,5 +810,6 @@ export {
 } from './ledgerBeancountFixture';
 export * from './formSchema';
 
+export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair';
 export type {TrashPurgeResult} from './pageTrash';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';

@@ -2,7 +2,7 @@ import * as Y from 'yjs';
 import {expect, test} from 'vitest';
 import {exploreSchedules} from '@book.dev/verify';
 import {blockId, blockText, createSeededDoc, docToJSON, encodeSnapshot, findBlock, moveBlock, moveBlocks, nestInToggle, removeBlock, rootBlocks, dropBeside, walkBlocks} from '../model';
-import {assertSame, binaryReload, duplicateIds} from './replicaHarness';
+import {assertNoHiddenLiveIds, assertSame, binaryReload, duplicateIds} from './replicaHarness';
 
 const create = (id: number): Y.Doc => {
   const doc = createSeededDoc([
@@ -35,17 +35,19 @@ async function race(a: Edit, b: Edit, inspect: (doc: Y.Doc, offline: boolean) =>
     setup: () => ({docs: [create(10), create(20)], editsBeforeDelivery: 0, firstDelivery: false}),
     tasks: [a, b].map((edit, replica) => async (context, pause) => {
       edit(context.docs[replica]);
+      context.docs.forEach(assertNoHiddenLiveIds);
       if (!context.firstDelivery) context.editsBeforeDelivery++;
       const update = Y.encodeStateAsUpdate(context.docs[replica]);
       await pause('reconnect/poll-delivery');
       context.firstDelivery = true;
       Y.applyUpdate(context.docs[1 - replica], update, 'net');
+      context.docs.forEach(assertNoHiddenLiveIds);
     }),
     check: context => {
       assertSame(docToJSON(context.docs[0]), docToJSON(context.docs[1]), 'C1 convergence');
       for (const doc of context.docs) {
         const fresh = binaryReload(encodeSnapshot(doc));
-        try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); }
+        try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); assertNoHiddenLiveIds(fresh); }
         finally { fresh.destroy(); }
       }
       inspect(context.docs[0], context.editsBeforeDelivery === 2);
@@ -64,11 +66,18 @@ test.each([
   {a: 'outdent', b: 'outdent', duplicates: {child: 2, later: 2}},
   {a: 'outdent', b: 'later', duplicates: {later: 2}},
   {a: 'side', b: 'side', duplicates: {a: 2, b: 2}},
-])('KNOWN VIOLATION C1-MOVE $a/$b offline and poll-delayed edits duplicate identities', async ({a, b, duplicates}) => {
+])('C1-MOVE $a/$b offline and poll-delayed edits retain unique identities', async ({a, b, duplicates}) => {
   let failures = 0;
   await race(edits[a], edits[b], (doc, offline) => {
-    expect(duplicateIds(docToJSON(doc)), 'C1-MOVE disappeared: remove registry entry and promote invariant').toEqual(offline ? duplicates : {});
-    if (offline) failures++;
+    expect(duplicateIds(docToJSON(doc))).toEqual({});
+    if (offline) {
+      failures++;
+      for (const id of Object.keys(duplicates)) {
+        const original = findBlock(doc, id)!.block;
+        const matching = [...walkBlocks(rootBlocks(doc))].filter(({block}) => blockText(block)?.toString() === blockText(original)?.toString());
+        expect(matching).toHaveLength(2);
+      }
+    }
   });
   expect(failures).toBe(4);
 });
@@ -98,14 +107,42 @@ test('characterisation: concurrent typing lost by moveBlocks is the documented a
   });
 });
 
-test('KNOWN VIOLATION C1-MOVE id-addressed deletion targets the first clone and leaves the edited clone', async () => {
+test('C1-MOVE id-addressed deletion removes only the edited copy and preserves its sibling', async () => {
   await race(edits.move, edits.move, (doc, offline) => {
     if (!offline) return;
     const copies = [...walkBlocks(rootBlocks(doc))].filter(({block}) => blockId(block) === 'a');
     expect(findBlock(doc, 'a')!.block).toBe(copies[0].block);
-    blockText(copies[1].block)!.insert(0, 'edited:');
+    expect(copies).toHaveLength(1);
+    const other = [...walkBlocks(rootBlocks(doc))].find(({block}) => block !== copies[0].block && blockText(block)?.toString() === 'abc')!.block;
+    const otherId = blockId(other);
+    blockText(copies[0].block)!.insert(0, 'edited:');
     removeBlock(doc, 'a');
-    expect(blockText(findBlock(doc, 'a')!.block)!.toString()).toBe('edited:abc');
+    expect(findBlock(doc, 'a')?.block).toBe(other);
+    expect([...walkBlocks(rootBlocks(doc))].some(({block}) => block === copies[0].block)).toBe(false);
+    expect(findBlock(doc, otherId)?.block).toBe(other);
+    expect(blockText(other)!.toString()).toBe('abc');
     expect(duplicateIds(docToJSON(doc))).toEqual({});
   });
+});
+
+
+test.each([['move','move'],['multi','multi'],['indent','indent'],['outdent','outdent'],['outdent','later'],['side','side']])('R2 three disconnected replicas %s/%s retain all move copies after reload', (a, b) => {
+  const docs = [10,20,30].map(create);
+  try {
+    [a,b,a].forEach((op, peer) => edits[op](docs[peer]));
+    const updates = docs.map(doc => Y.encodeStateAsUpdate(doc));
+    for (const doc of docs) for (const update of updates) Y.applyUpdate(doc, update);
+    for (let round = 0; round < 3; round++) {
+      docs.forEach(assertNoHiddenLiveIds);
+      const repairs = docs.map(doc => Y.encodeStateAsUpdate(doc));
+      for (const doc of docs) for (const repair of repairs) Y.applyUpdate(doc, repair);
+    }
+    for (const doc of docs) {
+      expect(duplicateIds(docToJSON(doc))).toEqual({});
+      expect(docToJSON(doc)).toEqual(docToJSON(docs[0]));
+      const fresh = binaryReload(encodeSnapshot(doc));
+      try { assertNoHiddenLiveIds(fresh); expect(docToJSON(fresh)).toEqual(docToJSON(doc)); }
+      finally { fresh.destroy(); }
+    }
+  } finally { docs.forEach(doc => doc.destroy()); }
 });

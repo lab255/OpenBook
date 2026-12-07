@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import {resolvedBlocks, setIdentityRepairWritable} from '../model';
 import {expect} from 'vitest';
 import {replicaSchedules, type ReplicaSchedule} from '@book.dev/verify/replicas';
 import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type BlockJSON} from '../model';
@@ -59,6 +60,36 @@ export function assertStructure(blocks: BlockJSON[], expectedDuplicates: Record<
   walk(blocks);
 }
 
+/** A projection may resolve a move identity, but must retain every raw live ID. */
+export function assertNoHiddenLiveIds(doc: Y.Doc): void {
+  const visible = new Map<string, BlockJSON>();
+  const visitJSON = (blocks: BlockJSON[]): void => { for (const b of blocks) { visible.set(b.id, b); visitJSON(b.children ?? []); } };
+  visitJSON(docToJSON(doc));
+  const rawIds = new Set<string>();
+  const view = resolvedBlocks(doc);
+  const visitRaw = (list: Y.Array<unknown>): void => {
+    for (const b of list) if (b instanceof Y.Map) {
+      expect(visible.has(String(b.get('id'))), `live family ${b.get('id')} has no original-ID holder`).toBe(true);
+      expect(view.id(view.node(String(b.get('id')))!), 'original lookup addresses its canonical holder').toBe(String(b.get('id')));
+      const projected = visible.get(view.id(b));
+      expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
+      // TBL-8 deterministic concurrent creation (including legacy IDs) is one logical cell.
+      // No ordinary block or moved cell is exempt from content preservation.
+      const equivalentCreation = b.get('_c') !== false && (b.get('_c') === true || /.+:(?:split|row|col):.+:.+/.test(String(b.get('id')))) && b.get('type') === 'cell' && list.toArray().some(other =>
+        other !== b && other instanceof Y.Map && other.get('_c') !== false && other.get('type') === 'cell' && other.get('id') === b.get('id') && (other.get('props') as Y.Map<unknown> | undefined)?.get('col') === (b.get('props') as Y.Map<unknown> | undefined)?.get('col'));
+      if (rawIds.has(view.id(b))) expect(equivalentCreation, 'only deliberate constituent creation can share a projected ID').toBe(true);
+      rawIds.add(view.id(b));
+      if (!equivalentCreation) {
+        expect(projected!.type).toBe(b.get('type'));
+        const text = b.get('text');
+        if (text instanceof Y.Text) expect(projected!.text?.map(run => run.t).join('') ?? '').toBe(text.toString());
+      }
+      const children = b.get('children'); if (children instanceof Y.Array) visitRaw(children);
+    }
+  };
+  visitRaw(doc.getArray('blocks'));
+}
+
 export function schedules<Op>(operations: readonly (readonly Op[])[]): ReplicaSchedule<Op>[] {
   const result = replicaSchedules({replicas: operations.length, operations, maxSteps: operations.flat().length * operations.length});
   expect(result.complete).toBe(true);
@@ -70,7 +101,7 @@ export function schedules<Op>(operations: readonly (readonly Op[])[]): ReplicaSc
  * Each delivery applies each emitted update separately so observers see every
  * transaction, including repairs. Update groups can overtake, but updates
  * within one local operation remain in emission order. Reloads fork persisted bytes only. */
-export function replay<Op>(options: {
+interface ReplayOptions<Op> {
   schedule: ReplicaSchedule<Op>;
   create: (replica: number) => Y.Doc;
   replicas: number;
@@ -78,9 +109,25 @@ export function replay<Op>(options: {
   prepare?: (docs: Y.Doc[]) => void;
   faults?: {dropDelivery?: {from: number; to: number; index: number}; staleReload?: boolean};
   afterStep?: (docs: Y.Doc[]) => void;
+  checkRawLiveIds?: boolean;
   check?: (docs: Y.Doc[]) => void;
-}): void {
+  onIdentityRepair?: () => void;
+}
+export function replay<Op>(options: ReplayOptions<Op>): void {
+  const steps = replaySteps(options); while (!steps.next().done) { /* Synchronous read-only schedule. */ }
+}
+export async function replayWithRepair<Op>(options: ReplayOptions<Op>): Promise<void> {
+  const steps = replaySteps({...options, prepare: docs => { docs.forEach(doc => setIdentityRepairWritable(doc, true)); options.prepare?.(docs); }});
+  while (!steps.next().done) {
+    await Promise.resolve(); await Promise.resolve();
+  }
+}
+function* replaySteps<Op>(options: ReplayOptions<Op>): Generator<void> {
   const docs = Array.from({length: options.replicas}, (_, r) => options.create(r));
+  const repairs: Uint8Array[] = [];
+  docs.forEach(doc => doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin === 'block-identity') { repairs.push(update); options.onIdentityRepair?.(); }
+  }));
   options.prepare?.(docs);
   const initialSnapshots = docs.map(encodeSnapshot);
   const messages = new Map<string, Uint8Array[]>();
@@ -88,7 +135,7 @@ export function replay<Op>(options: {
     for (const [replica, doc] of docs.entries()) {
       const persisted = options.faults?.staleReload ? initialSnapshots[replica] : encodeSnapshot(doc);
       const fresh = binaryReload(persisted);
-      try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); }
+      try { assertSame(docToJSON(fresh), docToJSON(doc), 'C2 binary reload'); if (options.checkRawLiveIds) assertNoHiddenLiveIds(fresh); }
       finally { fresh.destroy(); }
     }
   };
@@ -110,8 +157,22 @@ export function replay<Op>(options: {
           Y.applyUpdate(docs[step.to], update, 'net');
         }
       }
+      yield;
+      if (options.checkRawLiveIds) docs.forEach(assertNoHiddenLiveIds);
       options.afterStep?.(docs);
       if (options.schedule.reloadPoints.includes(index + 1)) reload();
+    }
+    // Original operation/delivery schedules are unchanged. Drain only newly
+    // emitted identity-repair messages; never replay a dropped user message.
+    docs.forEach(docToJSON);
+    yield;
+    let repairsDelivered = 0;
+    while (repairs.length) {
+      if (++repairsDelivered > 1000) throw new Error('identity repair did not quiesce');
+      const update = repairs.shift()!;
+      docs.forEach(doc => Y.applyUpdate(doc, update, 'net'));
+      docs.forEach(docToJSON);
+      yield;
     }
     for (const doc of docs) assertSame(docToJSON(doc), docToJSON(docs[0]), 'C1 final convergence');
     options.check?.(docs);

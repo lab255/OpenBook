@@ -45,8 +45,9 @@
     "lint-fix": "eslint . --fix",
     "test:stylelint": "node scripts/assert-spacing-stylelint.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "test": "vitest run && pnpm run test:viewer-model",
+    "test:watch": "vitest",
+    "test:viewer-model": "vitest run --config vite.viewer-model.config.js"
   },
   "author": "",
   "license": "MIT",

@@ -1,6 +1,9 @@
 import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
+  liveBlockIdentities,
+  BLOCK_CONSTITUENT,
+  blockInsertionIdentity,
   richTextRuns,
   shortId,
   TABLE_COLUMN_MIN_WIDTH,
@@ -103,7 +106,12 @@ export type BlockMap = Y.Map<unknown>;
 /** Core types plus registered custom types (registry.tsx). */
 export type AnyBlockType = BlockType | (string & {});
 
+const constituent = /* @__PURE__ */ Symbol('constituent');
+const identityAlias = /* @__PURE__ */ Symbol('identityAlias');
+
 export interface NewBlock {
+  [constituent]?: boolean;
+  [identityAlias]?: string;
   type: AnyBlockType;
   text?: string | TextRun[];
   props?: Record<string, unknown>;
@@ -111,36 +119,78 @@ export interface NewBlock {
   id?: string;
 }
 
+/** User-created copies must never carry document identities into an existing tree. */
+export function freshBlockInput(input: NewBlock): NewBlock {
+  return {...input, [constituent]: undefined, [identityAlias]: undefined, id: undefined, ...(input.children ? {children: input.children.map(freshBlockInput)} : {})};
+}
+
 /** Build a detached block Y.Map (insert it into an array before editing). */
 export function makeBlock(input: NewBlock): BlockMap {
-  const block = new Y.Map<unknown>();
-  block.set('id', input.id ?? shortId('b'));
-  block.set('type', input.type);
-  if (TEXT_BLOCKS.has(input.type as BlockType)) {
-    const text = new Y.Text();
-    if (typeof input.text === 'string') {
-      if (input.text) text.insert(0, input.text);
-    } else if (input.text) {
-      let at = 0;
-      for (const run of input.text) {
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const block = new Y.Map<unknown>();
+    block.set('id', input.id ?? shortId('b'));
+    block.set('type', input.type);
+    if (TEXT_BLOCKS.has(input.type as BlockType)) {
+      const text = new Y.Text();
+      if (typeof input.text === 'string') {
+        if (input.text) text.insert(0, input.text);
+      } else if (input.text) {
+        let at = 0;
+        for (const run of input.text) {
         // Explicit attrs always — Y.Text inherits the previous run's format
         // when attributes are omitted, which would bleed styling across runs.
-        text.insert(at, run.t, run.a ?? {});
-        at += run.t.length;
+          text.insert(at, run.t, run.a ?? {});
+          at += run.t.length;
+        }
       }
+      block.set('text', text);
     }
-    block.set('text', text);
+    if (input.props && Object.keys(input.props).length > 0) {
+      const props = propsConstructors.get(input.type)?.(input.props) ?? new Y.Map(Object.entries(input.props));
+      block.set('props', props);
+    }
+    if (CONTAINER_BLOCKS.has(input.type as BlockType)) {
+      const children = new Y.Array<BlockMap>();
+      if (input.children) children.push(input.children.map(makeBlock));
+      block.set('children', children);
+    }
+    return block;
+
+  } else {
+
+    const block = new Y.Map<unknown>();
+    block.set('id', input.id ?? shortId('b'));
+    if (input[constituent] !== undefined) block.set(BLOCK_CONSTITUENT, input[constituent]);
+    if (input[identityAlias]) block.set('_a', input[identityAlias]);
+    block.set('type', input.type);
+    if (TEXT_BLOCKS.has(input.type as BlockType)) {
+      const text = new Y.Text();
+      if (typeof input.text === 'string') {
+        if (input.text) text.insert(0, input.text);
+      } else if (input.text) {
+        let at = 0;
+        for (const run of input.text) {
+        // Explicit attrs always — Y.Text inherits the previous run's format
+        // when attributes are omitted, which would bleed styling across runs.
+          text.insert(at, run.t, run.a ?? {});
+          at += run.t.length;
+        }
+      }
+      block.set('text', text);
+    }
+    if (input.props && Object.keys(input.props).length > 0) {
+      const props = propsConstructors.get(input.type)?.(input.props) ?? new Y.Map(Object.entries(input.props));
+      block.set('props', props);
+    }
+    if (CONTAINER_BLOCKS.has(input.type as BlockType)) {
+      const children = new Y.Array<BlockMap>();
+      if (input.children) children.push(input.children.map(makeBlock));
+      block.set('children', children);
+    }
+    return block;
+
   }
-  if (input.props && Object.keys(input.props).length > 0) {
-    const props = propsConstructors.get(input.type)?.(input.props) ?? new Y.Map(Object.entries(input.props));
-    block.set('props', props);
-  }
-  if (CONTAINER_BLOCKS.has(input.type as BlockType)) {
-    const children = new Y.Array<BlockMap>();
-    if (input.children) children.push(input.children.map(makeBlock));
-    block.set('children', children);
-  }
-  return block;
 }
 
 /**
@@ -206,24 +256,71 @@ export function rootBlocks(doc: Y.Doc): Y.Array<BlockMap> {
  * derived from their position instead of random ones.
  */
 export function createSeededDoc(blocks: NewBlock[], seedTag = 'seed'): Y.Doc {
-  const withIds = (list: NewBlock[], prefix: string): NewBlock[] =>
-    list.map((b, i) => ({
-      ...b,
-      id: b.id ?? `${prefix}-${i}`,
-      children: b.children ? withIds(b.children, `${prefix}-${i}`) : undefined,
-    }));
-  const seed = new Y.Doc();
-  seed.clientID = 1;
-  rootBlocks(seed).push(withIds(blocks.length > 0 ? blocks : [{type: 'paragraph'}], seedTag).map(makeBlock));
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(seed));
-  seed.destroy();
-  return doc;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const withIds = (list: NewBlock[], prefix: string): NewBlock[] =>
+      list.map((b, i) => ({
+        ...b,
+        id: b.id ?? `${prefix}-${i}`,
+        children: b.children ? withIds(b.children, `${prefix}-${i}`) : undefined,
+      }));
+    const seed = new Y.Doc();
+    seed.clientID = 1;
+    rootBlocks(seed).push(withIds(blocks.length > 0 ? blocks : [{type: 'paragraph'}], seedTag).map(makeBlock));
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(seed));
+    seed.destroy();
+    return doc;
+
+  } else {
+
+    const withIds = (list: NewBlock[], prefix: string): NewBlock[] =>
+      list.map((b, i) => ({
+        ...b,
+        id: b.id ?? `${prefix}-${i}`,
+        children: b.children ? withIds(b.children, `${prefix}-${i}`) : undefined,
+      }));
+    const seed = new Y.Doc();
+    seed.clientID = 1;
+    rootBlocks(seed).push(withIds(blocks.length > 0 ? blocks : [{type: 'paragraph'}], seedTag).map(makeBlock));
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(seed));
+    seed.destroy();
+    return doc;
+
+  }
 }
 
 // ── Accessors ────────────────────────────────────────────────────────────────
 
-export const blockId = (b: BlockMap): string => b.get('id') as string;
+export const blockId = (b: BlockMap): string => !__OB_SAFE_EXPORT_VIEWER__ && b.doc ? (resolvedCache.get(b.doc) ?? resolvedBlocks(b.doc)).id(b) : b.get('id') as string;
+// Render keys are local presentation state, never replicated identity. Preserve
+// main's logical-ID key through ordinary clone/reorders. When copies coexist,
+// preserve already mounted maps first (including the focused losing copy).
+const renderKeys = new WeakMap<Y.Doc, {view: IdentityView; keys: Map<BlockMap, string>; addresses: Map<string, string>}>();
+export function blockRenderKey(b: BlockMap): string {
+  if (!b.doc) return String(b.get('id'));
+  const view = resolvedBlocks(b.doc);
+  const previous = renderKeys.get(b.doc);
+  if (previous?.view === view) return previous.keys.get(b) ?? view.id(b);
+  const all: BlockMap[] = [];
+  const visit = (list: Y.Array<BlockMap>) => { for (const node of view.blocks(list) as BlockMap[]) { all.push(node); const children = blockChildren(node); if (children) visit(children); } };
+  visit(rootBlocks(b.doc));
+  const keys = new Map<BlockMap, string>(), used = new Set<string>();
+  const conflicts = new Set(all.map(node => String(node.get('id')))).size !== all.length;
+  for (const node of all) {
+    const retained = conflicts ? previous?.keys.get(node) : view.id(node);
+    if (retained !== undefined) { keys.set(node, retained); used.add(retained); }
+  }
+  for (const node of all) if (!keys.has(node)) {
+    let key = previous?.addresses.get(view.id(node)) ?? view.id(node);
+    if (used.has(key)) key = `render:${blockInsertionIdentity(node)}`;
+    while (used.has(key)) key += '~';
+    keys.set(node, key); used.add(key);
+  }
+  renderKeys.set(b.doc, {view, keys, addresses: new Map(all.map(node => [view.id(node), keys.get(node)!]))});
+  return keys.get(b)!;
+}
 export const blockType = (b: BlockMap): BlockType => b.get('type') as BlockType;
 export const blockText = (b: BlockMap): Y.Text | undefined => b.get('text') as Y.Text | undefined;
 export const blockChildren = (b: BlockMap): Y.Array<BlockMap> | undefined =>
@@ -266,22 +363,216 @@ export function setBlockProp(b: BlockMap, key: string, value: unknown): void {
   else props.set(key, value);
 }
 
-/** Depth-first walk over every block in the tree. */
+const blockIdentityTypes = {
+  isMap: (value: unknown): value is Y.Map<unknown> => value instanceof Y.Map,
+  isArray: (value: unknown): value is Y.Array<unknown> => value instanceof Y.Array,
+};
+const observedDocs = new WeakSet<Y.Doc>();
+const resolvedCache = new WeakMap<Y.Doc, ReturnType<typeof liveBlockIdentities>>();
+type IdentityView = ReturnType<typeof liveBlockIdentities>;
+const identityWritable = new WeakMap<Y.Doc, boolean>();
+/** Repair is disabled by default. Only a host that can save may enable it. */
+export function setIdentityRepairWritable(doc: Y.Doc, writable: boolean): void {
+  const wasWritable = identityWritable.get(doc) === true;
+  identityWritable.set(doc, writable);
+  if (writable && !wasWritable) {
+    const view = resolvedCache.get(doc);
+    if (view) queueIdentityRepair(doc, view);
+  }
+  if (!writable) {
+    const pending = pendingIdentity.get(doc);
+    if (pending?.timer) clearTimeout(pending.timer);
+    pendingIdentity.delete(doc);
+  }
+}
+const pendingIdentity = new WeakMap<Y.Doc, {plans: IdentityView[]; queued: boolean; running: boolean; timer?: ReturnType<typeof setTimeout>}>();
+function queueIdentityRepair(doc: Y.Doc, view: IdentityView): void {
+  if (!view.renames || doc.isDestroyed || identityWritable.get(doc) !== true) return;
+  let pending = pendingIdentity.get(doc);
+  if (!pending) { pending = {plans: [], queued: false, running: false}; pendingIdentity.set(doc, pending); }
+  if (pending.running) return;
+  if (!pending.plans.includes(view)) pending.plans.push(view);
+  if (pending.queued) return;
+  pending.queued = true;
+  queueMicrotask(() => {
+    pending!.queued = false;
+    if (doc.isDestroyed || identityWritable.get(doc) !== true || pending!.running) return;
+    if (doc._transaction) { queueIdentityRepair(doc, view); return; }
+    const run = () => {
+      pending!.timer = undefined;
+      if (doc.isDestroyed || identityWritable.get(doc) !== true) return;
+      pending!.running = true;
+      try {
+        pending!.plans.splice(0);
+        // Queued projections may predate undo alias restoration or deletion.
+        // Never persist a stale choice of the original-ID holder.
+        liveBlockIdentities(doc, blockIdentityTypes).repair();
+      } finally { pending!.running = false; }
+    };
+    if (pending!.plans.some(plan => plan.writer === doc.clientID)) {
+      if (pending!.timer) clearTimeout(pending!.timer);
+      // Undo restores lineage aliases in its own microtask, outside the user
+      // transaction. Let that finish before electing aliases to persist.
+      queueMicrotask(run);
+    } else if (!pending!.timer) {
+      // The mover with the smallest insertion client writes first. Observers
+      // wait for it; disconnected writers have a bounded, staggered backstop.
+      pending!.timer = setTimeout(run, 2000 + doc.clientID % 1000);
+    }
+  });
+}
+export function resolvedBlocks(doc: Y.Doc): IdentityView {
+  if (!observedDocs.has(doc)) {
+    observedDocs.add(doc);
+    let undoAliases: Map<string, string> | undefined;
+    let beforeUndo: Set<BlockMap> | undefined;
+    doc.on('beforeTransaction', (transaction: Y.Transaction) => {
+      if (!(transaction.origin instanceof Y.UndoManager)) return;
+      const view = resolvedCache.get(doc) ?? liveBlockIdentities(doc, blockIdentityTypes);
+      undoAliases = new Map(); beforeUndo = new Set();
+      const visit = (list: Y.Array<BlockMap>) => { for (const block of list) { beforeUndo!.add(block); const alias = view.alias(block); if (alias) undoAliases!.set(blockInsertionIdentity(block), alias); const children = blockChildren(block); if (children) visit(children); } };
+      visit(rootBlocks(doc));
+    });
+    const textOnly = (transaction: Y.Transaction) => transaction.changed.size > 0 && [...transaction.changed.keys()].every(type => type instanceof Y.Text);
+    doc.on('beforeObserverCalls', (transaction: Y.Transaction) => { if (!textOnly(transaction)) resolvedCache.delete(doc); });
+    doc.on('afterTransaction', (transaction: Y.Transaction) => {
+      if (textOnly(transaction) || (!transaction.changed.size && !transaction.deleteSet.clients.size)) return;
+      if (transaction.origin instanceof Y.UndoManager && beforeUndo && undoAliases && identityWritable.get(doc) === true) {
+        const removed = new Map<string, Array<string | undefined>>();
+        for (const block of beforeUndo) if (block._item?.deleted) {
+          const alias = undoAliases.get(blockInsertionIdentity(block));
+          // Deleted Y.Map fields are retained by UndoManager but get() hides them.
+          const original = block._map.get('id')?.content.getContent()[0];
+          if (typeof original === 'string') { const copies = removed.get(original) ?? []; copies.push(alias); removed.set(original, copies); }
+        }
+        const restored = new Map<BlockMap, string>();
+        const visit = (list: Y.Array<BlockMap>) => { for (const block of list) { if (!beforeUndo!.has(block)) { const alias = removed.get(String(block.get('id')))?.shift(); if (alias) restored.set(block, alias); } const children = blockChildren(block); if (children) visit(children); } };
+        visit(rootBlocks(doc));
+        const historyItem = transaction.origin.currStackItem;
+        const identityForUndo = resolvedCache.get(doc) ?? liveBlockIdentities(doc, blockIdentityTypes);
+        if (historyItem) Y.iterateDeletedStructs(transaction, historyItem.deletions, source => {
+          if (!(source instanceof Y.Item) || source.parentSub !== null) return;
+          const original = source.content.getContent()[0];
+          if (!(original instanceof Y.Map)) return;
+          const alias = original._map.get('_a')?.content.getContent()[0] ?? identityForUndo.alias(original);
+          if (typeof alias !== 'string') return;
+          let item = source;
+          while (item.redone) item = Y.getItem(doc.store, item.redone);
+          const block = item.content.getContent()[0];
+          if (!item.deleted && block instanceof Y.Map && !restored.has(block)) restored.set(block, alias);
+        });
+        queueMicrotask(() => { if (!doc.isDestroyed && identityWritable.get(doc) === true) doc.transact(() => { for (const [block, alias] of restored) if (!block._item?.deleted && block.get('_a') !== alias) block.set('_a', alias); }, 'block-identity'); });
+        beforeUndo = undefined; undoAliases = undefined;
+      }
+      if (!pendingIdentity.get(doc)?.running) {
+        const view = liveBlockIdentities(doc, blockIdentityTypes);
+        resolvedCache.set(doc, view); queueIdentityRepair(doc, view);
+      }
+    });
+    doc.on('destroy', () => { const timer = pendingIdentity.get(doc)?.timer; if (timer) clearTimeout(timer); pendingIdentity.delete(doc); });
+  }
+  const cached = resolvedCache.get(doc);
+  if (cached && !doc._transaction) return cached;
+  const view = liveBlockIdentities(doc, blockIdentityTypes);
+  resolvedCache.set(doc, view);
+  queueIdentityRepair(doc, view);
+  return view;
+}
+
+/** Physical children, except deliberate concurrent constituent creation. */
+export function visibleBlocks(list: Y.Array<BlockMap>): BlockMap[] {
+  return list.doc ? resolvedBlocks(list.doc).blocks(list) as BlockMap[] : list.toArray();
+}
+
+export function blockParent(block: BlockMap): Y.Array<BlockMap> {
+  return block.parent as Y.Array<BlockMap>;
+}
+
+/** Walk logical children; report physical locations so edits target their owner. */
 export function* walkBlocks(list: Y.Array<BlockMap>): Generator<{block: BlockMap; parent: Y.Array<BlockMap>; index: number}> {
-  for (let i = 0; i < list.length; i += 1) {
-    const block = list.get(i);
-    yield {block, parent: list, index: i};
-    const children = blockChildren(block);
-    if (children) yield* walkBlocks(children);
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    for (let i = 0; i < list.length; i += 1) {
+      const block = list.get(i);
+      yield {block, parent: list, index: i};
+      const children = blockChildren(block);
+      if (children) yield* walkBlocks(children);
+    }
+
+  } else {
+
+    const view = list.doc ? resolvedBlocks(list.doc) : undefined;
+    function* walk(array: Y.Array<BlockMap>): Generator<{block: BlockMap; parent: Y.Array<BlockMap>; index: number}> {
+      const visible = view ? view.blocks(array) as BlockMap[] : array.toArray();
+      const indices = new Map<Y.Array<BlockMap>, Map<BlockMap, number>>();
+      for (let i = 0; i < visible.length; i++) {
+        const block = visible[i];
+        const parent = block.parent as Y.Array<BlockMap>;
+        let index = i;
+        if (view?.changed) {
+          if (!indices.has(parent)) indices.set(parent, new Map(parent.toArray().map((b, at) => [b, at])));
+          index = indices.get(parent)!.get(block)!;
+        }
+        yield {block, parent, index};
+        const children = blockChildren(block);
+        if (children) yield* walk(children);
+      }
+    }
+    yield* walk(list);
+
   }
 }
 
-/** Locate a block (and its parent array + index) by id anywhere in the doc. */
-export function findBlock(doc: Y.Doc, id: string): {block: BlockMap; parent: Y.Array<BlockMap>; index: number} | null {
-  for (const entry of walkBlocks(rootBlocks(doc))) {
-    if (blockId(entry.block) === id) return entry;
+/** Delete only the addressed identity (including its deliberate creation equivalents).
+ * Returns the number removed before a destination's physical insertion index. */
+function deleteBlockCopies(doc: Y.Doc, ids: ReadonlySet<string>, target?: Y.Array<BlockMap>, before = 0, view = resolvedBlocks(doc)): number {
+  const victims = new Map<Y.Array<BlockMap>, Set<BlockMap>>();
+  for (const id of ids) {
+    const block = view.node(id);
+    if (!block) continue;
+    for (const copy of view.copies(block) as BlockMap[]) {
+      const parent = copy.parent as Y.Array<BlockMap>;
+      const set = victims.get(parent) ?? new Set<BlockMap>();
+      set.add(copy); victims.set(parent, set);
+    }
   }
-  return null;
+  let shift = 0;
+  for (const [parent, blocks] of victims) {
+    const raw = parent.toArray();
+    for (let i = raw.length - 1; i >= 0; i--) if (blocks.has(raw[i])) {
+      if (parent === target && i < before) shift++;
+      parent.delete(i, 1);
+    }
+  }
+  return shift;
+}
+
+/** Replace the addressed container children. */
+export function replaceBlockChildren(doc: Y.Doc, block: BlockMap, children: NewBlock[]): void {
+  const list = blockChildren(block)!;
+  doc.transact(() => {
+    deleteBlockCopies(doc, new Set(visibleBlocks(list).map(blockId)));
+    list.insert(0, children.map(makeBlock));
+  }, 'local');
+}
+
+/** Locate a live block and its physical storage location. */
+export function findBlock(doc: Y.Doc, id: string): {block: BlockMap; parent: Y.Array<BlockMap>; index: number} | null {
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    for (const entry of walkBlocks(rootBlocks(doc))) {
+      if (blockId(entry.block) === id) return entry;
+    }
+    return null;
+
+  } else {
+
+    const block = resolvedBlocks(doc).node(id) as BlockMap | undefined;
+    if (!block) return null;
+    const parent = block.parent as Y.Array<BlockMap>;
+    return {block, parent, index: parent.toArray().indexOf(block)};
+
+  }
 }
 
 // ── Mutations ────────────────────────────────────────────────────────────────
@@ -294,15 +585,31 @@ export function cloneBlock(b: BlockMap, freshIds = false): BlockMap {
 }
 
 function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
-  const json = blockToJSON(b);
-  const strip = (node: BlockJSON): NewBlock => ({
-    id: freshIds ? undefined : node.id,
-    type: node.type,
-    text: node.text,
-    props: node.props,
-    children: node.children?.map(strip),
-  });
-  return strip(json);
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const json = blockToJSON(b);
+    const strip = (node: BlockJSON): NewBlock => ({
+      id: freshIds ? undefined : node.id,
+      type: node.type,
+      text: node.text,
+      props: node.props,
+      children: node.children?.map(strip),
+    });
+    return strip(json);
+
+  } else {
+
+    const view = b.doc ? resolvedBlocks(b.doc) : undefined;
+    const strip = (json: BlockJSON, node?: BlockMap): NewBlock => ({...json,
+      // Synthetic table void cells have no physical node or lineage metadata.
+      id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
+      [identityAlias]: freshIds || !node ? undefined : view?.alias(node),
+      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,
+      children: json.children?.map(child => strip(child, view?.node(child.id) as BlockMap)),
+    });
+    return strip(projectBlock(b, view), b);
+
+  }
 }
 
 export function insertBlock(doc: Y.Doc, parent: Y.Array<BlockMap>, index: number, input: NewBlock): string {
@@ -315,12 +622,25 @@ export function insertBlock(doc: Y.Doc, parent: Y.Array<BlockMap>, index: number
 }
 
 export function removeBlock(doc: Y.Doc, id: string): void {
-  doc.transact(() => {
-    const found = findBlock(doc, id);
-    if (found) found.parent.delete(found.index, 1);
-    pruneEmptyContainers(doc);
-    ensureNotEmpty(doc);
-  }, 'local');
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    doc.transact(() => {
+      const found = findBlock(doc, id);
+      if (found) found.parent.delete(found.index, 1);
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  } else {
+
+    doc.transact(() => {
+      const found = findBlock(doc, id);
+      if (found) deleteBlockCopies(doc, new Set([id]));
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  }
 }
 
 /**
@@ -329,27 +649,54 @@ export function removeBlock(doc: Y.Doc, id: string): void {
  * `toIndex` is interpreted against the array *before* removing the moved block.
  */
 export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null, toIndex: number): void {
-  doc.transact(() => {
-    const found = findBlock(doc, id);
-    if (!found) return;
-    const target = targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
-    if (!target) return;
-    // Forbid dropping a container into itself/descendants.
-    if (targetParentId !== null) {
-      for (const entry of walkBlocks(blockChildren(found.block) ?? new Y.Array<BlockMap>())) {
-        if (blockId(entry.block) === targetParentId) return;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    doc.transact(() => {
+      const found = findBlock(doc, id);
+      if (!found) return;
+      const target = targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
+      if (!target) return;
+      // Forbid dropping a container into itself/descendants.
+      if (targetParentId !== null) {
+        for (const entry of walkBlocks(blockChildren(found.block) ?? new Y.Array<BlockMap>())) {
+          if (blockId(entry.block) === targetParentId) return;
+        }
+        if (targetParentId === id) return;
       }
-      if (targetParentId === id) return;
-    }
-    const clone = cloneBlock(found.block);
-    const sameParent = found.parent === target;
-    found.parent.delete(found.index, 1);
-    let at = toIndex;
-    if (sameParent && found.index < toIndex) at -= 1;
-    target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
-    pruneEmptyContainers(doc);
-    ensureNotEmpty(doc);
-  }, 'local');
+      const clone = cloneBlock(found.block);
+      const sameParent = found.parent === target;
+      found.parent.delete(found.index, 1);
+      let at = toIndex;
+      if (sameParent && found.index < toIndex) at -= 1;
+      target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  } else {
+
+    doc.transact(() => {
+      const view = resolvedBlocks(doc);
+      const block = view.node(id) as BlockMap | undefined;
+      const found = block ? {block, parent: block.parent as Y.Array<BlockMap>, index: (block.parent as Y.Array<BlockMap>).toArray().indexOf(block)} : null;
+      if (!found) return;
+      const target = targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
+      if (!target) return;
+      // Forbid dropping a container into itself/descendants.
+      if (targetParentId !== null) {
+        for (const entry of walkBlocks(blockChildren(found.block) ?? new Y.Array<BlockMap>())) {
+          if (blockId(entry.block) === targetParentId) return;
+        }
+        if (targetParentId === id) return;
+      }
+      const clone = cloneBlock(found.block);
+      const at = toIndex - deleteBlockCopies(doc, new Set([id]), target, toIndex, view);
+      target.insert(Math.max(0, Math.min(at, target.length)), [clone]);
+      if (view.hasLayout) pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  }
 }
 
 /**
@@ -405,79 +752,158 @@ export function orderedTopMost(doc: Y.Doc, ids: Iterable<string>): string[] {
  *    can't nest into itself) — the guard is applied per moved block.
  */
 export function moveBlocks(doc: Y.Doc, ids: Iterable<string>, targetParentId: string | null, toIndex: number): void {
-  doc.transact(() => {
-    const target =
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    doc.transact(() => {
+      const target =
       targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
-    if (!target) return;
+      if (!target) return;
 
-    // Top-most, document-ordered, target-safe movers.
-    const moving = orderedTopMost(doc, ids).filter((id) => {
-      if (targetParentId === null) return true;
-      if (id === targetParentId) return false;
-      const found = findBlock(doc, id);
-      if (!found) return false;
-      // Refuse dropping a container into its own subtree.
-      const children = blockChildren(found.block);
-      if (children) {
-        for (const entry of walkBlocks(children)) {
-          if (blockId(entry.block) === targetParentId) return false;
+      // Top-most, document-ordered, target-safe movers.
+      const moving = orderedTopMost(doc, ids).filter((id) => {
+        if (targetParentId === null) return true;
+        if (id === targetParentId) return false;
+        const found = findBlock(doc, id);
+        if (!found) return false;
+        // Refuse dropping a container into its own subtree.
+        const children = blockChildren(found.block);
+        if (children) {
+          for (const entry of walkBlocks(children)) {
+            if (blockId(entry.block) === targetParentId) return false;
+          }
         }
+        return true;
+      });
+      if (moving.length === 0) return;
+
+      // Snapshot the movers (clone off still-attached maps) and count how many sit
+      // in the target array before the insertion point — each opens a one-slot gap
+      // once removed, so the effective insert index shifts left by that many.
+      const clones: BlockMap[] = [];
+      let shift = 0;
+      for (const id of moving) {
+        const found = findBlock(doc, id);
+        if (!found) continue;
+        if (found.parent === target && found.index < toIndex) shift += 1;
+        clones.push(cloneBlock(found.block));
       }
-      return true;
-    });
-    if (moving.length === 0) return;
 
-    // Snapshot the movers (clone off still-attached maps) and count how many sit
-    // in the target array before the insertion point — each opens a one-slot gap
-    // once removed, so the effective insert index shifts left by that many.
-    const clones: BlockMap[] = [];
-    let shift = 0;
-    for (const id of moving) {
-      const found = findBlock(doc, id);
-      if (!found) continue;
-      if (found.parent === target && found.index < toIndex) shift += 1;
-      clones.push(cloneBlock(found.block));
-    }
+      // Remove each mover (re-find by id — earlier deletes shift indices).
+      for (const id of moving) {
+        const found = findBlock(doc, id);
+        if (found) found.parent.delete(found.index, 1);
+      }
 
-    // Remove each mover (re-find by id — earlier deletes shift indices).
-    for (const id of moving) {
-      const found = findBlock(doc, id);
-      if (found) found.parent.delete(found.index, 1);
-    }
+      const at = Math.max(0, Math.min(toIndex - shift, target.length));
+      target.insert(at, clones);
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
 
-    const at = Math.max(0, Math.min(toIndex - shift, target.length));
-    target.insert(at, clones);
-    pruneEmptyContainers(doc);
-    ensureNotEmpty(doc);
-  }, 'local');
+  } else {
+
+    ids = [...ids];
+    doc.transact(() => {
+      const target =
+      targetParentId === null ? rootBlocks(doc) : blockChildren(findBlock(doc, targetParentId)?.block as BlockMap);
+      if (!target) return;
+
+      // Top-most, document-ordered, target-safe movers.
+      const moving = orderedTopMost(doc, ids).filter((id) => {
+        if (targetParentId === null) return true;
+        if (id === targetParentId) return false;
+        const found = findBlock(doc, id);
+        if (!found) return false;
+        // Refuse dropping a container into its own subtree.
+        const children = blockChildren(found.block);
+        if (children) {
+          for (const entry of walkBlocks(children)) {
+            if (blockId(entry.block) === targetParentId) return false;
+          }
+        }
+        return true;
+      });
+      if (moving.length === 0) return;
+
+      // Snapshot the movers (clone off still-attached maps) and count how many sit
+      // in the target array before the insertion point — each opens a one-slot gap
+      // once removed, so the effective insert index shifts left by that many.
+      const clones: BlockMap[] = [];
+      for (const id of moving) {
+        const found = findBlock(doc, id);
+        if (!found) continue;
+        clones.push(cloneBlock(found.block));
+      }
+
+      const shift = deleteBlockCopies(doc, new Set(moving), target, toIndex);
+
+      const at = Math.max(0, Math.min(toIndex - shift, target.length));
+      target.insert(at, clones);
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  }
 }
 
 /** Tab into a preceding toggle; Shift+Tab (or first-child Backspace) out. */
 export function nestInToggle(doc: Y.Doc, id: string, outdent = false): boolean {
-  const found = findBlock(doc, id);
-  if (!found) return false;
-  const owner = parentBlockOf(doc, found.parent);
-  if (outdent) {
-    if (!owner || blockType(owner) !== 'togglelist') return false;
-    const parent = findBlock(doc, blockId(owner))!;
-    const grandparent = parentBlockOf(doc, parent.parent);
-    moveBlocks(doc, found.parent.toArray().slice(found.index).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const found = findBlock(doc, id);
+    if (!found) return false;
+    const owner = parentBlockOf(doc, found.parent);
+    if (outdent) {
+      if (!owner || blockType(owner) !== 'togglelist') return false;
+      const parent = findBlock(doc, blockId(owner))!;
+      const grandparent = parentBlockOf(doc, parent.parent);
+      moveBlocks(doc, found.parent.toArray().slice(found.index).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
+      return true;
+    }
+    const previous = found.index > 0 ? found.parent.get(found.index - 1) : null;
+    if (!previous || blockType(previous) !== 'togglelist') return false;
+    let depth = 1; // The preceding toggle becomes the immediate parent.
+    let ancestor = owner;
+    while (ancestor) {
+      if (blockType(ancestor) === 'togglelist') depth += 1;
+      ancestor = parentBlockOf(doc, findBlock(doc, blockId(ancestor))!.parent);
+    }
+    if (depth > 4) return false;
+    doc.transact(() => {
+      setBlockProp(previous, 'collapsed', false);
+      moveBlocks(doc, [id], blockId(previous), blockChildren(previous)!.length);
+    }, 'local');
     return true;
+
+  } else {
+
+    const found = findBlock(doc, id);
+    if (!found) return false;
+    const owner = parentBlockOf(doc, found.parent);
+    if (outdent) {
+      if (!owner || blockType(owner) !== 'togglelist') return false;
+      const parent = findBlock(doc, blockId(owner))!;
+      const grandparent = parentBlockOf(doc, parent.parent);
+      moveBlocks(doc, visibleBlocks(found.parent).slice(visibleBlocks(found.parent).indexOf(found.block)).map(blockId), grandparent ? blockId(grandparent) : null, parent.index + 1);
+      return true;
+    }
+    const siblings = visibleBlocks(found.parent);
+    const previous = siblings[siblings.indexOf(found.block) - 1];
+    if (!previous || blockType(previous) !== 'togglelist') return false;
+    let depth = 1; // The preceding toggle becomes the immediate parent.
+    let ancestor = owner;
+    while (ancestor) {
+      if (blockType(ancestor) === 'togglelist') depth += 1;
+      ancestor = parentBlockOf(doc, findBlock(doc, blockId(ancestor))!.parent);
+    }
+    if (depth > 4) return false;
+    doc.transact(() => {
+      setBlockProp(previous, 'collapsed', false);
+      moveBlocks(doc, [id], blockId(previous), blockChildren(previous)!.length);
+    }, 'local');
+    return true;
+
   }
-  const previous = found.index > 0 ? found.parent.get(found.index - 1) : null;
-  if (!previous || blockType(previous) !== 'togglelist') return false;
-  let depth = 1; // The preceding toggle becomes the immediate parent.
-  let ancestor = owner;
-  while (ancestor) {
-    if (blockType(ancestor) === 'togglelist') depth += 1;
-    ancestor = parentBlockOf(doc, findBlock(doc, blockId(ancestor))!.parent);
-  }
-  if (depth > 4) return false;
-  doc.transact(() => {
-    setBlockProp(previous, 'collapsed', false);
-    moveBlocks(doc, [id], blockId(previous), blockChildren(previous)!.length);
-  }, 'local');
-  return true;
 }
 
 /** Split a text block at `offset`: the tail (text + attrs) becomes a new block below. */
@@ -523,38 +949,82 @@ export function splitBlock(doc: Y.Doc, id: string, offset: number, newType?: Blo
  * Returns the previous block's id and its pre-merge length (caret target).
  */
 export function mergeWithPrevious(doc: Y.Doc, id: string): {id: string; offset: number} | null {
-  let result: {id: string; offset: number} | null = null;
-  doc.transact(() => {
-    const found = findBlock(doc, id);
-    if (!found || found.index === 0) return;
-    const prev = found.parent.get(found.index - 1);
-    const prevText = blockText(prev);
-    const text = blockText(found.block);
-    if (!prevText || !text) return;
-    if (blockType(prev) === 'togglelist' && !blockProp(prev, 'collapsed') && blockChildren(prev)?.length) {
-      if (nestInToggle(doc, id)) result = {id, offset: 0};
-      return;
-    }
-    const offset = prevText.length;
-    const delta = text.toDelta() as {insert: string; attributes?: InlineAttrs}[];
-    let at = offset;
-    for (const op of delta) {
-      prevText.insert(at, op.insert, op.attributes ?? {});
-      at += op.insert.length;
-    }
-    found.parent.delete(found.index, 1);
-    result = {id: blockId(prev), offset};
-  }, 'local');
-  return result;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    let result: {id: string; offset: number} | null = null;
+    doc.transact(() => {
+      const found = findBlock(doc, id);
+      if (!found || found.index === 0) return;
+      const prev = found.parent.get(found.index - 1);
+      const prevText = blockText(prev);
+      const text = blockText(found.block);
+      if (!prevText || !text) return;
+      if (blockType(prev) === 'togglelist' && !blockProp(prev, 'collapsed') && blockChildren(prev)?.length) {
+        if (nestInToggle(doc, id)) result = {id, offset: 0};
+        return;
+      }
+      const offset = prevText.length;
+      const delta = text.toDelta() as {insert: string; attributes?: InlineAttrs}[];
+      let at = offset;
+      for (const op of delta) {
+        prevText.insert(at, op.insert, op.attributes ?? {});
+        at += op.insert.length;
+      }
+      found.parent.delete(found.index, 1);
+      result = {id: blockId(prev), offset};
+    }, 'local');
+    return result;
+
+  } else {
+
+    let result: {id: string; offset: number} | null = null;
+    doc.transact(() => {
+      const found = findBlock(doc, id);
+      if (!found) return;
+      const siblings = visibleBlocks(blockParent(found.block));
+      const prev = siblings[siblings.indexOf(found.block) - 1];
+      if (!prev) return;
+      const prevText = blockText(prev);
+      const text = blockText(found.block);
+      if (!prevText || !text) return;
+      if (blockType(prev) === 'togglelist' && !blockProp(prev, 'collapsed') && blockChildren(prev) && visibleBlocks(blockChildren(prev)!).length) {
+        if (nestInToggle(doc, id)) result = {id, offset: 0};
+        return;
+      }
+      const offset = prevText.length;
+      const delta = text.toDelta() as {insert: string; attributes?: InlineAttrs}[];
+      let at = offset;
+      for (const op of delta) {
+        prevText.insert(at, op.insert, op.attributes ?? {});
+        at += op.insert.length;
+      }
+      deleteBlockCopies(doc, new Set([id]));
+      result = {id: blockId(prev), offset};
+    }, 'local');
+    return result;
+
+  }
 }
 
 /** Lift a toggle's children into its containing array, preserving order. */
 function unwrapToggleChildren(block: BlockMap): void {
-  const parent = block.parent as Y.Array<BlockMap>;
-  const index = parent.toArray().indexOf(block);
-  const children = blockChildren(block);
-  if (children?.length) parent.insert(index + 1, children.toArray().map(child => cloneBlock(child)));
-  block.delete('children');
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const parent = block.parent as Y.Array<BlockMap>;
+    const index = parent.toArray().indexOf(block);
+    const children = blockChildren(block);
+    if (children?.length) parent.insert(index + 1, children.toArray().map(child => cloneBlock(child)));
+    block.delete('children');
+
+  } else {
+
+    const parent = block.parent as Y.Array<BlockMap>;
+    const index = parent.toArray().indexOf(block);
+    const children = blockChildren(block);
+    if (children?.length) parent.insert(index + 1, visibleBlocks(children).map(child => cloneBlock(child)));
+    block.delete('children');
+
+  }
 }
 
 /** Change a block's type in place (keeps text); optional props patch. */
@@ -707,44 +1177,102 @@ function distributeSpans(columns: Y.Array<BlockMap>): void {
  * instead (2 → 3 → … columns by dropping beside, up to {@link MAX_COLUMNS}).
  */
 export function dropBeside(doc: Y.Doc, movedId: string, targetId: string, side: 'left' | 'right'): void {
-  doc.transact(() => {
-    const moved = findBlock(doc, movedId);
-    const target = findBlock(doc, targetId);
-    if (!moved || !target || movedId === targetId) return;
-    if (blockType(moved.block) === 'columns' || blockType(moved.block) === 'column') return;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    doc.transact(() => {
+      const moved = findBlock(doc, movedId);
+      const target = findBlock(doc, targetId);
+      if (!moved || !target || movedId === targetId) return;
+      if (blockType(moved.block) === 'columns' || blockType(moved.block) === 'column') return;
 
-    const movedJson = toJSONWithIds(moved.block, false);
-    // The target sits inside a column → add a sibling column (cap at 4).
-    const parentBlock = parentBlockOf(doc, target.parent);
-    if (parentBlock && blockType(parentBlock) === 'column') {
-      const columnsBlock = parentBlockOf(doc, findBlock(doc, blockId(parentBlock))!.parent);
-      const columns = columnsBlock ? blockChildren(columnsBlock) : undefined;
-      if (!columnsBlock || !columns || columns.length >= MAX_COLUMNS) return;
-      const colIndex = indexOfBlock(columns, blockId(parentBlock));
+      const movedJson = toJSONWithIds(moved.block, false);
+      // The target sits inside a column → add a sibling column (cap at 4).
+      const parentBlock = parentBlockOf(doc, target.parent);
+      if (parentBlock && blockType(parentBlock) === 'column') {
+        const columnsBlock = parentBlockOf(doc, findBlock(doc, blockId(parentBlock))!.parent);
+        const columns = columnsBlock ? blockChildren(columnsBlock) : undefined;
+        if (!columnsBlock || !columns || columns.length >= MAX_COLUMNS) return;
+        const colIndex = indexOfBlock(columns, blockId(parentBlock));
+        moved.parent.delete(moved.index, 1);
+        const at = side === 'left' ? colIndex : colIndex + 1;
+        columns.insert(at, [makeBlock({type: 'column', children: [movedJson]})]);
+        distributeSpans(columns); // even out the widths as the layout grows
+        pruneEmptyContainers(doc);
+        ensureNotEmpty(doc);
+        return;
+      }
+
+      // Wrap target + moved in a fresh 2-column layout (re-find after delete).
       moved.parent.delete(moved.index, 1);
-      const at = side === 'left' ? colIndex : colIndex + 1;
-      columns.insert(at, [makeBlock({type: 'column', children: [movedJson]})]);
-      distributeSpans(columns); // even out the widths as the layout grows
+      const target2 = findBlock(doc, targetId);
+      if (!target2) return;
+      const targetJson = toJSONWithIds(target2.block, false);
+      const cols: NewBlock[] = [
+        {type: 'column', children: [side === 'left' ? movedJson : targetJson]},
+        {type: 'column', children: [side === 'left' ? targetJson : movedJson]},
+      ];
+      const layout = makeBlock({type: 'columns', children: cols});
+      target2.parent.delete(target2.index, 1);
+      target2.parent.insert(target2.index, [layout]);
       pruneEmptyContainers(doc);
       ensureNotEmpty(doc);
-      return;
-    }
+    }, 'local');
 
-    // Wrap target + moved in a fresh 2-column layout (re-find after delete).
-    moved.parent.delete(moved.index, 1);
-    const target2 = findBlock(doc, targetId);
-    if (!target2) return;
-    const targetJson = toJSONWithIds(target2.block, false);
-    const cols: NewBlock[] = [
-      {type: 'column', children: [side === 'left' ? movedJson : targetJson]},
-      {type: 'column', children: [side === 'left' ? targetJson : movedJson]},
-    ];
-    const layout = makeBlock({type: 'columns', children: cols});
-    target2.parent.delete(target2.index, 1);
-    target2.parent.insert(target2.index, [layout]);
-    pruneEmptyContainers(doc);
-    ensureNotEmpty(doc);
-  }, 'local');
+  } else {
+
+    doc.transact(() => {
+      const moved = findBlock(doc, movedId);
+      const target = findBlock(doc, targetId);
+      if (!moved || !target || movedId === targetId) return;
+      if (blockType(moved.block) === 'columns' || blockType(moved.block) === 'column') return;
+
+      // Identity resolution can select a different copy from main's first raw
+      // match. If that copy contains the destination, moving it would delete
+      // the destination array before insertion. Refuse this ambiguous drop.
+      // Keep the pre-existing non-conflict move/descendant contract separate.
+      for (let parent: unknown = target.block.parent; parent; parent = (parent as {parent?: unknown}).parent) {
+        if (parent !== moved.block) continue;
+        for (const {block} of walkBlocks(rootBlocks(doc))) {
+          if ((block !== moved.block && block.get('id') === moved.block.get('id')) ||
+              (block !== target.block && block.get('id') === target.block.get('id'))) return;
+        }
+        break;
+      }
+
+      const movedJson = toJSONWithIds(moved.block, false);
+      // The target sits inside a column → add a sibling column (cap at 4).
+      const parentBlock = parentBlockOf(doc, target.parent);
+      if (parentBlock && blockType(parentBlock) === 'column') {
+        const columnsBlock = parentBlockOf(doc, findBlock(doc, blockId(parentBlock))!.parent);
+        const columns = columnsBlock ? blockChildren(columnsBlock) : undefined;
+        if (!columnsBlock || !columns || columns.length >= MAX_COLUMNS) return;
+        const colIndex = indexOfBlock(columns, blockId(parentBlock));
+        deleteBlockCopies(doc, new Set([movedId]));
+        const at = side === 'left' ? colIndex : colIndex + 1;
+        columns.insert(at, [makeBlock({type: 'column', children: [movedJson]})]);
+        distributeSpans(columns); // even out the widths as the layout grows
+        pruneEmptyContainers(doc);
+        ensureNotEmpty(doc);
+        return;
+      }
+
+      // Wrap target + moved in a fresh 2-column layout (re-find after delete).
+      deleteBlockCopies(doc, new Set([movedId]));
+      const target2 = findBlock(doc, targetId);
+      if (!target2) return;
+      const targetJson = toJSONWithIds(target2.block, false);
+      const cols: NewBlock[] = [
+        {type: 'column', children: [side === 'left' ? movedJson : targetJson]},
+        {type: 'column', children: [side === 'left' ? targetJson : movedJson]},
+      ];
+      const layout = makeBlock({type: 'columns', children: cols});
+      const targetIndex = target2.index - deleteBlockCopies(doc, new Set([targetId]), target2.parent, target2.index);
+      target2.parent.insert(targetIndex, [layout]);
+      pruneEmptyContainers(doc);
+      ensureNotEmpty(doc);
+    }, 'local');
+
+  }
 }
 
 /**
@@ -770,6 +1298,9 @@ export function enclosingBlock(
 
 /** The block whose `children` array is `arr`, or null for the root list. */
 export function parentBlockOf(doc: Y.Doc, arr: Y.Array<BlockMap>): BlockMap | null {
+  if (!__OB_SAFE_EXPORT_VIEWER__ && arr.parent instanceof Y.Map) {
+    return arr.parent;
+  }
   if (arr === rootBlocks(doc)) return null;
   for (const entry of walkBlocks(rootBlocks(doc))) {
     if (blockChildren(entry.block) === arr) return entry.block;
@@ -784,40 +1315,82 @@ function indexOfBlock(arr: Y.Array<BlockMap>, id: string): number {
 
 /** Delete every CRDT element carrying one logical block id (concurrent idempotent materialisation may create twins). */
 function deleteBlocksById(arr: Y.Array<BlockMap>, id: string): void {
+  if (!__OB_SAFE_EXPORT_VIEWER__ && arr.doc) {
+    deleteBlockCopies(arr.doc, new Set([id]));
+    return;
+  }
   for (let i = arr.length - 1; i >= 0; i -= 1) if (blockId(arr.get(i)) === id) arr.delete(i, 1);
 }
 
 /** Drop empty columns; unwrap single-column layouts; drop empty layouts. */
 export function pruneEmptyContainers(doc: Y.Doc): void {
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const entry of walkBlocks(rootBlocks(doc))) {
-      const type = blockType(entry.block);
-      if (type === 'column' && (blockChildren(entry.block)?.length ?? 0) === 0) {
-        entry.parent.delete(entry.index, 1);
-        changed = true;
-        break;
-      }
-      if (type === 'columns') {
-        const cols = blockChildren(entry.block)!;
-        if (cols.length === 0) {
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const entry of walkBlocks(rootBlocks(doc))) {
+        const type = blockType(entry.block);
+        if (type === 'column' && (blockChildren(entry.block)?.length ?? 0) === 0) {
           entry.parent.delete(entry.index, 1);
           changed = true;
           break;
         }
-        if (cols.length === 1) {
+        if (type === 'columns') {
+          const cols = blockChildren(entry.block)!;
+          if (cols.length === 0) {
+            entry.parent.delete(entry.index, 1);
+            changed = true;
+            break;
+          }
+          if (cols.length === 1) {
           // Unwrap: hoist the lone column's blocks in place of the layout.
-          const inner = blockChildren(cols.get(0))!;
-          const hoisted: BlockMap[] = [];
-          for (let i = 0; i < inner.length; i += 1) hoisted.push(cloneBlock(inner.get(i)));
-          entry.parent.delete(entry.index, 1);
-          entry.parent.insert(entry.index, hoisted);
-          changed = true;
-          break;
+            const inner = blockChildren(cols.get(0))!;
+            const hoisted: BlockMap[] = [];
+            for (let i = 0; i < inner.length; i += 1) hoisted.push(cloneBlock(inner.get(i)));
+            entry.parent.delete(entry.index, 1);
+            entry.parent.insert(entry.index, hoisted);
+            changed = true;
+            break;
+          }
         }
       }
     }
+
+  } else {
+
+    if (!resolvedBlocks(doc).hasLayout) return;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const entry of walkBlocks(rootBlocks(doc))) {
+        const type = blockType(entry.block);
+        if (type === 'column' && (!blockChildren(entry.block) || visibleBlocks(blockChildren(entry.block)!).length === 0)) {
+          entry.parent.delete(entry.index, 1);
+          changed = true;
+          break;
+        }
+        if (type === 'columns') {
+          const cols = visibleBlocks(blockChildren(entry.block)!);
+          if (cols.length === 0) {
+            entry.parent.delete(entry.index, 1);
+            changed = true;
+            break;
+          }
+          if (cols.length === 1) {
+          // Unwrap: hoist the lone column's blocks in place of the layout.
+            const inner = blockChildren(cols[0])!;
+            const hoisted: BlockMap[] = [];
+            for (const child of visibleBlocks(inner)) hoisted.push(cloneBlock(child));
+            entry.parent.delete(entry.index, 1);
+            entry.parent.insert(entry.index, hoisted);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
   }
 }
 
@@ -971,60 +1544,121 @@ export interface TableGrid {
 }
 
 export function tableGrid(table: BlockMap): TableGrid {
-  const rowsArr = blockChildren(table);
-  const rawRows: BlockMap[] = rowsArr ? [...rowsArr] : [];
-  const columns = tableColumns(table);
-  const keyed = columns.length > 0;
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const rowsArr = blockChildren(table);
+    const rawRows: BlockMap[] = rowsArr ? [...rowsArr] : [];
+    const columns = tableColumns(table);
+    const keyed = columns.length > 0;
 
-  // Rows: keyed rows by (ord, id); keyless rows keep array order, after all
-  // keyed rows (a transient mid-merge state — migration backfills them).
-  const rows = rawRows
-    .map((b, i) => ({b, i, k: rowOrd(b)}))
-    .sort((x, y) => {
-      if (x.k !== null && y.k !== null) {
-        if (x.k !== y.k) return x.k < y.k ? -1 : 1;
-        const xi = blockId(x.b);
-        const yi = blockId(y.b);
-        if (xi !== yi) return xi < yi ? -1 : 1;
+    // Rows: keyed rows by (ord, id); keyless rows keep array order, after all
+    // keyed rows (a transient mid-merge state — migration backfills them).
+    const rows = rawRows
+      .map((b, i) => ({b, i, k: rowOrd(b)}))
+      .sort((x, y) => {
+        if (x.k !== null && y.k !== null) {
+          if (x.k !== y.k) return x.k < y.k ? -1 : 1;
+          const xi = blockId(x.b);
+          const yi = blockId(y.b);
+          if (xi !== yi) return xi < yi ? -1 : 1;
+          return x.i - y.i;
+        }
+        if (x.k !== null) return -1;
+        if (y.k !== null) return 1;
         return x.i - y.i;
-      }
-      if (x.k !== null) return -1;
-      if (y.k !== null) return 1;
-      return x.i - y.i;
-    })
-    .map((e) => e.b);
+      })
+      .map((e) => e.b);
 
-  const colIndex = new Map(columns.map((c, i) => [c.id, i]));
-  const cells: (BlockMap | null)[][] = rows.map((row) => {
-    const raw: BlockMap[] = blockChildren(row) ? [...blockChildren(row)!] : [];
-    if (!keyed) return raw; // legacy: pure positional, byte-identical render
-    const slots: (BlockMap | null)[] = columns.map(() => null);
-    const loose: BlockMap[] = [];
-    for (const cell of raw) {
-      const col = cellCol(cell);
-      if (col === null) {
-        loose.push(cell); // legacy-peer cell: binds positionally below
-      } else {
-        const idx = colIndex.get(col);
-        if (idx === undefined) continue; // column deleted concurrently → hidden
-        if (slots[idx] === null) slots[idx] = cell;
-        // Two peers may materialise the SAME deterministic split cell at once.
-        // Treat equal block ids as one logical cell; a genuinely different
-        // duplicate binding remains loose/visible per the TBL-1 repair contract.
-        else if (blockId(slots[idx]!) !== blockId(cell)) loose.push(cell);
+    const colIndex = new Map(columns.map((c, i) => [c.id, i]));
+    const cells: (BlockMap | null)[][] = rows.map((row) => {
+      const raw: BlockMap[] = blockChildren(row) ? [...blockChildren(row)!] : [];
+      if (!keyed) return raw; // legacy: pure positional, byte-identical render
+      const slots: (BlockMap | null)[] = columns.map(() => null);
+      const loose: BlockMap[] = [];
+      for (const cell of raw) {
+        const col = cellCol(cell);
+        if (col === null) {
+          loose.push(cell); // legacy-peer cell: binds positionally below
+        } else {
+          const idx = colIndex.get(col);
+          if (idx === undefined) continue; // column deleted concurrently → hidden
+          if (slots[idx] === null) slots[idx] = cell;
+          // Two peers may materialise the SAME deterministic split cell at once.
+          // Treat equal block ids as one logical cell; a genuinely different
+          // duplicate binding remains loose/visible per the TBL-1 repair contract.
+          else if (blockId(slots[idx]!) !== blockId(cell)) loose.push(cell);
+        }
       }
-    }
-    let s = 0;
-    for (const cell of loose) {
-      while (s < slots.length && slots[s] !== null) s += 1;
-      if (s < slots.length) slots[s] = cell;
-      else slots.push(cell);
-    }
-    return slots;
-  });
+      let s = 0;
+      for (const cell of loose) {
+        while (s < slots.length && slots[s] !== null) s += 1;
+        if (s < slots.length) slots[s] = cell;
+        else slots.push(cell);
+      }
+      return slots;
+    });
 
-  const width = cells.reduce((m, r) => Math.max(m, r.length), 0);
-  return {keyed, rows, colIds: columns.map((c) => c.id), cells, width};
+    const width = cells.reduce((m, r) => Math.max(m, r.length), 0);
+    return {keyed, rows, colIds: columns.map((c) => c.id), cells, width};
+
+  } else {
+
+    const rowsArr = blockChildren(table);
+    const rawRows: BlockMap[] = rowsArr ? visibleBlocks(rowsArr) : [];
+    const columns = tableColumns(table);
+    const keyed = columns.length > 0;
+
+    // Rows: keyed rows by (ord, id); keyless rows keep array order, after all
+    // keyed rows (a transient mid-merge state — migration backfills them).
+    const rows = rawRows
+      .map((b, i) => ({b, i, k: rowOrd(b)}))
+      .sort((x, y) => {
+        if (x.k !== null && y.k !== null) {
+          if (x.k !== y.k) return x.k < y.k ? -1 : 1;
+          const xi = blockId(x.b);
+          const yi = blockId(y.b);
+          if (xi !== yi) return xi < yi ? -1 : 1;
+          return x.i - y.i;
+        }
+        if (x.k !== null) return -1;
+        if (y.k !== null) return 1;
+        return x.i - y.i;
+      })
+      .map((e) => e.b);
+
+    const colIndex = new Map(columns.map((c, i) => [c.id, i]));
+    const cells: (BlockMap | null)[][] = rows.map((row) => {
+      const raw: BlockMap[] = blockChildren(row) ? visibleBlocks(blockChildren(row)!) : [];
+      if (!keyed) return raw; // legacy: pure positional, byte-identical render
+      const slots: (BlockMap | null)[] = columns.map(() => null);
+      const loose: BlockMap[] = [];
+      for (const cell of raw) {
+        const col = cellCol(cell);
+        if (col === null) {
+          loose.push(cell); // legacy-peer cell: binds positionally below
+        } else {
+          const idx = colIndex.get(col);
+          if (idx === undefined) continue; // column deleted concurrently → hidden
+          if (slots[idx] === null) slots[idx] = cell;
+          // Two peers may materialise the SAME deterministic split cell at once.
+          // Treat equal block ids as one logical cell; a genuinely different
+          // duplicate binding remains loose/visible per the TBL-1 repair contract.
+          else if (blockId(slots[idx]!) !== blockId(cell)) loose.push(cell);
+        }
+      }
+      let s = 0;
+      for (const cell of loose) {
+        while (s < slots.length && slots[s] !== null) s += 1;
+        if (s < slots.length) slots[s] = cell;
+        else slots.push(cell);
+      }
+      return slots;
+    });
+
+    const width = cells.reduce((m, r) => Math.max(m, r.length), 0);
+    return {keyed, rows, colIds: columns.map((c) => c.id), cells, width};
+
+  }
 }
 
 /**
@@ -1035,73 +1669,147 @@ export function tableGrid(table: BlockMap): TableGrid {
  * keys/bindings so the current render order is preserved. Idempotent.
  */
 function ensureTableOrderInTx(table: BlockMap): void {
-  const rowsArr = blockChildren(table);
-  const rawRows: BlockMap[] = rowsArr ? [...rowsArr] : [];
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const rowsArr = blockChildren(table);
+    const rawRows: BlockMap[] = rowsArr ? [...rowsArr] : [];
 
-  if (tableColumns(table).length === 0) {
+    if (tableColumns(table).length === 0) {
     // Full migration — deterministic so concurrent migrations converge.
-    const width = Math.max(1, ...rawRows.map((r) => blockChildren(r)?.length ?? 0));
-    const colIds = Array.from({length: width}, (_, i) => `c${i}`);
-    const colKeys = keysBetween(null, null, width);
-    colIds.forEach((id, i) => setBlockProp(table, TABLE_COL_PREFIX + id, colKeys[i]));
-    const rowKeys = keysBetween(null, null, rawRows.length);
-    rawRows.forEach((row, r) => {
-      if (rowOrd(row) === null) setBlockProp(row, 'ord', rowKeys[r]);
-      const cellsArr = blockChildren(row);
-      if (!cellsArr) return;
-      for (let c = 0; c < cellsArr.length && c < width; c += 1) {
-        const cell = cellsArr.get(c);
-        if (blockType(cell) === 'cell' && cellCol(cell) === null) setBlockProp(cell, 'col', colIds[c]);
-      }
-    });
-    return;
-  }
-
-  // Backfill a partially keyed table, preserving what is rendered today.
-  const grid = tableGrid(table);
-  let prev: string | null = null;
-  for (const row of grid.rows) {
-    const k = rowOrd(row);
-    if (k !== null) {
-      prev = k;
-      continue;
+      const width = Math.max(1, ...rawRows.map((r) => blockChildren(r)?.length ?? 0));
+      const colIds = Array.from({length: width}, (_, i) => `c${i}`);
+      const colKeys = keysBetween(null, null, width);
+      colIds.forEach((id, i) => setBlockProp(table, TABLE_COL_PREFIX + id, colKeys[i]));
+      const rowKeys = keysBetween(null, null, rawRows.length);
+      rawRows.forEach((row, r) => {
+        if (rowOrd(row) === null) setBlockProp(row, 'ord', rowKeys[r]);
+        const cellsArr = blockChildren(row);
+        if (!cellsArr) return;
+        for (let c = 0; c < cellsArr.length && c < width; c += 1) {
+          const cell = cellsArr.get(c);
+          if (blockType(cell) === 'cell' && cellCol(cell) === null) setBlockProp(cell, 'col', colIds[c]);
+        }
+      });
+      return;
     }
-    if (prev !== null && !isOrderKey(prev)) {
+
+    // Backfill a partially keyed table, preserving what is rendered today.
+    const grid = tableGrid(table);
+    let prev: string | null = null;
+    for (const row of grid.rows) {
+      const k = rowOrd(row);
+      if (k !== null) {
+        prev = k;
+        continue;
+      }
+      if (prev !== null && !isOrderKey(prev)) {
       // Malformed foreign key would throw on append — rebalance repairs the axis,
       // rewriting every row's ord over the current render order (order preserved).
-      const keys = keysBetween(null, null, grid.rows.length);
-      grid.rows.forEach((r, i) => setBlockProp(r, 'ord', keys[i]));
-      break;
+        const keys = keysBetween(null, null, grid.rows.length);
+        grid.rows.forEach((r, i) => setBlockProp(r, 'ord', keys[i]));
+        break;
+      }
+      const next = keyBetween(prev, null); // keyless rows render last — append
+      setBlockProp(row, 'ord', next);
+      prev = next;
     }
-    const next = keyBetween(prev, null); // keyless rows render last — append
-    setBlockProp(row, 'ord', next);
-    prev = next;
-  }
-  // Register columns for slots beyond the registry (ragged legacy rows).
-  const columns = tableColumns(table);
-  const colIds = columns.map((c) => c.id);
-  let lastKey: string | null = columns.length > 0 ? columns[columns.length - 1].key : null;
-  const maxSlots = grid.cells.reduce((m, r) => Math.max(m, r.length), 0);
-  if (colIds.length < maxSlots && lastKey !== null && !isOrderKey(lastKey)) {
+    // Register columns for slots beyond the registry (ragged legacy rows).
+    const columns = tableColumns(table);
+    const colIds = columns.map((c) => c.id);
+    let lastKey: string | null = columns.length > 0 ? columns[columns.length - 1].key : null;
+    const maxSlots = grid.cells.reduce((m, r) => Math.max(m, r.length), 0);
+    if (colIds.length < maxSlots && lastKey !== null && !isOrderKey(lastKey)) {
     // Malformed foreign key would throw on append — rebalance repairs the axis,
     // rewriting every registry value over the current render order (order preserved).
-    const keys = keysBetween(null, null, columns.length);
-    columns.forEach((col, i) => setBlockProp(table, TABLE_COL_PREFIX + col.id, keys[i]));
-    lastKey = keys[keys.length - 1] ?? null;
-  }
-  while (colIds.length < maxSlots) {
-    const id = shortId('col');
-    lastKey = keyBetween(lastKey, null);
-    setBlockProp(table, TABLE_COL_PREFIX + id, lastKey);
-    colIds.push(id);
-  }
-  grid.cells.forEach((slots) => {
-    slots.forEach((cell, c) => {
-      if (cell && blockType(cell) === 'cell' && cellCol(cell) === null && c < colIds.length) {
-        setBlockProp(cell, 'col', colIds[c]);
-      }
+      const keys = keysBetween(null, null, columns.length);
+      columns.forEach((col, i) => setBlockProp(table, TABLE_COL_PREFIX + col.id, keys[i]));
+      lastKey = keys[keys.length - 1] ?? null;
+    }
+    while (colIds.length < maxSlots) {
+      const id = shortId('col');
+      lastKey = keyBetween(lastKey, null);
+      setBlockProp(table, TABLE_COL_PREFIX + id, lastKey);
+      colIds.push(id);
+    }
+    grid.cells.forEach((slots) => {
+      slots.forEach((cell, c) => {
+        if (cell && blockType(cell) === 'cell' && cellCol(cell) === null && c < colIds.length) {
+          setBlockProp(cell, 'col', colIds[c]);
+        }
+      });
     });
-  });
+
+  } else {
+
+    const rowsArr = blockChildren(table);
+    const rawRows: BlockMap[] = rowsArr ? visibleBlocks(rowsArr) : [];
+
+    if (tableColumns(table).length === 0) {
+    // Full migration — deterministic so concurrent migrations converge.
+      const width = Math.max(1, ...rawRows.map((r) => blockChildren(r)?.length ?? 0));
+      const colIds = Array.from({length: width}, (_, i) => `c${i}`);
+      const colKeys = keysBetween(null, null, width);
+      colIds.forEach((id, i) => setBlockProp(table, TABLE_COL_PREFIX + id, colKeys[i]));
+      const rowKeys = keysBetween(null, null, rawRows.length);
+      rawRows.forEach((row, r) => {
+        if (rowOrd(row) === null) setBlockProp(row, 'ord', rowKeys[r]);
+        const cellsArr = blockChildren(row);
+        if (!cellsArr) return;
+        for (let c = 0; c < cellsArr.length && c < width; c += 1) {
+          const cell = cellsArr.get(c);
+          if (blockType(cell) === 'cell' && cellCol(cell) === null) setBlockProp(cell, 'col', colIds[c]);
+        }
+      });
+      return;
+    }
+
+    // Backfill a partially keyed table, preserving what is rendered today.
+    const grid = tableGrid(table);
+    let prev: string | null = null;
+    for (const row of grid.rows) {
+      const k = rowOrd(row);
+      if (k !== null) {
+        prev = k;
+        continue;
+      }
+      if (prev !== null && !isOrderKey(prev)) {
+      // Malformed foreign key would throw on append — rebalance repairs the axis,
+      // rewriting every row's ord over the current render order (order preserved).
+        const keys = keysBetween(null, null, grid.rows.length);
+        grid.rows.forEach((r, i) => setBlockProp(r, 'ord', keys[i]));
+        break;
+      }
+      const next = keyBetween(prev, null); // keyless rows render last — append
+      setBlockProp(row, 'ord', next);
+      prev = next;
+    }
+    // Register columns for slots beyond the registry (ragged legacy rows).
+    const columns = tableColumns(table);
+    const colIds = columns.map((c) => c.id);
+    let lastKey: string | null = columns.length > 0 ? columns[columns.length - 1].key : null;
+    const maxSlots = grid.cells.reduce((m, r) => Math.max(m, r.length), 0);
+    if (colIds.length < maxSlots && lastKey !== null && !isOrderKey(lastKey)) {
+    // Malformed foreign key would throw on append — rebalance repairs the axis,
+    // rewriting every registry value over the current render order (order preserved).
+      const keys = keysBetween(null, null, columns.length);
+      columns.forEach((col, i) => setBlockProp(table, TABLE_COL_PREFIX + col.id, keys[i]));
+      lastKey = keys[keys.length - 1] ?? null;
+    }
+    while (colIds.length < maxSlots) {
+      const id = shortId('col');
+      lastKey = keyBetween(lastKey, null);
+      setBlockProp(table, TABLE_COL_PREFIX + id, lastKey);
+      colIds.push(id);
+    }
+    grid.cells.forEach((slots) => {
+      slots.forEach((cell, c) => {
+        if (cell && blockType(cell) === 'cell' && cellCol(cell) === null && c < colIds.length) {
+          setBlockProp(cell, 'col', colIds[c]);
+        }
+      });
+    });
+
+  }
 }
 
 /**
@@ -1362,6 +2070,7 @@ function tableDeleteRowInTx(doc: Y.Doc, tableId: string, rowIndex: number): void
       target.push([
         makeBlock({
           id: `${blockId(anchor)}:row:${blockId(grid.rows[r + 1])}:${colId}`,
+          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
           type: 'cell',
           text: cellRuns(anchor),
           props: {
@@ -1375,7 +2084,11 @@ function tableDeleteRowInTx(doc: Y.Doc, tableId: string, rowIndex: number): void
     }
   }
   const arrayIndex = indexOfBlock(rowsArr, blockId(grid.rows[rowIndex]));
-  if (arrayIndex >= 0) rowsArr.delete(arrayIndex, 1);
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    if (arrayIndex >= 0) rowsArr.delete(arrayIndex, 1);
+  } else {
+    deleteBlockCopies(doc, new Set([blockId(grid.rows[rowIndex])]));
+  }
 }
 
 /** Delete the row at sorted position `rowIndex`; the last row removes the table. */
@@ -1413,6 +2126,7 @@ function tableDeleteColumnInTx(doc: Y.Doc, tableId: string, colIndex: number): v
       target.push([
         makeBlock({
           id: `${blockId(anchor)}:col:${blockId(grid.rows[r])}:${nextColId}`,
+          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
           type: 'cell',
           text: cellRuns(anchor),
           props: {
@@ -1913,9 +2627,19 @@ export function tableDeleteColumnRange(doc: Y.Doc, tableId: string, left: number
 }
 
 function removeBlockInTx(doc: Y.Doc, id: string): void {
-  const found = findBlock(doc, id);
-  if (found) found.parent.delete(found.index, 1);
-  ensureNotEmpty(doc);
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const found = findBlock(doc, id);
+    if (found) found.parent.delete(found.index, 1);
+    ensureNotEmpty(doc);
+
+  } else {
+
+    const found = findBlock(doc, id);
+    if (found) deleteBlockCopies(doc, new Set([id]));
+    ensureNotEmpty(doc);
+
+  }
 }
 
 // ── Merged cells (TBL-8) ─────────────────────────────────────────────────────
@@ -2175,6 +2899,7 @@ export function tableSplitCell(doc: Y.Doc, cellId: string): void {
           cellsArr.push([
             makeBlock({
               id: `${cellId}:split:${blockId(grid.rows[r])}:${colId}`,
+              ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {[constituent]: true}),
               type: 'cell',
               props: {col: colId},
             }),
@@ -2200,7 +2925,38 @@ export function registerPropsProjection(type: string, project: PropsProjection):
 }
 
 export function blockToJSON(b: BlockMap): BlockJSON {
-  const json: BlockJSON = {id: blockId(b), type: blockType(b)};
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    const json: BlockJSON = {id: blockId(b), type: blockType(b)};
+    const text = blockText(b);
+    if (text) {
+      json.text = (text.toDelta() as {insert: string; attributes?: InlineAttrs}[]).map((op) => ({
+        t: op.insert,
+        ...(op.attributes && Object.keys(op.attributes).length > 0 ? {a: op.attributes} : {}),
+      }));
+    }
+    const props = b.get('props') as Y.Map<unknown> | undefined;
+    if (props && props.size > 0) json.props = propsProjections.get(json.type)?.(props) ?? Object.fromEntries(props.entries());
+    const children = blockChildren(b);
+    if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : children.map(blockToJSON);
+    return json;
+
+  } else {
+
+    return projectBlock(b, b.doc ? resolvedBlocks(b.doc) : undefined);
+
+  }
+}
+const needsResolvedProjection = /* @__PURE__ */ Symbol('needsResolvedProjection');
+function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>, seen?: Set<string>): BlockJSON {
+  if (seen && !(b instanceof Y.Map)) throw needsResolvedProjection;
+  const json: BlockJSON = {id: view?.changed ? view.id(b) : b.get('id') as string, type: blockType(b)};
+  if (seen) {
+    if (typeof json.id !== 'string' || json.type === 'table') throw needsResolvedProjection;
+    const count = seen.size;
+    seen.add(json.id);
+    if (seen.size === count) throw needsResolvedProjection;
+  }
   const text = blockText(b);
   if (text) {
     json.text = (text.toDelta() as {insert: string; attributes?: InlineAttrs}[]).map((op) => ({
@@ -2211,7 +2967,9 @@ export function blockToJSON(b: BlockMap): BlockJSON {
   const props = b.get('props') as Y.Map<unknown> | undefined;
   if (props && props.size > 0) json.props = propsProjections.get(json.type)?.(props) ?? Object.fromEntries(props.entries());
   const children = blockChildren(b);
-  if (children) json.children = blockType(b) === 'table' ? tableChildrenToJSON(b) : children.map(blockToJSON);
+  if (children) json.children = json.type === 'table' ? tableChildrenToJSON(b) : view
+    ? (view.blocks(children) as BlockMap[]).map(child => projectBlock(child, view))
+    : children.map(child => projectBlock(child, undefined, seen));
   return json;
 }
 
@@ -2260,7 +3018,23 @@ function tableChildrenToJSON(table: BlockMap): BlockJSON[] {
 }
 
 export function docToJSON(doc: Y.Doc): BlockJSON[] {
-  return rootBlocks(doc).map(blockToJSON);
+  // Normalized export islands use the unchanged raw viewer implementation.
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    return rootBlocks(doc).map(blockToJSON);
+
+  } else {
+
+    // Cold, unique non-table snapshots validate IDs while serializing once.
+    // Conflicts and tables use the shared canonical projection below.
+    if (!resolvedCache.has(doc) && !doc.share.has('_blockIds')) {
+      const seen = new Set<string>();
+      try { return rootBlocks(doc).map(block => projectBlock(block, undefined, seen)); }
+      catch (error) { if (error !== needsResolvedProjection) throw error; }
+    }
+    const view = resolvedBlocks(doc);
+    return (view.blocks(rootBlocks(doc)) as BlockMap[]).map(block => projectBlock(block, view));
+
+  }
 }
 
 /** The plain concatenated text of a block (search, summaries). */
@@ -2278,6 +3052,7 @@ export interface BlockDocSnapshot {
 }
 
 export function encodeSnapshot(doc: Y.Doc): BlockDocSnapshot {
+  if (!__OB_SAFE_EXPORT_VIEWER__) resolvedBlocks(doc);
   const update = Y.encodeStateAsUpdate(doc);
   let binary = '';
   for (let i = 0; i < update.length; i += 1) binary += String.fromCharCode(update[i]);

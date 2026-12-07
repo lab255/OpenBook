@@ -1,3 +1,4 @@
+import {blockId as resolvedBlockId} from '../model';
 import {FocusScope} from '@radix-ui/react-focus-scope';
 import {CanvasPopup} from './CanvasPopup';
 import {createPortal} from 'react-dom';
@@ -48,7 +49,7 @@ function ReservedProperties({visible,reserve,children}:{visible:boolean;reserve:
   return retained.current?<div className="ob-canvas-properties" aria-label="Canvas properties" inert={!visible} aria-hidden={!visible} style={{visibility:visible?'visible':'hidden'}}><fieldset disabled={!visible} style={{display:'contents'}}>{retained.current}</fieldset></div>:null;
 }
 export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
-  const id=String(block.get('id')),props=block.get('props');
+  const id=(__OB_SAFE_EXPORT_VIEWER__ ? String(block.get('id')) : resolvedBlockId(block)),props=block.get('props');
   const scene=useMemo(()=>readCanvas(props),[props,editor.version]),readOnly=pageReadOnly||!scene.editable;
   const [tool,updateTool]=useState<Tool>('stroke'),[active,setActive]=useState(false),[selected,setSelected]=useState<Set<string>>(new Set());
   const remoteChrome=useRef(false),editingChromeSeen=useRef(false);

@@ -1,16 +1,16 @@
 import {t} from '@/i18n';
-import {blockText, blockChildren, blockId, blockProp, blockType, insertBlock, setBlockProp, type BlockMap, type NewBlock} from './model';
+import {replaceBlockChildren, visibleBlocks, blockText, blockChildren, blockId, blockProp, blockType, insertBlock, setBlockProp, type BlockMap, type NewBlock} from './model';
 import type * as Y from 'yjs';
 
 /** Concurrent lazy creation uses the same ID; readers select the first replica,
  * just as deterministic table migration does. Never move existing note nodes. */
 export function meetingSummaryContainer(meeting: BlockMap): BlockMap | undefined {
-  return blockChildren(meeting)?.toArray().find((child) => String(blockType(child)) === 'meetingsummary');
+  return __OB_SAFE_EXPORT_VIEWER__ ? blockChildren(meeting)?.toArray().find((child) => String(blockType(child)) === 'meetingsummary') : (blockChildren(meeting) ? visibleBlocks(blockChildren(meeting)!) : []).find((child) => String(blockType(child)) === 'meetingsummary');
 }
 
 export function hasMeetingSummary(meeting: BlockMap): boolean {
   const container = meetingSummaryContainer(meeting);
-  const hasText = (block: BlockMap): boolean => !!blockText(block)?.toString().trim() || !!blockChildren(block)?.toArray().some(hasText);
+  const hasText = (block: BlockMap): boolean => !!blockText(block)?.toString().trim() || (__OB_SAFE_EXPORT_VIEWER__ ? !!blockChildren(block)?.toArray().some(hasText) : !!(blockChildren(block) && visibleBlocks(blockChildren(block)!).some(hasText)));
   return container ? hasText(container) : !!String(blockProp(meeting, 'summary') ?? '').trim();
 }
 
@@ -24,10 +24,14 @@ export function materializeMeetingSummary(doc: Y.Doc, meeting: BlockMap, blocks?
       container = children.get(0);
     } else if (blocks) {
       const children = blockChildren(container)!;
-      children.delete(0, children.length);
-      blocks.forEach((block, index) => insertBlock(doc, children, index, block));
+      if (__OB_SAFE_EXPORT_VIEWER__) {
+        children.delete(0, children.length);
+        blocks.forEach((block, index) => insertBlock(doc, children, index, block));
+      } else {
+        replaceBlockChildren(doc, container, blocks);
+      }
     }
-    if (!blockChildren(container)!.length) insertBlock(doc, blockChildren(container)!, 0, {type: 'paragraph'});
+    if (__OB_SAFE_EXPORT_VIEWER__ ? !blockChildren(container)!.length : !visibleBlocks(blockChildren(container)!).length) insertBlock(doc, blockChildren(container)!, 0, {type: 'paragraph'});
     setBlockProp(meeting, 'summary', '');
   }, 'local');
 }

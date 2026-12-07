@@ -32,6 +32,7 @@ import {
   blockType,
   cellPosition,
   coerceNewBlock,
+  freshBlockInput,
   encodeSnapshot,
   findBlock,
   insertBlock,
@@ -42,6 +43,7 @@ import {
   removeBlock,
   replaceText,
   rootBlocks,
+  visibleBlocks,
   setTableColumnColor,
   setTableColumnWidth,
   setTableRowColor,
@@ -377,6 +379,7 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
       const built = raw
         .map(coerceNewBlock)
         .filter((b): b is NewBlock => b !== null)
+        .map(freshBlockInput)
         .map(makeBlock);
       if (built.length > 0) list.push(built);
     } else if (p.kind === 'move_block') {
@@ -397,13 +400,14 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
       const target = parentId === undefined ? rootBlocks(doc) : blockChildren(findBlock(doc, parentId)?.block as BlockMap);
       if (!target) throw new Error(`no destination block "${parentId}" on this page`);
       const anchorId = destination.index > 0 ? destination.siblings[destination.index - 1].id : null;
-      const anchorAt = anchorId === null ? -1 : target.toArray().findIndex((b) => b.get('id') === anchorId);
+      const anchor = anchorId === null ? null : findBlock(doc, anchorId);
+      const anchorAt = anchor?.parent === target ? anchor.index : -1;
       const modelIndex = anchorAt + 1;
       moveEditorBlock(doc, blockId, parentId ?? null, modelIndex);
     } else if (p.kind === 'insert_blocks') {
       const parentId = typeof payload.parentId === 'string' ? payload.parentId : undefined;
       const raw = Array.isArray(payload.blocks) ? payload.blocks as AppendBlock[] : [];
-      const built = raw.map(coerceNewBlock).filter((block): block is NewBlock => block !== null);
+      const built = raw.map(coerceNewBlock).filter((block): block is NewBlock => block !== null).map(freshBlockInput);
       const request = {
         ...(parentId === undefined ? {} : {parentId}),
         ...(typeof payload.index === 'number' ? {index: payload.index} : {}),
@@ -414,7 +418,8 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
       const projected = insertSnapshotBlocks(pageSnapshot(), request);
       const target = parentId === undefined ? rootBlocks(doc) : blockChildren(findBlock(doc, parentId)?.block as BlockMap);
       if (!target) throw new Error(`no destination block "${parentId}" on this page`);
-      const beforeLength = target.length;
+      const live = visibleBlocks(target);
+      const beforeLength = live.length;
       const projectedTarget = parentId === undefined
         ? (projected.blockdoc as {blocks?: Array<{id?: string}>}).blocks ?? []
         : findSnapshotBlock(projected, parentId)?.block.children ?? [];
@@ -422,7 +427,8 @@ export const applyProposalToDoc = (doc: Y.Doc, p: AgentProposal): void => {
         ? projectedTarget.findIndex((block) => block.id?.startsWith('__ai_insert__-'))
         : -1;
       if (at < 0) throw new Error('could not resolve the insertion position');
-      built.forEach((block, offset) => insertBlock(doc, target, at + offset, block));
+      const physicalAt = at < live.length ? target.toArray().indexOf(live[at]) : target.length;
+      built.forEach((block, offset) => insertBlock(doc, target, physicalAt + offset, block));
     } else if (p.kind === 'delete_block') {
       const id = String(payload.blockId);
       const found = findBlock(doc, id);

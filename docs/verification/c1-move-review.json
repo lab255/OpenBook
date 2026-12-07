@@ -1,0 +1,466 @@
+{
+  "round": 6,
+  "design": "Both copies remain visible. Every nonempty raw-ID family has exactly one original-ID holder: prefer an unaliased copy, then smallest insertion (client, clock). All-aliased families also elect a holder. Read-time identities remain pure; repair is default-off, explicitly enabled by writable editor hosts, and recomputed after undo alias restoration.",
+  "baseCommit": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3",
+  "constituentMarker": {
+    "key": "_c",
+    "purpose": "deterministic concurrent creation true; legacy same-row shape also eligible; moves of deterministic cells set false",
+    "threeCellsMainBytes": 684,
+    "threeCellsFixedBytes": 711,
+    "measuredBytesPerCell": 9,
+    "ordinaryBlocksCost": 0
+  },
+  "performance": {
+    "policy": "CPU timings are report-only, no 3x CI gate. Old restricted hand-written reference remains explicitly labelled diagnostic. Actual-main measurements use extracted production sources. Text-only transactions retain the identity view instead of rescanning the document.",
+    "typing": {
+      "method": "median CPU milliseconds for Y.Text insertion plus JSON materialization; 20 warmups, 100 samples; excludes DOM",
+      "blocks": 5000,
+      "unrepairedBlocks": 5010,
+      "samples": {
+        "main": 0.583,
+        "head": 0.582,
+        "head-unrepaired": 0.589
+      },
+      "baseline": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3"
+    }
+  },
+  "viewer": "see c1-move-viewer.json",
+  "fuzz": {
+    "seeds": 3000,
+    "generator": "xorshift32",
+    "operationsPerSeed": 8,
+    "checks": "raw live IDs and text/type content, unique IDs, client/server equality incl whole tables, binary reload"
+  },
+  "exceptions": [
+    "tableSpans.test.ts: deduplicates deterministic constituent cells from concurrent splits",
+    "meetingSummaryBlocks.test.ts: deduplicates concurrent container creation on read and export while preserving notes"
+  ],
+  "limits": [
+    "existing table ordering/canvas projection known violations unchanged",
+    "main review findings: 4/3000 empty docs; seed1169 dropBeside(a,c2) Length exceeded",
+    "no conflict-hint UI or history cleanup implemented",
+    "C1-ID-STABILITY: offline unseen repair changes alias on re-move; lower insertion-client unseen move can change original-ID lineage. Two executable known violations.",
+    "Legacy clients do not interpret _blockIds. Head/server/export projections agree; mixed-version old UI can still see raw duplicate IDs until upgraded.",
+    "Observer fallback may write redundant batches during partitions; exact single writer size claim covers connected common case, not coordinated consensus."
+  ],
+  "size": {
+    "fixture": "one concurrently moved toggle with ten text children",
+    "baselineBytes": 1377,
+    "observerCounts": [
+      2,
+      4,
+      8
+    ],
+    "repairedBytes": [
+      1422,
+      1422,
+      1422
+    ],
+    "overheadPercent": 3.2679738562091507,
+    "repairWrites": [
+      1,
+      1,
+      1
+    ],
+    "fallback": "designated insertion-client writer; observers wait 2000 + clientID % 1000 milliseconds, then skip registrations already delivered; partitions can produce redundant append-only batches, not ping-pong",
+    "repeatedThreeReplicas": [
+      {
+        "round": 1,
+        "raw": 1377,
+        "repaired": 1422
+      },
+      {
+        "round": 2,
+        "raw": 2174,
+        "repaired": 2214
+      },
+      {
+        "round": 3,
+        "raw": 2941,
+        "repaired": 2982
+      },
+      {
+        "round": 4,
+        "raw": 3701,
+        "repaired": 3742
+      },
+      {
+        "round": 5,
+        "raw": 4461,
+        "repaired": 4502
+      },
+      {
+        "round": 6,
+        "raw": 5221,
+        "repaired": 5262
+      },
+      {
+        "round": 7,
+        "raw": 5981,
+        "repaired": 6022
+      },
+      {
+        "round": 8,
+        "raw": 6741,
+        "repaired": 6782
+      }
+    ],
+    "retention": "No move copies hidden. Alias batches remain live, about 40\u201345 additional bytes per conflict in the repeated fixture. Explicit/single-writer compaction is a follow-up, not built.",
+    "isolatedObservers": {
+      "count": 8,
+      "maximumBatchesPerObserverPerConflictCohort": 1,
+      "maximumCombinedBatches": 8,
+      "compaction": "none, owner accepted bound"
+    }
+  },
+  "lifecycle": {
+    "reads": "Pure reads; no Yjs writes during render. Ordinary moves use main logical keys; coexisting copies preserve mounted nodes. Read-only host permission is installed before loaded documents are exposed and checked again by repair timers. Server projection remains pure.",
+    "relay": "block-identity explicitly relayed along with local edits; real two-relay test checks subsequent text and pendingStructs null",
+    "saver": "unchanged production saver; identity not own unsaved user work; burst coalesces into one elected PUT, no departure PUT by non-elected repairer",
+    "undo": "Aliases travel in one live _a field per affected map. UndoManager restoration copies that alias onto the restored node outside local history; 20 undo/redo cycles keep the append-only ledger constant. Undo of deletion also restores the same alias. Ordinary Yjs history still grows with user actions.",
+    "permissionAudit": {
+      "default": "disabled, including createDoc/createSeededDoc/decodeSnapshot/new Y.Doc; enabling a cached document schedules deferred repair",
+      "enable": "BlockPageDocument uses canWrite before exposing loaded docs; useBlockEditor enables only when readOnly=false (app passes !canWrite). Test writable replicas explicitly opt in.",
+      "stayDisabled": "standalone export viewer, export sanitizer, history/version rendering, form restoration, storedPageUpdate helpers, server relay/persister/projection/store docs and MCP paths; server/SDK projection has no automatic repair scheduler",
+      "transportEvidence": "unconfigured document attached to real relay and saver emits zero writes/POSTs/PUTs after 10 seconds; read-only rendered viewer also remains quiet"
+    },
+    "repair": "Queued plans are hints only: writer re-evaluates current identities after the undo restoration microtask; never writes a stale keeper rename. Repair and undo metadata still use block-identity origin outside local history."
+  },
+  "differential": {
+    "fallbackWrites": 581,
+    "seedsPerVariant": 3000,
+    "replicas": "2\u20134",
+    "phases": 3,
+    "operationsPerPhase": 8,
+    "classifications": {
+      "ID routing -> empty-layout normalization": 34,
+      "ID routing -> move versus unseen content": 79,
+      "ID routing -> insert into concurrently pruned column": 131,
+      "insert into concurrently pruned column": 5,
+      "empty-layout normalization": 23,
+      "move versus unseen content": 3,
+      "ID routing -> move into descendant": 4,
+      "ID routing -> explicit delete of an unseen branch": 15
+    },
+    "variants": [
+      {
+        "deletes": false,
+        "fallback": false,
+        "headLosesMainKeeps": 78,
+        "mainLosesHeadKeeps": 237,
+        "operationErrorSeeds": 37
+      },
+      {
+        "deletes": true,
+        "fallback": false,
+        "headLosesMainKeeps": 54,
+        "mainLosesHeadKeeps": 186,
+        "operationErrorSeeds": 49
+      },
+      {
+        "deletes": false,
+        "fallback": true,
+        "headLosesMainKeeps": 10,
+        "mainLosesHeadKeeps": 21,
+        "operationErrorSeeds": 2
+      },
+      {
+        "deletes": true,
+        "fallback": true,
+        "headLosesMainKeeps": 5,
+        "mainLosesHeadKeeps": 15,
+        "operationErrorSeeds": 6
+      }
+    ],
+    "positivePredicates": true,
+    "newUnderlyingLossMechanismsFound": false,
+    "headOnlyThrowsOnIdenticalDocuments": 0,
+    "generatedTableDocuments": 300,
+    "tableAPIComparisons": 2100,
+    "routing": "Only actual operation operands are recorded; compare causal lineages on both sides, including baseline rescue operations. Seeds 301 and 647 receive the ID-routing prefix; seed 635 is layout normalization.",
+    "sourcePredicate": "Both mover source at operation time and its clone must lack the token; visible-content-drop mutation is unclassified and the corpus rejects unclassified losses."
+  },
+  "identityLifetime": {
+    "soleSurvivor": "original id wins regardless of batch/delete order; retired aliases resolve when known, with insertion-alias fallback before stabilization",
+    "multipleAliasedSurvivors": "Exactly one remaining copy keeps the original address even when all candidates carry aliases. Prefer no assigned alias, then smallest replicated insertion (client, clock). Retired aliases resolve where they do not conflict with a canonical address.",
+    "fields": "_a is bounded to one string per affected live map, copied on subsequent moves/restores; no per-undo ledger entries",
+    "offlineLimit": "C1-ID-STABILITY remains for movers that have not seen identity repair"
+  },
+  "reviewedHeadCI": {
+    "sha": "37fc6693b3b47ee59a61c3ba5d506e66fdab0610",
+    "initial": "Playwright local-pglite failure at app boot, before any editor interaction or New page button appeared",
+    "rerunAttempt": 2,
+    "rerunConclusion": "success",
+    "shardResult": "108 passed (6.2m), no flaky cases reported",
+    "job": "https://github.com/lab255/OpenBook/actions/runs/47825590030/job/146662129977",
+    "assessment": "Passed on same-SHA rerun; cause unknown."
+  },
+  "conversionsRound4": [
+    {
+      "test": "moveConflicts.conformance: id-addressed deletion",
+      "old": "findBlock(a) null after keeper deletion",
+      "new": "surviving sibling answers to a; removed copy absent; retired alias addresses survivor",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMoveRepair: later moves/deletes and undo",
+      "old": "original id absent after keeper deletion/redo",
+      "new": "remaining root copy reclaims original id, content/copy count preserved",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMoveIdentityOnly: two offline movers",
+      "old": "sole survivor keeps alias in JSON",
+      "new": "survivor and descendants reclaim originals; content unchanged",
+      "reason": "owner sole-survivor ruling"
+    },
+    {
+      "test": "blockMovePerformance",
+      "old": "hand-written-reference CPU ratio gates at 3x",
+      "new": "report only; actual production-main typing benchmark committed",
+      "reason": "explicit round-four performance ruling"
+    }
+  ],
+  "aliasMarkerCost": {
+    "field": "_a",
+    "when": "only known aliased clones/restores; none on ordinary blocks or initial conflict repair",
+    "paragraphBaseBytes": 66,
+    "withShortAliasBytes": 80,
+    "withLongAliasBytes": 92,
+    "shortAlias": "~k.0",
+    "longAlias": "~1z141z3.1z141z3",
+    "liveBound": "one string per affected live map; repeated undo/redo does not append ledger entries"
+  },
+  "round4Validation": {
+    "uiFocused": {
+      "files": 16,
+      "tests": 84
+    },
+    "saverAndUndo": {
+      "files": 11,
+      "tests": 125
+    },
+    "server": {
+      "files": 7,
+      "tests": 36
+    },
+    "largeSchedules": {
+      "files": 3,
+      "tests": 24,
+      "operationPairSchedules": 864
+    },
+    "viewerModel": {
+      "files": 9,
+      "tests": 123
+    },
+    "viewerBudget": {
+      "tests": 9
+    },
+    "builds": [
+      "sdk",
+      "ui/viewer",
+      "server",
+      "mcp"
+    ],
+    "adjacentUI": {
+      "files": 32,
+      "tests": 286
+    },
+    "saverAndLifecycle": {
+      "files": 12,
+      "tests": 138
+    },
+    "onlineIdentityFuzzSeeds": 300,
+    "foldedViewerDifferentialSeeds": 300,
+    "finalTargetedUI": {
+      "files": 6,
+      "tests": 32
+    }
+  },
+  "validation": {
+    "round5Regressions": {
+      "files": 1,
+      "tests": 29
+    },
+    "adjacentUI": {
+      "files": 33,
+      "tests": 361
+    },
+    "onlineIdentityFuzz": {
+      "seeds": 300,
+      "clientIdPermutations": 6,
+      "runs": 1800,
+      "cases": "mover undo/redo, observer delete/undo/redo, reclaim then re-conflict, original lookup on every replica and fresh reload; nested descendants and server parity"
+    },
+    "viewerBudget": {
+      "tests": 9,
+      "bytes": 1942405
+    },
+    "serverOnlineAndIdentity": {
+      "files": 2,
+      "tests": 5
+    },
+    "serverAdjacent": {
+      "files": 6,
+      "tests": 32,
+      "overlapWithServerOnlineAndIdentity": "blockIdentity.conformance.test.ts (two tests)"
+    },
+    "largeSchedules": {
+      "files": 3,
+      "tests": 24,
+      "operationPairSchedules": 864
+    },
+    "viewerModel": {
+      "files": 9,
+      "tests": 123
+    },
+    "builds": [
+      "sdk",
+      "ui/viewer",
+      "server",
+      "mcp"
+    ],
+    "changedFileLint": "passed"
+  },
+  "round4RedAgainstReviewedHead": {
+    "ordinaryMoveAndReadOnlyFailures": 3,
+    "onlineIdentityFailures": 4,
+    "additionalDeleteUndoFailure": 1,
+    "result": "Rendered local/remote focused reorders remounted; read-only fallback wrote; survivor ID and undo aliases changed. Each now has a passing regression."
+  },
+  "redAgainstReviewedHead": {
+    "sha": "06743e08",
+    "regressionTests": {
+      "failed": 14,
+      "passed": 14,
+      "failures": "three void-cell move APIs, two observer undo orderings, six reclaim/re-conflict orderings, one unconfigured repair, two observer redo orderings"
+    },
+    "mutation": "clone drops a text token visible in mover source: wrongly classified as move versus unseen content before; now unclassified",
+    "extraFuzzRegression": "seed 2380: duplicate target routes into moved container, destroying destination array before side-drop; red before guard, green after"
+  },
+  "minimalOnlineTraces": {
+    "undo": "A(20), B(30) concurrently move T; observer C(10) syncs, deletes aliased T, syncs, undoes. Before fix: keeper T becomes ~k.0; after fix: T stays T.",
+    "redo": "Same trace, then C redo. Before fix: untouched keeper changes ~k.0 back to T; after fix: keeper remains T throughout. Both traces reproduce in two of six client-ID orderings.",
+    "reconflict": "A/B move T; sync; delete keeper; sync; A/B concurrently move reclaimed T; sync. Before: both clones inherit _a and neither answers to T. After: exactly one does."
+  },
+  "round5ProductionFiles": {
+    "packages/ui/src/blockeditor/model.ts": [
+      "synthetic projection cells clone without physical lineage lookup",
+      "default-off repair permission, enable cached view, deferred fresh plan after undo alias restoration",
+      "refuse ambiguous conflict side-drop into source subtree before destination deletion"
+    ],
+    "packages/sdk/src/blockIdentityRepair.ts": [
+      "always assign original id to elected family keeper, even if every copy has an alias"
+    ]
+  },
+  "conversionsRound5": [
+    {
+      "test": "blockMoveOnlineIdentity: deleting keeper among three online copies",
+      "old": "both remaining aliases remain canonical; no original holder until sole survivor",
+      "new": "one remaining copy answers to original; both aliases still resolve",
+      "reason": "explicit round-five nonempty-family original-ID invariant supersedes round-four test written on this branch"
+    }
+  ],
+  "round6": {
+    "permissions": "Only mounted writable BlockEditor acquires a lease. Present and History use the controller without a lease (History has a throwaway doc). App permission loading, failure and client switches deny repair until resolved. Server/MCP/export/viewer docs remain default-off.",
+    "coverageWrites": {
+      "matrix864": {
+        "off": 0,
+        "on": 40
+      },
+      "fuzz3000": {
+        "off": 0,
+        "on": 963
+      },
+      "review18": {
+        "off": 0,
+        "on": 76
+      }
+    },
+    "holderLimit": "C moves T; A moves T; C undoes, with synchronization between actions: original holder switches in 3/6 client orderings, while exactly one original holder remains. Pinned with reload, no new metadata.",
+    "independentReviewObservations": [
+      "Two synthetic void cells under duplicated rows share a projected ID: 2/12000 seeds.",
+      "Original holder can be a pre-existing hidden orphan cell with visible alias: 2/12000 seeds.",
+      "Movers gone: 32 observers write 32 batches, +1564 bytes."
+    ],
+    "mainMerge": "Merged, not rebased; saver.ts and all saver suites are byte-for-byte main.",
+    "differential": {
+      "fallbackWrites": 581,
+      "seedsPerVariant": 3000,
+      "replicas": "2\u20134",
+      "phases": 3,
+      "operationsPerPhase": 8,
+      "classifications": {
+        "ID routing -> empty-layout normalization": 39,
+        "ID routing -> move versus unseen content": 79,
+        "ID routing -> insert into concurrently pruned column": 133,
+        "insert into concurrently pruned column": 7,
+        "empty-layout normalization": 19,
+        "move versus unseen content": 3,
+        "ID routing -> move into descendant": 8,
+        "ID routing -> explicit delete of an unseen branch": 24
+      },
+      "variants": [
+        {
+          "deletes": false,
+          "fallback": false,
+          "headLosesMainKeeps": 78,
+          "mainLosesHeadKeeps": 237,
+          "operationErrorSeeds": 37
+        },
+        {
+          "deletes": true,
+          "fallback": false,
+          "headLosesMainKeeps": 62,
+          "mainLosesHeadKeeps": 209,
+          "operationErrorSeeds": 49
+        },
+        {
+          "deletes": false,
+          "fallback": true,
+          "headLosesMainKeeps": 10,
+          "mainLosesHeadKeeps": 21,
+          "operationErrorSeeds": 2
+        },
+        {
+          "deletes": true,
+          "fallback": true,
+          "headLosesMainKeeps": 5,
+          "mainLosesHeadKeeps": 15,
+          "operationErrorSeeds": 6
+        }
+      ]
+    },
+    "redGreen": {
+      "permissionBefore": {
+        "failed": 2,
+        "passed": 11
+      },
+      "classifierBefore": {
+        "failed": 3,
+        "passed": 1
+      },
+      "classifierAfter": {
+        "passed": 5,
+        "optInSkipped": 3
+      },
+      "targetedPermissionHolderLedgerAfter": {
+        "files": 4,
+        "passed": 53
+      },
+      "viewerModel": {
+        "files": 9,
+        "passed": 123
+      },
+      "serverFuzzIdentity": {
+        "files": 2,
+        "passed": 5
+      },
+      "largeMatrixFuzzReview": {
+        "files": 4,
+        "passed": 47
+      }
+    },
+    "viewer": "Exact main and head: 1942405 bytes, coordinate10030/10086,56B headroom. Initial34B attributed to test CSS scanning, removed; ledger untouched."
+  }
+}

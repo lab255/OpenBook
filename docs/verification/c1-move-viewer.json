@@ -1,0 +1,32 @@
+{
+  "scope": "C1-MOVE export normalization keeps the viewer byte-for-byte unchanged from main",
+  "baselineCommit": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3",
+  "baselineRawBytes": 1942405,
+  "finalRawBytes": 1942405,
+  "baselineSha256": "60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4",
+  "finalSha256": "60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4",
+  "selectorEmitted": false,
+  "nonMotionAllowanceBytes": 10086,
+  "nonMotionCoordinateBytes": 10030,
+  "preAdoptionRawBytes": 1846513,
+  "hardDeltaCeilingBytes": 262144,
+  "totalDeltaBytes": 95892,
+  "remainingHeadroomBytes": 166252,
+  "blockOwnBytesCeiling": 2048,
+  "ownerContractTouched": "export island is rebuilt for documents with move conflicts",
+  "rebuildCondition": "unresolved duplicates or active persisted aliases, deliberate creation duplicates, or stripped form keys; ordinary unique islands remain byte-for-byte lossless",
+  "verification": "pnpm --filter @book.dev/ui build:viewer; pnpm --filter @book.dev/ui exec vitest run scripts/motionFeatureLedger.test.ts --maxWorkers=1 (9 passed)",
+  "viewerModelTests": {
+    "files": 9,
+    "tests": 123,
+    "command": "pnpm --filter @book.dev/ui test:viewer-model",
+    "mechanism": "actual __OB_SAFE_EXPORT_VIEWER__ branches specialized by the same TS-AST plugin as production; also run by the UI test script"
+  },
+  "differential": {
+    "seeds": 300,
+    "test": "blockMoveViewerDifferential.test.ts",
+    "method": "shared SDK identity projection compared with the actual folded viewer model after the real exporter rebuild, including conflicting documents and reloads"
+  },
+  "nonMotionRemainingHeadroomBytes": 56,
+  "round6Attribution": "Exact origin/main sources, including tests and removal of branch-only source files, reproduce 1,942,405 bytes. Initial production-only substitution retained a new test block!==holder expression; Tailwind scanned it as block! and added 34 CSS bytes. Spacing that comparison removes the accidental rule. No #467 or C1 ledger row; allowance unchanged."
+}

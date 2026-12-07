@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {liveBlockIdentities, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import type {BaseLoader} from './collab';
 
 /**
@@ -72,8 +72,8 @@ export interface ServerBlockJSON {
  * (a denial-of-durability). At worst such a node is projected in a degraded/absent
  * form; the canonical CRDT `update` (persisted verbatim) still carries it.
  */
-function blockToJSON(b: Y.Map<unknown>): ServerBlockJSON {
-  const id = b.get('id');
+function blockToJSON(b: Y.Map<unknown>, live: ReturnType<typeof liveBlockIdentities>): ServerBlockJSON {
+  const id = typeof b.get('id') === 'string' ? live.id(b) : '';
   const type = b.get('type');
   const json: ServerBlockJSON = {
     id: typeof id === 'string' ? id : '',
@@ -93,7 +93,7 @@ function blockToJSON(b: Y.Map<unknown>): ServerBlockJSON {
   const children = b.get('children');
   if (children instanceof Y.Array) {
     const out: ServerBlockJSON[] = [];
-    for (const child of children) if (child instanceof Y.Map) out.push(blockToJSON(child));
+    for (const child of live.blocks(children)) if (child instanceof Y.Map) out.push(blockToJSON(child, live));
     json.children = out;
   }
   return json;
@@ -103,17 +103,19 @@ function blockToJSON(b: Y.Map<unknown>): ServerBlockJSON {
  *  Non-Y.Map entries (only reachable via a hand-crafted hostile update) are skipped
  *  rather than allowed to throw — see {@link blockToJSON}. */
 export function docToBlocksJSON(doc: Y.Doc): ServerBlockJSON[] {
+  const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
   const out: ServerBlockJSON[] = [];
-  for (const node of doc.getArray<unknown>('blocks')) if (node instanceof Y.Map) out.push(blockToJSON(node));
+  for (const node of live.blocks(doc.getArray('blocks'))) if (node instanceof Y.Map) out.push(blockToJSON(node, live));
   return out;
 }
 
 /** Encode a canonical doc into the persisted block-document snapshot. */
 export function encodeServerBlockDoc(doc: Y.Doc): ServerBlockDoc {
+  const blocks = docToBlocksJSON(doc); // Same resolved view as the live editor.
   return {
     v: 1,
     update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64'),
-    blocks: docToBlocksJSON(doc),
+    blocks,
   };
 }
 

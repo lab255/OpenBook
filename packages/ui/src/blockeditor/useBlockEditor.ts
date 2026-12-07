@@ -1,3 +1,4 @@
+import {blockId as resolvedBlockId} from './model';
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import * as Y from 'yjs';
 import {
@@ -14,6 +15,7 @@ import {
   moveBlock,
   removeBlock,
   rootBlocks,
+  visibleBlocks,
   splitBlock,
   TEXT_BLOCKS,
   turnInto,
@@ -148,15 +150,15 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
 
     const orderedIds = (): string[] => {
       const ids: string[] = [];
-      for (const {block} of walkBlocks(rootBlocks(doc))) ids.push(block.get('id') as string);
+      for (const {block} of walkBlocks(rootBlocks(doc))) ids.push((__OB_SAFE_EXPORT_VIEWER__ ? block.get('id') as string : resolvedBlockId(block)));
       return ids;
     };
 
     const orderedTextIds = (): string[] => {
       const ids: string[] = [];
       const walk = (blocks: Y.Array<BlockMap>): void => {
-        for (const block of blocks.toArray()) {
-          if (TEXT_BLOCKS.has(blockType(block)) && blockText(block)) ids.push(block.get('id') as string);
+        for (const block of (__OB_SAFE_EXPORT_VIEWER__ ? blocks.toArray() : visibleBlocks(blocks))) {
+          if (TEXT_BLOCKS.has(blockType(block)) && blockText(block)) ids.push((__OB_SAFE_EXPORT_VIEWER__ ? block.get('id') as string : resolvedBlockId(block)));
           if (blockType(block) === 'togglelist' && blockProp(block, 'collapsed')) continue;
           const children = blockChildren(block);
           if (children) walk(children);
@@ -197,7 +199,7 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
           requestCaret({blockId, offset: 0});
           return;
         }
-        if (found.index === 0 && nestInToggle(doc, blockId, true)) {
+        if ((__OB_SAFE_EXPORT_VIEWER__ ? found.index === 0 : visibleBlocks(found.parent)[0] === found.block) && nestInToggle(doc, blockId, true)) {
           requestCaret({blockId, offset: 0});
           return;
         }
@@ -211,14 +213,15 @@ export function useBlockEditor(doc: Y.Doc, readOnly = false): BlockEditorControl
         // lands on the previous text block, or the non-text neighbour gets
         // block-selected — never strand the user.
         const empty = (blockText(found.block)?.length ?? 0) === 0;
-        const onlyBlock = found.parent === rootBlocks(doc) && found.parent.length === 1;
+        const onlyBlock = found.parent === rootBlocks(doc) && (__OB_SAFE_EXPORT_VIEWER__ ? found.parent.length : visibleBlocks(found.parent).length) === 1;
         if (!empty || onlyBlock || type === 'cell') return;
         const order = orderedTextIds();
         const prevText = order[order.indexOf(blockId) - 1];
-        const prevSibling = found.index > 0 ? found.parent.get(found.index - 1) : null;
+        const siblings = __OB_SAFE_EXPORT_VIEWER__ ? [] : visibleBlocks(found.parent);
+        const prevSibling = __OB_SAFE_EXPORT_VIEWER__ ? (found.index > 0 ? found.parent.get(found.index - 1) : null) : siblings[siblings.indexOf(found.block) - 1];
         removeBlock(doc, blockId);
         if (prevText) requestCaret({blockId: prevText, offset: 'end'});
-        else if (prevSibling) setSelection([prevSibling.get('id') as string]);
+        else if (prevSibling) setSelection([(__OB_SAFE_EXPORT_VIEWER__ ? prevSibling.get('id') as string : resolvedBlockId(prevSibling))]);
       },
 
       insertAfter(blockId, block) {
@@ -312,7 +315,7 @@ function moveWithin(doc: Y.Doc, id: string, toIndex: number): void {
 function parentIdOf(doc: Y.Doc, arr: Y.Array<BlockMap>): string | null {
   if (arr === rootBlocks(doc)) return null;
   for (const {block} of walkBlocks(rootBlocks(doc))) {
-    if ((block.get('children') as Y.Array<BlockMap> | undefined) === arr) return block.get('id') as string;
+    if ((block.get('children') as Y.Array<BlockMap> | undefined) === arr) return (__OB_SAFE_EXPORT_VIEWER__ ? block.get('id') as string : resolvedBlockId(block));
   }
   return null;
 }

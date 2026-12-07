@@ -1,6 +1,7 @@
 import type {PageSnapshot} from '@book.dev/sdk';
 import {
   createDoc,
+  resolvedBlocks,
   decodeSnapshot,
   docToJSON,
   encodeSnapshot,
@@ -110,9 +111,12 @@ export function sanitizeSnapshotForExport(snapshot: PageSnapshot): PageSnapshot 
   if (record(blockdoc)) {
     // Rebuild both projections of the CRDT snapshot. Editing only `.blocks`
     // would leave the plaintext capability recoverable from the Yjs update.
-    const json = docToJSON(decodeSnapshot(blockdoc as BlockDocSnapshot));
+    const doc = decodeSnapshot(blockdoc as BlockDocSnapshot);
+    const json = docToJSON(doc);
+    const identitiesChanged = resolvedBlocks(doc).changed;
+    doc.destroy();
     const sanitized = stripBlockSubmissionKeys(json);
-    if (sanitized.stripped) {
+    if (sanitized.stripped || identitiesChanged) {
       blockdoc = encodeSnapshot(createDoc(sanitized.blocks));
       blockdocStripped = true;
     }

@@ -1,3 +1,4 @@
+import {blockId as resolvedBlockId} from '../model';
 import * as Y from 'yjs';
 import {rootBlocks, walkBlocks} from '../model';
 import {isEditableShape, scalarValue, shapeDefaults} from './schema';
@@ -32,7 +33,7 @@ export class CanvasRootCapture {
     const next = new Map<Y.Map<unknown>, TrackedShape>();
     for (const {block} of walkBlocks(rootBlocks(this.doc))) {
       if (block.get('type') !== 'canvas') continue;
-      const blockId = block.get('id');
+      const blockId = __OB_SAFE_EXPORT_VIEWER__ ? block.get('id') : resolvedBlockId(block);
       const props = block.get('props'), shapes = props instanceof Y.Map ? props.get('shapes') : null;
       if (typeof blockId !== 'string' || !(shapes instanceof Y.Map)) continue;
       for (const [shapeId, shape] of shapes) {

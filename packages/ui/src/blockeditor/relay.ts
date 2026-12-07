@@ -166,7 +166,7 @@ export function connectPageRelay(doc: Y.Doc, pageId: string, client: DataClient)
   };
 
   const onUpdate = (update: Uint8Array, origin: unknown): void => {
-    if (!isLocalEditOrigin(doc, origin)) return; // known local edits/history only; never echo remote updates
+    if (!isLocalEditOrigin(doc, origin) && origin !== 'block-identity') return; // Include local repair clocks, never echo net updates.
     pending.push(update);
     if (!timer && !posting) timer = setTimeout(flush, RELAY_FLUSH_MS);
   };

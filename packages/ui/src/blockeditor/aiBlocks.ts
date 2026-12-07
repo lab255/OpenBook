@@ -1,3 +1,4 @@
+import {blockId as resolvedBlockId} from './model';
 import {aiBridge} from '@/lib/aiBridge';
 import {blockPlainText, blockText, findBlock, rootBlocks, walkBlocks} from './model';
 import type {BlockEditorController} from './useBlockEditor';
@@ -19,7 +20,7 @@ function textBefore(editor: BlockEditorController, blockId: string): string {
   const parts: string[] = [];
   for (const {block} of walkBlocks(rootBlocks(editor.doc))) {
     parts.push(blockPlainText(block));
-    if ((block.get('id') as string) === blockId) break;
+    if (((__OB_SAFE_EXPORT_VIEWER__ ? block.get('id') as string : resolvedBlockId(block))) === blockId) break;
   }
   return parts.filter(Boolean).join('\n');
 }

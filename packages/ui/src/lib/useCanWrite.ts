@@ -35,29 +35,32 @@ import {useData} from '@/data';
  * need the per-page `authorize()` inputs, not on the client `DataClient`); such a
  * user still leans on the server's decision. Only the clear instance-viewer case
  * locks. Defaults to writable while loading / on error, so the common owner case
- * never flashes locked.
+ * never flashes locked. Background identity repair opts into defaultWritable=false,
+ * including failures and client changes, while sharing the same permission lookup.
  */
-export function useCanWrite(): boolean {
+export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean} = {}): boolean {
   const client = useData();
-  const [canWrite, setCanWrite] = useState(true);
+  const [resolved, setResolved] = useState<{client: DataClient; value: boolean} | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void resolveCanWrite(client).then((next) => {
-      if (!cancelled) setCanWrite(next);
+    void resolveCanWrite(client, defaultWritable).then((next) => {
+      if (!cancelled) setResolved({client, value: next});
     });
     return () => {
       cancelled = true;
     };
-  }, [client]);
+  }, [client, defaultWritable]);
 
-  return canWrite;
+  // Keep the existing UI loading behavior; only background repair rejects
+  // a permission result belonging to the previous client.
+  return defaultWritable ? (resolved?.value ?? true) : (resolved?.client === client ? resolved.value : false);
 }
 
 /** One in-flight resolution per client, shared across every page that mounts. */
 const cache = new WeakMap<DataClient, Promise<boolean>>();
 
-function resolveCanWrite(client: DataClient): Promise<boolean> {
+function resolveCanWrite(client: DataClient, defaultWritable: boolean): Promise<boolean> {
   let pending = cache.get(client);
   if (!pending) {
     pending = client.getInstanceInfo().then(canWriteFromInstance);
@@ -70,7 +73,7 @@ function resolveCanWrite(client: DataClient): Promise<boolean> {
   // Unavailable (older server / offline / tunnel 502) → fail open (writable) so
   // an offline owner can still edit their local book. On a claimed instance the
   // server's authorize() is still the sole enforcement and 403s a real guest.
-  return pending.catch(() => true);
+  return pending.catch(() => defaultWritable);
 }
 
 /** The write decision (see {@link useCanWrite}). Pure, so it's unit-testable. */
