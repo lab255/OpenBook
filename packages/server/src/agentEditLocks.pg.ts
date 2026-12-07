@@ -1,3 +1,4 @@
+import {legacyAgentRestore, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
 import type {Db} from './db';
@@ -33,6 +34,63 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+
+  for (const shape of legacyRestoreShapes) test(`legacy live ${shape} protects token restore`, () => legacyAgentRestore(new PageStore(fixture.db), fixture.db, shape, token));
+
+  for (const tokenFirst of [false, true]) test(`token child trash versus human parent trash, tokenFirst=${tokenFirst}`, async () => {
+    const setup = new PageStore(fixture.db);
+    await setup.updateInstanceConfig({agentEdits: 'direct'});
+    const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
+    const child = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000002', parentId: parent.id, data: emptyPageSnapshot()});
+    const [tokenDb, humanDb] = await fixture.participants(2);
+    const [{pid: tokenPid}] = await tokenDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+    const [{pid: humanPid}] = await humanDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+    const attempts = {token: 0, human: 0};
+    const counted = (db: Db, who: keyof typeof attempts): Db => ({
+      query: (sql, params) => db.query(sql, params), close: () => db.close(),
+      begin: (fn, options) => {attempts[who]++; return db.begin(fn, options);},
+    });
+    const barrier = createBarrier(2), faults: unknown[] = [];
+    let paused = false;
+    const held = withQueryBarrier(counted(tokenFirst ? tokenDb : humanDb, tokenFirst ? 'token' : 'human'), {
+      barrier, matches: sql => {
+        const match = tokenFirst ? sql.includes('SELECT id, agent_edits FROM affected')
+          : sql === 'SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE';
+        if (paused || !match) return false;
+        paused = true; return true;
+      },
+      rendezvous: 'after-query', rendezvousTimeoutMs: 10000, harnessFaults: faults,
+    });
+    let tokenDone = false, humanDone = false;
+    const run = async (isToken: boolean) => {
+      const db = isToken === tokenFirst ? held : counted(isToken ? tokenDb : humanDb, isToken ? 'token' : 'human');
+      try {
+        const removed = await new PageStore(db).deletePage(isToken ? child.id : parent.id, isToken ? token : undefined);
+        return removed ? 204 : 404;
+      } catch (error) {
+        if ((error as {code?: string}).code === 'page-trashed' || (error as {status?: number}).status === 409) return 409;
+        throw error;
+      } finally {if (isToken) tokenDone = true; else humanDone = true;}
+    };
+    const first = run(tokenFirst);
+    let second: Promise<number> | undefined;
+    try {
+      await until(async () => barrier.arrived === 1, 'first trash holds its closure');
+      second = run(!tokenFirst);
+      expect(await blockedOrFinished(fixture.db, tokenFirst ? humanPid : tokenPid, () => tokenFirst ? humanDone : tokenDone)).toBe(true);
+    } finally {await barrier.arriveAndWait(); await Promise.allSettled([first, ...(second ? [second] : [])]);}
+    expect([204, 404, 409]).toContain(await (tokenFirst ? first : second!));
+    expect(await (tokenFirst ? second! : first)).toBe(204);
+    expect(attempts.token).toBeGreaterThan(0); expect(attempts.token).toBeLessThanOrEqual(8);
+    expect(attempts.human).toBeGreaterThan(0); expect(attempts.human).toBeLessThanOrEqual(3);
+    if (tokenFirst) expect(attempts.token + attempts.human).toBeGreaterThan(2);
+    expect(faults).toEqual([]);
+    expect((await fixture.db.query<{trashed: boolean}>('SELECT deleted_at IS NOT NULL AS trashed FROM pages')).map(p => p.trashed)).toEqual([true, true]);
+    // Both serial outcomes are recoverable: the child can have its own earlier batch.
+    expect(await setup.restorePage(parent.id)).not.toBeNull();
+    if (!await setup.getPage(child.id)) expect(await setup.restorePage(child.id)).not.toBeNull();
+    expect(await setup.getPage(child.id)).not.toBeNull();
+  });
 
   for (const scenario of ['trash-mode', 'trash-reparent', 'restore-mode', 'order-mode', 'move-mode'] as const) {
     for (const changeFirst of [false, true]) {

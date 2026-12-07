@@ -45,3 +45,45 @@ test('suspended departure starts exactly one final attempt now, never after its 
     expect(sameState(h.doc, h.durable)).toBe(true);
   } finally {h.disconnect(); h.destroy();}
 });
+
+test('successful same-epoch teardown clears suspension across an effect rebind', async () => {
+  begin(); const h = await harness(connectPageSaver);
+  try {
+    h.trashed = true; h.edit('before'); await h.tick(600);
+    h.trashed = false; h.rebind(); await h.tick(0);
+    const count = h.puts.length;
+    h.edit('after rebind'); await h.tick(600);
+    expect(h.puts).toHaveLength(count + 1);
+    expect(sameState(h.doc, h.durable)).toBe(true);
+  } finally {h.disconnect(); h.destroy();}
+});
+
+test('suspended dirty saver probes every minute without edits or restore events, then stops when clean', async () => {
+  begin(); const h = await harness(connectPageSaver);
+  try {
+    h.trashed = true; h.edit('unsaved'); await h.tick(600);
+    const first = h.puts.length;
+    for (let minute = 1; minute <= 3; minute++) {
+      await h.tick(59999); expect(h.puts).toHaveLength(first + minute - 1);
+      await h.tick(1); expect(h.puts).toHaveLength(first + minute);
+    }
+    h.trashed = false; await h.tick(60000);
+    expect(sameState(h.doc, h.durable)).toBe(true);
+    const clean = h.puts.length;
+    await h.tick(600000); expect(h.puts).toHaveLength(clean);
+  } finally {h.disconnect(); h.destroy();}
+});
+
+test('suspended rebind arms one probe and departure cancels the recurring probe', async () => {
+  begin(); const h = await harness(connectPageSaver);
+  try {
+    h.trashed = true; h.edit('unsaved'); await h.tick(600);
+    h.rebind(); await h.tick(0); // Refused departing attempt; new binding must own the timer.
+    const count = h.puts.length;
+    await h.tick(60000); expect(h.puts).toHaveLength(count + 1);
+    h.disconnect(); await h.tick(0);
+    const departed = h.puts.length;
+    expect(departed).toBe(count + 2); // exactly one immediate teardown attempt
+    await h.tick(600000); expect(h.puts).toHaveLength(departed);
+  } finally {h.disconnect(); h.destroy();}
+});

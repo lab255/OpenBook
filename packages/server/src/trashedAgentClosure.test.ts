@@ -1,5 +1,6 @@
+import {legacyAgentRestore, legacyLiveDependency, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterAll, beforeAll, expect, test} from 'vitest';
-import {accessFixture, type AccessFixture} from './testUtils/accessFixture';
+import {accessFixture, ISS, type AccessFixture} from './testUtils/accessFixture';
 import {trashAgentShape, trashAgentShapes, type TrashAgentShape} from './testUtils/trashAgentShapes';
 let f: AccessFixture;
 beforeAll(async () => {f = await accessFixture(); await f.store.updateInstanceConfig({agentEdits: 'direct'});});
@@ -31,4 +32,26 @@ for (const actor of ['owner', 'admin', 'write-pat'] as const) test(`trashed agen
   const result = await f.app().request(`/api/pages/${page.id}/agent-edits`, {method: 'PUT', headers: f.headers[actor], body: JSON.stringify({agentEdits: 'direct'})});
   expect(result.status).toBe(actor === 'write-pat' ? 403 : 409);
   expect(await f.db.query('SELECT * FROM pages WHERE id = $1', [page.id])).toEqual(before);
+});
+
+for (const shape of legacyRestoreShapes) test(`legacy live ${shape} protects token restore`, async () => {
+  await legacyAgentRestore(f.store, f.db, shape, {kind: 'user', subject: `${ISS}#owner`, name: 'owner', issuer: ISS, verifiedVia: 'pat'});
+});
+
+for (const shape of legacyRestoreShapes) test(`legacy live ${shape}: trash is gated and moving a container cannot reactivate it`, async () => {
+  const token = {kind: 'user', subject: `${ISS}#owner`, name: 'owner', issuer: ISS, verifiedVia: 'pat'} as const;
+  const outer = await f.page(), destination = await f.page();
+  await f.store.setPageAgentEdits(outer.id, 'direct');
+  const {parent, leaf} = await legacyLiveDependency(f.store, shape, outer.id);
+  const before = await f.db.query('SELECT * FROM pages ORDER BY id');
+  await expect(f.store.deletePage(outer.id, token)).rejects.toMatchObject({status: 403});
+  expect(await f.db.query('SELECT * FROM pages ORDER BY id')).toEqual(before);
+  // Main intentionally allows moving a direct container with suggest descendants.
+  // Moving it preserves the trashed intermediate container and does not restore them.
+  expect(await f.store.movePage(outer.id, destination.id, [], token)).not.toBeNull();
+  expect(await f.store.getPage(parent.id)).toBeNull();
+  await expect(f.store.renamePage(leaf.id, 'blocked')).rejects.toMatchObject({code: 'page-trashed'});
+  // Legacy direct policy cannot let the dependent escape its trashed ancestry.
+  await f.db.query('UPDATE pages SET agent_edits = \'direct\' WHERE id = $1', [leaf.id]);
+  await expect(f.store.movePage(leaf.id, destination.id, [], token)).rejects.toMatchObject({code: 'page-trashed'});
 });

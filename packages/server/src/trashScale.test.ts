@@ -57,6 +57,13 @@ for (const [size, smallDatabases] of [[10000, 0], [2000, 150], [10000, 150], [30
       if (operation === 'purge') await db.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [host]);
       if (operation === 'sweep') await db.query('UPDATE pages SET deleted_at = now() WHERE database_id = $1 AND deleted_at IS NULL AND created_at <= now() - interval \'1 day\' RETURNING id', [database]);
     }
+    // Linear equal-work reference: unlike main's host-only write, this touches
+    // every dependent. No recursive planner or quadratic restore in the baseline.
+    async function linearReference(operation: Operation) {
+      if (operation === 'list') return db.query('SELECT id, name, parent_id, deleted_at, properties FROM pages WHERE id = $1 OR database_id = $2', [host, database]);
+      if (operation === 'purge') return db.query('DELETE FROM pages WHERE id = $1 OR database_id = $2 RETURNING id', [host, database]);
+      return db.query(`UPDATE pages SET deleted_at = ${operation === 'restore' ? 'NULL' : 'now()'} WHERE id = $1 OR database_id = $2 RETURNING id`, [host, database]);
+    }
     for (const operation of operations) {
       // Maximum recorded PGlite CI costs across two complete runs (ms).
       // A fixed 2x allowance keeps >=1.5x headroom on the measured CI runner;
@@ -68,6 +75,15 @@ for (const [size, smallDatabases] of [[10000, 0], [2000, 150], [10000, 150], [30
       test(`${operation} stays below fixed ${ceiling}ms after ANALYZE`, async () => {
         let main: number | null = null;
         if (operation !== 'migration') {await seed(operation, true); const start = performance.now(); await mainSql(operation); main = performance.now() - start;}
+        const references: number[] = [];
+        for (let run = 0; run < 3; run++) {
+          await seed(operation, false);
+          const start = performance.now(); await linearReference(operation);
+          references.push(performance.now() - start);
+        }
+        // Eight linear passes plus 10ms request/transaction overhead. Keep the
+        // independent fixed ceiling too: a slow baseline must not hide regression.
+        const referenceMs = Math.min(...references), relativeCeilingMs = referenceMs * 8 + 10;
         const samples: number[] = [];
         for (let attempt=0; attempt<3; attempt++) {
           await seed(operation, false);
@@ -83,13 +99,14 @@ for (const [size, smallDatabases] of [[10000, 0], [2000, 150], [10000, 150], [30
           if (operation === 'sweep') expect(await store.sweepExpiredRows()).toBe(size);
           if (operation === 'migration') await runMigrations(db);
           const ms = performance.now() - start;
-          process.stdout.write(`SCALE ${JSON.stringify({size, smallDatabases, operation, mainMs: main, currentMs: ms, ceilingMs: ceiling})}\n`);
+          process.stdout.write(`SCALE ${JSON.stringify({size, smallDatabases, operation, mainMs: main, currentMs: ms, ceilingMs: ceiling, referenceMs, relativeCeilingMs})}\n`);
           samples.push(ms);
           const counts = await db.query<{n: number; live: number}>('SELECT count(*)::int n, count(*) FILTER (WHERE deleted_at IS NULL)::int live FROM pages WHERE database_id = $1', [database]);
           expect(counts[0]).toEqual({n: operation === 'purge' ? 0 : size, live: operation === 'restore' ? size : 0});
-          if (ms < ceiling) break;
+          if (ms < Math.min(ceiling, relativeCeilingMs)) break;
         }
         expect(Math.min(...samples)).toBeLessThan(ceiling);
+        expect(Math.min(...samples)).toBeLessThan(relativeCeilingMs);
       }, 90000);
     }
   });

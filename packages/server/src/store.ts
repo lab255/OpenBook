@@ -3233,9 +3233,12 @@ export class PageStore {
       // boundaries. Pin all dependencies; apply policy only to changed pages.
       const pages = await this.dependencyIdsTx(tx, [id]);
       const candidates = restoring ? await this.dependencyIdsTx(tx, [id], id) : pages;
+      // Restoring the batch also re-enables live descendants left by legacy
+      // writes or existing-content imports. Their policy must be checked too.
+      const liveDependents = restoring ? await this.dependencyIdsTx(tx, candidates) : pages;
       const policy = await tx.query<{id: string}>(
-        `SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND
-          CASE WHEN $2::boolean THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END`, [candidates, restoring]);
+        `SELECT id FROM pages WHERE (id = ANY($1::uuid[]) AND $2::boolean AND deleted_at IS NOT NULL)
+          OR (id = ANY($3::uuid[]) AND deleted_at IS NULL)`, [candidates, restoring, liveDependents]);
       const databases = await tx.query<{id: string}>('SELECT id FROM databases WHERE page_id = ANY($1::uuid[])', [pages]);
       return {pages, databases: databases.map(r => r.id), policy: policy.map(r => r.id)};
     }, async (store, policy) => {

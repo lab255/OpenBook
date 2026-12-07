@@ -260,10 +260,18 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     refreshStatus();
   };
   const probeTrash = () => {
-    if (disposed || !opts.canWrite || !checkpoint.trashed || trashTimer) return;
+    if (disposed || !opts.canWrite || !checkpoint.trashed || !derive().missing) {
+      if (trashTimer) clearTimeout(trashTimer);
+      trashTimer = null;
+      return;
+    }
+    if (trashTimer) return;
     trashTimer = setTimeout(() => {
       trashTimer = null;
-      if (!disposed && checkpoint.trashed) void dispatch({probe: true, bypassCooldown: true});
+      // Advance even if this probe coalesces with an active PUT. Re-arm only
+      // after it settles, never a zero-delay loop around an early return.
+      checkpoint.trashProbeAt = Date.now() + TRASH_PROBE_MS;
+      void Promise.resolve(dispatch({probe: true, bypassCooldown: true})).finally(probeTrash);
     }, Math.max(0, (checkpoint.trashProbeAt ?? 0) - Date.now()));
   };
   // A bounded pre-trash flush can await the document's active promises.
@@ -293,7 +301,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.
         const covered = flight.observation ? intersection(flight.capture, flight.observation) : flight.capture;
-        if (probe && checkpoint.trashEpoch === trashEpoch) {
+        if (checkpoint.trashEpoch === trashEpoch) {
           checkpoint.trashed = false;
           if (trashTimer) clearTimeout(trashTimer);
           trashTimer = null;
@@ -336,6 +344,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const onEvidence = (reason: EvidenceChange) => {
     if (disposed || !opts.canWrite) return;
     state = derive();
+    probeTrash();
     if (reason !== 'update') schedule(reason === 'settled' && saver);
     refreshStatus();
   };
@@ -405,6 +414,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   }
   doc.on('update', onDocUpdate);
   recompute(!gainedWrite);
+  probeTrash();
   if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
