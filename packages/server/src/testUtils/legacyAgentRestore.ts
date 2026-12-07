@@ -39,9 +39,13 @@ export async function liveRestoreNoop(store: PageStore, db: Db): Promise<void> {
   const {createApp} = await import('../app');
   const {IdentityService} = await import('../instanceConfig');
   const {generateAgentToken} = await import('../agentTokens');
-  const subject = (await store.getInstanceConfig()).ownerSubject ?? 'https://verify.example#owner';
+  const config = await store.getInstanceConfig();
+  const subject = config.ownerSubject ?? 'https://verify.example#owner';
   const issuer = subject.split('#')[0];
-  await store.updateInstanceConfig({ownerSubject: subject, agentEdits: 'direct', trustedIssuers: [{issuer, jwks: {keys: []}}]});
+  // Preserve the default email authority, including on an unclaimed PG fixture.
+  const trustedIssuers = config.trustedIssuers.some(i => i.issuer === issuer) ? config.trustedIssuers
+    : [...config.trustedIssuers, {issuer, jwks: {keys: []}}];
+  await store.updateInstanceConfig({ownerSubject: subject, agentEdits: 'direct', trustedIssuers});
   await store.setSetting('agentApi', {enabled: true});
   const {token, hash, preview} = generateAgentToken();
   await store.createAgentToken({name: 'live restore', tokenHash: hash, preview, subject, issuer, scope: 'write', createdBy: 'test', expiresAt: null});

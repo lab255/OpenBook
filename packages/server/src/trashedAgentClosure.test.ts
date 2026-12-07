@@ -1,5 +1,7 @@
 import {liveRestoreNoop, legacyAgentRestore, legacyLiveDependency, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterAll, beforeAll, expect, test} from 'vitest';
+import {PgliteDb} from './db';
+import {PageStore} from './store';
 import {accessFixture, ISS, type AccessFixture} from './testUtils/accessFixture';
 import {trashAgentShape, trashAgentShapes, type TrashAgentShape} from './testUtils/trashAgentShapes';
 let f: AccessFixture;
@@ -57,6 +59,7 @@ for (const shape of legacyRestoreShapes) test(`legacy live ${shape}: trash is ga
 });
 
 test('live root with suggest descendant restores as main’s exact 404', async () => {
-  const isolated = await accessFixture();
-  try {await liveRestoreNoop(isolated.store, isolated.db);} finally {await isolated.close();}
+  const db = await PgliteDb.create('memory://');
+  const store = new PageStore(db);
+  try {await store.migrate(); await liveRestoreNoop(store, db);} finally {await db.close();}
 });
