@@ -65,3 +65,17 @@ test('W3 title probes on editing without restore events and bounds live-event re
   expect(renamePage).toHaveBeenCalledTimes(2);
   expect(renamePage).toHaveBeenLastCalledWith('title-probe', 'latest');
 });
+
+test('rename departure starts its final attempt immediately, not after the old response', async () => {
+  vi.useFakeTimers(); vi.setSystemTime(0);
+  let release!: (page: unknown) => void;
+  const times: number[] = [];
+  renamePage.mockImplementationOnce(() => {times.push(Date.now()); return new Promise(resolve => {release = resolve;});})
+    .mockImplementation(async () => {times.push(Date.now()); return {name: 'last', updatedAt: '2030'};});
+  const mounted = render(<ConnectedPageDocument pageId="departure-title" />);
+  await act(async () => {props.onTitleChange('first'); await vi.advanceTimersByTimeAsync(600); props.onTitleChange('last');});
+  mounted.unmount();
+  expect(times).toEqual([600, 600]);
+  await act(async () => {await vi.advanceTimersByTimeAsync(1000); release({name: 'first', updatedAt: '2030'}); await vi.advanceTimersByTimeAsync(10000);});
+  expect(times).toEqual([600, 600]);
+});

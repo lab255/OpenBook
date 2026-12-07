@@ -197,8 +197,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       const depart = () => {
         if (hasPendingRenameRef.current) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
       };
-      if (renameFlight.current) void renameFlight.current.then(depart);
-      else if (renameBlocked.current) depart();
+      if (renameFlight.current || renameBlocked.current) depart();
     };
   }, [pageId]);
 

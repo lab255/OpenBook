@@ -24,7 +24,7 @@ import {useData} from '@/data';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
-import {connectPageSaver} from '@/blockeditor/saver';
+import {connectPageSaver, type SaverConnection} from '@/blockeditor/saver';
 import {connectPageAwareness, blockSelection} from '@/blockeditor/awareness';
 import {registerOpenAwareness, openAwareness, subscribeOpenAwareness} from '@/lib/openAwareness';
 import {PresenceAvatars} from '@/components/presence/PresenceAvatars';
@@ -160,6 +160,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
+  const loadedBinary = useRef<Uint8Array | null | undefined>(undefined);
   // The editor's positioned wrapper — inline review indicators portal into it.
   const editorWrapRef = useRef<HTMLDivElement | null>(null);
   // The title and the editor form one continuous caret surface: each holds an
@@ -187,6 +188,17 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const snap = await onLoad?.();
       if (cancelled) return;
       lastSnapshot.current = snap ?? null;
+      const update = (snap?.blockdoc as BlockDocSnapshot | undefined)?.update;
+      // Deterministic legacy/new-page seeds need no open-only PUT. Random JSON
+      // fallback bases do need a binary seed, including corrupt/empty updates.
+      loadedBinary.current = snap?.blockdoc ? null : undefined;
+      if (update) {
+        try {
+          const bytes = Uint8Array.from(atob(update), char => char.charCodeAt(0));
+          Y.decodeUpdate(bytes);
+          loadedBinary.current = bytes;
+        } catch { /* decodeSnapshot below preserves the JSON fallback */ }
+      }
       if (snap?.blockdoc) {
         setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;
@@ -218,7 +230,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // on failure — the saver controller relies on that to keep this client "unconfirmed"
   // and retry. Called by {@link connectPageSaver}, never directly on every keystroke,
   // so the timing/election lives in one place.
-  const performSave = useCallback(async (): Promise<void> => {
+  const performSave = useCallback(async (repair = false, onCaptured?: (snapshot: Uint8Array) => void): Promise<void> => {
     if (!doc || !onSave) return;
     const prev = lastSnapshot.current;
     const base = prev ?? {editorjs: {blocks: []}, values: [], names: []};
@@ -227,12 +239,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // must track the live document, and a named live-code output must publish its
     // computed value too — the projection only carries its runtime expression.
     const snapshot = await projectBlockPageSnapshot(doc, base);
+    const update = (snapshot.blockdoc as BlockDocSnapshot).update;
+    if (update && onCaptured) {
+      onCaptured(Uint8Array.from(atob(update), char => char.charCodeAt(0)));
+    }
     // Skip a no-op save: a Y.Doc change that nets to no difference in what the page
     // persists (an undo/redo round-trip, an edit to an unprojected prop, or a recompute
     // yielding identical values) shouldn't write — re-saving identical content only
     // churns a dead row version, and PGlite has no autovacuum to reclaim it (OB-164).
     // Same projection order each time, so a JSON compare is exact.
-    if (prev && JSON.stringify(snapshot) === JSON.stringify(prev)) {
+    if (!repair && prev && JSON.stringify(snapshot) === JSON.stringify(prev)) {
       setStatus('saved');
       return;
     }
@@ -245,7 +261,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       if (seq === saveSeqRef.current) lastSnapshot.current = snapshot;
       setStatus('saved');
     } catch (e) {
-      // The 600ms constant-interval retry is unbounded until CWD-6/7 lands backoff/queueing.
+      // Trash suspends work; ordinary failures retain main's repair policy.
       setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
@@ -284,17 +300,24 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // would leak a stale `canWrite:true` into awareness (the true→false re-run would just
   // early-return and never republish), letting it win the election ~1/N, 403 every
   // save, and strand real writers on the backstop — defeating the write-amp win.
+  const saverRef = useRef<SaverConnection | null>(null);
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
-      save: () => performSaveRef.current(),
+      initialSnapshot: loadedBinary.current,
+      save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
       onTrashed: () => setStatus('trashed'),
     });
+    saverRef.current = conn;
     const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
-    return () => { unregister(); conn.disconnect(); };
+    return () => {
+      unregister();
+      saverRef.current = null;
+      conn.disconnect();
+    };
   }, [doc, onSave, canWrite, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
@@ -304,12 +327,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (!doc || !incoming || incoming.version === incomingVersion.current) return;
     incomingVersion.current = incoming.version;
     const blockdoc = incoming.data.blockdoc as BlockDocSnapshot | undefined;
+    // JSON-only agent writes have no causal history: an omitted block might be
+    // deliberately deleted or stale. Do not overwrite either side by guessing.
+    // C5-JSON remains an explicit known violation pending a conflict/merge policy.
     if (!blockdoc?.update) return;
     try {
       const binary = atob(blockdoc.update);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       Y.applyUpdate(doc, bytes, 'server');
+      saverRef.current?.observeServerSnapshot(bytes);
     } catch {
       // malformed remote update — ignore rather than corrupt local state
     }
