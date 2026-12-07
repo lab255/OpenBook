@@ -3176,7 +3176,7 @@ export class PageStore {
     });
     for (let attempt = 0; attempt < 8; attempt++) {
       try {
-        return await this.db.begin(async (tx) => {
+        return await dependencyTransaction(this.db, async (tx) => {
           await tx.query('INSERT INTO settings (key, value) VALUES (\'instance\', \'{}\'::jsonb) ON CONFLICT (key) DO NOTHING');
           await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
           // Root siblings have no parent row to lock; see the token branch of movePage.
@@ -3229,23 +3229,13 @@ export class PageStore {
 
   private async withAgentTreeWrite<T>(id: string, restoring: boolean, write: (store: PageStore) => Promise<T>): Promise<T> {
     return this.withAgentEditLocks(async (tx) => {
-      // Lock even previously trashed intermediate parents: delete's parent walk
-      // can traverse them to live descendants. Only affected pages enter policy.
-      const tree = await tx.query<{id: string; affected: boolean}>(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION ALL SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
-           WHERE NOT $2::boolean OR p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
-         ) SELECT p.id, CASE WHEN $2::boolean THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END AS affected
-           FROM pages p JOIN subtree s ON p.id = s.id`, [id, restoring]);
+      // Share the write closure, including row/host edges and restore batch
+      // boundaries. Pin all dependencies; apply policy only to changed pages.
+      const pages = await this.dependencyIdsTx(tx, [id]);
+      const candidates = restoring ? await this.dependencyIdsTx(tx, [id], id) : pages;
       const policy = await tx.query<{id: string}>(
-        `WITH RECURSIVE affected AS (
-           SELECT id FROM pages WHERE id = ANY($1::uuid[])
-           UNION SELECT p.id FROM pages p LEFT JOIN databases d ON p.database_id = d.id
-             JOIN affected a ON d.page_id = a.id OR p.parent_id = a.id
-           WHERE p.deleted_at IS NULL
-         ) SELECT id FROM affected`, [tree.filter(r => r.affected).map(r => r.id)]);
-      const pages = [...tree.map(r => r.id), ...policy.map(r => r.id)];
+        `SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND
+          CASE WHEN $2::boolean THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END`, [candidates, restoring]);
       const databases = await tx.query<{id: string}>('SELECT id FROM databases WHERE page_id = ANY($1::uuid[])', [pages]);
       return {pages, databases: databases.map(r => r.id), policy: policy.map(r => r.id)};
     }, async (store, policy) => {
@@ -3281,11 +3271,12 @@ export class PageStore {
     return rows.length > 0;
   }
 
-  private async dependencyIdsTx(tx: Db, ids: string[]): Promise<string[]> {
+  private async dependencyIdsTx(tx: Db, ids: string[], restoreRoot?: string): Promise<string[]> {
     return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
       SELECT id FROM pages WHERE id = ANY($1::uuid[])
       UNION SELECT p.id FROM subtree s ${dependentChildren('s')}
-    ) SELECT id FROM subtree`, [ids])).map(row => row.id);
+      ${restoreRoot ? 'WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)' : ''}
+    ) SELECT id FROM subtree`, restoreRoot ? [ids, restoreRoot] : [ids])).map(row => row.id);
   }
 
   /** Materialize the small closure before locking. A join back to pages can
@@ -3339,18 +3330,9 @@ export class PageStore {
       );
       if (root.length === 0 || root[0].deleted_at == null) return false;
 
-      // The subtree trashed together with the root (same `deleted_at`).
-      await tx.query(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION
-           SELECT p.id FROM subtree s ${dependentChildren('s', 'p')}
-           WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
-         )
-         UPDATE pages SET deleted_at = NULL, updated_at = now()
-         WHERE id IN (SELECT id FROM subtree)`,
-        [id],
-      );
+      // The same batch-filtered dependency closure drives token admission.
+      const affected = await this.dependencyIdsTx(tx, [id], id);
+      await tx.query('UPDATE pages SET deleted_at = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
       return true;
     });
     if (ok) this.bumpAccess(); // restored pages re-enter readers' views (Collab T1)

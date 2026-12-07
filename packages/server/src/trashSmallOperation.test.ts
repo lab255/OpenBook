@@ -20,8 +20,9 @@ for(const shape of ['empty trash','many databases'] as const) test(`${shape}: sm
     }
     const ms=Math.min(...samples);
     process.stdout.write(`SMALL ${shape}: ${ms.toFixed(2)}ms (minimum of three)\n`);
-    // Corrected local measurements: 3.25ms empty, 7.37ms many databases.
-    expect(ms).toBeLessThan(shape === 'empty trash' ? 9.75 : 22.11);
+    // Loaded measurements: 7.34ms empty (CI), 19.15ms many databases (local).
+    // Keep at least 1.5x headroom instead of relying on a quiet rerun.
+    expect(ms).toBeLessThan(shape === 'empty trash' ? 15 : 40);
   }finally{await db.close();}
 },30000);
 for(const operation of smallOperations) test(`100k live pages: ${operation} only visits its closure`,async()=>{

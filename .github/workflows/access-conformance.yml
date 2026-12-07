@@ -24,6 +24,7 @@ jobs:
           src/accessInventory.conformance.test.ts
           src/accessAgentInventory.conformance.test.ts
           src/accessAgentMutations.conformance.test.ts
+          src/trashedAgentClosure.test.ts
           src/accessReorder.conformance.test.ts
           src/agentWriteGate.test.ts
           src/accessStreamCost.conformance.test.ts

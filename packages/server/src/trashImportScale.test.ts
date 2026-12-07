@@ -5,7 +5,7 @@ import {PgliteDb} from './db';
 import {PageStore} from './store';
 
 for (const mode of ['overwrite', 'copy'] as const) for (const depth of [3, 300]) {
-  test(`2000 new pages, ${mode}, depth ${depth}, within 1.3x main import work`, async () => {
+  test(`2000 new pages, ${mode}, depth ${depth}, within 2x main import work`, async () => {
     const db = await PgliteDb.create('memory://');
     try {
       await new PageStore(db).migrate();
@@ -29,7 +29,8 @@ for (const mode of ['overwrite', 'copy'] as const) for (const depth of [3, 300])
       }
       const main = Math.min(...samples[0]), current = Math.min(...samples[1]);
       process.stdout.write(`IMPORT SCALE ${JSON.stringify({mode, depth, main, current, samples})}\n`);
-      expect(current).toBeLessThanOrEqual(main * 1.3);
+      // Current/main measured 0.99–1.12; 2x gives at least 1.5x headroom.
+      expect(current).toBeLessThanOrEqual(main * 2);
     } finally {await db.close();}
   }, 120000);
 }

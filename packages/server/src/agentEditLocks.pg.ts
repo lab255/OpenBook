@@ -4,6 +4,7 @@ import type {Db} from './db';
 import {PageStore} from './store';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
+import {trashAgentShape, trashAgentShapes, type TrashAgentShape} from './testUtils/trashAgentShapes';
 
 const url = externalPgUrl();
 const token: Principal = {kind: 'user', name: 'agent', subject: 'https://verify.example#owner', issuer: 'https://verify.example', verifiedVia: 'pat'};
@@ -79,7 +80,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
           try {
             await change.begin(async tx => {
               if (scenario === 'trash-reparent') await tx.query('UPDATE pages SET parent_id = $1 WHERE id = $2', [parent.id, child.id]);
-              else await new PageStore(tx).setPageAgentEdits(child.id, 'suggest');
+              // Legacy/racing policy state can exist after trash; fixture injection only.
+              else await tx.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [child.id]);
             });
           } finally { changeFinished = true; }
         };
@@ -102,6 +104,50 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         else if (moved) expect((await reload.listPages()).filter(p => p.parentId === parent.id).map(p => p.id)).toEqual(
           changeFirst ? [child.id, second!.id, moved.id] : [second!.id, child.id, moved.id]);
         else expect(Boolean(await reload.getPage(parent.id))).toBe(scenario === 'restore-mode' ? !changeFirst : changeFirst);
+      });
+    }
+  }
+
+  for (const [shape, size] of Object.entries(trashAgentShapes)) for (let position = 0; position < size; position++) {
+    for (const restoring of [false, true]) for (const changeFirst of [false, true]) {
+      test(`dependency locks ${shape} position=${position} restore=${restoring} changeFirst=${changeFirst}`, async () => {
+        const setup = new PageStore(fixture.db);
+        await setup.updateInstanceConfig({agentEdits: 'direct'});
+        const ids = await trashAgentShape(setup, shape as TrashAgentShape);
+        if (restoring) await setup.deletePage(ids[0]);
+        const [opDb, modeDb] = await fixture.participants(2);
+        const [{pid: opPid}] = await opDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const [{pid: modePid}] = await modeDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const barrier = createBarrier(2), faults: unknown[] = [];
+        const wrapped = withQueryBarrier(changeFirst ? modeDb : opDb, {barrier,
+          matches: sql => changeFirst ? sql.startsWith('UPDATE pages SET agent_edits') : sql.includes('SELECT id, agent_edits FROM affected'),
+          rendezvous: 'after-query', rendezvousTimeoutMs: 10000, harnessFaults: faults});
+        let opDone = false, modeDone = false;
+        const operate = async () => {
+          try {
+            const store = new PageStore(changeFirst ? opDb : wrapped);
+            if (restoring) await store.restorePage(ids[0], token); else await store.deletePage(ids[0], token);
+            return 200;
+          } catch (error) {if ((error as {status?: number}).status === 403) return 403; throw error;}
+          finally {opDone = true;}
+        };
+        const mode = async () => {
+          try {
+            // Inject a historical/concurrent policy state, even if the page is trashed.
+            await (changeFirst ? wrapped : modeDb).begin(tx => tx.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [ids[position]]));
+          } finally {modeDone = true;}
+        };
+        const first = changeFirst ? mode() : operate();
+        let second: Promise<unknown> | undefined;
+        try {
+          await until(async () => barrier.arrived === 1, 'dependency policy lock');
+          second = changeFirst ? operate() : mode();
+          expect(await blockedOrFinished(fixture.db, changeFirst ? opPid : modePid, () => changeFirst ? opDone : modeDone)).toBe(true);
+        } finally {await barrier.arriveAndWait(); await Promise.allSettled([first, ...(second ? [second] : [])]);}
+        expect(await (changeFirst ? second : first)).toBe(changeFirst ? 403 : 200);
+        expect(faults).toEqual([]);
+        const rows = await fixture.db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = ANY($1)', [ids]);
+        expect(rows.every(row => (row.deleted_at == null) === (restoring ? !changeFirst : changeFirst))).toBe(true);
       });
     }
   }
