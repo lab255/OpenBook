@@ -15,7 +15,8 @@ interface State {
   stale: number | null;
   rest: number;
 }
-/** Bounded awareness slice: 2–3 clients, one op each, one
+/** Legacy unfixed saver, retained ONLY for the original mutation/control.
+ * Bounded awareness slice: 2–3 clients, one op each, one
  * debounce or backstop/save/confirmation per client and one concurrent REST snapshot. Bits
  * represent grow-only operation IDs, not document content. Leave uses the real
  * dirty/unconfirmed final-flush rule. Views independently start solo or fully populated and may be stale. Each client
@@ -79,5 +80,88 @@ export function collabElection({mergeWrites = false, clients = 2}: ElectionOptio
       }),
     },
     terminal: s => s.rest === 2 && s.clients.every(c => c.phase === 5),
+  };
+}
+
+interface RepairClient {
+  live: boolean;
+  ops: number;
+  dirty: boolean;
+  captured: number | null;
+  committed: boolean;
+  pending: number | null;
+}
+export interface RepairState {
+  clients: RepairClient[];
+  durable: number;
+  lateEdited: boolean;
+}
+export const coversLiveHolders = (s: RepairState): boolean =>
+  s.clients.every(c => !c.live || (c.ops & ~s.durable) === 0);
+
+/** All clients start live with one authored op, isolated relay/awareness. One
+ * further c1 edit and its optional disconnect model R1. PUT capture, commit,
+ * response, and latest-snapshot observation are separate. Each self-echo can be
+ * lost or delayed until response; peers observe each commit before the next commit.
+ * A newer peer notification supersedes a delayed self-echo (ordered event stream). No clocks,
+ * errors, deletion semantics or arbitrary disconnect histories are modeled here.
+ */
+export function collabRepair({clients = 2, recheckCompletion = true}: {
+  clients?: number;
+  recheckCompletion?: boolean;
+} = {}): Model<RepairState> {
+  return {
+    name: `C5 repair(${clients} clients, late edit, lossy self-echo, recheck=${recheckCompletion})`,
+    key: s => JSON.stringify(s),
+    init: () => [{
+      clients: Array.from({length: clients}, (_, i) => ({
+        live: true, ops: 1 << i, dirty: true, captured: null, committed: false, pending: null,
+      })),
+      durable: 0,
+      lateEdited: false,
+    }],
+    next(s) {
+      const out: Transition<RepairState>[] = [];
+      const change = (id: number, action: string, patch: Partial<RepairClient>, statePatch: Partial<RepairState> = {}) => {
+        out.push({action: `c${id}.${action}`, state: {...s, ...statePatch,
+          clients: s.clients.map((c, i) => i === id ? {...c, ...patch} : c)}});
+      };
+      s.clients.forEach((c, id) => {
+        if (c.live && c.dirty && c.captured === null)
+          change(id, 'capture', {captured: c.ops, dirty: false});
+        if (c.captured !== null && !c.committed) {
+          for (const echo of [false, true]) {
+            out.push({action: `c${id}.commit.${echo ? 'delayEcho' : 'dropEcho'}`, state: {...s,
+              durable: c.captured,
+              clients: s.clients.map((peer, j) => j === id ? {...peer,
+                committed: true, pending: peer.live && echo ? c.captured : null,
+              } : peer.live ? {...peer,
+                ops: peer.ops | c.captured!, dirty: (peer.ops & ~c.captured!) !== 0, pending: null,
+              } : peer),
+            }});
+          }
+        }
+        if (c.captured !== null && c.committed) {
+          change(id, 'confirm', {
+            dirty: c.dirty || (recheckCompletion && (c.ops & ~c.captured) !== 0),
+            captured: null, committed: false, pending: null,
+          });
+        }
+        if (c.live && c.pending !== null) {
+          change(id, 'observe', {
+            ops: c.ops | c.pending, dirty: (c.ops & ~c.pending) !== 0, pending: null,
+          });
+        }
+        if (id === 1 && c.live && c.captured === null && !s.lateEdited)
+          change(id, 'edit', {ops: c.ops | (1 << clients), dirty: true}, {lateEdited: true});
+        if (id === 1 && c.live && c.captured === null && s.lateEdited)
+          change(id, 'leave', {live: false, pending: null, captured: c.dirty ? c.ops : null, dirty: false});
+      });
+      return out;
+    },
+    invariants: {
+      C5quiescent: s => coversLiveHolders(s) || s.clients.some(c =>
+        (c.live && (c.dirty || c.pending !== null)) || c.captured !== null),
+    },
   };
 }

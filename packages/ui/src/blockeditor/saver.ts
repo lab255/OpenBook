@@ -5,49 +5,26 @@ import {electSaver, isElectedSaver} from '@/lib/presence';
 import type {AwarenessState} from './awareness';
 
 /**
- * Single-saver election + durable-checkpoint coordinator (Collab T3).
+ * Single-saver election and binary snapshot repair (Collab T3 / C5).
+ * The lowest write-capable client persists converged local/relayed edits. Other
+ * writers use an 8 s backstop for any unconfirmed state. Coverage includes delete
+ * sets; vectors certify structs and local
+ * deletions co-delivered with them, never deletion-only frames. Full observations
+ * and outgoing captures provide the remaining durability evidence.
  *
- * The relay (Collab T1/T2) fans every incremental edit so N concurrent editors converge
- * live, but each client still debounce-saves the WHOLE snapshot on its OWN edits — N
- * overlapping whole-snapshot writes per burst (OB-164/OB-242 write-amp) when ONE save
- * would persist the same converged doc for everyone. This controller bounds that to a
- * single writer at a time, without moving persistence server-side (that's the separate
- * T9) and without ever dropping an edit:
- *
- *  - **Election.** Among present *writers* (advertised via the awareness `canWrite`
- *    field), the lowest `clientID` is the saver — every peer derives the same answer
- *    from the shared awareness map ({@link isElectedSaver}). Only the elected saver runs
- *    the debounced save; it persists the converged doc no matter WHO authored the latest
- *    change (a relayed peer's edit included — its author deliberately skips its own
- *    save). Non-savers don't write; their edits relay into the saver's doc and are
- *    persisted there, once.
- *
- *  - **Handover (awareness-driven).** When the saver leaves, its awareness departure
- *    re-elects the next-lowest writer, which **immediately saves if the doc is dirty**
- *    (dirty-on-election) so no window drops the latest edits. The leaving saver also
- *    flushes a final save on {@link SaverConnection.disconnect} — double cover, no gap.
- *    The last writer standing (and any client with no awareness at all — offline / no
- *    relay) is always the saver, so a solo doc is never stranded un-persisted.
- *
- *  - **Degraded-relay safety net (backstop).** A non-saver confirms the elected saver
- *    actually persisted ITS edits by comparing its own client clock against the saver's
- *    published `saved` state vector. If that confirmation doesn't arrive within a grace
- *    window — the *.book.pub poll-mode tunnel buffering the live stream, or a stalled /
- *    non-receiving saver — the non-saver saves its OWN edits (the existing
- *    offline/poll-fallback). So the write-amp win holds whenever the live relay is
- *    healthy, and degrades to "everyone saves" (today's behaviour) exactly when it
- *    isn't — never a lost edit.
- *
- * Stateful + transport-free (yjs + a `y-protocols/awareness` instance), mirroring
- * {@link connectPageRelay}/{@link connectPageAwareness}, so it unit-tests without React
- * or a network and bundles into the portless sidecar.
+ * Scheduling, retry policy and the indicator follow the same derived coverage
+ * facts. Ordinary work keeps the debounce/backstop policy; rejected pure repairs
+ * back off. Teardown performs a final best-effort flush, in parallel with an older
+ * in-flight PUT, never after departure. No browser-exit or unobserved-overwrite
+ * guarantee is implied.
  */
 
 /** Debounce window for the elected saver's snapshot save (ms). Exported for tuning. */
 export const SAVER_DEBOUNCE_MS = 600;
+export const SAVER_REPAIR_RETRY_MAX_MS = 30_000;
 
 /**
- * Grace window before a non-saver falls back to saving its OWN edits when the elected
+ * Grace window before a non-saver falls back to saving held edits when the elected
  * saver hasn't confirmed persisting them (ms). Long relative to the live save+confirm
  * round-trip (≈ debounce + a relay RTT), so it never fires while the relay is healthy,
  * only when convergence has genuinely degraded. Exported for tests/tuning.
@@ -57,6 +34,8 @@ export const SAVER_BACKSTOP_MS = 8_000;
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
+  /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
+  observeServerSnapshot(snapshot: Uint8Array): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   disconnect(): void;
 }
@@ -64,13 +43,18 @@ export interface SaverConnection {
 export interface ConnectSaverOptions {
   /** This client's own write capability — a viewer (`false`) is never elected saver. */
   canWrite: boolean;
+  /** Actual loaded binary state; null means a JSON-only page needs a binary seed. */
+  initialSnapshot?: Uint8Array | null;
   /**
    * Persist the current doc (the component's projection + `onSave` + no-op skip).
    * Resolves on success, REJECTS on failure — the controller relies on that to keep
    * a failed save "unconfirmed" (so the backstop / next debounce retries it). Called at
    * most once per debounce window, only when elected (or on a backstop / final flush).
+   * `repair` bypasses any last-saved snapshot cache: that snapshot may have been overwritten.
+   * Call `onCaptured` with the exact binary state projected into the outgoing PUT,
+   * before awaiting it. Without a projection adapter, the synchronous doc capture is used.
    */
-  save: () => Promise<void> | void;
+  save: (options?: {repair: boolean; onCaptured?: (snapshot: Uint8Array) => void}) => Promise<void> | void;
   /** Called when this client gains un-persisted edits (→ a "saving" indicator). */
   onPending?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
@@ -96,223 +80,330 @@ const fromBase64 = (b64: string): Uint8Array => {
   return bytes;
 };
 
-/** This doc's own local clock — the number of ops authored by `doc.clientID`. */
-const localClock = (doc: Y.Doc): number => Y.decodeStateVector(Y.encodeStateVector(doc)).get(doc.clientID) ?? 0;
-
-/** The clock a base64 state vector covers for `clientId` (0 ⇒ unknown / malformed). */
-const clockFor = (svB64: string | undefined, clientId: number): number => {
-  if (!svB64) return 0;
-  try {
-    return Y.decodeStateVector(fromBase64(svB64)).get(clientId) ?? 0;
-  } catch {
-    return 0;
+/** Coverage includes delete ranges: a state vector alone cannot acknowledge deletions. */
+function contains(have: Y.Snapshot, want: Y.Snapshot): boolean {
+  for (const [client, clock] of want.sv) if ((have.sv.get(client) ?? 0) < clock) return false;
+  for (const [client, ranges] of want.ds.clients) {
+    const available = have.ds.clients.get(client) ?? [];
+    let index = 0;
+    for (const range of ranges) {
+      while (index < available.length && available[index].clock + available[index].len <= range.clock) index++;
+      const covering = available[index];
+      if (!covering || covering.clock > range.clock || covering.clock + covering.len < range.clock + range.len) return false;
+    }
   }
-};
+  return true;
+}
+const empty = (): Y.Snapshot => Y.createSnapshot(Y.createDeleteSet(), new Map());
+function summary(update: Uint8Array, incremental = false): Y.Snapshot {
+  const decoded = Y.decodeUpdate(update);
+  const sv = new Map<number, number>();
+  for (const struct of decoded.structs) {
+    const clock = sv.get(struct.id.client) ?? 0;
+    // Full updates may encode pending structs beyond a lost relay frame. A gap
+    // or Skip cannot certify the absent prefix. Deltas only describe obligations.
+    if (incremental || (!(struct instanceof Y.Skip) && struct.id.clock <= clock)) {
+      sv.set(struct.id.client, Math.max(clock, struct.id.clock + struct.length));
+    }
+  }
+  return Y.createSnapshot(decoded.ds, sv);
+}
+function union(a: Y.Snapshot, b: Y.Snapshot): Y.Snapshot {
+  const sv = new Map(a.sv);
+  for (const [client, clock] of b.sv) sv.set(client, Math.max(clock, sv.get(client) ?? 0));
+  // Yjs merges adjacent ranges by extending their DeleteItem objects. Clone
+  // those objects so accumulating evidence cannot mutate an in-flight capture.
+  const deletions = [a.ds, b.ds].map(source => {
+    const copy = Y.createDeleteSet();
+    for (const [client, ranges] of source.clients) copy.clients.set(client, ranges.map(({clock, len}) => ({clock, len})));
+    return copy;
+  });
+  return Y.createSnapshot(Y.mergeDeleteSets(deletions), sv);
+}
+
+/** Only state covered by both possible commit orders is acknowledged. */
+function intersection(a: Y.Snapshot, b: Y.Snapshot): Y.Snapshot {
+  const sv = new Map<number, number>();
+  for (const [client, clock] of a.sv) {
+    const common = Math.min(clock, b.sv.get(client) ?? 0);
+    if (common) sv.set(client, common);
+  }
+  const ds = Y.createDeleteSet();
+  for (const [client, left] of a.ds.clients) {
+    const right = b.ds.clients.get(client) ?? [];
+    const common: Array<{clock: number; len: number}> = [];
+    let j = 0;
+    for (const range of left) {
+      while (j < right.length && right[j].clock + right[j].len <= range.clock) j++;
+      for (let k = j; k < right.length && right[k].clock < range.clock + range.len; k++) {
+        const start = Math.max(range.clock, right[k].clock);
+        const end = Math.min(range.clock + range.len, right[k].clock + right[k].len);
+        if (end > start) common.push({clock: start, len: end - start});
+      }
+    }
+    if (common.length) ds.clients.set(client, common);
+  }
+  return Y.createSnapshot(ds, sv);
+}
+
+type EvidenceChange = 'update' | 'settled' | 'rebound-settled';
+interface Flight {
+  capture: Y.Snapshot;
+  observation?: Y.Snapshot;
+  promise: Promise<void>;
+  ownerDisposed: () => boolean;
+}
+interface Checkpoint {
+  current: Y.Snapshot;
+  durable: Y.Snapshot;
+  repairTarget: Y.Snapshot;
+  lastOutgoing?: Y.Snapshot;
+  ownChanges: Y.Snapshot;
+  ownDeleteProofs: Array<{clock: number; deletions: Y.Snapshot['ds']}>;
+  freshChanges: Y.Snapshot;
+  ages: Array<{change: Y.Snapshot; at: number}>;
+  seenConfirmations: Map<number, string>;
+  confirmationLimits: Map<number, {ceiling: number; held: number}>;
+  canWrite: boolean;
+  listeners: Set<(reason: EvidenceChange) => void>;
+  flights: Set<Flight>;
+  resumeAt?: number;
+  lastFailure?: unknown;
+  failures: number;
+  retryAt: number;
+}
+// Awareness/permission effects may re-bind while the previous connection's PUT
+// is still in flight. Evidence belongs to the document, not to that effect.
+const checkpoints = new WeakMap<Y.Doc, Checkpoint>();
 
 export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: ConnectSaverOptions): SaverConnection {
   const debounceMs = opts.debounceMs ?? SAVER_DEBOUNCE_MS;
   const backstopMs = opts.backstopMs ?? SAVER_BACKSTOP_MS;
-
   let disposed = false;
   let saver = false;
-  // The converged doc has changes not yet persisted by this client (drives the saver's
-  // debounce + dirty-on-election). Set on any non-'server' update, cleared optimistically
-  // when a save is dispatched (re-set if it fails or new edits land during the write).
-  let dirty = false;
-  let saving = false;
-  let resaveQueued = false;
-  // The highest local clock THIS client has itself durably persisted (its own saves).
-  let ownPersistedClock = 0;
+  const current = Y.snapshot(doc);
+  let stored = checkpoints.get(doc);
+  if (!stored) {
+    let durable = current;
+    let needsSeed = opts.initialSnapshot === null;
+    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current; }
+    catch { durable = empty(); needsSeed = true; } // JSON fallback was decoded from unreadable binary.
+    const seed = contains(durable, current) ? empty() : current;
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed ? empty() : seed,
+      ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
+      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
+    checkpoints.set(doc, stored);
+  } else stored.current = current;
+  const checkpoint = stored;
+  const gainedWrite = opts.canWrite && !checkpoint.canWrite;
+  checkpoint.canWrite = opts.canWrite;
+  let resumeAt = checkpoint.resumeAt;
+  checkpoint.resumeAt = undefined;
   let lastBusy = false;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let backstopTimer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let deadline = 0;
 
-  const states = (): Map<number, AwarenessState> =>
-    (awareness ? awareness.getStates() : new Map()) as Map<number, AwarenessState>;
-
-  /** The elected saver's published persisted-state-vector, or undefined if we're it. */
-  const saverSavedSV = (): string | undefined => {
-    if (!awareness) return undefined;
-    const map = states();
-    const saverId = electSaver(map, {localClientId: doc.clientID, localCanWrite: opts.canWrite});
-    if (saverId == null || saverId === doc.clientID) return undefined;
-    return map.get(saverId)?.saved;
+  // Evidence changes in one place; scheduling and the indicator follow it.
+  const derive = () => ({
+    missing: !contains(checkpoint.durable, checkpoint.current),
+    own: !contains(checkpoint.durable, checkpoint.ownChanges),
+    fresh: !contains(checkpoint.durable, checkpoint.freshChanges),
+    repair: !contains(checkpoint.durable, checkpoint.repairTarget),
+  });
+  let state = derive();
+  const mayWrite = () => opts.canWrite; // #467: add suspension here, including teardown.
+  const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
+    || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
+  const refreshStatus = () => {
+    if (disposed || !opts.canWrite) return;
+    // Obligation is separate from permission to dispatch, so suspension can keep
+    // showing pending without issuing PUTs.
+    const busy = checkpoint.flights.size > 0 || (state.missing && (saver || state.own || state.repair));
+    if (busy !== lastBusy) { lastBusy = busy; (busy ? opts.onPending : opts.onPersisted)?.(); }
   };
-
-  /** The highest clock of OUR ops known durably persisted — by us, or by the saver. */
-  const confirmedClock = (): number => Math.max(ownPersistedClock, clockFor(saverSavedSV(), doc.clientID));
-
-  /** We authored ops neither we nor the elected saver have confirmed persisting. */
-  const unconfirmedLocal = (): boolean => localClock(doc) > confirmedClock();
-
-  const refreshStatus = (): void => {
-    const busy = saving || debounceTimer != null || backstopTimer != null || (saver ? dirty : unconfirmedLocal());
-    if (busy === lastBusy) return;
-    lastBusy = busy;
-    (busy ? opts.onPending : opts.onPersisted)?.();
+  const publishEvidence = (reason: EvidenceChange = 'update') => {
+    checkpoint.ages = checkpoint.ages.filter(item => !contains(checkpoint.durable, item.change));
+    if (contains(checkpoint.durable, checkpoint.freshChanges)) checkpoint.freshChanges = empty();
+    state = derive();
+    checkpoint.listeners.forEach(listener => listener(reason));
   };
-
-  const scheduleDebounced = (): void => {
-    if (disposed || !saver) return;
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      debounceTimer = null;
-      if (!disposed && saver) dispatchSave();
-      refreshStatus();
-    }, debounceMs);
-  };
-
-  const armBackstop = (): void => {
-    if (disposed || saver || backstopTimer || !unconfirmedLocal()) return;
-    backstopTimer = setTimeout(() => {
-      backstopTimer = null;
-      // The elected saver hasn't confirmed persisting our edits within the grace window
-      // (degraded relay / stalled saver). Save our own so they reach the store — never
-      // lose an edit to a dead relay. Re-arm while still unconfirmed.
-      if (!disposed && !saver && unconfirmedLocal()) {
-        dispatchSave();
-        armBackstop();
-      }
-      refreshStatus();
-    }, backstopMs);
-  };
-
-  const dispatchSave = (): void => {
-    if (disposed) return;
-    if (saving) {
-      resaveQueued = true;
-      return;
+  const acknowledge = (snapshot: Y.Snapshot) => {
+    checkpoint.durable = snapshot;
+    for (const [client, limit] of checkpoint.confirmationLimits) {
+      if ((snapshot.sv.get(client) ?? 0) >= limit.held) checkpoint.confirmationLimits.delete(client);
     }
-    // Capture the state vector this save persists BEFORE it runs (the save reads the doc
-    // synchronously), so publishing it can't over-claim edits that land mid-write.
-    const sv = Y.encodeStateVector(doc);
-    const wasDirty = dirty;
-    dirty = false;
-    saving = true;
-    void Promise.resolve()
-      .then(() => opts.save())
+    checkpoint.repairTarget = union(checkpoint.repairTarget, snapshot);
+    publishEvidence();
+  };
+  const cancel = () => { if (timer) clearTimeout(timer); timer = null; deadline = 0; };
+  const schedule = (restart = false) => {
+    if (disposed || !mayWrite() || !needsSave()) { refreshStatus(); return; }
+    const due = Math.max(Math.min(Date.now() + (saver ? debounceMs : backstopMs), resumeAt ?? Infinity), state.fresh ? 0 : checkpoint.retryAt);
+    resumeAt = undefined;
+    if (timer && !restart && deadline <= due) return;
+    cancel(); deadline = due;
+    timer = setTimeout(() => { timer = null; deadline = 0; void dispatch(); }, Math.max(0, due - Date.now()));
+    refreshStatus();
+  };
+  // #467 can await the active promises for a bounded flush and classify lastFailure.
+  // Bypassing retry delay is deliberately separate from teardown and write access.
+  const dispatch = ({teardown = false, bypassCooldown = false}: {teardown?: boolean; bypassCooldown?: boolean} = {}): Promise<void> | undefined => {
+    state = derive();
+    if (!mayWrite() || (disposed && !teardown) || !needsSave(teardown)) return;
+    for (const active of checkpoint.flights) {
+      // A new binding owns its own debounce; teardown sends newer state now.
+      // Only connected work coalesces captures; departure must survive a rejected flight.
+      if (!teardown && (contains(active.capture, checkpoint.current) || !active.ownerDisposed())) return active.promise;
+    }
+    if (!bypassCooldown && !state.fresh && Date.now() < checkpoint.retryAt) { schedule(); return; }
+    if (teardown) checkpoint.resumeAt = undefined;
+    const repairing = state.repair;
+    const dispatched = checkpoint.current;
+    const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
+    checkpoint.lastOutgoing = dispatched;
+    checkpoint.flights.add(flight);
+    flight.promise = Promise.resolve().then(() => opts.save({repair: repairing, onCaptured: update => {
+      flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
+      checkpoint.lastOutgoing = flight.capture;
+    }}))
       .then(() => {
-        ownPersistedClock = Math.max(ownPersistedClock, Y.decodeStateVector(sv).get(doc.clientID) ?? 0);
-        // Tell non-savers exactly how far the durable store now is, so they can confirm
-        // their relayed edits landed and stand down their backstop.
-        if (saver && awareness) {
-          try {
-            awareness.setLocalStateField('saved', toBase64(sv));
-          } catch {
-            /* awareness torn down mid-flight — nothing to publish */
-          }
+        // The response does not establish commit order relative to an observed
+        // peer write. Keep only coverage common to both possible orders.
+        const covered = flight.observation ? intersection(flight.capture, flight.observation) : flight.capture;
+        acknowledge(covered);
+        checkpoint.failures = 0; checkpoint.retryAt = 0; checkpoint.lastFailure = undefined;
+        if (saver && awareness && !disposed) {
+          try { awareness.setLocalStateField('saved', toBase64(Y.encodeStateVector(covered.sv))); }
+          catch { /* awareness may have disconnected */ }
         }
       })
-      .catch(() => {
-        dirty = dirty || wasDirty; // failed → still un-persisted; a retry/backstop covers it
+      .catch(error => {
+        checkpoint.lastFailure = error;
+        state = derive();
+        // Seed-only flushes have no user work behind them, just like repairs.
+        if (!state.fresh) {
+          checkpoint.failures++;
+          checkpoint.retryAt = Date.now() + Math.min(SAVER_REPAIR_RETRY_MAX_MS, 1200 * 2 ** Math.min(checkpoint.failures - 1, 5));
+        }
       })
       .finally(() => {
-        saving = false;
-        if (disposed) return;
-        if (resaveQueued) {
-          resaveQueued = false;
-          if (saver) scheduleDebounced();
-          else armBackstop();
-        } else if (saver && dirty) {
-          scheduleDebounced();
-        } else if (!saver) {
-          armBackstop();
-        }
-        refreshStatus();
+        checkpoint.flights.delete(flight);
+        publishEvidence(disposed ? 'rebound-settled' : 'settled');
       });
+    if (!saver && !teardown) schedule();
+    refreshStatus();
+    return flight.promise;
   };
-
-  const onDocUpdate = (_update: Uint8Array, origin: unknown): void => {
-    if (disposed) return;
-    // A 'server' snapshot merge is already durable in the store — it doesn't make our
-    // local ops un-persisted, so it neither dirties the doc nor schedules a save.
-    if (origin === 'server') {
-      refreshStatus();
-      return;
+  const onEvidence = (reason: EvidenceChange) => {
+    if (disposed || !opts.canWrite) return;
+    state = derive();
+    if (reason !== 'update') schedule(reason === 'settled' && saver);
+    refreshStatus();
+  };
+  const onDocUpdate = (update: Uint8Array, origin: unknown) => {
+    if (disposed || !opts.canWrite) return;
+    checkpoint.current = Y.snapshot(doc);
+    if (origin === 'server') { state = derive(); return; }
+    const change = summary(update, true);
+    checkpoint.ages.push({change, at: Date.now()});
+    checkpoint.freshChanges = union(checkpoint.freshChanges, change);
+    if (isLocalEditOrigin(doc, origin) || origin == null || (origin instanceof Y.UndoManager && origin.doc === doc)) {
+      checkpoint.ownChanges = union(checkpoint.ownChanges, change);
+      const clock = change.sv.get(doc.clientID);
+      if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
-    dirty = true; // local / relayed 'net' / sibling 'bc-remote' — converged content advanced
-    if (saver) {
-      // The single saver persists the converged doc whoever authored the change.
-      scheduleDebounced();
-    } else if (isLocalEditOrigin(doc, origin) || origin == null) {
-      // Our own edit while a peer is the saver: the relay carries it to the saver who
-      // persists it; we only arm the backstop in case that confirmation never arrives.
-      armBackstop();
+    publishEvidence();
+    checkpoint.failures = 0; checkpoint.retryAt = 0;
+    schedule(saver);
+  };
+  const recompute = (initial = false) => {
+    if (disposed) return;
+    const states = (awareness?.getStates() ?? new Map()) as Map<number, AwarenessState>;
+    const next = isElectedSaver(states, {localClientId: doc.clientID, localCanWrite: opts.canWrite});
+    const changed = next !== saver;
+    saver = next;
+    if (changed) { cancel(); opts.onRoleChange?.(saver); }
+    if (!saver && opts.canWrite) {
+      const id = electSaver(states, {localClientId: doc.clientID, localCanWrite: opts.canWrite});
+      const encoded = id == null ? undefined : states.get(id)?.saved;
+      if (id != null && encoded && checkpoint.seenConfirmations.get(id) !== encoded) {
+        try {
+          checkpoint.seenConfirmations.set(id, encoded);
+          const confirmed = Y.decodeStateVector(fromBase64(encoded));
+          for (const [client, {ceiling, held}] of checkpoint.confirmationLimits) {
+            // Only our own clock above the locally observed bound proves the
+            // confirming write happened after that observation. A remote clock
+            // may already have existed elsewhere, so it cannot release this guard.
+            if (client === doc.clientID && (confirmed.get(client) ?? 0) > held) continue;
+            if (confirmed.has(client)) confirmed.set(client, Math.min(ceiling, confirmed.get(client)!));
+          }
+          let evidence = Y.createSnapshot(Y.createDeleteSet(), confirmed);
+          // A new local struct and a deletion emitted in the SAME original
+          // transaction travel together. A deletion-only frame has no such proof.
+          for (const proof of checkpoint.ownDeleteProofs) {
+            if ((confirmed.get(doc.clientID) ?? 0) >= proof.clock) evidence = union(evidence, Y.createSnapshot(proof.deletions, new Map()));
+          }
+          acknowledge(union(checkpoint.durable, evidence));
+        } catch { /* malformed advisory vector */ }
+      }
+      if (!needsSave()) cancel();
+    }
+    // Loading a JSON-only base follows main: no connect-time PUT/debounce.
+    // Its seed flushes on re-bind/teardown, or the non-saver backstop.
+    if (!(initial && saver && resumeAt === undefined)) {
+      if (changed && !initial && needsSave()) void dispatch();
+      else schedule();
     }
     refreshStatus();
   };
-
-  const recompute = (): void => {
-    if (disposed) return;
-    const next = isElectedSaver(states(), {localClientId: doc.clientID, localCanWrite: opts.canWrite});
-    if (next !== saver) {
-      saver = next;
-      opts.onRoleChange?.(saver);
-      if (saver) {
-        // Dirty-on-election: a fresh saver (a handover, or a promoted non-saver) persists
-        // immediately if the doc is dirty, so a transient election gap never drops the
-        // latest edits. The no-op JSON skip in `save` dedupes if already current.
-        if (backstopTimer) {
-          clearTimeout(backstopTimer);
-          backstopTimer = null;
-        }
-        if (dirty) dispatchSave();
-      } else {
-        // Stepped down (a lower-id writer joined + took over). Stop our debounce so we
-        // don't double-save; flush once if we still hold our OWN unconfirmed edits, so
-        // the brief overlap before the new saver's dirty-on-election save drops nothing.
-        if (debounceTimer) {
-          clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
-        if (unconfirmedLocal() && !saving) dispatchSave();
-      }
-    }
-    // A fresh `saved` SV from the saver may now confirm (or no longer cover) our edits.
-    if (!saver) {
-      if (!unconfirmedLocal() && backstopTimer) {
-        clearTimeout(backstopTimer);
-        backstopTimer = null;
-      } else {
-        armBackstop();
-      }
-    }
-    refreshStatus();
-  };
-
-  // Advertise our write capability so peers can include us in their election (a viewer
-  // posts `false`, so it's never elected). Top-level field ⇒ survives the server's
-  // identity re-stamp; relayed by the awareness provider's own local-change handler.
+  const onAwareness = () => recompute();
+  checkpoint.listeners.add(onEvidence);
   if (awareness) {
-    try {
-      awareness.setLocalStateField('canWrite', opts.canWrite);
-    } catch {
-      /* awareness not ready — recompute still uses the local override */
-    }
-    awareness.on('change', recompute);
+    try { awareness.setLocalStateField('canWrite', opts.canWrite); }
+    catch { /* awareness may be closing during effect setup */ }
+    awareness.on('change', onAwareness);
   }
   doc.on('update', onDocUpdate);
-  recompute(); // initial election (solo when there's no awareness / no peers yet)
-
+  recompute(!gainedWrite);
+  if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
+    observeServerSnapshot(update) {
+      if (disposed || !opts.canWrite) return;
+      checkpoint.current = Y.snapshot(doc);
+      const observed = summary(update);
+      checkpoint.confirmationLimits.clear();
+      for (const [client, clock] of checkpoint.current.sv) {
+        if ((observed.sv.get(client) ?? 0) < clock) checkpoint.confirmationLimits.set(client, {ceiling: observed.sv.get(client) ?? 0, held: clock});
+      }
+      if (!checkpoint.lastOutgoing || !Y.equalSnapshots(checkpoint.lastOutgoing, observed)) {
+        checkpoint.repairTarget = union(checkpoint.repairTarget, checkpoint.current);
+        for (const flight of checkpoint.flights) flight.observation = observed;
+      }
+      // An accepted later full observation can settle earlier uncertainty even
+      // when its bytes equal our capture. The component filters stale echoes.
+      for (const flight of checkpoint.flights) if (flight.observation) flight.observation = observed;
+      checkpoint.ages.push({change: checkpoint.current, at: Date.now()});
+      acknowledge(observed);
+      if (!state.missing) cancel();
+      else schedule();
+      refreshStatus();
+    },
     disconnect() {
       if (disposed) return;
+      state = derive();
       disposed = true;
       doc.off('update', onDocUpdate);
-      if (awareness) awareness.off('change', recompute);
-      if (debounceTimer) clearTimeout(debounceTimer);
-      if (backstopTimer) clearTimeout(backstopTimer);
-      debounceTimer = backstopTimer = null;
-      // Final save on teardown so a leaving saver / last writer never strands the latest
-      // edits: flush if we're the saver with a dirty doc, or (any client) we still hold
-      // our own unconfirmed local edits. Fire-and-forget — a surviving peer re-elects and
-      // dirty-on-election saves too, so there's no gap either way.
-      if (!saving && ((saver && dirty) || unconfirmedLocal())) {
-        void Promise.resolve()
-          .then(() => opts.save())
-          .catch(() => undefined);
-      }
+      awareness?.off('change', onAwareness);
+      checkpoint.listeners.delete(onEvidence);
+      checkpoint.resumeAt = deadline || undefined;
+      cancel();
+      const flush = () => { void dispatch({teardown: true, bypassCooldown: true}); };
+      if ([...checkpoint.flights].some(flight => contains(flight.capture, checkpoint.current))) {
+        // Effect re-bind is synchronous. Coalesce its unchanged capture, but a
+        // real departure retries now: the outstanding request can still fail.
+        queueMicrotask(() => { if (checkpoint.listeners.size === 0) flush(); });
+      } else flush();
     },
   };
 }

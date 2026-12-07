@@ -1,0 +1,1115 @@
+{
+  "reference": "d739575f449f43e6f19af78dfc63fbf5db8edf98",
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+  ],
+  "transcripts": {
+    "1": [
+      600,
+      1479,
+      2885,
+      3764,
+      5115,
+      5994,
+      6876,
+      7755,
+      8734,
+      9613,
+      10492,
+      11536,
+      12415,
+      13294,
+      14200,
+      15079,
+      16431,
+      17310,
+      18189,
+      19068,
+      19947,
+      20826,
+      21705,
+      22584,
+      23463,
+      24342,
+      25221,
+      26100,
+      26979,
+      27858,
+      28737,
+      29616,
+      30495,
+      31374,
+      32253,
+      33132,
+      34011,
+      34890,
+      35769,
+      36648,
+      37527,
+      38406,
+      39285,
+      40164,
+      41043,
+      41922,
+      42801,
+      43680
+    ],
+    "2": [
+      600,
+      1758,
+      3901,
+      5059,
+      6731,
+      8461,
+      9619,
+      11029,
+      12187,
+      13345,
+      14503,
+      15661
+    ],
+    "3": [
+      7090,
+      8527,
+      9964,
+      11401,
+      12838,
+      15370,
+      17501,
+      21026
+    ],
+    "4": [
+      6386,
+      8102,
+      9818,
+      11534,
+      13250,
+      14966,
+      17153,
+      18869,
+      20585,
+      22301,
+      24017,
+      25733,
+      27449,
+      29165,
+      30881
+    ],
+    "5": [
+      1446,
+      3441,
+      5633,
+      7628,
+      9623,
+      11618,
+      13613,
+      15608,
+      17603,
+      19598,
+      21593,
+      23588,
+      25583,
+      27578,
+      29573
+    ],
+    "6": [
+      600,
+      3494,
+      5768,
+      8192,
+      10587,
+      13030,
+      15304,
+      17633,
+      19907,
+      22181,
+      24455,
+      26729,
+      29003,
+      31277,
+      33551,
+      35825,
+      38099,
+      40373,
+      42647
+    ],
+    "7": [
+      6680,
+      9536,
+      12089,
+      15002,
+      17555,
+      20108,
+      22661,
+      25214,
+      27767,
+      30320,
+      32873,
+      35426,
+      37979
+    ],
+    "8": [
+      600,
+      3432,
+      6331,
+      9588,
+      12420,
+      15309
+    ],
+    "9": [
+      2495,
+      5606,
+      9219,
+      12664,
+      15775
+    ],
+    "10": [
+      600,
+      3990,
+      7380,
+      10850,
+      14240,
+      17630,
+      21020,
+      24410,
+      27800,
+      31190
+    ],
+    "11": [
+      600,
+      1268,
+      1936,
+      2634,
+      3302,
+      3970,
+      4638,
+      5903,
+      6571,
+      7704,
+      8655,
+      9323,
+      9991,
+      10968,
+      11636,
+      12304,
+      12972,
+      13640,
+      14308,
+      15720,
+      16938,
+      17606,
+      18274,
+      19451,
+      20119,
+      20787,
+      21455,
+      22123,
+      22791,
+      23459,
+      24127,
+      24795,
+      25463,
+      26131,
+      26799,
+      27467,
+      28135,
+      28803,
+      29471
+    ],
+    "12": [
+      2418,
+      3365,
+      4833,
+      5780,
+      6727,
+      8349,
+      9296,
+      10243,
+      11190,
+      12137,
+      13084,
+      14031,
+      14978,
+      15925,
+      17469,
+      18852,
+      19799,
+      20746,
+      21693,
+      22640,
+      23587,
+      24534,
+      25481,
+      26428,
+      27375,
+      28322,
+      29269,
+      30216,
+      31163,
+      32110,
+      33057,
+      34004,
+      34951,
+      35898,
+      36845,
+      37792,
+      38739,
+      39686,
+      40633
+    ],
+    "13": [
+      3597,
+      4823,
+      6049,
+      7643,
+      8869,
+      10563,
+      12041,
+      13267,
+      14493,
+      16489,
+      17715,
+      18941,
+      20167,
+      21393,
+      22619,
+      23845,
+      25071,
+      26297,
+      27523,
+      28749,
+      29975,
+      31201,
+      32427,
+      33653,
+      34879,
+      36105,
+      37331,
+      38557
+    ],
+    "14": [
+      2359,
+      3864,
+      5369,
+      6874,
+      8379,
+      9884,
+      11389,
+      13718,
+      16623
+    ],
+    "15": [
+      600,
+      2384,
+      4168,
+      5952,
+      7736,
+      9520,
+      11304,
+      13263
+    ],
+    "16": [
+      600,
+      3236,
+      7870,
+      11989,
+      16920,
+      19016
+    ]
+  },
+  "outcomes": {
+    "1": {
+      "disconnectAt": 44103,
+      "durable": true
+    },
+    "2": {
+      "disconnectAt": 16995,
+      "durable": true
+    },
+    "3": {
+      "disconnectAt": 25270,
+      "durable": true
+    },
+    "4": {
+      "disconnectAt": 32862,
+      "durable": true
+    },
+    "5": {
+      "disconnectAt": 30972,
+      "durable": true
+    },
+    "6": {
+      "disconnectAt": 46975,
+      "durable": true
+    },
+    "7": {
+      "disconnectAt": 43082,
+      "durable": true
+    },
+    "8": {
+      "disconnectAt": 20933,
+      "durable": true
+    },
+    "9": {
+      "disconnectAt": 17723,
+      "durable": false
+    },
+    "10": {
+      "disconnectAt": 34374,
+      "durable": true
+    },
+    "11": {
+      "disconnectAt": 32176,
+      "durable": true
+    },
+    "12": {
+      "disconnectAt": 41039,
+      "durable": true
+    },
+    "13": {
+      "disconnectAt": 42464,
+      "durable": true
+    },
+    "14": {
+      "disconnectAt": 21441,
+      "durable": true
+    },
+    "15": {
+      "disconnectAt": 21295,
+      "durable": true
+    },
+    "16": {
+      "disconnectAt": 22763,
+      "durable": true
+    }
+  },
+  "retryDeadline": [
+    600,
+    1700
+  ],
+  "x4": {
+    "deletionOnly": {
+      "puts": [],
+      "beforeDeparture": false,
+      "afterDeparture": false
+    },
+    "laterInsert": {
+      "puts": [],
+      "beforeDeparture": false,
+      "afterDeparture": false
+    }
+  },
+  "jsonOpens": [
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        10000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        700
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": false,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        8000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        450
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": false,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        8000
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": false,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 150
+      },
+      "puts": [
+        150
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 450
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    },
+    {
+      "scenario": {
+        "nonSaver": true,
+        "rebind": true,
+        "edit": true,
+        "leaveAt": 10000
+      },
+      "puts": [
+        200
+      ],
+      "durable": true
+    }
+  ],
+  "loadPaths": [
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "binary",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "json",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "legacy",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "null",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": []
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "empty",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-base64",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": false,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "writer"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "grant"
+      },
+      "puts": [
+        200
+      ]
+    },
+    {
+      "scenario": {
+        "kind": "bad-update",
+        "nonSaver": true,
+        "access": "viewer"
+      },
+      "puts": [
+        200
+      ]
+    }
+  ],
+  "rebind": {
+    "early": [
+      200,
+      1000
+    ],
+    "binary": [
+      1600,
+      2900
+    ],
+    "debounce": [
+      200,
+      1989
+    ],
+    "reject": [
+      200
+    ],
+    "overlap": [
+      200,
+      400,
+      600
+    ]
+  }
+}
