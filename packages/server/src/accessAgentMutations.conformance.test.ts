@@ -26,7 +26,8 @@ for (const shape of ['child', 'database-row', 'row-descendant'] as const) {
     expect((await app.request(`/api/pages/${parent.id}/restore`, {method: 'POST', headers})).status).toBe(403);
     expect(await new PageStore(f.db).getPage(parent.id)).toBeNull();
     // The same affected set is admitted when every page allows direct edits.
-    await f.store.setPageAgentEdits(child.id, 'direct');
+    // Legacy policy state, also reachable when a policy change wins a trash race.
+    await f.db.query('UPDATE pages SET agent_edits = \'direct\' WHERE id = $1', [child.id]);
     expect((await app.request(`/api/pages/${parent.id}/restore`, {method: 'POST', headers})).status).toBe(200);
     expect((await app.request(`/api/pages/${parent.id}`, {method: 'DELETE', headers})).status).toBe(204);
   });
@@ -119,7 +120,8 @@ for (const operation of ['trash', 'restore', 'order'] as const) {
           });
           await ready;
           const changing = (async () => {
-            if (change === 'page-mode') await fixture.store.setPageAgentEdits(child.id, 'suggest');
+            // Inject legacy/racing policy state even if trash won; route assertions stay unchanged.
+            if (change === 'page-mode') await fixture.db.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [child.id]);
             if (change === 'instance-mode') await fixture.store.updateInstanceConfig({agentEdits: 'suggest'});
             if (change === 'reparent') await fixture.db.query('UPDATE pages SET parent_id = $1 WHERE id = $2', [parent.id, child.id]);
             changeFinished = true;

@@ -1,3 +1,5 @@
+import {isPageTrashedError, PageTrashedError} from '@book.dev/sdk';
+import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
 import type {Awareness} from 'y-protocols/awareness';
@@ -37,6 +39,8 @@ export interface SaverConnection {
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
+  flush(): Promise<void>;
+  resume(): void;
   disconnect(): void;
 }
 
@@ -59,6 +63,7 @@ export interface ConnectSaverOptions {
   onPending?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
   onPersisted?: () => void;
+  onTrashed?: () => void;
   /** Called when the elected role flips (tests / a "you are the saver" affordance). */
   onRoleChange?: (isSaver: boolean) => void;
   /** Override the debounce window (ms). */
@@ -171,6 +176,9 @@ interface Checkpoint {
   lastFailure?: unknown;
   failures: number;
   retryAt: number;
+  trashed?: boolean;
+  trashProbeAt?: number;
+  trashEpoch?: number;
 }
 // Awareness/permission effects may re-bind while the previous connection's PUT
 // is still in flight. Evidence belongs to the document, not to that effect.
@@ -200,8 +208,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let resumeAt = checkpoint.resumeAt;
   checkpoint.resumeAt = undefined;
   let lastBusy = false;
+  let notifiedTrashEpoch: number | undefined;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let deadline = 0;
+  let trashTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Evidence changes in one place; scheduling and the indicator follow it.
   const derive = () => ({
@@ -211,11 +221,15 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     repair: !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = () => opts.canWrite; // #467: add suspension here, including teardown.
+  const mayWrite = (probe = false) => opts.canWrite && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
     if (disposed || !opts.canWrite) return;
+    if (checkpoint.trashed) {
+      if (notifiedTrashEpoch !== checkpoint.trashEpoch) { notifiedTrashEpoch = checkpoint.trashEpoch; opts.onTrashed?.(); }
+      return;
+    }
     // Obligation is separate from permission to dispatch, so suspension can keep
     // showing pending without issuing PUTs.
     const busy = checkpoint.flights.size > 0 || (state.missing && (saver || state.own || state.repair));
@@ -245,11 +259,26 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     timer = setTimeout(() => { timer = null; deadline = 0; void dispatch(); }, Math.max(0, due - Date.now()));
     refreshStatus();
   };
-  // #467 can await the active promises for a bounded flush and classify lastFailure.
+  const probeTrash = () => {
+    if (disposed || !opts.canWrite || !checkpoint.trashed || !derive().missing) {
+      if (trashTimer) clearTimeout(trashTimer);
+      trashTimer = null;
+      return;
+    }
+    if (trashTimer) return;
+    trashTimer = setTimeout(() => {
+      trashTimer = null;
+      // Advance even if this probe coalesces with an active PUT. Re-arm only
+      // after it settles, never a zero-delay loop around an early return.
+      checkpoint.trashProbeAt = Date.now() + TRASH_PROBE_MS;
+      void Promise.resolve(dispatch({probe: true, bypassCooldown: true})).finally(probeTrash);
+    }, Math.max(0, (checkpoint.trashProbeAt ?? 0) - Date.now()));
+  };
+  // A bounded pre-trash flush can await the document's active promises.
   // Bypassing retry delay is deliberately separate from teardown and write access.
-  const dispatch = ({teardown = false, bypassCooldown = false}: {teardown?: boolean; bypassCooldown?: boolean} = {}): Promise<void> | undefined => {
+  const dispatch = ({teardown = false, bypassCooldown = false, probe = false}: {teardown?: boolean; bypassCooldown?: boolean; probe?: boolean} = {}): Promise<void> | undefined => {
     state = derive();
-    if (!mayWrite() || (disposed && !teardown) || !needsSave(teardown)) return;
+    if (!mayWrite(teardown || probe) || (disposed && !teardown) || !(teardown && checkpoint.trashed ? state.missing : needsSave(teardown))) return;
     for (const active of checkpoint.flights) {
       // A new binding owns its own debounce; teardown sends newer state now.
       // Only connected work coalesces captures; departure must survive a rejected flight.
@@ -257,6 +286,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }
     if (!bypassCooldown && !state.fresh && Date.now() < checkpoint.retryAt) { schedule(); return; }
     if (teardown) checkpoint.resumeAt = undefined;
+    if (probe) checkpoint.trashProbeAt = Date.now() + TRASH_PROBE_MS;
+    const trashEpoch = checkpoint.trashEpoch;
     const repairing = state.repair;
     const dispatched = checkpoint.current;
     const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
@@ -270,6 +301,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.
         const covered = flight.observation ? intersection(flight.capture, flight.observation) : flight.capture;
+        if (checkpoint.trashEpoch === trashEpoch) {
+          checkpoint.trashed = false;
+          if (trashTimer) clearTimeout(trashTimer);
+          trashTimer = null;
+        }
         acknowledge(covered);
         checkpoint.failures = 0; checkpoint.retryAt = 0; checkpoint.lastFailure = undefined;
         if (saver && awareness && !disposed) {
@@ -280,6 +316,23 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
+        if (isPageTrashedError(error)) {
+          checkpoint.trashed = true;
+          checkpoint.trashEpoch = (checkpoint.trashEpoch ?? 0) + 1;
+          checkpoint.trashProbeAt = Date.now() + TRASH_PROBE_MS;
+          checkpoint.failures = 0; checkpoint.retryAt = 0;
+          cancel();
+          if (trashTimer) clearTimeout(trashTimer);
+          trashTimer = null;
+          refreshStatus();
+          return; // Neither repair nor seed-only backoff applies to trash.
+        }
+        if (probe && checkpoint.trashEpoch === trashEpoch) {
+          // A transport failure cannot confirm trash. Leave suspension and let
+          // the unchanged ordinary retry policy below decide the next attempt.
+          checkpoint.trashed = false;
+          lastBusy = false; // Publish pending again to replace the trash label.
+        }
         // Seed-only flushes have no user work behind them, just like repairs.
         if (!state.fresh) {
           checkpoint.failures++;
@@ -297,6 +350,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   const onEvidence = (reason: EvidenceChange) => {
     if (disposed || !opts.canWrite) return;
     state = derive();
+    probeTrash();
     if (reason !== 'update') schedule(reason === 'settled' && saver);
     refreshStatus();
   };
@@ -314,7 +368,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }
     publishEvidence();
     checkpoint.failures = 0; checkpoint.retryAt = 0;
-    schedule(saver);
+    if (checkpoint.trashed) probeTrash();
+    else schedule(saver);
   };
   const recompute = (initial = false) => {
     if (disposed) return;
@@ -365,6 +420,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   }
   doc.on('update', onDocUpdate);
   recompute(!gainedWrite);
+  probeTrash();
   if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
@@ -389,17 +445,36 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       else schedule();
       refreshStatus();
     },
+    async flush() {
+      if (disposed || !opts.canWrite) return;
+      const until = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (disposed || Date.now() >= until) return;
+        if (checkpoint.flights.size) {
+          if (!await waitForSave(Promise.all([...checkpoint.flights].map(flight => flight.promise)), until)) return;
+          if (disposed) return;
+        }
+        if (checkpoint.trashed) throw new PageTrashedError();
+        const work = dispatch({bypassCooldown: true});
+        if (!work || !await waitForSave(work, until)) return;
+        if (checkpoint.lastFailure) throw checkpoint.lastFailure;
+      }
+    },
+    resume() { probeTrash(); },
     disconnect() {
       if (disposed) return;
       state = derive();
       disposed = true;
+      if (trashTimer) clearTimeout(trashTimer);
+      trashTimer = null;
       doc.off('update', onDocUpdate);
       awareness?.off('change', onAwareness);
       checkpoint.listeners.delete(onEvidence);
       checkpoint.resumeAt = deadline || undefined;
       cancel();
       const flush = () => { void dispatch({teardown: true, bypassCooldown: true}); };
-      if ([...checkpoint.flights].some(flight => contains(flight.capture, checkpoint.current))) {
+      if (checkpoint.trashed) flush();
+      else if ([...checkpoint.flights].some(flight => contains(flight.capture, checkpoint.current))) {
         // Effect re-bind is synchronous. Coalesce its unchanged capture, but a
         // real departure retries now: the outstanding request can still fail.
         queueMicrotask(() => { if (checkpoint.listeners.size === 0) flush(); });

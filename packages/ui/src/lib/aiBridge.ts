@@ -1,3 +1,4 @@
+import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import * as Y from 'yjs';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {richTextRuns, type RichTextInput} from '@book.dev/sdk';
@@ -502,7 +503,7 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     return;
   }
   if (p.kind === 'delete_row') {
-    await client.deletePage(String(payload.rowId));
+    await trashAfterSaving(String(payload.rowId), () => client.deletePage(String(payload.rowId)));
     return;
   }
   if (p.kind === 'set_db_cell') {

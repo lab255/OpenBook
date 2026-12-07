@@ -1,5 +1,6 @@
 import {useCallback, useState} from 'react';
-import type {PageMeta} from '@book.dev/sdk';
+import {showToast} from '@/components/ui/toast';
+import type {PageMeta, TrashOperationBlockedError} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useConfirm, useTranslation} from '@/providers';
 import {t as bareT} from '@/i18n';
@@ -37,6 +38,15 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const explain = useCallback((error: unknown): string => {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'trash-blocked') {
+      const blocked = error as TrashOperationBlockedError;
+      return blocked.reason === 'ancestor' ? t('trash.blockedAncestor')
+        : blocked.page ? t('trash.blockedLive', {page: displayName(blocked.page.name)}) : t('trash.blockedInaccessible');
+    }
+    return error instanceof Error ? error.message : String(error);
+  }, [t]);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -53,11 +63,13 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
         const page = await client.restorePage(id);
         await refresh();
         if (page) onRestored?.(page.id);
+      } catch (error) {
+        showToast({message: explain(error)});
       } finally {
         setBusy(null);
       }
     },
-    [client, refresh, onRestored],
+    [client, refresh, onRestored, explain],
   );
 
   const purge = useCallback(
@@ -73,11 +85,13 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
       try {
         await client.purgePage(item.id);
         await refresh();
+      } catch (error) {
+        showToast({message: explain(error)});
       } finally {
         setBusy(null);
       }
     },
-    [client, refresh, confirm, t],
+    [client, refresh, confirm, t, explain],
   );
 
   const emptyTrash = useCallback(async () => {
@@ -90,12 +104,20 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     if (!ok) return;
     setBusy('__all__');
     try {
-      await client.emptyTrash();
+      const result = client.emptyTrashDetails ? await client.emptyTrashDetails()
+        : {purged: await client.emptyTrash(), blockedCount: 0, blocked: []};
       await refresh();
+      if (result.blockedCount) {
+        const names = result.blocked.slice(0, 5).map(page => displayName(page.name));
+        if (result.blockedCount > names.length) names.push(t('trash.moreNames', {count: result.blockedCount - names.length}));
+        showToast({message: t('trash.blockedBulk', {count: result.blockedCount, pages: names.join(', ')})});
+      }
+    } catch (error) {
+      showToast({message: explain(error)});
     } finally {
       setBusy(null);
     }
-  }, [client, refresh, confirm, t]);
+  }, [client, refresh, confirm, t, explain]);
 
   return {items, loading, busy, refresh, restore, purge, emptyTrash};
 }

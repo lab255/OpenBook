@@ -1,3 +1,4 @@
+import {isPageTrashedError} from '@book.dev/sdk';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import * as Y from 'yjs';
@@ -42,7 +43,7 @@ import {PageCoverBanner} from '@/components/PageCover';
 import {usePageThemeStyle, usePageHasBackground} from '@/components/appearance/PageCustomiseBody';
 import {usePageFullWidth} from '@/lib/pageFullWidth';
 import {pageFontStyle, usePageFonts} from '@/lib/pageFont';
-import {setPageSaveStatus} from '@/lib/pageSaveStatus';
+import {setPageSaveStatus, registerPageSaver} from '@/lib/pageSaveStatus';
 import {showToast} from '@/components/ui/toast';
 import {pageHasPluginManifest} from '@/plugins';
 import {registerPageDocActions, type ExportKind} from '@/lib/pageDocActions';
@@ -160,7 +161,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const identityPermission = useRef(canWrite);
   identityPermission.current = canWrite;
   if (doc) setIdentityRepairWritable(doc, canWrite);
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed'>('idle');
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed'>('idle');
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
   const loadedBinary = useRef<Uint8Array | null | undefined>(undefined);
@@ -266,8 +267,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       if (seq === saveSeqRef.current) lastSnapshot.current = snapshot;
       setStatus('saved');
     } catch (e) {
-      // The saver backs off rejected repairs; ordinary edit retries retain their existing policy.
-      setStatus('save failed');
+      // Trash suspends work; ordinary failures retain main's repair policy.
+      setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
   }, [doc, onSave]);
@@ -314,13 +315,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
+      onTrashed: () => setStatus('trashed'),
     });
     saverRef.current = conn;
+    const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
     return () => {
+      unregister();
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, awarenessInstance]);
+  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).

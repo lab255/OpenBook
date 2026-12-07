@@ -1,3 +1,5 @@
+import {dependentChildren, dependencyTransaction} from './pageDependencies';
+import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {encodeServerBlockDoc} from './collabPersist';
 import {HTTPException} from 'hono/http-exception';
@@ -239,6 +241,8 @@ export interface UpsertPageOptions {
 
 /** Optional atomic replay ledger for {@link PageStore.createRow}. */
 export interface CreateRowOptions {
+  /** Legacy block-form source page, which may differ from the destination DB host. */
+  formPageId?: string;
   idempotency?: {
     /** Stable namespace for this row-create capability (stored in `write_keys.author_subject`). */
     scope: string;
@@ -1017,6 +1021,7 @@ export class PageStore {
       agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
     },
+    private readonly agentRetryOwned = false,
   ) {}
 
   /**
@@ -1654,6 +1659,9 @@ export class PageStore {
    * upload door enforces).
    */
   async importBundle(req: ImportRequest, opts: {actor?: Principal; assetBudgetBytes?: number} = {}): Promise<ImportResult> {
+    if (new Set(req.databases.map(d => d.id)).size !== req.databases.length) {
+      throw new HTTPException(400, {message: 'duplicate database ids in import bundle'});
+    }
     const targetInstanceId = await this.ensureInstanceId();
     const {diagnostics, installPageAccess, skippedPageAccessIds} = await preflightBackup(req, targetInstanceId);
     // ER-6: re-applying the SAME bundle must be a no-op. `copy` mode re-IDs +
@@ -1690,7 +1698,7 @@ export class PageStore {
     // or the restricted host page. Read (cached) ids outside the tx like above.
     const ledgerIds = await this.ledgerIds();
     const key = await bundleKey(req);
-    const imported = await this.db.begin(async (tx) => {
+    const imported = await this.pageWriteTx(async (tx) => {
       const claim = await tx.query<{key: string}>(
         `INSERT INTO import_log (key, result) VALUES ($1, '{}'::jsonb)
          ON CONFLICT (key) DO NOTHING RETURNING key`,
@@ -2309,11 +2317,17 @@ export class PageStore {
         await tx.query('UPDATE pages SET parent_id = $2, database_id = $3 WHERE id = $1', [p.id, p.parentId, p.databaseId]);
       }
     }
+    // Only new content is guarded: restoring an existing page remains an
+    // admin backup exemption. Validate after all bundle links are installed so
+    // a parent restored by this same bundle is live before we check it.
+    await this.assertImportedPagesLiveTx(tx, rp, rd, rp.map(p => p.id), rd.flatMap(d => d.pageId ? [d.pageId] : []));
     return {created: rp.length, overwritten: 0, renamed, idMap};
   }
 
   private async importOverwriteTx(tx: Db, pages: StoredPage[], databases: StoredDatabase[]): Promise<ImportResult> {
     let created = 0;
+    const newPages: string[] = [];
+    const newHosts: string[] = [];
     let overwritten = 0;
     const idMap: Record<string, string> = {};
     const taken = new Set<string>();
@@ -2321,7 +2335,7 @@ export class PageStore {
       idMap[p.id] = p.id;
       const existing = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1', [p.id]);
       if (existing.length > 0) overwritten += 1;
-      else created += 1;
+      else {created += 1; newPages.push(p.id);}
       // Keep the page's own name; suffix only if a *different* live page holds it.
       const name = p.name ? await freeName(tx, p.name, taken, 'imported', p.id) : null;
       if (name) taken.add(name);
@@ -2341,6 +2355,8 @@ export class PageStore {
       );
     }
     for (const d of databases) {
+      const exists = await tx.query('SELECT id FROM databases WHERE id = $1', [d.id]);
+      if (!exists.length && d.pageId) newHosts.push(d.pageId);
       await tx.query(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)
          VALUES ($1, $2, $3, $4::jsonb, now())
@@ -2351,7 +2367,49 @@ export class PageStore {
     for (const p of pages) {
       await tx.query('UPDATE pages SET parent_id = $2, database_id = $3 WHERE id = $1', [p.id, p.parentId, p.databaseId]);
     }
+    await this.assertImportedPagesLiveTx(tx, pages, databases, newPages, newHosts);
     return {created, overwritten, renamed: 0, idMap};
+  }
+
+  /** Bundle pages are already inserted/restored and write-locked. Walk their
+   * in-memory edges once; only roots and external boundaries need SQL ancestry
+   * pins. Starting at new content preserves the existing-content exemption. */
+  private async assertImportedPagesLiveTx(tx: Db, pages: StoredPage[], databases: StoredDatabase[], newPages: string[], newHosts: string[]): Promise<void> {
+    if (!newPages.length && !newHosts.length) return;
+    const byId = new Map(pages.map(p => [p.id, p]));
+    const hosts = new Map<string, string | null>(databases.map(d => [d.id, d.pageId]));
+    const externalDatabases = [...new Set(pages.flatMap(p => p.databaseId && !hosts.has(p.databaseId) ? [p.databaseId] : []))];
+    if (externalDatabases.length) for (const d of await tx.query<{id: string; page_id: string | null}>(
+      'SELECT id, page_id FROM databases WHERE id = ANY($1::uuid[])', [externalDatabases],
+    )) hosts.set(d.id, d.page_id);
+    // Track whether each boundary was reached from a new page (preferred)
+    // or is itself the host of a new database. Keep at most two visits per id.
+    const pending = [...newHosts.map(id => ({id, containing: false})), ...newPages.map(id => ({id, containing: true}))];
+    const visited = new Set<string>(), boundaries = new Map<string, boolean>();
+    while (pending.length) {
+      const {id, containing} = pending.pop()!;
+      const key = `${id}:${containing}`;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const page = byId.get(id);
+      if (!page) {boundaries.set(id, containing || boundaries.get(id) === true); continue;}
+      const host = page.databaseId ? hosts.get(page.databaseId) : null;
+      if (!page.parentId && !host) boundaries.set(id, containing || boundaries.get(id) === true);
+      if (page.parentId) pending.push({id: page.parentId, containing: true});
+      if (host) pending.push({id: host, containing: true});
+    }
+    if (!boundaries.size) return; // A closed bundle cycle contains only live imported pages.
+    const rows = await tx.query<{id: string; deleted_at: unknown; containing: boolean}>(`/* dependency-indexes */ WITH RECURSIVE ancestors(id, containing) AS (
+      SELECT id, containing FROM jsonb_to_recordset($1::jsonb) AS boundary(id uuid, containing boolean)
+      UNION SELECT edge.id, true FROM ancestors a
+      JOIN LATERAL (SELECT parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
+      LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
+      CROSS JOIN LATERAL (VALUES (p.parent_id), (d.page_id)) edge(id) WHERE edge.id IS NOT NULL
+    ) SELECT p.id, p.deleted_at, a.containing FROM ancestors a
+      JOIN LATERAL (SELECT id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
+      ORDER BY p.id FOR KEY SHARE OF p`, [JSON.stringify([...boundaries].map(([id, containing]) => ({id, containing})))]);
+    const trashed = rows.filter(row => row.deleted_at != null);
+    if (trashed.length) throw new PageTrashedError(trashed.some(row => row.containing));
   }
 
   /**
@@ -2390,7 +2448,8 @@ export class PageStore {
       const canonical = await this.getPage(record.id);
       if (canonical) return {action: 'unchanged', page: canonical};
     }
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertRowHostLiveTx(tx, record.id);
       const existingRows = await tx.query<PageRow>(
         `SELECT id, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id
@@ -2430,7 +2489,8 @@ export class PageStore {
                (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
             [record.id, JSON.stringify(stampSnapshotMtimes(current.data, record.data, nowIso))],
           );
-          return {action: 'updated' as const, page: pageFromRow(updated[0])};
+          if (updated.length > 0) return {action: 'updated' as const, page: pageFromRow(updated[0])};
+          // Trash won the race: preserve the disk edit as a separate live copy.
         }
       }
 
@@ -2540,7 +2600,7 @@ export class PageStore {
     const clientKey = input.idempotencyKey?.trim();
     const subject = author?.subject;
     if (!input.id && clientKey && subject) {
-      return this.db.begin(async (tx) => {
+      return this.pageWriteTx(async (tx) => {
         const result = await claimKeyedCreate(tx, subject, clientKey, (id) =>
           this.upsertPageTx(tx, id, input, author, undefined, captureMode),
         );
@@ -2548,7 +2608,7 @@ export class PageStore {
       });
     }
     const id = input.id ?? randomUUID();
-    return this.db.begin((tx) => this.upsertPageTx(tx, id, input, author, undefined, captureMode));
+    return this.pageWriteTx((tx) => this.upsertPageTx(tx, id, input, author, undefined, captureMode));
   }
 
   /**
@@ -2578,6 +2638,8 @@ export class PageStore {
     // per-block verified authorship (OB-170), so attribution travels with the
     // snapshot through any later sync.
     const prior = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1', [id]);
+    await this.assertRowHostLiveTx(tx, id);
+    if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     const priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
     const stamped = stampSnapshotMtimes(priorData, input.data ?? EMPTY_SNAPSHOT, new Date().toISOString());
     const data = authorsByBlock
@@ -2647,19 +2709,22 @@ export class PageStore {
          SET name = EXCLUDED.name,
              data = EXCLUDED.data,
              updated_at = now()
-         WHERE pages.data IS DISTINCT FROM EXCLUDED.data
-            OR pages.name IS DISTINCT FROM EXCLUDED.name
+         WHERE pages.deleted_at IS NULL
+           AND (pages.data IS DISTINCT FROM EXCLUDED.data
+            OR pages.name IS DISTINCT FROM EXCLUDED.name)
        RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
          (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
       [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null],
     );
-    // Empty result ⇒ the no-op `WHERE` skipped the write; the stored row is
-    // already current, so return it unchanged.
+    // ON CONFLICT locks/rechecks the current row, including after a concurrent
+    // trash commits. Refusal rolls back the speculative version capture above.
+    // Otherwise an empty result is a no-op save; return the current row.
     if (rows.length === 0) {
       const existing = await tx.query<PageRow>(
         `SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.id = $1`,
         [id],
       );
+      if (existing[0].deleted_at != null) throw new PageTrashedError();
       return pageFromRow(existing[0]);
     }
     return pageFromRow(rows[0]);
@@ -2686,7 +2751,7 @@ export class PageStore {
     authorsByBlock: ReadonlyMap<string, string>,
   ): Promise<StoredPage | null> {
     await this.assertNotLedgerPage(id); // LGR-3: no collab-persist path into ledger rows
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
       const prior = await tx.query<{name: string | null; data: PageSnapshot | string | null}>(
         'SELECT name, data FROM pages WHERE id = $1 AND deleted_at IS NULL',
         [id],
@@ -2703,7 +2768,8 @@ export class PageStore {
   /** Atomically merge a stored-page delta, preserving current metadata and deletion. */
   async applyPageUpdate(id: string, update: Uint8Array, author: Principal): Promise<StoredPage | 'stale' | null> {
     await this.assertNotLedgerPage(id);
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertRowHostLiveTx(tx, id);
       const prior = await tx.query<{name: string | null; data: PageSnapshot | string | null}>(
         'SELECT name, data FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id],
       );
@@ -2776,6 +2842,7 @@ export class PageStore {
         // neither named, rewritten nor passed.
         const readable = await store.agentOrderReader(author);
         const unreadable = new HTTPException(403, {message: AGENT_ORDER_UNREADABLE});
+        if (parentId && !await readable(parentId)) throw unreadable;
         for (const key of orderedIds) {
           if (key !== id && !await readable(key)) throw unreadable;
         }
@@ -2815,7 +2882,9 @@ export class PageStore {
     // skip-set, which refuses to re-home a ledger host page.)
     await this.assertNotLedgerPage(id);
     if (parentId) await this.assertNotLedgerPage(parentId);
-    const ok = await this.db.begin(async (tx) => {
+    const ok = await this.pageWriteTx(async (tx) => {
+      await this.assertRowHostLiveTx(tx, id);
+      if (parentId) await this.assertPageLiveTx(tx, parentId);
       const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (exists.length === 0) return false;
 
@@ -2825,8 +2894,8 @@ export class PageStore {
         const cycle = await tx.query<{id: string}>(
           `WITH RECURSIVE subtree AS (
              SELECT id FROM pages WHERE id = $1
-             UNION ALL
-             SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
+             UNION
+             SELECT p.id FROM subtree s ${dependentChildren('s')}
            )
            SELECT id FROM subtree WHERE id = $2`,
           [id, parentId],
@@ -2834,7 +2903,8 @@ export class PageStore {
         if (cycle.length > 0) return false;
       }
 
-      await tx.query('UPDATE pages SET parent_id = $2, updated_at = now() WHERE id = $1', [id, parentId]);
+      const moved = await tx.query('UPDATE pages SET parent_id = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [id, parentId]);
+      if (moved.length === 0) return false;
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): only write rows whose position actually changes — the
         // same `IS DISTINCT FROM` guard `upsertPage` uses — so a renumber that leaves
@@ -2855,7 +2925,7 @@ export class PageStore {
         await tx.query(
           `UPDATE pages SET position = $2
              WHERE id = $1 AND position IS DISTINCT FROM $2
-               AND parent_id IS NOT DISTINCT FROM $3 AND database_id IS NULL`,
+               AND parent_id IS NOT DISTINCT FROM $3 AND database_id IS NULL AND deleted_at IS NULL`,
           [orderedIds[i], i, parentId],
         );
       }
@@ -2872,16 +2942,86 @@ export class PageStore {
     return ok ? this.getPage(id) : null;
   }
 
+  /** Non-durable relay admission deliberately takes no transaction or row lock. */
+  async assertPageWritable(pageId: string): Promise<void> {
+    await this.checkPageAncestry(this.db, pageId, true, false);
+  }
+
+  /** Follow both containment edges, with UNION terminating malformed cycles. */
+  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<void> {
+    const rows = await tx.query<{id: string; deleted_at: unknown}>(
+      `WITH RECURSIVE ancestors(id) AS (
+         SELECT id FROM pages WHERE id = $1
+         UNION
+         SELECT edge.id FROM ancestors a JOIN pages p ON p.id = a.id
+         LEFT JOIN databases d ON d.id = p.database_id
+         CROSS JOIN LATERAL (VALUES (p.parent_id), (d.page_id)) edge(id)
+         WHERE edge.id IS NOT NULL
+       ) SELECT p.id, p.deleted_at FROM pages p JOIN ancestors a ON a.id = p.id
+         WHERE ($2::boolean OR p.id <> $1) ORDER BY p.id ${lock ? 'FOR KEY SHARE OF p' : ''}`,
+      [pageId, includeSelf],
+    );
+    if (rows.some(row => row.deleted_at != null && !ignoreTrashIds?.has(row.id))) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
+  }
+
+  private async assertRowHostLiveTx(tx: Db, pageId: string): Promise<void> {
+    await this.checkPageAncestry(tx, pageId, false, true);
+  }
+
+  private async assertDatabaseHostLiveTx(tx: Db, databaseId: string): Promise<void> {
+    const rows = await tx.query<{page_id: string}>('SELECT page_id FROM databases WHERE id = $1', [databaseId]);
+    if (rows[0]) await this.assertPageLiveTx(tx, rows[0].page_id);
+  }
+
+  /** Shared liveness pins conflict with trash's UPDATE locks, not ordinary saves. */
+  private async assertPageLiveTx(tx: Db, pageId: string): Promise<void> {
+    await this.checkPageAncestry(tx, pageId, true, true);
+  }
+
+  /** Retry a deadlock victim in a fresh transaction; never expose a database 500. */
+  private async pageWriteTx<T>(write: (tx: Db) => Promise<T>): Promise<T> {
+    // The token gate owns its eight-attempt policy, including the final response.
+    if (this.agentRetryOwned) return dependencyTransaction(this.db, write);
+    for (let attempt = 0; ; attempt++) {
+      try { return await dependencyTransaction(this.db, write); }
+      catch (error) {
+        if ((error as {code?: string}).code !== '40P01') throw error;
+        if (attempt >= 2) throw new HTTPException(409, {message: 'page write conflicted; retry the operation'});
+      }
+    }
+  }
+
+  /** All pages whose availability depends on this root, including database rows. */
+  async dependentPageIds(id: string): Promise<string[]> {
+    return dependencyTransaction(this.db, async tx => (await tx.query<{id: string}>(
+      `WITH RECURSIVE affected(id) AS (
+         SELECT id FROM pages WHERE id = $1
+         UNION
+         SELECT p.id FROM affected a ${dependentChildren('a', 'p')}
+       ) SELECT id FROM affected ORDER BY id`, [id],
+    )).map(row => row.id));
+  }
+
+  async restoredDependents(id: string): Promise<StoredPage[]> {
+    const ids = await this.dependentPageIds(id);
+    return (await this.db.query<PageRow>(
+      `SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL`, [ids],
+    )).map(pageFromRow);
+  }
+
   /** Update only a page's name, leaving its data untouched. */
   async renamePage(id: string, name: string | null): Promise<StoredPage | null> {
     await this.assertNotLedgerPage(id); // LGR-3 (an account rename goes through the ledger API)
-    const rows = await this.db.query<PageRow>(
-      `UPDATE pages SET name = $2, updated_at = now() WHERE id = $1
-       RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
-         (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-      [id, name],
-    );
-    return rows.length > 0 ? pageFromRow(rows[0]) : null;
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, id);
+      const rows = await tx.query<PageRow>(
+        `UPDATE pages SET name = $2, updated_at = now() WHERE id = $1
+         RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+           (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
+        [id, name],
+      );
+      return rows.length > 0 ? pageFromRow(rows[0]) : null;
+    });
   }
 
   /**
@@ -2898,7 +3038,9 @@ export class PageStore {
     // Read-merge-write in a transaction. We merge in JS and write the whole
     // object with a plain `$2::jsonb` replace (portable across the embedded and
     // wire-protocol PGlite backends, unlike the jsonb `||` merge operator).
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      // Pin liveness against trash without changing the existing property-writer ordering.
+      await this.assertPageLiveTx(tx, id);
       const current = await tx.query<PageRow>(
         'SELECT properties FROM pages WHERE id = $1 AND deleted_at IS NULL',
         [id],
@@ -3034,7 +3176,7 @@ export class PageStore {
     });
     for (let attempt = 0; attempt < 8; attempt++) {
       try {
-        return await this.db.begin(async (tx) => {
+        return await dependencyTransaction(this.db, async (tx) => {
           await tx.query('INSERT INTO settings (key, value) VALUES (\'instance\', \'{}\'::jsonb) ON CONFLICT (key) DO NOTHING');
           await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
           // Root siblings have no parent row to lock; see the token branch of movePage.
@@ -3045,7 +3187,7 @@ export class PageStore {
           await tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.pages]);
           const after = normalized(await select(tx));
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
-          return write(new PageStore(tx, this.sharedState), after.policy);
+          return write(new PageStore(tx, this.sharedState, true), after.policy);
         });
       } catch (error) {
         // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was
@@ -3087,23 +3229,19 @@ export class PageStore {
 
   private async withAgentTreeWrite<T>(id: string, restoring: boolean, write: (store: PageStore) => Promise<T>): Promise<T> {
     return this.withAgentEditLocks(async (tx) => {
-      // Lock even previously trashed intermediate parents: delete's parent walk
-      // can traverse them to live descendants. Only affected pages enter policy.
-      const tree = await tx.query<{id: string; affected: boolean}>(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION ALL SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
-           WHERE NOT $2::boolean OR p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
-         ) SELECT p.id, CASE WHEN $2::boolean THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END AS affected
-           FROM pages p JOIN subtree s ON p.id = s.id`, [id, restoring]);
+      // Share the write closure, including row/host edges and restore batch
+      // boundaries. Pin all dependencies; apply policy only to changed pages.
+      const pages = await this.dependencyIdsTx(tx, [id]);
+      const candidates = restoring ? await this.dependencyIdsTx(tx, [id], id) : pages;
+      // Restoring the batch also re-enables live descendants left by legacy
+      // writes or existing-content imports. Their policy must be checked too.
+      // A live root is a no-op restore (404), even with suggest descendants.
+      const trashedCandidates = restoring ? await tx.query<{id: string}>(
+        'SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL', [candidates]) : [];
+      const liveDependents = restoring ? await this.dependencyIdsTx(tx, trashedCandidates.map(p => p.id)) : pages;
       const policy = await tx.query<{id: string}>(
-        `WITH RECURSIVE affected AS (
-           SELECT id FROM pages WHERE id = ANY($1::uuid[])
-           UNION SELECT p.id FROM pages p LEFT JOIN databases d ON p.database_id = d.id
-             JOIN affected a ON d.page_id = a.id OR p.parent_id = a.id
-           WHERE p.deleted_at IS NULL
-         ) SELECT id FROM affected`, [tree.filter(r => r.affected).map(r => r.id)]);
-      const pages = [...tree.map(r => r.id), ...policy.map(r => r.id)];
+        `SELECT id FROM pages WHERE (id = ANY($1::uuid[]) AND $2::boolean AND deleted_at IS NOT NULL)
+          OR (id = ANY($3::uuid[]) AND deleted_at IS NULL)`, [candidates, restoring, liveDependents]);
       const databases = await tx.query<{id: string}>('SELECT id FROM databases WHERE page_id = ANY($1::uuid[])', [pages]);
       return {pages, databases: databases.map(r => r.id), policy: policy.map(r => r.id)};
     }, async (store, policy) => {
@@ -3118,8 +3256,8 @@ export class PageStore {
    * rows get the same timestamp so {@link restorePage} can bring back exactly
    * the subtree that was deleted together. Returns `true` if anything was newly
    * trashed (a no-op when the page is missing or already trashed). The page's
-   * hosted database and its rows are left in place; they ride along with the
-   * host on restore and are removed by the FK cascade when it's finally purged.
+   * hosted databases, rows, and their descendants share the same trash batch.
+   * Previously trashed rows keep their stamps and remain trashed on restore.
    */
   async deletePage(id: string, author?: Principal): Promise<boolean> {
     if (author?.verifiedVia === 'pat') return this.withAgentTreeWrite(id, false, (store) => store.deletePage(id));
@@ -3127,21 +3265,51 @@ export class PageStore {
     // the generic soft-delete — a trash restore could otherwise resurrect state
     // behind the ledger's back. Draft deletion goes through `ledger.deleteDraft`.
     await this.assertNotLedgerPage(id);
-    const rows = await this.db.query<{id: string}>(
-      `WITH RECURSIVE subtree AS (
-         SELECT id FROM pages WHERE id = $1
-         UNION ALL
-         SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
-       )
-       UPDATE pages SET deleted_at = now()
-       WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL
-       RETURNING id`,
-      [id],
-    );
+    const rows = await this.pageWriteTx(async (tx) => {
+      await this.assertRowHostLiveTx(tx, id);
+      const root = await tx.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = $1', [id]);
+      if (!root.length || root[0].deleted_at != null) return [];
+      return this.trashPagesTx(tx, [id]);
+    });
     // Trashing a page removes it from every reader's view — invalidate the live
     // read-gate cache so an open relay stops emitting its updates (Collab T1).
     if (rows.length > 0) this.bumpAccess();
     return rows.length > 0;
+  }
+
+  private async dependencyIdsTx(tx: Db, ids: string[], restoreRoot?: string): Promise<string[]> {
+    return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
+      SELECT id FROM pages WHERE id = ANY($1::uuid[])
+      UNION SELECT p.id FROM subtree s ${dependentChildren('s')}
+      ${restoreRoot ? 'WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)' : ''}
+    ) SELECT id FROM subtree`, restoreRoot ? [ids, restoreRoot] : [ids])).map(row => row.id);
+  }
+
+  /** Materialize the small closure before locking. A join back to pages can
+   * scan the entire workspace even when the closure contains just one leaf. */
+  private async lockDependenciesTx(tx: Db, ids: string[]): Promise<void> {
+    const held = new Set<string>();
+    for (;;) {
+      const added = (await this.dependencyIdsTx(tx, ids)).filter(id => !held.has(id));
+      if (!added.length) return;
+      const locked = await tx.query<{id: string}>(
+        'SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [added]);
+      for (const page of locked) held.add(page.id);
+      // Re-read after waits: attachments committed before their destination
+      // lock was acquired must also be pinned before the final write.
+    }
+  }
+
+  private async trashPagesTx(tx: Db, ids: string[], recheck?: () => Promise<string[]>): Promise<{id: string}[]> {
+    await this.lockDependenciesTx(tx, ids);
+    if (recheck) {
+      const lockedRoots = new Set(ids);
+      ids = (await recheck()).filter(id => lockedRoots.has(id));
+    }
+    const liveRoots = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL', [ids]);
+    if (!liveRoots.length) return [];
+    const affected = await this.dependencyIdsTx(tx, liveRoots.map(row => row.id));
+    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected]);
   }
 
   /**
@@ -3155,64 +3323,163 @@ export class PageStore {
    */
   async restorePage(id: string, author?: Principal): Promise<StoredPage | null> {
     if (author?.verifiedVia === 'pat') return this.withAgentTreeWrite(id, true, (store) => store.restorePage(id));
-    const ok = await this.db.begin(async (tx) => {
+    const ok = await this.pageWriteTx(async (tx) => {
+      try {await this.assertTrashRootTx(tx, id);}
+      catch (error) {
+        if (!(error instanceof TrashOperationBlockedError) || !await this.canRestoreParentCycleTx(tx, id)) throw error;
+      }
+
+
       const root = await tx.query<{deleted_at: Date | string | null}>(
         'SELECT deleted_at FROM pages WHERE id = $1',
         [id],
       );
       if (root.length === 0 || root[0].deleted_at == null) return false;
 
-      // The subtree trashed together with the root (same `deleted_at`).
-      await tx.query(
-        `WITH RECURSIVE subtree AS (
-           SELECT id FROM pages WHERE id = $1
-           UNION ALL
-           SELECT p.id FROM pages p JOIN subtree s ON p.parent_id = s.id
-           WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $1)
-         )
-         UPDATE pages SET deleted_at = NULL, updated_at = now()
-         WHERE id IN (SELECT id FROM subtree)`,
-        [id],
-      );
+      // The same batch-filtered dependency closure drives token admission.
+      const affected = await this.dependencyIdsTx(tx, [id], id);
+      await tx.query('UPDATE pages SET deleted_at = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
       return true;
     });
     if (ok) this.bumpAccess(); // restored pages re-enter readers' views (Collab T1)
     return ok ? this.getPage(id) : null;
   }
 
+  /** Recovery uses the same two containment edges as writes. Only a cycle
+   * without a separate trashed ancestor is an independent recovery root. */
+  private async canRestoreParentCycleTx(tx: Db, id: string): Promise<boolean> {
+    return (await this.trashCycleGroups(tx, id)).some(group => group.includes(id));
+  }
+
+  private async parentCycleRecoveryIds(tx: Db, coveredRoots: string[] = []): Promise<string[]> {
+    return (await this.trashCycleGroups(tx, undefined, coveredRoots)).map(group => group.sort()[0]);
+  }
+
+  private async trashCycleGroups(tx: Db, seed?: string, coveredRoots: string[] = []): Promise<string[][]> {
+    const rows = await tx.query<{id: string; parent_id: string | null; host: string | null; deleted_at: unknown}>(
+      `/* dependency-indexes */ WITH RECURSIVE ${coveredRoots.length ? `covered(id) AS (
+        SELECT id FROM pages WHERE id = ANY($1::uuid[])
+        UNION SELECT p.id FROM covered a ${dependentChildren('a')}
+      ),` : ''} ancestors(id) AS (
+        SELECT id FROM pages WHERE ${seed ? 'id = $1' : 'deleted_at IS NOT NULL'} ${coveredRoots.length ? 'AND NOT EXISTS (SELECT 1 FROM covered WHERE covered.id = pages.id)' : ''}
+        UNION SELECT edge.id FROM ancestors a
+        JOIN LATERAL (SELECT id, parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
+        LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
+        CROSS JOIN LATERAL (SELECT p.parent_id AS id UNION SELECT d.page_id) edge
+        WHERE edge.id IS NOT NULL
+      ) SELECT p.id, p.parent_id, d.page_id AS host, p.deleted_at
+        FROM ancestors a
+        JOIN LATERAL (SELECT id, parent_id, database_id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
+        LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true`, seed ? [seed] : coveredRoots.length ? [coveredRoots] : [],
+    );
+    const pages = new Map(rows.map(row => [row.id, row]));
+    const edges = new Map(rows.map(row => [row.id, [row.parent_id, row.host].filter((id): id is string => id !== null && pages.has(id))]));
+    const reverse = new Map<string, string[]>();
+    for (const [id, parents] of edges) for (const parent of parents) {const list = reverse.get(parent) ?? []; list.push(id); reverse.set(parent, list);}
+    // Iterative Kosaraju avoids JS stack overflow for deep imported trees.
+    const seen = new Set<string>(); const order: string[] = [];
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      const stack: [string, boolean][] = [[row.id, false]];
+      while (stack.length) {
+        const [id, done] = stack.pop()!;
+        if (done) {order.push(id); continue;}
+        if (seen.has(id)) continue;
+        seen.add(id); stack.push([id, true]);
+        for (const parent of edges.get(id) ?? []) if (!seen.has(parent)) stack.push([parent, false]);
+      }
+    }
+    seen.clear(); const groups: string[][] = [];
+    for (const id of order.reverse()) {
+      if (seen.has(id)) continue;
+      const group: string[] = []; const stack = [id]; seen.add(id);
+      while (stack.length) {const next = stack.pop()!; group.push(next); for (const child of reverse.get(next) ?? []) if (!seen.has(child)) {seen.add(child); stack.push(child);}}
+      if (group.length === 1 && !edges.get(id)?.includes(id)) continue;
+      const members = new Set(group); const ancestors = [...group]; const visited = new Set(group); let blocked = false;
+      for (let i = 0; i < ancestors.length; i++) for (const parent of edges.get(ancestors[i]) ?? []) {
+        if (visited.has(parent)) continue;
+        visited.add(parent); ancestors.push(parent);
+        if (!members.has(parent) && pages.get(parent)?.deleted_at != null) blocked = true;
+      }
+      if (!blocked) {const trashed = group.filter(id => pages.get(id)?.deleted_at != null); if (trashed.length) groups.push(trashed);}
+    }
+    return groups;
+  }
+
+  private async assertTrashRootTx(tx: Db, id: string): Promise<void> {
+    try { await this.assertRowHostLiveTx(tx, id); }
+    catch (error) {
+      if (error instanceof PageTrashedError) throw new TrashOperationBlockedError('ancestor');
+      throw error;
+    }
+  }
+
+  /** All trashed dependents, including those reached through database hosts. */
+  private trashDependentsSql(): string {
+    return `WITH RECURSIVE dependents(id) AS (
+      SELECT child.id FROM pages root ${dependentChildren('root', 'child')}
+      WHERE root.deleted_at IS NOT NULL
+      UNION
+      SELECT child.id FROM dependents a ${dependentChildren('a', 'child')}
+    )`;
+  }
+
   /**
-   * List the trash: trashed pages whose parent isn't itself trashed (the roots
-   * of each deleted subtree), most-recently-deleted first. A row deleted on its
+   * List only independent trash roots across parent and database-host edges
+   * at every depth, most-recently-deleted first. A row deleted on its
    * own appears here (it can be restored back into its database), but rows whose
    * host page was deleted do not — they ride along with the host and reappear
    * when it is restored.
    */
   async listTrash(): Promise<PageMeta[]> {
-    const rows = await this.db.query<PageRow>(
-      `SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
+    return dependencyTransaction(this.db, async tx => {
+      const rows = await tx.query<PageRow>(
+        `${this.trashDependentsSql()}
+       SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
               (p.properties->>'sys_icon') AS icon
        FROM pages p
        LEFT JOIN databases d ON d.page_id = p.id
-       LEFT JOIN pages par ON par.id = p.parent_id
        WHERE p.deleted_at IS NOT NULL
-         AND (p.parent_id IS NULL OR par.deleted_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = p.id)
        ORDER BY p.deleted_at DESC`,
-    );
-    return rows.map(metaFromRow);
+      );
+      const cycles = await this.parentCycleRecoveryIds(tx, rows.map(row => row.id));
+      if (cycles.length) {
+        rows.push(...await tx.query<PageRow>(
+          `WITH RECURSIVE covered(id) AS (
+          SELECT id FROM pages WHERE id = ANY($1::uuid[])
+          UNION SELECT p.id FROM covered a ${dependentChildren('a')}
+        ) SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at,
+            d.id AS hosted_database_id, (p.properties->>'sys_icon') AS icon
+          FROM pages p LEFT JOIN databases d ON d.page_id = p.id
+          WHERE p.id = ANY($2::uuid[]) AND NOT EXISTS (SELECT 1 FROM covered c WHERE c.id = p.id)`,
+          [rows.map(row => row.id), cycles],
+        ));
+        rows.sort((a, b) => new Date(b.deleted_at!).getTime() - new Date(a.deleted_at!).getTime());
+      }
+      return rows.map(metaFromRow);
+    });
   }
 
-  /** Permanently delete a single trashed page (and, by cascade, its subtree,
-   *  hosted database, and rows). Returns `true` if a trashed row was removed. */
+  /** Purge a fully trashed dependency subtree. Refuse if any cascade target
+   *  was independently restored: a live page must never be hard-deleted. */
   async purgePage(id: string): Promise<boolean> {
     // LGR-3 defense-in-depth: ledger pages can never be soft-deleted (see
     // deletePage), so none should ever sit in the trash — but a purge must still
     // refuse to hard-delete one under any circumstance.
     await this.assertNotLedgerPage(id);
-    const rows = await this.db.query(
-      'DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-      [id],
-    );
-    return rows.length > 0;
+    return this.pageWriteTx(async tx => {
+      try {await this.assertTrashRootTx(tx, id);}
+      catch (error) {if (!(error instanceof TrashOperationBlockedError) || !await this.canRestoreParentCycleTx(tx, id)) throw error;}
+      await this.lockDependenciesTx(tx, [id]);
+      const ids = await this.dependencyIdsTx(tx, [id]);
+      const pages = await tx.query<{id: string; name: string | null; deleted_at: unknown}>(
+        'SELECT id, name, deleted_at FROM pages WHERE id = ANY($1::uuid[])', [ids]);
+      if (!pages.some(page => page.id === id && page.deleted_at != null)) return false;
+      const live = pages.find(page => page.deleted_at == null);
+      if (live) throw new TrashOperationBlockedError('live-descendant', {id: live.id, name: live.name});
+      return (await tx.query('DELETE FROM pages WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id', [id])).length > 0;
+    });
   }
 
   /**
@@ -3235,31 +3502,85 @@ export class PageStore {
   }
 
   /** Permanently delete everything currently in the trash. Returns the count of
-   *  directly-trashed pages removed (cascaded descendants aren't counted). */
+   *  pages removed, including dependent pages. */
   async emptyTrash(): Promise<number> {
-    const excl = await this.ledgerPurgeExclusion(1);
-    const rows = await this.db.query<{id: string}>(
-      `DELETE FROM pages WHERE deleted_at IS NOT NULL${excl.clause} RETURNING id`,
-      excl.params,
-    );
-    return rows.length;
+    return this.purgeExpired(0);
   }
 
   /**
    * The cleanup job: permanently delete trashed pages whose `deleted_at` is
    * older than `retentionMs`. `retentionMs <= 0` purges the whole trash at the
-   * next sweep (no retention). Returns the count of directly-purged pages.
+   * next sweep (no retention). Returns the count of removed pages, including dependents.
    */
   async purgeExpired(retentionMs: number): Promise<number> {
-    const excl = await this.ledgerPurgeExclusion(2);
-    const rows = await this.db.query<{id: string}>(
-      `DELETE FROM pages
-       WHERE deleted_at IS NOT NULL
-         AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}
-       RETURNING id`,
-      [Math.max(0, Math.trunc(retentionMs)), ...excl.params],
-    );
-    return rows.length;
+    return (await this.purgeTrash(retentionMs)).purged;
+  }
+
+  /** Detailed lifecycle result; legacy numeric methods preserve their contract. */
+  async purgeTrash(retentionMs = 0): Promise<TrashPurgeResult> {
+    const excl = await this.ledgerPurgeExclusion(3);
+    const cutoff = Math.max(0, Math.trunc(retentionMs));
+    const candidates = `WITH root_ids(id) AS (SELECT unnest($2::uuid[]))
+      SELECT id, name FROM pages JOIN root_ids USING (id) WHERE deleted_at IS NOT NULL
+      AND deleted_at <= now() - ($1::bigint * interval '1 millisecond')${excl.clause}`;
+    return this.pageWriteTx(async tx => {
+      const readCandidates = async () => {
+        const eligible = await tx.query(`SELECT id FROM pages WHERE deleted_at IS NOT NULL
+          AND deleted_at <= now() - ($1::bigint * interval '1 millisecond') ORDER BY deleted_at LIMIT 1`, [cutoff]);
+        if (!eligible.length) return [];
+        const ordinary = await tx.query<{id: string}>(`${this.trashDependentsSql()}
+          SELECT id FROM pages WHERE deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM dependents WHERE dependents.id = pages.id)`);
+        const covered = ordinary.map(row => row.id);
+        const cycles = await this.parentCycleRecoveryIds(tx, covered);
+        return tx.query<{id: string; name: string | null}>(candidates, [cutoff, [...covered, ...cycles], ...excl.params]);
+      };
+      const roots = await readCandidates();
+      const result: TrashPurgeResult = {purged: 0, blockedCount: 0, blocked: []};
+      if (!roots.length) return result;
+      const rootIds = roots.map(root => root.id);
+      const closure = `WITH RECURSIVE affected(root, id) AS (
+        SELECT id, id FROM pages WHERE id = ANY($1::uuid[])
+        UNION SELECT a.root, p.id FROM affected a ${dependentChildren('a')}
+      )`;
+      // Pin the entire selected set in the same global order as manual trash.
+      // Revisit after waits to include attachments committed before their parent
+      // lock was acquired. New independent roots wait for the next sweep.
+      await this.lockDependenciesTx(tx, rootIds);
+      // Recheck after waits without admitting new independent roots.
+      const selected = new Set(rootIds);
+      const active = (await readCandidates()).filter(root => selected.has(root.id));
+      if (!active.length) return result;
+      const membership = await tx.query<{root: string; id: string}>(`${closure} SELECT root, id FROM affected`, [active.map(root => root.id)]);
+      const states = await tx.query<{id: string; live: boolean}>(
+        'SELECT id, deleted_at IS NULL AS live FROM pages WHERE id = ANY($1::uuid[])', [[...new Set(membership.map(row => row.id))]]);
+      const liveById = new Map(states.map(row => [row.id, row.live]));
+      const members = membership.filter(row => liveById.has(row.id)).map(row => ({...row, live: liveById.get(row.id)!}));
+      const byRoot = new Map<string, string[]>();
+      const owners = new Map<string, string[]>();
+      const blocked = new Set<string>();
+      for (const member of members) {
+        const pages = byRoot.get(member.root) ?? []; pages.push(member.id); byRoot.set(member.root, pages);
+        const roots = owners.get(member.id) ?? []; roots.push(member.root); owners.set(member.id, roots);
+        if (member.live) blocked.add(member.root);
+      }
+      // A page can have both a parent and a database host. Protect overlapping
+      // roots too: deleting a shared member must not hollow out a blocked root.
+      const queue = [...blocked];
+      const visited = new Set<string>();
+      for (let i = 0; i < queue.length; i++) {
+        for (const id of byRoot.get(queue[i]) ?? []) {
+          if (visited.has(id)) continue;
+          visited.add(id);
+          for (const root of owners.get(id) ?? []) if (!blocked.has(root)) {blocked.add(root); queue.push(root);}
+        }
+      }
+      result.blocked = active.filter(root => blocked.has(root.id));
+      result.blockedCount = result.blocked.length;
+      const ids = [...new Set(members.filter(member => !blocked.has(member.root)).map(member => member.id))];
+      if (ids.length) result.purged = (await tx.query('DELETE FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL RETURNING id', [ids])).length;
+      return result;
+    });
   }
 
   /**
@@ -3277,8 +3598,8 @@ export class PageStore {
    * the number of rows newly trashed across all databases.
    *
    * Basis handling:
-   *  - `created` / `lastEdited` → one bounded `UPDATE … WHERE created_at`
-   *    (resp. `updated_at`) `<= cutoff` — no row scan.
+   *  - `created` / `lastEdited` → select expired ids, then use locked subtree trash.
+   *    A trashed host blocks retention writes until restored.
    *  - a `date` property id → a bounded scan of the database's live rows, parsing
    *    the stored value ({@link dateStart} + {@link parseDay}) and trashing those
    *    on/before the cutoff day. (A `created_time` property basis collapses to
@@ -3301,49 +3622,35 @@ export class PageStore {
       const rule = resolveAutoExpiry(schema);
       if (!rule) continue;
       const cutoffIso = new Date(now.getTime() - rule.days * 86_400_000).toISOString();
-      if (rule.kind === 'created' || rule.kind === 'lastEdited') {
-        // A single bounded UPDATE, scoped to THIS database only.
-        const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
-        const deleted = await this.db.query<{id: string}>(
-          `UPDATE pages SET deleted_at = now()
-             WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz
-           RETURNING id`,
-          [raw.id, cutoffIso],
-        );
-        trashed += deleted.length;
-        continue;
-      }
-      // date-property basis: the date lives in `pages.properties` (JSONB, not a
-      // comparable column), so scan the database's live rows and parse each value.
-      // Bounded to this database's rows.
-      //
-      // NOTE: date-property expiry is DAY-GRANULAR. `parseDay` normalises the
-      // stored value to a local-midnight Date and compares it against a `cutoffMs`
-      // derived from a UTC `now − days`. Because the day is anchored at local
-      // midnight while the cutoff is a UTC instant, the effective boundary can
-      // shift by up to ~a day relative to a naive UTC-day reading. That coarseness
-      // is acceptable for a retention feature (nothing is hard-deleted — rows only
-      // move to the restorable trash); do not treat it as sub-day-precise.
-      const scan = await this.db.query<{id: string; properties?: Record<string, unknown> | string | null}>(
-        'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL',
-        [raw.id],
-      );
-      const cutoffMs = new Date(cutoffIso).getTime();
-      const expired: string[] = [];
-      for (const r of scan) {
-        const props = parseJson<Record<string, unknown>>(r.properties, {});
-        const day = parseDay(dateStart(props[rule.propertyId]));
-        if (day && day.getTime() <= cutoffMs) expired.push(r.id);
-      }
-      if (expired.length === 0) continue;
-      const placeholders = expired.map((_, i) => `$${i + 2}`).join(', ');
-      const deleted = await this.db.query<{id: string}>(
-        `UPDATE pages SET deleted_at = now()
-           WHERE database_id = $1 AND deleted_at IS NULL AND id IN (${placeholders})
-         RETURNING id`,
-        [raw.id, ...expired],
-      );
-      trashed += deleted.length;
+      try {
+        trashed += await this.pageWriteTx(async tx => {
+          await this.assertDatabaseHostLiveTx(tx, raw.id);
+          const selectExpired = async (): Promise<string[]> => {
+            let expired: string[];
+            if (rule.kind === 'created' || rule.kind === 'lastEdited') {
+              const col = rule.kind === 'created' ? 'created_at' : 'updated_at';
+              expired = (await tx.query<{id: string}>(
+                `SELECT id FROM pages WHERE database_id = $1 AND deleted_at IS NULL AND ${col} <= $2::timestamptz`,
+                [raw.id, cutoffIso],
+              )).map(row => row.id);
+            } else {
+              // Date-property expiry retains the existing local-day semantics.
+              const scan = await tx.query<{id: string; properties?: Record<string, unknown> | string | null}>(
+                'SELECT id, properties FROM pages WHERE database_id = $1 AND deleted_at IS NULL', [raw.id],
+              );
+              expired = scan.flatMap(row => {
+                const day = parseDay(dateStart(parseJson<Record<string, unknown>>(row.properties, {})[rule.propertyId]));
+                return day && day.getTime() <= new Date(cutoffIso).getTime() ? [row.id] : [];
+              });
+            }
+            return expired;
+          };
+          const expired = await selectExpired();
+          if (!expired.length) return 0;
+          const changed = new Set((await this.trashPagesTx(tx, expired, selectExpired)).map(row => row.id));
+          return expired.filter(id => changed.has(id)).length;
+        });
+      } catch (error) { if (!(error instanceof PageTrashedError)) throw error; }
     }
     // Trashed rows leave every reader's view — invalidate the live read-gate cache
     // (Collab T1), matching deletePage's bumpAccess.
@@ -3359,13 +3666,16 @@ export class PageStore {
    */
   async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
     const id = input.id ?? randomUUID();
-    const rows = await this.db.query<DatabaseRowRecord>(
-      `INSERT INTO databases (id, page_id, name, schema, updated_at)
-       VALUES ($1, $2, $3, $4::jsonb, now())
-       RETURNING id, page_id, name, schema, created_at, updated_at`,
-      [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
-    );
-    return databaseFromRow(rows[0]);
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const rows = await tx.query<DatabaseRowRecord>(
+        `INSERT INTO databases (id, page_id, name, schema, updated_at)
+         VALUES ($1, $2, $3, $4::jsonb, now())
+         RETURNING id, page_id, name, schema, created_at, updated_at`,
+        [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
+      );
+      return databaseFromRow(rows[0]);
+    });
   }
 
   /** Fetch a database by id, or `null` if it does not exist. */
@@ -3410,7 +3720,8 @@ export class PageStore {
   /** Update a database's name and/or schema. Only provided fields change. */
   async updateDatabase(id: string, patch: DatabaseUpdate): Promise<StoredDatabase | null> {
     await this.assertNotLedgerDatabase(id); // LGR-3: the seeded schemas are enforcement-relevant
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, id);
       const rows = await tx.query<DatabaseRowRecord>(
         `UPDATE databases
            SET name   = COALESCE($2, name),
@@ -3470,7 +3781,8 @@ export class PageStore {
 
   /** First-publish or rotate one database form capability digest. */
   async setDatabaseFormCapabilityHash(databaseId: string, viewId: string, capabilityHash: string): Promise<boolean> {
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, databaseId);
       // Serialize publication with updateDatabase's schema write. Without this
       // lock, a concurrent deleteView could revoke and then lose a late INSERT,
       // leaving a dormant capability that reactivates if the id is ever reused.
@@ -3502,19 +3814,25 @@ export class PageStore {
 
   /** Revoke one database form capability. */
   async revokeDatabaseFormCapability(databaseId: string, viewId: string): Promise<boolean> {
-    const rows = await this.db.query<{view_id: string}>(
-      `DELETE FROM database_form_capabilities
-       WHERE database_id = $1 AND view_id = $2 RETURNING view_id`,
-      [databaseId, viewId],
-    );
-    return rows.length > 0;
+    return this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, databaseId);
+      const rows = await tx.query<{view_id: string}>(
+        `DELETE FROM database_form_capabilities
+         WHERE database_id = $1 AND view_id = $2 RETURNING view_id`,
+        [databaseId, viewId],
+      );
+      return rows.length > 0;
+    });
   }
 
   /** Delete a database and (by cascade) all of its row pages. */
   async deleteDatabase(id: string): Promise<boolean> {
     await this.assertNotLedgerDatabase(id); // LGR-3: a cascade here would erase posted history
-    const rows = await this.db.query('DELETE FROM databases WHERE id = $1 RETURNING id', [id]);
-    return rows.length > 0;
+    return this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, id);
+      const rows = await tx.query('DELETE FROM databases WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    });
   }
 
   // ── Database rows (pages tagged with a database_id) ──────────────────────────
@@ -3564,7 +3882,9 @@ export class PageStore {
     const scope = opts?.idempotency?.scope.trim();
     const clientKey = opts?.idempotency?.key.trim();
     if (scope && clientKey) {
-      return this.db.begin(async (tx) => {
+      return this.pageWriteTx(async (tx) => {
+        await this.assertDatabaseHostLiveTx(tx, databaseId);
+        if (opts?.formPageId) await this.assertPageLiveTx(tx, opts.formPageId);
         const databaseForm = opts?.databaseForm;
         if (databaseForm) {
           const marker = input.properties?.[FORM_SUBMISSION_PROPERTY_ID] as Partial<DatabaseFormSubmissionMarker> | undefined;
@@ -3603,7 +3923,7 @@ export class PageStore {
         });
       });
     }
-    return this.db.begin((tx) => this.createRowTx(tx, randomUUID(), databaseId, input, author));
+    return this.pageWriteTx((tx) => this.createRowTx(tx, randomUUID(), databaseId, input, author));
   }
 
   /** Row insert body, shared by ordinary creates and atomic idempotent creates. */
@@ -3614,6 +3934,8 @@ export class PageStore {
     input: RowInput,
     author?: Principal,
   ): Promise<StoredPage> {
+    await this.assertDatabaseHostLiveTx(tx, databaseId);
+    if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
@@ -3672,13 +3994,14 @@ export class PageStore {
       });
     }
     await this.assertNotLedgerDatabase(databaseId); // LGR-3: managed rows aren't user-orderable
-    await this.db.begin(async (tx) => {
+    await this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, databaseId);
       for (let i = 0; i < orderedIds.length; i += 1) {
         // No-op-skip (ER-9): the `position IS DISTINCT FROM $3` guard (the pattern
         // `upsertPage` uses) writes only rows that actually moved, so a reorder that
         // leaves most rows in place doesn't leak a dead MVCC tuple per row (PGlite has
         // no autovacuum, OB-164).
-        await tx.query('UPDATE pages SET position = $3 WHERE id = $1 AND database_id = $2 AND position IS DISTINCT FROM $3', [
+        await tx.query('UPDATE pages SET position = $3 WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL AND position IS DISTINCT FROM $3', [
           orderedIds[i],
           databaseId,
           i,
@@ -3705,7 +4028,8 @@ export class PageStore {
     // LGR-3: ledger row values (amounts, states, refs) change only through the
     // ledger API — the generic row-patch path is rejected at the store layer.
     await this.assertNotLedgerDatabase(databaseId);
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertDatabaseHostLiveTx(tx, databaseId);
       let properties: string | null = null;
       if (patch.properties != null) {
         // Serialize the read-merge-write on real Postgres. PGlite's outer
@@ -3828,46 +4152,57 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
-    const id = input.id ?? randomUUID();
-    const rows = await this.db.query<SuggestionRow>(
-      `INSERT INTO suggestions
-         (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
-          author_subject, author_issuer, author_verified, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, now())
-       RETURNING ${SUGGESTION_COLS}`,
-      [
-        id,
-        input.pageId,
-        input.authorKind,
-        input.authorName,
-        input.kind,
-        JSON.stringify(input.target ?? {}),
-        input.before ?? '',
-        input.after ?? '',
-        JSON.stringify(input.payload ?? {}),
-        author?.subject ?? null,
-        author?.issuer ?? null,
-        author?.verifiedVia ?? null,
-      ],
-    );
-    return suggestionFromRow(rows[0]);
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const id = input.id ?? randomUUID();
+      const rows = await tx.query<SuggestionRow>(
+        `INSERT INTO suggestions
+           (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
+            author_subject, author_issuer, author_verified, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, 'open', $9::jsonb, $10, $11, $12, now())
+         RETURNING ${SUGGESTION_COLS}`,
+        [
+          id,
+          input.pageId,
+          input.authorKind,
+          input.authorName,
+          input.kind,
+          JSON.stringify(input.target ?? {}),
+          input.before ?? '',
+          input.after ?? '',
+          JSON.stringify(input.payload ?? {}),
+          author?.subject ?? null,
+          author?.issuer ?? null,
+          author?.verifiedVia ?? null,
+        ],
+      );
+      return suggestionFromRow(rows[0]);
+    });
   }
 
   async updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion | null> {
-    const rows = await this.db.query<SuggestionRow>(
-      `UPDATE suggestions
-         SET status = COALESCE($2, status),
-             updated_at = now()
-       WHERE id = $1
-       RETURNING ${SUGGESTION_COLS}`,
-      [id, patch.status === undefined ? null : patch.status],
-    );
-    return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
+    return this.pageWriteTx(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM suggestions WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query<SuggestionRow>(
+        `UPDATE suggestions
+           SET status = COALESCE($2, status),
+               updated_at = now()
+         WHERE id = $1
+         RETURNING ${SUGGESTION_COLS}`,
+        [id, patch.status === undefined ? null : patch.status],
+      );
+      return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
+    });
   }
 
   async deleteSuggestion(id: string): Promise<boolean> {
-    const rows = await this.db.query('DELETE FROM suggestions WHERE id = $1 RETURNING id', [id]);
-    return rows.length > 0;
+    return this.pageWriteTx(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM suggestions WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query('DELETE FROM suggestions WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    });
   }
 
   /** A page's comments, oldest first (a thread reads top-to-bottom). */
@@ -3880,27 +4215,30 @@ export class PageStore {
   }
 
   async createComment(input: CommentInput, author?: Principal): Promise<StoredComment> {
-    const id = input.id ?? randomUUID();
-    const rows = await this.db.query<CommentRowRecord>(
-      `INSERT INTO comments
-         (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
-          author_subject, author_issuer, author_verified)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
-       RETURNING ${COMMENT_COLS}`,
-      [
-        id,
-        input.pageId,
-        input.suggestionId ?? null,
-        input.blockId ?? null,
-        input.parentId ?? null,
-        input.authorName,
-        JSON.stringify(input.body ?? []),
-        author?.subject ?? null,
-        author?.issuer ?? null,
-        author?.verifiedVia ?? null,
-      ],
-    );
-    return commentFromRow(rows[0]);
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
+      const id = input.id ?? randomUUID();
+      const rows = await tx.query<CommentRowRecord>(
+        `INSERT INTO comments
+           (id, page_id, suggestion_id, block_id, parent_id, author_name, body,
+            author_subject, author_issuer, author_verified)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+         RETURNING ${COMMENT_COLS}`,
+        [
+          id,
+          input.pageId,
+          input.suggestionId ?? null,
+          input.blockId ?? null,
+          input.parentId ?? null,
+          input.authorName,
+          JSON.stringify(input.body ?? []),
+          author?.subject ?? null,
+          author?.issuer ?? null,
+          author?.verifiedVia ?? null,
+        ],
+      );
+      return commentFromRow(rows[0]);
+    });
   }
 
   /** Fetch a single comment by id (for access gating on its parent page). */
@@ -3913,8 +4251,12 @@ export class PageStore {
   }
 
   async deleteComment(id: string): Promise<boolean> {
-    const rows = await this.db.query('DELETE FROM comments WHERE id = $1 RETURNING id', [id]);
-    return rows.length > 0;
+    return this.pageWriteTx(async (tx) => {
+      const parent = await tx.query<{page_id: string}>('SELECT page_id FROM comments WHERE id = $1', [id]);
+      if (parent[0]) await this.assertPageLiveTx(tx, parent[0].page_id);
+      const rows = await tx.query('DELETE FROM comments WHERE id = $1 RETURNING id', [id]);
+      return rows.length > 0;
+    });
   }
 
   // ── Multi-user: change provenance + instance policy (OB-165) ──────────────────
@@ -4903,7 +5245,8 @@ export class PageStore {
         'the ledger and its databases must stay restricted — share them with per-page ACL grants instead of changing their visibility scope',
       );
     }
-    const changed = await this.db.begin(async (tx) => {
+    const changed = await this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
       const rows = await tx.query<{visibility: string; listed: boolean}>(
         'SELECT visibility, listed FROM pages WHERE id = $1',
         [pageId],
@@ -4939,11 +5282,14 @@ export class PageStore {
    *  must not look like an edit to the mirror/mtimes. Enum-validated by the route;
    *  callers must pass a valid {@link AgentEditsPolicy}. */
   async setPageAgentEdits(pageId: string, policy: AgentEditsPolicy): Promise<boolean> {
-    const rows = await this.db.query(
-      'UPDATE pages SET agent_edits = $2 WHERE id = $1 RETURNING id',
-      [pageId, policy],
-    );
-    return rows.length > 0;
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      const rows = await tx.query(
+        'UPDATE pages SET agent_edits = $2 WHERE id = $1 RETURNING id',
+        [pageId, policy],
+      );
+      return rows.length > 0;
+    });
   }
 
   /** Every ACL grant on a page (OB-182 §2.3), oldest first. */
@@ -4971,7 +5317,8 @@ export class PageStore {
     const issuer = email
       ? (grant.issuer ?? (await this.getInstanceConfig()).emailAuthority ?? DEFAULT_ACCOUNT_URL)
       : null;
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
       if (subject) {
         await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2', [pageId, subject]);
       } else {
@@ -5003,16 +5350,18 @@ export class PageStore {
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or
    *  `(page_id, lower(email))` [Quinn]. */
   async removePageAcl(pageId: string, key: AclKey): Promise<boolean> {
-    const rows =
-      'subject' in key
-        ? await this.db.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2 RETURNING page_id', [
+    const rows = await this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      return 'subject' in key
+        ? await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2 RETURNING page_id', [
           pageId,
           key.subject,
         ])
-        : await this.db.query(
+        : await tx.query(
           'DELETE FROM page_acl WHERE page_id = $1 AND lower(email) = $2 RETURNING page_id',
           [pageId, normalizeEmail(key.email)],
         );
+    });
     if (rows.length > 0) this.bumpAccess(); // a revoked grant removes read access (Collab T1)
     // LGR-3 F3: a revoked ledger grant is audited exactly like the grant was.
     if (rows.length > 0 && (await this.isLedgerPage(pageId))) {
@@ -5388,7 +5737,8 @@ export class PageStore {
   ): Promise<StagedFormUpload> {
     const assetId = await assetHash(bytes);
     const buf = Buffer.from(bytes);
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, input.pageId);
       // Strictly serialize the per-form budget on real Postgres too; unlike the
       // instance's deliberately soft/bounded budget, 50 MiB is a hard form cap.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
@@ -5546,7 +5896,8 @@ export class PageStore {
     const tokens = [...expected.keys()];
     if (tokens.length === 0) return [];
     try {
-      return await this.db.begin(async (tx) => {
+      return await this.pageWriteTx(async (tx) => {
+        await this.assertPageLiveTx(tx, pageId);
         const rows = await tx.query<{
           token: string;
           asset_id: string;
@@ -5596,7 +5947,8 @@ export class PageStore {
   /** Bind claimed upload assets to the created row and make them readable there. */
   async consumeFormUploads(tokens: string[], idempotencyKey: string, rowId: string): Promise<void> {
     if (tokens.length === 0) return;
-    await this.db.begin(async (tx) => {
+    await this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, rowId);
       const consumed = await tx.query<{asset_id: string}>(
         `UPDATE form_uploads
          SET consumed_by = COALESCE(consumed_by, $3)
@@ -5754,7 +6106,8 @@ export class PageStore {
     pageId: string,
     opts: {maxTotalBytes?: number} = {},
   ): Promise<{id: string}> {
-    return this.db.begin(async (tx) => {
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
       const stored = await this.putAssetUsing(tx, bytes, mime, opts);
       await tx.query(
         `INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2)
@@ -5801,16 +6154,22 @@ export class PageStore {
    * Idempotent (composite PK ⇒ a repeat ref is a no-op).
    */
   async refAsset(assetId: string, pageId: string): Promise<void> {
-    await this.db.query(
-      `INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2)
-       ON CONFLICT (asset_id, page_id) DO NOTHING`,
-      [assetId, pageId],
-    );
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      await tx.query(
+        `INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2)
+         ON CONFLICT (asset_id, page_id) DO NOTHING`,
+        [assetId, pageId],
+      );
+    });
   }
 
   /** Drop a page's reference to an asset (the inverse of {@link refAsset}). */
   async unrefAsset(assetId: string, pageId: string): Promise<void> {
-    await this.db.query('DELETE FROM asset_refs WHERE asset_id = $1 AND page_id = $2', [assetId, pageId]);
+    return this.pageWriteTx(async (tx) => {
+      await this.assertPageLiveTx(tx, pageId);
+      await tx.query('DELETE FROM asset_refs WHERE asset_id = $1 AND page_id = $2', [assetId, pageId]);
+    });
   }
 
   /** The page ids that reference an asset — its reachability set (the pages whose

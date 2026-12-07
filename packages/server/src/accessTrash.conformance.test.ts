@@ -37,19 +37,19 @@ test('A11 characterisation: trash grants nothing beyond the page own read/write 
     }
   }
 });
-test('A11 owner decision: writer mutations on trash succeed; relay is non-durable', async () => {
+test('A11 trashed pages refuse writer mutations; relay is non-durable', async () => {
   const app = f.app({ serverPersist: true }) as import('./app').AppWithCollab;
   const headers = { 'Content-Type': 'application/json', ...f.headers.writer };
   const cases = [
-    { method: 'PUT', suffix: '', body: { data: snapshot }, status: 200 },
-    { method: 'PATCH', suffix: '', body: { name: 'renamed-trash' }, status: 200 },
-    { method: 'PUT', suffix: '/visibility', body: { visibility: 'public' }, status: 200 },
-    { method: 'POST', suffix: '/comments', body: { authorName: 'writer', body: [] }, status: 201 },
+    { method: 'PUT', suffix: '', body: { data: snapshot }, status: 409 },
+    { method: 'PATCH', suffix: '', body: { name: 'renamed-trash' }, status: 409 },
+    { method: 'PUT', suffix: '/visibility', body: { visibility: 'public' }, status: 409 },
+    { method: 'POST', suffix: '/comments', body: { authorName: 'writer', body: [] }, status: 409 },
     {
       method: 'POST', suffix: '/suggestions', body: {
         authorKind: 'human', authorName: 'writer',
         kind: 'replace-text', target: {}, before: '', after: '', payload: {}
-      }, status: 201
+      }, status: 409
     },
   ];
   for (const c of cases) {
@@ -70,7 +70,7 @@ test('A11 owner decision: writer mutations on trash succeed; relay is non-durabl
   const response = await app.request(`/api/pages/${page.id}/updates`, {
     method: 'POST', headers, body: JSON.stringify({ update: Buffer.from(update).toString('base64') }),
   });
-  expect(response.status).toBe(204);
+  expect(response.status).toBe(409);
   // Await the same persister ingest path and flush, including its deleted-page guard.
   await app.collabPersist!.ingest(page.id, update, 'writer');
   await app.collabPersist!.flushAll();

@@ -1,3 +1,4 @@
+import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {Hono, type Context} from 'hono';
@@ -1373,6 +1374,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         },
         c.get('principal'),
         {
+          formPageId: page.id,
           idempotency: {
             scope: `form:${page.id}:${form.formId}`,
             key: input.idempotencyKey,
@@ -1722,6 +1724,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     async (c) => {
       const id = c.req.param('id');
       await requireAccess(c, store, 'write', id);
+      await store.assertPageWritable(id);
       // Block-level CRDT save: this folds an agent's edit into the server's canonical
       // doc (the persister below attributes changed blocks to the principal), so it is
       // a DIRECT content edit and must obey the same agent-edits gate as the PUT
@@ -2047,7 +2050,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       ? {status: 204, body: null}
       : {status: 404, body: {error: 'page not found'}});
     if (!response.replayed && response.status === 204) {
-      hub.publishDeleted(id);
+      for (const affected of await store.dependentPageIds(id)) {
+        hub.publishDeleted(affected);
+        relay.forget(affected);
+        persister?.forget(affected);
+        awarenessRelay.forget(affected);
+      }
       relay.forget(id); // free the page's relay doc (Collab T1); reseeds if restored
       persister?.forget(id); // drop the canonical doc WITHOUT persisting (Collab T9)
       awarenessRelay.forget(id); // drop any lingering presence (Collab T4)
@@ -2600,7 +2608,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     });
     if (!response.replayed && response.status === 200) {
       const page = response.body as NonNullable<Awaited<ReturnType<typeof store.restorePage>>>;
-      hub.publishPage(page);
+      for (const restored of await store.restoredDependents(page.id)) hub.publishPage(restored);
       await broadcastList();
       if (page.databaseId) await broadcastRows(page.databaseId);
       logEdit(c, page.id, 'page.restore', page.name ?? '');
@@ -2620,8 +2628,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // an instance writer (owner / admin / loopback), like creating at the root.
   app.delete(API.trash, async (c) => {
     await requireCreate(c, store);
-    const purged = await store.emptyTrash();
-    return c.json({purged});
+    return c.json(await store.purgeTrash());
   });
 
   // ── Databases ──────────────────────────────────────────────────────────────
@@ -3712,7 +3719,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // `uiDir` is set — the sidecar's default stays API-only (a UI request 404s).
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
-  app.onError((err, c) => {
+  app.onError(async (err, c) => {
+    if (err instanceof TrashOperationBlockedError) {
+      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
+    }
+    if (err instanceof PageTrashedError) {
+      // Capability endpoints keep their byte-identical unavailable-form envelope.
+      if (/\/forms\/|\/views\/[^/]+\/(form|uploads|submissions)$/.test(c.req.path)) return c.json({error: 'form not found'}, 404);
+      return c.json({error: err.message, code: err.code, containing: err.containing}, 409);
+    }
     if (err instanceof InvalidIdempotencyInputError) {
       const body: ServerWriteErrorEnvelope<'invalid-input'> = {
         error: err.message,

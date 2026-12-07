@@ -1,12 +1,13 @@
+import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {isPageTrashedError, PageTrashedError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {clearLastPage, useConfirm, useNavigation, usePreferences, useTranslation} from '@/providers';
 import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
 import {HOME_PAGE_ID} from '@/lib/homePage';
 import {markPageCrashed} from '@/lib/crashRecovery';
 import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
-import {pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
+import {pageSaveStatus, setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
 import {DatabaseView} from '@/components/database/DatabaseView';
 import BlockPageDocument from './BlockPageDocument';
 
@@ -44,6 +45,10 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const [resolvedHostedDbId, setResolvedHostedDbId] = useState<string | null | undefined>(undefined);
 
   const nameRef = useRef<string | null>(null);
+  const renameBlocked = useRef(false);
+  const renameProbeAt = useRef(0);
+  const renameError = useRef<unknown>(undefined);
+  const renameFlight = useRef<Promise<void> | null>(null);
   const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // True once this document unmounted or switched pages — gates the rename
   // retry so a late rejection can't re-arm a timer nothing will ever clear.
@@ -68,6 +73,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const applyPage = useCallback(
     (page: StoredPage) => {
+      resumePageSaves(pageId);
       // Don't let an incoming name overwrite the title while the field is
       // focused (the user is typing) or a local rename is still unconfirmed
       // (its echo predates this edit) — OB-278.
@@ -102,13 +108,23 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   // stale page echo can't revert the title mid-rename (OB-278). Called by the
   // debounce timer and on blur (commit) — clearing any pending timer first so a
   // blur-then-quick-navigate can't strand the rename in an un-fired debounce.
-  const commitRename = useCallback(() => {
+  const commitRename = useCallback((): Promise<void> => {
     if (renameTimer.current) {
       clearTimeout(renameTimer.current);
       renameTimer.current = null;
     }
-    if (!hasPendingRenameRef.current) return;
-    void client
+    if (renameFlight.current) return renameFlight.current;
+    if (!hasPendingRenameRef.current || disposedRef.current) return Promise.resolve();
+    if (renameBlocked.current) {
+      const delay = renameProbeAt.current - Date.now();
+      if (delay > 0) {
+        renameTimer.current = setTimeout(commitRename, delay);
+        return Promise.resolve();
+      }
+      renameBlocked.current = false;
+    }
+    renameError.current = undefined;
+    const flight = client
       .renamePage(pageId, nameRef.current)
       .then((saved) => {
         lastTitleUpdatedRef.current = saved.updatedAt;
@@ -116,24 +132,55 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         // keystroke that landed mid-flight keeps it pending for its own commit.
         if ((saved.name ?? null) === nameRef.current) hasPendingRenameRef.current = false;
         // A prior rename failure has healed; don't leave a stale failure pill up.
-        if (pageSaveStatus(pageId) === 'save failed') setPageSaveStatus(pageId, 'saved');
+        if (['save failed', 'trashed'].includes(pageSaveStatus(pageId))) setPageSaveStatus(pageId, 'saved');
       })
-      .catch(() => {
-        // A rename can only fail for transport reasons (names are not unique).
+      .catch((error: unknown) => {
+        renameError.current = error;
+        renameBlocked.current = isPageTrashedError(error);
+        if (renameBlocked.current) renameProbeAt.current = Date.now() + TRASH_PROBE_MS;
+        // Keep the unconfirmed title while trash blocks edits.
         // Surface it in the save-status pill and retry; the pending guard stays
         // up so the unconfirmed title is never clobbered by a stale echo.
         // Never re-arm after the document unmounted / switched pages — a
         // rejection landing post-cleanup would otherwise start a detached
         // 4s retry loop nothing can cancel (adversarial review, 2026-07-03).
         if (disposedRef.current) return;
-        setPageSaveStatus(pageId, 'save failed');
-        renameTimer.current = setTimeout(commitRename, 4000);
+        setPageSaveStatus(pageId, renameBlocked.current ? 'trashed' : 'save failed');
+        if (!renameBlocked.current) renameTimer.current = setTimeout(commitRename, 4000);
+      }).finally(() => {
+        renameFlight.current = null;
+        if (!disposedRef.current && !renameError.current && hasPendingRenameRef.current && !renameTimer.current) {
+          renameTimer.current = setTimeout(commitRename, 600);
+        }
       });
+    renameFlight.current = flight;
+    return flight;
   }, [client, pageId]);
+
+  useEffect(() => registerPageSaver(pageId, {
+    async flush() {
+      if (disposedRef.current) return;
+      const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
+      if (renameFlight.current && !await waitForSave(renameFlight.current, deadline)) return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (disposedRef.current || !hasPendingRenameRef.current || Date.now() >= deadline) return;
+        if (renameBlocked.current) throw new PageTrashedError();
+        const work = commitRename();
+        if (!renameFlight.current) return;
+        if (!await waitForSave(work, deadline)) return;
+        if (renameError.current) throw renameError.current;
+      }
+    },
+    resume() {
+      if (renameBlocked.current) void commitRename();
+    },
+  }), [pageId, commitRename]);
 
   // Seed title/icon and reset live state on every page switch.
   useEffect(() => {
     disposedRef.current = false;
+    renameBlocked.current = false;
+    renameError.current = undefined;
     const meta = pagesRef.current.find((p) => p.id === pageId);
     setTitle(meta?.name ?? '');
     nameRef.current = meta?.name ?? null;
@@ -147,6 +194,10 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     return () => {
       disposedRef.current = true;
       if (renameTimer.current) clearTimeout(renameTimer.current);
+      const depart = () => {
+        if (hasPendingRenameRef.current) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
+      };
+      if (renameFlight.current || renameBlocked.current) depart();
     };
   }, [pageId]);
 
@@ -183,7 +234,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       hasPendingRenameRef.current = true;
       setPageHint(pageId, nameRef.current);
       if (renameTimer.current) clearTimeout(renameTimer.current);
-      renameTimer.current = setTimeout(commitRename, 600);
+      renameTimer.current = setTimeout(commitRename, renameBlocked.current ? Math.max(0, renameProbeAt.current - Date.now()) : 600);
     },
     [pageId, setPageHint, commitRename],
   );
