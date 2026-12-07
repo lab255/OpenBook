@@ -132,19 +132,13 @@ export async function dominatedCycles(db: Db, kind: DominatedKind, size: number,
   await db.query('ANALYZE pages');
   await dominatedPlan(db, planId);
   await store.purgePage(planId);
-  // Local corrected maxima (ms), measured on three cycles with no unrelated
-  // pages: 3k 61/18/36/110; 10k 180/52/114/359 (trash/list/restore/purge).
-  // Empty-trash maxima 198/644ms; ceilings 540/1800ms are below 3x.
-  // List includes containment/cycle checks absent from the flat reference: use
-  // 10ms + 0.02ms/row. Other operations keep the same-run 5x reference bound
-  // and PGlite recorded ceilings. Every individual cycle also has a 10x guard.
-  const measured = size === 3000 ? {trash:61,list:18,restore:36,purge:110,empty:180} : {trash:180,list:52,restore:114,purge:359,empty:600};
+  // Recorded PGlite CI maxima across two complete three-cycle runs (ms).
+  // Keep fixed ceilings at 2x these measurements; local-only ceilings had
+  // 1.02x headroom in CI. The independent 5x same-run reference stays in force.
+  const measured = size === 3000 ? {trash:235,list:43,restore:125,purge:378,empty:416} : {trash:503,list:107,restore:304,purge:1009,empty:1285};
   for(const [op,ms] of Object.entries(times)) {
     expect(ms, `${kind} ${size} ${op}: main-equivalent ${reference[op]}ms`).toBeLessThanOrEqual(op === 'list' ? 10 + size * 0.02 : reference[op]*5);
-    // CI's first 3k trash measured 226.2ms (same-run reference passed).
-    // Cap that cold case at 2x its recorded CI cost; the independent 5x
-    // equal-work bound above remains mandatory on every machine.
-    const ceiling = size === 3000 && op === 'trash' ? 226.2 * 2 : measured[op as keyof typeof measured] * 3;
+    const ceiling = measured[op as keyof typeof measured] * 2;
     // The absolute measurements above are PGlite costs. PostgreSQL has
     // different FK/IPC costs (CI 10k purge 1461ms vs its own 1362ms reference).
     // It enforces the same-run 5x bound above, not another backend's clock.

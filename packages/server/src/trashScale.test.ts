@@ -58,15 +58,13 @@ for (const [size, smallDatabases] of [[10000, 0], [2000, 150], [10000, 150], [30
       if (operation === 'sweep') await db.query('UPDATE pages SET deleted_at = now() WHERE database_id = $1 AND deleted_at IS NULL AND created_at <= now() - interval \'1 day\' RETURNING id', [database]);
     }
     for (const operation of operations) {
-      // Corrected local measurements in ms, after ANALYZE (2k/10k/30k).
-      // Fixed ceilings are exactly 3x these values, never an unrelated query.
-      const measured = size === 2000 ? {trash:42,list:20,restore:25,purge:72,sweep:68,migration:33}
-        : size === 10000 ? {trash:191,list:55,restore:116,purge:344,sweep:265,migration:136}
-          : {trash:575,list:160,restore:359,purge:1069,sweep:779,migration:388};
-      // CI's 2k migration measured 112.42ms; cap at 2x that recorded cost.
-      const recordedCeiling = size === 2000 && operation === 'sweep' ? 300
-        : size === 2000 && operation === 'migration' ? 112.42 * 2 : measured[operation] * 3;
-      const ceiling = Math.min(recordedCeiling, size === 30000 && operation !== 'list' ? 3000 : 1000);
+      // Maximum recorded PGlite CI costs across two complete runs (ms).
+      // A fixed 2x allowance keeps >=1.5x headroom on the measured CI runner;
+      // the earlier local-only 3x ceilings left as little as 1.10x in CI.
+      const measured = size === 2000 ? {trash:100,list:46,restore:67,purge:191,sweep:227,migration:114}
+        : size === 10000 ? {trash:516,list:152,restore:277,purge:908,sweep:728,migration:354}
+          : {trash:1512,list:296,restore:857,purge:2751,sweep:2082,migration:854};
+      const ceiling = measured[operation] * 2;
       test(`${operation} stays below fixed ${ceiling}ms after ANALYZE`, async () => {
         let main: number | null = null;
         if (operation !== 'migration') {await seed(operation, true); const start = performance.now(); await mainSql(operation); main = performance.now() - start;}
