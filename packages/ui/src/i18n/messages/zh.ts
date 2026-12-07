@@ -127,6 +127,13 @@ export const zh: PartialMessages = {
     moveToWindow: '将标签页移至新窗口',
   },
   trash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      blockedAncestor: '上级页面在回收站中。请先恢复或永久删除该页面。',
+      blockedLive: '此页面包含未删除的页面“{page}”，无法永久删除。请先恢复此页面，再管理其内容。',
+      blockedInaccessible: '此页面包含你无权访问的未删除页面。请先恢复此页面，再管理其内容。',
+      moreNames: '另有 {count} 个',
+      blockedBulk: '无法永久删除 {count} 个页面：{pages}。请先恢复这些页面，再管理其中未删除的内容。',
+    }),
     movedToast: '已将"{page}"移至回收站',
     description: '已删除的页面会保留在这里，直到你恢复它们或它们被自动清理。',
     loading: '加载中…',
@@ -400,6 +407,7 @@ export const zh: PartialMessages = {
     saving: '保存中…',
     saved: '已保存',
     saveFailed: '无法保存',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: '此页面或上级页面在回收站中 — 最新更改尚未保存'}),
     publishedAt: '已发布——任何拥有链接的人都能在 {host} 打开此页面',
     actions: '页面操作',
     delete: '移到回收站',

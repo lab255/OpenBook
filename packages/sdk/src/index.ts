@@ -809,3 +809,6 @@ export {
   type LedgerBeancountFixtureBook,
 } from './ledgerBeancountFixture';
 export * from './formSchema';
+
+export type {TrashPurgeResult} from './pageTrash';
+export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';

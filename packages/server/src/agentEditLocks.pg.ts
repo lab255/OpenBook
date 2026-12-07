@@ -1,9 +1,11 @@
+import {liveRestoreNoop, legacyAgentRestore, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
 import type {Db} from './db';
 import {PageStore} from './store';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
+import {trashAgentShape, trashAgentShapes, type TrashAgentShape} from './testUtils/trashAgentShapes';
 
 const url = externalPgUrl();
 const token: Principal = {kind: 'user', name: 'agent', subject: 'https://verify.example#owner', issuer: 'https://verify.example', verifiedVia: 'pat'};
@@ -32,6 +34,65 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+
+  test('live root with suggest descendant restores as main’s exact 404', () => liveRestoreNoop(new PageStore(fixture.db), fixture.db));
+
+  for (const shape of legacyRestoreShapes) test(`legacy live ${shape} protects token restore`, () => legacyAgentRestore(new PageStore(fixture.db), fixture.db, shape, token));
+
+  for (const tokenFirst of [false, true]) test(`token child trash versus human parent trash, tokenFirst=${tokenFirst}`, async () => {
+    const setup = new PageStore(fixture.db);
+    await setup.updateInstanceConfig({agentEdits: 'direct'});
+    const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
+    const child = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000002', parentId: parent.id, data: emptyPageSnapshot()});
+    const [tokenDb, humanDb] = await fixture.participants(2);
+    const [{pid: tokenPid}] = await tokenDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+    const [{pid: humanPid}] = await humanDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+    const attempts = {token: 0, human: 0};
+    const counted = (db: Db, who: keyof typeof attempts): Db => ({
+      query: (sql, params) => db.query(sql, params), close: () => db.close(),
+      begin: (fn, options) => {attempts[who]++; return db.begin(fn, options);},
+    });
+    const barrier = createBarrier(2), faults: unknown[] = [];
+    let paused = false;
+    const held = withQueryBarrier(counted(tokenFirst ? tokenDb : humanDb, tokenFirst ? 'token' : 'human'), {
+      barrier, matches: sql => {
+        const match = tokenFirst ? sql.includes('SELECT id, agent_edits FROM affected')
+          : sql === 'SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE';
+        if (paused || !match) return false;
+        paused = true; return true;
+      },
+      rendezvous: 'after-query', rendezvousTimeoutMs: 10000, harnessFaults: faults,
+    });
+    let tokenDone = false, humanDone = false;
+    const run = async (isToken: boolean) => {
+      const db = isToken === tokenFirst ? held : counted(isToken ? tokenDb : humanDb, isToken ? 'token' : 'human');
+      try {
+        const removed = await new PageStore(db).deletePage(isToken ? child.id : parent.id, isToken ? token : undefined);
+        return removed ? 204 : 404;
+      } catch (error) {
+        if ((error as {code?: string}).code === 'page-trashed' || (error as {status?: number}).status === 409) return 409;
+        throw error;
+      } finally {if (isToken) tokenDone = true; else humanDone = true;}
+    };
+    const first = run(tokenFirst);
+    let second: Promise<number> | undefined;
+    try {
+      await until(async () => barrier.arrived === 1, 'first trash holds its closure');
+      second = run(!tokenFirst);
+      expect(await blockedOrFinished(fixture.db, tokenFirst ? humanPid : tokenPid, () => tokenFirst ? humanDone : tokenDone)).toBe(true);
+    } finally {await barrier.arriveAndWait(); await Promise.allSettled([first, ...(second ? [second] : [])]);}
+    expect([204, 404, 409]).toContain(await (tokenFirst ? first : second!));
+    expect(await (tokenFirst ? second! : first)).toBe(204);
+    expect(attempts.token).toBeGreaterThan(0); expect(attempts.token).toBeLessThanOrEqual(8);
+    expect(attempts.human).toBeGreaterThan(0); expect(attempts.human).toBeLessThanOrEqual(3);
+    if (tokenFirst) expect(attempts.token + attempts.human).toBeGreaterThan(2);
+    expect(faults).toEqual([]);
+    expect((await fixture.db.query<{trashed: boolean}>('SELECT deleted_at IS NOT NULL AS trashed FROM pages')).map(p => p.trashed)).toEqual([true, true]);
+    // Both serial outcomes are recoverable: the child can have its own earlier batch.
+    expect(await setup.restorePage(parent.id)).not.toBeNull();
+    if (!await setup.getPage(child.id)) expect(await setup.restorePage(child.id)).not.toBeNull();
+    expect(await setup.getPage(child.id)).not.toBeNull();
+  });
 
   for (const scenario of ['trash-mode', 'trash-reparent', 'restore-mode', 'order-mode', 'move-mode'] as const) {
     for (const changeFirst of [false, true]) {
@@ -79,7 +140,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
           try {
             await change.begin(async tx => {
               if (scenario === 'trash-reparent') await tx.query('UPDATE pages SET parent_id = $1 WHERE id = $2', [parent.id, child.id]);
-              else await new PageStore(tx).setPageAgentEdits(child.id, 'suggest');
+              // Legacy/racing policy state can exist after trash; fixture injection only.
+              else await tx.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [child.id]);
             });
           } finally { changeFinished = true; }
         };
@@ -102,6 +164,50 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         else if (moved) expect((await reload.listPages()).filter(p => p.parentId === parent.id).map(p => p.id)).toEqual(
           changeFirst ? [child.id, second!.id, moved.id] : [second!.id, child.id, moved.id]);
         else expect(Boolean(await reload.getPage(parent.id))).toBe(scenario === 'restore-mode' ? !changeFirst : changeFirst);
+      });
+    }
+  }
+
+  for (const [shape, size] of Object.entries(trashAgentShapes)) for (let position = 0; position < size; position++) {
+    for (const restoring of [false, true]) for (const changeFirst of [false, true]) {
+      test(`dependency locks ${shape} position=${position} restore=${restoring} changeFirst=${changeFirst}`, async () => {
+        const setup = new PageStore(fixture.db);
+        await setup.updateInstanceConfig({agentEdits: 'direct'});
+        const ids = await trashAgentShape(setup, shape as TrashAgentShape);
+        if (restoring) await setup.deletePage(ids[0]);
+        const [opDb, modeDb] = await fixture.participants(2);
+        const [{pid: opPid}] = await opDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const [{pid: modePid}] = await modeDb.query<{pid: number}>('SELECT pg_backend_pid() AS pid');
+        const barrier = createBarrier(2), faults: unknown[] = [];
+        const wrapped = withQueryBarrier(changeFirst ? modeDb : opDb, {barrier,
+          matches: sql => changeFirst ? sql.startsWith('UPDATE pages SET agent_edits') : sql.includes('SELECT id, agent_edits FROM affected'),
+          rendezvous: 'after-query', rendezvousTimeoutMs: 10000, harnessFaults: faults});
+        let opDone = false, modeDone = false;
+        const operate = async () => {
+          try {
+            const store = new PageStore(changeFirst ? opDb : wrapped);
+            if (restoring) await store.restorePage(ids[0], token); else await store.deletePage(ids[0], token);
+            return 200;
+          } catch (error) {if ((error as {status?: number}).status === 403) return 403; throw error;}
+          finally {opDone = true;}
+        };
+        const mode = async () => {
+          try {
+            // Inject a historical/concurrent policy state, even if the page is trashed.
+            await (changeFirst ? wrapped : modeDb).begin(tx => tx.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [ids[position]]));
+          } finally {modeDone = true;}
+        };
+        const first = changeFirst ? mode() : operate();
+        let second: Promise<unknown> | undefined;
+        try {
+          await until(async () => barrier.arrived === 1, 'dependency policy lock');
+          second = changeFirst ? operate() : mode();
+          expect(await blockedOrFinished(fixture.db, changeFirst ? opPid : modePid, () => changeFirst ? opDone : modeDone)).toBe(true);
+        } finally {await barrier.arriveAndWait(); await Promise.allSettled([first, ...(second ? [second] : [])]);}
+        expect(await (changeFirst ? second : first)).toBe(changeFirst ? 403 : 200);
+        expect(faults).toEqual([]);
+        const rows = await fixture.db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = ANY($1)', [ids]);
+        expect(rows.every(row => (row.deleted_at == null) === (restoring ? !changeFirst : changeFirst))).toBe(true);
       });
     }
   }
@@ -283,8 +389,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   for (const victim of ['token', 'human'] as const) {
     test(`Y4 forced human move deadlock, ${victim} detects first`, async () => {
       // Token: locks its set in id order (parent, then moved). Human move of
-      // `moved` under `parent`: updates `moved`, then its foreign key asks for
-      // KEY SHARE on `parent`. Each side is held after its first row.
+      // `moved` under `parent`: its ancestry guard now asks for KEY SHARE
+      // before UPDATE. Pin moved before that guard to force the same real cycle.
       const setup = new PageStore(fixture.db);
       await setup.updateInstanceConfig({agentEdits: 'direct'});
       const parent = await setup.upsertPage({id: '00000000-0000-4000-8000-000000000001', data: emptyPageSnapshot()});
@@ -293,13 +399,14 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
       const [tokenDb, humanDb] = await fixture.participants(2);
       const barrier = createBarrier(2);
       const seen = {token: 0, human: 0};
+      const deadlockAttempts: Record<'token' | 'human', number[]> = {token: [], human: []};
       const coordinate = (db: Db, actor: 'token' | 'human'): Db => {
-        let paused = false;
+        let paused = false, attempt = 0;
         const wrap = (inner: Db): Db => ({
           query: async (sql, params) => {
             try {
               const matches = actor === 'token' ? sql.startsWith('SELECT id FROM pages WHERE id = ANY') && sql.includes('FOR UPDATE')
-                : sql.startsWith('UPDATE pages SET parent_id');
+                : sql.startsWith('WITH RECURSIVE ancestors(id)');
               if (!paused && matches) {
                 paused = true;
                 await inner.query(`SET LOCAL deadlock_timeout = '${victim === actor ? '500ms' : '10s'}'`);
@@ -313,10 +420,10 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
               }
               return await inner.query(sql, params);
             } catch (error) {
-              if (typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01') seen[actor]++;
+              if (typeof error === 'object' && error !== null && 'code' in error && error.code === '40P01') {seen[actor]++; deadlockAttempts[actor].push(attempt);}
               throw error;
             }
-          }, begin: (fn, options) => inner.begin(tx => fn(wrap(tx)), options), close: () => inner.close(),
+          }, begin: (fn, options) => {if (inner === db) attempt++; return inner.begin(tx => fn(wrap(tx)), options);}, close: () => inner.close(),
         });
         return wrap(db);
       };
@@ -334,6 +441,7 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
       process.stdout.write(`Y4 ${victim}-first: token=${tokenOutcome}, human=${humanOutcome}, deadlocks=${JSON.stringify(seen)}\n`);
       // The side with the short deadlock_timeout is the one Postgres aborts.
       expect(seen[victim]).toBeGreaterThan(0);
+      expect(deadlockAttempts[victim]).toEqual([1]);
       const reload = new PageStore(fixture.db);
       if (victim === 'token') {
         // The token retried behind the human move. Its order now names a page
@@ -342,11 +450,18 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
         expect(tokenOutcome).toBe('http 400');
         expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(parent.id);
       } else {
-        // The human transaction is the victim and is not retried: recorded, not changed here.
-        expect(humanOutcome).toBe('database error 40P01');
+        // The human victim now retries in a fresh transaction.
+        expect(humanOutcome).toBe('done');
         expect(tokenOutcome).toBe('done');
-        expect((await reload.getPage(moved.id))?.parentId ?? null).toBeNull();
-        expect((await reload.listPages()).filter(page => page.parentId == null).map(page => page.id)).toEqual([parent.id, moved.id]);
+        expect((await reload.getPage(moved.id))?.parentId ?? null).toBe(parent.id);
+        expect((await reload.listPages()).filter(page => page.parentId == null).map(page => page.id)).toEqual([parent.id]);
+        const state = () => fixture.db.query('SELECT id, parent_id, position FROM pages ORDER BY id');
+        const retried = await state();
+        // Reset the same fixture and replay the successful serial order without faults.
+        await reload.movePage(moved.id, null, [moved.id, parent.id]);
+        await reload.movePage(parent.id, null, [parent.id, moved.id], token);
+        await reload.movePage(moved.id, parent.id, [moved.id]);
+        expect(await state()).toEqual(retried);
       }
     });
   }

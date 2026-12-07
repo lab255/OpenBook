@@ -1,3 +1,4 @@
+import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
   PropsWithChildren,
@@ -616,7 +617,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const deletePage = useCallback(
     async (id: string): Promise<void> => {
       const label = pageLabel(id);
-      await client.deletePage(id);
+      await trashAfterSaving(id, () => client.deletePage(id));
       removeFavorite(id); // a trashed page shouldn't linger in favourites
       const list = await reload();
       setWin((w) => (w ? W.reconcile(w, (pid) => pid !== id, list[0]?.id ?? HOME_PAGE_ID) : w));

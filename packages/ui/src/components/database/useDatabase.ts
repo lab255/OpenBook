@@ -1,3 +1,4 @@
+import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   applyView,
@@ -824,7 +825,7 @@ export function useDatabase(
 
   const deleteRow = useCallback(
     async (rowId: string): Promise<void> => {
-      await client.deletePage(rowId);
+      await trashAfterSaving(rowId, () => client.deletePage(rowId));
       // Refetch as a fallback (see addRow) so the row leaves the view promptly.
       if (database) setRows(await client.listRows(database.id));
     },

@@ -1,6 +1,6 @@
 import {afterAll, beforeAll, expect, test} from 'vitest';
 import {assertHolds, canonicalKey, explore} from '@book.dev/verify';
-import {treeModel, type TreeState} from '@book.dev/verify/models/write-tree';
+import {ancestorTrashed, treeModel, type TreeState} from '@book.dev/verify/models/write-tree';
 import {CLIENT_HEADER, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -77,14 +77,21 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
   const value = Number(rawValue);
   if (operation === 'save') {
     const prior = await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id]);
-    await store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
+    const save = store.upsertPage({id, name: `page-${n}`, data: snapshot(value), parentId: null});
+    if (before.pages[n]!.stamp !== null || ancestorTrashed(before.pages, n)) await expect(save).rejects.toThrow('page is in trash');
+    else await save;
     if (contentOf(prior[0]!.data as PageSnapshot) === value) {
       expect(await db.query('SELECT data,updated_at,xmin::text FROM pages WHERE id = $1', [id])).toEqual(prior);
     }
   }
-  if (operation === 'move') await store.movePage(id, value < 0 ? null : ids[value]!, [id]);
+  if (operation === 'move') {
+    const move = store.movePage(id, value < 0 ? null : ids[value]!, [id]);
+    if (ancestorTrashed(before.pages, n) || (value >= 0 && (before.pages[value]!.stamp !== null || ancestorTrashed(before.pages, value)))) await expect(move).rejects.toThrow('page is in trash');
+    else await move;
+  }
   if (operation === 'trash') {
-    await store.deletePage(id);
+    if (ancestorTrashed(before.pages, n)) await expect(store.deletePage(id)).rejects.toThrow('page is in trash');
+    else await store.deletePage(id);
     const trashed = await db.query<{id: string}>('SELECT id FROM pages WHERE deleted_at IS NOT NULL');
     const expected = after.pages.flatMap((page, i) => page.exists && page.stamp !== null ? [ids[i]] : []);
     expect(trashed.map(row => row.id).sort()).toEqual(expected.sort());
@@ -96,14 +103,19 @@ async function apply(action: string, before: TreeState, after: TreeState): Promi
       await db.query('UPDATE pages SET deleted_at = $2 WHERE id = $1', [row.id, new Date(stamp * 1000)]);
     }
   }
-  if (operation === 'restore') await store.restorePage(id);
-  if (operation === 'purge') await store.purgePage(id);
+  if (operation === 'restore' || operation === 'purge') {
+    const result = operation === 'restore' ? store.restorePage(id) : store.purgePage(id);
+    if (ancestorTrashed(before.pages, n)) await expect(result).rejects.toMatchObject({code: 'trash-blocked'});
+    else await result;
+  }
   if (operation === 'version') {
     const wanted = before.pages[n]!.versions[value];
     const versions = await store.listPageVersions(id);
     const snapshots = await Promise.all(versions.map(version => store.getPageVersion(id, version.id)));
     const version = snapshots.find(candidate => contentOf(candidate!.data) === wanted)!;
-    await store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
+    const save = store.upsertPage({id, name: `page-${n}`, data: version.data}, undefined, {captureMode: 'force'});
+    if (before.pages[n]!.stamp !== null || ancestorTrashed(before.pages, n)) await expect(save).rejects.toThrow('page is in trash');
+    else await save;
   }
 }
 
@@ -111,7 +123,7 @@ test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-s
   const model = treeModel({pageCount: 3, maxDepth: 2});
   const graph = explore(model);
   expect(graph.complete).toBe(true);
-  expect([graph.states, graph.transitions]).toEqual([89, 222]);
+  expect([graph.states, graph.transitions]).toEqual([77, 222]);
   assertHolds(graph);
   type Edge = {action: string; state: TreeState};
   const initial = model.init()[0]!;
@@ -213,7 +225,7 @@ test('W4 distinct-time nested trash stays trashed', async () => {
   expect(await fresh.getPage(ids[2]!)).toBeNull();
 });
 
-test('KNOWN VIOLATION W4-GAP hidden leaf survives restore then retention purges it unseen', async () => {
+test('W4-GAP dependent restore is refused; retention purges only the visible middle root', async () => {
   await seed(3);
   await store.deletePage(ids[1]!);
   await db.query('UPDATE pages SET deleted_at = \'2000-01-01\' WHERE deleted_at IS NOT NULL');
@@ -224,13 +236,15 @@ test('KNOWN VIOLATION W4-GAP hidden leaf survives restore then retention purges 
   const response = await app.request(`/api/pages/${ids[2]}/restore`, {
     method: 'POST', headers: {[CLIENT_HEADER]: '1'},
   });
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({code: 'trash-blocked', reason: 'ancestor'});
   await store.deletePage(ids[0]!);
   await store.restorePage(ids[0]!);
-  const message = 'W4-GAP fixed? Remove the registry row and restore the whole second batch.';
+  const message = 'The prior middle trash batch remains intact and visible.';
   expect(await new PageStore(db).getPage(ids[2]!), message).toBeNull();
   expect(await store.getPage(ids[0]!)).not.toBeNull();
   expect((await store.listTrash()).map(page => page.id), message).not.toContain(ids[2]);
+  expect((await store.listTrash()).map(page => page.id)).toEqual([ids[1]]);
   await store.purgeExpired(0);
-  expect(await db.query('SELECT id FROM pages WHERE id = $1', [ids[2]]), message).toEqual([]);
+  expect(await db.query('SELECT id FROM pages WHERE id = ANY($1)', [[ids[1], ids[2]]]), message).toEqual([]);
 });

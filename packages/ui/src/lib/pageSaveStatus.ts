@@ -1,3 +1,4 @@
+import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from './saveDeadline';
 /**
  * Per-page save status, published by the open document(s) and read by the shell
  * chrome (the page-actions cluster shows the *targeted* page's status). A module
@@ -5,7 +6,7 @@
  * {@link lib/pageDocActions} — so the documents and the chrome never reference
  * each other, and a split view can show each pane's page status independently.
  */
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed';
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed';
 
 const statuses = new Map<string, SaveStatus>();
 const listeners = new Set<() => void>();
@@ -14,6 +15,7 @@ let version = 0;
 /** Publish a page's save status (call from the document; clears on unmount). */
 export function setPageSaveStatus(pageId: string | null | undefined, status: SaveStatus | null): void {
   if (!pageId) return;
+  if (statuses.get(pageId) === 'trashed' && status !== null && status !== 'trashed' && status !== 'saved') return;
   if (status === null) statuses.delete(pageId);
   else statuses.set(pageId, status);
   version += 1;
@@ -35,7 +37,37 @@ export const pageSaveStatusVersion = (): number => version;
  *  update scheduler's "is a restart risky right now?" probe. */
 export function anyPageSavePending(): boolean {
   for (const status of statuses.values()) {
-    if (status === 'saving' || status === 'save failed') return true;
+    if (status === 'saving' || status === 'save failed' || status === 'trashed') return true;
   }
   return false;
+}
+
+/** Open content/title savers register here so every trash affordance can flush. */
+export interface PageSaveLifecycle {
+  flush(): Promise<void>;
+  resume(): void;
+}
+const savers = new Map<string, Set<PageSaveLifecycle>>();
+export function registerPageSaver(pageId: string, saver: PageSaveLifecycle): () => void {
+  const entries = savers.get(pageId) ?? new Set<PageSaveLifecycle>();
+  entries.add(saver);
+  savers.set(pageId, entries);
+  return () => {
+    entries.delete(saver);
+    if (!entries.size) savers.delete(pageId);
+  };
+}
+export async function flushPageSaves(pageId: string): Promise<void> {
+  const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
+  for (const saver of [...(savers.get(pageId) ?? [])]) {
+    if (Date.now() >= deadline || !await waitForSave(saver.flush(), deadline)) return;
+  }
+}
+export function resumePageSaves(pageId: string): void {
+  for (const saver of savers.get(pageId) ?? []) saver.resume();
+}
+export async function trashAfterSaving(pageId: string, remove: () => Promise<unknown>): Promise<void> {
+  try { await waitForSave(flushPageSaves(pageId), Date.now() + SAVE_FLUSH_TIMEOUT_MS); }
+  catch { /* Best effort: transport failures and already-trashed pages must not block delete. */ }
+  await remove();
 }

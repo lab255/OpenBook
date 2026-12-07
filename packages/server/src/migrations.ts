@@ -1,3 +1,4 @@
+import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
 
 interface Migration {
@@ -736,6 +737,25 @@ const MIGRATIONS: Migration[] = [
       'ALTER TABLE able_oidc_refresh_tokens ADD COLUMN IF NOT EXISTS assertion_jti TEXT',
     ],
   },
+  {
+    // Old hosts were stamped without their database rows. Preserve each prior
+    // trash batch, including independently trashed rows, across both backends.
+    name: '0031_trash_dependency_batches',
+    statements: [
+      `DO $$ BEGIN
+       IF EXISTS (SELECT 1 FROM pages p JOIN databases d ON d.page_id = p.id WHERE p.deleted_at IS NOT NULL) THEN
+       WITH RECURSIVE batches(id, stamp) AS (
+         SELECT p.id, p.deleted_at FROM pages p JOIN databases d ON d.page_id = p.id
+         WHERE p.deleted_at IS NOT NULL
+         UNION
+         SELECT p.id, COALESCE(p.deleted_at, b.stamp)
+         FROM batches b ${dependentChildren('b', 'p')}
+       ), inherited AS (SELECT id, min(stamp) AS stamp FROM batches GROUP BY id)
+       UPDATE pages p SET deleted_at = inherited.stamp FROM inherited
+       WHERE p.id = inherited.id AND p.deleted_at IS NULL;
+       END IF; END $$`,
+    ],
+  },
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
@@ -750,7 +770,7 @@ export async function runMigrations(db: Db): Promise<void> {
 
   for (const migration of MIGRATIONS) {
     if (done.has(migration.name)) continue;
-    await db.begin(async (tx) => {
+    await dependencyTransaction(db, async (tx) => {
       for (const statement of migration.statements) {
         await tx.query(statement);
       }

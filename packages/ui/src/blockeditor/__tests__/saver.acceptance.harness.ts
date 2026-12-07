@@ -1,3 +1,4 @@
+import {PageTrashedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {Awareness} from 'y-protocols/awareness';
 import {vi} from 'vitest';
@@ -6,7 +7,7 @@ import {blockText, createDoc, createSeededDoc, decodeSnapshot, findBlock, type B
 import {projectBlockPageSnapshot} from '../saveProjection';
 import {registerLocalHistory} from '../localHistoryOrigin';
 
-type Connection = Omit<SaverConnection, 'observeServerSnapshot'> & Partial<Pick<SaverConnection, 'observeServerSnapshot'>>;
+type Connection = Omit<SaverConnection, 'observeServerSnapshot' | 'flush' | 'resume'> & Partial<Pick<SaverConnection, 'observeServerSnapshot' | 'flush' | 'resume'>>;
 export type Connector = (doc: Y.Doc, awareness: Awareness | null, options: ConnectSaverOptions) => Connection;
 export type Put = {departureDuplicate?: number; at: number; repair: boolean; committed?: number; accepted?: number; rejected?: number; covered: boolean; commitId?: number; responseOrder?: number; ambiguousWindow?: number; alternative?: number[]; pendingAlternative?: number[]; ambiguityClass?: 'commit-order' | 'hidden-payload'; omittedFrames?: number[]; startedOrder?: number};
 const base = {editorjs: {blocks: []}, values: [], names: []};
@@ -229,6 +230,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     const timer = setTimeout(() => { events.delete(timer); if (!disconnected && relevant()) observe(entry.update, entry.id); }, delay);
     events.add(timer);
   };
+  let trashed = false;
   let rejectUntil = 0;
   let rejectNext = false;
   let gate: Promise<void> | undefined;
@@ -267,6 +269,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
       try {
         if (gate) await gate;
         if (latency) await new Promise<void>(resolve => setTimeout(resolve, latency));
+        if (trashed) { put.rejected = Date.now(); throw new PageTrashedError(); }
         if (rejectedRequest || Date.now() < rejectUntil) { put.rejected = Date.now(); throw new Error('offline'); }
         const entry = commit(capture, 'own'); server = entry;
         put.committed = Date.now(); put.commitId = entry.id;
@@ -326,6 +329,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
     set responseDelay(ms: number) { responseDelay = ms; },
     set echoDelay(ms: number | null) { echoDelay = ms; },
     set peerDelay(ms: number | null) { peerDelay = ms; },
+    set trashed(value: boolean) { trashed = value; },
     set rejectNext(value: boolean) { rejectNext = value; },
     set rejectUntil(at: number) { rejectUntil = at; },
     get rejectUntil() { return rejectUntil; },

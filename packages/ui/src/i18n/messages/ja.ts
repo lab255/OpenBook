@@ -127,6 +127,13 @@ export const ja: PartialMessages = {
     moveToWindow: 'タブを新しいウィンドウに移動',
   },
   trash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      blockedAncestor: '上位のページがゴミ箱にあります。先にそのページを復元するか、完全に削除してください。',
+      blockedLive: 'このページにはゴミ箱に入っていないページ「{page}」が含まれているため、完全に削除できません。先に復元して内容を管理してください。',
+      blockedInaccessible: 'このページにはアクセスできない未削除のページが含まれています。このページを復元してから内容を管理してください。',
+      moreNames: 'ほか{count}件',
+      blockedBulk: '{count}件のページを完全に削除できませんでした：{pages}。これらのページを復元して、ゴミ箱に入っていない内容を管理してください。',
+    }),
     movedToast: '「{page}」をゴミ箱に移動しました',
     description: '削除したページは、復元するか自動的に整理されるまでここに残ります。',
     loading: '読み込み中…',
@@ -401,6 +408,7 @@ export const ja: PartialMessages = {
     saving: '保存中…',
     saved: '保存済み',
     saveFailed: '保存できませんでした',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'このページまたは上位のページがゴミ箱にあります — 最新の変更は保存されていません'}),
     publishedAt: '公開中 — リンクを知っている人なら誰でも {host} で開けます',
     actions: 'ページ操作',
     delete: 'ゴミ箱へ移動',

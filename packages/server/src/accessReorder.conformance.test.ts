@@ -263,7 +263,7 @@ test('Y5 row order ids the token cannot read get one refusal', async () => {
   expect((await new PageStore(f.db).listRows(db.id)).map(r => r.id)).toEqual([row.id]);
 });
 
-test('Y4 a deadlock in a page move: the token route retries or answers 409, the human route answers 500', async () => {
+test('Y4 a deadlock in a page move: the token route retries or answers 409, the human route retries or answers 409', async () => {
   const {parent, s1, s2, x} = await siblings();
   type Db = import('./db').Db;
   const failing = (limit: number) => {
@@ -289,12 +289,30 @@ test('Y4 a deadlock in a page move: the token route retries or answers 409, the 
   const always = failing(Infinity);
   const refused = await move(always.app, f.headers['write-pat']);
   expect(refused.status).toBe(409);
-  expect(await refused.text()).toContain('retry the request');
+  expect(await refused.text()).toBe(JSON.stringify({error: 'Concurrent page changes prevented the operation; retry the request'}));
   expect(always.state.failures).toBe(8);
-  // Recorded, not changed here: a human move chosen as the deadlock victim is not retried.
+  const positions = () => f.db.query('SELECT id, parent_id, position FROM pages ORDER BY id');
+  // Start both human runs outside the destination: success must actually move x.
+  await f.store.movePage(x.id, null, []);
+  const initial = await positions();
+  const baseline = failing(0);
+  expect((await move(baseline.app, f.headers.local)).status).toBe(200);
+  const expected = await positions();
+  expect(expected).not.toEqual(initial);
+  await f.store.movePage(x.id, null, []);
+  expect(await positions()).toEqual(initial);
   const human = failing(1);
-  expect((await move(human.app, f.headers.local)).status).toBe(500);
+  expect((await move(human.app, f.headers.local)).status).toBe(200);
   expect(human.state.failures).toBe(1);
+  expect(await positions()).toEqual(expected);
+  await f.store.movePage(x.id, null, []);
+  expect(await positions()).toEqual(initial);
+  const humanAlways = failing(Infinity);
+  const humanRefused = await move(humanAlways.app, f.headers.local);
+  expect(humanRefused.status).toBe(409);
+  expect(await humanRefused.json()).toEqual({error: 'page write conflicted; retry the operation'});
+  expect(humanAlways.state.failures).toBe(3);
+  expect(await positions()).toEqual(initial);
 });
 
 // G1: a malformed order body must be refused before any SQL. Bound to the token
