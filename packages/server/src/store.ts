@@ -1021,6 +1021,7 @@ export class PageStore {
       agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
     },
+    private readonly agentRetryOwned = false,
   ) {}
 
   /**
@@ -1658,6 +1659,9 @@ export class PageStore {
    * upload door enforces).
    */
   async importBundle(req: ImportRequest, opts: {actor?: Principal; assetBudgetBytes?: number} = {}): Promise<ImportResult> {
+    if (new Set(req.databases.map(d => d.id)).size !== req.databases.length) {
+      throw new HTTPException(400, {message: 'duplicate database ids in import bundle'});
+    }
     const targetInstanceId = await this.ensureInstanceId();
     const {diagnostics, installPageAccess, skippedPageAccessIds} = await preflightBackup(req, targetInstanceId);
     // ER-6: re-applying the SAME bundle must be a no-op. `copy` mode re-IDs +
@@ -2378,30 +2382,34 @@ export class PageStore {
     if (externalDatabases.length) for (const d of await tx.query<{id: string; page_id: string | null}>(
       'SELECT id, page_id FROM databases WHERE id = ANY($1::uuid[])', [externalDatabases],
     )) hosts.set(d.id, d.page_id);
-    const pending = [...newPages, ...newHosts], visited = new Set<string>(), boundaries = new Set<string>();
+    // Track whether each boundary was reached from a new page (preferred)
+    // or is itself the host of a new database. Keep at most two visits per id.
+    const pending = [...newHosts.map(id => ({id, containing: false})), ...newPages.map(id => ({id, containing: true}))];
+    const visited = new Set<string>(), boundaries = new Map<string, boolean>();
     while (pending.length) {
-      const id = pending.pop()!;
-      if (visited.has(id)) continue;
-      visited.add(id);
+      const {id, containing} = pending.pop()!;
+      const key = `${id}:${containing}`;
+      if (visited.has(key)) continue;
+      visited.add(key);
       const page = byId.get(id);
-      if (!page) {boundaries.add(id); continue;}
+      if (!page) {boundaries.set(id, containing || boundaries.get(id) === true); continue;}
       const host = page.databaseId ? hosts.get(page.databaseId) : null;
-      if (!page.parentId && !host) boundaries.add(id);
-      if (page.parentId) pending.push(page.parentId);
-      if (host) pending.push(host);
+      if (!page.parentId && !host) boundaries.set(id, containing || boundaries.get(id) === true);
+      if (page.parentId) pending.push({id: page.parentId, containing: true});
+      if (host) pending.push({id: host, containing: true});
     }
     if (!boundaries.size) return; // A closed bundle cycle contains only live imported pages.
-    const rows = await tx.query<{id: string; deleted_at: unknown}>(`/* dependency-indexes */ WITH RECURSIVE ancestors(id) AS (
-      SELECT id FROM pages WHERE id = ANY($1::uuid[])
-      UNION SELECT edge.id FROM ancestors a
+    const rows = await tx.query<{id: string; deleted_at: unknown; containing: boolean}>(`/* dependency-indexes */ WITH RECURSIVE ancestors(id, containing) AS (
+      SELECT * FROM unnest($1::uuid[], $2::boolean[])
+      UNION SELECT edge.id, true FROM ancestors a
       JOIN LATERAL (SELECT parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
       LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
       CROSS JOIN LATERAL (VALUES (p.parent_id), (d.page_id)) edge(id) WHERE edge.id IS NOT NULL
-    ) SELECT p.id, p.deleted_at FROM ancestors a
+    ) SELECT p.id, p.deleted_at, a.containing FROM ancestors a
       JOIN LATERAL (SELECT id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
-      ORDER BY p.id FOR KEY SHARE OF p`, [[...boundaries]]);
-    const trashed = rows.find(row => row.deleted_at != null);
-    if (trashed) throw new PageTrashedError(!newHosts.includes(trashed.id));
+      ORDER BY p.id FOR KEY SHARE OF p`, [[...boundaries.keys()], [...boundaries.values()]]);
+    const trashed = rows.filter(row => row.deleted_at != null);
+    if (trashed.length) throw new PageTrashedError(trashed.some(row => row.containing));
   }
 
   /**
@@ -2834,6 +2842,7 @@ export class PageStore {
         // neither named, rewritten nor passed.
         const readable = await store.agentOrderReader(author);
         const unreadable = new HTTPException(403, {message: AGENT_ORDER_UNREADABLE});
+        if (parentId && !await readable(parentId)) throw unreadable;
         for (const key of orderedIds) {
           if (key !== id && !await readable(key)) throw unreadable;
         }
@@ -2971,6 +2980,8 @@ export class PageStore {
 
   /** Retry a deadlock victim in a fresh transaction; never expose a database 500. */
   private async pageWriteTx<T>(write: (tx: Db) => Promise<T>): Promise<T> {
+    // The token gate owns its eight-attempt policy, including the final response.
+    if (this.agentRetryOwned) return dependencyTransaction(this.db, write);
     for (let attempt = 0; ; attempt++) {
       try { return await dependencyTransaction(this.db, write); }
       catch (error) {
@@ -3176,7 +3187,7 @@ export class PageStore {
           await tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.pages]);
           const after = normalized(await select(tx));
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
-          return write(new PageStore(tx, this.sharedState), after.policy);
+          return write(new PageStore(tx, this.sharedState, true), after.policy);
         });
       } catch (error) {
         // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was

@@ -76,3 +76,25 @@ for (const kind of ['external database', 'bundle parent', 'new database'] as con
   await expect(f.store.importBundle({mode: 'overwrite', pages, databases})).rejects.toMatchObject({code: 'page-trashed'});
   expect(await f.store.getPage(parent.id)).toBeNull(); // Entire bundle rolls back.
 });
+
+for (const mode of ['copy', 'overwrite'] as const) test(`duplicate database ids cannot bypass import host checks (${mode})`, async () => {
+  const live = await f.page(), trash = await f.page();
+  const source = await f.store.createDatabase({pageId: (await f.page()).id});
+  await f.store.deletePage(trash.id);
+  const id = crypto.randomUUID();
+  const before = await f.db.query('SELECT * FROM databases ORDER BY id');
+  await expect(f.store.importBundle({mode, pages: [], databases: [
+    {...source, id, pageId: live.id}, {...source, id, pageId: trash.id},
+  ]})).rejects.toThrow('duplicate database ids');
+  expect(await f.db.query('SELECT * FROM databases ORDER BY id')).toEqual(before);
+});
+
+test('import prefers the new page containing-trash verdict over a new host self-trash verdict', async () => {
+  const trash = await f.page(), source = await f.page();
+  const database = await f.store.createDatabase({pageId: source.id});
+  await f.store.deletePage(trash.id);
+  await expect(f.store.importBundle({mode: 'overwrite',
+    pages: [{...source, id: crypto.randomUUID(), parentId: trash.id}],
+    databases: [{...database, id: crypto.randomUUID(), pageId: trash.id}],
+  })).rejects.toMatchObject({code: 'page-trashed', containing: true});
+});

@@ -69,3 +69,21 @@ test('R3 direct asset ref cannot attach to trash', async () => {
   await expect(f.store.refAsset(asset.id, page.id)).rejects.toThrow('page is in trash');
   expect(await new PageStore(f.db).pagesReferencingAsset(asset.id)).toEqual([]);
 });
+
+test('token move cannot distinguish an unreadable live, trashed or missing destination', async () => {
+  const moved = await f.page(), hidden = await f.store.upsertPage({data: snapshot}), trashed = await f.store.upsertPage({data: snapshot});
+  await f.store.setPageAgentEdits(moved.id, 'direct');
+  for (const page of [hidden, trashed]) await f.store.setPageVisibility(page.id, 'restricted');
+  await f.store.deletePage(trashed.id);
+  const token = await f.mint('write', 'writer');
+  const replies = [];
+  for (const parentId of [hidden.id, trashed.id, crypto.randomUUID()]) {
+    const response = await f.app().request(`/api/pages/${moved.id}/move`, {method: 'PUT',
+      headers: {...token.headers, 'Content-Type': 'application/json'}, body: JSON.stringify({parentId, orderedIds: []})});
+    replies.push({status: response.status, body: await response.text()});
+  }
+  expect(replies[0].status).toBe(403);
+  expect(replies[1]).toEqual(replies[0]);
+  expect(replies[2]).toEqual(replies[0]);
+  expect((await f.store.getPage(moved.id))?.parentId).toBeNull();
+});

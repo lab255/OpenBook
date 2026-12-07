@@ -32,10 +32,10 @@ export async function dominatedPlan(database: Db, id: string): Promise<void> {
         const wrap = (connection: Db): Db => ({
           close: async () => {}, begin: fn => connection.begin(nested => fn(wrap(nested))),
           query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
-            // Do not manufacture dead tuples before the timed restore. Read/lock
-            // statements use ANALYZE; capture the DELETE plan without executing it.
+            // This plan fixture runs after all timed cycles, so executing the
+            // DELETE cannot introduce dead tuples into a timed restore.
             if (sql.startsWith('DELETE FROM pages')) {
-              assertDrivenPageScans(await connection.query(`EXPLAIN (FORMAT JSON) ${sql}`, params));
+              assertDrivenPageScans(await connection.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, params));
               throw rollback;
             }
             if ((sql.includes('RECURSIVE') || sql.includes('ANY($1')) && !sql.includes('set_config')) {
@@ -99,6 +99,7 @@ export async function dominatedCycles(db: Db, kind: DominatedKind, size: number,
       cycleTraces[name] = statements;
       store = new PageStore(db);
       const prior = samples.map(sample => sample[name]);
+      if (prior.length && times[name] > 3 * Math.min(...prior)) process.stdout.write(`SLOW CYCLE CAPTURE ${JSON.stringify({kind, size, cycle, op: name, ms: times[name], minimum: Math.min(...prior), statements})}\n`);
       if (prior.length && times[name] > 10 * Math.min(...prior)) {
         await explainStatements(db, statements);
         expect(times[name], `${kind} ${size} cycle ${cycle} ${name}: outlier`).toBeLessThanOrEqual(10 * Math.min(...prior));
@@ -106,7 +107,6 @@ export async function dominatedCycles(db: Db, kind: DominatedKind, size: number,
     };
     await time('trash',()=>store.deletePage(id));
     await time('list',async()=>{expect((await store.listTrash()).map(p=>p.id)).toEqual([id]);});
-    await dominatedPlan(db,id);
     await time('restore',()=>store.restorePage(id));
     expect(await db.query('SELECT id FROM pages WHERE deleted_at IS NOT NULL')).toEqual([]);
     await store.deletePage(id);
@@ -123,9 +123,15 @@ export async function dominatedCycles(db: Db, kind: DominatedKind, size: number,
   // Minimum of all three complete cycles, with every state assertion retained.
   const times = Object.fromEntries(Object.keys(samples[0]).map(op => [op, Math.min(...samples.map(sample => sample[op]))]));
   for (const [cycle, sample] of samples.entries()) for (const [op, ms] of Object.entries(sample)) {
+    if (ms > times[op] * 3) process.stdout.write(`SLOW CYCLE CAPTURE ${JSON.stringify({kind, size, cycle: cycle + 1, op, ms, minimum: times[op], statements: traces[cycle][op]})}\n`);
     if (ms > times[op] * 10) await explainStatements(db, traces[cycle][op]);
     expect(ms, `${kind} ${size} cycle ${cycle + 1} ${op}: outlier`).toBeLessThanOrEqual(times[op] * 10);
   }
+  const planId = await seedDominated(db, kind, size);
+  await store.deletePage(planId);
+  await db.query('ANALYZE pages');
+  await dominatedPlan(db, planId);
+  await store.purgePage(planId);
   // Local corrected maxima (ms), measured on three cycles with no unrelated
   // pages: 3k 61/18/36/110; 10k 180/52/114/359 (trash/list/restore/purge).
   // Empty-trash maxima 198/644ms; ceilings 540/1800ms are below 3x.
