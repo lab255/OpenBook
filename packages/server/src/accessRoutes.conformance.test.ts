@@ -84,6 +84,8 @@ for (const who of classes) {
         }
         if (route.path === '/api/trash/:id' || route.path.endsWith('/:id/restore')) {
           id = (await f.page()).id;
+          // Admission fixture: this replacement must keep seed()'s direct policy.
+          await f.store.setPageAgentEdits(id, 'direct');
           await f.store.deletePage(id);
         }
         const ids: Record<string, string> = {

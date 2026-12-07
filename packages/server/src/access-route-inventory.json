@@ -28,6 +28,13 @@
     "patScopes": [
       "read",
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Lexical search is a read-only operation despite its POST method.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -161,7 +168,14 @@
       "read",
       "write"
     ],
-    "unexercised": "This finite request lacks the route-specific valid business payload or configured service; no admission is claimed."
+    "unexercised": "This finite request lacks the route-specific valid business payload or configured service; no admission is claimed.",
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "The MCP transport envelope is admitted; individual tool writes re-enter the guarded HTTP API.",
+        "fixture": "mcp-initialize"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -293,6 +307,18 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "fixture": "existing-page",
+        "reason": "Replacing an existing page is a direct edit."
+      },
+      {
+        "decision": "exempt",
+        "fixture": "new-under-suggest",
+        "reason": "Creating a new page under a suggest page does not edit existing parent content."
+      }
     ]
   },
   {
@@ -303,7 +329,14 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A valid form capability permits response creation or upload staging, not existing-page edits.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -322,6 +355,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -331,6 +371,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -340,6 +387,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -350,7 +404,14 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13."
+    "unexercised": "The principal matrix carries no capability; successful capability operations are covered separately by A13.",
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A valid form capability permits response creation or upload staging, not existing-page edits.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -359,6 +420,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Uploading an asset for a suggest page stages a resource without editing existing content.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -378,6 +446,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -388,7 +463,14 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate."
+    "unexercised": "Page uses a legacy snapshot, not a block document; durable merge rejects with 409 after the gate.",
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "POST",
@@ -397,6 +479,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Sync returns missing updates without changing page content.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -407,7 +496,14 @@
     "patScopes": [
       "write"
     ],
-    "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised."
+    "unexercised": "Fixture does not supply a valid awareness payload; successful presence relay is unexercised.",
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Presence is an ephemeral collaboration signal, not a persisted page edit.",
+        "fixture": "default"
+      }
+    ]
   },
   {
     "method": "GET",
@@ -463,6 +559,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -472,6 +575,23 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "The moved page and siblings whose relative order changes require direct mode; placement under a suggest parent without reordering other siblings remains admitted. For a token, every id in orderedIds must be a page it can read (403 with one message, whether or not the id is a live child of the destination) and a unique live sibling under the destination (400); other callers have such ids ignored. A sibling the token cannot read may be neither rewritten nor passed (403). Admitted: that refusal can reach a token whose order names only readable ids, when a readable sibling would pass a hidden one, so it reveals that a hidden sibling exists and roughly where. Limit: two siblings with identical position and identical microsecond created_at have no defined listing order, and any admitted move can flip them; the token cannot choose it.",
+        "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "direct-under-suggest",
+        "reason": "Placing a direct page under a suggest parent is admitted like create-under, provided other siblings keep their relative order."
+      },
+      {
+        "decision": "exempt",
+        "fixture": "move-suggest-descendants",
+        "reason": "Moving a direct parent relocates suggest descendants without changing their content or relative place."
+      }
     ]
   },
   {
@@ -481,6 +601,23 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "previously-trashed-child",
+        "reason": "A suggest child already in trash is outside the parent operation affected set and stays in its earlier trash batch."
+      },
+      {
+        "decision": "gated",
+        "fixture": "non-direct-descendant",
+        "reason": "Refusal reveals one bit that a non-direct descendant exists; the response carries no descendant identifier."
+      }
     ]
   },
   {
@@ -685,6 +822,23 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      },
+      {
+        "decision": "exempt",
+        "fixture": "previously-trashed-child",
+        "reason": "A suggest child already in trash is outside the parent operation affected set and stays in its earlier trash batch."
+      },
+      {
+        "decision": "gated",
+        "fixture": "non-direct-descendant",
+        "reason": "Refusal reveals one bit that a non-direct descendant exists; the response carries no descendant identifier."
+      }
     ]
   },
   {
@@ -806,6 +960,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a new database row does not edit existing rows.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -815,6 +976,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Reordering existing rows requires direct mode on the host and every live row, even rows whose own numeric index stays unchanged. For a token, every id in orderedIds must be a page it can read (403 with one message) and a unique live row of this database (400); other callers have such ids ignored.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -824,6 +992,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -1072,6 +1247,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a review suggestion proposes an edit without applying it.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -1081,6 +1263,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -1090,6 +1279,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -1109,6 +1305,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "Creating a comment adds review discussion without directly editing page content.",
+        "fixture": "default"
+      }
     ]
   },
   {
@@ -1118,6 +1321,13 @@
     "enumeration": false,
     "patScopes": [
       "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Editing existing content or review state requires direct-edit permission on every affected page.",
+        "fixture": "default"
+      }
     ]
   },
   {
