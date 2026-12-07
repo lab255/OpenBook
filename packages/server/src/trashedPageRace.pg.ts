@@ -34,6 +34,18 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
   for(const kind of ['page','database'] as const)for(const first of [true,false])test(`import ${kind}/trash concurrent, trash first=${first}`,async()=>{
     const [writer]=await fixture.participants(1);await importTrashRace(fixture.db,writer!,kind,first);
   });
+  test('import mixed boundary flags use a portable wire parameter and prefer page refusal', async () => {
+    const store = new PageStore(fixture.db);
+    const host = await store.upsertPage({data: emptyPageSnapshot()});
+    const source = await store.upsertPage({data: emptyPageSnapshot()});
+    const database = await store.createDatabase({pageId: source.id});
+    await store.deletePage(host.id);
+    await expect(store.importBundle({mode: 'overwrite',
+      pages: [{...source, id: crypto.randomUUID(), parentId: host.id}],
+      databases: [{...database, id: crypto.randomUUID(), pageId: host.id}],
+    })).rejects.toMatchObject({code: 'page-trashed', containing: true});
+    expect(await store.getDatabase(database.id)).not.toBeNull();
+  });
   test('AA1 real PostgreSQL indexed closure after ANALYZE', () => checkTrashPlan(fixture.db));
   for (const purgeFirst of [true, false]) {
     test(`Z3 whole-root purge/restore concurrent, purge first=${purgeFirst}`, async () => {

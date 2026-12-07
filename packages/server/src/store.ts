@@ -2400,14 +2400,14 @@ export class PageStore {
     }
     if (!boundaries.size) return; // A closed bundle cycle contains only live imported pages.
     const rows = await tx.query<{id: string; deleted_at: unknown; containing: boolean}>(`/* dependency-indexes */ WITH RECURSIVE ancestors(id, containing) AS (
-      SELECT * FROM unnest($1::uuid[], $2::boolean[])
+      SELECT id, containing FROM jsonb_to_recordset($1::jsonb) AS boundary(id uuid, containing boolean)
       UNION SELECT edge.id, true FROM ancestors a
       JOIN LATERAL (SELECT parent_id, database_id FROM pages WHERE id = a.id OFFSET 0) p ON true
       LEFT JOIN LATERAL (SELECT page_id FROM databases WHERE id = p.database_id OFFSET 0) d ON true
       CROSS JOIN LATERAL (VALUES (p.parent_id), (d.page_id)) edge(id) WHERE edge.id IS NOT NULL
     ) SELECT p.id, p.deleted_at, a.containing FROM ancestors a
       JOIN LATERAL (SELECT id, deleted_at FROM pages WHERE id = a.id OFFSET 0) p ON true
-      ORDER BY p.id FOR KEY SHARE OF p`, [[...boundaries.keys()], [...boundaries.values()]]);
+      ORDER BY p.id FOR KEY SHARE OF p`, [JSON.stringify([...boundaries].map(([id, containing]) => ({id, containing})))]);
     const trashed = rows.filter(row => row.deleted_at != null);
     if (trashed.length) throw new PageTrashedError(trashed.some(row => row.containing));
   }
