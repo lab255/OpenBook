@@ -1,8 +1,11 @@
 import * as Y from 'yjs';
 import {expect, test, vi} from 'vitest';
-import * as head from '../model';
+// @ts-expect-error Test-only Vite provenance transform; shipped model is unchanged.
+import * as tracedHead from '../model?c1-trace';
+import type * as ModelModule from '../model';
+const head=tracedHead as typeof ModelModule & {c1CloneSource(b:Y.Map<unknown>):{key:string;tokens:Set<string>}|undefined};
 const runtime = (globalThis as unknown as {process:{env:Record<string,string|undefined>;stdout:{write(s:string):void}}}).process;
-type Model = typeof head;
+type Model = typeof ModelModule & {c1CloneSource?: typeof head.c1CloneSource; c1TakeClones?:()=>{block:Y.Map<unknown>;source:{key:string;tokens:Set<string>};tokens:Set<string>}[]};
 type Op = {kind:string; peer:number; id:string; target:string|null; index:number; step:number};
 type Event = Op | {kind:'deliver';from:number;to:number;frame:number} | {kind:'quiesce'};
 type Node = {block:Y.Map<unknown>; key:string; witness:string; text:string};
@@ -16,11 +19,11 @@ function raw(doc:Y.Doc):Node[]{
   const walk=(list:Y.Array<unknown>)=>{for(const b of list)if(b instanceof Y.Map){const props=b.get('props');const text=b.get('text');result.push({block:b,key:key(b),witness:props instanceof Y.Map?String(props.get('c1Witness')??''):'',text:text instanceof Y.Text?text.toString():''});const children=b.get('children');if(children instanceof Y.Array)walk(children);}};
   walk(doc.getArray('blocks'));return result;
 }
-function fixture():head.NewBlock[]{
-  const para=(id:string):head.NewBlock=>({id,type:'paragraph',text:`${id}|`});
-  const table:head.NewBlock={id:'table',type:'table',children:[0,1].map(r=>({id:`row${r}`,type:'row',children:[0,1].map(c=>({id:`cell${r}${c}`,type:'cell',text:`cell${r}${c}|`}))}))};
-  const blocks:head.NewBlock[]=[{id:'T',type:'togglelist',children:[para('x'),{id:'U',type:'togglelist',children:[para('y')]}]},para('a'),para('b'),para('c'),{id:'P',type:'columns',children:[{id:'L',type:'column',children:[para('l')]},{id:'R',type:'column',children:[para('r')]}]},table];
-  const mark=(b:head.NewBlock):head.NewBlock=>({...b,props:{...b.props,c1Witness:b.id},children:b.children?.map(mark)});return blocks.map(mark);
+function fixture():ModelModule.NewBlock[]{
+  const para=(id:string):ModelModule.NewBlock=>({id,type:'paragraph',text:`${id}|`});
+  const table:ModelModule.NewBlock={id:'table',type:'table',children:[0,1].map(r=>({id:`row${r}`,type:'row',children:[0,1].map(c=>({id:`cell${r}${c}`,type:'cell',text:`cell${r}${c}|`}))}))};
+  const blocks:ModelModule.NewBlock[]=[{id:'T',type:'togglelist',children:[para('x'),{id:'U',type:'togglelist',children:[para('y')]}]},para('a'),para('b'),para('c'),{id:'P',type:'columns',children:[{id:'L',type:'column',children:[para('l')]},{id:'R',type:'column',children:[para('r')]}]},table];
+  const mark=(b:ModelModule.NewBlock):ModelModule.NewBlock=>({...b,props:{...b.props,c1Witness:b.id},children:b.children?.map(mark)});return blocks.map(mark);
 }
 function schedule(seed:number,deletes:boolean):{replicas:number;events:Event[]}{
   let state=seed;const random=(n:number)=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)%n;};
@@ -35,7 +38,7 @@ function schedule(seed:number,deletes:boolean):{replicas:number;events:Event[]}{
   }
   return {replicas,events};
 }
-type Loss={phase:number;token:string;category:string;events:number[];rawPresent:boolean; synchronous?:{step:number;descendantTarget:boolean}[]; proof?:string};
+type Loss={phase:number;token:string;category:string;events:number[];rawPresent:boolean; synchronous?:{step:number;descendantTarget:boolean}[]; proof?:string;copy?:string};
 type Result={causalEvents:Record<string,number[]>;kept:Record<number,string[]>;losses:Loss[];selected:Record<number,string[]>;errors:{step:number;message:string;mainOnSameDocument?:string}[]};
 const moveKinds=new Set(['move','multi','indent','outdent','side','row','column']);
 function applyMove(model:Model,doc:Y.Doc,op:Op):void {
@@ -56,7 +59,7 @@ async function execute(model:Model,replicas:number,events:Event[],fallback=false
   const docs=Array.from({length:replicas},(_,i)=>{const d=new Y.Doc();Y.applyUpdate(d,bytes);d.clientID=11*(i+1);model.setIdentityRepairWritable?.(d,true);return d;});
   const witnessByKey=new Map<string,string>();
   const types=new Map<string,string>(), births=new Map<string,{step:number;peer:number}>(), normalized=new Map<string,number>();
-  const cloneProofs=new Map<string,{step:number;tokens:Set<string>;sourceTokens:Set<string>}[]>();
+  const cloneProofs=new Map<string,{step:number;clone:string;tokens:Set<string>;sourceTokens:Set<string>}[]>();
   const ancestors=new Map<string,string[]>();
   const remember=(nodes:Node[])=>{for(const node of nodes){types.set(node.key,String(node.block.get('type')));witnessByKey.set(node.key,node.witness);const parents:string[]=[];let parent:unknown=node.block.parent;while(parent){if(parent instanceof Y.Map)parents.push(key(parent));parent=(parent as {parent?:unknown}).parent;}ancestors.set(node.key,parents);}};
   const origins=new Map<string,string>(),edges=new Map<string,Set<string>>(),explicit=new Set<string>();
@@ -67,8 +70,8 @@ async function execute(model:Model,replicas:number,events:Event[],fallback=false
   let phase=0;const kept:Record<number,string[]>={};
   remember(raw(docs[0]));
   for(const n of raw(docs[0])){origins.set(n.key,`seed:${n.witness}`);if(n.witness)obligations.set(`block:${n.witness}`,n.key);}
-  const alive=(node:string,seen=new Set<string>()):boolean=>{if(explicit.has(node))return false;if(seen.has(node))return true;seen.add(node);const next=edges.get(node);return !next?.size||[...next].some(n=>alive(n,new Set(seen)));};
-  const witnesses=(json:head.BlockJSON[]):Set<string>=>{const result=new Set<string>();const visit=(blocks:head.BlockJSON[])=>{for(const b of blocks){if(b.props?.c1Witness)result.add(`block:${b.props.c1Witness}`);for(const match of (b.text?.map(r=>r.t).join('')??'').matchAll(/\[\[edit-\d+\]\]/g))result.add(match[0]);visit(b.children??[]);}};visit(json);return result;};
+  const alive=(node:string,seen=new Set<string>()):boolean=>{if(seen.has(node))return true;seen.add(node);const next=edges.get(node);return next?.size?[...next].some(n=>alive(n,new Set(seen))):!explicit.has(node);};
+  const witnesses=(json:ModelModule.BlockJSON[]):Set<string>=>{const result=new Set<string>();const visit=(blocks:ModelModule.BlockJSON[])=>{for(const b of blocks){if(b.props?.c1Witness)result.add(`block:${b.props.c1Witness}`);for(const match of (b.text?.map(r=>r.t).join('')??'').matchAll(/\[\[edit-\d+\]\]/g))result.add(match[0]);visit(b.children??[]);}};visit(json);return result;};
   const failures=new Map<string,Loss>();
   const causalEvents:Record<string,number[]>={};
   const lineage=(owner:string):Set<string>=>{const reachable=new Set<string>();const walk=(id:string)=>{if(reachable.has(id))return;reachable.add(id);edges.get(id)?.forEach(walk);ancestors.get(id)?.forEach(walk);};walk(owner);return reachable;};
@@ -78,8 +81,25 @@ async function execute(model:Model,replicas:number,events:Event[],fallback=false
     for(const [token,owner] of obligations)causalEvents[`${phase}:${token}`]=[...new Set([...lineage(owner)].flatMap(id=>[...(deletions.get(id)??[]).map(e=>e.step),...(births.has(id)?[births.get(id)!.step]:[])]))];
     for(const doc of docs){
       const projected=witnesses(model.docToJSON(doc));const presentRaw=new Set<string>();
-      for(const n of raw(doc)){if(n.witness)presentRaw.add(`block:${n.witness}`);for(const match of n.text.matchAll(/\[\[edit-\d+\]\]/g))presentRaw.add(match[0]);}
-      for(const [token,owner] of obligations)if(alive(owner)&&!projected.has(token)){
+      const liveNodes=raw(doc);
+      for(const n of liveNodes){if(n.witness)presentRaw.add(`block:${n.witness}`);for(const match of n.text.matchAll(/\[\[edit-\d+\]\]/g))presentRaw.add(match[0]);}
+      // A visible source token is owed by THIS clone, regardless of a sibling
+      // that never saw it, explicitly deleted the original, or kept its own copy.
+      // Follow only this clone's descendants through later moves; ancestor or
+      // sibling witnesses cannot discharge its obligation.
+      const cloneLossTokens=new Set<string>();
+      for(const proofs of cloneProofs.values())for(const copy of proofs){
+        if(!alive(copy.clone))continue;
+        const branch=new Set<string>();const visit=(id:string)=>{if(branch.has(id))return;branch.add(id);edges.get(id)?.forEach(visit);};visit(copy.clone);
+        const branchNodes=liveNodes.filter(n=>branch.has(n.key)||(ancestors.get(n.key)??[]).some(id=>branch.has(id)));
+        for(const token of copy.sourceTokens){
+          if(copy.tokens.has(token))continue;
+          if(branchNodes.some(n=>token===`block:${n.witness}`||n.text.includes(token)))continue;
+          cloneLossTokens.add(token);
+          failures.set(`${phase}:${token}:clone-drop-${copy.step}`,{phase,token,copy:origins.get(copy.clone),category:'unclassified',events:[copy.step],rawPresent:presentRaw.has(token),proof:`clone ${copy.clone} dropped a token visible in its own mover source at step ${copy.step}`});
+        }
+      }
+      for(const [token,owner] of obligations)if(alive(owner)&&!projected.has(token)&&!cloneLossTokens.has(token)){
         const reachable=lineage(owner);
         const causes=[...reachable].flatMap(id=>deletions.get(id)??[]);
         const sync=synchronous.get(token)??[];
@@ -115,6 +135,7 @@ async function execute(model:Model,replicas:number,events:Event[],fallback=false
         for(const doc of docs){const fresh=new Y.Doc();Y.applyUpdate(fresh,Y.encodeStateAsUpdate(doc));expect(model.docToJSON(fresh)).toEqual(model.docToJSON(doc));fresh.destroy();}
         continue;
       }
+      model.c1TakeClones?.();
       const op=event as Op,doc=docs[op.peer];uuid=(op.step+1)*1000;
       const before=raw(doc);remember(before);const found=model.findBlock(doc,op.id);
       const destination=['move','multi'].includes(op.kind)?(op.target?model.findBlock(doc,op.target)?.block:undefined):op.kind==='side'?model.findBlock(doc,op.target??'b')?.block:undefined;
@@ -154,22 +175,32 @@ async function execute(model:Model,replicas:number,events:Event[],fallback=false
       if(op.kind!=='delete')for(const token of beforeTokens)if(!afterTokens.has(token)){const list=synchronous.get(token)??[];list.push({step:op.step,descendantTarget});synchronous.set(token,list);}
       const after=raw(doc);remember(after);const afterKeys=new Set(after.map(n=>n.key)),beforeKeys=new Set(before.map(n=>n.key));
       for(const n of before)if(!afterKeys.has(n.key)){const list=deletions.get(n.key)??[];list.push({step:op.step,kind:op.kind,peer:op.peer});deletions.set(n.key,list);if(op.kind==='delete')explicit.add(n.key);else if(['column','columns'].includes(types.get(n.key)!) && [...beforeContents.get(n.key)!].every(token=>afterTokens.has(token)))normalized.set(n.key,op.step);}
-      const ordinal=new Map<string,number>(), usedSources=new Set<string>();
+      const ordinal=new Map<string,number>(), usedSources=new Set<string>(), sourceForClone=new Map<string,string>();
       for(const n of after)if(!beforeKeys.has(n.key)){
         births.set(n.key,{step:op.step,peer:op.peer});
         const label=n.witness||String(n.block.get('type'));const index=ordinal.get(label)??0;ordinal.set(label,index+1);
         const sourceCandidates=before.filter(old=>old.witness===n.witness && !afterKeys.has(old.key) && !usedSources.has(old.key));
         const parentWitnesses=(id:string)=>(ancestors.get(id)??[]).map(p=>witnessByKey.get(p)).filter(Boolean);
         const parents=parentWitnesses(n.key);
-        sourceCandidates.sort((a,b)=>parentWitnesses(b.key).filter(p=>parents.includes(p)).length-parentWitnesses(a.key).filter(p=>parents.includes(p)).length);
-        const source=sourceCandidates[0];
+        const physicalParents=(ancestors.get(n.key)??[]).flatMap(id=>sourceForClone.has(id)?[sourceForClone.get(id)!]:[]);
+        const score=(node:Node)=>physicalParents.filter(id=>(ancestors.get(node.key)??[]).includes(id)).length*100+Number(targets.includes(node.block))*10+parentWitnesses(node.key).filter(p=>parents.includes(p)).length;
+        sourceCandidates.sort((a,b)=>score(b)-score(a));
+        const exact=model.c1CloneSource?.(n.block);
+        const source=exact?before.find(old=>old.key===exact.key):sourceCandidates[0];if(source)sourceForClone.set(n.key,source.key);
         origins.set(n.key,`${op.step}:${label}#${index}${source?`<${origins.get(source.key)}>`:''}`);
         if(n.witness&&op.kind==='insert')obligations.set(`block:${n.witness}`,n.key);
-        if(n.witness&&source&&['move','multi','indent','outdent','side'].includes(op.kind)){
+        if(!model.c1TakeClones&&n.witness&&source&&['move','multi','indent','outdent','side'].includes(op.kind)){
           usedSources.add(source.key);
           const next=edges.get(source.key)??new Set<string>();next.add(n.key);edges.set(source.key,next);
-          const proofs=cloneProofs.get(source.key)??[];proofs.push({step:op.step,tokens:tokensFor(n.block,true),sourceTokens:beforeCloneContents.get(source.key)!});cloneProofs.set(source.key,proofs);
+          const proofs=cloneProofs.get(source.key)??[];proofs.push({step:op.step,clone:n.key,tokens:tokensFor(n.block,true),sourceTokens:exact?.tokens??beforeCloneContents.get(source.key)!});cloneProofs.set(source.key,proofs);
         }
+      }
+      for(const record of model.c1TakeClones?.()??[]){
+        if(!(record.block as unknown as {_item:unknown})._item)continue;
+        const clone=key(record.block),source=record.source.key;
+        const next=edges.get(source)??new Set<string>();next.add(clone);edges.set(source,next);
+        const proofs=cloneProofs.get(source)??[];
+        proofs.push({step:op.step,clone,tokens:afterKeys.has(clone)?tokensFor(record.block,true):record.tokens,sourceTokens:record.source.tokens});cloneProofs.set(source,proofs);
       }
       model.docToJSON(doc);await Promise.resolve();await Promise.resolve();frames.set(op.step,{peer:op.peer,update:Y.encodeStateAsUpdate(doc)});
     }
@@ -180,7 +211,7 @@ function classify(main:Result,current:Result):Loss[]{
   return current.losses.filter(l=>main.kept[l.phase]?.includes(l.token)).map(loss=>({...loss,category:loss.category!=='unclassified'&&[...loss.events,...(main.causalEvents[`${loss.phase}:${loss.token}`]??[])].some(step=>JSON.stringify(main.selected[step])!==JSON.stringify(current.selected[step]))?`ID routing -> ${loss.category}`:loss.category}));
 }
 test.skipIf(runtime.env.OPENBOOK_C1_DIFFERENTIAL!=='1')('C1 identical-schedule main/head loss differential',async()=>{
-  const path='../c1Baseline.gen.ts';const main=await import(path) as Model;comparisonModel=main;
+  const path='../c1Baseline.gen.ts?c1-trace';const main=await import(path) as Model;comparisonModel=main;
   const random=vi.spyOn(crypto,'randomUUID').mockImplementation(()=>`${(++uuid).toString(16).padStart(8,'0')}-0000-0000-0000-000000000000`);
   vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
   const count=runtime.env.OPENBOOK_C1_SEED?1:Number(runtime.env.OPENBOOK_C1_SEEDS??3000);
@@ -227,7 +258,7 @@ test.skipIf(runtime.env.OPENBOOK_C1_DIFFERENTIAL!=='1')('C1 identical-schedule m
 },600000);
 
 test.skipIf(runtime.env.OPENBOOK_C1_DIFFERENTIAL!=='1')('C1 differential underlying mechanisms already exist in the baseline',async()=>{
-  const path='../c1Baseline.gen.ts';const main=await import(path) as Model;
+  const path='../c1Baseline.gen.ts?c1-trace';const main=await import(path) as Model;
   const seed=main.createSeededDoc(fixture());
   const a=new Y.Doc(),b=new Y.Doc();[a,b].forEach(d=>Y.applyUpdate(d,Y.encodeStateAsUpdate(seed)));a.clientID=11;b.clientID=22;
   main.moveBlock(a,'a',null,0);main.blockText(main.findBlock(b,'a')!.block)!.insert(0,'offline edit');
@@ -249,7 +280,7 @@ test('R5 differential rejects a clone that drops content visible to the mover',a
 });
 
 test.skipIf(runtime.env.OPENBOOK_C1_DIFFERENTIAL!=='1')('R5 every move/drop API that succeeds on main succeeds on head for the same generated table document',async()=>{
-  const path='../c1Baseline.gen.ts';const main=await import(path) as Model;
+  const path='../c1Baseline.gen.ts?c1-trace';const main=await import(path) as Model;
   for(let seed=1;seed<=300;seed++){
     const table=head.makeTable(1+seed%4,1+(seed>>2)%4);table.children?.forEach((row,i)=>row.id=`row${i}`);
     table.id='table';
@@ -265,3 +296,20 @@ test.skipIf(runtime.env.OPENBOOK_C1_DIFFERENTIAL!=='1')('R5 every move/drop API 
     [base,a,b].forEach(d=>d.destroy());
   }
 },120000);
+test.each(['unseen-move','delete-original','visible-move'])('R6 another branch cannot mask a visible clone loss: %s',async concurrent=>{
+  const events:Event[]=[{kind:'type',peer:0,id:'x',target:null,index:0,step:0}];
+  if(concurrent==='visible-move')events.push({kind:'deliver',from:0,to:1,frame:0});
+  events.push({kind:'move',peer:0,id:'T',target:null,index:0,step:1},{kind:concurrent==='delete-original'?'delete':'move',peer:1,id:'T',target:null,index:0,step:2},{kind:'quiesce'});
+  const mutant:Model={...head,moveBlock(doc,id,target,index){head.moveBlock(doc,id,target,index);if(doc.clientID!==11)return;const text=head.blockText(head.findBlock(doc,'x')!.block)!;const at=text.toString().indexOf('[[edit-0]]');if(at>=0)text.delete(at,'[[edit-0]]'.length);}};
+  const normal=await execute(head,2,events),broken=await execute(mutant,2,events);
+  expect(classify(normal,broken).filter(loss=>loss.token==='[[edit-0]]').map(loss=>loss.category)).toContain('unclassified');
+});
+
+test('R6 clone provenance instrumentation preserves model results',async()=>{
+  const normal=await import('../model');
+  for(let seed=1;seed<=30;seed++){
+    const plan=schedule(seed,seed%2===0);
+    const a=await execute(normal,plan.replicas,plan.events),b=await execute(head,plan.replicas,plan.events);
+    expect(b.kept).toEqual(a.kept);expect(b.errors).toEqual(a.errors);
+  }
+});

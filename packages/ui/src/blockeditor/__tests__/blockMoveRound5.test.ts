@@ -62,3 +62,16 @@ test('R5 seed 2380: conflict routing cannot side-drop a moved container into its
     const before=m.docToJSON(docs[1]);expect(()=>m.dropBeside(docs[1],'T','U','left')).not.toThrow();expect(m.docToJSON(docs[1])).toEqual(before);
   }finally{docs.forEach(d=>d.destroy());}
 });
+test('KNOWN VIOLATION C1-ID-HOLDER-UNDO online undo can replace the original-ID holder',async()=>{
+  let switches=0;
+  for(const clients of orders){
+    const docs=replicas(clients,[{id:'T',type:'togglelist',children:[{id:'x',type:'paragraph',text:'child'}]},{id:'tail',type:'paragraph'}]);
+    const history=new Y.UndoManager(m.rootBlocks(docs[2]),{trackedOrigins:new Set(['local']),captureTimeout:0});
+    try{m.moveBlock(docs[2],'T',null,2);await settle(docs);m.moveBlock(docs[0],'T',null,0);await settle(docs);
+      const holder=m.findBlock(docs[0],'T')!.block;history.undo();await settle(docs);
+      expect(holder._item?.deleted).toBe(false);expect(m.docToJSON(docs[0]).filter(b=>b.type==='togglelist')).toHaveLength(2);original(docs);
+      const switched=m.findBlock(docs[0],'T')!.block !== holder;expect(switched).toBe(clients[2]<clients[0]);if(switched)switches++;
+    }finally{history.destroy();docs.forEach(d=>d.destroy());}
+  }
+  expect(switches).toBe(3);
+});

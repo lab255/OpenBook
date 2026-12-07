@@ -6,14 +6,14 @@
     "phases": 3,
     "operationsPerPhase": 8,
     "classifications": {
-      "ID routing -> empty-layout normalization": 34,
+      "ID routing -> empty-layout normalization": 39,
       "ID routing -> move versus unseen content": 79,
-      "ID routing -> insert into concurrently pruned column": 131,
-      "insert into concurrently pruned column": 5,
-      "empty-layout normalization": 23,
+      "ID routing -> insert into concurrently pruned column": 133,
+      "insert into concurrently pruned column": 7,
+      "empty-layout normalization": 19,
       "move versus unseen content": 3,
-      "ID routing -> move into descendant": 4,
-      "ID routing -> explicit delete of an unseen branch": 15
+      "ID routing -> move into descendant": 8,
+      "ID routing -> explicit delete of an unseen branch": 24
     },
     "variants": [
       {
@@ -26,8 +26,8 @@
       {
         "deletes": true,
         "fallback": false,
-        "headLosesMainKeeps": 54,
-        "mainLosesHeadKeeps": 186,
+        "headLosesMainKeeps": 62,
+        "mainLosesHeadKeeps": 209,
         "operationErrorSeeds": 49
       },
       {
@@ -85,7 +85,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 1,
@@ -113,7 +113,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14,17,23"
+              "proof": "mover source and physical clone both lacked this token at 14,14,17,23"
             },
             {
               "phase": 2,
@@ -699,7 +699,7 @@
             {
               "phase": 1,
               "token": "block:R",
-              "category": "empty-layout normalization",
+              "category": "ID routing -> empty-layout normalization",
               "events": [
                 13,
                 14
@@ -732,7 +732,7 @@
             {
               "phase": 2,
               "token": "block:R",
-              "category": "empty-layout normalization",
+              "category": "ID routing -> empty-layout normalization",
               "events": [
                 13,
                 14
@@ -2616,11 +2616,10 @@
             {
               "phase": 2,
               "token": "[[edit-14]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 17,
                 19,
-                20,
                 6,
                 14
               ],
@@ -2631,7 +2630,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 20"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -2745,7 +2744,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -3204,7 +3203,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 5,5,8,5"
+              "proof": "mover source and physical clone both lacked this token at 5,5,8,8,5"
             },
             {
               "phase": 2,
@@ -3223,7 +3222,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 5,5,8,5"
+              "proof": "mover source and physical clone both lacked this token at 5,5,8,8,5"
             }
           ]
         },
@@ -3539,7 +3538,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.41"
             },
             {
               "phase": 2,
@@ -3553,7 +3552,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.41"
             }
           ]
         },
@@ -3590,7 +3589,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10"
+              "proof": "mover source and physical clone both lacked this token at 10,10"
             },
             {
               "phase": 2,
@@ -3605,7 +3604,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10,20"
+              "proof": "mover source and physical clone both lacked this token at 10,10,20,20"
             }
           ]
         },
@@ -3678,6 +3677,7 @@
               "events": [
                 9,
                 13,
+                16,
                 18,
                 19,
                 3,
@@ -3691,7 +3691,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 9,18,19"
+              "proof": "mover source and physical clone both lacked this token at 9,9,16,18,18,18,19"
             }
           ]
         },
@@ -3735,7 +3735,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,11"
+              "proof": "mover source and physical clone both lacked this token at 0,11,11"
             },
             {
               "phase": 2,
@@ -3754,7 +3754,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,11"
+              "proof": "mover source and physical clone both lacked this token at 0,11,11"
             }
           ]
         },
@@ -3897,7 +3897,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 1,8,15"
+              "proof": "mover source and physical clone both lacked this token at 1,8,8,15,15"
             },
             {
               "phase": 2,
@@ -3923,7 +3923,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 1,8,15,19,20,20,19,20"
+              "proof": "mover source and physical clone both lacked this token at 1,8,8,15,15,19,20,20,20,20,20,20,19"
             }
           ]
         },
@@ -3941,7 +3941,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 22"
+              "proof": "mover source and physical clone both lacked this token at 22,22"
             },
             {
               "phase": 2,
@@ -3955,7 +3955,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 22,22"
+              "proof": "mover source and physical clone both lacked this token at 22,22,22,22"
             }
           ]
         },
@@ -4193,7 +4193,6 @@
               "events": [
                 13,
                 1,
-                10,
                 6
               ],
               "rawPresent": false,
@@ -4208,13 +4207,10 @@
             {
               "phase": 2,
               "token": "[[edit-6]]",
-              "category": "insert into concurrently pruned column",
+              "category": "unclassified",
               "events": [
                 13,
-                20,
-                23,
                 1,
-                10,
                 6
               ],
               "rawPresent": false,
@@ -4224,7 +4220,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.40"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -4438,7 +4434,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12,16,18"
+              "proof": "mover source and physical clone both lacked this token at 12,16,16,18,18"
             }
           ]
         },
@@ -4452,7 +4448,6 @@
               "events": [
                 18,
                 3,
-                0,
                 6
               ],
               "rawPresent": false,
@@ -4647,7 +4642,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 11"
+              "proof": "mover source and physical clone both lacked this token at 11,11"
             },
             {
               "phase": 2,
@@ -4661,7 +4656,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 11,16"
+              "proof": "mover source and physical clone both lacked this token at 11,11,16"
             },
             {
               "phase": 2,
@@ -4877,7 +4872,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 16"
+              "proof": "mover source and physical clone both lacked this token at 16,16"
             }
           ]
         },
@@ -5066,7 +5061,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 19,22"
+              "proof": "mover source and physical clone both lacked this token at 19,19,19,19,22,22,22,22"
             }
           ]
         },
@@ -5202,7 +5197,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,8,10,8,0"
+              "proof": "mover source and physical clone both lacked this token at 0,8,10,10,8,0"
             },
             {
               "phase": 2,
@@ -5222,7 +5217,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,8,10,8,0"
+              "proof": "mover source and physical clone both lacked this token at 0,8,10,10,8,0"
             }
           ]
         },
@@ -5471,7 +5466,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
             },
             {
               "phase": 2,
@@ -5536,7 +5531,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 17"
+              "proof": "mover source and physical clone both lacked this token at 17,17"
             }
           ]
         },
@@ -5953,7 +5948,6 @@
               "events": [
                 13,
                 2,
-                0,
                 6
               ],
               "rawPresent": false,
@@ -5968,12 +5962,10 @@
             {
               "phase": 2,
               "token": "[[edit-6]]",
-              "category": "ID routing -> insert into concurrently pruned column",
+              "category": "unclassified",
               "events": [
                 13,
-                16,
                 2,
-                0,
                 6
               ],
               "rawPresent": false,
@@ -5983,7 +5975,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.16"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -6068,12 +6060,8 @@
               "events": [
                 9,
                 10,
-                15,
-                19,
                 21,
-                23,
                 4,
-                3,
                 5
               ],
               "rawPresent": false,
@@ -6105,7 +6093,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10"
+              "proof": "mover source and physical clone both lacked this token at 10,10"
             },
             {
               "phase": 1,
@@ -6119,7 +6107,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10"
+              "proof": "mover source and physical clone both lacked this token at 10,10"
             },
             {
               "phase": 2,
@@ -6135,7 +6123,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10,22,18"
+              "proof": "mover source and physical clone both lacked this token at 10,10,22,18"
             },
             {
               "phase": 2,
@@ -6152,7 +6140,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 10,22,18"
+              "proof": "mover source and physical clone both lacked this token at 10,10,22,18"
             }
           ]
         },
@@ -6384,7 +6372,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 2,
@@ -6762,7 +6750,6 @@
                 16,
                 19,
                 10,
-                13,
                 12
               ],
               "rawPresent": false,
@@ -7139,7 +7126,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12,20,16,18,22,20"
+              "proof": "mover source and physical clone both lacked this token at 12,18,18,22,22,20,20,16"
             }
           ]
         },
@@ -7163,7 +7150,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,15,7"
+              "proof": "mover source and physical clone both lacked this token at 7,15,15,7"
             },
             {
               "phase": 1,
@@ -7176,7 +7163,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 15"
+              "proof": "mover source and physical clone both lacked this token at 15,15"
             },
             {
               "phase": 2,
@@ -7231,7 +7218,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20,22"
+              "proof": "mover source and physical clone both lacked this token at 20,20,22"
             }
           ]
         },
@@ -7622,14 +7609,14 @@
                 6,
                 12,
                 13,
+                23,
                 20,
                 22,
-                21,
-                23
+                21
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
             }
           ]
         },
@@ -7892,10 +7879,9 @@
             {
               "phase": 2,
               "token": "[[edit-4]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 11,
-                18,
                 2,
                 4
               ],
@@ -7906,7 +7892,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -8030,7 +8016,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 9,19,20,19,20,9"
+              "proof": "mover source and physical clone both lacked this token at 9,19,20,20,19,20,20,9"
             }
           ]
         },
@@ -8123,7 +8109,6 @@
                 20,
                 23,
                 9,
-                3,
                 15
               ],
               "rawPresent": false,
@@ -8285,12 +8270,12 @@
                 2,
                 5,
                 13,
-                22,
-                23,
                 15,
                 18,
+                23,
                 20,
-                14
+                14,
+                22
               ],
               "rawPresent": false,
               "synchronous": [
@@ -8404,7 +8389,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20,20,20"
+              "proof": "mover source and physical clone both lacked this token at 20,20,20,20,20"
             }
           ]
         },
@@ -8662,7 +8647,7 @@
             {
               "phase": 1,
               "token": "block:T",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -8678,7 +8663,7 @@
             {
               "phase": 1,
               "token": "block:x",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -8694,7 +8679,7 @@
             {
               "phase": 1,
               "token": "[[edit-9]]",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13,
                 9
@@ -8711,7 +8696,7 @@
             {
               "phase": 2,
               "token": "block:T",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -8727,7 +8712,7 @@
             {
               "phase": 2,
               "token": "block:x",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -8743,7 +8728,7 @@
             {
               "phase": 2,
               "token": "[[edit-9]]",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13,
                 9
@@ -8845,7 +8830,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 2,6,12,6"
+              "proof": "mover source and physical clone both lacked this token at 2,6,12,12,6"
             },
             {
               "phase": 2,
@@ -8866,7 +8851,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 2,6,12,18,6"
+              "proof": "mover source and physical clone both lacked this token at 2,6,12,12,18,6"
             }
           ]
         },
@@ -9017,7 +9002,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20"
+              "proof": "mover source and physical clone both lacked this token at 20,20"
             }
           ]
         },
@@ -9033,10 +9018,10 @@
                 12,
                 13,
                 19,
-                20,
                 14,
                 9,
-                11
+                11,
+                20
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -9134,8 +9119,8 @@
                 11,
                 15,
                 17,
-                22,
                 19,
+                22,
                 14
               ],
               "rawPresent": false,
@@ -9168,10 +9153,9 @@
             {
               "phase": 2,
               "token": "[[edit-1]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "move versus unseen content",
               "events": [
                 15,
-                20,
                 23,
                 0,
                 8,
@@ -9184,7 +9168,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 20,23"
+              "proof": "mover source and physical clone both lacked this token at 23"
             }
           ]
         },
@@ -9338,7 +9322,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20"
+              "proof": "mover source and physical clone both lacked this token at 20,20"
             }
           ]
         },
@@ -9357,8 +9341,8 @@
                 16,
                 20,
                 19,
-                18,
-                13
+                13,
+                18
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -9374,8 +9358,8 @@
                 12,
                 10,
                 19,
-                18,
-                13
+                13,
+                18
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -9703,9 +9687,9 @@
                 1,
                 7,
                 16,
-                23,
                 8,
-                17
+                17,
+                23
               ],
               "rawPresent": false,
               "synchronous": [
@@ -9890,11 +9874,11 @@
                 5,
                 8,
                 9,
-                23,
+                18,
                 19,
+                23,
                 13,
-                14,
-                18
+                14
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -9971,7 +9955,7 @@
             {
               "phase": 1,
               "token": "[[edit-4]]",
-              "category": "unclassified",
+              "category": "ID routing -> move versus unseen content",
               "events": [
                 5,
                 11,
@@ -9985,7 +9969,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "no positive causal predicate matched"
+              "proof": "mover source and physical clone both lacked this token at 11"
             },
             {
               "phase": 2,
@@ -10004,16 +9988,11 @@
             {
               "phase": 2,
               "token": "[[edit-4]]",
-              "category": "ID routing -> insert into concurrently pruned column",
+              "category": "ID routing -> move versus unseen content",
               "events": [
                 5,
                 11,
-                17,
-                20,
-                22,
                 0,
-                13,
-                3,
                 4
               ],
               "rawPresent": false,
@@ -10023,7 +10002,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.67"
+              "proof": "mover source and physical clone both lacked this token at 11"
             }
           ]
         },
@@ -10074,7 +10053,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,20,4"
+              "proof": "mover source and physical clone both lacked this token at 4,20,20,4"
             }
           ]
         },
@@ -10098,7 +10077,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,10"
+              "proof": "mover source and physical clone both lacked this token at 7,10,10"
             },
             {
               "phase": 2,
@@ -10118,7 +10097,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,16,10,16"
+              "proof": "mover source and physical clone both lacked this token at 7,10,10,16,16"
             }
           ]
         },
@@ -10358,7 +10337,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,11,14,20,20,11,14,4"
+              "proof": "mover source and physical clone both lacked this token at 4,11,14,20,20,20,11,14,4"
             }
           ]
         },
@@ -10433,7 +10412,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -10723,8 +10702,8 @@
                 7,
                 8,
                 11,
-                17,
-                21
+                21,
+                17
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -10738,7 +10717,7 @@
             {
               "phase": 1,
               "token": "[[edit-14]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 8,
                 3,
@@ -10746,12 +10725,12 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 8"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 2,
               "token": "[[edit-14]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 8,
                 3,
@@ -10759,7 +10738,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 8"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -10784,7 +10763,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 9,13,23,9,13,23,13"
+              "proof": "mover source and physical clone both lacked this token at 9,13,9,13,23,23,23,13"
             }
           ]
         },
@@ -10818,7 +10797,6 @@
               "events": [
                 7,
                 2,
-                6,
                 5
               ],
               "rawPresent": false,
@@ -10837,7 +10815,6 @@
               "events": [
                 7,
                 2,
-                6,
                 5
               ],
               "rawPresent": false,
@@ -10856,7 +10833,6 @@
               "events": [
                 7,
                 2,
-                6,
                 5
               ],
               "rawPresent": false,
@@ -11001,9 +10977,9 @@
                 2,
                 3,
                 14,
-                17,
                 23,
-                6
+                6,
+                17
               ],
               "rawPresent": false,
               "synchronous": [
@@ -11070,7 +11046,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 16"
+              "proof": "mover source and physical clone both lacked this token at 16,16"
             }
           ]
         },
@@ -11182,16 +11158,15 @@
             {
               "phase": 1,
               "token": "[[edit-9]]",
-              "category": "move versus unseen content",
+              "category": "unclassified",
               "events": [
                 13,
                 4,
-                0,
                 9
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 2,
@@ -11234,16 +11209,15 @@
             {
               "phase": 2,
               "token": "[[edit-9]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 13,
                 4,
-                0,
                 9
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -11517,7 +11491,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13,14,13"
+              "proof": "mover source and physical clone both lacked this token at 13,14,14,13"
             },
             {
               "phase": 2,
@@ -12033,12 +12007,12 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 12"
+              "proof": "mover source and physical clone both lacked this token at 12,12"
             },
             {
               "phase": 1,
               "token": "[[edit-1]]",
-              "category": "move versus unseen content",
+              "category": "unclassified",
               "events": [
                 4,
                 9,
@@ -12053,7 +12027,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 1,
@@ -12105,7 +12079,7 @@
             {
               "phase": 2,
               "token": "[[edit-1]]",
-              "category": "insert into concurrently pruned column",
+              "category": "move versus unseen content",
               "events": [
                 4,
                 9,
@@ -12121,12 +12095,12 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+              "proof": "mover source and physical clone both lacked this token at 23,23"
             },
             {
               "phase": 2,
               "token": "[[edit-2]]",
-              "category": "insert into concurrently pruned column",
+              "category": "move versus unseen content",
               "events": [
                 12,
                 23,
@@ -12140,7 +12114,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+              "proof": "mover source and physical clone both lacked this token at 23,23"
             }
           ]
         },
@@ -12228,7 +12202,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,5,16,23"
+              "proof": "mover source and physical clone both lacked this token at 0,5,16,16,23,16,16"
             },
             {
               "phase": 2,
@@ -12374,7 +12348,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,13"
+              "proof": "mover source and physical clone both lacked this token at 7,13,13"
             },
             {
               "phase": 2,
@@ -12395,7 +12369,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,19,19,13,19"
+              "proof": "mover source and physical clone both lacked this token at 7,13,13,19,19,19"
             }
           ]
         },
@@ -12419,7 +12393,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,10"
+              "proof": "mover source and physical clone both lacked this token at 4,10,10"
             },
             {
               "phase": 2,
@@ -12441,7 +12415,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,10,16,18,21,16,16,21"
+              "proof": "mover source and physical clone both lacked this token at 4,10,10,16,18,21,21,16,16"
             }
           ]
         },
@@ -13565,7 +13539,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 1,
@@ -13593,7 +13567,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14,17,23"
+              "proof": "mover source and physical clone both lacked this token at 14,14,17,23"
             },
             {
               "phase": 2,
@@ -13808,6 +13782,45 @@
           ]
         },
         {
+          "seed": 454,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                4,
+                3,
+                17,
+                20,
+                12
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 20,20,20,20,20,12,12"
+            }
+          ]
+        },
+        {
+          "seed": 465,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-17]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                22,
+                6,
+                17
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 22,22,22"
+            }
+          ]
+        },
+        {
           "seed": 609,
           "losses": [
             {
@@ -13855,7 +13868,7 @@
             {
               "phase": 1,
               "token": "block:R",
-              "category": "empty-layout normalization",
+              "category": "ID routing -> empty-layout normalization",
               "events": [
                 13,
                 14
@@ -13888,7 +13901,7 @@
             {
               "phase": 2,
               "token": "block:R",
-              "category": "empty-layout normalization",
+              "category": "ID routing -> empty-layout normalization",
               "events": [
                 13,
                 14
@@ -13968,12 +13981,133 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "explicit deletion of physical lineage/ancestor at 8,8,8"
+            },
+            {
+              "phase": 1,
+              "token": "[[edit-10]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                8,
+                7,
+                10
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 8,8,8"
+            }
+          ]
+        },
+        {
+          "seed": 727,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:T",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                5,
+                17,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 20,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                5,
+                17,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 20,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
+              "token": "block:U",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                1,
+                5,
+                2,
+                8,
+                19,
+                21,
+                17,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 20,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                1,
+                5,
+                2,
+                8,
+                19,
+                21,
+                17,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 20,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             }
           ]
         },
         {
           "seed": 781,
           "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "insert into concurrently pruned column",
+              "events": [
+                3,
+                6,
+                9,
+                10,
+                13,
+                15,
+                16,
+                18,
+                20,
+                22,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+            },
             {
               "phase": 2,
               "token": "block:L",
@@ -14089,6 +14223,25 @@
           ]
         },
         {
+          "seed": 905,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-19]]",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                17,
+                23,
+                6,
+                19
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+            }
+          ]
+        },
+        {
           "seed": 972,
           "losses": [
             {
@@ -14104,6 +14257,28 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.54"
+            }
+          ]
+        },
+        {
+          "seed": 985,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                1,
+                5,
+                8,
+                10,
+                21,
+                23,
+                18
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.22"
             }
           ]
         },
@@ -14167,6 +14342,24 @@
           ]
         },
         {
+          "seed": 1356,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-20]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                17,
+                12,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 17,17,17"
+            }
+          ]
+        },
+        {
           "seed": 1382,
           "losses": [
             {
@@ -14205,6 +14398,19 @@
         {
           "seed": 1464,
           "losses": [
+            {
+              "phase": 2,
+              "token": "block:c",
+              "category": "insert into concurrently pruned column",
+              "events": [
+                18,
+                19,
+                20
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+            },
             {
               "phase": 2,
               "token": "block:P",
@@ -14269,6 +14475,41 @@
           ]
         },
         {
+          "seed": 1532,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:r",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                3,
+                5,
+                10,
+                14,
+                7
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 10,10,10,10,10"
+            },
+            {
+              "phase": 2,
+              "token": "block:r",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                3,
+                5,
+                10,
+                14,
+                7
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 10,10,10,10,10"
+            }
+          ]
+        },
+        {
           "seed": 1547,
           "losses": [
             {
@@ -14317,6 +14558,24 @@
               "token": "block:P",
               "category": "ID routing -> empty-layout normalization",
               "events": [
+                18
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 18,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "layout removed while every non-layout descendant token survived locally"
+            },
+            {
+              "phase": 2,
+              "token": "block:L",
+              "category": "ID routing -> empty-layout normalization",
+              "events": [
+                2,
+                13,
                 18
               ],
               "rawPresent": false,
@@ -14484,6 +14743,37 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "mover source and physical clone both lacked this token at 21"
+            }
+          ]
+        },
+        {
+          "seed": 1936,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-18]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                20,
+                12,
+                18
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 20,20,20,20"
+            },
+            {
+              "phase": 2,
+              "token": "[[edit-22]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                20,
+                12,
+                22
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 20,20,20,20"
             }
           ]
         },
@@ -14992,6 +15282,20 @@
               "proof": "mover source and physical clone both lacked this token at 6"
             },
             {
+              "phase": 1,
+              "token": "[[edit-5]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                6,
+                8,
+                1,
+                5
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 8,8,8,8"
+            },
+            {
               "phase": 2,
               "token": "block:T",
               "category": "ID routing -> insert into concurrently pruned column",
@@ -15000,6 +15304,7 @@
                 3,
                 6,
                 8,
+                17,
                 4,
                 18,
                 23
@@ -15252,7 +15557,8 @@
                 2,
                 4,
                 6,
-                7
+                7,
+                22
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -15510,7 +15816,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -15534,6 +15840,22 @@
                 }
               ],
               "proof": "no positive causal predicate matched"
+            },
+            {
+              "phase": 2,
+              "token": "block:r",
+              "category": "move into descendant",
+              "events": [
+                11,
+                12,
+                15,
+                22,
+                21,
+                14
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             },
             {
               "phase": 2,
@@ -15656,8 +15978,8 @@
                 1,
                 14,
                 15,
-                12,
-                11
+                11,
+                12
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -15672,9 +15994,9 @@
                 1,
                 14,
                 15,
-                12,
                 20,
-                11
+                11,
+                12
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -15948,7 +16270,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 19"
+              "proof": "mover source and physical clone both lacked this token at 19,19"
             }
           ]
         },
@@ -16000,6 +16322,22 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.54"
+            },
+            {
+              "phase": 1,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                7,
+                8,
+                12,
+                14,
+                13,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.22"
             },
             {
               "phase": 1,
@@ -16093,6 +16431,22 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.54"
+            },
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                7,
+                8,
+                12,
+                14,
+                13,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.22"
             },
             {
               "phase": 2,
@@ -16273,7 +16627,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,11"
+              "proof": "mover source and physical clone both lacked this token at 0,11,11"
             },
             {
               "phase": 2,
@@ -16292,7 +16646,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,11"
+              "proof": "mover source and physical clone both lacked this token at 0,11,11"
             }
           ]
         },
@@ -16388,7 +16742,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 22"
+              "proof": "mover source and physical clone both lacked this token at 22,22"
             }
           ]
         },
@@ -16474,6 +16828,22 @@
                 }
               ],
               "proof": "layout removed while every non-layout descendant token survived locally"
+            },
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                0,
+                3,
+                7,
+                11,
+                12,
+                17
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
             },
             {
               "phase": 2,
@@ -16566,7 +16936,6 @@
               "events": [
                 13,
                 1,
-                10,
                 6
               ],
               "rawPresent": false,
@@ -16581,13 +16950,10 @@
             {
               "phase": 2,
               "token": "[[edit-6]]",
-              "category": "insert into concurrently pruned column",
+              "category": "unclassified",
               "events": [
                 13,
-                20,
-                23,
                 1,
-                10,
                 6
               ],
               "rawPresent": false,
@@ -16597,7 +16963,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.40"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -16641,6 +17007,30 @@
           ]
         },
         {
+          "seed": 569,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                5,
+                8,
+                10,
+                12,
+                18,
+                21,
+                22,
+                13,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.43"
+            }
+          ]
+        },
+        {
           "seed": 599,
           "losses": [
             {
@@ -16667,7 +17057,27 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12,16,18"
+              "proof": "mover source and physical clone both lacked this token at 12,16,16,18,18"
+            }
+          ]
+        },
+        {
+          "seed": 609,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                2,
+                12,
+                19,
+                6
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 19,19,19"
             }
           ]
         },
@@ -16936,6 +17346,28 @@
           ]
         },
         {
+          "seed": 708,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:a",
+              "category": "insert into concurrently pruned column",
+              "events": [
+                4,
+                8,
+                10,
+                11,
+                20,
+                19,
+                22
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.16"
+            }
+          ]
+        },
+        {
           "seed": 715,
           "losses": [
             {
@@ -16974,6 +17406,44 @@
                 }
               ],
               "proof": "no positive causal predicate matched"
+            },
+            {
+              "phase": 2,
+              "token": "block:r",
+              "category": "explicit delete of an unseen branch",
+              "events": [
+                7,
+                12,
+                13,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 23,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "explicit deletion of physical lineage/ancestor at 13,13,13"
+            }
+          ]
+        },
+        {
+          "seed": 742,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                3,
+                5,
+                10,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 23,23,23,23"
             }
           ]
         },
@@ -17053,7 +17523,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 16"
+              "proof": "mover source and physical clone both lacked this token at 16,16"
             }
           ]
         },
@@ -17181,16 +17651,35 @@
                 10,
                 12,
                 14,
+                6,
+                13,
                 16,
                 19,
                 23,
-                22,
-                6,
-                13
+                22
               ],
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.16"
+            },
+            {
+              "phase": 2,
+              "token": "block:c",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                4,
+                6,
+                9,
+                10,
+                23,
+                19,
+                22,
+                16,
+                14
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.142"
             },
             {
               "phase": 2,
@@ -17293,8 +17782,8 @@
                 2,
                 10,
                 14,
-                18,
                 22,
+                18,
                 20
               ],
               "rawPresent": false,
@@ -17421,6 +17910,53 @@
           ]
         },
         {
+          "seed": 911,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:l",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                2,
+                3,
+                10,
+                0,
+                8
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 10,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "explicit deletion of physical lineage/ancestor at 1,1,1"
+            },
+            {
+              "phase": 2,
+              "token": "block:l",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                2,
+                3,
+                10,
+                0,
+                8
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 10,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "explicit deletion of physical lineage/ancestor at 1,1,1"
+            }
+          ]
+        },
+        {
           "seed": 928,
           "losses": [
             {
@@ -17486,6 +18022,75 @@
           ]
         },
         {
+          "seed": 940,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "[[edit-9]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                8,
+                14,
+                1,
+                9
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 14,14,14"
+            },
+            {
+              "phase": 2,
+              "token": "[[edit-9]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                8,
+                14,
+                17,
+                18,
+                1,
+                9
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 14,14,14"
+            }
+          ]
+        },
+        {
+          "seed": 965,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:c",
+              "category": "explicit delete of an unseen branch",
+              "events": [
+                1,
+                12,
+                15,
+                20,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 12,15,12,15,12,15"
+            },
+            {
+              "phase": 2,
+              "token": "block:r",
+              "category": "explicit delete of an unseen branch",
+              "events": [
+                12,
+                15,
+                19,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 12,15,12,15,12,15"
+            }
+          ]
+        },
+        {
           "seed": 972,
           "losses": [
             {
@@ -17517,7 +18122,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
             },
             {
               "phase": 2,
@@ -17545,8 +18150,8 @@
                 1,
                 2,
                 11,
-                9,
-                6
+                6,
+                9
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -17560,8 +18165,8 @@
                 1,
                 2,
                 11,
-                9,
-                6
+                6,
+                9
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -17619,7 +18224,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 17"
+              "proof": "mover source and physical clone both lacked this token at 17,17"
             }
           ]
         },
@@ -17688,6 +18293,32 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "mover source and physical clone both lacked this token at 18"
+            }
+          ]
+        },
+        {
+          "seed": 1091,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-1]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                3,
+                4,
+                5,
+                9,
+                18,
+                1
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 18,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "explicit deletion of physical lineage/ancestor at 4,5,4,5,4,5"
             }
           ]
         },
@@ -17850,6 +18481,41 @@
           ]
         },
         {
+          "seed": 1164,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "[[edit-9]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                12,
+                5,
+                4,
+                9
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 12,12,12,12,12,12"
+            },
+            {
+              "phase": 2,
+              "token": "[[edit-9]]",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                12,
+                17,
+                23,
+                5,
+                4,
+                9
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 12,23,23,23,23,12,12,12,12,12"
+            }
+          ]
+        },
+        {
           "seed": 1180,
           "losses": [
             {
@@ -17910,13 +18576,8 @@
               "events": [
                 9,
                 10,
-                15,
-                19,
-                20,
                 21,
-                23,
                 4,
-                3,
                 5
               ],
               "rawPresent": false,
@@ -17946,9 +18607,9 @@
                 4,
                 5,
                 10,
+                19,
                 18,
-                16,
-                19
+                16
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -18076,6 +18737,39 @@
                 }
               ],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+            }
+          ]
+        },
+        {
+          "seed": 1256,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:l",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                4,
+                9,
+                13
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 1,1,1"
+            },
+            {
+              "phase": 2,
+              "token": "block:l",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                1,
+                4,
+                9,
+                13
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 1,1,1"
             }
           ]
         },
@@ -18208,7 +18902,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 2,
@@ -18235,6 +18929,24 @@
               "token": "block:P",
               "category": "ID routing -> empty-layout normalization",
               "events": [
+                19
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 19,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "layout removed while every non-layout descendant token survived locally"
+            },
+            {
+              "phase": 2,
+              "token": "block:L",
+              "category": "ID routing -> empty-layout normalization",
+              "events": [
+                0,
+                7,
                 19
               ],
               "rawPresent": false,
@@ -18466,7 +19178,6 @@
                 16,
                 19,
                 10,
-                13,
                 12
               ],
               "rawPresent": false,
@@ -18481,6 +19192,45 @@
                 }
               ],
               "proof": "no positive causal predicate matched"
+            }
+          ]
+        },
+        {
+          "seed": 1365,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:x",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                0,
+                2,
+                3,
+                8,
+                12,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                0,
+                2,
+                3,
+                8,
+                12,
+                15,
+                19,
+                16
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             }
           ]
         },
@@ -18609,6 +19359,47 @@
           ]
         },
         {
+          "seed": 1432,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:a",
+              "category": "insert into concurrently pruned column",
+              "events": [
+                4,
+                5,
+                10,
+                14,
+                15,
+                7,
+                1
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.22"
+            },
+            {
+              "phase": 2,
+              "token": "block:a",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                4,
+                5,
+                10,
+                14,
+                15,
+                22,
+                18,
+                7,
+                1
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.22"
+            }
+          ]
+        },
+        {
           "seed": 1441,
           "losses": [
             {
@@ -18675,15 +19466,15 @@
                 12,
                 18,
                 20,
+                21,
                 16,
                 19,
-                21,
                 13,
                 17
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "explicit deletion of physical lineage/ancestor at 19,19,19,21,17,19,19,17,17"
+              "proof": "explicit deletion of physical lineage/ancestor at 21,19,19,19,17,19,19,17,17"
             },
             {
               "phase": 2,
@@ -18694,9 +19485,9 @@
                 12,
                 18,
                 20,
+                21,
                 16,
                 19,
-                21,
                 7,
                 9
               ],
@@ -18707,7 +19498,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "explicit deletion of physical lineage/ancestor at 19,19,19,21"
+              "proof": "explicit deletion of physical lineage/ancestor at 21,19,19,19"
             }
           ]
         },
@@ -18768,7 +19559,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,15,7"
+              "proof": "mover source and physical clone both lacked this token at 7,15,15,7"
             },
             {
               "phase": 1,
@@ -18781,7 +19572,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 15"
+              "proof": "mover source and physical clone both lacked this token at 15,15"
             },
             {
               "phase": 2,
@@ -18836,7 +19627,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20,22"
+              "proof": "mover source and physical clone both lacked this token at 20,20,22"
             }
           ]
         },
@@ -18887,6 +19678,40 @@
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
             },
             {
+              "phase": 1,
+              "token": "block:b",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                0,
+                7,
+                3,
+                4,
+                13,
+                1,
+                2,
+                8,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
+            },
+            {
+              "phase": 2,
+              "token": "block:T",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                2,
+                4,
+                8,
+                15,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
+            },
+            {
               "phase": 2,
               "token": "block:x",
               "category": "ID routing -> insert into concurrently pruned column",
@@ -18901,6 +19726,58 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
+            },
+            {
+              "phase": 2,
+              "token": "block:U",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                2,
+                4,
+                7,
+                8,
+                15,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
+            },
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                2,
+                4,
+                7,
+                8,
+                15,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.4"
+            },
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                0,
+                7,
+                3,
+                4,
+                13,
+                1,
+                2,
+                8,
+                15,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.60"
             }
           ]
         },
@@ -19009,6 +19886,69 @@
                 }
               ],
               "proof": "layout removed while every non-layout descendant token survived locally"
+            }
+          ]
+        },
+        {
+          "seed": 1536,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                3,
+                4,
+                5,
+                11,
+                19
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 19,19,19,19,19,19"
+            },
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                2,
+                4,
+                9,
+                11,
+                12,
+                19,
+                23,
+                5
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 9,19,19,19,19,19,19,9,9"
+            }
+          ]
+        },
+        {
+          "seed": 1589,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-1]]",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                3,
+                7,
+                9,
+                15,
+                13,
+                11,
+                20,
+                21,
+                23,
+                1
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.68"
             }
           ]
         },
@@ -19133,10 +20073,10 @@
                 6,
                 12,
                 13,
-                20,
-                22,
                 16,
-                23
+                23,
+                20,
+                22
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -19210,6 +20150,49 @@
                 }
               ],
               "proof": "layout removed while every non-layout descendant token survived locally"
+            }
+          ]
+        },
+        {
+          "seed": 1631,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "[[edit-18]]",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                19,
+                23,
+                6,
+                18
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 19,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            }
+          ]
+        },
+        {
+          "seed": 1654,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                4,
+                7,
+                11,
+                17
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 17,17,17,17,17"
             }
           ]
         },
@@ -19291,6 +20274,27 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.19"
+            }
+          ]
+        },
+        {
+          "seed": 1753,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                0,
+                5,
+                10,
+                22,
+                23,
+                9
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 23,9,23,23,23,9,9"
             }
           ]
         },
@@ -19430,7 +20434,6 @@
                 20,
                 23,
                 9,
-                3,
                 15
               ],
               "rawPresent": false,
@@ -19632,7 +20635,7 @@
             {
               "phase": 1,
               "token": "block:T",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -19648,7 +20651,7 @@
             {
               "phase": 2,
               "token": "block:T",
-              "category": "ID routing -> move into descendant",
+              "category": "move into descendant",
               "events": [
                 13
               ],
@@ -19670,8 +20673,8 @@
                 3,
                 8,
                 11,
-                13,
-                19
+                19,
+                13
               ],
               "rawPresent": false,
               "synchronous": [
@@ -19741,7 +20744,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 8"
+              "proof": "mover source and physical clone both lacked this token at 8,8"
             },
             {
               "phase": 2,
@@ -19754,7 +20757,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 8"
+              "proof": "mover source and physical clone both lacked this token at 8,8"
             }
           ]
         },
@@ -19800,6 +20803,32 @@
           ]
         },
         {
+          "seed": 1899,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "explicit delete of an unseen branch",
+              "events": [
+                1,
+                5,
+                7,
+                14,
+                21,
+                23
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 21,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "explicit deletion of physical lineage/ancestor at 5,14,14,14,14,14,14"
+            }
+          ]
+        },
+        {
           "seed": 1910,
           "losses": [
             {
@@ -19825,6 +20854,28 @@
           ]
         },
         {
+          "seed": 1931,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "insert into concurrently pruned column",
+              "events": [
+                3,
+                9,
+                12,
+                13,
+                17,
+                20,
+                6
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 44.57"
+            }
+          ]
+        },
+        {
           "seed": 1949,
           "losses": [
             {
@@ -19838,7 +20889,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 20"
+              "proof": "mover source and physical clone both lacked this token at 20,20"
             }
           ]
         },
@@ -19854,11 +20905,11 @@
                 12,
                 13,
                 19,
-                20,
-                22,
                 14,
                 9,
-                11
+                11,
+                20,
+                22
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -19878,8 +20929,8 @@
                 7,
                 4,
                 14,
-                13,
-                8
+                8,
+                13
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -19894,8 +20945,8 @@
                 7,
                 4,
                 14,
-                13,
                 8,
+                13,
                 22
               ],
               "rawPresent": false,
@@ -19919,6 +20970,27 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.66"
+            }
+          ]
+        },
+        {
+          "seed": 2015,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "move into descendant",
+              "events": [
+                2,
+                3,
+                11,
+                15,
+                20,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             }
           ]
         },
@@ -19992,6 +21064,25 @@
           ]
         },
         {
+          "seed": 2066,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> explicit delete of an unseen branch",
+              "events": [
+                0,
+                7,
+                10,
+                21
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "explicit deletion of physical lineage/ancestor at 21,21,21"
+            }
+          ]
+        },
+        {
           "seed": 2073,
           "losses": [
             {
@@ -20006,8 +21097,8 @@
                 16,
                 20,
                 19,
-                18,
-                13
+                13,
+                18
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -20023,8 +21114,8 @@
                 12,
                 10,
                 19,
-                18,
-                13
+                13,
+                18
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -20069,7 +21160,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12,17,23,23"
+              "proof": "mover source and physical clone both lacked this token at 12,17,17,23,17,17,23"
             }
           ]
         },
@@ -20208,10 +21299,10 @@
                 17,
                 22,
                 23,
-                19,
                 8,
-                15,
-                1
+                19,
+                1,
+                15
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -20230,8 +21321,8 @@
                 1,
                 6,
                 8,
-                14,
                 15,
+                14,
                 5,
                 4
               ],
@@ -20263,8 +21354,8 @@
                 1,
                 6,
                 8,
-                14,
                 15,
+                14,
                 21,
                 5,
                 4
@@ -20286,9 +21377,9 @@
                 1,
                 7,
                 16,
-                23,
                 8,
-                17
+                17,
+                23
               ],
               "rawPresent": false,
               "synchronous": [
@@ -20399,6 +21490,7 @@
                 8,
                 10,
                 15,
+                18,
                 12,
                 7,
                 4,
@@ -20406,7 +21498,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "explicit deletion of physical lineage/ancestor at 15,15,15,12,12,12"
+              "proof": "explicit deletion of physical lineage/ancestor at 15,18,15,15,12,12,12"
             }
           ]
         },
@@ -20474,7 +21566,7 @@
             {
               "phase": 1,
               "token": "[[edit-4]]",
-              "category": "unclassified",
+              "category": "ID routing -> move versus unseen content",
               "events": [
                 5,
                 11,
@@ -20488,7 +21580,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "no positive causal predicate matched"
+              "proof": "mover source and physical clone both lacked this token at 11"
             },
             {
               "phase": 2,
@@ -20507,16 +21599,11 @@
             {
               "phase": 2,
               "token": "[[edit-4]]",
-              "category": "ID routing -> insert into concurrently pruned column",
+              "category": "ID routing -> move versus unseen content",
               "events": [
                 5,
                 11,
-                17,
-                20,
-                22,
                 0,
-                13,
-                3,
                 4
               ],
               "rawPresent": false,
@@ -20526,7 +21613,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.67"
+              "proof": "mover source and physical clone both lacked this token at 11"
             }
           ]
         },
@@ -20582,18 +21669,16 @@
             {
               "phase": 2,
               "token": "[[edit-21]]",
-              "category": "ID routing -> explicit delete of an unseen branch",
+              "category": "unclassified",
               "events": [
                 16,
-                23,
                 15,
-                14,
                 8,
                 21
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "explicit deletion of physical lineage/ancestor at 23,23"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -20617,7 +21702,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,10"
+              "proof": "mover source and physical clone both lacked this token at 7,10,10"
             },
             {
               "phase": 2,
@@ -20636,7 +21721,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,10"
+              "proof": "mover source and physical clone both lacked this token at 7,10,10"
             }
           ]
         },
@@ -20825,7 +21910,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,11,14,20,20,11,14,4"
+              "proof": "mover source and physical clone both lacked this token at 4,11,14,20,20,20,11,14,4"
             }
           ]
         },
@@ -20918,7 +22003,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -21142,8 +22227,8 @@
                 7,
                 8,
                 11,
-                17,
-                21
+                21,
+                17
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -21157,7 +22242,7 @@
             {
               "phase": 1,
               "token": "[[edit-14]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 8,
                 3,
@@ -21165,7 +22250,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 8"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 2,
@@ -21185,6 +22270,27 @@
           ]
         },
         {
+          "seed": 2457,
+          "losses": [
+            {
+              "phase": 2,
+              "token": "block:l",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                2,
+                7,
+                23,
+                21,
+                15,
+                1
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.33"
+            }
+          ]
+        },
+        {
           "seed": 2489,
           "losses": [
             {
@@ -21194,7 +22300,6 @@
               "events": [
                 7,
                 2,
-                6,
                 5
               ],
               "rawPresent": false,
@@ -21213,7 +22318,6 @@
               "events": [
                 7,
                 2,
-                6,
                 5
               ],
               "rawPresent": false,
@@ -21351,6 +22455,48 @@
             },
             {
               "phase": 2,
+              "token": "block:U",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                1,
+                3,
+                6,
+                8,
+                18,
+                23,
+                4,
+                10,
+                12,
+                17,
+                22
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.118"
+            },
+            {
+              "phase": 2,
+              "token": "block:y",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                1,
+                3,
+                6,
+                8,
+                18,
+                23,
+                4,
+                10,
+                12,
+                17,
+                22
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 22.118"
+            },
+            {
+              "phase": 2,
               "token": "block:b",
               "category": "ID routing -> explicit delete of an unseen branch",
               "events": [
@@ -21426,16 +22572,15 @@
             {
               "phase": 1,
               "token": "[[edit-9]]",
-              "category": "move versus unseen content",
+              "category": "unclassified",
               "events": [
                 13,
                 4,
-                0,
                 9
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 2,
@@ -21478,16 +22623,15 @@
             {
               "phase": 2,
               "token": "[[edit-9]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 13,
                 4,
-                0,
                 9
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -21663,7 +22807,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 13,14,13"
+              "proof": "mover source and physical clone both lacked this token at 13,14,14,13"
             },
             {
               "phase": 2,
@@ -21783,6 +22927,24 @@
               "category": "ID routing -> empty-layout normalization",
               "events": [
                 10
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 10,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "layout removed while every non-layout descendant token survived locally"
+            },
+            {
+              "phase": 1,
+              "token": "block:L",
+              "category": "ID routing -> empty-layout normalization",
+              "events": [
+                8,
+                10,
+                14
               ],
               "rawPresent": false,
               "synchronous": [
@@ -21998,6 +23160,49 @@
           ]
         },
         {
+          "seed": 2769,
+          "losses": [
+            {
+              "phase": 1,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                4,
+                5,
+                8,
+                7
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 8,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.70"
+            },
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                4,
+                5,
+                8,
+                7
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 8,
+                  "descendantTarget": false
+                }
+              ],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.70"
+            }
+          ]
+        },
+        {
           "seed": 2786,
           "losses": [
             {
@@ -22157,12 +23362,12 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 12"
+              "proof": "mover source and physical clone both lacked this token at 12,12"
             },
             {
               "phase": 1,
               "token": "[[edit-1]]",
-              "category": "move versus unseen content",
+              "category": "unclassified",
               "events": [
                 4,
                 9,
@@ -22177,7 +23382,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 12"
+              "proof": "no positive causal predicate matched"
             },
             {
               "phase": 1,
@@ -22200,12 +23405,11 @@
             {
               "phase": 2,
               "token": "[[edit-1]]",
-              "category": "ID routing -> insert into concurrently pruned column",
+              "category": "ID routing -> move versus unseen content",
               "events": [
                 4,
                 9,
                 12,
-                20,
                 23,
                 0,
                 1
@@ -22217,7 +23421,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.74"
+              "proof": "mover source and physical clone both lacked this token at 23,23"
             }
           ]
         },
@@ -22304,6 +23508,29 @@
             },
             {
               "phase": 2,
+              "token": "block:b",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                2,
+                5,
+                11,
+                14,
+                16,
+                20,
+                17,
+                4
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 17,
+                  "descendantTarget": true
+                }
+              ],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
               "token": "block:c",
               "category": "ID routing -> move into descendant",
               "events": [
@@ -22314,6 +23541,28 @@
               ],
               "rawPresent": false,
               "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
+            },
+            {
+              "phase": 2,
+              "token": "[[edit-8]]",
+              "category": "ID routing -> move into descendant",
+              "events": [
+                11,
+                14,
+                16,
+                20,
+                17,
+                5,
+                8
+              ],
+              "rawPresent": false,
+              "synchronous": [
+                {
+                  "step": 17,
+                  "descendantTarget": true
+                }
+              ],
               "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             },
             {
@@ -22354,7 +23603,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 0,5,16,23"
+              "proof": "mover source and physical clone both lacked this token at 0,5,16,16,23,16,16"
             },
             {
               "phase": 2,
@@ -22490,13 +23739,13 @@
                 1,
                 7,
                 6,
-                12,
                 19,
-                22
+                22,
+                12
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "explicit deletion of physical lineage/ancestor at 6,6,6,6,6,22"
+              "proof": "explicit deletion of physical lineage/ancestor at 6,22,22,6,6,6,6"
             }
           ]
         },
@@ -22521,7 +23770,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,13"
+              "proof": "mover source and physical clone both lacked this token at 7,13,13"
             },
             {
               "phase": 2,
@@ -22542,7 +23791,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 7,19,19,13,19"
+              "proof": "mover source and physical clone both lacked this token at 7,13,13,19,19,19"
             }
           ]
         },
@@ -22566,7 +23815,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,10"
+              "proof": "mover source and physical clone both lacked this token at 4,10,10"
             },
             {
               "phase": 2,
@@ -22588,7 +23837,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 4,10,16,18,21,16,16,21"
+              "proof": "mover source and physical clone both lacked this token at 4,10,10,16,18,21,21,16,16"
             }
           ]
         },
@@ -22909,7 +24158,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.0"
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 33.38"
             }
           ]
         }
@@ -24127,7 +25376,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 1,
@@ -24155,7 +25404,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14,17,23"
+              "proof": "mover source and physical clone both lacked this token at 14,14,17,23"
             },
             {
               "phase": 2,
@@ -24499,11 +25748,10 @@
             {
               "phase": 2,
               "token": "[[edit-14]]",
-              "category": "ID routing -> move versus unseen content",
+              "category": "unclassified",
               "events": [
                 17,
                 19,
-                20,
                 6,
                 14
               ],
@@ -24514,7 +25762,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 20"
+              "proof": "no positive causal predicate matched"
             }
           ]
         },
@@ -24628,7 +25876,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -25103,7 +26351,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 5,5,8,5"
+              "proof": "mover source and physical clone both lacked this token at 5,5,8,8,5"
             },
             {
               "phase": 2,
@@ -25122,7 +26370,7 @@
                   "descendantTarget": false
                 }
               ],
-              "proof": "mover source and physical clone both lacked this token at 5,5,8,5"
+              "proof": "mover source and physical clone both lacked this token at 5,5,8,8,5"
             }
           ]
         },
@@ -25536,7 +26784,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14"
+              "proof": "mover source and physical clone both lacked this token at 14,14"
             },
             {
               "phase": 1,
@@ -25564,7 +26812,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 14,17,23"
+              "proof": "mover source and physical clone both lacked this token at 14,14,17,23"
             },
             {
               "phase": 2,
@@ -25855,7 +27103,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 18"
+              "proof": "mover source and physical clone both lacked this token at 18,18"
             }
           ]
         },
@@ -25879,6 +27127,22 @@
                 }
               ],
               "proof": "no positive causal predicate matched"
+            },
+            {
+              "phase": 2,
+              "token": "block:r",
+              "category": "move into descendant",
+              "events": [
+                11,
+                12,
+                15,
+                22,
+                21,
+                14
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "physical lineage/ancestor deleted by an operation whose destination is inside its source"
             },
             {
               "phase": 2,
@@ -26016,8 +27280,8 @@
                 1,
                 14,
                 15,
-                12,
-                11
+                11,
+                12
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -26032,9 +27296,9 @@
                 1,
                 14,
                 15,
-                12,
                 20,
-                11
+                11,
+                12
               ],
               "rawPresent": false,
               "synchronous": [],
@@ -26308,7 +27572,7 @@
               ],
               "rawPresent": false,
               "synchronous": [],
-              "proof": "mover source and physical clone both lacked this token at 19"
+              "proof": "mover source and physical clone both lacked this token at 19,19"
             }
           ]
         },
@@ -26360,6 +27624,22 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.54"
+            },
+            {
+              "phase": 1,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                7,
+                8,
+                12,
+                14,
+                13,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.22"
             },
             {
               "phase": 1,
@@ -26453,6 +27733,22 @@
               "rawPresent": false,
               "synchronous": [],
               "proof": "new node inserted into a physical column concurrently normalized by another peer: 1.54"
+            },
+            {
+              "phase": 2,
+              "token": "block:x",
+              "category": "ID routing -> insert into concurrently pruned column",
+              "events": [
+                7,
+                8,
+                12,
+                14,
+                13,
+                15
+              ],
+              "rawPresent": false,
+              "synchronous": [],
+              "proof": "new node inserted into a physical column concurrently normalized by another peer: 11.22"
             },
             {
               "phase": 2,
@@ -27733,7 +29029,7 @@
         ],
         "16": [
           "11:U#0<5:U#0<seed:U>>",
-          "11:b#0<5:b#0<seed:b>>"
+          "11:b#0"
         ],
         "17": [
           "seed:T"
@@ -27756,11 +29052,11 @@
         ],
         "16": [
           "11:U#0<5:U#0<seed:U>>",
-          "11:b#0<5:b#0<seed:b>>"
+          "11:b#0"
         ],
         "17": [
           "seed:T",
-          "11:b#0<5:b#0<seed:b>>"
+          "11:b#0"
         ]
       },
       "minimality": "single-event deletion minimal; three quiescence checkpoints retained"
@@ -27878,5 +29174,5 @@
       "minimality": "single-event deletion minimal; three quiescence checkpoints retained"
     }
   },
-  "baseline": "891283e4451a97e34693b5cc89adfb9903612df7"
+  "baseline": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3"
 }

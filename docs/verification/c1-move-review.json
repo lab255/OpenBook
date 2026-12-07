@@ -1,7 +1,7 @@
 {
-  "round": 5,
+  "round": 6,
   "design": "Both copies remain visible. Every nonempty raw-ID family has exactly one original-ID holder: prefer an unaliased copy, then smallest insertion (client, clock). All-aliased families also elect a holder. Read-time identities remain pure; repair is default-off, explicitly enabled by writable editor hosts, and recomputed after undo alias restoration.",
-  "baseCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
+  "baseCommit": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3",
   "constituentMarker": {
     "key": "_c",
     "purpose": "deterministic concurrent creation true; legacy same-row shape also eligible; moves of deterministic cells set false",
@@ -17,11 +17,11 @@
       "blocks": 5000,
       "unrepairedBlocks": 5010,
       "samples": {
-        "main": 0.584,
-        "head": 0.576,
-        "head-unrepaired": 0.694
+        "main": 0.583,
+        "head": 0.582,
+        "head-unrepaired": 0.589
       },
-      "baseline": "891283e4451a97e34693b5cc89adfb9903612df7"
+      "baseline": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3"
     }
   },
   "viewer": "see c1-move-viewer.json",
@@ -360,5 +360,107 @@
       "new": "one remaining copy answers to original; both aliases still resolve",
       "reason": "explicit round-five nonempty-family original-ID invariant supersedes round-four test written on this branch"
     }
-  ]
+  ],
+  "round6": {
+    "permissions": "Only mounted writable BlockEditor acquires a lease. Present and History use the controller without a lease (History has a throwaway doc). App permission loading, failure and client switches deny repair until resolved. Server/MCP/export/viewer docs remain default-off.",
+    "coverageWrites": {
+      "matrix864": {
+        "off": 0,
+        "on": 40
+      },
+      "fuzz3000": {
+        "off": 0,
+        "on": 963
+      },
+      "review18": {
+        "off": 0,
+        "on": 76
+      }
+    },
+    "holderLimit": "C moves T; A moves T; C undoes, with synchronization between actions: original holder switches in 3/6 client orderings, while exactly one original holder remains. Pinned with reload, no new metadata.",
+    "independentReviewObservations": [
+      "Two synthetic void cells under duplicated rows share a projected ID: 2/12000 seeds.",
+      "Original holder can be a pre-existing hidden orphan cell with visible alias: 2/12000 seeds.",
+      "Movers gone: 32 observers write 32 batches, +1564 bytes."
+    ],
+    "mainMerge": "Merged, not rebased; saver.ts and all saver suites are byte-for-byte main.",
+    "differential": {
+      "fallbackWrites": 581,
+      "seedsPerVariant": 3000,
+      "replicas": "2\u20134",
+      "phases": 3,
+      "operationsPerPhase": 8,
+      "classifications": {
+        "ID routing -> empty-layout normalization": 39,
+        "ID routing -> move versus unseen content": 79,
+        "ID routing -> insert into concurrently pruned column": 133,
+        "insert into concurrently pruned column": 7,
+        "empty-layout normalization": 19,
+        "move versus unseen content": 3,
+        "ID routing -> move into descendant": 8,
+        "ID routing -> explicit delete of an unseen branch": 24
+      },
+      "variants": [
+        {
+          "deletes": false,
+          "fallback": false,
+          "headLosesMainKeeps": 78,
+          "mainLosesHeadKeeps": 237,
+          "operationErrorSeeds": 37
+        },
+        {
+          "deletes": true,
+          "fallback": false,
+          "headLosesMainKeeps": 62,
+          "mainLosesHeadKeeps": 209,
+          "operationErrorSeeds": 49
+        },
+        {
+          "deletes": false,
+          "fallback": true,
+          "headLosesMainKeeps": 10,
+          "mainLosesHeadKeeps": 21,
+          "operationErrorSeeds": 2
+        },
+        {
+          "deletes": true,
+          "fallback": true,
+          "headLosesMainKeeps": 5,
+          "mainLosesHeadKeeps": 15,
+          "operationErrorSeeds": 6
+        }
+      ]
+    },
+    "redGreen": {
+      "permissionBefore": {
+        "failed": 2,
+        "passed": 11
+      },
+      "classifierBefore": {
+        "failed": 3,
+        "passed": 1
+      },
+      "classifierAfter": {
+        "passed": 5,
+        "optInSkipped": 3
+      },
+      "targetedPermissionHolderLedgerAfter": {
+        "files": 4,
+        "passed": 53
+      },
+      "viewerModel": {
+        "files": 9,
+        "passed": 123
+      },
+      "serverFuzzIdentity": {
+        "files": 2,
+        "passed": 5
+      },
+      "largeMatrixFuzzReview": {
+        "files": 4,
+        "passed": 47
+      }
+    },
+    "viewer": "Exact main and head: 1942405 bytes, coordinate10030/10086,56B headroom. Initial34B attributed to test CSS scanning, removed; ledger untouched."
+  }
 }

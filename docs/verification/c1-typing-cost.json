@@ -3,9 +3,9 @@
   "blocks": 5000,
   "unrepairedBlocks": 5010,
   "samples": {
-    "main": 0.584,
-    "head": 0.576,
-    "head-unrepaired": 0.694
+    "main": 0.583,
+    "head": 0.582,
+    "head-unrepaired": 0.589
   },
-  "baseline": "891283e4451a97e34693b5cc89adfb9903612df7"
+  "baseline": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3"
 }

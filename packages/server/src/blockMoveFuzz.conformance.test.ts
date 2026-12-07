@@ -1,8 +1,8 @@
 import {expect, test} from 'vitest';
 import {runMoveFuzz, runOnlineIdentityFuzz} from '@book.dev/ui/verification';
 import {docToBlocksJSON} from './collabPersist';
-test('Q5 client and server projections agree across 3000 move fuzz seeds including tables and reloads', () => {
-  runMoveFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json));
+test('Q5 client and server projections agree across 3000 move fuzz seeds including tables and reloads', async () => {
+  await runMoveFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json));
 }, 120_000);
 
 test('Q5 legacy duplicate tables retain both grids with the same client/server identities', async () => {

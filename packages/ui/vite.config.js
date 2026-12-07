@@ -1,3 +1,4 @@
+import {c1CloneTrace} from './scripts/c1CloneTrace.mjs';
 //vite.config.js
 import {viewerModelDifferential} from "./scripts/viewerModelDifferential.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
@@ -16,7 +17,7 @@ const isWatch = process.argv.includes("--watch");
 const quickJSPackageRoot = realpathSync(resolve(__dirname, "node_modules/@jitl/quickjs-wasmfile-release-sync"));
 
 export default defineConfig ({
-  plugins: [motionBoundary("app"), viewerModelDifferential()],
+  plugins: [motionBoundary("app"), viewerModelDifferential(), c1CloneTrace()],
   define: {
     __OB_SAFE_EXPORT_VIEWER__: 'false',
   },

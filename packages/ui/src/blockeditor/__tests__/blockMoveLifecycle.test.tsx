@@ -112,3 +112,17 @@ test('R4 partitioned fallback appends at most one batch per observer per conflic
     await vi.advanceTimersByTimeAsync(10000);docs.forEach(d=>expect(d.getArray('_blockIds').length).toBe(8));
   } finally {docs.forEach(d=>d.destroy());raw.destroy();vi.useRealTimers();}
 });
+test('R6 Present plus a read-only editor never enables repair on the live document',async()=>{
+  const {PresentBlocks}=await import('../PresentBlocks');vi.useFakeTimers();const doc=conflict();doc.clientID=11;let writes=0;doc.on('update',()=>writes++);
+  try{render(<><BlockEditor doc={doc} readOnly/><PresentBlocks doc={doc} blocks={rootBlocks(doc).toArray()}/></>);await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});expect(writes).toBe(0);expect(doc.share.has('_blockIds')).toBe(false);}
+  finally{doc.destroy();vi.useRealTimers();}
+});
+test('R6 only a mounted editor with resolved permission owns the repair lease',async()=>{
+  const {PresentBlocks}=await import('../PresentBlocks');const {IdentityRepairPermission}=await import('../identityRepairHost');
+  vi.useFakeTimers();const doc=conflict();doc.clientID=11;let writes=0;doc.on('update',(_u:Uint8Array,origin:unknown)=>{if(origin==='block-identity')writes++;});
+  const content=(allowed:boolean,editor:boolean)=><IdentityRepairPermission.Provider value={allowed}>{editor&&<BlockEditor doc={doc}/>}<PresentBlocks doc={doc} blocks={rootBlocks(doc).toArray()}/></IdentityRepairPermission.Provider>;
+  try{const {rerender}=render(content(false,true));await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});expect(writes).toBe(0);
+    rerender(content(true,true));await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});expect(writes).toBe(1);
+    rerender(content(true,false));act(()=>{rootBlocks(doc).push([findBlock(doc,'a')!.block.clone()]);});const before=writes;await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});expect(writes).toBe(before);
+  }finally{doc.destroy();vi.useRealTimers();}
+});

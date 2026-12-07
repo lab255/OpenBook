@@ -1,4 +1,5 @@
 import {isPageTrashedError} from '@book.dev/sdk';
+import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import * as Y from 'yjs';
@@ -8,7 +9,6 @@ import {BlockEditor, type BlockEditorHandle, type LocalSelection} from '@/blocke
 import {
   createSeededDoc,
   decodeSnapshot,
-  setIdentityRepairWritable,
   encodeSnapshot,
   migrateLegacyBlocks,
   type BlockDocSnapshot,
@@ -158,10 +158,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // — see useCanWrite. Defaults writable, so the owner case never flashes locked.
   const canWrite = useCanWrite();
   const [doc, setDoc] = useState<Y.Doc | null>(null);
-  const identityPermission = useRef(canWrite);
-  identityPermission.current = canWrite;
-  if (doc) setIdentityRepairWritable(doc, canWrite);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed'>('idle');
+  const repairWritable = useCanWrite({defaultWritable: false});
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
   const loadedBinary = useRef<Uint8Array | null | undefined>(undefined);
@@ -204,9 +202,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         } catch { /* decodeSnapshot below preserves the JSON fallback */ }
       }
       if (snap?.blockdoc) {
-        const loaded = decodeSnapshot(snap.blockdoc as BlockDocSnapshot);
-        setIdentityRepairWritable(loaded, identityPermission.current);
-        setDoc(loaded);
+        setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;
       }
       const legacy = (snap?.editorjs as {blocks?: {type: string; data: Record<string, unknown>}[]} | undefined)?.blocks ?? [];
@@ -694,18 +690,20 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           >
             {doc && (
               <FormOriginContext.Provider value={formOriginUrl(pageId)}>
-                <BlockEditor
-                  doc={doc}
-                  readOnly={!canWrite}
-                  ariaLabel={title || 'Page content'}
-                  fullWidth={fullWidth}
-                  compact={hasDatabase}
-                  spellcheck={preferences.general.spellcheck}
-                  pageId={pageId}
-                  focusRef={editorRef}
-                  onLeaveToTitle={leaveToTitle}
-                  onSelectionChange={handleLocalSelection}
-                />
+                <IdentityRepairPermission.Provider value={repairWritable}>
+                  <BlockEditor
+                    doc={doc}
+                    readOnly={!canWrite}
+                    ariaLabel={title || 'Page content'}
+                    fullWidth={fullWidth}
+                    compact={hasDatabase}
+                    spellcheck={preferences.general.spellcheck}
+                    pageId={pageId}
+                    focusRef={editorRef}
+                    onLeaveToTitle={leaveToTitle}
+                    onSelectionChange={handleLocalSelection}
+                  />
+                </IdentityRepairPermission.Provider>
               </FormOriginContext.Provider>
             )}
             {doc && canWrite && <SharedGutter key={pageId} containerRef={editorWrapRef} />}

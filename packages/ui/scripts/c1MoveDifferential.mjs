@@ -20,6 +20,7 @@ try {
     const destination = `${root}/docs/verification/c1-move-differential.json`;
     writeFileSync(destination, `${JSON.stringify(result, null, 2)}\n`);
     process.stdout.write(`${JSON.stringify(result.summary, null, 2)}\nResults: ${destination}\n`);
+    if (run.status) process.stderr.write(output);
     process.exitCode = run.status || 0;
   }
 } finally { for (const path of [generated,resultFile]) try { unlinkSync(path); } catch { /* Already removed after an interrupted run. */ } }

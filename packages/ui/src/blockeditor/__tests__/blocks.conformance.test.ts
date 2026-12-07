@@ -3,11 +3,12 @@ import * as Y from 'yjs';
 import {exploreSchedules} from '@book.dev/verify';
 import {createSeededDoc, encodeSnapshot, docToJSON, migrateLegacyBlocks} from '../model';
 import {create, operations, type Op} from './blockFixtures';
-import {assertSame, assertStructure, binaryReload, duplicateIds, replay, schedules} from './replicaHarness';
+import {assertSame, assertStructure, binaryReload, duplicateIds, replay, replayWithRepair, schedules} from './replicaHarness';
 
 // CI: every ordered pair (12² × 6 = 864 schedules). Default: every
 // operation against itself or a text edit (23 × 6 = 138 schedules).
-test('C1/C2 two replicas, one operation each, complete schedules and prefix reloads', () => {
+test.each([false,true])('C1/C2 two replicas, one operation each, complete schedules and prefix reloads; repair=%s', async writable => {
+  let writes=0;
   const large = (globalThis as {process?: {env: Record<string, string | undefined>}}).process?.env.OPENBOOK_VERIFY_LARGE === '1';
   const start = performance.now();
   let count = 0;
@@ -15,7 +16,7 @@ test('C1/C2 two replicas, one operation each, complete schedules and prefix relo
     if (!large && b !== a && b !== 'text') continue;
     const histogram: Record<string, number> = {};
     for (const schedule of schedules([[a], [b]])) {
-      replay({checkRawLiveIds: true, schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
+      await (writable ? replayWithRepair : replay)({onIdentityRepair:()=>writes++, checkRawLiveIds: true, schedule, replicas: 2, create, local: (doc, op, r) => { operations[op](doc, r); },
         afterStep: docs => docs.forEach(doc => assertStructure(docToJSON(doc))),
         check: docs => {
           const duplicates = duplicateIds(docToJSON(docs[0]));
@@ -28,6 +29,8 @@ test('C1/C2 two replicas, one operation each, complete schedules and prefix relo
     expect(histogram, `C1-MOVE uniqueness for ${a}/${b}`).toEqual({'{}': 6});
   }
   expect(count).toBe(large ? 864 : 138);
+  if(writable)expect(writes).toBeGreaterThan(0);else expect(writes).toBe(0);
+  (globalThis as unknown as {process:{stdout:{write(s:string):void}}}).process.stdout.write(`C1_MATRIX_REPAIR writable=${writable} schedules=${count} writes=${writes}\n`);
   console.info(`C1/C2: ${count} schedules, unique identities in every pair, ${Math.round(performance.now() - start)}ms`);
 }, 60_000);
 

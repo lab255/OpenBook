@@ -1,3 +1,4 @@
+import {useIdentityRepairWriter} from './identityRepairHost';
 import {blockRenderKey} from './model';
 import {MeetingPageContext} from './meetingPageContext';
 import {meetingSummaryContainer} from './meetingSummaryBlocks';
@@ -248,6 +249,8 @@ export const BlockEditor: React.FC<{
    *  (Collab T5). Fired throttled (~10Hz) as the selection moves; null on blur. */
   onSelectionChange?: (selection: LocalSelection | null) => void;
 }> = ({doc, readOnly = false, ariaLabel, fullWidth = false, compact = false, spellcheck = true, pageId, focusRef, onLeaveToTitle, onSelectionChange}) => {
+  // Build-time constant: hook order is fixed separately in editor/viewer builds.
+  if (!__OB_SAFE_EXPORT_VIEWER__) useIdentityRepairWriter(doc, !readOnly);
   const editor = useBlockEditor(doc, readOnly);
   const rootRef = useRef<HTMLDivElement>(null);
   // React synthetic events from portaled descendants still traverse this

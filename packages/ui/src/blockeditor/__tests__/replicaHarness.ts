@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {resolvedBlocks} from '../model';
+import {resolvedBlocks, setIdentityRepairWritable} from '../model';
 import {expect} from 'vitest';
 import {replicaSchedules, type ReplicaSchedule} from '@book.dev/verify/replicas';
 import {decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type BlockJSON} from '../model';
@@ -101,7 +101,7 @@ export function schedules<Op>(operations: readonly (readonly Op[])[]): ReplicaSc
  * Each delivery applies each emitted update separately so observers see every
  * transaction, including repairs. Update groups can overtake, but updates
  * within one local operation remain in emission order. Reloads fork persisted bytes only. */
-export function replay<Op>(options: {
+interface ReplayOptions<Op> {
   schedule: ReplicaSchedule<Op>;
   create: (replica: number) => Y.Doc;
   replicas: number;
@@ -111,11 +111,22 @@ export function replay<Op>(options: {
   afterStep?: (docs: Y.Doc[]) => void;
   checkRawLiveIds?: boolean;
   check?: (docs: Y.Doc[]) => void;
-}): void {
+  onIdentityRepair?: () => void;
+}
+export function replay<Op>(options: ReplayOptions<Op>): void {
+  const steps = replaySteps(options); while (!steps.next().done) { /* Synchronous read-only schedule. */ }
+}
+export async function replayWithRepair<Op>(options: ReplayOptions<Op>): Promise<void> {
+  const steps = replaySteps({...options, prepare: docs => { docs.forEach(doc => setIdentityRepairWritable(doc, true)); options.prepare?.(docs); }});
+  while (!steps.next().done) {
+    await Promise.resolve(); await Promise.resolve();
+  }
+}
+function* replaySteps<Op>(options: ReplayOptions<Op>): Generator<void> {
   const docs = Array.from({length: options.replicas}, (_, r) => options.create(r));
   const repairs: Uint8Array[] = [];
   docs.forEach(doc => doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin === 'block-identity') repairs.push(update);
+    if (origin === 'block-identity') { repairs.push(update); options.onIdentityRepair?.(); }
   }));
   options.prepare?.(docs);
   const initialSnapshots = docs.map(encodeSnapshot);
@@ -146,6 +157,7 @@ export function replay<Op>(options: {
           Y.applyUpdate(docs[step.to], update, 'net');
         }
       }
+      yield;
       if (options.checkRawLiveIds) docs.forEach(assertNoHiddenLiveIds);
       options.afterStep?.(docs);
       if (options.schedule.reloadPoints.includes(index + 1)) reload();
@@ -153,12 +165,14 @@ export function replay<Op>(options: {
     // Original operation/delivery schedules are unchanged. Drain only newly
     // emitted identity-repair messages; never replay a dropped user message.
     docs.forEach(docToJSON);
+    yield;
     let repairsDelivered = 0;
     while (repairs.length) {
       if (++repairsDelivered > 1000) throw new Error('identity repair did not quiesce');
       const update = repairs.shift()!;
       docs.forEach(doc => Y.applyUpdate(doc, update, 'net'));
       docs.forEach(docToJSON);
+      yield;
     }
     for (const doc of docs) assertSame(docToJSON(doc), docToJSON(docs[0]), 'C1 final convergence');
     options.check?.(docs);

@@ -6,7 +6,8 @@ import {encodeSnapshot} from '../model';
 
 /** Reproducible offline moves, insertions and edits, including whole tables.
  * Table ordering operations retain their separately registered known violation. */
-export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, count = 3000): void {
+export async function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, count = 3000, writable = true): Promise<void> {
+  let writes=0;
   const seed = createSeededDoc([
     {id: 'T', type: 'togglelist', children: [{id: 'x', type: 'paragraph', text: 'x'}]},
     {id: 'U', type: 'togglelist', children: [{id: 'u', type: 'paragraph', text: 'u'}]},
@@ -17,7 +18,7 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
   for (let seedNumber = 1; seedNumber <= count; seedNumber++) {
     let state = seedNumber;
     const random = (n: number): number => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return (state >>> 0) % n; };
-    const docs = [10, 20].map(client => { const d = new Y.Doc(); Y.applyUpdate(d, bytes); d.clientID = client; return d; });
+    const docs = [10, 20].map(client => { const d = new Y.Doc(); Y.applyUpdate(d, bytes); d.clientID = client; setIdentityRepairWritable(d,writable); d.on('update',(_u:Uint8Array,origin:unknown)=>{if(origin==='block-identity')writes++;}); return d; });
     try {
       for (let step = 0; step < 8; step++) {
         const peer = random(2), doc = docs[peer];
@@ -33,14 +34,17 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
           if (text) text.insert(0, 'edit:');
         }
         docs.forEach(assertNoHiddenLiveIds);
+        await Promise.resolve(); await Promise.resolve();
       }
       const updates = docs.map(d => Y.encodeStateAsUpdate(d));
       const order = random(2) ? [1, 0] : [0, 1];
       for (const peer of order) Y.applyUpdate(docs[peer], updates[1 - peer]);
-      // Materialize on both peers, then deliver the concurrent identity writes.
-      docs.forEach(docToJSON);
-      const repairs = docs.map(d => Y.encodeStateAsUpdate(d));
-      for (const peer of order) Y.applyUpdate(docs[peer], repairs[1 - peer]);
+      // Flush the real deferred writer, exchange its updates, then fixed point.
+      for(let turn=0;turn<4;turn++){
+        docs.forEach(docToJSON);await Promise.resolve();await Promise.resolve();
+        const repairs=docs.map(d=>Y.encodeStateAsUpdate(d));
+        for(const peer of order)Y.applyUpdate(docs[peer],repairs[1-peer],'net');
+      }
       for (const doc of docs) {
         assertNoHiddenLiveIds(doc); assertStructure(docToJSON(doc));
         expect(docToJSON(doc), `seed ${seedNumber}`).toEqual(docToJSON(docs[0]));
@@ -52,6 +56,8 @@ export function runMoveFuzz(check?: (doc: Y.Doc, json: BlockJSON[]) => void, cou
     } catch (error) { throw new Error(`move fuzz seed ${seedNumber}: ${String(error)}`); }
     finally { docs.forEach(d => d.destroy()); }
   }
+  if(writable)expect(writes).toBeGreaterThan(0);else expect(writes).toBe(0);
+  (globalThis as unknown as {process:{stdout:{write(s:string):void}}}).process.stdout.write(`C1_MOVE_FUZZ writable=${writable} seeds=${count} writes=${writes}\n`);
 }
 
 /** Online identity lifetime: delivered conflict, optional further move, undo/redo,

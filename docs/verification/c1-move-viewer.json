@@ -1,6 +1,6 @@
 {
   "scope": "C1-MOVE export normalization keeps the viewer byte-for-byte unchanged from main",
-  "baselineCommit": "891283e4451a97e34693b5cc89adfb9903612df7",
+  "baselineCommit": "c8c9a83da4dc8d70078c6c1693e0ba4c8fdba7b3",
   "baselineRawBytes": 1942405,
   "finalRawBytes": 1942405,
   "baselineSha256": "60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4",
@@ -26,5 +26,7 @@
     "seeds": 300,
     "test": "blockMoveViewerDifferential.test.ts",
     "method": "shared SDK identity projection compared with the actual folded viewer model after the real exporter rebuild, including conflicting documents and reloads"
-  }
+  },
+  "nonMotionRemainingHeadroomBytes": 56,
+  "round6Attribution": "Exact origin/main sources, including tests and removal of branch-only source files, reproduce 1,942,405 bytes. Initial production-only substitution retained a new test block!==holder expression; Tailwind scanned it as block! and added 34 CSS bytes. Spacing that comparison removes the accidental rule. No #467 or C1 ledger row; allowance unchanged."
 }
