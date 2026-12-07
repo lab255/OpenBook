@@ -883,6 +883,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
   const pageFailure = (error: unknown) => {
     if (error instanceof PageToolError) return failure(`[${error.code}] ${error.message}`);
     const message = error instanceof Error ? error.message : String(error);
+    // A 400 or 403 from the server carries a message written for the caller (for
+    // example which ids an order may name, or to list again). Pass it through
+    // under the same bracketed code instead of replacing it.
+    const refusal = /^OpenBook request failed \((400|403)\b[^)]*\): ([\s\S]+)$/.exec(message);
+    if (refusal) return failure(`[${refusal[1] === '403' ? 'permission_denied' : 'invalid_input'}] ${refusal[2]}`);
     return /forbidden|permission|read.only|writer|unauthor/i.test(message)
       ? failure('[permission_denied] This instance does not allow page writes.')
       : failure('[invalid_input] The page operation could not be completed.');

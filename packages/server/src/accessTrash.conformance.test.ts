@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import * as Y from 'yjs';
 import { accessFixture, snapshot, type AccessFixture } from './testUtils/accessFixture';
 let f: AccessFixture;
@@ -102,7 +102,7 @@ test('A12 decision: move, trash, restore and purge preserve subtree semantics ac
   expect((await app.request(`/api/trash/${parent.id}`, { method: 'DELETE', headers: f.headers.writer })).status).toBe(204);
   expect((await f.store.decidePageAccess({ kind: 'user', verifiedVia: 'local', subject: 'local', issuer: '', name: 'local' }, child.id)).exists).toBe(false);
 });
-test('KNOWN VIOLATION A7-DIRECT suggest-mode PAT can remove pages and review items', async () => {
+test('A7-DIRECT suggest-mode PAT cannot remove pages or resolve/remove review items', async () => {
   const p = await f.page();
   await f.store.setPageAgentEdits(p.id, 'suggest');
   const headers = { 'Content-Type': 'application/json', ...f.headers['write-pat'] };
@@ -110,18 +110,20 @@ test('KNOWN VIOLATION A7-DIRECT suggest-mode PAT can remove pages and review ite
   const denied = await app.request(`/api/pages/${p.id}`, { method: 'PUT', headers, body: JSON.stringify({ id: p.id, data: snapshot }) });
   expect(denied.status).toBe(403);
   const deleted = await app.request(`/api/pages/${p.id}`, { method: 'DELETE', headers });
-  expect(deleted.status, 'A7-DIRECT counterexample disappeared: remove registry row and assert denial').toBe(204);
-  expect(await f.store.getPage(p.id)).toBeNull();
-  const restored = await app.request(`/api/pages/${p.id}/restore`, { method: 'POST', headers });
-  expect(restored.status, 'A7-DIRECT restore bypass disappeared: update registry').toBe(200);
+  expect(deleted.status).toBe(403);
   expect(await f.store.getPage(p.id)).not.toBeNull();
+  await f.store.deletePage(p.id);
+  const restored = await app.request(`/api/pages/${p.id}/restore`, { method: 'POST', headers });
+  expect(restored.status).toBe(403);
+  expect(await f.store.getPage(p.id)).toBeNull();
+  await f.store.restorePage(p.id);
   for (const authorKind of ['human', 'agent'] as const) {
     const commentResponse = await app.request(`/api/pages/${p.id}/comments`, {
       method: 'POST', headers, body: JSON.stringify({authorName: authorKind, body: []}),
     });
     expect(commentResponse.status).toBe(201);
     const comment = await commentResponse.json() as {id: string};
-    expect((await app.request(`/api/comments/${comment.id}`, { method: 'DELETE', headers })).status).toBe(204);
+    expect((await app.request(`/api/comments/${comment.id}`, { method: 'DELETE', headers })).status).toBe(403);
     const created = await app.request(`/api/pages/${p.id}/suggestions`, {
       method: 'POST', headers, body: JSON.stringify({
         authorKind, authorName: authorKind,
@@ -134,8 +136,8 @@ test('KNOWN VIOLATION A7-DIRECT suggest-mode PAT can remove pages and review ite
     };
     expect((await app.request(`/api/suggestions/${suggestion.id}`, {
       method: 'PATCH', headers, body: JSON.stringify({ status: 'accepted' }),
-    })).status).toBe(200);
-    expect((await app.request(`/api/suggestions/${suggestion.id}`, { method: 'DELETE', headers })).status).toBe(204);
+    })).status).toBe(403);
+    expect((await app.request(`/api/suggestions/${suggestion.id}`, { method: 'DELETE', headers })).status).toBe(403);
   }
 });
 test('KNOWN VIOLATION A7-MANAGED admission only: relay omits the snapshot write guard', async () => {
@@ -185,3 +187,60 @@ test('unclaimed PAT admin fallback is reachable only without the HTTP scope gate
     await store.close();
   }
 });
+
+// Token IDs are not persisted on review items: subject/issuer alone cannot prove
+// which of several tokens created an item. Withdrawal is therefore gated too.
+for (const actor of ['suggest-pat', 'direct-pat', 'human'] as const) {
+  test(`A7-DIRECT ${actor}: concurrent review mutations, trash/restore and durable reload`, async () => {
+    const page = await f.page();
+    await f.store.setPageAgentEdits(page.id, actor === 'direct-pat' ? 'direct' : 'suggest');
+    const headers = {'Content-Type': 'application/json', ...f.headers[actor === 'human' ? 'owner' : 'write-pat']};
+    const app = f.app();
+    const commentResponse = await app.request(`/api/pages/${page.id}/comments`, {
+      method: 'POST', headers, body: JSON.stringify({authorName: 'author', body: []}),
+    });
+    const comment = await commentResponse.json() as {id: string};
+    const suggestionResponse = await app.request(`/api/pages/${page.id}/suggestions`, {
+      method: 'POST', headers, body: JSON.stringify({authorName: 'author', authorKind: 'agent', kind: 'replace-text', target: {}, payload: {}}),
+    });
+    const suggestion = await suggestionResponse.json() as {id: string};
+    expect(commentResponse.status).toBe(201);
+    expect(suggestionResponse.status).toBe(201);
+    // Force overlap: both handlers load the same existing suggestion before either
+    // can resolve or delete it. These are real concurrent HTTP handler invocations.
+    const getSuggestion = f.store.getSuggestion.bind(f.store);
+    let arrivals = 0;
+    let release!: () => void;
+    const bothRead = new Promise<void>((r) => { release = r; });
+    const spy = vi.spyOn(f.store, 'getSuggestion').mockImplementation(async (id) => {
+      const result = await getSuggestion(id);
+      if (id === suggestion.id) {
+        if (++arrivals === 2) release();
+        await bothRead;
+      }
+      return result;
+    });
+    let patch: Response, deletion: Response;
+    try {
+      [patch, deletion] = await Promise.all([
+        app.request(`/api/suggestions/${suggestion.id}`, {method: 'PATCH', headers, body: JSON.stringify({status: 'rejected'})}),
+        app.request(`/api/suggestions/${suggestion.id}`, {method: 'DELETE', headers}),
+      ]);
+    } finally { spy.mockRestore(); }
+    const denied = actor === 'suggest-pat';
+    expect(deletion.status).toBe(denied ? 403 : 204);
+    // An admitted PATCH may race behind the delete and see no item remaining.
+    expect(denied ? [403] : [200, 404]).toContain(patch.status);
+    expect((await app.request(`/api/comments/${comment.id}`, {method: 'DELETE', headers})).status).toBe(denied ? 403 : 204);
+    expect((await app.request(`/api/pages/${page.id}`, {method: 'DELETE', headers})).status).toBe(denied ? 403 : 204);
+    const {PageStore} = await import('./store');
+    let reload = new PageStore(f.db);
+    expect(Boolean(await reload.getPage(page.id))).toBe(denied);
+    expect(Boolean(await reload.getComment(comment.id))).toBe(denied);
+    expect((await reload.getSuggestion(suggestion.id))?.status ?? null).toBe(denied ? 'open' : null);
+    if (denied) await f.store.deletePage(page.id);
+    expect((await app.request(`/api/pages/${page.id}/restore`, {method: 'POST', headers})).status).toBe(denied ? 403 : 200);
+    reload = new PageStore(f.db);
+    expect(Boolean(await reload.getPage(page.id))).toBe(!denied);
+  });
+}

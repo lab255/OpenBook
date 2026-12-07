@@ -16,10 +16,11 @@
 
 import {HTTPException} from 'hono/http-exception';
 import type {Context} from 'hono';
-import type {Decision, InstanceConfig, Principal} from '@book.dev/sdk';
+import type {AgentTokenScope, Decision, InstanceConfig, Principal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {EventGate, ListEvent, LiveEvent, PageEvent, RowsEvent} from './hub';
 import type {PageStore} from './store';
+import {isAgentApiEnabled} from './agentTokens';
 
 type Ctx = Context<AppEnv>;
 
@@ -187,6 +188,49 @@ export async function requireDbAccess(c: Ctx, store: PageStore, need: AccessNeed
   await requireAccess(c, store, need, db.pageId);
 }
 
+/** A PAT stream never treats its connection-time credential as a lasting grant.
+ * The durable read covers other processes; the listener closes local streams before
+ * revoke returns. Idle remote streams poll at most once a second, and a timer also
+ * closes at expiry. Any lookup failure terminates the stream (fail closed).
+ */
+export function watchAgentStream(
+  store: PageStore, principal: Principal, scope: AgentTokenScope | undefined, close: () => void,
+): {check: () => Promise<boolean>; dispose: () => void} {
+  if (principal.verifiedVia !== 'pat') return {check: async () => true, dispose: () => {}};
+  const id = principal.assertion?.kid;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const dispose = () => {
+    stopped = true;
+    clearTimeout(timer);
+    unsubscribe();
+  };
+  const terminate = () => { dispose(); close(); };
+  const unsubscribe = store.onAgentTokenRevoked((revoked) => { if (revoked === id) terminate(); });
+  const check = async (): Promise<boolean> => {
+    if (stopped) return false;
+    try {
+      const row = id ? await store.getStreamAgentToken(id) : null;
+      const expires = row?.expiresAt ? new Date(row.expiresAt).getTime() : Infinity;
+      if (!row || row.revoked || expires <= Date.now() || row.subject !== principal.subject
+        || row.issuer !== principal.issuer || (scope !== undefined && row.scope !== scope)
+        || !(await isAgentApiEnabled(store))) {
+        terminate();
+        return false;
+      }
+      if (stopped) return false;
+      clearTimeout(timer);
+      timer = setTimeout(() => { void check(); }, Math.max(1, Math.min(1000, expires - Date.now())));
+      timer.unref?.();
+      return true;
+    } catch {
+      terminate();
+      return false;
+    }
+  };
+  return {check, dispose};
+}
+
 /**
  * Per-subscriber {@link EventGate}s for the live channels (S4). Each filters an
  * outbound event against the connection's principal: list/firehose frames drop
@@ -197,7 +241,7 @@ export async function requireDbAccess(c: Ctx, store: PageStore, need: AccessNeed
  * firehose, even tombstones are discovery-gated because their ids disclose an
  * unlisted page's existence (UP-2).
  */
-export function streamGates(store: PageStore, principal: Principal): {
+export function streamGates(store: PageStore, principal: Principal, credentialCheck: () => Promise<boolean> = async () => true): {
   list: EventGate<ListEvent>;
   page: EventGate<PageEvent>;
   live: EventGate<LiveEvent>;
@@ -241,15 +285,20 @@ export function streamGates(store: PageStore, principal: Principal): {
   const canListPageCached = (pageId: string): Promise<boolean> =>
     pageDecisionCached(listCache, pageId, (id) => store.canListPage(principal, id));
 
+  const guard = <E>(gate: EventGate<E>): EventGate<E> => async (event) => {
+    if (!(await credentialCheck())) return null;
+    const result = await gate(event);
+    return (await credentialCheck()) ? result : null;
+  };
   return {
-    list: async (event) => ({type: 'list', pages: await store.filterReadablePages(principal, event.pages)}),
-    page: async (event) =>
-      event.type === 'deleted' ? event : (await canReadPageCached(event.page.id)) ? event : null,
-    rowsFor: (databaseId) => async (event) =>
+    list: guard<ListEvent>(async (event) => ({type: 'list', pages: await store.filterReadablePages(principal, event.pages)})),
+    page: guard<PageEvent>(async (event) =>
+      event.type === 'deleted' ? event : (await canReadPageCached(event.page.id)) ? event : null),
+    rowsFor: (databaseId) => guard<RowsEvent>(async (event) =>
       (await store.canReadDatabase(principal, databaseId))
         ? {type: 'rows', rows: await store.filterReadableRows(principal, event.rows)}
-        : null,
-    live: async (event) => {
+        : null),
+    live: guard<LiveEvent>(async (event) => {
       switch (event.type) {
       case 'list':
         return {type: 'list', pages: await store.filterReadablePages(principal, event.pages)};
@@ -272,6 +321,6 @@ export function streamGates(store: PageStore, principal: Principal): {
         // cannot disclose that page to unrelated firehose subscribers.
         return (await canListPageCached(event.pageId)) ? event : null;
       }
-    },
+    }),
   };
 }
