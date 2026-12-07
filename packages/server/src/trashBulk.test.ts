@@ -56,8 +56,9 @@ for (const size of [2000, 10000, 30000]) test(`${size} separate roots purge in a
     const ms = performance.now() - start;
     process.stdout.write(`Separate roots ${size}: main ${main.toFixed(1)}ms; current ${ms.toFixed(1)}ms\n`);
     expect(ms).toBeLessThan(main * 5);
-    // Corrected local 2k/10k/30k measurements: 113/512/1518 ms.
-    expect(ms).toBeLessThan(({2000:113,10000:512,30000:1518}[size] ?? 0) * 3);
+    // Recorded CI maxima across three runs: 342.89/1302.8/3715.4 ms.
+    // Keep 2x headroom; the independent 5x same-run baseline above remains.
+    expect(ms).toBeLessThan(({2000:343,10000:1303,30000:3716}[size] ?? 0) * 2);
     expect(await perf.query('SELECT id FROM pages')).toEqual([]);
   } finally {await perf.close();}
 }, 120000);
