@@ -1,4 +1,4 @@
-import {legacyAgentRestore, legacyLiveDependency, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
+import {liveRestoreNoop, legacyAgentRestore, legacyLiveDependency, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterAll, beforeAll, expect, test} from 'vitest';
 import {accessFixture, ISS, type AccessFixture} from './testUtils/accessFixture';
 import {trashAgentShape, trashAgentShapes, type TrashAgentShape} from './testUtils/trashAgentShapes';
@@ -54,4 +54,9 @@ for (const shape of legacyRestoreShapes) test(`legacy live ${shape}: trash is ga
   // Legacy direct policy cannot let the dependent escape its trashed ancestry.
   await f.db.query('UPDATE pages SET agent_edits = \'direct\' WHERE id = $1', [leaf.id]);
   await expect(f.store.movePage(leaf.id, destination.id, [], token)).rejects.toMatchObject({code: 'page-trashed'});
+});
+
+test('live root with suggest descendant restores as main’s exact 404', async () => {
+  const isolated = await accessFixture();
+  try {await liveRestoreNoop(isolated.store, isolated.db);} finally {await isolated.close();}
 });

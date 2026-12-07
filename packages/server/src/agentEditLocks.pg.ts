@@ -1,4 +1,4 @@
-import {legacyAgentRestore, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
+import {liveRestoreNoop, legacyAgentRestore, legacyRestoreShapes} from './testUtils/legacyAgentRestore';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type Principal} from '@book.dev/sdk';
 import type {Db} from './db';
@@ -34,6 +34,8 @@ describe.skipIf(url === null)('PAT affected-set locking on real Postgres', () =>
   let fixture: ProvisionedPostgresDb;
   beforeEach(async () => { fixture = await provisionPostgres(url!, 'ob_cwd11_'); });
   afterEach(async () => { await fixture?.destroy(); });
+
+  test('live root with suggest descendant restores as main’s exact 404', () => liveRestoreNoop(new PageStore(fixture.db), fixture.db));
 
   for (const shape of legacyRestoreShapes) test(`legacy live ${shape} protects token restore`, () => legacyAgentRestore(new PageStore(fixture.db), fixture.db, shape, token));
 

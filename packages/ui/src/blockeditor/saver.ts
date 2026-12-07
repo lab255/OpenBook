@@ -327,6 +327,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           refreshStatus();
           return; // Neither repair nor seed-only backoff applies to trash.
         }
+        if (probe && checkpoint.trashEpoch === trashEpoch) {
+          // A transport failure cannot confirm trash. Leave suspension and let
+          // the unchanged ordinary retry policy below decide the next attempt.
+          checkpoint.trashed = false;
+          lastBusy = false; // Publish pending again to replace the trash label.
+        }
         // Seed-only flushes have no user work behind them, just like repairs.
         if (!state.fresh) {
           checkpoint.failures++;

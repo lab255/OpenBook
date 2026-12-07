@@ -87,3 +87,31 @@ test('suspended rebind arms one probe and departure cancels the recurring probe'
     await h.tick(600000); expect(h.puts).toHaveLength(departed);
   } finally {h.disconnect(); h.destroy();}
 });
+
+for (const repair of [false, true]) test(`a restored page's failed probe resumes ordinary retries, repair=${repair}`, async () => {
+  begin();
+  let status = 'saved';
+  const h = await harness((doc, awareness, options) => connectPageSaver(doc, awareness, {...options,
+    onPending() {status = 'saving'; options.onPending?.();},
+    onPersisted() {status = 'saved'; options.onPersisted?.();},
+    onTrashed() {status = 'trashed'; options.onTrashed?.();},
+  }));
+  try {
+    if (repair) {h.edit('durable'); await h.tick(600); h.overwrite();}
+    else h.edit('unsaved');
+    h.trashed = true; await h.tick(600);
+    expect(status).toBe('trashed');
+    const count = h.puts.length;
+    h.trashed = false; h.rejectNext = true;
+    await h.tick(60000);
+    expect(h.puts).toHaveLength(count + 1);
+    expect(h.puts[h.puts.length - 1]?.rejected).toBe(Date.now());
+    expect(status).toBe('saving'); // Connectivity failure cannot assert trash state.
+    const retryMs = repair ? 1200 : 600; // Main's unchanged retry/backoff policy.
+    await h.tick(retryMs - 1); expect(h.puts).toHaveLength(count + 1);
+    await h.tick(1); expect(h.puts).toHaveLength(count + 2);
+    expect(sameState(h.doc, h.durable)).toBe(true);
+    expect(status).toBe('saved');
+    await h.tick(120000); expect(h.puts).toHaveLength(count + 2);
+  } finally {h.disconnect(); h.destroy();}
+});

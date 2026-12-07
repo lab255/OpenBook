@@ -33,3 +33,27 @@ export async function legacyAgentRestore(store: PageStore, db: Db, shape: typeof
   expect(await store.restorePage(parent.id, token)).not.toBeNull();
   expect(await store.renamePage(leaf.id, 'restored')).not.toBeNull();
 }
+
+/** Drive the real HTTP restore route against either backend. */
+export async function liveRestoreNoop(store: PageStore, db: Db): Promise<void> {
+  const {createApp} = await import('../app');
+  const {IdentityService} = await import('../instanceConfig');
+  const {generateAgentToken} = await import('../agentTokens');
+  const subject = (await store.getInstanceConfig()).ownerSubject ?? 'https://verify.example#owner';
+  const issuer = subject.split('#')[0];
+  await store.updateInstanceConfig({ownerSubject: subject, agentEdits: 'direct', trustedIssuers: [{issuer, jwks: {keys: []}}]});
+  await store.setSetting('agentApi', {enabled: true});
+  const {token, hash, preview} = generateAgentToken();
+  await store.createAgentToken({name: 'live restore', tokenHash: hash, preview, subject, issuer, scope: 'write', createdBy: 'test', expiresAt: null});
+  const parent = await store.upsertPage({data: emptyPageSnapshot()});
+  const child = await store.upsertPage({parentId: parent.id, data: emptyPageSnapshot()});
+  await store.setPageAgentEdits(child.id, 'suggest');
+  const state = () => db.query('SELECT * FROM pages ORDER BY id');
+  const before = await state();
+  const response = await createApp(store, undefined, undefined, {identity: new IdentityService(store)}).request(`/api/pages/${parent.id}/restore`, {
+    method: 'POST', headers: {Authorization: `Bearer ${token}`},
+  });
+  expect(response.status).toBe(404);
+  expect(await response.text()).toBe('{"error":"page not found in trash"}');
+  expect(await state()).toEqual(before);
+}

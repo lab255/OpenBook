@@ -265,6 +265,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build SDK dependency
         run: pnpm --filter @book.dev/sdk run build
+      - name: Build MCP dependency for real-route Postgres tests
+        run: pnpm --filter @book.dev/mcp run build
       - name: Exercise deterministic write races on real Postgres
         run: pnpm --filter @book.dev/server run test:pg
 

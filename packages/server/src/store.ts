@@ -3235,7 +3235,10 @@ export class PageStore {
       const candidates = restoring ? await this.dependencyIdsTx(tx, [id], id) : pages;
       // Restoring the batch also re-enables live descendants left by legacy
       // writes or existing-content imports. Their policy must be checked too.
-      const liveDependents = restoring ? await this.dependencyIdsTx(tx, candidates) : pages;
+      // A live root is a no-op restore (404), even with suggest descendants.
+      const trashedCandidates = restoring ? await tx.query<{id: string}>(
+        'SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL', [candidates]) : [];
+      const liveDependents = restoring ? await this.dependencyIdsTx(tx, trashedCandidates.map(p => p.id)) : pages;
       const policy = await tx.query<{id: string}>(
         `SELECT id FROM pages WHERE (id = ANY($1::uuid[]) AND $2::boolean AND deleted_at IS NOT NULL)
           OR (id = ANY($3::uuid[]) AND deleted_at IS NULL)`, [candidates, restoring, liveDependents]);
