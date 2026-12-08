@@ -223,7 +223,7 @@ Imports/restores canonicalise JSON before identity/exactness checks, ignoring a 
 binary island: JSON wins. String text, empty attrs/props, missing editor/v and physical table
 order normalize. Unknown **block-level** keys are preserved in a server-projected CRDT root
 (`_blockJsonExtras`) that travels in binary updates even through older renderers; main
-preserves those keys too. Unknown blockdoc envelope keys remain ignored. Id-less import
+preserves those keys too. An identical legacy import remains a no-op; if its unknown fields existed only in JSON, the next real binary save hydrates them before regenerating JSON. Unknown blockdoc envelope keys remain ignored. Id-less import
 IDs follow page ID and structural position, not a content hash, so editing one block
 retains other identities and unsaved typing. Explicit IDs win. Reordering id-less blocks
 still has positional identity semantics; provide IDs for logical moves. Missing usable

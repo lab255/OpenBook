@@ -268,6 +268,13 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       if (covers(stored, sent)) return {...incoming, editor: 'blocks', blockdoc: prior.data.blockdoc};
       doc = new Y.Doc();
       Y.applyUpdate(doc, covers(sent, stored) ? sentBytes : Y.mergeUpdates([storedBytes, sentBytes]));
+      // Main could store forward-compatible JSON fields outside its binary.
+      // Identical imports remain no-ops; hydrate that legacy metadata on the
+      // next actual content save before regenerating JSON from the union.
+      if (!doc.share.has('_blockJsonExtras')) {
+        const blocks = (prior.data.blockdoc as {blocks?: ServerBlockJSON[]})?.blocks;
+        if (blocks) patchBlockJsonExtras(doc, blocks);
+      }
       return {...incoming, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)};
     }
     if (replace) {

@@ -30,6 +30,21 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       }finally{d.destroy();}
     }
   });
+  test('N4 an identical import of legacy JSON-only extra fields retains them on the next binary save',async()=>{
+    const doc=makeDoc('base');
+    try{
+      const p=await store.upsertPage({data:snap(doc)}),data=JSON.parse(JSON.stringify(p.data));
+      data.blockdoc.blocks[0].future={keep:true};
+      await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[p.id,JSON.stringify(data)]);
+      const legacy=(await store.getPage(p.id))!;
+      const imported=(await store.importBookPage(legacy,'9999')).page;
+      expect(imported.rev).toBe(legacy.rev);
+      (doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0,'edit ');
+      await store.upsertPage({...imported,data:snap(doc),expectedRev:imported.rev});
+      const fresh=(await new PageStore(db).getPage(p.id))!;
+      expect((fresh.data.blockdoc as {blocks:Record<string,unknown>[]}).blocks[0].future).toEqual({keep:true});
+    }finally{doc.destroy();}
+  });
   test('N4 id-less imports keep identities and other-block typing across content edits',async()=>{
     const p=await store.upsertPage({data:emptyPageSnapshot()});let ids:string[]|undefined,baseRev:number|undefined;
     const peer=new Y.Doc();

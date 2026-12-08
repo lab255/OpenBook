@@ -7,8 +7,8 @@ const known = new Set(['id','type','text','props','children','_a','_c']);
 export function patchBlockJsonExtras(doc:Y.Doc, blocks:ServerBlockJSON[]):void {
   const entries=new Map<string,Record<string,unknown>>();
   const walk=(list:ServerBlockJSON[])=>{for(const block of list){
-    const extra=Object.fromEntries(Object.entries(block).filter(([key])=>!known.has(key)));
-    if(Object.keys(extra).length)entries.set(block.id,extra);
+    const fields=Object.entries(block).filter(([key])=>!known.has(key));
+    if(fields.length)entries.set(block.id,Object.fromEntries(fields));
     if(block.children)walk(block.children);
   }};walk(blocks);
   if(!entries.size&&!doc.share.has('_blockJsonExtras'))return;
