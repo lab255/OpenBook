@@ -106,6 +106,8 @@ jobs:
         env:
           OPENBOOK_VERIFY_LARGE: "1"
         run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/saver.acceptance.test.ts src/blockeditor/__tests__/saver.transport.test.ts --maxWorkers=2
+      - name: Build MCP dependency for real-route projection tests
+        run: pnpm --filter @book.dev/mcp run build
       - name: Server/client projection and binary reload parity
         run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts src/projectionParity.test.ts src/projectionPersistence.test.ts --maxWorkers=1
 
