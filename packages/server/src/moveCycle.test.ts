@@ -125,3 +125,10 @@ for (const pat of [false, true]) for (const count of [2, 3]) for (const reverse 
       await Promise.allSettled([...(first ? [first] : []), ...rest]); await db.close();
     }
   });
+
+test('W3 move lock cost and unchanged ordinary-save SQL against main', async () => {
+  const {moveLockCost} = await import('./testUtils/moveCycle');
+  const db = await PgliteDb.create('memory://');
+  try {await new PageStore(db).migrate(); await moveLockCost(db, 'PGlite');}
+  finally {await db.close();}
+});

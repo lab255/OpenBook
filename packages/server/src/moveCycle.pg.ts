@@ -4,7 +4,7 @@ import type {Db} from './dbCore';
 import {PageStore} from './store';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
-import {assertMainMoveBaseline, mainMoveDb, persistedForest} from './testUtils/moveCycle';
+import {assertMainMoveBaseline, mainMoveDb, persistedForest, moveLockCost} from './testUtils/moveCycle';
 const url = externalPgUrl();
 const token: Principal = {kind: 'user', name: 'owner', subject: 'https://verify.example#owner', issuer: 'https://verify.example', verifiedVia: 'pat'};
 async function until(check: () => Promise<boolean>, label: string) {
@@ -17,6 +17,37 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
   let f: ProvisionedPostgresDb;
   beforeEach(async () => {f = await provisionPostgres(url!, 'ob_cwd11_');});
   afterEach(async () => {await f?.destroy();});
+  test('move lock cost and unchanged ordinary-save SQL against main', () => moveLockCost(f.db, 'Postgres'));
+  for (const baseline of [true, false]) test(`${baseline ? 'main' : 'head'} move decision versus ordinary save of moved page`, async () => {
+    const setup = new PageStore(f.db);
+    const page = await setup.upsertPage({data: emptyPageSnapshot()}), parent = await setup.upsertPage({data: emptyPageSnapshot()});
+    const [moving, saving] = await f.participants(2);
+    const movePid = (await moving.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid;
+    const savePid = (await saving.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid;
+    const barrier = createBarrier(2), faults: unknown[] = [];
+    let paused = false, saved = false;
+    const mover = new PageStore(withQueryBarrier(baseline ? mainMoveDb(moving) : moving, {
+      barrier, harnessFaults: faults, rendezvous: 'after-query', rendezvousTimeoutMs: 15000,
+      matches: sql => {if (paused || !sql.includes('SELECT id FROM subtree WHERE id = $2')) return false; paused = true; return true;},
+    }));
+    const move = mover.movePage(page.id, parent.id, []);
+    let save: ReturnType<PageStore['upsertPage']> | undefined;
+    try {
+      await until(async () => barrier.arrived === 1, 'move cycle decision held');
+      save = new PageStore(saving).upsertPage({id: page.id, name: 'saved-during-move', data: emptyPageSnapshot()}).then(page => {saved = true; return page;});
+      if (baseline) await until(async () => saved, 'main save can commit before the move UPDATE');
+      else {
+        await until(async () => (await f.db.query<{blockers: number[]}>('SELECT pg_blocking_pids($1) AS blockers', [savePid]))[0].blockers.includes(movePid), 'new move decision excludes a same-page save');
+        expect(saved).toBe(false);
+      }
+    } finally {
+      while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();
+      await Promise.allSettled([move, ...(save ? [save] : [])]);
+    }
+    await move; await save;
+    expect(faults).toEqual([]);
+    expect((await new PageStore(f.db).getPage(page.id))?.name).toBe('saved-during-move');
+  });
   // Baseline runs first in this suite. The SQL mutation is verified against the
   // entire pinned main method, not inferred from a simulated tree.
   for (const baseline of [true, false]) for (const principal of ['human', 'token'] as const)

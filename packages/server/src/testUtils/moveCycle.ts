@@ -38,3 +38,38 @@ export async function persistedForest(db: Db): Promise<boolean> {
   for (const row of rows) expect((await fresh.getPage(row.id))?.parentId ?? null).toBe(row.parent_id);
   return true;
 }
+
+/** Diagnostic same-run cost, never a wall-clock CI gate. Saves use exactly the
+ * same SQL on both sides; the only move difference is the source-row lock. */
+export async function moveLockCost(db: Db, backend: string): Promise<void> {
+  const {emptyPageSnapshot} = await import('@book.dev/sdk');
+  const samples = {main: {move: [] as number[], save: [] as number[]}, head: {move: [] as number[], save: [] as number[]}};
+  const traces: string[][] = [];
+  for (let trial = 0; trial < 3; trial++) for (const kind of (trial % 2 ? ['head', 'main'] : ['main', 'head']) as Array<'main' | 'head'>) {
+    const trace: string[] = [];
+    let recording = false;
+    const record = (inner: Db): Db => ({
+      query: (sql, params) => {if (recording) trace.push(sql); return inner.query(sql, params);},
+      begin: (fn, options) => inner.begin(tx => fn(record(tx)), options), close: () => inner.close(),
+    });
+    const store = new PageStore(record(kind === 'main' ? mainMoveDb(db) : db));
+    const parent = await store.upsertPage({data: emptyPageSnapshot()});
+    const page = await store.upsertPage({data: emptyPageSnapshot()});
+    for (const operation of ['move', 'save'] as const) {
+      const start = performance.now();
+      for (let i = 0; i < 30; i++) {
+        if (operation === 'move') await store.movePage(page.id, i % 2 ? null : parent.id, []);
+        else await store.upsertPage({id: page.id, name: `save-${i}`, data: emptyPageSnapshot()});
+      }
+      samples[kind][operation].push((performance.now() - start) / 30);
+    }
+    recording = true;
+    await store.upsertPage({id: page.id, name: 'trace-save', data: emptyPageSnapshot()});
+    traces.push(trace);
+  }
+  for (const trace of traces) expect(trace).toEqual(traces[0]);
+  const median = (values: number[]) => [...values].sort((a, b) => a - b)[1];
+  console.info('MOVE LOCK COST', JSON.stringify({backend, unit: 'ms per operation; median of 3 × 30',
+    main: {move: median(samples.main.move), save: median(samples.main.save)},
+    head: {move: median(samples.head.move), save: median(samples.head.save)}, saveSqlIdentical: true}));
+}

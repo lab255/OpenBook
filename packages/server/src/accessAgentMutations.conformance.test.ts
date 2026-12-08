@@ -81,7 +81,7 @@ for (const operation of ['trash', 'restore', 'order'] as const) {
             // To participate in restore, the concurrently attached child must
             // belong to the root's trash batch, exactly as the operation defines it.
             if (change === 'reparent') await fixture.db.query(
-              'UPDATE pages SET deleted_at = (SELECT deleted_at FROM pages WHERE id = $1) WHERE id = $2', [parent.id, child.id],
+              'UPDATE pages SET (deleted_at, trash_batch_id) = (SELECT deleted_at, trash_batch_id FROM pages WHERE id = $1) WHERE id = $2', [parent.id, child.id],
             );
           }
           let policyRead = false;
