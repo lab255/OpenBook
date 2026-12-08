@@ -106,6 +106,10 @@ jobs:
         env:
           OPENBOOK_VERIFY_LARGE: "1"
         run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/saver.acceptance.test.ts src/blockeditor/__tests__/saver.transport.test.ts --maxWorkers=2
+      - name: Large revisioned page-write corpus (PGlite)
+        env:
+          OPENBOOK_VERIFY_LARGE: "1"
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageContent.test.ts --maxWorkers=1
       - name: Server/client projection and binary reload parity
         run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts --maxWorkers=1
 

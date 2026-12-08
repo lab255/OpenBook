@@ -1,3 +1,5 @@
+import {mergePageContent} from './pageContent';
+import {PageRevisionConflictError} from '@book.dev/sdk';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
 import * as Y from 'yjs';
@@ -159,6 +161,8 @@ export class BackupFormatError extends Error {
 /** Raw row shape returned by the database. */
 interface PageRow {
   id: string;
+  rev?: number | string;
+  content_epoch?: number | string;
   name: string | null;
   // JSONB comes back parsed (object) from some drivers and as a string from
   // others (e.g. over the wire), so accept both.
@@ -408,6 +412,7 @@ const agentTokenMetaFromRow = (row: AgentTokenDbRow): AgentTokenMeta => ({
 
 const metaFromRow = (row: PageRow): PageMeta => ({
   id: row.id,
+  rev: Number(row.rev),
   name: row.name,
   listed: row.listed ?? undefined,
   icon: row.icon ?? null,
@@ -420,6 +425,8 @@ const metaFromRow = (row: PageRow): PageMeta => ({
 
 const pageFromRow = (row: PageRow): StoredPage => ({
   id: row.id,
+  rev: Number(row.rev),
+  contentEpoch: Number(row.content_epoch),
   name: row.name,
   data: parseSnapshot(row.data),
   hostedDatabaseId: row.hosted_database_id ?? null,
@@ -509,7 +516,7 @@ const stripConflictSuffix = (name: string): string => {
 
 // Column list for a full page fetch, including the hosted-database join.
 const PAGE_COLUMNS =
-  'p.id, p.name, p.data, p.database_id, p.parent_id, p.properties, p.deleted_at, p.position, p.created_at, p.updated_at, ' +
+  'p.id, p.rev, p.content_epoch, p.name, p.data, p.database_id, p.parent_id, p.properties, p.deleted_at, p.position, p.created_at, p.updated_at, ' +
   'd.id AS hosted_database_id';
 // The sidebar listing key. Shared by `listPages` and the token move plan so the
 // predicted order can never drift from the real one (µs `created_at`, no id tie-break).
@@ -1022,6 +1029,7 @@ export class PageStore {
       ledgerIdsCache: undefined,
     },
     private readonly agentRetryOwned = false,
+    private readonly requireJsonRevision = false,
   ) {}
 
   /**
@@ -1117,7 +1125,7 @@ export class PageStore {
             return capturedIdempotencyOutcome<T>(request, prior[0]);
           }
 
-          const response = await execute(new PageStore(tx, this.sharedState));
+          const response = await execute(new PageStore(tx, this.sharedState, false, this.requireJsonRevision));
           if (!Number.isInteger(response.status) || response.status < 200 || response.status > 299) {
             throw new UnretainedIdempotencyResponse(response);
           }
@@ -1385,7 +1393,7 @@ export class PageStore {
    */
   async listPages(): Promise<PageMeta[]> {
     const rows = await this.db.query<PageRow>(
-      `SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
+      `SELECT p.id, p.rev, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
               (p.properties->>'sys_icon') AS icon
        FROM ${PAGE_FROM}
        WHERE p.database_id IS NULL AND p.deleted_at IS NULL
@@ -2348,10 +2356,10 @@ export class PageStore {
         `INSERT INTO pages (id, name, data, properties, position, created_at, updated_at)
          VALUES ($1, $2, $3::jsonb, $4::jsonb, COALESCE($6, 0), $5, now())
          ON CONFLICT (id) DO UPDATE SET
-           name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties,
+           name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties, content_epoch = -1,
            position = COALESCE($6, pages.position),
            deleted_at = NULL, updated_at = now()`,
-        [p.id, name, JSON.stringify(p.data), JSON.stringify(p.properties ?? {}), p.createdAt, position],
+        [p.id, name, JSON.stringify(existing.length ? mergePageContent(p, p.data, true) : p.data), JSON.stringify(p.properties ?? {}), p.createdAt, position],
       );
     }
     for (const d of databases) {
@@ -2451,7 +2459,7 @@ export class PageStore {
     return this.pageWriteTx(async (tx) => {
       await this.assertRowHostLiveTx(tx, record.id);
       const existingRows = await tx.query<PageRow>(
-        `SELECT id, name, data, database_id, parent_id, properties, created_at, updated_at,
+        `SELECT id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id
          FROM pages WHERE id = $1 AND deleted_at IS NULL`,
         [record.id],
@@ -2468,7 +2476,7 @@ export class PageStore {
            VALUES ($1, $2, $3::jsonb,
              (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE parent_id IS NULL), now())
            ON CONFLICT (id) DO NOTHING
-           RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+           RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
              (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
           [record.id, name, JSON.stringify(record.data)],
         );
@@ -2485,7 +2493,7 @@ export class PageStore {
         if (decision === 'update') {
           const updated = await tx.query<PageRow>(
             `UPDATE pages SET data = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
-             RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+             RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
                (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
             [record.id, JSON.stringify(stampSnapshotMtimes(current.data, record.data, nowIso))],
           );
@@ -2508,7 +2516,7 @@ export class PageStore {
       // divergence yields at most ONE copy and the re-import loop converges. The
       // safety guarantee is unchanged: the divergent content is still preserved.
       const existingCopy = await tx.query<PageRow>(
-        `SELECT id, name, data, database_id, parent_id, properties, created_at, updated_at,
+        `SELECT id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id
          FROM pages
          WHERE deleted_at IS NULL AND id <> $1 AND name LIKE '% (conflicted copy%' AND data = $2::jsonb
@@ -2530,7 +2538,7 @@ export class PageStore {
         `INSERT INTO pages (id, name, data, position, updated_at)
          VALUES ($1, $2, $3::jsonb,
            (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE parent_id IS NULL), now())
-         RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+         RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
         [randomUUID(), name, dataJson],
       );
@@ -2637,11 +2645,51 @@ export class PageStore {
     // concurrent save can't race the stamp. The same prior read also stamps
     // per-block verified authorship (OB-170), so attribution travels with the
     // snapshot through any later sync.
-    const prior = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1', [id]);
     await this.assertRowHostLiveTx(tx, id);
+    // Lock before interpreting a base revision or merging CRDT history. Keep the
+    // legacy EditorJS path unchanged when no concurrency token was supplied.
+    let revisioned = input.expectedRev !== undefined || !!input.data?.blockdoc || input.replace === true || captureMode === 'force';
+    let prior = await tx.query<PageRow>(revisioned
+      ? 'SELECT * FROM pages WHERE id = $1 FOR UPDATE'
+      : 'SELECT data FROM pages WHERE id = $1', [id]);
+    if (!revisioned && prior[0] && parseSnapshot(prior[0].data).blockdoc && !input.data?.blockdoc) {
+      // A pre-block-editor writer is an explicit compatibility replacement,
+      // never an invisible loss of the binary base. Re-read under the row lock.
+      revisioned = true;
+      prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
+    }
+    if (revisioned && prior.length === 0) {
+      // FOR UPDATE cannot lock an absent row. Serialize competing first saves,
+      // then re-read after the creator commits; existing-page writes need no advisory lock.
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
+      prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
+    }
+    if (prior[0]?.deleted_at != null) throw new PageTrashedError();
+    const priorPage = prior.length && revisioned ? pageFromRow(prior[0]) : null;
+    if (input.expectedRev !== undefined && (!Number.isSafeInteger(input.expectedRev) || input.expectedRev <= 0)) {
+      throw new HTTPException(400, {message: 'expectedRev must be a positive safe integer'});
+    }
+    if (priorPage && input.replace && input.expectedRev === undefined) throw new PageRevisionConflictError(priorPage, 'revision-required');
+    const binary = (input.data?.blockdoc as {update?: string} | undefined)?.update;
+    if (priorPage && captureMode !== 'force' && this.requireJsonRevision && input.expectedRev === undefined && ((!binary && priorPage.data.blockdoc) || (binary && !priorPage.data.blockdoc && Number(prior[0].content_epoch ?? 1) > 1))) {
+      throw new PageRevisionConflictError(priorPage, 'revision-required');
+    }
+    if (priorPage && input.expectedRev !== undefined && (input.expectedRev < Number(prior[0].content_epoch ?? 1) || (input.expectedRev !== priorPage.rev && (!binary || input.replace)))) {
+      throw new PageRevisionConflictError(priorPage);
+    }
+    if (priorPage?.data.blockdoc && !input.data?.blockdoc) {
+      // Retain the exact replaced binary even within the ordinary 45s coalesce
+      // window, and publish a new content epoch so live editors adopt or conflict.
+      captureMode = 'force';
+    }
     if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     const priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
-    const stamped = stampSnapshotMtimes(priorData, input.data ?? EMPTY_SNAPSHOT, new Date().toISOString());
+    let content = priorPage ? mergePageContent(priorPage, input.data ?? EMPTY_SNAPSHOT, captureMode === 'force' || input.replace === true) : input.data ?? EMPTY_SNAPSHOT;
+    if (!priorPage && binary) {
+      try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
+      catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
+    }
+    const stamped = stampSnapshotMtimes(priorData, content, new Date().toISOString());
     const data = authorsByBlock
       ? stampSnapshotAuthorsPerBlock(priorData, stamped, authorsByBlock)
       : stampSnapshotAuthors(priorData, stamped, authoredSubject(author));
@@ -2708,13 +2756,14 @@ export class PageStore {
        ON CONFLICT (id) DO UPDATE
          SET name = EXCLUDED.name,
              data = EXCLUDED.data,
+             content_epoch = CASE WHEN $6 THEN -1 ELSE pages.content_epoch END,
              updated_at = now()
          WHERE pages.deleted_at IS NULL
            AND (pages.data IS DISTINCT FROM EXCLUDED.data
             OR pages.name IS DISTINCT FROM EXCLUDED.name)
-       RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+       RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
          (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null],
+      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null, captureMode === 'force' || input.replace === true],
     );
     // ON CONFLICT locks/rechecks the current row, including after a concurrent
     // trash commits. Refusal rolls back the speculative version capture above.
@@ -3016,7 +3065,7 @@ export class PageStore {
       await this.assertPageLiveTx(tx, id);
       const rows = await tx.query<PageRow>(
         `UPDATE pages SET name = $2, updated_at = now() WHERE id = $1
-         RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+         RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
         [id, name],
       );
@@ -3051,7 +3100,7 @@ export class PageStore {
         `UPDATE pages
            SET properties = $2::jsonb, updated_at = now()
          WHERE id = $1 AND deleted_at IS NULL
-         RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at,
+         RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
         [id, JSON.stringify(merged)],
       );
@@ -3070,7 +3119,7 @@ export class PageStore {
    */
   async listBacklinks(id: string): Promise<PageMeta[]> {
     const rows = await this.db.query<PageRow>(
-      `SELECT p.id, p.name, p.listed, p.parent_id, p.properties, p.deleted_at, p.created_at, p.updated_at, p.data,
+      `SELECT p.id, p.rev, p.name, p.listed, p.parent_id, p.properties, p.deleted_at, p.created_at, p.updated_at, p.data,
               d.id AS hosted_database_id, (p.properties->>'sys_icon') AS icon
          FROM pages p LEFT JOIN databases d ON d.page_id = p.id
         WHERE p.deleted_at IS NULL AND p.id <> $1
@@ -3187,7 +3236,7 @@ export class PageStore {
           await tx.query('SELECT id FROM pages WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [before.pages]);
           const after = normalized(await select(tx));
           if (JSON.stringify(before) !== JSON.stringify(after)) throw changed;
-          return write(new PageStore(tx, this.sharedState, true), after.policy);
+          return write(new PageStore(tx, this.sharedState, true, this.requireJsonRevision), after.policy);
         });
       } catch (error) {
         // 40P01 deadlock_detected, 40001 serialization_failure: this attempt was
@@ -3217,7 +3266,7 @@ export class PageStore {
          WHERE $2::boolean AND p.deleted_at IS NULL
        ) SELECT id, agent_edits FROM affected`, [ids, includeHostedRows],
     );
-    const config = await new PageStore(tx, this.sharedState).getInstanceConfig();
+    const config = await new PageStore(tx, this.sharedState, false, this.requireJsonRevision).getInstanceConfig();
     for (const row of rows) {
       if (resolveAgentEdits(row.agent_edits, config.agentEdits) !== 'direct') {
         throw new HTTPException(403, {
@@ -3435,7 +3484,7 @@ export class PageStore {
     return dependencyTransaction(this.db, async tx => {
       const rows = await tx.query<PageRow>(
         `${this.trashDependentsSql()}
-       SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
+       SELECT p.id, p.rev, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
               (p.properties->>'sys_icon') AS icon
        FROM pages p
        LEFT JOIN databases d ON d.page_id = p.id
@@ -3449,7 +3498,7 @@ export class PageStore {
           `WITH RECURSIVE covered(id) AS (
           SELECT id FROM pages WHERE id = ANY($1::uuid[])
           UNION SELECT p.id FROM covered a ${dependentChildren('a')}
-        ) SELECT p.id, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at,
+        ) SELECT p.id, p.rev, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at,
             d.id AS hosted_database_id, (p.properties->>'sys_icon') AS icon
           FROM pages p LEFT JOIN databases d ON d.page_id = p.id
           WHERE p.id = ANY($2::uuid[]) AND NOT EXISTS (SELECT 1 FROM covered c WHERE c.id = p.id)`,
@@ -3846,7 +3895,7 @@ export class PageStore {
    */
   async listRows(databaseId: string): Promise<DatabaseRow[]> {
     const rows = await this.db.query<PageRow>(
-      `SELECT id, name, data, properties, parent_id, created_at, updated_at
+      `SELECT id, rev, content_epoch, name, data, properties, parent_id, created_at, updated_at
        FROM pages WHERE database_id = $1 AND deleted_at IS NULL ORDER BY position ASC, created_at ASC`,
       [databaseId],
     );
@@ -3944,7 +3993,7 @@ export class PageStore {
       `INSERT INTO pages (id, name, data, database_id, parent_id, properties, position, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE database_id = $4), now())
-       RETURNING id, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
+       RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
       [
         id,
         input.name ?? null,
@@ -4057,7 +4106,7 @@ export class PageStore {
                properties = COALESCE($5::jsonb, properties),
                updated_at = now()
          WHERE id = $1 AND database_id = $2 AND deleted_at IS NULL
-         RETURNING id, name, data, properties, created_at, updated_at`,
+         RETURNING id, rev, content_epoch, name, data, properties, created_at, updated_at`,
         [rowId, databaseId, patch.name !== undefined, patch.name ?? null, properties],
       );
       return rows.length > 0 ? rowFromPage(rows[0]) : null;

@@ -407,6 +407,7 @@ export const zh: PartialMessages = {
     saving: '保存中…',
     saved: '已保存',
     saveFailed: '无法保存',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: '保存冲突，请先复制您的更改再重新加载'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: '此页面或上级页面在回收站中 — 最新更改尚未保存'}),
     publishedAt: '已发布——任何拥有链接的人都能在 {host} 打开此页面',
     actions: '页面操作',

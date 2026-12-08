@@ -569,6 +569,7 @@ export const en = {
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Save conflict — keep a copy of your changes before reloading'}),
     // Editing is absent from the standalone viewer; keep this editor-only copy out.
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page or containing page is in trash — latest changes are not saved'}),
     // GATE-6 titlebar indicator: this page is live at the published site address.

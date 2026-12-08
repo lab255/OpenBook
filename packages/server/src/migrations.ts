@@ -756,6 +756,28 @@ const MIGRATIONS: Migration[] = [
        END IF; END $$`,
     ],
   },
+  {
+    name: '0032_page_revision',
+    statements: [
+      // A database trigger covers every content writer, including import, ledger
+      // writes and older binaries during a rolling upgrade. No-op SQL updates
+      // keep the token; inserts/backfilled rows start at one.
+      'ALTER TABLE pages ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT 1 CHECK (rev > 0 AND rev <= 9007199254740991)',
+      'ALTER TABLE pages ADD COLUMN IF NOT EXISTS content_epoch BIGINT NOT NULL DEFAULT 1',
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       BEGIN
+         IF TG_OP = 'INSERT' THEN NEW.rev := 1;
+         ELSIF (to_jsonb(NEW) - 'rev') IS DISTINCT FROM (to_jsonb(OLD) - 'rev') THEN
+           NEW.rev := OLD.rev + 1;
+         ELSE NEW.rev := OLD.rev;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+      'CREATE OR REPLACE TRIGGER page_revision BEFORE INSERT OR UPDATE ON pages FOR EACH ROW EXECUTE FUNCTION bump_page_revision()',
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

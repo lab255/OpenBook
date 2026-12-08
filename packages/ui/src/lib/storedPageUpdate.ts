@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type {DataClient, StoredPage} from '@book.dev/sdk';
+import {PageRevisionConflictError, type DataClient, type StoredPage} from '@book.dev/sdk';
 import {decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 
 export type StoredPageClient = Pick<DataClient, 'getPage' | 'savePage' | 'applyPageUpdate'>;
@@ -43,7 +43,7 @@ export async function saveStoredPageUpdate(
       const latest = await read();
       const merged = decodeSnapshot(latest.data.blockdoc as BlockDocSnapshot | undefined);
       try {
-        if (storedUpdate && (latest.data.blockdoc as BlockDocSnapshot | undefined)?.update) {
+        if (storedUpdate && (__OB_SAFE_EXPORT_VIEWER__ || latest.contentEpoch === page.contentEpoch) && (latest.data.blockdoc as BlockDocSnapshot | undefined)?.update) {
           Y.applyUpdate(merged, Y.encodeStateAsUpdate(doc));
         } else {
           // JSON projections rebuild identities: replay the edit on the latest projection.
@@ -52,9 +52,13 @@ export async function saveStoredPageUpdate(
       } catch (error) { merged.destroy(); throw error; }
       doc.destroy();
       doc = merged;
-      await client.savePage({id: pageId, name: latest.name, data: {...latest.data, editor: 'blocks', blockdoc: encodeSnapshot(doc)}});
+      await client.savePage({id: pageId, name: latest.name, ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {expectedRev: latest.rev}), data: {...latest.data, editor: 'blocks', blockdoc: encodeSnapshot(doc)}});
       assertStore();
       return {doc, page: storedUpdate ? latest : page};
-    } catch (error) { doc.destroy(); throw error; }
+    } catch (error) {
+      doc.destroy();
+      if (!__OB_SAFE_EXPORT_VIEWER__ && error instanceof PageRevisionConflictError && attempt < 2) continue;
+      throw error;
+    }
   }
 }

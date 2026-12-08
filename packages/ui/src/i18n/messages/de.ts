@@ -409,6 +409,7 @@ export const de: PartialMessages = {
     saving: 'Speichern…',
     saved: 'Gespeichert',
     saveFailed: 'Speichern fehlgeschlagen',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Speicherkonflikt — Änderungen vor dem Neuladen kopieren'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite oder eine übergeordnete Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),
     publishedAt: 'Veröffentlicht — jeder mit dem Link kann dies unter {host} öffnen',
     actions: 'Seitenaktionen',

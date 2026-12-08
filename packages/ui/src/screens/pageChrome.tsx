@@ -33,7 +33,7 @@ export interface PageDocumentProps {
   /** When provided, enables the delete action in the page menu. */
   onDelete?: () => void;
   /** A newer snapshot pushed from the server to apply live (collaboration). */
-  incoming?: {data: PageSnapshot; version: number};
+  incoming?: {data: PageSnapshot; version: number; replace?: boolean};
   /** Notifies when the title input gains/loses focus (to avoid clobbering it). */
   onTitleActiveChange?: (active: boolean) => void;
   /** Extra content rendered below the editor, in the same content column (e.g.

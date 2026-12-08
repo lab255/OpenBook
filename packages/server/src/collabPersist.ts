@@ -114,7 +114,12 @@ export function encodeServerBlockDoc(doc: Y.Doc): ServerBlockDoc {
   const blocks = docToBlocksJSON(doc); // Same resolved view as the live editor.
   return {
     v: 1,
-    update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64'),
+    update: (() => {
+      const bytes = Y.encodeStateAsUpdate(doc);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(binary); // also used by the browser's LocalDataClient
+    })(),
     blocks,
   };
 }

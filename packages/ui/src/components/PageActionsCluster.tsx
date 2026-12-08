@@ -20,6 +20,7 @@ const STATUS_LABEL: Record<string, TKey | ''> = {
   saved: 'page.saved',
   'save failed': 'page.saveFailed',
   trashed: 'page.saveTrashed',
+  conflict: 'page.saveConflict',
 };
 
 /**
@@ -62,7 +63,7 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
     <div className="flex items-center gap-0.5">
       {statusKey && (
         <span
-          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed') && 'text-destructive')}
+          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed' || status === 'conflict') && 'text-destructive')}
           aria-live="polite"
         >
           {t(statusKey)}

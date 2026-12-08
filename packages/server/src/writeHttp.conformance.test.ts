@@ -21,20 +21,23 @@ beforeAll(async () => {
 afterAll(async () => {await db.close();});
 const headers = {'Content-Type': 'application/json', [CLIENT_HEADER]: '1'};
 
-test('KNOWN VIOLATION W6 contract/flag drift: legal expectedRev is silently ignored', async () => {
+test('W6 advertised page revisions are returned and stale JSON writes are refused', async () => {
   const page = await store.upsertPage({name: 'base', data: emptyPageSnapshot()});
   const app = createApp(store);
   expect(await (await app.request('/api/instance')).json()).toMatchObject({writeContract: 1});
   const current = await (await app.request(`/api/pages/${page.id}`)).json() as StoredPage;
   const message = 'W6 contract/flag drift changed: amend the document or implement rev, then update this diagnostic.';
-  expect(current, message).not.toHaveProperty('rev');
+  expect(current, message).toHaveProperty('rev', 1);
   const response = await app.request(`/api/pages/${page.id}`, {
     method: 'PUT',
     headers,
     body: JSON.stringify({...current, name: 'changed', expectedRev: 1}),
   });
   expect(response.status, message).toBe(200);
-  expect(await response.json(), message).not.toHaveProperty('rev');
+  expect(await response.json(), message).toHaveProperty('rev', 2);
+  const stale = await app.request(`/api/pages/${page.id}`, {method: 'PUT', headers, body: JSON.stringify({...current, name: 'stale', expectedRev: 1})});
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({code: 'page-revision-conflict', page: {rev: 2}});
   expect((await new PageStore(db).getPage(page.id))!.name).toBe('changed');
 });
 

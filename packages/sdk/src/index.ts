@@ -813,3 +813,4 @@ export * from './formSchema';
 export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair';
 export type {TrashPurgeResult} from './pageTrash';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';
+export {PageRevisionConflictError, modifyPage} from './pageRevision';

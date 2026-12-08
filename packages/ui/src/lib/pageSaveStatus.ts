@@ -6,7 +6,7 @@ import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from './saveDeadline';
  * {@link lib/pageDocActions} — so the documents and the chrome never reference
  * each other, and a split view can show each pane's page status independently.
  */
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed';
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict';
 
 const statuses = new Map<string, SaveStatus>();
 const listeners = new Set<() => void>();
@@ -37,7 +37,7 @@ export const pageSaveStatusVersion = (): number => version;
  *  update scheduler's "is a restart risky right now?" probe. */
 export function anyPageSavePending(): boolean {
   for (const status of statuses.values()) {
-    if (status === 'saving' || status === 'save failed' || status === 'trashed') return true;
+    if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
   }
   return false;
 }

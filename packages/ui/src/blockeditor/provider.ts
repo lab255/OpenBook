@@ -33,7 +33,7 @@ export interface BroadcastConnection {
 
 const COLORS = ['#e4a33c', '#5b8def', '#4fae6e', '#c96bd6', '#e0635c', '#3aa6a6'];
 
-export function connectBroadcast(doc: Y.Doc, channelName: string, userName = 'Guest'): BroadcastConnection {
+export function connectBroadcast(doc: Y.Doc, channelName: string, userName = 'Guest', acceptRemote?: (update: Uint8Array) => boolean): BroadcastConnection {
   const incoming = remoteFrameQueue(doc,'bc-remote');
   const bc = new BroadcastChannel(`obe:${channelName}`);
   const peers = new Map<number, PresencePeer>();
@@ -75,6 +75,7 @@ export function connectBroadcast(doc: Y.Doc, channelName: string, userName = 'Gu
     }
     if (msg.type === 'state' || msg.type === 'update') {
       const bytes = msg.payload instanceof Uint8Array ? msg.payload : new Uint8Array(msg.payload as ArrayBuffer);
+      if (acceptRemote?.(bytes) === false) return;
       incoming.receive(bytes);
       return;
     }

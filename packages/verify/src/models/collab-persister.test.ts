@@ -50,3 +50,14 @@ test('C3 dirty-drop mutation fails a passing reduced baseline', () => {
     mutated: {states: mutated.states, transitions: mutated.transitions},
   });
 });
+
+
+test('revisioned snapshot/checkpoint union holds; replacement mutation loses durable state', () => {
+  const fixed = explore(collabPersister());
+  const old = explore(collabPersister({fault: 'lastWriterWins'}));
+  expect(fixed.complete).toBe(true); expect(old.complete).toBe(true);
+  expect([fixed.states, fixed.transitions]).toEqual([3203, 6690]);
+  expect(fixed.violations.filter(v => v.property === 'Rmerge' || v.property === 'Rmonotonic')).toEqual([]);
+  assertViolates(old, 'Rmerge');
+  console.info('revision model', {states: fixed.states, transitions: fixed.transitions, mutationStates: old.states});
+});

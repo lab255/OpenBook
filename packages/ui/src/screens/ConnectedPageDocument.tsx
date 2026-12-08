@@ -1,6 +1,8 @@
+import {decodeUpdate} from 'yjs';
+import {rememberSnapshotRevision} from '@/blockeditor/jsonSeed';
 import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {isPageTrashedError, PageTrashedError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {clearLastPage, useConfirm, useNavigation, usePreferences, useTranslation} from '@/providers';
 import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
@@ -21,8 +23,8 @@ export interface ConnectedPageDocumentProps {
  * A {@link PageDocument} wired to the data client + {@link NavigationProvider}.
  * Loads content + name, autosaves edits, renames from the title field, and —
  * for real-time collaboration — subscribes to the server's live page stream and
- * applies snapshots saved by other clients. Our own saves carry an `updatedAt`
- * we remember, so the echoed event is ignored.
+ * applies snapshots saved by other clients. Server revisions order content;
+ * timestamps remain a compatibility fallback for older servers.
  */
 export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pageId}) => {
   const client = useData();
@@ -35,7 +37,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   // The icon lives on page.properties (lib/pageIcon's cache); read it reactively
   // so it updates when the page loads or the user picks a new one.
   const icon = usePageIcon(pageId);
-  const [incoming, setIncoming] = useState<{data: PageSnapshot; version: number} | undefined>(undefined);
+  const [incoming, setIncoming] = useState<{data: PageSnapshot; version: number; replace?: boolean} | undefined>(undefined);
   // The hosted-database id resolved from the page record itself (getPage /
   // subscribePage both join it). This is independent of the nav `pages` list, so
   // it's available right after a database page is created — before the list has
@@ -61,13 +63,17 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   // `nameRef` — get re-persisted by the pending rename. While this is set,
   // incoming names are not applied (OB-278: "UI renames silently revert").
   const hasPendingRenameRef = useRef(false);
-  // Highest updatedAt this client has saved or applied — used to drop stale
-  // events. Echo handling (not re-saving content a peer sent us) lives in
+  // Highest server revision (or legacy timestamp) saved or applied. Echo handling (not re-saving content a peer sent us) lives in
   // PageDocument's content-digest check, so this is just an ordering guard.
   const lastUpdatedRef = useRef<string>('');
+  const lastRevisionRef = useRef<number | undefined>(undefined);
+  const reseedRef = useRef(false);
+  const latestPageRef = useRef<StoredPage | null>(null);
+  const lastEpochRef = useRef<number | undefined>(undefined);
   // Title metadata has its own ordering watermark. Content saves advance
   // `lastUpdatedRef`, but an equal-timestamp rename must still be applied.
   const lastTitleUpdatedRef = useRef<string>('');
+  const lastTitleRevisionRef = useRef<number | undefined>(undefined);
   const titleActiveRef = useRef(false);
   const versionRef = useRef(0);
 
@@ -78,7 +84,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       // focused (the user is typing) or a local rename is still unconfirmed
       // (its echo predates this edit) — OB-278.
       if (
-        page.updatedAt >= lastTitleUpdatedRef.current &&
+        (page.rev !== undefined ? page.rev >= (lastTitleRevisionRef.current ?? 0) : page.updatedAt >= lastTitleUpdatedRef.current) &&
         !titleActiveRef.current &&
         !hasPendingRenameRef.current
       ) {
@@ -86,15 +92,20 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         nameRef.current = page.name ?? null;
         setPageHint(pageId, page.name);
         lastTitleUpdatedRef.current = page.updatedAt;
+        lastTitleRevisionRef.current = page.rev;
       }
       setResolvedHostedDbId(page.hostedDatabaseId);
       hydratePageIcons([{id: page.id, icon: page.properties[ICON_PROPERTY_ID] as string | null | undefined}]);
-      // Content ordering remains strict: equal/older snapshots are echoes, but
-      // their independently-versioned metadata above may still be new to us.
-      if (page.updatedAt > lastUpdatedRef.current) {
+      // Revision equality identifies a replay, even when timestamps tie or
+      // run backwards. Metadata above retains its pending-title guard.
+      if (page.rev !== undefined ? page.rev > (lastRevisionRef.current ?? 0) : page.updatedAt > lastUpdatedRef.current) {
+        latestPageRef.current = page;
+        rememberSnapshotRevision(page.data, page.rev);
+        lastRevisionRef.current = page.rev;
         lastUpdatedRef.current = page.updatedAt;
         versionRef.current += 1;
-        setIncoming({data: page.data, version: versionRef.current});
+        setIncoming({data: page.data, version: versionRef.current, replace: page.contentEpoch !== undefined && lastEpochRef.current !== undefined && page.contentEpoch > lastEpochRef.current});
+        lastEpochRef.current = page.contentEpoch;
       }
     },
     [pageId, setPageHint],
@@ -128,6 +139,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       .renamePage(pageId, nameRef.current)
       .then((saved) => {
         lastTitleUpdatedRef.current = saved.updatedAt;
+        lastTitleRevisionRef.current = saved.rev;
         // Clear the guard only once the server matches our latest local name; a
         // keystroke that landed mid-flight keeps it pending for its own commit.
         if ((saved.name ?? null) === nameRef.current) hasPendingRenameRef.current = false;
@@ -190,7 +202,12 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     // until getPage/subscribePage resolves it (don't carry the prior page's id).
     setResolvedHostedDbId(meta ? meta.hostedDatabaseId : undefined);
     lastUpdatedRef.current = meta?.updatedAt ?? '';
+    lastRevisionRef.current = undefined;
+    lastEpochRef.current = undefined;
+    latestPageRef.current = null;
+    reseedRef.current = false;
     lastTitleUpdatedRef.current = meta?.updatedAt ?? '';
+    lastTitleRevisionRef.current = meta?.rev;
     return () => {
       disposedRef.current = true;
       if (renameTimer.current) clearTimeout(renameTimer.current);
@@ -202,7 +219,10 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   }, [pageId]);
 
   const onLoad = useCallback(async (): Promise<PageSnapshot | null> => {
-    const page = await client.getPage(pageId);
+    const fetched = await client.getPage(pageId);
+    const latest = latestPageRef.current;
+    const page = latest && (!fetched || (latest.rev !== undefined && latest.rev > (fetched.rev ?? 0))) ? latest : fetched;
+    if (page) latestPageRef.current = page;
     // A slow load can resolve after the user has already started renaming; the
     // server's pre-rename name must not clobber the in-progress edit (OB-278).
     if (!hasPendingRenameRef.current) {
@@ -212,19 +232,41 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     }
     if (page) {
       lastUpdatedRef.current = page.updatedAt;
+      lastRevisionRef.current = page.rev;
+      lastEpochRef.current = page.contentEpoch;
       lastTitleUpdatedRef.current = page.updatedAt;
+      lastTitleRevisionRef.current = page.rev;
       setResolvedHostedDbId(page.hostedDatabaseId);
       hydratePageIcons([{id: page.id, icon: page.properties[ICON_PROPERTY_ID] as string | null | undefined}]);
+    }
+    if (page) {
+      rememberSnapshotRevision(page.data, page.rev);
+      const update = (page.data.blockdoc as {update?: string} | undefined)?.update;
+      reseedRef.current = false;
+      if (update && page.rev !== undefined) {
+        try { decodeUpdate(Uint8Array.from(atob(update), c => c.charCodeAt(0))); }
+        catch { reseedRef.current = true; }
+      }
     }
     return page ? page.data : null;
   }, [client, pageId, setPageHint]);
 
   const onSave = useCallback(
     async (snapshot: PageSnapshot): Promise<void> => {
-      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot});
-      lastUpdatedRef.current = saved.updatedAt;
+      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, expectedRev: lastRevisionRef.current, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
+        if (error instanceof PageRevisionConflictError) applyPage(error.page);
+        throw error;
+      });
+      reseedRef.current = false;
+      if (saved.rev !== undefined) {
+        // A union response can contain peer edits absent from our capture. Apply
+        // it before suppressing the identical event by revision.
+        applyPage(saved);
+      } else {
+        lastUpdatedRef.current = saved.updatedAt;
+      }
     },
-    [client, pageId],
+    [client, pageId, applyPage],
   );
 
   const onTitleChange = useCallback(

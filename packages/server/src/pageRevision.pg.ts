@@ -1,0 +1,23 @@
+import {expect, test} from 'vitest';
+import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
+import {jsonCasRace, revisionCost, revisionFuzz} from './testUtils/pageRevisionScenarios';
+import {PageStore} from './store';
+import {emptyPageSnapshot} from '@book.dev/sdk';
+const url = externalPgUrl();
+test('page revision PG is configured when required', () => {
+  if (process.env.OPENBOOK_REQUIRE_CONCURRENCY_PG === '1') expect(url).not.toBeNull();
+});
+test.skipIf(!url)('Postgres revisions serialize concurrent commits, union deletes, and measure large-page cost', async () => {
+  const fixture = await provisionPostgres(url!, 'ob_cwd11_');
+  try {
+    const store = new PageStore(fixture.db);
+    const page = await store.upsertPage({name: 'concurrent', data: emptyPageSnapshot()});
+    const participants = await fixture.participants(4);
+    const writes = await Promise.all(participants.map((db, i) => new PageStore(db).upsertPage({...page, name: `writer${i}`})));
+    expect(writes.map(p => p.rev).sort()).toEqual([2, 3, 4, 5]);
+    expect((await store.getPage(page.id))?.rev).toBe(5);
+    await jsonCasRace(fixture.db, participants.slice(0, 2));
+    await revisionFuzz(fixture.db, process.env.OPENBOOK_VERIFY_LARGE ? 300 : 30, participants.slice(0, 2));
+    await revisionCost(fixture.db);
+  } finally { await fixture.destroy(); }
+}, 90_000);

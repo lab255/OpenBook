@@ -1,4 +1,4 @@
-import {isPageTrashedError, PageTrashedError} from '@book.dev/sdk';
+import {isPageTrashedError, PageTrashedError, PageRevisionConflictError} from '@book.dev/sdk';
 import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
@@ -36,6 +36,9 @@ export const SAVER_BACKSTOP_MS = 8_000;
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
+  /** Current durable evidence, including peer confirmations, for replacement adoption. */
+  hasUnsavedOwnChanges(): boolean;
+  suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
@@ -64,6 +67,7 @@ export interface ConnectSaverOptions {
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
   onPersisted?: () => void;
   onTrashed?: () => void;
+  onConflict?: () => void;
   /** Called when the elected role flips (tests / a "you are the saver" affordance). */
   onRoleChange?: (isSaver: boolean) => void;
   /** Override the debounce window (ms). */
@@ -176,6 +180,7 @@ interface Checkpoint {
   lastFailure?: unknown;
   failures: number;
   retryAt: number;
+  conflict?: PageRevisionConflictError;
   trashed?: boolean;
   trashProbeAt?: number;
   trashEpoch?: number;
@@ -221,11 +226,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     repair: !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = (probe = false) => opts.canWrite && (!checkpoint.trashed || probe);
+  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.conflict && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
     if (disposed || !opts.canWrite) return;
+    if (checkpoint.conflict) { opts.onConflict?.(); return; }
     if (checkpoint.trashed) {
       if (notifiedTrashEpoch !== checkpoint.trashEpoch) { notifiedTrashEpoch = checkpoint.trashEpoch; opts.onTrashed?.(); }
       return;
@@ -316,6 +322,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
+        if (error instanceof PageRevisionConflictError) {
+          checkpoint.conflict = error; cancel(); refreshStatus(); return;
+        }
         if (isPageTrashedError(error)) {
           checkpoint.trashed = true;
           checkpoint.trashEpoch = (checkpoint.trashEpoch ?? 0) + 1;
@@ -424,6 +433,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
+    hasUnsavedOwnChanges: () => derive().own,
+    suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;
       checkpoint.current = Y.snapshot(doc);
@@ -454,6 +465,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           if (!await waitForSave(Promise.all([...checkpoint.flights].map(flight => flight.promise)), until)) return;
           if (disposed) return;
         }
+        if (checkpoint.conflict) throw checkpoint.conflict;
         if (checkpoint.trashed) throw new PageTrashedError();
         const work = dispatch({bypassCooldown: true});
         if (!work || !await waitForSave(work, until)) return;

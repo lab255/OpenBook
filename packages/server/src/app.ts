@@ -1,3 +1,4 @@
+import {PageRevisionConflictError} from '@book.dev/sdk';
 import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {createHash, randomUUID} from 'node:crypto';
@@ -772,9 +773,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     : null;
   // One boundary for client-originated route-level whole-snapshot writes. The persister
   // owns quiesce→write→merge (including same-page writer serialization), while the store's
-  // internal `saveServerDoc` checkpoint bypasses it — no feedback loop. A stale PUT/POST
-  // is therefore only a transient durable replacement: its blockdoc update is folded into
-  // the retained canonical doc and the next checkpoint writes the CRDT union back.
+  // internal `saveServerDoc` checkpoint bypasses it — no feedback loop. The store
+  // unions compatible binary PUTs durably; this fence also contributes their state
+  // to the optional persister's retained canonical document.
   //
   // Coverage assumption (F3): localClient.ts calls store.upsertPage directly, but that
   // in-webview transport does not construct a persister today. If it gains one, its save
@@ -3720,6 +3721,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
   app.onError(async (err, c) => {
+    if (err instanceof PageRevisionConflictError) return c.json({error: err.message, code: err.code, reason: err.reason, page: err.page}, 409);
     if (err instanceof TrashOperationBlockedError) {
       const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);

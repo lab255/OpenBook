@@ -1,3 +1,4 @@
+import {modifyPage} from './pageRevision';
 /**
  * **Import asset rehydration (Assets A4).** Turns the image *placeholders* the
  * importers emit (see `import.ts` {@link imagePlaceholderBlock}) into real,
@@ -309,6 +310,7 @@ async function rehydratePage(
   if (!blocks || blocks.length === 0) return;
 
   let changed = false;
+  const targets = new Map<string, {assetId: string} | {src: string}>();
   // Resolve + upload one placeholder. Run through the shared `limit` so total
   // in-flight uploads stay bounded regardless of how many images a page holds
   // (an image-dense page must not fan out N uploads at once and flood the socket).
@@ -324,6 +326,7 @@ async function rehydratePage(
         const {id} = await client.putAsset(resolved.bytes, resolved.mime, pageId);
         changed = true;
         stats.uploaded += 1;
+        targets.set(ref, {assetId: id});
         return importedImageBlock(block, {assetId: id});
       } catch {
         // Upload failed (transient / 413) — fall through to the degrade paths.
@@ -335,6 +338,7 @@ async function rehydratePage(
     if (isLoadableSrc(ref) && !(isDataUrlRef(ref) && dataUrlRawBytes(ref) > maxBytes)) {
       changed = true;
       stats.preservedUrls += 1;
+      targets.set(ref, {src: ref});
       return importedImageBlock(block, {src: ref});
     }
     stats.keptPlaceholders += 1;
@@ -353,11 +357,20 @@ async function rehydratePage(
     return block;
   };
 
-  const next = await Promise.all(blocks.map(mapBlock));
+  await Promise.all(blocks.map(mapBlock));
   if (!changed) return;
-  const data: PageSnapshot = {...page.data, blockdoc: {...(blockdoc ?? {}), blocks: next}};
   try {
-    await client.savePage({id: page.id, name: page.name, data});
+    await modifyPage(client, page.id, latest => {
+      const current = latest.data.blockdoc as {blocks?: ImportedBlock[]} | undefined;
+      const apply = (block: ImportedBlock): ImportedBlock => {
+        const ref = imagePlaceholderMeta(block)?.ref;
+        const target = ref ? targets.get(ref) : undefined;
+        if (target) return importedImageBlock(block, target);
+        return block.children ? {...block, children: block.children.map(apply)} : block;
+      };
+      const data: PageSnapshot = {...latest.data, blockdoc: {...current, update: undefined, blocks: (current?.blocks ?? []).map(apply)}};
+      return {id: latest.id, name: latest.name, data};
+    }, page);
   } catch {
     // A failed re-save leaves the placeholders in place — degraded, not lost.
   }

@@ -1,3 +1,6 @@
+import {PageRevisionConflictError} from '@book.dev/sdk';
+import {isLocalEditOrigin} from '@/blockeditor/localHistoryOrigin';
+import {seedJsonPage, sharesHistory, hasForeignRoot} from '@/blockeditor/jsonSeed';
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
@@ -158,10 +161,12 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // — see useCanWrite. Defaults writable, so the owner case never flashes locked.
   const canWrite = useCanWrite();
   const [doc, setDoc] = useState<Y.Doc | null>(null);
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed'>('idle');
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict'>('idle');
   const repairWritable = useCanWrite({defaultWritable: false});
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
+  const saverRef = useRef<SaverConnection | null>(null);
+  const ownEdits = useRef(new WeakMap<Y.Doc, {version: number; persisted: number}>());
   const loadedBinary = useRef<Uint8Array | null | undefined>(undefined);
   // The editor's positioned wrapper — inline review indicators portal into it.
   const editorWrapRef = useRef<HTMLDivElement | null>(null);
@@ -202,7 +207,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         } catch { /* decodeSnapshot below preserves the JSON fallback */ }
       }
       if (snap?.blockdoc) {
-        setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
+        if (loadedBinary.current === null) {
+          try {
+            const seeded = await seedJsonPage(pageId ?? 'page', snap);
+            if (cancelled) { seeded.destroy(); return; }
+            setDoc(seeded);
+          } catch { setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot)); }
+        } else setDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;
       }
       const legacy = (snap?.editorjs as {blocks?: {type: string; data: Record<string, unknown>}[]} | undefined)?.blocks ?? [];
@@ -225,6 +236,44 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       cancelled = true;
     };
   }, [pageId]);  
+
+  useEffect(() => {
+    if (!doc) return;
+    const own = {version: 0, persisted: 0}; ownEdits.current.set(doc, own);
+    const changed = (_update: Uint8Array, origin: unknown) => {
+      if (origin == null || isLocalEditOrigin(doc, origin) || (origin instanceof Y.UndoManager && origin.doc === doc)) own.version++;
+    };
+    doc.on('update', changed);
+    return () => { doc.off('update', changed); };
+  }, [doc]);
+
+  const acceptCanonical = useCallback((snapshot: PageSnapshot, force = false): boolean => {
+    if (!doc) return false;
+    const blockdoc = snapshot.blockdoc as BlockDocSnapshot | undefined;
+    if (!blockdoc?.update && !force) return false; // legacy server
+    const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
+    if (bytes) Y.decodeUpdate(bytes);
+    if (force || (bytes && !sharesHistory(doc, bytes))) {
+      const own = ownEdits.current.get(doc);
+      const error = new PageRevisionConflictError({id: pageId ?? '', data: snapshot} as import('@book.dev/sdk').StoredPage, 'foreign-history');
+      saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
+      if (own && own.version > own.persisted && saverRef.current?.hasUnsavedOwnChanges?.() !== false) { setStatus('conflict'); return false; }
+      saveSeqRef.current++;
+      lastSnapshot.current = snapshot;
+      loadedBinary.current = bytes;
+      if (blockdoc) setDoc(decodeSnapshot(blockdoc));
+      else {
+        const legacy = (snapshot.editorjs as {blocks?: {type: string; data: Record<string, unknown>}[]})?.blocks ?? [];
+        setDoc(createSeededDoc(migrateLegacyBlocks(legacy, {values: snapshot.values, names: snapshot.names}), `mig-${pageId ?? 'page'}`));
+      }
+      setStatus('saved');
+      return true;
+    }
+    if (!bytes) return false;
+    Y.applyUpdate(doc, bytes, 'server');
+    saverRef.current?.observeServerSnapshot(bytes);
+    return true;
+  }, [doc, pageId]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single
@@ -257,17 +306,22 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     setStatus('saving');
     try {
       const seq = ++saveSeqRef.current;
+      const own = ownEdits.current.get(doc);
+      const capturedVersion = own?.version ?? 0;
       await onSave(snapshot);
+      if (own) own.persisted = capturedVersion;
       // Safe only because ConnectedPageDocument.tsx:240 keys the ErrorBoundary by pageId;
       // in-place page switching must also guard this assignment by pageId.
       if (seq === saveSeqRef.current) lastSnapshot.current = snapshot;
       setStatus('saved');
     } catch (e) {
-      // Trash suspends work; ordinary failures retain main's repair policy.
-      setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
+      if (e instanceof PageRevisionConflictError) {
+        if (acceptCanonical(e.page.data)) return;
+        setStatus('conflict');
+      } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
-  }, [doc, onSave]);
+  }, [doc, onSave, acceptCanonical]);
   // The controller calls the latest projection without re-subscribing every render.
   const performSaveRef = useRef(performSave);
   performSaveRef.current = performSave;
@@ -302,7 +356,6 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // would leak a stale `canWrite:true` into awareness (the true→false re-run would just
   // early-return and never republish), letting it win the election ~1/N, 403 every
   // save, and strand real writers on the backstop — defeating the write-amp win.
-  const saverRef = useRef<SaverConnection | null>(null);
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
@@ -312,6 +365,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
       onTrashed: () => setStatus('trashed'),
+      onConflict: () => setStatus('conflict'),
     });
     saverRef.current = conn;
     const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
@@ -328,28 +382,31 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   useEffect(() => {
     if (!doc || !incoming || incoming.version === incomingVersion.current) return;
     incomingVersion.current = incoming.version;
-    const blockdoc = incoming.data.blockdoc as BlockDocSnapshot | undefined;
-    // JSON-only agent writes have no causal history: an omitted block might be
-    // deliberately deleted or stale. Do not overwrite either side by guessing.
-    // C5-JSON remains an explicit known violation pending a conflict/merge policy.
-    if (!blockdoc?.update) return;
-    try {
-      const binary = atob(blockdoc.update);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-      Y.applyUpdate(doc, bytes, 'server');
-      saverRef.current?.observeServerSnapshot(bytes);
-    } catch {
-      // malformed remote update — ignore rather than corrupt local state
+    try { acceptCanonical(incoming.data, incoming.replace); }
+    catch { /* malformed remote update — preserve local state */ }
+  }, [doc, incoming, acceptCanonical]);
+
+  // Never integrate a second JSON seed from a peer. Consult the durable page;
+  // it chooses the history, and the adoption path retains unsaved local typing.
+  const checkingHistory = useRef(new WeakSet<Y.Doc>());
+  const currentDoc = useRef(doc); currentDoc.current = doc;
+  const acceptRemote = useCallback((update: Uint8Array): boolean => {
+    if (!doc || !pageId || !hasForeignRoot(doc, update)) return true;
+    if (!checkingHistory.current.has(doc)) {
+      checkingHistory.current.add(doc);
+      void (onLoad ? onLoad() : client.getPage(pageId).then(page => page?.data ?? null)).then(snapshot => {
+        if (snapshot && currentDoc.current === doc) acceptCanonical(snapshot);
+      }).catch(() => undefined).finally(() => checkingHistory.current.delete(doc));
     }
-  }, [doc, incoming]);
+    return false;
+  }, [doc, pageId, client, onLoad, acceptCanonical]);
 
   // Same-browser tabs sync instantly (and presence rides along).
   useEffect(() => {
     if (!doc || !pageId) return;
-    const conn = connectBroadcast(doc, `page:${pageId}`);
+    const conn = connectBroadcast(doc, `page:${pageId}`, 'Guest', acceptRemote);
     return () => conn.disconnect();
-  }, [doc, pageId]);
+  }, [doc, pageId, acceptRemote]);
 
   // Cross-device live collaboration (Collab T2): incremental Yjs updates over the
   // existing SSE-down / POST-up transport — a late-joiner sync handshake on connect,
@@ -358,9 +415,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // checkpoint and the backstop when the transport degrades. See blockeditor/relay.ts.
   useEffect(() => {
     if (!doc || !pageId) return;
-    const conn = connectPageRelay(doc, pageId, client);
+    const conn = connectPageRelay(doc, pageId, client, acceptRemote);
     return () => conn.disconnect();
-  }, [doc, pageId, client]);
+  }, [doc, pageId, client, acceptRemote]);
 
   // Live presence/awareness (Collab T4): publish this user's identity + selection
   // and receive peers' over the read-gated awareness channel (so viewers appear

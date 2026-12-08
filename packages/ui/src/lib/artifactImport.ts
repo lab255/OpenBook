@@ -19,6 +19,7 @@
  * so the heuristic + title extraction are unit-testable anywhere.
  */
 import {
+  modifyPage,
   HTML_ARTIFACT_PENDING_PROP,
   htmlArtifactPendingBlock,
   importDoc,
@@ -124,14 +125,17 @@ export async function runArtifactImport(client: ArtifactImportClient, choice: Ar
       const blockdoc = page.data?.blockdoc as {blocks?: ImportedBlock[]} | undefined;
       const blocks = blockdoc?.blocks;
       if (!blocks) continue;
-      const next = blocks.map((b) => {
-        if (b.type !== 'htmlArtifact' || !b.props?.[HTML_ARTIFACT_PENDING_PROP]) return b;
-        const props: Record<string, unknown> = {...b.props, assetId};
-        delete props[HTML_ARTIFACT_PENDING_PROP];
-        return {...b, props};
-      });
-      const data: PageSnapshot = {...page.data, blockdoc: {...(blockdoc ?? {}), blocks: next}};
-      await client.savePage({id: page.id, name: page.name, data});
+      await modifyPage(client, page.id, latest => {
+        const current = latest.data.blockdoc as {blocks?: ImportedBlock[]} | undefined;
+        const next = (current?.blocks ?? []).map(b => {
+          if (b.type !== 'htmlArtifact' || !b.props?.[HTML_ARTIFACT_PENDING_PROP]) return b;
+          const props: Record<string, unknown> = {...b.props, assetId};
+          delete props[HTML_ARTIFACT_PENDING_PROP];
+          return {...b, props};
+        });
+        const data: PageSnapshot = {...latest.data, blockdoc: {...current, update: undefined, blocks: next}};
+        return {id: latest.id, name: latest.name, data};
+      }, page);
     } catch {
       // Upload/rewrite failed — the pending block stays as a visible placeholder
       // on the landed page (degrade-never-drop); the import itself succeeded.

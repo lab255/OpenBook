@@ -109,9 +109,12 @@ const putPage = (token: string, id: string, data: unknown = snapshot()) =>
 describe('agent-PAT write gate — 403 under resolved suggest (AGED-2)', () => {
   it('instance=suggest (default) + page=inherit → PAT PUT 403s with the suggestion steer', async () => {
     const {id} = await store.upsertPage({name: `p-${seq}`, data: snapshot()});
+    const before = await store.getPage(id);
     const token = await mintPat();
     const res = await putPage(token, id);
     expect(res.status).toBe(403);
+    expect(await store.getPage(id)).toEqual(before); // refusal changes neither content nor revision
+
     const body = (await res.json()) as {error: string};
     expect(body.error).toContain(`POST /api/pages/${id}/suggestions`);
     expect(body.error).toMatch(/direct edits are disabled/i);
