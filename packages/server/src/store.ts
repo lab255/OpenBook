@@ -1,5 +1,6 @@
 import {mergePageContent} from './pageContent';
 import {PageRevisionConflictError} from '@book.dev/sdk';
+import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
 import * as Y from 'yjs';
@@ -2683,8 +2684,23 @@ export class PageStore {
       captureMode = 'force';
     }
     if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
-    const priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
-    let content = priorPage ? mergePageContent(priorPage, input.data ?? EMPTY_SNAPSHOT, captureMode === 'force' || input.replace === true) : input.data ?? EMPTY_SNAPSHOT;
+    let priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
+    if (priorData && refreshProjection(priorData) !== priorData) {
+      // Only the format-migration case takes this lock. Recheck after locking so
+      // a concurrent genuine save cannot be overwritten by a stale refresh.
+      const locked = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1 FOR UPDATE', [id]);
+      priorData = locked.length ? parseSnapshot(locked[0].data) : null;
+      if (priorData) {
+        const refreshed = refreshProjection(priorData);
+        if (refreshed !== priorData) {
+          // Content order is corrected, but this is not a user revision: retain
+          // updated_at, mtimes and verified authors, and capture no history.
+          await tx.query('UPDATE pages SET data = $2::jsonb WHERE id = $1 AND deleted_at IS NULL', [id, JSON.stringify(refreshed)]);
+          priorData = refreshed;
+        }
+      }
+    }
+    let content = priorPage ? mergePageContent({...priorPage, data: priorData ?? priorPage.data}, refreshProjection(input.data ?? EMPTY_SNAPSHOT), captureMode === 'force' || input.replace === true) : input.data ?? EMPTY_SNAPSHOT;
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }

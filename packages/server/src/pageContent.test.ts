@@ -25,7 +25,7 @@ test('JSON table subtree seed round-trips sorted cells, spans and generated ids'
   }
 });
 
-test.each(['constant', 'variable'] as const)('canvas subtree reseeding retains %s pressure; server projection gap belongs to fix/server-projection-parity', mode => {
+test.each(['constant', 'variable'] as const)('canvas subtree reseeding retains %s pressure; shared server projection matches the client', mode => {
   const unregister = registerPropsProjection('canvas', projectCanvas);
   const doc = new Y.Doc(); Y.applyUpdate(doc, seed(mode));
   try {
@@ -36,7 +36,7 @@ test.each(['constant', 'variable'] as const)('canvas subtree reseeding retains %
     try {
       expect(docToJSON(fresh)).toEqual(blocks); // editor seed/project round-trip
       const plain = JSON.parse(JSON.stringify(changed.blockdoc)).blocks;
-      expect(plain).not.toEqual(blocks); // existing C7-SERVER-PROJECTION, separate worker
+      expect(plain).toEqual(blocks); // existing C7-SERVER-PROJECTION, separate worker
     } finally { fresh.destroy(); }
   } finally { doc.destroy(); unregister(); }
 });

@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {liveBlockIdentities, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {projectBlockDocument, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import type {BaseLoader} from './collab';
 
 /**
@@ -59,54 +59,13 @@ export interface ServerBlockJSON {
   children?: ServerBlockJSON[];
 }
 
-/**
- * Project one Yjs block (a Y.Map) into its JSON form — a faithful port of ui's
- * `blockToJSON`, so a server-persisted `blocks` projection is byte-identical to a
- * client-saved one (the no-op-skip dedupes; mtimes don't spuriously churn).
- *
- * Hardened against an adversarial-but-valid Yjs update (security review): every
- * facet is type-checked before use, and a child that isn't a Y.Map is skipped —
- * so a writer who crafts `text` as a non-Y.Text, `props` as a non-Y.Map, or packs
- * a primitive into `children` can't make the projection THROW. If it threw, `dirty`
- * would never be set again and server-persist would silently stop for that page
- * (a denial-of-durability). At worst such a node is projected in a degraded/absent
- * form; the canonical CRDT `update` (persisted verbatim) still carries it.
- */
-function blockToJSON(b: Y.Map<unknown>, live: ReturnType<typeof liveBlockIdentities>): ServerBlockJSON {
-  const id = typeof b.get('id') === 'string' ? live.id(b) : '';
-  const type = b.get('type');
-  const json: ServerBlockJSON = {
-    id: typeof id === 'string' ? id : '',
-    type: typeof type === 'string' ? type : 'unknown',
-  };
-  const text = b.get('text');
-  if (text instanceof Y.Text) {
-    json.text = (text.toDelta() as Array<{insert: unknown; attributes?: Record<string, unknown>}>)
-      .filter((op) => typeof op.insert === 'string')
-      .map((op) => ({
-        t: op.insert as string,
-        ...(op.attributes && Object.keys(op.attributes).length > 0 ? {a: op.attributes} : {}),
-      }));
-  }
-  const props = b.get('props');
-  if (props instanceof Y.Map && props.size > 0) json.props = Object.fromEntries(props.entries());
-  const children = b.get('children');
-  if (children instanceof Y.Array) {
-    const out: ServerBlockJSON[] = [];
-    for (const child of live.blocks(children)) if (child instanceof Y.Map) out.push(blockToJSON(child, live));
-    json.children = out;
-  }
-  return json;
-}
-
-/** The top-level blocks of a canonical doc as JSON (the durable `blockdoc.blocks`).
- *  Non-Y.Map entries (only reachable via a hand-crafted hostile update) are skipped
- *  rather than allowed to throw — see {@link blockToJSON}. */
+/** Shared SDK projection; pure even on conflicts and malformed updates. */
 export function docToBlocksJSON(doc: Y.Doc): ServerBlockJSON[] {
-  const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
-  const out: ServerBlockJSON[] = [];
-  for (const node of live.blocks(doc.getArray('blocks'))) if (node instanceof Y.Map) out.push(blockToJSON(node, live));
-  return out;
+  return projectBlockDocument(doc, {
+    isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map,
+    isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array,
+    isText: (value): value is Y.Text => value instanceof Y.Text,
+  });
 }
 
 /** Encode a canonical doc into the persisted block-document snapshot. */
