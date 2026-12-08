@@ -50,8 +50,9 @@ export function cloneProjectedBlock(
   json: ProjectedDocumentBlock,
   identity: {node(id: string): {get(key: string): unknown} | undefined; alias(node: {get(key: string): unknown}): string | undefined},
   freshIds = false,
+  source?: {get(key: string): unknown},
 ): SeedBlock {
-  const node = identity.node(json.id);
+  const node = source ?? identity.node(json.id);
   return {...json, id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
     _a: freshIds || !node ? undefined : identity.alias(node),
     _c: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,

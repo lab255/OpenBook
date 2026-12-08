@@ -605,7 +605,7 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
     const input = cloneProjectedBlock(projectBlock(b, view) as Parameters<typeof cloneProjectedBlock>[0], {
       node: id => view?.node(id) as BlockMap | undefined,
       alias: node => view?.alias(node as BlockMap),
-    }, freshIds);
+    }, freshIds, b);
     const adapt = (node: SeedBlock): NewBlock => ({...node,
       [identityAlias]: node._a, [constituent]: node._c,
       children: node.children?.map(adapt),

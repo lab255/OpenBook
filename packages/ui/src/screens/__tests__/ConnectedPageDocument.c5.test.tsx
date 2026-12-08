@@ -60,7 +60,7 @@ test('a slow initial read cannot lower the revision learned from an event', asyn
   act(() => { onPage(latest); });
   await act(async () => { release(page); await load; });
   await act(async () => { await props.onSave!(latest.data); });
-  expect(savePage.mock.calls[0]).toEqual([{id: 'p', name: 'new', data: latest.data, expectedRev: 3}]);
+  expect(savePage.mock.calls[0]).toEqual([{id: 'p', name: 'new', data: latest.data, revisionAware:true, expectedRev: 3}]);
 });
 
 test.each(['not base64!', btoa('not a Yjs update')])('a corrupt stored binary is explicitly reseeded with its revision: %s', async update => {
@@ -69,7 +69,7 @@ test.each(['not base64!', btoa('not a Yjs update')])('a corrupt stored binary is
   client = {getPage: async () => page, savePage, subscribePage: () => noop} as unknown as DataClient;
   render(<ConnectedPageDocument pageId="p" />);
   await act(async () => { await props.onLoad!(); await props.onSave!(page.data); });
-  expect(savePage.mock.calls[0]).toEqual([{id: 'p', name: 'fallback', data: page.data, expectedRev: 1, replace: true}]);
+  expect(savePage.mock.calls[0]).toEqual([{id: 'p', name: 'fallback', data: page.data, revisionAware:true, expectedRev: 1, replace: true}]);
 });
 
 test('a conflict response advances the base revision for an adopted canonical seed', async () => {
