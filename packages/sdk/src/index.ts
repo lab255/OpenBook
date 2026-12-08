@@ -815,6 +815,5 @@ export type {TrashPurgeResult} from './pageTrash';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';
 export {PageRevisionConflictError, modifyPage} from './pageRevision';
 
-export {projectBlockDocument, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
-
+export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
 export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed';

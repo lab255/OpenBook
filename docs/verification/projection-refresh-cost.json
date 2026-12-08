@@ -1,0 +1,28 @@
+{
+  "method": "PGlite, real HTTP routes, one shared page/database, rotating main/21ccd2c5/head order each iteration, paragraph edit per sample, median after 6 warmups; no timing gate",
+  "main": "a99c1acbf0a8d1f6a4031e47410494e11d35c210",
+  "nodes": 5000,
+  "rows": 50,
+  "columns": 5,
+  "samples": 30,
+  "results": [
+    {
+      "revision": "a99c1acbf0a8d1f6a4031e47410494e11d35c210",
+      "refreshMs": null,
+      "putMs": 72.01341599999978,
+      "applyMs": 94.60412499999802
+    },
+    {
+      "revision": "21ccd2c5",
+      "refreshMs": 28.4365829999997,
+      "putMs": 128.35983300000044,
+      "applyMs": 150.68766699999833
+    },
+    {
+      "revision": "head",
+      "refreshMs": 0.2175000000002001,
+      "putMs": 72.62933299999986,
+      "applyMs": 95.19079200000124
+    }
+  ]
+}

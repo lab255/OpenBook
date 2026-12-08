@@ -113,7 +113,7 @@ jobs:
       - name: Build MCP dependency for real-route projection tests
         run: pnpm --filter @book.dev/mcp run build
       - name: Server/client projection and binary reload parity
-        run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts src/projectionParity.test.ts src/projectionPersistence.test.ts --maxWorkers=1
+        run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts src/projectionParity.test.ts src/projectionPersistence.test.ts src/projectionRefresh.test.ts --maxWorkers=1
 
   # Beancount reference gate (LGR-13): bean-check on the fixture exports plus
   # the Fava/OpenBook trial-balance parity comparison, against a PINNED Python

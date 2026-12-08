@@ -66,7 +66,7 @@ export function projectBlockDocument(doc: Document, types: BlockProjectionTypes,
 
 /** Canonical rendered rows, column slots and effective spans. Operates only on
  * newly projected JSON; no order-key migration and no writes to the Y.Doc. */
-function projectTableChildren(table: ProjectedDocumentBlock): ProjectedDocumentBlock[] {
+export function projectTableChildren(table: ProjectedDocumentBlock): ProjectedDocumentBlock[] {
   const grid = snapshotTableGrid(table);
   const occupied: string[][] = grid.cells.map(row => Array.from({length: grid.width}, (_, c) => row[c] ? 'cell' : 'gap'));
   const spans = new Map<string, {colspan: number; rowspan: number}>();

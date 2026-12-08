@@ -12,7 +12,7 @@ The independent UI block serializer remains used for render/clone operations. Th
 
 ## First touch after upgrade
 
-There is no bulk migration or write on read. `PageStore.upsertPageTx` silently refreshes old table JSON before change detection, **only if it equals the old physical projection of its own stored binary**. The SDK's physical-table option exists solely for this recognition. Arbitrary JSON/binary disagreement is not silently overwritten. If refresh is needed, the store locks and rereads the current row, rechecks the predicate, and updates only JSON; binary bytes, updatedAt, mtimes, authors and history are retained. Incoming old-format snapshots are normalized by the same predicate. This applies to ordinary saves, durable deltas and server checkpoints.
+There is no bulk migration or write on read. `PageStore.upsertPageTx` silently refreshes old table JSON before change detection, **only if it equals the old physical projection of its own stored binary**. The SDK's physical-table option exists solely for this recognition. A JSON-only gate now first compares each table against the existing rendered-table layout function (order, effective spans, gaps, loose cells and deleted columns), using shallow field/reference comparisons rather than serializing unrelated text. It also detects missing canvas arity on mixed table/canvas pages. The binary equality check remains the only authority to rewrite. The gate is self-contained in `projectionRefresh.ts`; there is no schema/marker change or further store wiring change for #471 to carry. Arbitrary JSON/binary disagreement is not silently overwritten. If refresh is needed, the store locks and rereads the current row, rechecks the predicate, and updates only JSON; binary bytes, updatedAt, mtimes, authors and history are retained. Incoming old-format snapshots are normalized by the same predicate. This applies to ordinary saves, durable deltas and server checkpoints.
 
 First-touch tests use actual extracted-main table JSON, explicitly installed as pre-upgrade state. A no-op `/updates/apply` or checkpoint corrects JSON without a timestamp bump, version entry or attribution change. An unrelated paragraph edit changes only that paragraph; a real table edit stamps the table normally. Two overlapping delta requests are held at a row-lock barrier in both orders, then reloaded from durable bytes. The identical suite runs on PGlite and PostgreSQL.
 
@@ -38,10 +38,27 @@ Declared client change: projecting canvas without registering its codec now incl
 
 ## Performance and build boundary
 
-Independent review's informational medians on 5,000 blocks (ms, main → head): server ordinary **2.69 → 2.31**; server with 400-row table and 300 strokes **5.33 → 7.21**; client ordinary **2.13 → 2.57**; client large table **8.87 → 4.72**. These are projection costs, not end-to-end saves; the first-touch recognition also decodes stored table binaries on the write path. No timing gate is added.
+Independent review's informational medians on 5,000 blocks (ms, main → head): server ordinary **2.69 → 2.31**; server with 400-row table and 300 strokes **5.33 → 7.21**; client ordinary **2.13 → 2.57**; client large table **8.87 → 4.72**. These are projection costs, not end-to-end saves. Correction to the original wording: at `21ccd2c5`, refresh recognition decoded the binary and projected the document on **every write** containing a table, for both prior and incoming snapshots, not only first touch. The new JSON-only gate still runs on every write; already-correct pages skip binary decoding and whole-document projection. Noncanonical/ambiguous candidates still pay for the full safety check, including genuine JSON/binary divergences that cannot be silently refreshed. No timing gate is added.
 
 The unchanged UI 80-schedule three-replica test hit **5,261 ms** in #468 CI job 147556092383 (5,000-ms default); #470's green job recorded 3,388 ms. Its explicit timeout is now **30,000 ms**, over 4× measured CI duration, assertions untouched. A local single-test comparison against frozen main (which includes #464) measured **1,205 ms main / 1,109 ms head**; no slowdown observed in that sample, not a performance guarantee.
 
 Separate commit `24254730` relocated the two test-only plugins into vitest config: all **794** UI build files were hash-identical before/after relocation. The complete fix still adds **zero viewer bytes**: **1,942,405 bytes**, SHA-256 `60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4`; coordinate **10,030/10,086**, **56 bytes headroom**, unchanged ledger/allowance.
 
 Finite generated tests are evidence, not an unbounded proof. No bulk migration, arbitrary third-party codec equivalence, unrelated move/identity repair or notification redesign is included.
+
+
+## Round 2: steady-state refresh cost
+
+The zero-decode test failed against `21ccd2c5` (three calls to `Y.applyUpdate` for three checks of an already-correct page) and passes with the gate. The original safety check is unchanged behind it. A committed frozen ungated oracle compares **3,000 stored JSON/binary pairs**: **347 rewrites, 0 missed, 0 unsafe**, identical decisions and canonical results on every pair. The corpus includes correct/old keyed and legacy layouts, row/column moves, spans/gaps, concurrent row/column insertion, mixed table/canvas snapshots, JSON-only cell/paragraph/prop/order edits, extra blocks, deleted/reordered rows, and dropped/corrupt/newer/pending-dependency binaries. All 347 rewritten outputs are persisted through JSON serialization and checked again: no second rewrite. The reviewer's deleted 1,500-pair corpus could not be rerun; these are our own counts, as approved.
+
+Run `pnpm --filter @book.dev/server exec vitest run src/projectionRefresh.test.ts` (also included in CI convergence). Existing concurrent first-touch tests and metadata/history assertions remain green on PGlite; the identical persistence suite remains in PostgreSQL CI.
+
+The committed non-gating diagnostic `node packages/server/scripts/projectionRefreshBenchmark.mjs` loads actual main store/projector sources and the `21ccd2c5` store/refresh sources via test-only import queries, alongside head. It verifies source provenance, rotates all three variants on **one page/database in one process**, and sends real HTTP requests with a paragraph edit per sample. Shape: 4,699 paragraphs plus one 50×5 table (5,000 total nodes). Medians of 30 samples after six warmups:
+
+| Implementation | Snapshot PUT | Durable apply | Refresh check |
+| --- | ---: | ---: | ---: |
+| main `a99c1acb` | 72.01 ms | 94.60 ms | absent |
+| `21ccd2c5` | 128.36 ms | 150.69 ms | 28.437 ms |
+| gated head | 72.63 ms | 95.19 ms | 0.218 ms |
+
+The added steady-state refresh cost is about 0.22 ms per check (99.2% below the ungated check), with no binary decoding. Results and exact method are in `projection-refresh-cost.json`. Separate-process trial timings varied with machine load and were replaced by this interleaved comparison; these are local diagnostics, not CI timing gates. Viewer bytes remain unchanged.
