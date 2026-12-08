@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type PageSnapshot, type Principal} from '@book.dev/sdk';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {PageStore} from './store';
+import {contendedPageLock} from './testUtils/contendedPageLock';
 import {runConcurrently} from './testUtils/concurrency';
 import {WritePathRace, withLockingReadMutation} from './testUtils/writePathRace';
 
@@ -87,13 +88,15 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     expect(await new PageStore(fixture.db).getSetting('effect')).toBe(1);
   });
 
-  async function stampScenario(unlockedMain = false): Promise<void> {
+  async function stampScenario(unlockedMain = false, first = 0): Promise<void> {
     const Store = unlockedMain ? (await import('virtual:revision-main-store')).PageStore : PageStore;
     const setup = new PageStore(fixture.db);
     const page = await setup.upsertPage({name: 'stamp', data: snapshot('old')}, author('seed'));
     const race = new WritePathRace(faults);
     const participants = await fixture.participants(2);
+    const contention = unlockedMain ? undefined : contendedPageLock(fixture.db, participants, first);
     const stores = participants.map((db, i) => {
+      if (contention) return new Store(contention.dbs[i]);
       const coordinated = race.wrap(db, {
         actor: String(i),
         matches: /^SELECT data FROM pages WHERE id = \$1\b/i,
@@ -114,7 +117,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
         if (i === 0) race.release('first committed');
       }
     }), faults);
-    observed(race, ['0', '1']);
+    if (contention) contention.assert(); else observed(race, ['0', '1']);
     const message = 'W8-STAMP stable authorship';
     if (unlockedMain) {
       expect(results[0]!.data.authors).not.toEqual(results[1]!.data.authors);
@@ -125,7 +128,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     expect(fresh.data.authors, message).toEqual(results[0]!.data.authors);
   }
 
-  test('W8-STAMP serialized identical saves retain stable authorship on reload', () => stampScenario());
+  test.each([0, 1])('W8-STAMP contended identical saves retain stable authorship on reload, first=%s', first => stampScenario(false, first), 20_000);
 
   test('W8-STAMP extracted-main mutation violates stable authorship', async () => {
     await expect(stampScenario(true)).rejects.toThrow('W8-STAMP stable authorship');
@@ -178,13 +181,15 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     await expect(checkpointScenario(true)).rejects.toThrow('W8-CHECKPOINT fixed?');
   });
 
-  async function coalesceScenario(unlockedMain = false): Promise<void> {
+  async function coalesceScenario(unlockedMain = false, first = 0): Promise<void> {
     const Store = unlockedMain ? (await import('virtual:revision-main-store')).PageStore : PageStore;
     const setup = new PageStore(fixture.db);
     const page = await setup.upsertPage({name: 'versions', data: snapshot('old')});
     const race = new WritePathRace(faults);
     const participants = await fixture.participants(2);
+    const contention = unlockedMain ? undefined : contendedPageLock(fixture.db, participants, first);
     const stores = participants.map((db, i) => {
+      if (contention) return new Store(contention.dbs[i]);
       const coordinated = race.wrap(db, {
         actor: String(i),
         matches: /^INSERT INTO page_versions\b/i,
@@ -197,7 +202,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
       name: page.name,
       data: snapshot(`writer${i}`),
     })), faults);
-    observed(race, ['0', '1']);
+    if (contention) contention.assert(); else observed(race, ['0', '1']);
     const fresh = new PageStore(fixture.db);
     const versions = await fresh.listPageVersions(page.id);
     if (unlockedMain) expect(versions).toHaveLength(2);
@@ -207,7 +212,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     expect(versions, 'W8-COALESCE one capture').toHaveLength(1);
   }
 
-  test('W8-COALESCE serialized captures retain one prior version on reload', () => coalesceScenario());
+  test.each([0, 1])('W8-COALESCE contended captures retain one prior version on reload, first=%s', first => coalesceScenario(false, first), 20_000);
 
   test('W8-COALESCE extracted-main mutation duplicates the prior version', async () => {
     await expect(coalesceScenario(true)).rejects.toThrow('W8-COALESCE one capture');

@@ -24,3 +24,11 @@ export async function materializePageSeed(id: string, data: PageSnapshot, conten
     return {...data, editor: 'blocks', blockdoc: encodeServerBlockDoc(seed)};
   } finally { seed.destroy(); }
 }
+
+/** JSON patches use exactly the same deterministic identity normalization as creation. */
+export async function normalizePageJsonIds(id:string, contentEpoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
+  const blockdoc=data.blockdoc as {update?:string;blocks?:SeedBlock[]} | undefined;
+  if (!blockdoc?.blocks || blockdoc.update) return data;
+  const plan=await jsonPageSeed(id,contentEpoch,blockdoc.blocks);
+  return {...data,blockdoc:{...blockdoc,blocks:plan.blocks}};
+}

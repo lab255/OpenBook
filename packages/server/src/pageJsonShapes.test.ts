@@ -1,4 +1,5 @@
 import {expect, test} from 'vitest';
+import * as Y from 'yjs';
 import {BLOCK_TYPE_CATALOGUE, emptyPageSnapshot, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -40,6 +41,8 @@ function shapeCorpus(rounds: number): {label:string; data:PageSnapshot}[] {
     }
     cases.push(
       {label:`${round}/generated-ids`,data:snapshot([{type:'paragraph',text:token},{type:'togglelist',children:[{type:'paragraph',text:[{t:token}]}]}])},
+      {label:`${round}/duplicate-ids`,data:snapshot([{id:'same',type:'paragraph',text:token},{id:'same',type:'togglelist',children:[{id:'same',type:'paragraph',text:token}]}])},
+      {label:`${round}/empty-ids`,data:snapshot([{id:'',type:'paragraph',text:token},{type:'paragraph',text:token}])},
       {label:`${round}/empty-blockdoc`,data:snapshot([])},
       {label:`${round}/plugin-props`,data:snapshot([{id:'item',type:'example.plugin/custom',props:{text:token,enabled:true,options:['a','b'],nested:{value:next()}}}])},
       {label:`${round}/legacy-empty`,data:emptyPageSnapshot()},
@@ -62,6 +65,15 @@ test('JSON shape acceptance matches extracted main on create and update for ever
         try {
           const base=mode!=='create'?await store.upsertPage({data:snapshot([{id:'item',type:'paragraph',text:[{t:'prior'}]}])}):undefined;
           const saved=await store.upsertPage({id:base?.id,data:structuredClone(item.data),expectedRev:mode==='revision-update'?base?.rev:undefined});
+          if (store === stores[1] && (saved.data.blockdoc as {update?:string}|undefined)?.update) {
+            const doc=new Y.Doc();
+            try {
+              Y.applyUpdate(doc,Uint8Array.from(atob((saved.data.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
+              const ids:unknown[]=[];const walk=(nodes:Y.Array<Y.Map<unknown>>)=>{for(const n of nodes.toArray()){ids.push(n.get('id'));const children=n.get('children');if(children instanceof Y.Array)walk(children);}};walk(doc.getArray('blocks'));
+              expect(ids.every(id=>typeof id==='string'&&id.length>0),item.label).toBe(true);
+              expect(new Set(ids).size,item.label).toBe(ids.length);
+            }finally{doc.destroy();}
+          }
           expect(await store.getPage(saved.id)).not.toBeNull(); // persisted reload, not only request resolution
           outcomes.push({accepted:true,error:''});
         } catch(error) {outcomes.push({accepted:false,error:String(error)});}

@@ -222,10 +222,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   // Evidence changes in one place; scheduling and the indicator follow it.
   const derive = () => ({
-    missing: !contains(checkpoint.durable, checkpoint.current),
-    own: !contains(checkpoint.durable, checkpoint.ownChanges),
-    fresh: !contains(checkpoint.durable, checkpoint.freshChanges),
-    repair: !contains(checkpoint.durable, checkpoint.repairTarget),
+    missing: opts.canWrite && !contains(checkpoint.durable, checkpoint.current),
+    own: opts.canWrite && !contains(checkpoint.durable, checkpoint.ownChanges),
+    fresh: opts.canWrite && !contains(checkpoint.durable, checkpoint.freshChanges),
+    repair: opts.canWrite && !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
   const mayWrite = (probe = false) => opts.canWrite && !checkpoint.conflict && (!checkpoint.trashed || probe);

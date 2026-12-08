@@ -1,5 +1,6 @@
+import {registerRound2RevisionTests} from './testUtils/pageRevisionRound2';
 import {keyedJsonFuzz, projectionUnionFuzz, movedSubtreeParity, priorJsonSeedRace, legacyJsonFirstBinaryRace} from './testUtils/pageRevisionReviewScenarios';
-import {expect, test} from 'vitest';
+import {describe, expect, test} from 'vitest';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
 import {jsonCasRace, mirrorCheckpointRace, revisionCost, revisionFuzz} from './testUtils/pageRevisionScenarios';
 import {PageStore} from './store';
@@ -33,4 +34,13 @@ test.skipIf(!url)('Postgres bulk revision writes and set-based purge watermarks'
   const fixture=await provisionPostgres(url!, 'ob_cwd11_');
   try {const {verifyBulkRevisionWatermarks}=await import('./testUtils/revisionWatermarks');await verifyBulkRevisionWatermarks(fixture.db);}
   finally {await fixture.destroy();}
+});
+
+// The same mixed-version, history, identity and import reload cases run on
+// real Postgres with independent connections as well as embedded PGlite.
+describe.skipIf(!url)('round-two revision compatibility',()=>{
+  registerRound2RevisionTests(async()=>{
+    const fixture=await provisionPostgres(url!,'ob_cwd11_');
+    return {...fixture,actors:await fixture.participants(2)};
+  });
 });

@@ -7,6 +7,15 @@ import {docToBlocksJSON, encodeServerBlockDoc, type ServerBlockJSON} from './col
 const canonical = (value: unknown) => value === undefined ? undefined : canonicalJson(JSON.parse(JSON.stringify(value)));
 const equal = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
 const binary = (data: PageSnapshot): string | undefined => (data.blockdoc as {update?: string} | undefined)?.update;
+/** Audit stamps and binary encoding history do not change projected content. */
+export function samePageContent(a:PageSnapshot,b:PageSnapshot):boolean {
+  const key=(snapshot:PageSnapshot)=>{
+    const content={...snapshot};delete content.mtimes;delete content.authors;
+    if(content.blockdoc){const projection={...content.blockdoc as {update?:string}};delete projection.update;content.blockdoc=projection;}
+    return canonical(content);
+  };
+  return key(a)===key(b);
+}
 function decode(value: string): Y.Doc {
   const doc = new Y.Doc();
   try {
@@ -21,14 +30,22 @@ const seedBlock = (json: ServerBlockJSON): Y.Map<unknown> => seedBlockTree(json,
 /** Full-update coverage must include contiguous clocks AND deletion ranges. */
 function updateEvidence(update: Uint8Array) {
   const decoded = Y.decodeUpdate(update), clocks = new Map<number, number>();
+  const history = new Map<number, Array<{start: number; end: number}>>();
   let seed: unknown; let pending = false;
   for (const item of decoded.structs) {
     const end = clocks.get(item.id.client) ?? 0;
+    if (!(item instanceof Y.Skip)) {
+      const ranges = history.get(item.id.client) ?? [];
+      const last = ranges.at(-1);
+      if (last && last.end === item.id.clock) last.end += item.length;
+      else ranges.push({start: item.id.clock, end: item.id.clock + item.length});
+      history.set(item.id.client, ranges);
+    }
     if (item instanceof Y.Skip || item.id.clock > end) pending = true;
     if (!(item instanceof Y.Skip) && item.id.clock <= end) clocks.set(item.id.client, Math.max(end, item.id.clock + item.length));
     if (item instanceof Y.Item && (item.parent as unknown) === '_jsonSeed' && item.parentSub === 'hash') seed = item.content.getContent()[0];
   }
-  return {clocks, ds: decoded.ds, seed, pending};
+  return {clocks, history, ds: decoded.ds, seed, pending};
 }
 function covers(a: ReturnType<typeof updateEvidence>, b: ReturnType<typeof updateEvidence>): boolean {
   if (b.pending) return false; // Missing frames are still state we must retain.
@@ -139,7 +156,8 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       const storedBytes = bytes(previous), sentBytes = bytes(submitted);
       const stored = updateEvidence(storedBytes), sent = updateEvidence(sentBytes);
       if ((stored.seed && sent.seed && stored.seed !== sent.seed)
-        || (stored.clocks.size && ![...sent.clocks].some(([id, clock]) => clock > 0 && (stored.clocks.get(id) ?? 0) > 0))) {
+        || (stored.history.size && ![...sent.history].some(([id, ranges]) =>
+          ranges.some(range => (stored.history.get(id) ?? []).some(other => range.start < other.end && other.start < range.end))))) {
         throw new PageRevisionConflictError(prior, 'foreign-history');
       }
       if (covers(stored, sent)) return {...incoming, editor: 'blocks', blockdoc: prior.data.blockdoc};

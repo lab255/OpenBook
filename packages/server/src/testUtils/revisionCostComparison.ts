@@ -27,13 +27,14 @@ function timedDb(db: Db): Db {
 export async function revisionCostComparison(backend: string, provision: () => Promise<{db: Db; destroy(): Promise<void>}>) {
   const {PageStore: MainStore} = await import('virtual:revision-main-store');
   const {PageStore: ReviewedStore} = await import('virtual:revision-reviewed-store');
-  for (const [variant, Store] of [['main', MainStore], ['reviewed-f57ee2ac', ReviewedStore], ['head', PageStore]] as const) {
+  for (const blocks of [50, 200, 1000, 5000]) for (const [variant, Store] of [['main', MainStore], ['reviewed-f57ee2ac', ReviewedStore], ['head', PageStore]] as const) {
     const fixture = await provision(), store = new Store(timedDb(fixture.db));
     await store.migrate();
-    const doc = revisionDoc(5000, 10_000_001);
+    const doc = revisionDoc(blocks, 10_000_001);
+    const historyPairs = blocks === 5000 ? 1000 : 25;
     const snap = () => ({...emptyPageSnapshot(), editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)});
     const stale = snap(), text = doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
-    for (let i = 0; i < 1000; i++) {text.insert(0, `history-${i}`);text.delete(0, 1);}
+    for (let i = 0; i < historyPairs; i++) {text.insert(0, `history-${i}`);text.delete(0, 1);}
     const latest = snap(), rows: Array<Meter & {total: number; other: number}> = [];
     try {
       for (let i = 0; i < 9; i++) {
@@ -49,7 +50,7 @@ export async function revisionCostComparison(backend: string, provision: () => P
         expect(snapshotText(saved.data)).toBe(snapshotText(variant === 'main' ? stale : latest));
       }
       const means = Object.fromEntries(Object.keys(rows[0]).map(key => [key, rows.reduce((sum, row) => sum + row[key as keyof typeof row], 0) / rows.length]));
-      process.stdout.write(JSON.stringify({probe: 'revision cost breakdown (non-gating)', backend, variant, blocks: 5000, historyEdits: 2000, warmups: 2, samples: rows.length, meanMs: means}) + '\n');
+      process.stdout.write(JSON.stringify({probe: 'revision cost breakdown (non-gating)', backend, variant, blocks, historyEdits: historyPairs * 2, warmups: 2, samples: rows.length, meanMs: means}) + '\n');
     } finally {globalMeter.__revisionCost = undefined;doc.destroy();await fixture.destroy();}
   }
 }

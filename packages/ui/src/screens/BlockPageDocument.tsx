@@ -250,9 +250,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
     if (bytes) Y.decodeUpdate(bytes);
     if (force || (bytes && !sharesHistory(doc, bytes))) {
+      // Replacement state can already cover our local/relayed work.
+      if (bytes) saverRef.current?.observeServerSnapshot(bytes);
       const loaded = loadedStates.current.get(doc);
       const unchanged = !!loaded && Y.equalSnapshots(loaded, Y.snapshot(doc));
-      const unsaved = !unchanged && (saverRef.current?.hasUnsavedChanges?.() ?? true);
+      const unsaved = canWrite && !unchanged && (saverRef.current?.hasUnsavedChanges?.() ?? true);
       const error = new PageRevisionConflictError({id: pageId ?? '', data: snapshot} as import('@book.dev/sdk').StoredPage, 'foreign-history');
       saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
       if (unsaved && !discardLocal) { setStatus('conflict'); return false; }
@@ -272,7 +274,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     Y.applyUpdate(doc, bytes, 'server');
     saverRef.current?.observeServerSnapshot(bytes);
     return true;
-  }, [doc, pageId]);
+  }, [doc, pageId, canWrite]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single

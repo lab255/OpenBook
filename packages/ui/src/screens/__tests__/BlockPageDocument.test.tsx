@@ -14,6 +14,7 @@ vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<type
 let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
+let writable = true;
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
@@ -35,7 +36,7 @@ vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => key}),
 }));
 
-vi.mock('@/lib/useCanWrite', () => ({useCanWrite: () => true}));
+vi.mock('@/lib/useCanWrite', () => ({useCanWrite: () => writable}));
 
 vi.mock('@/blockeditor/BlockEditor', () => ({
   BlockEditor: ({doc}: {doc: Y.Doc}) => {
@@ -139,6 +140,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 
 beforeEach(() => {
   realSaver = false;
+  writable = true;
   observeServerSnapshot.mockClear();
   loadedDoc = null;
   saverOptions = null;
@@ -439,4 +441,37 @@ it('R8 conflict offers local export and confirmed reload, and guards closing the
   expect(pageSaveStatus('recover-conflict')).toBe('saved');
   const after = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(after);
   expect(after.defaultPrevented).toBe(false);
+});
+
+
+it('R2.1 a covering forced replacement clears an existing conflict and all guards',async()=>{
+  realSaver=true;
+  const initial=await snapshotWithParagraph('base'),load=async()=>initial,save=vi.fn(async()=>{});
+  const view=render(<BlockPageDocument pageId="covered-forced" onLoad={load} onSave={save}/>);
+  await waitFor(()=>expect(loadedDoc).not.toBeNull());vi.useFakeTimers();
+  act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(4,' local'));
+  const covered=await projectBlockPageSnapshot(loadedDoc!,initial);
+  view.rerender(<BlockPageDocument pageId="covered-forced" onLoad={load} onSave={save} incoming={{version:2,replace:true,data:initial}}/>);
+  expect(pageSaveStatus('covered-forced')).toBe('conflict');
+  view.rerender(<BlockPageDocument pageId="covered-forced" onLoad={load} onSave={save} incoming={{version:3,replace:true,data:covered}}/>);
+  expect(pageSaveStatus('covered-forced')).toBe('saved');expect(registeredActions?.conflict).toBeUndefined();
+  const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['restore','import','old-tab replacement'])('R2.3 a viewer adopts %s without conflict or leave guards',async source=>{
+  realSaver=true;writable=false;
+  const binary=await snapshotWithParagraph('base');
+  const initial={...binary,blockdoc:{...binary.blockdoc as BlockDocSnapshot,update:undefined}},load=async()=>initial,save=vi.fn(async()=>{});
+  const view=render(<BlockPageDocument pageId="viewer-replace" onLoad={load} onSave={save}/>);
+  await waitFor(()=>expect(loadedDoc).not.toBeNull());
+  const Y=await import('yjs');const peer=new Y.Doc();Y.applyUpdate(peer,Y.encodeStateAsUpdate(loadedDoc!));
+  blockText(findBlock(peer,'p')!.block)!.insert(4,' relayed');
+  act(()=>Y.applyUpdate(loadedDoc!,Y.encodeStateAsUpdate(peer),'remote'));peer.destroy();
+  const replacement=await snapshotWithParagraph(source);
+  view.rerender(<BlockPageDocument pageId="viewer-replace" onLoad={load} onSave={save} incoming={{version:2,replace:true,data:replacement}}/>);
+  expect(pageSaveStatus('viewer-replace')).toBe('saved');expect(registeredActions?.conflict).toBeUndefined();
+  expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe(source);
+  const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(false);
+  expect(save).not.toHaveBeenCalled();
 });

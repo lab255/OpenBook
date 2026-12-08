@@ -1,6 +1,5 @@
-import {mergePageContent} from './pageContent';
-import {materializePageSeed} from './pageSeed';
-import {canonicalJson} from '@book.dev/sdk';
+import {mergePageContent, samePageContent} from './pageContent';
+import {materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
@@ -2344,7 +2343,10 @@ export class PageStore {
     const taken = new Set<string>();
     for (const p of pages) {
       idMap[p.id] = p.id;
-      const existing = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1', [p.id]);
+      const existing = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR NO KEY UPDATE', [p.id]);
+      const prior = existing[0] ? pageFromRow(existing[0]) : null;
+      const identical = !!prior && samePageContent(refreshProjection(prior.data), refreshProjection(p.data));
+      const content = identical ? prior!.data : prior ? mergePageContent(prior, p.data, true) : p.data;
       if (existing.length > 0) overwritten += 1;
       else {created += 1; newPages.push(p.id);}
       // Keep the page's own name; suffix only if a *different* live page holds it.
@@ -2359,10 +2361,13 @@ export class PageStore {
         `INSERT INTO pages (id, name, data, properties, position, created_at, updated_at)
          VALUES ($1, $2, $3::jsonb, $4::jsonb, COALESCE($6, 0), $5, now())
          ON CONFLICT (id) DO UPDATE SET
-           name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties, content_epoch = -1,
+           name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties, content_epoch = CASE WHEN $7 THEN pages.content_epoch ELSE -1 END,
            position = COALESCE($6, pages.position),
-           deleted_at = NULL, updated_at = now()`,
-        [p.id, name, JSON.stringify(existing.length ? mergePageContent(p, p.data, true) : p.data), JSON.stringify(p.properties ?? {}), p.createdAt, position],
+           deleted_at = NULL, updated_at = now()
+         WHERE pages.name IS DISTINCT FROM EXCLUDED.name OR pages.data IS DISTINCT FROM EXCLUDED.data
+            OR pages.properties IS DISTINCT FROM EXCLUDED.properties OR pages.position IS DISTINCT FROM COALESCE($6,pages.position)
+            OR pages.deleted_at IS NOT NULL`,
+        [p.id, name, JSON.stringify(content), JSON.stringify(p.properties ?? {}), p.createdAt, position, identical],
       );
     }
     for (const d of databases) {
@@ -2464,7 +2469,7 @@ export class PageStore {
       const existingRows = await tx.query<PageRow>(
         `SELECT id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
            (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id
-         FROM pages WHERE id = $1 AND deleted_at IS NULL`,
+         FROM pages WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
         [record.id],
       );
 
@@ -2494,14 +2499,10 @@ export class PageStore {
         }
         // DB strictly newer than the file's base → conflict → DB wins.
         if (decision === 'update') {
-          const updated = await tx.query<PageRow>(
-            `UPDATE pages SET data = $2::jsonb, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
-             RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
-               (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-            [record.id, JSON.stringify(stampSnapshotMtimes(current.data, record.data, nowIso))],
-          );
-          if (updated.length > 0) return {action: 'updated' as const, page: pageFromRow(updated[0])};
-          // Trash won the race: preserve the disk edit as a separate live copy.
+          const page = await this.upsertPageTx(tx, record.id,
+            {id:record.id,name:current.name,data:record.data,expectedRev:current.rev,replace:true},
+            undefined,undefined,'force',nowIso);
+          return {action:'updated' as const,page};
         }
       }
 
@@ -2640,6 +2641,7 @@ export class PageStore {
     author?: Principal,
     authorsByBlock?: ReadonlyMap<string, string>,
     captureMode: CaptureMode = 'coalesced',
+    stampTime?: string,
   ): Promise<StoredPage> {
     // Stamp per-block mtimes relative to the page's prior content so an
     // unchanged block keeps its timestamp and a changed one is restamped — the
@@ -2693,42 +2695,47 @@ export class PageStore {
         }
       }
     }
-    const incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
+    let incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
+    if (priorPage) incoming = await normalizePageJsonIds(id, priorPage.contentEpoch, incoming);
     const legacyBinary = !!priorPage && !!binary && input.expectedRev === undefined && input.revisionAware !== true && captureMode !== 'force' && input.replace !== true;
-    if (legacyBinary) {
-      const validate = new Y.Doc();
-      try { Y.applyUpdate(validate, Uint8Array.from(atob(binary!), ch => ch.charCodeAt(0))); }
-      catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
-      finally { validate.destroy(); }
+    let legacyForeign = false;
+    let legacyMerged: PageSnapshot | undefined;
+    if (legacyBinary && priorPage) {
+      // Capability says how a conflict can be handled, never whether histories
+      // are compatible. Ordinary old/new peers share the same union path.
+      priorPage.data = await materializePageSeed(id, priorPage.data, priorPage.contentEpoch);
+      if ((priorPage.data.blockdoc as {update?:string} | undefined)?.update) {
+        try { legacyMerged = mergePageContent(priorPage, incoming); }
+        catch (error) {
+          if (!(error instanceof PageRevisionConflictError) || error.reason !== 'foreign-history') throw error;
+          legacyForeign = true;
+        }
+      } else legacyForeign = true;
+      if (legacyForeign) {
+        const validate = new Y.Doc();
+        try { Y.applyUpdate(validate, Uint8Array.from(atob(binary!), ch => ch.charCodeAt(0))); }
+        catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
+        finally { validate.destroy(); }
+      }
     }
     // EditorJS has no shared binary base to patch. A changed legacy snapshot is
     // a visible replacement even before the page has ever held a binary doc.
     const legacyJson = !!priorData && !incoming.blockdoc;
-    const replacementRequested = captureMode === 'force' || input.replace === true || legacyBinary || legacyJson;
+    const replacementRequested = captureMode === 'force' || input.replace === true || legacyForeign || legacyJson;
     // A restore of identical projected content must retain the live CRDT base.
     // Audit metadata and encoding history do not constitute a content change.
-    const contentKey = (snapshot: PageSnapshot) => {
-      const content = {...snapshot};
-      delete content.mtimes; delete content.authors;
-      if (content.blockdoc) {
-        const projection = {...content.blockdoc as {update?: string; blocks?: unknown}};
-        delete projection.update;
-        content.blockdoc = projection;
-      }
-      return canonicalJson(JSON.parse(JSON.stringify(content)));
-    };
-    const sameContent = replacementRequested && priorData && contentKey(priorData) === contentKey(incoming);
+    const sameContent = replacementRequested && priorData && samePageContent(priorData, incoming);
     const replacement = replacementRequested && !sameContent;
-    if ((legacyBinary || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
+    if ((legacyForeign || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
     if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
-    let content = sameContent ? priorData! : legacyBinary ? incoming : priorPage
+    let content = sameContent ? priorData! : legacyMerged ?? (legacyForeign ? incoming : priorPage
       ? mergePageContent(priorPage, incoming, replacement)
-      : await materializePageSeed(id, incoming, 1);
+      : await materializePageSeed(id, incoming, 1));
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
     }
-    const stamped = stampSnapshotMtimes(priorData, content, new Date().toISOString());
+    const stamped = stampSnapshotMtimes(priorData, content, stampTime ?? new Date().toISOString());
     const data = authorsByBlock
       ? stampSnapshotAuthorsPerBlock(priorData, stamped, authorsByBlock)
       : stampSnapshotAuthors(priorData, stamped, authoredSubject(author));
@@ -2769,8 +2776,8 @@ export class PageStore {
            )`;
     if (captureMode !== 'force') captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
     await tx.query(
-      `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name)
-       SELECT $1, p.id, p.data, $4, $5, $6
+      `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until)
+       SELECT $1, p.id, p.data, $4, $5, $6, ${legacyForeign && replacement ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
        FROM pages p
        WHERE p.id = $3
          AND p.data IS DISTINCT FROM $2::jsonb
@@ -4506,7 +4513,7 @@ export class PageStore {
       // guards the age branch so the newest few survive even if all are old; the
       // keep-N branch (`rn > $1`) drops surplus recent rows regardless of age.
       `DELETE FROM page_versions
-       WHERE id IN (
+       WHERE (protected_until IS NULL OR protected_until <= now()) AND id IN (
          SELECT id FROM (
            SELECT id,
                   created_at,

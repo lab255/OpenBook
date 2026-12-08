@@ -35,12 +35,32 @@ export function seedBlockTree<Node>(block: SeedBlock, factory: BlockSeedFactory<
 /** Content epochs distinguish replacements, while metadata revisions do not. */
 export async function jsonPageSeed(pageId: string, contentEpoch: number | undefined, blocks: SeedBlock[]) {
   blocks = JSON.parse(JSON.stringify(blocks)) as SeedBlock[];
-  const canonical = canonicalJson({pageId, contentEpoch: contentEpoch ?? 1, blocks});
+  const supplied = new Set<string>();let repairsIdentity = false;
+  const inspect = (list:SeedBlock[]) => {for (const block of list) {
+    if (typeof block.id === 'string' && block.id) {if (supplied.has(block.id)) repairsIdentity = true;supplied.add(block.id);}
+    else if (block.id != null) repairsIdentity = true;
+    if (block.children) inspect(block.children);
+  }};
+  inspect(blocks);
+  // Old deterministic seeders kept duplicate/empty ids. Such corrected seeds
+  // must not reuse their struct identities with different payloads.
+  const canonical = canonicalJson({pageId, contentEpoch: contentEpoch ?? 1, blocks, ...(repairsIdentity ? {identityFormat:2} : {})});
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
   const hash = [...digest].map(value => value.toString(16).padStart(2, '0')).join('');
-  const normalize = (list: SeedBlock[], path: string): SeedBlock[] => list.map((block, i) => ({...block,
-    id: block.id ?? `${path}-${i}`, ...(block.children ? {children: normalize(block.children, `${path}-${i}`)} : {}),
-  }));
+  // Preserve the first supplied identity; generated identities must not collide
+  // with any supplied id (including one appearing later in the tree).
+  const reserved = new Set<string>(), used = new Set<string>();
+  const reserve = (list: SeedBlock[]) => { for (const block of list) {if (typeof block.id === 'string' && block.id) reserved.add(block.id);if (block.children) reserve(block.children);} };
+  reserve(blocks);
+  const normalize = (list: SeedBlock[], path: string): SeedBlock[] => list.map((block, i) => {
+    let id = block.id;
+    if (typeof id !== 'string' || !id || used.has(id)) {
+      id = `${path}-${i}`;let suffix = 0;
+      while (used.has(id) || reserved.has(id)) id = `${path}-${i}-${++suffix}`;
+    }
+    used.add(id);
+    return {...block, id, ...(block.children ? {children: normalize(block.children, `${path}-${i}`)} : {})};
+  });
   return {hash, clientID: 2 ** 32 + Number.parseInt(hash.slice(0, 13), 16),
     blocks: normalize(JSON.parse(canonicalJson(blocks.length ? blocks : [{type: 'paragraph'}])) as SeedBlock[], `seed-${hash}`)};
 }

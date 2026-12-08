@@ -869,6 +869,10 @@ const MIGRATIONS: Migration[] = [
     ],
   },
 
+  {name: '0036_legacy_replacement_history_pin', statements: [
+    'ALTER TABLE page_versions ADD COLUMN protected_until TIMESTAMPTZ',
+  ]},
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
