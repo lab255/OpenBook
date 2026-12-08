@@ -164,3 +164,29 @@ test.each([0,1])('KNOWN VIOLATION C5-SEED-CONFLICT unsaved typing on an explicit
     expect(blockText(findBlock(b,'a')!.block)!.toString()).toBe('base author B');
   } finally {a.destroy();b.destroy();}
 });
+
+test('R4 JSON string text remains accepted by HTTP creation, patch and reload',async()=>{
+  const {createApp}=await import('./app');
+  const data={...emptyPageSnapshot(),editor:'blocks',blockdoc:{blocks:[{id:'a',type:'paragraph',text:'plain string'},{id:'g',type:'group',children:[{id:'nested',type:'heading',text:'nested string'}]}]}};
+  const response=await createApp(store).request('/api/pages',{method:'POST',headers:{'Content-Type':'application/json','X-OpenBook-Client':'1'},body:JSON.stringify({data})});
+  expect(response.status).toBe(201);
+  const page=await response.json();
+  expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toContain('plain string');
+  data.blockdoc.blocks[0].text='changed string';
+  await store.upsertPage({...page,data,expectedRev:page.rev});
+  expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toContain('changed string');
+});
+
+test('R6 trusted apply route retains history epoch while a peer capture is in flight',async()=>{
+  const {localPrincipal}=await import('@book.dev/sdk');
+  const base=createDoc([{id:'a',type:'paragraph',text:'base'}]),peer=clone(base);
+  try {
+    const page=await store.upsertPage({data:snap(base)});
+    blockText(findBlock(base,'a')!.block)!.insert(4,' applied');
+    blockText(findBlock(peer,'a')!.block)!.insert(0,'peer ');
+    const applied=await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(base),localPrincipal());
+    expect(applied).toMatchObject({contentEpoch:page.contentEpoch});
+    await store.upsertPage({...page,data:snap(peer),expectedRev:page.rev});
+    expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('peer base applied');
+  } finally {base.destroy();peer.destroy();}
+});

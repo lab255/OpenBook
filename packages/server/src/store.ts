@@ -2878,7 +2878,7 @@ export class PageStore {
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;
         return await this.upsertPageTx(tx, id, {
-          id, name: prior[0].name, data: {...data, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)},
+          id, name: prior[0].name, revisionAware: true, data: {...data, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)},
         }, author);
       } finally { doc.destroy(); }
     });

@@ -67,7 +67,18 @@ Same-run PGlite cost: one 5,000-block stale save after 2,000 history edits, two 
 | Reviewed f57ee2ac | 44.40 | 8.32 | 13.73 | 1.98 | 36.56 | 23.19 | 128.18 |
 | Current | 40.28 | 0 | 0 | 0 | 35.99 | 21.81 | 98.09 |
 
-These are whole saves, not per-block costs; PGlite serializes other writes for the transaction duration. Current cost is 23.5% below the reviewed candidate, still 72.6% above main on this stale-covered case. PostgreSQL runs the same three actual implementations in CI. The original reviewed PostgreSQL one-save figure was **337 ms**, not 357 ms. Stale capture / union / latest binary remain **435,996 / 481,881 / 481,881 bytes**: union retains 45,885 bytes absent from the stale capture and adds zero bytes over the latest state.
+These are whole saves, not per-block costs; PGlite serializes other writes for the transaction duration. On the same CI runner, the three-way probe measured:
+
+| Backend / version | Decode | Merge | Encode | Projection | SQL | Other | Total ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PGlite main | 0 | 0 | 0 | 0 | 48.10 | 34.62 | 82.72 |
+| PGlite reviewed | 94.60 | 13.54 | 34.41 | 7.89 | 46.80 | 37.46 | 234.70 |
+| PGlite fixed | 73.46 | 0 | 0 | 0 | 47.56 | 34.01 | 155.03 |
+| Postgres main | 0 | 0 | 0 | 0 | 80.77 | 36.32 | 117.09 |
+| Postgres reviewed | 90.34 | 18.42 | 28.22 | 11.92 | 77.56 | 40.41 | 266.87 |
+| Postgres fixed | 72.92 | 0 | 0 | 0 | 81.95 | 39.14 | 194.01 |
+
+These covered-stale saves cost 33.9% / 27.3% less than the reviewed candidate on CI, still 87.4% / 65.7% above main. True concurrent unions need the remaining merge/encode/project work; zero in those columns is the coverage fast path, not a claim that union is free. The original reviewed PostgreSQL one-save figure was **337 ms**, not 357 ms. Stale capture / union / latest binary remain **435,996 / 481,881 / 481,881 bytes**: union retains 45,885 bytes absent from the stale capture and adds zero bytes over the latest state.
 
 The committed cost probe fixes its Yjs client ID so varint widths and binary sizes are repeatable across backends. The size increase over the stale capture is retained history, not a second copy of the document. PostgreSQL runs the same corpus and non-gating benchmark in `pageRevision.pg.ts`, using separate connections for overlapping transactions; no local PostgreSQL is available. The CI convergence job also runs the large PGlite corpus. CI results belong in the PR after completion.
 
@@ -81,3 +92,5 @@ The older saver acceptance corpus still models legacy transport; it checks that 
 C5-JSON boots real PGlite inside a UI test; fake timers do not virtualize database startup. Ten isolated and ten full UI runs passed. A controlled delayed database load reproduced the cleanup cascade; afterEach now always restores timers, the test has a 30-second budget, and the remaining 80 ms sleep is replaced by an observable latch/wait. C1/C2 timing belongs to #469 and was not changed here.
 
 Before this round, eight of nine directed review checks failed on f57ee2ac. After the projection merge, six remained red. The added peer-typing refusal, conflict recovery, navigation guard, HTTP read guard, identical-projection restore and conflict-clear tests were also observed red before their corresponding fixes. Final local/CI counts are reported in the PR after checks complete. No timing gate was added to the performance probes.
+
+The first round-one CI run finished 16 passing / 3 failing checks. Two failures were the same empty-canvas negative control: an unchanged capture took the new coverage skip, so the intentionally broken projector was not exercised. The control now sends a real property edit and keeps its 500/RangeError assertions. The gutter creation failures exposed string-valued text accepted by the client constructor but omitted from shared seeding; strings now seed and patch like rich-text runs. A directed concurrent-capture/reload test also caught the trusted apply path missing revisionAware and advancing contentEpoch; that internal call now identifies itself. These fixes have red/green traces; final CI is recorded in the PR.

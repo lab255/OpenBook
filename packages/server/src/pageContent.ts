@@ -125,7 +125,12 @@ function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBl
 
 export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, replace = false): PageSnapshot {
   const previous = binary(prior.data), submitted = binary(incoming);
-  const json = (incoming.blockdoc as {blocks?: ServerBlockJSON[]} | undefined)?.blocks;
+  const normalizeText = (blocks: ServerBlockJSON[]): ServerBlockJSON[] => blocks.map(block => ({...block,
+    ...(typeof block.text === 'string' ? {text:[{t:block.text}]} : {}),
+    ...(block.children ? {children:normalizeText(block.children)} : {}),
+  }));
+  const submittedBlocks = (incoming.blockdoc as {blocks?: ServerBlockJSON[]} | undefined)?.blocks;
+  const json = submittedBlocks && (!submitted || replace ? normalizeText(submittedBlocks) : submittedBlocks);
   if (!previous && !submitted && !(replace && json)) return incoming;
   let doc: Y.Doc | undefined, next: Y.Doc | undefined;
   try {

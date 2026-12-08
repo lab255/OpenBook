@@ -8,14 +8,14 @@ export interface BlockSeedFactory<Node> {
   array(items: unknown[]): unknown;
   text(runs: Array<{t: string; a?: Record<string, unknown>}>): unknown;
 }
-export type SeedBlock = Omit<ProjectedDocumentBlock, 'id' | 'children'> & {id?: string; children?: SeedBlock[]; _a?: string; _c?: boolean};
+export type SeedBlock = Omit<ProjectedDocumentBlock, 'id' | 'children' | 'text'> & {id?: string; text?: string | ProjectedDocumentBlock['text']; children?: SeedBlock[]; _a?: string; _c?: boolean};
 
 /** Shared JSON construction, including canvas's nested CRDT state. */
 export function seedBlockTree<Node>(block: SeedBlock, factory: BlockSeedFactory<Node>): Node {
   const fields: Array<[string, unknown]> = [['id', block.id], ['type', block.type]];
   if (block._a !== undefined) fields.splice(1, 0, ['_a', block._a]);
   if (block._c !== undefined) fields.splice(1, 0, ['_c', block._c]);
-  if (TEXT_BLOCK_TYPES.has(block.type as never)) fields.push(['text', factory.text(block.text ?? [])]);
+  if (TEXT_BLOCK_TYPES.has(block.type as never)) fields.push(['text', factory.text(typeof block.text === 'string' ? [{t:block.text}] : block.text ?? [])]);
   if (block.props && Object.keys(block.props).length) {
     let props = Object.entries(block.props);
     if (block.type === 'canvas') {

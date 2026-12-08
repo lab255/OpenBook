@@ -110,3 +110,12 @@ test('an explicitly colliding live ID is reassigned by Yjs; nondeterministic cod
   await expect(seedJsonPage('fallback', {...base, blockdoc: {blocks: [{id: 'x', type: 'non-deterministic-test', props: {value: 1}}]}}, 1)).rejects.toThrow('not deterministic');
   seeded.destroy(); user.destroy();
 });
+
+
+test('JSON string text seeds identically in server and independent client modules',async()=>{
+  const {materializePageSeed}=await import('@openbook/revision-test');
+  const input={...emptyPageSnapshot(),editor:'blocks',blockdoc:{blocks:[{id:'p',type:'paragraph',text:'plain string'}]}};
+  const a=await seedJsonPage('strings',input,1);
+  try {expect((await materializePageSeed('strings',input,1)).blockdoc).toMatchObject({update:encodeSnapshot(a).update});expect(blockText(findBlock(a,'p')!.block)!.toString()).toBe('plain string');}
+  finally {a.destroy();}
+});
