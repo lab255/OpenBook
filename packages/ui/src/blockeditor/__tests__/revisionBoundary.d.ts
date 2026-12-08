@@ -9,7 +9,7 @@ declare module '@openbook/revision-test' {
   export class PageStore {
     constructor(db:PgliteDb);
     migrate():Promise<void>;
-    upsertPage(input:import('@book.dev/sdk').PageInput,author?:undefined,options?:{captureMode:'force'}):Promise<import('@book.dev/sdk').StoredPage>;
+    upsertPage(input:import('@book.dev/sdk').PageInput,author?:undefined,options?:{captureMode:'force';restore?:boolean}):Promise<import('@book.dev/sdk').StoredPage>;
     getPage(id:string):Promise<import('@book.dev/sdk').StoredPage|null>;
     importBookPage(input:import('@book.dev/sdk').PageInput,stamp:string):Promise<{page:import('@book.dev/sdk').StoredPage}>;
   }

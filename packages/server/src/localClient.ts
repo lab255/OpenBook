@@ -213,7 +213,7 @@ export class LocalDataClient implements DataClient {
     const page = await this.store.upsertPage(
       {id: pageId, name: existing.name, data: version.data},
       localPrincipal(),
-      {captureMode: 'force'},
+      {captureMode: 'force', restore: true},
     );
     // The restore wrote the old snapshot straight through `upsertPage`, bypassing the
     // /updates collab stream — so a relay doc a second window is syncing against still

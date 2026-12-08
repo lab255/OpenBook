@@ -202,6 +202,21 @@ function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBl
   doc.transact(() => patch(doc.getArray('blocks'), desired));
 }
 
+/** Restore/import JSON as an edit when the existing binary can represent it
+ * exactly. The caller retains replacement semantics for unsupported/legacy bases. */
+export function patchPageContent(prior: StoredPage, target: PageSnapshot): PageSnapshot | null {
+  if (!binary(prior.data)) return null;
+  const blockdoc = target.blockdoc as {blocks?: ServerBlockJSON[]; update?: string} | undefined;
+  if (!blockdoc?.blocks) return null;
+  try {
+    const patched = mergePageContent(prior, {...target, blockdoc: {...blockdoc, update: undefined}});
+    return samePageContent(patched, target) ? patched : null;
+  } catch (error) {
+    if (error instanceof PageRevisionConflictError) return null;
+    throw error;
+  }
+}
+
 export interface MergeEvidence {
   introducedClients?: number[];
   /** Unfenced additions with no retained overlap need a recoverable preimage. */

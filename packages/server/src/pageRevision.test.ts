@@ -81,7 +81,7 @@ test('C5-JSON stale tool write is refused; re-read/reapply keeps user and tool e
   doc.destroy(); binary.destroy();
 });
 
-test('restore replaces history; pre-restore captures and corrupt/foreign updates are refused without revision changes', async () => {
+test('explicit reseed replaces history; pre-epoch captures and corrupt/foreign updates are refused without revision changes', async () => {
   const Y = await import('yjs');
   const {encodeServerBlockDoc} = await import('./collabPersist');
   const {PageRevisionConflictError} = await import('@book.dev/sdk');
@@ -236,7 +236,7 @@ test('KNOWN VIOLATION C5-EDITORJS-WRITE a revision-less EditorJS body visibly re
 });
 
 
-test('M6 binary and JSON mirror imports survive a refused foreign checkpoint, both forced orders and reload', async () => {
+test('M6 binary and JSON mirror patches survive compatible checkpoints, both forced orders and reload', async () => {
   const {mirrorCheckpointRace} = await import('./testUtils/pageRevisionScenarios');
   await mirrorCheckpointRace(db);
 });

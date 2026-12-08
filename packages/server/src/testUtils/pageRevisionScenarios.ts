@@ -151,10 +151,10 @@ export async function mirrorCheckpointRace(db: Db, participants: Db[] = [db, db]
       ? (await actorStore.importBookPage({...page, data: imported}, '9999')).page
       : (await actorStore.saveServerDoc(page.id, encodeServerBlockDoc(live), new Map()))!, true);
     expect(results[0].status).toBe('fulfilled');
-    if (first === 0) expect(results[1]).toMatchObject({status: 'rejected', reason: {reason: 'foreign-history'}});
-    else expect(results[1].status).toBe('fulfilled');
+    expect(results[1].status).toBe('fulfilled');
     const reloaded = (await new PageStore(db).getPage(page.id))!;
-    expect(snapshotText(reloaded.data)).toBe('external base 0');
+    expect(snapshotText(reloaded.data)).toContain('external ');
+    expect(snapshotText(reloaded.data).includes('dirty ')).toBe(first === 0);
     live.destroy(); external.destroy();
   }
 }

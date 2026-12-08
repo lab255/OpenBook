@@ -1,4 +1,4 @@
-import {mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
+import {patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
 import {materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -243,6 +243,8 @@ export type CaptureMode = 'coalesced' | 'force' | 'boundary';
 export interface UpsertPageOptions {
   /** Version-capture behaviour for the state this save replaces. Default `'coalesced'`. */
   captureMode?: CaptureMode;
+  /** Restore version JSON onto the current lineage when it round-trips exactly. */
+  restore?: boolean;
 }
 
 /** Optional atomic replay ledger for {@link PageStore.createRow}. */
@@ -2345,8 +2347,10 @@ export class PageStore {
       idMap[p.id] = p.id;
       const existing = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR NO KEY UPDATE', [p.id]);
       const prior = existing[0] ? pageFromRow(existing[0]) : null;
-      const identical = !!prior && samePageContent(refreshProjection(prior.data), refreshProjection(p.data));
-      const content = identical ? prior!.data : prior ? mergePageContent(prior, p.data, true) : p.data;
+      const imported = refreshProjection(p.data);
+      const identical = !!prior && samePageContent(refreshProjection(prior.data), imported);
+      const patched = prior && !identical ? patchPageContent(prior, imported) : null;
+      const content = identical ? prior!.data : patched ?? (prior ? mergePageContent(prior, imported, true) : imported);
       if (existing.length > 0) overwritten += 1;
       else {created += 1; newPages.push(p.id);}
       // Keep the page's own name; suffix only if a *different* live page holds it.
@@ -2367,7 +2371,7 @@ export class PageStore {
          WHERE pages.name IS DISTINCT FROM EXCLUDED.name OR pages.data IS DISTINCT FROM EXCLUDED.data
             OR pages.properties IS DISTINCT FROM EXCLUDED.properties OR pages.position IS DISTINCT FROM COALESCE($6,pages.position)
             OR pages.deleted_at IS NOT NULL`,
-        [p.id, name, JSON.stringify(content), JSON.stringify(p.properties ?? {}), p.createdAt, position, identical],
+        [p.id, name, JSON.stringify(content), JSON.stringify(p.properties ?? {}), p.createdAt, position, identical || !!patched],
       );
     }
     for (const d of databases) {
@@ -2501,7 +2505,7 @@ export class PageStore {
         if (decision === 'update') {
           const page = await this.upsertPageTx(tx, record.id,
             {id:record.id,name:current.name,data:record.data,expectedRev:current.rev,replace:true},
-            undefined,undefined,'boundary',nowIso);
+            undefined,undefined,'boundary',nowIso,true);
           return {action:'updated' as const,page};
         }
       }
@@ -2608,19 +2612,19 @@ export class PageStore {
     // rejected at the store layer so local mode is enforced identically. A keyless
     // create is unaffected (a fresh id can't be a ledger page).
     if (input.id) await this.assertNotLedgerPage(input.id);
-    const captureMode = opts?.captureMode ?? 'coalesced';
+    const captureMode = opts?.restore ? 'force' : opts?.captureMode ?? 'coalesced';
     const clientKey = input.idempotencyKey?.trim();
     const subject = author?.subject;
     if (!input.id && clientKey && subject) {
       return this.pageWriteTx(async (tx) => {
         const result = await claimKeyedCreate(tx, subject, clientKey, (id) =>
-          this.upsertPageTx(tx, id, input, author, undefined, captureMode),
+          this.upsertPageTx(tx, id, input, author, undefined, captureMode, undefined, opts?.restore),
         );
         return result.page;
       });
     }
     const id = input.id ?? randomUUID();
-    return this.pageWriteTx((tx) => this.upsertPageTx(tx, id, input, author, undefined, captureMode));
+    return this.pageWriteTx((tx) => this.upsertPageTx(tx, id, input, author, undefined, captureMode, undefined, opts?.restore));
   }
 
   /**
@@ -2642,6 +2646,7 @@ export class PageStore {
     authorsByBlock?: ReadonlyMap<string, string>,
     captureMode: CaptureMode = 'coalesced',
     stampTime?: string,
+    patchReplacement = false,
   ): Promise<StoredPage> {
     // Stamp per-block mtimes relative to the page's prior content so an
     // unchanged block keeps its timestamp and a changed one is restamped — the
@@ -2726,10 +2731,12 @@ export class PageStore {
     // A restore of identical projected content must retain the live CRDT base.
     // Audit metadata and encoding history do not constitute a content change.
     const sameContent = replacementRequested && priorData && samePageContent(priorData, incoming);
-    const replacement = replacementRequested && !sameContent;
+    const patched = patchReplacement && priorPage && priorData && !sameContent
+      ? patchPageContent({...priorPage, data: priorData}, incoming) : null;
+    const replacement = replacementRequested && !sameContent && !patched;
     if ((legacyForeign || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
     if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
-    let content = sameContent ? priorData! : legacyMerged ?? (legacyForeign ? incoming : priorPage
+    let content = sameContent ? priorData! : patched ?? legacyMerged ?? (legacyForeign ? incoming : priorPage
       ? mergePageContent(priorPage, incoming, replacement, mergeEvidence)
       : await materializePageSeed(id, incoming, 1));
     if (!priorPage && binary) {
@@ -2790,7 +2797,7 @@ export class PageStore {
     if (captureMode !== 'force') captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
     await tx.query(
       `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until)
-       SELECT $1, p.id, p.data, $4, $5, $6, ${erasedOnlyAdditions || retiredLineage || replacement && (captureMode === 'force' || captureMode === 'boundary') ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
+       SELECT $1, p.id, p.data, $4, $5, $6, ${erasedOnlyAdditions || retiredLineage || (replacement || patchReplacement) && (captureMode === 'force' || captureMode === 'boundary') ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
        FROM pages p
        WHERE p.id = $3
          AND p.data IS DISTINCT FROM $2::jsonb

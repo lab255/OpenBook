@@ -18,11 +18,11 @@ function doc(text: string) {
   d.getArray('blocks').push([b]);
   return d;
 }
-for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'replacement-mutation'] as const) {
+for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'legacy-replacement-loss', 'replacement-mutation'] as const) {
   const dirty = mode !== 'clean';
-  const title = mode === 'dirty-loss' ? 'KNOWN VIOLATION M6-DIRTY-EVICTION last-holder uncheckpointed typing is dropped after foreign import' : mode === 'binary' ? 'M6 foreign binary import survives the refused live checkpoint; same three schedules and reload'
+  const title = mode === 'legacy-replacement-loss' ? 'KNOWN VIOLATION M6-DIRTY-EVICTION last-holder pending typing is dropped after a foreign old-bundle replacement' : mode === 'dirty-loss' ? 'M6 mirror patch retains pending typing or its preimage in every schedule' : mode === 'binary' ? 'M6 foreign binary mirror patch survives compatible checkpoints; same three schedules and reload'
     : mode === 'clean' ? 'M6 fault-removal probe: a clean live document does not checkpoint over import'
-      : mode === 'json' ? 'M6 JSON-only mirror import survives the refused live checkpoint; concurrent schedules and reload'
+      : mode === 'json' ? 'M6 JSON-only mirror patch survives compatible checkpoints; concurrent schedules and reload'
         : 'M6 mutation probe: old checkpoint replacement erases the foreign binary import';
   test(title, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ver-m6-'));
@@ -38,11 +38,11 @@ for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'replacement-mutati
           const baseUpdate = Y.encodeStateAsUpdate(live);
           const refused: unknown[] = [];
           const persister = new ServerAuthoritativePersister({
-            loadBase: async () => baseUpdate,
-            saveDoc: async (id, data, authors) => {
+            loadBase: async () => ({update:baseUpdate,rev:page.rev!}),
+            saveDoc: async (id, data, authors, expectedRev) => {
               try {
                 if (mode === 'replacement-mutation') return (await store.importBookPage({id, name: 'M6', data: {editor: 'blocks', blockdoc: data} as unknown as PageSnapshot}, '9999')).page;
-                return await store.saveServerDoc(id, data, authors);
+                return await store.saveServerDoc(id, data, authors, expectedRev);
               } catch (error) { refused.push(error); throw error; }
             }, debounceMs: 60000,
           });
@@ -55,7 +55,8 @@ for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'replacement-mutati
           async c => {
             const blockdoc = encodeServerBlockDoc(c.external);
             if (mode === 'json') delete (blockdoc as {update?: string}).update;
-            const r = await store.importBookPage({id: c.page.id, name: 'M6', data: {editor: 'blocks', blockdoc} as unknown as PageSnapshot}, '9999');
+            const input={id:c.page.id,name:'M6',data:{editor:'blocks',blockdoc} as unknown as PageSnapshot};
+            const r = mode==='legacy-replacement-loss'?{action:'updated',page:await store.upsertPage(input)}:await store.importBookPage(input, '9999');
             expect(r.action).toBe('updated');
             c.imported = true;
           },
@@ -73,14 +74,23 @@ for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'replacement-mutati
           } else {
             expect(JSON.stringify((await store.getPage(c.page.id))!.data)).toContain('external');
           }
-          if ((mode === 'binary' || mode === 'json' || mode === 'dirty-loss') && c.clobbered) {
+          if(mode==='binary'||mode==='json'||mode==='dirty-loss') {
+            expect(c.refused).toEqual([]);
+            if(c.clobbered)expect(JSON.stringify((await store.getPage(c.page.id))!.data)).toContain('dirty ');
+            if(mode==='dirty-loss') {
+              const versions=await store.listPageVersions(c.page.id);
+              const states=[(await store.getPage(c.page.id))!.data,...await Promise.all(versions.map(async v=>(await store.getPageVersion(c.page.id,v.id))!.data))];
+              expect(states.some(data=>JSON.stringify(data).includes('dirty '))).toBe(true);
+            }
+          }
+          if (mode === 'legacy-replacement-loss' && c.clobbered) {
             expect(c.refused).not.toHaveLength(0);
-            expect(c.refused[0]).toMatchObject({reason: 'foreign-history'});
+            expect(c.refused[0]).toMatchObject({reason: 'stale-base'});
             const attempts = c.refused.length;
             await c.persister.flushAll();
             expect(c.refused.length).toBe(attempts); // valid replacement drops the foreign cache
             expect(c.persister.size()).toBe(0);
-            if (mode === 'dirty-loss') {
+            if (mode === 'legacy-replacement-loss') {
               // Simulate the originating client already gone: the persister
               // was the last holder. Neither page nor version history retains it.
               const persisted = (await store.getPage(c.page.id))!;
@@ -103,7 +113,7 @@ for (const mode of ['binary', 'clean', 'json', 'dirty-loss', 'replacement-mutati
       expect(result.failures).toEqual([]);
       expect(result.schedules).toBe(3);
       expect(lost).toBe(mode === 'replacement-mutation' ? 2 : 0);
-      expect(dropped).toBe(mode === 'dirty-loss' ? 2 : 0);
+      expect(dropped).toBe(mode === 'legacy-replacement-loss' ? 2 : 0);
       if (mode === 'replacement-mutation') expect(() => expect(lost).toBe(0)).toThrow();
       console.log(`M6: ${result.schedules} schedules, ${lost} losses`);
       const durable = await store.exportAll();

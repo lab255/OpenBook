@@ -53,4 +53,31 @@ export async function revisionCostComparison(backend: string, provision: () => P
       process.stdout.write(JSON.stringify({probe: 'revision cost breakdown (non-gating)', backend, variant, blocks, historyEdits: historyPairs * 2, warmups: 2, samples: rows.length, meanMs: means}) + '\n');
     } finally {globalMeter.__revisionCost = undefined;doc.destroy();await fixture.destroy();}
   }
+  // Version restore now patches the live lineage. Measure that actual entry
+  // point against main too; ordinary-save timings above remain separate.
+  for(const [variant,Store] of [['main',MainStore],['head',PageStore]] as const) {
+    const fixture=await provision(),store=new Store(timedDb(fixture.db));await store.migrate();
+    const doc=revisionDoc(5000,10_000_001),stale={...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeServerBlockDoc(doc)};
+    const text=doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
+    for(let i=0;i<1000;i++){text.insert(0,`history-${i}`);text.delete(0,1);}
+    const latest={...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeServerBlockDoc(doc)};
+    const rows:Array<Meter & {total:number;other:number}>=[];let restoredBytes=0;
+    try {
+      for(let i=0;i<9;i++) {
+        const page=await store.upsertPage({data:stale});await store.upsertPage({...page,data:latest,expectedRev:page.rev});
+        const meter:Meter={decode:0,history:0,merge:0,encode:0,projection:0,sql:0};globalMeter.__revisionCost=meter;
+        const start=performance.now();let restored;
+        try{restored=await store.upsertPage({...page,data:stale},undefined,{captureMode:'force',restore:true});}
+        finally{globalMeter.__revisionCost=undefined;}
+        const total=performance.now()-start;
+        if(i>=2)rows.push({...meter,total,other:total-Object.values(meter).reduce((a,b)=>a+b,0)});
+        expect(snapshotText(restored.data)).toBe(snapshotText(stale));
+        restoredBytes=Buffer.from((restored.data.blockdoc as {update:string}).update,'base64').length;
+      }
+      const meanMs=Object.fromEntries(Object.keys(rows[0]).map(key=>[key,rows.reduce((sum,row)=>sum+row[key as keyof typeof row],0)/rows.length]));
+      process.stdout.write(JSON.stringify({probe:'revision restore cost (non-gating)',backend,variant,blocks:5000,warmups:2,samples:rows.length,meanMs,
+        versionBytes:Buffer.from(stale.blockdoc.update,'base64').length,currentBytes:Buffer.from(latest.blockdoc.update,'base64').length,restoredBytes})+'\n');
+    }finally{globalMeter.__revisionCost=undefined;doc.destroy();await fixture.destroy();}
+  }
+
 }

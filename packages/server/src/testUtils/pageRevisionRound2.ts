@@ -66,13 +66,13 @@ export function registerRound2RevisionTests(provision:()=>Promise<{db:Db; actors
     }finally{doc.destroy();}
   });
 
-  test('R2.7 mirror replacement advances epoch, captures exact history, and fences a stale aware capture on reload',async()=>{
+  test('R2.7 mirror patch retains epoch, captures exact history, and unions stale captures on reload',async()=>{
     const base=revisionDoc(),replacement=revisionDoc();
     try {
       const page=await store.upsertPage({data:snap(base)});text(replacement).insert(0,'MIRROR ');
       const result=await store.importBookPage({...page,data:snap(replacement)},page.updatedAt);
-      expect(result.action).toBe('updated');expect(result.page.rev).toBeGreaterThan(page.rev!);expect(result.page.contentEpoch).toBeGreaterThan(page.contentEpoch!);
-      await expect(store.upsertPage({...page,data:snap(base),expectedRev:page.rev})).rejects.toMatchObject({reason:'stale-base'});
+      expect(result.action).toBe('updated');expect(result.page.rev).toBeGreaterThan(page.rev!);expect(result.page.contentEpoch).toBe(page.contentEpoch);
+      expect((await store.upsertPage({...page,data:snap(base),expectedRev:page.rev})).contentEpoch).toBe(page.contentEpoch);
       expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toContain('MIRROR');
       const versions=await store.listPageVersions(page.id);expect(versions).toHaveLength(1);expect(snapshotText((await store.getPageVersion(page.id,versions[0].id))!.data)).toBe(snapshotText(page.data));
     }finally{base.destroy();replacement.destroy();}
@@ -176,8 +176,7 @@ export function registerRound2RevisionTests(provision:()=>Promise<{db:Db; actors
         ? (await active.importBookPage({...page,data:snap(foreign)},'9999')).page
         : active.upsertPage({...page,data:snap(typed),expectedRev:page.rev}));
       expect(outcomes[0].status).toBe('fulfilled');
-      if(first===0)expect(outcomes[1]).toMatchObject({status:'rejected',reason:{reason:'stale-base'}});
-      else expect(outcomes[1].status).toBe('fulfilled');
+      expect(outcomes[1].status).toBe('fulfilled');
       const persisted=(await new PageStore(db).getPage(page.id))!;
       expect(snapshotText(persisted.data)).toContain('IMPORT');
       const versions=await store.listPageVersions(page.id);

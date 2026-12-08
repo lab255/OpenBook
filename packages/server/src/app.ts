@@ -1990,7 +1990,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const writeRestore = () => activeStore.upsertPage(
         {id, name: existing.name, data: version.data},
         c.get('principal'),
-        {captureMode: 'force'},
+        {captureMode: 'force', restore: true},
       );
       const page = persister
         ? await persister.withSnapshotWriteFence(id, writeRestore, {

@@ -479,7 +479,7 @@ it.each(['restore','import','old-tab replacement'])('R2.3 a viewer adopts %s wit
   expect(save).not.toHaveBeenCalled();
 });
 
-it.each(['own restore','peer restore','import','foreign old replacement'].flatMap(source=>[false,true].map(unsaved=>({source,unsaved}))))('R3.1 $source through ConnectedPageDocument, unsaved=$unsaved',async ({source,unsaved})=>{
+it.each(['fallback own restore','fallback peer restore','fallback import','foreign old replacement'].flatMap(source=>[false,true].map(unsaved=>({source,unsaved}))))('R3.1 $source through ConnectedPageDocument, unsaved=$unsaved',async ({source,unsaved})=>{
   realSaver=true;
   const initial=await snapshotWithParagraph('base');
   let page={id:'saved-replacement',name:'page',data:initial,rev:1,contentEpoch:1,properties:{},hostedDatabaseId:null,updatedAt:'t1'} as import('@book.dev/sdk').StoredPage;
@@ -493,11 +493,11 @@ it.each(['own restore','peer restore','import','foreign old replacement'].flatMa
   act(()=>loadedDoc!.transact(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(4,' typed'),'local'));
   await waitFor(()=>expect(client.savePage).toHaveBeenCalled());
   await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
-  if(unsaved)act(()=>loadedDoc!.transact(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'UNSAVED '),'local'));
   const replacement=await snapshotWithParagraph(source);
+  if(unsaved)act(()=>loadedDoc!.transact(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'UNSAVED '),'local'));
   act(()=>{page={...page,data:replacement,rev:page.rev!+1,contentEpoch:page.rev!+1};event(page);});
   await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe(unsaved?'UNSAVED base typed':source));
-  expect(pageSaveStatus(page.id)).toBe(unsaved?'conflict':'saved');
+  await waitFor(()=>expect(pageSaveStatus(page.id)).toBe(unsaved?'conflict':'saved'));
   expect(!!registeredActions?.conflict).toBe(unsaved);
   const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(unsaved);
 });
@@ -526,7 +526,11 @@ it('R3.6c typing during confirmed conflict reload requires another confirmation'
 });
 
 
-it.each((['main','head'] as const).flatMap(variant=>(['restore','import'] as const).map(kind=>({variant,kind}))))('KNOWN VIOLATION C5-OLD-REPLACEMENT $variant old client doubles $kind event',async ({variant,kind})=>{
+it.each((['main','head'] as const).flatMap(variant=>[
+  {kind:'restore',sameHistory:false},{kind:'restore',sameHistory:true},
+  {kind:'import',sameHistory:false},{kind:'import',sameHistory:true},
+  {kind:'fallback restore',sameHistory:false},
+].map(c=>({...c,variant,label:c.kind==='fallback restore'?'KNOWN VIOLATION C5-RESTORE-FALLBACK':'restore/import old-client parity'}))))('$label $variant $kind sameHistory=$sameHistory',async ({variant,kind,sameHistory})=>{
   realSaver=true;
   const {PgliteDb,reportRevisionProbe}=await import('@openbook/revision-test');
   const Store=variant==='main'?(await import('virtual:revision-main-store')).PageStore:(await import('@openbook/revision-test')).PageStore;
@@ -535,26 +539,29 @@ it.each((['main','head'] as const).flatMap(variant=>(['restore','import'] as con
   const db=await PgliteDb.create('memory://'),store=new Store(db);await store.migrate();
   const initial=await snapshotWithParagraph('original');
   let page=await store.upsertPage({data:initial});
+  if(sameHistory){
+    const edit=decodeSnapshot(initial.blockdoc as BlockDocSnapshot);
+    blockText(findBlock(edit,'p')!.block)!.insert(8,' later');
+    page=await store.upsertPage({...page,data:{...initial,blockdoc:encodeSnapshot(edit)}});edit.destroy();
+  }
   let event!:(p:typeof page)=>void;
   const save=vi.fn(async(input:import('@book.dev/sdk').PageInput)=>{page=await store.upsertPage(input);return page;});
   client.getPage=async()=>page;client.savePage=save;client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return ()=>{};};
   const view=render(<OldConnected pageId={page.id}/>);
   try {
     await waitFor(()=>expect(loadedDoc).not.toBeNull());
-    const replacement=await snapshotWithParagraph('restored');
-    page=kind==='restore'?await store.upsertPage({...page,data:replacement},undefined,{captureMode:'force'}):
-      (await store.importBookPage({...page,data:replacement},page.updatedAt)).page;
-    // Main does not reseed on restore; the submitted version itself is an
-    // independent history, exactly as an imported/older version can be.
+    const replacement=sameHistory?initial:await snapshotWithParagraph('restored');
+    if(kind==='fallback restore')page=await store.upsertPage({...page,data:{...emptySnapshot(),editorjs:{blocks:[]}}});
+    page=kind==='import'?(await store.importBookPage({...page,data:replacement},page.updatedAt)).page:
+      await store.upsertPage({...page,data:replacement},undefined,{captureMode:'force',restore:true});
     act(()=>event({...page,updatedAt:new Date(Date.now()+1000).toISOString()}));
-    await waitFor(()=>expect(save).toHaveBeenCalled(),{timeout:3000});
-    await waitFor(async()=>{
-      const loaded=(await store.getPage(page.id))!;
-      const doc=decodeSnapshot(loaded.data.blockdoc as BlockDocSnapshot);
-      try {expect(encodeSnapshot(doc).blocks.map(b=>b.text?.map(r=>r.t).join('')).sort()).toEqual(['original','restored']);}
-      finally{doc.destroy();}
-    });
-    reportRevisionProbe({probe:'R3.3 real old client',variant,kind,blocks:2,texts:['original','restored']});
+    const expected=variant==='main'?(sameHistory?['original later']:['original','restored']):
+      kind==='fallback restore'?['original','restored']:[sameHistory?'original':'restored'];
+    if(variant==='main'||kind==='fallback restore')await waitFor(()=>expect(save).toHaveBeenCalled(),{timeout:3000});
+    await waitFor(()=>expect(encodeSnapshot(loadedDoc!).blocks.map(b=>b.text?.map(r=>r.t).join('')).sort()).toEqual(expected));
+    const loaded=(await store.getPage(page.id))!,reload=decodeSnapshot(loaded.data.blockdoc as BlockDocSnapshot);
+    try{expect(encodeSnapshot(reload).blocks.map(b=>b.text?.map(r=>r.t).join('')).sort()).toEqual(expected);}finally{reload.destroy();}
+    reportRevisionProbe({probe:'R3.3 real old client',variant,kind,sameHistory,blocks:expected.length,texts:expected,puts:save.mock.calls.length});
   }finally{view.unmount();await db.close();}
 },30_000);
 
@@ -616,4 +623,41 @@ it.each(['main','head'] as const)('KNOWN VIOLATION C5-OLD-JSON-SEEDS %s mixed-cl
       await act(async()=>{oldView.unmount();newView.unmount();await Promise.all([...flights]);});vi.useRealTimers();
     }
   }}finally{await db.close();}
+},30_000);
+
+it.each([false,true].map(deleted=>({deleted,label:deleted?'KNOWN VIOLATION C5-RESTORE-SUBTREE':'current client'})))('$label merges restore in place with pending typing, deleted subtree=$deleted',async ({deleted})=>{
+  realSaver=true;
+  const {PgliteDb,PageStore}=await import('@openbook/revision-test');
+  const Y=await import('yjs'),{encodeSnapshot}=await import('@/blockeditor/model');
+  const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
+  const base=decodeSnapshot((await snapshotWithParagraph('before')).blockdoc as BlockDocSnapshot);
+  const d=new Y.Map<unknown>();d.set('id','d');d.set('type','paragraph');d.set('text',new Y.Text('keep'));base.getArray('blocks').push([d]);
+  const target={...emptySnapshot(),editor:'blocks',blockdoc:encodeSnapshot(base)};
+  blockText(findBlock(base,'p')!.block)!.insert(6,' current');
+  let page=await store.upsertPage({data:{...target,blockdoc:encodeSnapshot(base)}});base.destroy();
+  let event!:(p:typeof page)=>void,held=true;
+  const releases:Array<()=>void>=[];
+  client.getPage=async()=>page;client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
+  client.savePage=vi.fn(async input=>{if(held)await new Promise<void>(resolve=>releases.push(resolve));page=await store.upsertPage(input);return page;});
+  const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
+  try {
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());const bound=loadedDoc!;
+    act(()=>blockText(findBlock(bound,'d')!.block)!.insert(0,'TYPING '));
+    if(deleted)target.blockdoc.blocks=target.blockdoc.blocks.filter(b=>b.id!=='d');
+    page=await store.upsertPage({...page,data:target},undefined,{captureMode:'force',restore:true});
+    act(()=>event(page));
+    await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('before'));
+    expect(loadedDoc).toBe(bound);expect(pageSaveStatus(page.id)).not.toBe('conflict');expect(registeredActions?.conflict).toBeUndefined();
+    if(deleted)expect(findBlock(bound,'d')).toBeNull();
+    else expect(blockText(findBlock(bound,'d')!.block)!.toString()).toBe('TYPING keep');
+    held=false;for(const release of releases)release();
+    await waitFor(async()=>{
+      const current=(await store.getPage(page.id))!,fresh=decodeSnapshot(current.data.blockdoc as BlockDocSnapshot);
+      try {
+        expect(blockText(findBlock(fresh,'p')!.block)!.toString()).toBe('before');
+        if(deleted)expect(findBlock(fresh,'d')).toBeNull();
+        else expect(blockText(findBlock(fresh,'d')!.block)!.toString()).toBe('TYPING keep');
+      }finally{fresh.destroy();}
+    });
+  }finally{held=false;for(const release of releases)release();view.unmount();await db.close();}
 },30_000);

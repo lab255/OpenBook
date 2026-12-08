@@ -1,3 +1,4 @@
+import {registerRestoreLineageTests} from './testUtils/pageRestoreLineage';
 import {registerRound3RevisionTests} from './testUtils/pageRevisionRound3';
 import {registerRound2RevisionTests} from './testUtils/pageRevisionRound2';
 import {keyedJsonFuzz, projectionUnionFuzz, movedSubtreeParity, priorJsonSeedRace, legacyJsonFirstBinaryRace} from './testUtils/pageRevisionReviewScenarios';
@@ -62,4 +63,11 @@ test.skipIf(!url)('Postgres concurrent cold migration runners serialize ledger a
     const ledger=await fixture.db.query<{name:string}>('SELECT name FROM _migrations');
     expect(new Set(ledger.map(row=>row.name)).size).toBe(ledger.length);
   }finally{await fixture.destroy();}
+});
+
+describe.skipIf(!url)('restore/import edits the current lineage',()=>{
+  registerRestoreLineageTests(async()=>{
+    const fixture=await provisionPostgres(url!,'ob_cwd11_');
+    return {...fixture,actors:await fixture.participants(2)};
+  });
 });
