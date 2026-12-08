@@ -190,17 +190,29 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect((await fresh.getPage(page.id))?.data).toEqual(page.data);
   });
 
-  test('mirror import preserves its edit in a conflict copy when trash wins after its read', async () => {
+  test.each([false,true])('mirror import retains the conflict copy when trash wins (original unlocked main=%s)', async unlockedMain => {
     const store = new PageStore(fixture.db);
     const page = await store.upsertPage({name: 'before', data: emptyPageSnapshot()});
     const data = {...emptyPageSnapshot(), editorjs: {blocks: [{type: 'paragraph', data: {text: 'disk'}}]}};
     const faults: unknown[] = [];
     const race = new WritePathRace(faults);
     const [db] = await fixture.participants(1);
-    const writer = new PageStore(race.wrap(db!, {
-      actor: 'import', matches: /^SELECT id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,/,
-      pause: async () => { race.release('read'); await race.wait('trashed'); },
-    }));
+    const Store=unlockedMain?(await import('virtual:revision-main-store')).PageStore:PageStore;
+    const decorate=(inner:Db):Db=>({
+      close:()=>inner.close(),
+      begin:(fn,options)=>inner.begin(tx=>fn(decorate(tx)),options),
+      async query<T>(sql:string,params?:unknown[]):Promise<T[]> {
+        const selected=/^SELECT id, (?:rev, content_epoch, )?name, data, database_id, parent_id, properties, created_at, updated_at,/.test(sql.trim()) && !race.matched.has('import');
+        if(!selected)return inner.query<T>(sql,params);
+        race.matched.add('import');
+        // Production serializes after this point: force trash before acquiring
+        // the lock. Actual extracted main retains the original after-read race.
+        const prior=unlockedMain?await inner.query<T>(sql,params):undefined;
+        race.release('read');await race.wait('trashed');
+        return prior??inner.query<T>(sql,params);
+      },
+    });
+    const writer=new Store(decorate(db!));
     await runConcurrently([
       async () => {
         const result = await writer.importBookPage({id: page.id, name: page.name, data}, page.updatedAt);
