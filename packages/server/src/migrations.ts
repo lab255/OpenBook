@@ -808,6 +808,42 @@ const MIGRATIONS: Migration[] = [
     ],
   },
 
+  {
+    name: '0034_page_revision_bulk_watermarks',
+    statements: [
+      // A live row already serializes its own revision. Persist its last token
+      // only at purge, in one set-based statement, instead of a second indexed
+      // write for every row in a restore/trash/migration batch.
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR UPDATE;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+             NEW.rev := COALESCE(existing_rev + 1, 1);
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSE
+           NEW.rev := OLD.rev;
+           IF NEW IS DISTINCT FROM OLD THEN NEW.rev := OLD.rev + 1; END IF;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+      `CREATE FUNCTION remember_purged_page_revisions() RETURNS trigger AS $$
+       BEGIN
+         INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM purged_pages
+         ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, EXCLUDED.rev);
+         RETURN NULL;
+       END; $$ LANGUAGE plpgsql`,
+      `CREATE TRIGGER page_purge_revisions AFTER DELETE ON pages
+       REFERENCING OLD TABLE AS purged_pages FOR EACH STATEMENT
+       EXECUTE FUNCTION remember_purged_page_revisions()`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

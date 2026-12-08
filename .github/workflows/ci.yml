@@ -278,7 +278,7 @@ jobs:
       - name: Fetch pinned main source for non-gating revision cost comparison
         run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210 f57ee2ac6f4b8a031fc3096b551899e112649923
       - name: Measure PGlite main and revisioned save phases (non-gating timing)
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts src/pageJsonShapes.test.ts
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts src/pageJsonShapes.test.ts src/revisionScale.test.ts src/revisionWatermarks.test.ts
       - name: Exercise deterministic write races on real Postgres
         run: pnpm --filter @book.dev/server run test:pg
 

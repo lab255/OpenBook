@@ -28,3 +28,9 @@ test.skipIf(!url)('Postgres revisions serialize concurrent commits, union delete
     await revisionCost(fixture.db);
   } finally { await fixture.destroy(); }
 }, 90_000);
+
+test.skipIf(!url)('Postgres bulk revision writes and set-based purge watermarks',async()=>{
+  const fixture=await provisionPostgres(url!, 'ob_cwd11_');
+  try {const {verifyBulkRevisionWatermarks}=await import('./testUtils/revisionWatermarks');await verifyBulkRevisionWatermarks(fixture.db);}
+  finally {await fixture.destroy();}
+});

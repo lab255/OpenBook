@@ -108,3 +108,20 @@ A next optimization could retain validated coverage summaries keyed by page revi
 ### Legacy EditorJS before the first binary checkpoint
 
 An ordinary changed EditorJS-only snapshot advances the content epoch even when the stored page has never held binary state. A pending upgraded first binary checkpoint is refused rather than erasing that tool write. Both forced transaction orders and persisted reload are tested on both backends: tool-first retains the tool content and requires explicit recovery of local typing; binary-first makes the tool re-read and reapply, retaining both. This is part of C5-SEED-CONFLICT, not a claim that both edits are automatically durable. Extracted main accepts the late capture and loses the tool append. Metadata-only/no-op writes retain the epoch, and ordinary EditorJS history coalescing is unchanged. Strict mode also fences legacy EditorJS-to-EditorJS writes without a base revision.
+
+### Bulk revision overhead follow-up
+
+The 0033 trigger caused the trash-scale CI failures: every changed row performed an indexed watermark upsert plus full-row JSON conversion. The red write-amplification probe recorded 200 auxiliary writes for 100 rows updated twice. Additive migration 0034 keeps live revisions on their locked page row, compares records directly, and captures deleted rows through one AFTER DELETE transition-table statement. It preserves purge/reuse watermarks, including cascade deletes, without auxiliary SQL per updated row. No existing timing ceiling changes.
+
+Matched local PGlite means (one warmup, three samples; 150 small databases and 3,000 unrelated pages; actual extracted main store/migrations):
+
+| Rows | Operation | Main | Before fix | Fixed |
+| ---: | --- | ---: | ---: | ---: |
+| 2,000 | Restore | 30.08 | 60.98 | 32.17 |
+| 2,000 | Migration | 29.80 | 62.02 | 35.84 |
+| 10,000 | Restore | 120.61 | 308.20 | 148.77 |
+| 10,000 | Migration | 125.85 | 311.99 | 159.79 |
+| 30,000 | Restore | 361.62 | 949.15 | 451.61 |
+| 30,000 | Migration | 379.52 | 973.76 | 477.04 |
+
+Milliseconds, non-gating. Before/after were separate matched runs; their main measurements were within 2 ms at 10k/30k. Revision advancement still has a row-trigger cost (~25–26% at 30k), but no longer a second indexed write per row. `revisionScale.test.ts` reports actual main/head at all three sizes in CI; the existing fixed/relative trash-scale gates remain independent.
