@@ -106,10 +106,12 @@ jobs:
         env:
           OPENBOOK_VERIFY_LARGE: "1"
         run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/saver.acceptance.test.ts src/blockeditor/__tests__/saver.transport.test.ts --maxWorkers=2
+      - name: Fetch pinned main for JSON input acceptance oracle
+        run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210
       - name: Large revisioned page-write corpus (PGlite)
         env:
           OPENBOOK_VERIFY_LARGE: "1"
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts --maxWorkers=1
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/pageJsonShapes.test.ts --maxWorkers=1
       - name: Build MCP dependency for real-route projection tests
         run: pnpm --filter @book.dev/mcp run build
       - name: Server/client projection and binary reload parity
@@ -276,7 +278,7 @@ jobs:
       - name: Fetch pinned main source for non-gating revision cost comparison
         run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210 f57ee2ac6f4b8a031fc3096b551899e112649923
       - name: Measure PGlite main and revisioned save phases (non-gating timing)
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts src/pageJsonShapes.test.ts
       - name: Exercise deterministic write races on real Postgres
         run: pnpm --filter @book.dev/server run test:pg
 
