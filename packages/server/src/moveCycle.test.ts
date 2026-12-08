@@ -132,3 +132,40 @@ test('W3 move lock cost and unchanged ordinary-save SQL against main', async () 
   try {await new PageStore(db).migrate(); await moveLockCost(db, 'PGlite');}
   finally {await db.close();}
 });
+
+for (const baseline of [true, false]) test(`KNOWN VIOLATION W3-PURGED-PARENT human move under purged parent raises 23503, main=${baseline}`, async () => {
+  const {purgedMoveDestination} = await import('./testUtils/moveCycle');
+  const db = await PgliteDb.create('memory://');
+  try {await new PageStore(db).migrate(); await purgedMoveDestination(db, baseline);}
+  finally {await db.close();}
+});
+
+test('F1 destination validation repeats fresh statements until the locked chain is stable', async () => {
+  const db = await PgliteDb.create('memory://');
+  try {
+    const setup = new PageStore(db); await setup.migrate();
+    const root = await setup.upsertPage({data: emptyPageSnapshot()});
+    const destination = await setup.upsertPage({parentId: root.id, data: emptyPageSnapshot()});
+    const moving = await setup.upsertPage({data: emptyPageSnapshot()});
+    let sourceLocked = false, rereads = 0, checkedAfter = 0;
+    const decorate = (inner: Db): Db => ({
+      query: async <T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> => {
+        const rows = await inner.query<T>(sql, params);
+        if (sql === `${moveRowRead} FOR UPDATE`) sourceLocked = true;
+        if (sourceLocked && sql.includes('WITH RECURSIVE ancestors(id)')) {
+          rereads++;
+          // PGlite serializes transactions. Inject the first stale chain here;
+          // the real waited-statement behavior is forced by the Postgres rings.
+          if (rereads === 1) return rows.filter(row => (row as {id: string}).id === destination.id);
+        }
+        if (sql.includes('SELECT id FROM subtree WHERE id = $2')) checkedAfter = rereads;
+        return rows;
+      },
+      begin: (fn, options) => inner.begin(tx => fn(decorate(tx)), options), close: () => inner.close(),
+    });
+    expect(await new PageStore(decorate(db)).movePage(moving.id, destination.id, [])).not.toBeNull();
+    expect(rereads).toBe(3);
+    expect(checkedAfter).toBe(3);
+    expect((await new PageStore(db).getPage(moving.id))?.parentId).toBe(destination.id);
+  } finally {await db.close();}
+});

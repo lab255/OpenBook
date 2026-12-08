@@ -2887,6 +2887,7 @@ export class PageStore {
       if (parentId) await this.assertPageLiveTx(tx, parentId);
       const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       if (exists.length === 0) return false;
+      if (parentId) await this.lockStableMoveDestinationTx(tx, parentId);
 
       if (parentId !== null) {
         // The new parent must not be the page itself or any of its descendants,
@@ -2947,8 +2948,23 @@ export class PageStore {
     await this.checkPageAncestry(this.db, pageId, true, false);
   }
 
+  /** A lock wait does not refresh a READ COMMITTED statement's recursive CTE.
+   * Once the moving row is locked, repeat in fresh statements until the chain
+   * contains exactly the already-locked set. All its outgoing parent/host edges
+   * are then pinned against other moves' UPDATE locks through the cycle check
+   * and commit. A changed chain grows the pinned set; a lock-order deadlock is
+   * handled by the existing human/token transaction retry owner. */
+  private async lockStableMoveDestinationTx(tx: Db, pageId: string): Promise<void> {
+    let previous: string | undefined;
+    for (;;) {
+      const current = (await this.checkPageAncestry(tx, pageId, true, true)).join(',');
+      if (current === previous) return;
+      previous = current;
+    }
+  }
+
   /** Follow both containment edges, with UNION terminating malformed cycles. */
-  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<void> {
+  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<string[]> {
     const rows = await tx.query<{id: string; deleted_at: unknown}>(
       `WITH RECURSIVE ancestors(id) AS (
          SELECT id FROM pages WHERE id = $1
@@ -2962,6 +2978,7 @@ export class PageStore {
       [pageId, includeSelf],
     );
     if (rows.some(row => row.deleted_at != null && !ignoreTrashIds?.has(row.id))) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
+    return rows.map(row => row.id);
   }
 
   private async assertRowHostLiveTx(tx: Db, pageId: string): Promise<void> {
@@ -3279,11 +3296,13 @@ export class PageStore {
 
   // NULL batch IDs are legacy SQL-writer rows only; retain their connected
   // equal-stamp assumption. Every current trash operation writes a UUID.
+  // Also match the stamp: an old server can reuse stale UUIDs after rollback.
   private async dependencyIdsTx(tx: Db, ids: string[], restoreRoot?: string): Promise<string[]> {
     return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
       SELECT id FROM pages WHERE id = ANY($1::uuid[])
       UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p', Boolean(restoreRoot))}
       ${restoreRoot ? `WHERE p.trash_batch_id = (SELECT trash_batch_id FROM pages WHERE id = $2)
+        AND p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)
         OR (p.trash_batch_id IS NULL AND (SELECT trash_batch_id FROM pages WHERE id = $2) IS NULL
           AND p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2))` : ''}
     ) SELECT id FROM subtree`, restoreRoot ? [ids, restoreRoot] : [ids])).map(row => row.id);

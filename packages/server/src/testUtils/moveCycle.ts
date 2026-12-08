@@ -4,20 +4,37 @@ import {readFileSync} from 'node:fs';
 import {PageStore} from '../store';
 import type {Db} from '../dbCore';
 export const moveMainRef = 'a99c1acbf0a8d1f6a4031e47410494e11d35c210';
+export const reviewedMoveRef = '71670470e73f511c1fe4c27fded149bd6c400110';
+const stableCall = '      if (parentId) await this.lockStableMoveDestinationTx(tx, parentId);\n';
 export const moveRowRead = 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL';
 
 /** The mutation is main's entire move method, checked byte-for-byte; it only
- * removes the new row lock. All token gates, ancestry locks and retries remain. */
+ * removes the new row lock and post-lock chain stabilization. All token gates,
+ * ancestry locks and retries remain. */
 export function assertMainMoveBaseline() {
   const main = execFileSync('git', ['show', `${moveMainRef}:packages/server/src/store.ts`], {encoding: 'utf8'});
   const head = readFileSync(new URL('../store.ts', import.meta.url), 'utf8');
   const method = (s: string) => s.slice(s.indexOf('  async movePage('), s.indexOf('  /** Non-durable relay admission'));
-  expect(method(head).replace(`${moveRowRead} FOR UPDATE`, moveRowRead)).toBe(method(main));
+  const reviewed = execFileSync('git', ['show', `${reviewedMoveRef}:packages/server/src/store.ts`], {encoding: 'utf8'});
+  expect(method(head).replace(stableCall, '')).toBe(method(reviewed));
+  expect(method(head).replace(stableCall, '').replace(`${moveRowRead} FOR UPDATE`, moveRowRead)).toBe(method(main));
 }
-export function mainMoveDb(db: Db): Db {
-  return {query: (sql, params) => db.query(sql === `${moveRowRead} FOR UPDATE` ? moveRowRead : sql, params),
-    begin: (fn, options) => db.begin(tx => fn(mainMoveDb(tx)), options), close: () => db.close()};
+/** Omit only the new post-source-lock stabilization reads. The method source
+ * above is checked against both actual pinned versions. No other query changes. */
+function priorMoveDb(db: Db, main: boolean): Db {
+  let afterSourceLock = false;
+  return {query: (sql, params) => {
+    if (sql === `${moveRowRead} FOR UPDATE`) {
+      afterSourceLock = true;
+      return db.query(main ? moveRowRead : sql, params);
+    }
+    if (afterSourceLock && sql.includes('WITH RECURSIVE ancestors(id)')) return Promise.resolve([]);
+    if (sql.includes('SELECT id FROM subtree WHERE id = $2') || sql.startsWith('UPDATE pages SET parent_id')) afterSourceLock = false;
+    return db.query(sql, params);
+  }, begin: (fn, options) => db.begin(tx => fn(priorMoveDb(tx, main)), options), close: () => db.close()};
 }
+export const mainMoveDb = (db: Db): Db => priorMoveDb(db, true);
+export const reviewedMoveDb = (db: Db): Db => priorMoveDb(db, false);
 export async function persistedForest(db: Db): Promise<boolean> {
   const rows = await db.query<{id: string; parent_id: string | null; host: string | null}>(
     'SELECT p.id, p.parent_id, d.page_id AS host FROM pages p LEFT JOIN databases d ON d.id = p.database_id');
@@ -40,7 +57,7 @@ export async function persistedForest(db: Db): Promise<boolean> {
 }
 
 /** Diagnostic same-run cost, never a wall-clock CI gate. Saves use exactly the
- * same SQL on both sides; the only move difference is the source-row lock. */
+ * same SQL on both sides; moves add source locking and chain stabilization. */
 export async function moveLockCost(db: Db, backend: string): Promise<void> {
   const {emptyPageSnapshot} = await import('@book.dev/sdk');
   const samples = {main: {move: [] as number[], save: [] as number[]}, head: {move: [] as number[], save: [] as number[]}};
@@ -72,4 +89,13 @@ export async function moveLockCost(db: Db, backend: string): Promise<void> {
   console.info('MOVE LOCK COST', JSON.stringify({backend, unit: 'ms per operation; median of 3 × 30',
     main: {move: median(samples.main.move), save: median(samples.main.save)},
     head: {move: median(samples.head.move), save: median(samples.head.save)}, saveSqlIdentical: true}));
+}
+
+export async function purgedMoveDestination(db: Db, baseline: boolean): Promise<void> {
+  const {emptyPageSnapshot} = await import('@book.dev/sdk');
+  const store = new PageStore(baseline ? mainMoveDb(db) : db);
+  const page = await store.upsertPage({data: emptyPageSnapshot()}), parent = await store.upsertPage({data: emptyPageSnapshot()});
+  await store.deletePage(parent.id); await store.purgePage(parent.id);
+  await expect(store.movePage(page.id, parent.id, [])).rejects.toMatchObject({code: '23503'});
+  expect((await new PageStore(db).getPage(page.id))?.parentId).toBeNull();
 }

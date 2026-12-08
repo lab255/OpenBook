@@ -53,3 +53,8 @@ test('W4 main/head differential: 24 seeds × 24 serial lifecycle operations with
     }
   } finally {await main.close();}
 }, 60000);
+
+for (const database of [false, true]) test(`F2 rollback to extracted main and roll forward, database=${database}`, async () => {
+  const {rollbackTrash} = await import('./testUtils/rollbackTrash');
+  await rollbackTrash(db, database);
+});
