@@ -145,16 +145,30 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
       });
     }
   }
-  test('trash commits between a snapshot prior read and its UPSERT; speculative history rolls back', async () => {
+  test.each([false, true])('trash wins at the prior-read boundary; no speculative history survives (unlocked mutation=%s)', async unlocked => {
     const store = new PageStore(fixture.db);
     const page = await store.upsertPage({name: 'before', data: emptyPageSnapshot()});
     const faults: unknown[] = [];
     const race = new WritePathRace(faults);
     const [db] = await fixture.participants(1);
-    const writer = new PageStore(race.wrap(db!, {
-      actor: 'save', matches: /^SELECT data FROM pages WHERE id = \$1/,
-      pause: async () => { race.release('read'); await race.wait('trashed'); },
-    }));
+    // Production now locks its prior read: trash can win immediately before
+    // that read, but cannot commit between it and the UPSERT. Keep the original
+    // after-read schedule as an unlocked mutation of that one read; all refusal,
+    // history and fresh-reload assertions below are identical in both variants.
+    const decorate = (inner: Db): Db => ({
+      close: () => inner.close(),
+      begin: (fn, options) => inner.begin(tx => fn(decorate(tx)), options),
+      query: async <T>(sql: string, params?: unknown[]): Promise<T[]> => {
+        if (/^SELECT (?:data|\*) FROM pages WHERE id = \$1/.test(sql) && !race.matched.has('save')) {
+          race.matched.add('save');
+          const prior = unlocked ? await inner.query<T>(sql.replace(/ FOR (?:NO KEY )?UPDATE$/, ''), params) : undefined;
+          race.release('read'); await race.wait('trashed');
+          return prior ?? inner.query<T>(sql, params);
+        }
+        return inner.query<T>(sql, params);
+      },
+    });
+    const writer = new PageStore(decorate(db!));
     await runConcurrently([
       async () => {
         await expect(writer.upsertPage({id: page.id, data: {
