@@ -234,7 +234,8 @@ export class BookMirror {
   private readonly runtimeBundle: string | null;
 
   private index = new Map<string, IndexEntry>();
-  private pending = new Map<string, 'write' | 'delete'>();
+  // Object identity is the enqueue generation; a same-op re-enqueue is new work.
+  private pending = new Map<string, {op: 'write' | 'delete'}>();
   /** Hash of the runtime bundle we last wrote (mirrors {@link MirrorState.runtimeHash}). */
   private runtimeHash: string | null = null;
   /**
@@ -343,7 +344,7 @@ export class BookMirror {
       const raw = await readFile(this.statePath, 'utf8');
       const state = JSON.parse(raw) as MirrorState;
       this.index = new Map(Object.entries(state.index ?? {}));
-      this.pending = new Map(Object.entries(state.pending ?? {}));
+      this.pending = new Map(Object.entries(state.pending ?? {}).map(([id, op]) => [id, {op}]));
       this.runtimeHash = typeof state.runtimeHash === 'string' ? state.runtimeHash : null;
     } catch {
       // No prior state (first run) or unreadable — start clean.
@@ -358,7 +359,7 @@ export class BookMirror {
     const state: MirrorState = {
       version: 1,
       index: Object.fromEntries(this.index),
-      pending: Object.fromEntries(this.pending),
+      pending: Object.fromEntries([...this.pending].map(([id, entry]) => [id, entry.op])),
       ...(this.runtimeHash ? {runtimeHash: this.runtimeHash} : {}),
     };
     this.statePersist = this.statePersist
@@ -550,7 +551,7 @@ export class BookMirror {
   /** Mark a page for (re)writing to disk. */
   enqueueWrite(pageId: string): void {
     if (this.closed) return;
-    this.pending.set(pageId, 'write');
+    this.pending.set(pageId, {op: 'write'});
     void this.persistState();
     this.scheduleFlush();
   }
@@ -558,7 +559,7 @@ export class BookMirror {
   /** Mark a page's file for deletion. */
   enqueueDelete(pageId: string): void {
     if (this.closed) return;
-    this.pending.set(pageId, 'delete');
+    this.pending.set(pageId, {op: 'delete'});
     void this.persistState();
     this.scheduleFlush();
   }
@@ -590,29 +591,31 @@ export class BookMirror {
     // no-op rather than write-through with no lock held. close()'s own final drain
     // sets `closing` to bypass this.
     if (this.closed && !this.closing) return;
-    // Process snapshots of the pending set until it's empty (new work can arrive
-    // mid-drain). Each entry is cleared after its attempt — a transient failure
-    // is recovered on the next reconcile (the DB is canonical), and a crash
-    // before the attempt leaves the entry persisted in the journal for replay.
+    // Retire only the exact enqueue consumed by a successful attempt. Re-enqueues
+    // during getPage/file I/O survive, even when their operation is still 'write'.
+    // A failed page waits for the next drain rather than spinning in this one.
+    const failed = new Set<string>();
     while (this.pending.size > 0) {
-      const batch = [...this.pending.entries()];
-      for (const [pageId, op] of batch) {
+      const batch = [...this.pending].filter(([id]) => !failed.has(id));
+      if (batch.length === 0) break;
+      for (const [pageId, entry] of batch) {
+        if (this.pending.get(pageId) !== entry) continue;
         try {
-          if (op === 'delete') await this.deletePageFile(pageId);
+          if (entry.op === 'delete') await this.deletePageFile(pageId);
           else await this.writePageFile(pageId);
+          if (this.pending.get(pageId) === entry) this.pending.delete(pageId);
         } catch (err) {
-          // A tripped write budget (ER-2) is a deliberate circuit-breaker, not a
-          // transient per-page failure — surface it instead of logging on.
-          if (err instanceof WriteBudgetError) {
-            this.pending.delete(pageId);
-            throw err;
-          }
-          this.log(`book mirror: failed to ${op} ${pageId}: ${String(err)}`);
+          // A budget trip remains a circuit breaker, but must not erase work.
+          if (err instanceof WriteBudgetError) throw err;
+          failed.add(pageId);
+          this.log(`book mirror: failed to ${entry.op} ${pageId}: ${String(err)}`);
         }
-        this.pending.delete(pageId);
       }
       await this.persistState();
     }
+    // Retry transient failures without requiring another DB write. Shutdown
+    // cancels timers; any failed final attempt stays journaled for the next boot.
+    if (failed.size > 0 && !this.closed) this.scheduleFlush();
   }
 
   // ── DB → disk ────────────────────────────────────────────────────────────────
@@ -920,7 +923,12 @@ export class BookMirror {
     this.watchers = [];
   }
 
-  /** Stop watching, drain all pending writes, and persist. Call on shutdown. */
+  /**
+   * Stop accepting enqueues and await the in-flight/final drain. Successful I/O
+   * drains every accepted generation. Failed entries remain pending for boot
+   * replay if the best-effort journal persist succeeds; this is not a crash or
+   * permanent-disk-failure durability acknowledgement. Call on shutdown.
+   */
   async close(): Promise<void> {
     // Flush-on-exit (OB-132): the final drain must run, so authorize it past the
     // closed-guard via `closing` BEFORE teardown marks us closed. Always release the
@@ -929,7 +937,16 @@ export class BookMirror {
     this.closing = true;
     this.teardown();
     try {
-      await this.flush();
+      try {
+        await this.flush();
+      } catch (err) {
+        if (!(err instanceof WriteBudgetError)) throw err;
+        // Explicit flush callers still see the circuit breaker. Shutdown keeps
+        // its best-effort contract: retain the entry, log the deferral, release
+        // the lock. A budget can also prevent the journal write; reconcile then
+        // remains the fallback (equal-stamp recovery is a known residual).
+        this.log(`book mirror: shutdown deferred pending work after write budget: ${String(err)}`);
+      }
       await this.statePersist;
     } finally {
       this.closing = false;
