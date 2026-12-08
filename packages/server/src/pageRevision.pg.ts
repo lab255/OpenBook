@@ -1,3 +1,4 @@
+import {registerRound4Tests} from './testUtils/pageRevisionRound4';
 import {registerRestoreLineageTests} from './testUtils/pageRestoreLineage';
 import {registerRound3RevisionTests} from './testUtils/pageRevisionRound3';
 import {registerRound2RevisionTests} from './testUtils/pageRevisionRound2';
@@ -71,3 +72,11 @@ describe.skipIf(!url)('restore/import edits the current lineage',()=>{
     return {...fixture,actors:await fixture.participants(2)};
   });
 });
+
+describe.skipIf(!url)('round-four Unicode, imports and metadata boundaries',()=>{
+  registerRound4Tests(()=>provisionPostgres(url!,'ob_cwd11_'));
+});
+test.skipIf(!url)('Postgres realistic payload metadata cost against full main',async()=>{
+  const {revisionPayloadCost}=await import('./testUtils/revisionPayloadCost');
+  await revisionPayloadCost(()=>provisionPostgres(url!,'ob_cwd11_'),'Postgres');
+},240000);

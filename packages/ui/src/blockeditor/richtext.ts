@@ -172,12 +172,18 @@ export function diffText(before: string, after: string): {start: number; deleteL
   let start = 0;
   const maxStart = Math.min(before.length, after.length);
   while (start < maxStart && before[start] === after[start]) start += 1;
+  // Yjs repairs split surrogate halves to U+FFFD. Keep both splice boundaries
+  // on code points so editing emoji never creates a damaged retained struct.
+  const splitsPair = (value: string, at: number) => at > 0 && at < value.length
+    && /[\uD800-\uDBFF]/.test(value[at - 1]) && /[\uDC00-\uDFFF]/.test(value[at]);
+  if (!__OB_SAFE_EXPORT_VIEWER__ && (splitsPair(before, start) || splitsPair(after, start))) start--;
   let endB = before.length;
   let endA = after.length;
   while (endB > start && endA > start && before[endB - 1] === after[endA - 1]) {
     endB -= 1;
     endA -= 1;
   }
+  if (!__OB_SAFE_EXPORT_VIEWER__ && (splitsPair(before, endB) || splitsPair(after, endA))) { endB++; endA++; }
   return {start, deleteLen: endB - start, insert: after.slice(start, endA)};
 }
 

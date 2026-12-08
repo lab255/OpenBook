@@ -136,7 +136,7 @@ Old and upgraded clients with shared structural history now union under the same
 
 Foreign legacy replacements capture the exact preimage, even within the 45-second coalescing window. Migration 0036 protects that boundary from retention for 45 seconds; 60 subsequent shared-history old saves coalesce ordinarily. Tests additionally force the boundary below the retention rank cutoff and restore it. The same cases run on both backends. JSON update identity normalization uses the create seeder, reserves explicit IDs, and repairs empty/duplicate IDs deterministically, including nested content and retries. The seed hash changes for malformed identities so repaired payloads cannot reuse old malformed struct identities.
 
-Mirror imports lock before deciding and patch supported binary history, retaining the epoch; fallback replacements advance it. Identical backup imports and restores retain revision and history. W8-STAMP/COALESCE now gate both writers before the lock and require `pg_blocking_pids` to witness the loser blocked on the winner, in both orders; their extracted-main mutation probes are retained. The original revision-less W6-cold trace is separately pinned with its recoverable overwrite outcome. M6 explicitly pins loss of last-holder uncheckpointed typing rather than claiming import retention saves that typing.
+Mirror imports lock before deciding and patch supported binary history, retaining the epoch; fallback replacements advance it. Identical backup imports and restores retain revision and history. W8-STAMP/COALESCE now gate both writers before the lock and require `pg_blocking_pids` to witness the loser blocked on the winner, in both orders; their extracted-main mutation probes are retained. The original revision-less W6-cold trace is separately pinned with its recoverable overwrite outcome. M6 pins last-holder checkpoint eviction and touched-subtree loss. The original plain-text schedules retain typing or a preimage, but that is not a guarantee for arbitrary imports.
 
 Not closed: C5-CONFLICT-NAV's library switch/load retry/trash-before-confirm paths; C5-METADATA-CAS's whole-page CAS after a rename; foreign legacy replacement and changed/moved/reseeded-subtree concurrency. A content-only CAS shortcut is deferred because a full submitted page also carries metadata: accepting it against a newer rename could silently revert that rename. Shipped read/modify/write callers reread and reapply with bounded retries.
 
@@ -175,7 +175,7 @@ The first parity control covered only independent history. A same-history contro
 
 Old-client controls now reload one restored block for same-history and independent-history versions, with zero repair PUTs on head. Main retains its old outcomes as mutation controls. New clients keep the same bound Y.Doc and do not enter conflict; pending edits to untouched blocks merge. A restore that deletes/reseeds a subtree can discard pending typing there, exactly like another user's deletion (C5-RESTORE-SUBTREE). A write committed before restore may intentionally be reverted by the requested version; the forced-order tests distinguish that from an unsaved edit merged after restore.
 
-Conversions under this ruling: R2.7 mirror epoch bump/refusal → stable epoch/compatible union (same scenarios, both orders, exact preimage/reload); M6 binary/JSON checkpoint refusal → compatible checkpoint with import retained; original M6-DIRTY-EVICTION mirror trace → pending text or preimage retained in all three schedules. The old destructive-checkpoint mutation still loses the import in two schedules. M6-DIRTY-EVICTION is narrowed to a foreign old-bundle replacement; the cached checkpoint carries its loaded revision and is epoch-refused, losing last-holder dirty state in two schedules. The previous broad old-tab restore doubling row is replaced with C5-RESTORE-FALLBACK. Supported table/canvas versions round-trip in 48 default / 200 large restore cases (both pressure modes/arities, moves, spans); unknown blockdoc metadata explicitly exercises the projection-mismatch fallback.
+Conversions under this ruling: R2.7 mirror epoch bump/refusal → stable epoch/compatible union (same scenarios, both orders, exact preimage/reload); M6 binary/JSON checkpoint refusal → compatible checkpoint with import retained; original M6-DIRTY-EVICTION mirror trace → pending text or preimage retained in all three schedules. The old destructive-checkpoint mutation still loses the import in two schedules. M6-DIRTY-EVICTION is narrowed to a foreign old-bundle replacement; the cached checkpoint carries its loaded revision and is epoch-refused, losing last-holder dirty state in two schedules. The previous broad old-tab restore doubling row is replaced with C5-RESTORE-FALLBACK. Supported table/canvas versions round-trip in 48 default / 200 large restore cases (both pressure modes/arities, moves, spans); round four canonicalises unknown blockdoc metadata too; the legacy/no-current-binary fallback remains pinned.
 
 Restore cost is measured separately from covering saves: local PGlite, 5,000 blocks with
 1,000 history edit pairs, two warmups/seven samples: main 55.21 ms, patched restore
@@ -183,3 +183,97 @@ Restore cost is measured separately from covering saves: local PGlite, 5,000 blo
 Version/current/restored binary sizes: 435,996 / 481,881 / 467,979 bytes; main
 replaces with 435,996 bytes. The committed benchmark also runs on Postgres in CI;
 these measurements are non-gating and are not ordinary-save latency estimates.
+
+
+## Round-four Unicode, replacement ordering and import normalization
+
+Migrations added by Card R start at **0032**; **0037** splits payload comparison into
+`BEFORE UPDATE OF data`, with explicit metadata-field comparisons in the other trigger.
+A trash/restore/position update that does not set `data` cannot invoke payload comparison
+or detoast that column. The red-first test replaces the payload trigger function with an
+exception and proves metadata writes still work. The committed scale benchmark now also
+uses 2,000 rows with 20 KB and 200 KB payloads on both backends. Local PGlite means
+(main → head, ms): 20 KB trash 48.80→49.38, restore 25.83→33.30; 200 KB trash
+45.57→49.98, restore 24.42→29.54. No timing ceiling is relaxed.
+
+`replaceText` and IME `diffText` snap splice endpoints to code-point boundaries; the
+server's attributed-text patch is pinned by the same Unicode cases. Extracted main
+already corrupts `x😀😁y → x😁y` to U+FFFD in both ordinary editing helpers. The
+history comparator normalizes clipped surrogate halves exactly as Yjs does at split
+boundaries, so old damaged captures do not become foreign to themselves. Default600 /
+large16,800 same-lineage pairs cover astral characters, emoji ZWJ and combining marks;
+zero false foreign refusals. Retained BMP contradictions remain foreign. The editing
+fix is folded out of the standalone viewer, preserving its exact bytes/hash.
+
+A replacement without binary contributes empty coverage to the saver's in-flight
+observations. Its old response cannot clear conflict or publish saved on a superseded
+document. A queued save and an asynchronous projection crossing suspension are
+cancelled before PUT. Before any subsequent PUT, the connected client refetches; a changed revision
+refuses that attempt instead of assigning the newer base to an older capture. Both
+response/event orders and a persisted reload are pinned. The initial response-only corrupt-reseed probe was green; forcing the reseed event
+before its HTTP response reproduced self-conflict for both malformed encodings.
+A valid submitted replacement binary is now reused when its projection exactly equals
+the authoritative JSON, instead of inventing another history; the epoch still advances.
+Those two event-first cases pass. An explicit unchanged-JSON repair also bypasses
+the no-op shortcut when the stored encoding is corrupt, establishing readable binary. Saved-writer/read-only adoption and late viewer-refusal
+probes remain green without a separate reproduction or claimed fix.
+
+Imports/restores canonicalise JSON with the existing seed/project codec **before**
+identity and exactness checks, ignoring any disagreeing binary island. JSON wins;
+main stored both representations without reconciling them. String text, empty attrs
+and props, missing editor/v, ignored extra keys, physical table order, and missing or
+duplicate IDs become stable patches/no-ops. IDs use the same deterministic plan as
+creation/update. Unknown extra blockdoc metadata no longer forces a reseed: the earlier
+fallback test now asserts same epoch under the explicit M2 ruling. Missing usable
+current binary, EditorJS targets, or a remaining canonical codec mismatch still take
+the reseed fallback. Foreign-root relay frames are dropped and trigger a refetch.
+
+No-expectedRev writes that newly delete retained payload capture a protected preimage,
+even if common metadata or a prefix remains: GC erased the comparison evidence.
+This conservatively adds boundary versions for old-bundle/marker-only deletions;
+revision-aware saves retain ordinary coalescing. Protected old-client versions can
+exceed50 within the protection window. Protection is still45 seconds,
+then keep50. Both deletion-only and prefix cases restore from the captured version.
+
+### Evidence scope and retained costs/limits
+
+Main parity now uses a **git archive of the entire pinned server source tree and SDK**,
+not main's store/migrations atop head dependencies. Provenance checks compare archived
+store, migrations, collabPersist and SDK source against the pinned SHA. Main's restore,
+seed and /updates/apply outcomes remain as reported. The `containsHistoryClient → true`
+mutant now fails the new-peer/no-extra-version test. The original revision-less C5-JSON
+schedule is restored beside CAS: the legacy stale JSON can remove the user's earlier
+text, but its agent block is adopted and survives the next keystroke/reload.
+
+The two moved-pause trash tests are explicitly labelled **sequential on production**:
+trash commits before the first locking read. Only their unlocked/main controls retain
+the after-read overlap. They do not prove a between-read-and-UPSERT production race.
+W8-STAMP, W8-COALESCE and mirror/trash are the three contention tests with six printed
+`pg_blocking_pids` witnesses (both orders).
+
+An import/restore that moves, retypes or re-ids a block, or changes any cell of a table,
+can discard pending typing in that touched subtree, **with no preimage of the unsaved
+typing**. Main keeps the typing and loses the import instead. The original M6 plain-text
+schedule's retention claim does not extend to these cases; four additional reload/history
+KNOWN VIOLATION C5-RESTORE-SUBTREE traces pin them. A prefix/suffix patch can also
+interleave concurrent unsaved typing mid-word. Backup overwrite captures **no pre-import
+version**, as on main. An aware full save from an empty/disjoint binary can409 when a
+peer has established a nonempty history and the capture has no common struct ancestry.
+
+Binary history grows linearly; no compaction is built here. The independent review
+measured20 restore/undo cycles6,004→11,176 bytes and100 new-ID imports3,196→49,160
+(main constant). The committed smaller control measures main72→72→86 versus
+head72→980→3,245 bytes across20 restore cycles then100 new-ID imports. Its final
+main size differs only because the submitted IDs are longer, not accumulated history.
+
+The row lock spans decode/patch/encode/projection during restore, and a bundle import
+holds earlier page locks until the entire bundle transaction finishes. The review's
+all-5,000-blocks-changed restore cost was about347 ms locally; the committed covering-save
+and restore phase benchmarks report their separate inputs, not that worst-case bound.
+
+CAS still uses the whole-page revision: rename, properties, sibling reorder/position,
+parent/database movement, trash/restore, visibility/listed/agent policy and timestamp
+changes can refuse an otherwise-current JSON write. A separate content revision is
+deferred: it needs an additive schema token and consistent transport/epoch/legacy
+semantics across every writer; accepting a stale full page against metadata changes
+can otherwise overwrite that metadata. Shipped callers reread and reapply boundedly.

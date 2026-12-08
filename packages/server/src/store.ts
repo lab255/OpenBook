@@ -1,5 +1,5 @@
 import {patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
-import {materializePageSeed, normalizePageJsonIds} from './pageSeed';
+import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
@@ -2347,7 +2347,7 @@ export class PageStore {
       idMap[p.id] = p.id;
       const existing = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR NO KEY UPDATE', [p.id]);
       const prior = existing[0] ? pageFromRow(existing[0]) : null;
-      const imported = refreshProjection(p.data);
+      const imported = await canonicalImportContent(p.id, prior?.contentEpoch, p.data);
       const identical = !!prior && samePageContent(refreshProjection(prior.data), imported);
       const patched = prior && !identical ? patchPageContent(prior, imported) : null;
       const content = identical ? prior!.data : patched ?? (prior ? mergePageContent(prior, imported, true) : imported);
@@ -2700,10 +2700,12 @@ export class PageStore {
         }
       }
     }
-    let incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
+    let incoming = patchReplacement
+      ? await canonicalImportContent(id, priorPage?.contentEpoch, input.data ?? EMPTY_SNAPSHOT)
+      : refreshProjection(input.data ?? EMPTY_SNAPSHOT);
     if (priorPage) incoming = await normalizePageJsonIds(id, priorPage.contentEpoch, incoming);
     const legacyBinary = !!priorPage && !!binary && input.expectedRev === undefined && input.revisionAware !== true && captureMode !== 'force' && input.replace !== true;
-    const mergeEvidence:MergeEvidence={};
+    const mergeEvidence:MergeEvidence={unfenced: input.expectedRev === undefined};
     let legacyForeign = false;
     let legacyMerged: PageSnapshot | undefined;
     if (legacyBinary && priorPage) {
@@ -2730,7 +2732,14 @@ export class PageStore {
     const replacementRequested = captureMode === 'force' || input.replace === true || legacyForeign || legacyJson;
     // A restore of identical projected content must retain the live CRDT base.
     // Audit metadata and encoding history do not constitute a content change.
-    const sameContent = replacementRequested && priorData && samePageContent(priorData, incoming);
+    let sameContent = replacementRequested && priorData && samePageContent(priorData, incoming);
+    if (sameContent && input.replace && priorData?.blockdoc) {
+      const priorUpdate = (priorData.blockdoc as {update?: string}).update;
+      // A corrupt encoding is not an identical-content no-op: this explicit
+      // repair must establish a readable durable binary even without typing.
+      if (priorUpdate) try { Y.decodeUpdate(Uint8Array.from(atob(priorUpdate), c => c.charCodeAt(0))); }
+      catch { sameContent = false; }
+    }
     const patched = patchReplacement && priorPage && priorData && !sameContent
       ? patchPageContent({...priorPage, data: priorData}, incoming) : null;
     const replacement = replacementRequested && !sameContent && !patched;
@@ -2745,7 +2754,9 @@ export class PageStore {
     }
     // A marker alone is not an epoch fence. Cover old bundles and marker-only
     // callers alike when erased overlap cannot establish a retained identity.
-    const erasedOnlyAdditions = input.expectedRev === undefined && mergeEvidence.erasedOnlyAdditions === true;
+    // Deletion-only captures need the same protection: retained metadata/prefix
+    // does not prove the identity of the erased payload.
+    const erasedOnlyAdditions = input.expectedRev === undefined && (mergeEvidence.erasedOnlyAdditions === true || mergeEvidence.erasedOnlyDeletes === true);
     if (erasedOnlyAdditions) captureMode = 'force';
     let retiredLineage=false;
     if(!replacement && priorPage && (priorPage.contentEpoch??1)>1 && mergeEvidence.introducedClients?.length) {

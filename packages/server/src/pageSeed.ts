@@ -32,3 +32,11 @@ export async function normalizePageJsonIds(id:string, contentEpoch:number|undefi
   const plan=await jsonPageSeed(id,contentEpoch,blockdoc.blocks);
   return {...data,blockdoc:{...blockdoc,blocks:plan.blocks}};
 }
+
+/** Import/restore JSON is authoritative, including when a stale binary island
+ * accompanies it. Normalize accepted wire shapes through the existing codec. */
+export async function canonicalImportContent(id:string, epoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
+  const blockdoc=data.blockdoc as {blocks?:SeedBlock[]} | undefined;
+  if(!blockdoc?.blocks)return data;
+  return materializePageSeed(id,{...data,editor:'blocks',blockdoc:{v:1,blocks:blockdoc.blocks}},epoch);
+}

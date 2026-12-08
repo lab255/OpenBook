@@ -68,6 +68,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const lastUpdatedRef = useRef<string>('');
   const lastRevisionRef = useRef<number | undefined>(undefined);
   const reseedRef = useRef(false);
+  const replacementRefetchRef = useRef(false);
   const latestPageRef = useRef<StoredPage | null>(null);
   const lastEpochRef = useRef<number | undefined>(undefined);
   // Title metadata has its own ordering watermark. Content saves advance
@@ -104,7 +105,9 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         lastRevisionRef.current = page.rev;
         lastUpdatedRef.current = page.updatedAt;
         versionRef.current += 1;
-        setIncoming({data: page.data, version: versionRef.current, replace: page.contentEpoch !== undefined && lastEpochRef.current !== undefined && page.contentEpoch > lastEpochRef.current});
+        const replacement = page.contentEpoch !== undefined && lastEpochRef.current !== undefined && page.contentEpoch > lastEpochRef.current;
+        if (replacement && !(page.data.blockdoc as {update?: string} | undefined)?.update) replacementRefetchRef.current = true;
+        setIncoming({data: page.data, version: versionRef.current, replace: replacement});
         lastEpochRef.current = page.contentEpoch;
       }
     },
@@ -206,6 +209,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     lastEpochRef.current = undefined;
     latestPageRef.current = null;
     reseedRef.current = false;
+    replacementRefetchRef.current = false;
     lastTitleUpdatedRef.current = meta?.updatedAt ?? '';
     lastTitleRevisionRef.current = meta?.rev;
     return () => {
@@ -253,7 +257,17 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const onSave = useCallback(
     async (snapshot: PageSnapshot): Promise<void> => {
-      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev: lastRevisionRef.current, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
+      const expectedRev = lastRevisionRef.current;
+      if (replacementRefetchRef.current) {
+        const fetched = await client.getPage(pageId);
+        const latest = latestPageRef.current;
+        const current = latest && fetched && (latest.rev ?? 0) > (fetched.rev ?? 0) ? latest : fetched;
+        if (!current) throw new Error('Page disappeared before replacement recovery');
+        applyPage(current);
+        if (current.rev !== expectedRev) throw new PageRevisionConflictError(current, 'stale-base');
+        replacementRefetchRef.current = false;
+      }
+      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
         if (error instanceof PageRevisionConflictError) applyPage(error.page);
         throw error;
       });

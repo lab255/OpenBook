@@ -243,7 +243,7 @@ describe('BlockPageDocument save checkpoint', () => {
     expect(btoa(String.fromCharCode(...bytes))).toBe(blockdoc.update);
   });
 
-  it('C5-JSON stale agent append is refused/reapplied and both edits survive the next keystroke', async () => {
+  it.each([true,false])('C5-JSON original stale agent append and next keystroke, revision-aware=%s', async aware => {
     const {revisionTestStore} = await import('@openbook/revision-test');
     const {PageRevisionConflictError, modifyPage} = await import('@book.dev/sdk');
     const store = await revisionTestStore();
@@ -267,30 +267,31 @@ describe('BlockPageDocument save checkpoint', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(10); await saved; });
       expect(onSave).toHaveBeenCalledTimes(1);
       expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit');
-      await expect(store.upsertPage({...base, data: staleAgentWrite, expectedRev: base.rev})).rejects.toBeInstanceOf(PageRevisionConflictError);
-      const agent = await modifyPage({getPage: id => store.getPage(id), savePage: input => store.upsertPage(input)}, base.id,
-        page => ({...page, data: appendTextToSnapshot(page.data, 'agent addition', 'agent')}));
+      if(aware) await expect(store.upsertPage({...base, data: staleAgentWrite, expectedRev: base.rev})).rejects.toBeInstanceOf(PageRevisionConflictError);
+      const agent = aware ? await modifyPage({getPage: id => store.getPage(id), savePage: input => store.upsertPage(input)}, base.id,
+        page => ({...page, data: appendTextToSnapshot(page.data, 'agent addition', 'agent')})) : await store.upsertPage({...base,data:staleAgentWrite});
+      const retained=aware?'base user edit':'base';
       durable = agent.data;
       view.rerender(<BlockPageDocument pageId={base.id} onLoad={onLoad} onSave={onSave}
         incoming={{version: 1, data: agent.data}} />);
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
       const reload = decodeSnapshot((await store.readFresh(base.id))!.data.blockdoc as BlockDocSnapshot);
       try {
-        expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base user edit');
+        expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe(retained);
         expect(onSave).toHaveBeenCalledTimes(1);
-        expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('base user edit');
+        expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe(retained);
         expect(blockText(findBlock(loadedDoc!, 'agent-0')!.block)!.toString()).toBe('agent addition');
         expect(blockText(findBlock(reload, 'agent-0')!.block)!.toString()).toBe('agent addition');
       } finally { reload.destroy(); }
       saved = new Promise<void>(resolve => { committed = resolve; });
-      act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(14, '!'); });
+      act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(retained.length, '!'); });
       await act(async () => { await vi.advanceTimersByTimeAsync(10); await saved; });
       expect(onSave).toHaveBeenCalledTimes(2);
-      expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit!');
+      expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe(retained+'!');
       const afterTyping = decodeSnapshot((await store.readFresh(base.id))!.data.blockdoc as BlockDocSnapshot);
       try {
         expect(blockText(findBlock(afterTyping, 'agent-0')!.block)!.toString()).toBe('agent addition');
-        expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe('base user edit!');
+        expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe(retained+'!');
       } finally { afterTyping.destroy(); }
     } finally { cleanup(); vi.useRealTimers(); await store.close(); }
   }, 30_000);
@@ -498,7 +499,7 @@ it.each(['fallback own restore','fallback peer restore','fallback import','forei
   act(()=>{page={...page,data:replacement,rev:page.rev!+1,contentEpoch:page.rev!+1};event(page);});
   await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe(unsaved?'UNSAVED base typed':source));
   await waitFor(()=>expect(pageSaveStatus(page.id)).toBe(unsaved?'conflict':'saved'));
-  expect(!!registeredActions?.conflict).toBe(unsaved);
+  await waitFor(()=>expect(!!registeredActions?.conflict).toBe(unsaved));
   const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(unsaved);
 });
 
@@ -661,3 +662,100 @@ it.each([false,true].map(deleted=>({deleted,label:deleted?'KNOWN VIOLATION C5-RE
     });
   }finally{held=false;for(const release of releases)release();view.unmount();await db.close();}
 },30_000);
+
+it.each([false,true])('H2 EditorJS replacement cannot be erased by a delayed response, event first=%s',async eventFirst=>{
+  realSaver=true;
+  const {PgliteDb,PageStore}=await import('@openbook/revision-test');
+  const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
+  let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
+  let event!:(p:typeof page)=>void,release!:(p:typeof page)=>void,committed:typeof page|undefined;
+  client.getPage=vi.fn(async()=>page);client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
+  const save=vi.fn(async input=>{const result=await store.upsertPage(input);page=result;committed=result;return new Promise<typeof page>(resolve=>{release=resolve;});});client.savePage=save;
+  const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());const original=loadedDoc!;
+    act(()=>blockText(findBlock(original,'p')!.block)!.insert(4,' TYPING'));
+    await waitFor(()=>expect(committed).toBeDefined());
+    if(!eventFirst){await act(async()=>release(committed!));await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));}
+    page=await store.upsertPage({id:page.id,data:{...emptySnapshot(),editorjs:{blocks:[{id:'tool',type:'paragraph',data:{text:'TOOL WRITE'}}]}}});
+    act(()=>event(page));
+    if(eventFirst){await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));await act(async()=>release(committed!));}
+    await waitFor(()=>expect(pageSaveStatus(page.id)).toBe(eventFirst?'conflict':'saved'));
+    if(eventFirst){expect(loadedDoc).toBe(original);expect(registeredActions?.conflict).toBeDefined();}
+    act(()=>{
+      const blocks=loadedDoc!.getArray<import('yjs').Map<unknown>>('blocks');
+      (blocks.get(0).get('text') as import('yjs').Text).insert(0,'KEY ');
+    });
+    if(eventFirst)expect(save).toHaveBeenCalledTimes(1);
+    else {await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));expect(client.getPage).toHaveBeenCalledTimes(2);}
+    const current=(await new PageStore(db).getPage(page.id))!;
+    expect(JSON.stringify(current.data)).toContain('TOOL WRITE');
+  }finally{if(committed&&release)release(committed);view.unmount();await db.close();}
+},30_000);
+
+it.each(['not base64!',btoa('not a Yjs update')])('H2 a successful corrupt-binary reseed does not conflict with its own response: %s',async corrupt=>{
+  realSaver=true;
+  const {PgliteDb,PageStore}=await import('@openbook/revision-test');
+  const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
+  let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
+  page.data={...page.data,blockdoc:{...page.data.blockdoc as object,update:corrupt}};
+  await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(page.data)]);page=(await store.getPage(page.id))!;
+  let event!:(p:typeof page)=>void,release!:()=>void,first=true;
+  client.getPage=async()=>page;client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
+  client.savePage=vi.fn(async input=>{page=await store.upsertPage(input);if(first){first=false;event(page);await new Promise<void>(resolve=>{release=resolve;});}return page;});
+  const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());const original=loadedDoc!;
+    act(()=>blockText(findBlock(original,'p')!.block)!.insert(0,'TYPING '));
+    await waitFor(()=>expect(release).toBeDefined());
+    // The canonical reseed event is processed before its accepted PUT response.
+    await act(async()=>{});await act(async()=>release());
+    await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
+    expect(registeredActions?.conflict).toBeUndefined();
+    expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TYPING base');
+    act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'MORE '));
+    await waitFor(async()=>expect(JSON.stringify((await store.getPage(page.id))!.data)).toContain('MORE TYPING base'));
+  }finally{release?.();view.unmount();await db.close();}
+},30_000);
+
+it('H2 a late refused writer flight cannot conflict a viewer after replacement adoption',async()=>{
+  realSaver=true;
+  const {PageRevisionConflictError}=await import('@book.dev/sdk');
+  const initial=await snapshotWithParagraph('base'),replacement=await snapshotWithParagraph('TOOL WRITE');
+  let reject!:(error:unknown)=>void;
+  const load=async()=>initial,save=vi.fn(()=>new Promise<void>((_resolve,no)=>{reject=no;}));
+  const view=render(<BlockPageDocument pageId="late-viewer" onLoad={load} onSave={save}/>);
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());const old=loadedDoc!;
+    act(()=>blockText(findBlock(old,'p')!.block)!.insert(0,'TYPING '));
+    await waitFor(()=>expect(save).toHaveBeenCalled());
+    writable=false;
+    view.rerender(<BlockPageDocument pageId="late-viewer" onLoad={load} onSave={save} incoming={{version:2,replace:true,data:replacement}}/>);
+    await waitFor(()=>expect(loadedDoc).not.toBe(old));
+    await act(async()=>reject(new PageRevisionConflictError({id:'late-viewer',data:replacement} as import('@book.dev/sdk').StoredPage,'stale-base')));
+    expect(pageSaveStatus('late-viewer')).toBe('saved');expect(registeredActions?.conflict).toBeUndefined();
+    expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('TOOL WRITE');
+  }finally{view.unmount();}
+});
+
+it('H2 replacement during async projection cancels the superseded PUT',async()=>{
+  realSaver=true;
+  const initial=await snapshotWithParagraph('base'),replacement=await snapshotWithParagraph('replacement');
+  const load=async()=>initial,save=vi.fn(async()=>{});
+  const view=render(<BlockPageDocument pageId="projection-conflict" onLoad={load} onSave={save}/>);
+  let release!:(snapshot:PageSnapshot)=>void,capture!:PageSnapshot;
+  const module=await import('@/blockeditor/saveProjection'),original=module.projectBlockPageSnapshot;
+  let spy:ReturnType<typeof vi.spyOn>|undefined;
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());
+    spy=vi.spyOn(module,'projectBlockPageSnapshot').mockImplementation(async(...args)=>{
+      capture=await original(...args);return new Promise<PageSnapshot>(resolve=>{release=resolve;});
+    });
+    act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
+    await waitFor(()=>expect(release).toBeDefined());
+    view.rerender(<BlockPageDocument pageId="projection-conflict" onLoad={load} onSave={save} incoming={{version:2,replace:true,data:replacement}}/>);
+    await waitFor(()=>expect(pageSaveStatus('projection-conflict')).toBe('conflict'));
+    await act(async()=>release(capture));
+    expect(save).not.toHaveBeenCalled();expect(pageSaveStatus('projection-conflict')).toBe('conflict');
+  }finally{spy?.mockRestore();release?.(capture);view.unmount();}
+});

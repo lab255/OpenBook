@@ -146,12 +146,13 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
       });
     }
   }
-  test.each([false, true])('trash wins at the prior-read boundary; no speculative history survives (unlocked mutation=%s)', async unlocked => {
+  test.each([false, true])('sequential trash-before-save production check; after-read race only in unlocked mutation=%s', async unlocked => {
     const store = new PageStore(fixture.db);
     const page = await store.upsertPage({name: 'before', data: emptyPageSnapshot()});
     const faults: unknown[] = [];
     const race = new WritePathRace(faults);
     const [db] = await fixture.participants(1);
+    // This production variant is SEQUENTIAL, not a row-lock contention witness.
     // Production now locks its prior read: trash can win immediately before
     // that read, but cannot commit between it and the UPSERT. Keep the original
     // after-read schedule as an unlocked mutation of that one read; all refusal,
@@ -191,7 +192,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect((await fresh.getPage(page.id))?.data).toEqual(page.data);
   });
 
-  test.each([false,true])('mirror import retains the conflict copy when trash wins (original unlocked main=%s)', async unlockedMain => {
+  test.each([false,true])('sequential trash-before-import production check; after-read race only on original unlocked main=%s', async unlockedMain => {
     const store = new PageStore(fixture.db);
     const page = await store.upsertPage({name: 'before', data: emptyPageSnapshot()});
     const data = {...emptyPageSnapshot(), editorjs: {blocks: [{type: 'paragraph', data: {text: 'disk'}}]}};
@@ -206,6 +207,8 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
         const selected=/^SELECT id, (?:rev, content_epoch, )?name, data, database_id, parent_id, properties, created_at, updated_at,/.test(sql.trim()) && !race.matched.has('import');
         if(!selected)return inner.query<T>(sql,params);
         race.matched.add('import');
+        // This production leg is sequential; the separate contendedPageLock
+        // test below proves both mirror/trash row-lock orders.
         // Production serializes after this point: force trash before acquiring
         // the lock. Actual extracted main retains the original after-read race.
         const prior=unlockedMain?await inner.query<T>(sql,params):undefined;

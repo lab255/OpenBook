@@ -3,7 +3,7 @@ import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
 import ts from 'typescript';
 const root=fileURLToPath(new URL('../../../',import.meta.url));
-const files={ConnectedPageDocument:'screens/ConnectedPageDocument.tsx',BlockPageDocument:'screens/BlockPageDocument.tsx',model:'blockeditor/model.ts',saver:'blockeditor/saver.ts'};
+const files={ConnectedPageDocument:'screens/ConnectedPageDocument.tsx',BlockPageDocument:'screens/BlockPageDocument.tsx',model:'blockeditor/model.ts',richtext:'blockeditor/richtext.ts',saver:'blockeditor/saver.ts'};
 /** Execute the pinned pre-upgrade components/model/saver; never ship this loader. */
 export function revisionMainClient(){return {name:'revision-main-client',enforce:'pre',
   resolveId(id){if(id.startsWith('virtual:revision-main-ui-'))return '\0'+id;},

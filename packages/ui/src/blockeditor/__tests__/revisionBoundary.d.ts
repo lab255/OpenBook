@@ -31,3 +31,5 @@ declare module 'virtual:revision-main-ui-ConnectedPageDocument' {
   const Component:import('react').ComponentType<{pageId:string}>;
   export default Component;
 }
+declare module 'virtual:revision-main-ui-model' { export const replaceText:typeof import('../model').replaceText; }
+declare module 'virtual:revision-main-ui-richtext' { export const diffText:typeof import('../richtext').diffText; }

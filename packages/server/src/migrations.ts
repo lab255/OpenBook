@@ -873,6 +873,34 @@ const MIGRATIONS: Migration[] = [
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS protected_until TIMESTAMPTZ',
   ]},
 
+  {name: '0037_revision_metadata_without_payload', statements: [
+    // Column-list dispatch avoids detoasting data on metadata-only batches.
+    `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+     DECLARE existing_rev BIGINT;
+     BEGIN
+       IF TG_OP = 'INSERT' THEN
+         SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR NO KEY UPDATE;
+         IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+         ELSE
+           SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+           NEW.rev := COALESCE(existing_rev + 1, 1); NEW.content_epoch := NEW.rev;
+         END IF;
+       ELSE
+         NEW.rev := OLD.rev;
+         IF ROW(NEW.id, NEW.name, NEW.created_at, NEW.updated_at, NEW.database_id, NEW.properties, NEW.parent_id, NEW.deleted_at, NEW.position, NEW.visibility, NEW.agent_edits, NEW.listed, NEW.content_epoch) IS DISTINCT FROM ROW(OLD.id, OLD.name, OLD.created_at, OLD.updated_at, OLD.database_id, OLD.properties, OLD.parent_id, OLD.deleted_at, OLD.position, OLD.visibility, OLD.agent_edits, OLD.listed, OLD.content_epoch) THEN NEW.rev := OLD.rev + 1; END IF;
+       END IF;
+       IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE OR REPLACE FUNCTION bump_page_content_revision() RETURNS trigger AS $$
+     BEGIN
+       IF NEW.data IS DISTINCT FROM OLD.data THEN NEW.rev := OLD.rev + 1; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE OR REPLACE TRIGGER page_revision_content BEFORE UPDATE OF data ON pages
+     FOR EACH ROW EXECUTE FUNCTION bump_page_content_revision()`,
+  ]},
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

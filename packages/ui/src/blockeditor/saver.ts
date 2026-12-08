@@ -306,10 +306,14 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
     checkpoint.lastOutgoing = dispatched;
     checkpoint.flights.add(flight);
-    flight.promise = Promise.resolve().then(() => opts.save({repair: repairing, onCaptured: update => {
-      flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
-      checkpoint.lastOutgoing = flight.capture;
-    }}))
+    flight.promise = Promise.resolve().then(() => {
+      // A replacement can suspend this history after dispatch but before this
+      // microtask. Never start a PUT on the newly superseded document.
+      if (checkpoint.conflict) throw checkpoint.conflict;
+      return opts.save({repair: repairing, onCaptured: update => {
+        flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
+        checkpoint.lastOutgoing = flight.capture;
+      }}); })
       .then(() => {
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.

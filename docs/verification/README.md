@@ -356,3 +356,11 @@ only); model agreement (VER-7); streams (C9); ownership and boot (L1, L2).
 - Anything about performance, rendering, or WKWebView behaviour.
 - Coverage of code no invariant names. The catalogue is the boundary; extending
   assurance means adding a row first.
+
+Card R round four adds Unicode same-lineage/surrogate-splice coverage (600 default /
+16,800 large pairs), byte-less replacement response ordering, canonical import shape
+checks, unfenced-deletion protected preimages, and payload-sized metadata benchmarks.
+Pinned-main controls now archive the full server source and SDK. The two moved-pause
+trash tests are explicitly sequential on production; only W8-STAMP, W8-COALESCE and
+mirror/trash claim blocking-PID contention evidence. See `page-revision.md` for the
+exact restore/import subtree-loss, history-growth and whole-page-CAS limits.

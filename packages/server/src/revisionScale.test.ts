@@ -35,3 +35,8 @@ test('revision bulk restore/migration cost against extracted main (2k/10k/30k)',
     } finally {await db.close();}
   }
 },240000);
+
+test('metadata payload cost: 2,000 pages with 20 KB and 200 KB on full main/head',async()=>{
+  const {revisionPayloadCost}=await import('./testUtils/revisionPayloadCost');
+  await revisionPayloadCost(async()=>{const db=await PgliteDb.create('memory://');return {db,destroy:()=>db.close()};},'PGlite');
+},240000);

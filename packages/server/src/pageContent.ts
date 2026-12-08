@@ -91,7 +91,11 @@ function sameHistory(a:ReturnType<typeof updateEvidence>,b:ReturnType<typeof upd
       const xContent=item.content,yContent=right.content;
       if(xContent.getRef()!==yContent.getRef())return 0;
       if(xContent instanceof Y.ContentString && yContent instanceof Y.ContentString) {
-        if(xContent.str.slice(leftOffset,leftOffset+length)!==yContent.str.slice(rightOffset,rightOffset+length))return 0;
+        // Yjs splitItem repairs a surrogate split at either struct boundary.
+        // Normalize only clipped boundary halves, not arbitrary interior text.
+        const clip=(value:string,offset:number)=>value.slice(offset,offset+length)
+          .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'\uFFFD');
+        if(clip(xContent.str,leftOffset)!==clip(yContent.str,rightOffset))return 0;
       } else if((xContent instanceof Y.ContentAny && yContent instanceof Y.ContentAny)||(xContent instanceof Y.ContentJSON && yContent instanceof Y.ContentJSON)) {
         const x=xContent.getContent(),y=yContent.getContent();
         for(let n=0;n<length;n++)if(!Object.is(x[leftOffset+n],y[rightOffset+n])&&!equal(x[leftOffset+n],y[rightOffset+n]))return 0;
@@ -218,9 +222,14 @@ export function patchPageContent(prior: StoredPage, target: PageSnapshot): PageS
 }
 
 export interface MergeEvidence {
+  /** Caller requests preimage evidence only for writes without a base revision. */
+  unfenced?: boolean;
   introducedClients?: number[];
   /** Unfenced additions with no retained overlap need a recoverable preimage. */
   erasedOnlyAdditions?: boolean;
+  /** A newly deleted retained range has no payload proof after GC. Protect
+   * unfenced deletion preimages even if a matching prefix/metadata survived. */
+  erasedOnlyDeletes?: boolean;
 }
 /** Only used for candidate lineage reintroductions, never ordinary same-client saves. */
 export function containsHistoryClient(snapshot: PageSnapshot, clients: readonly number[]): boolean {
@@ -247,6 +256,10 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       const history=sameHistory(stored,sent);
       if (evidence) evidence.erasedOnlyAdditions = history === 1 && sent.structs.some(item =>
         !(item instanceof Y.Skip) && item.id.clock + item.length > (stored.clocks.get(item.id.client) ?? 0));
+      if (evidence?.unfenced) evidence.erasedOnlyDeletes = [...sent.ds.clients].some(([id, ranges]) =>
+        ranges.some(range => !(stored.ds.clients.get(id) ?? []).some(old => old.clock <= range.clock && old.clock + old.len >= range.clock + range.len) && stored.structs.some(item => item.id.client === id
+          && item instanceof Y.Item && !(item.content instanceof Y.ContentDeleted)
+          && item.id.clock < range.clock + range.len && range.clock < item.id.clock + item.length)));
       if (!history || (stored.seed && sent.seed && stored.seed !== sent.seed)
         || (stored.history.size && ![...sent.history].some(([id, ranges]) =>
           ranges.some(range => (stored.history.get(id) ?? []).some(other => range.start < other.end && other.start < range.end))))) {
@@ -258,11 +271,15 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       return {...incoming, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)};
     }
     if (replace) {
-      // New history makes delayed pre-restore updates incompatible, even when
-      // the selected version originally shared the old document's history.
-      doc = new Y.Doc();
-      if (json) doc.getArray<Y.Map<unknown>>('blocks').push(json.map(seedBlock));
-      else return incoming;
+      // JSON remains authoritative. Reuse a valid, exactly matching submitted
+      // binary instead of inventing another history (notably corrupt-base repair).
+      // The store's new contentEpoch still fences pre-replacement captures.
+      if (!json) return incoming;
+      if (submitted) {
+        try { next = decode(submitted); } catch { /* valid JSON can still reseed */ }
+        if (next && equal(docToBlocksJSON(next), json)) { doc = next; next = undefined; }
+      }
+      if (!doc) { doc = new Y.Doc(); doc.getArray<Y.Map<unknown>>('blocks').push(json.map(seedBlock)); }
     } else {
       if (previous) doc = decode(previous);
       if (submitted) {

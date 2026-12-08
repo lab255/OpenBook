@@ -164,6 +164,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const repairWritable = useCanWrite({defaultWritable: false});
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
+  const canonicalSeqRef = useRef(0);
   const saverRef = useRef<SaverConnection | null>(null);
   const loadedStates = useRef(new WeakMap<Y.Doc, Y.Snapshot>());
   const retiredDocs = useRef(new WeakSet<Y.Doc>());
@@ -253,7 +254,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       // Decide against the pre-replacement baseline. A saved writer may
       // silently adopt; a covering replacement may also resolve dirty state.
       const pendingBefore = saverRef.current?.hasUnsavedChanges?.() ?? true;
-      if (bytes) saverRef.current?.observeServerSnapshot(bytes);
+      // A replacement without binary has no coverage of this history either.
+      // Record it for in-flight response ordering before suspending the old doc.
+      saverRef.current?.observeServerSnapshot(bytes ?? new Uint8Array([0, 0]));
+      saveSeqRef.current++;
+      canonicalSeqRef.current++;
       const loaded = loadedStates.current.get(doc);
       const unchanged = !!loaded && Y.equalSnapshots(loaded, Y.snapshot(doc));
       const unsaved = canWrite && !unchanged && pendingBefore && (saverRef.current?.hasUnsavedChanges?.() ?? true);
@@ -286,6 +291,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // so the timing/election lives in one place.
   const performSave = useCallback(async (repair = false, onCaptured?: (snapshot: Uint8Array) => void): Promise<void> => {
     if (!doc || !onSave) return;
+    const canonicalSeq = canonicalSeqRef.current;
     const prev = lastSnapshot.current;
     const base = prev ?? {editorjs: {blocks: []}, values: [], names: []};
     // Re-project the reactive context on every save: `values`/`names` are what the page
@@ -293,6 +299,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // must track the live document, and a named live-code output must publish its
     // computed value too — the projection only carries its runtime expression.
     const snapshot = await projectBlockPageSnapshot(doc, base);
+    if (canonicalSeq !== canonicalSeqRef.current || retiredDocs.current.has(doc)) return;
     const update = (snapshot.blockdoc as BlockDocSnapshot).update;
     if (update && onCaptured) {
       onCaptured(Uint8Array.from(atob(update), char => char.charCodeAt(0)));
@@ -312,8 +319,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       await onSave(snapshot);
       // Safe only because ConnectedPageDocument.tsx:240 keys the ErrorBoundary by pageId;
       // in-place page switching must also guard this assignment by pageId.
-      if (seq === saveSeqRef.current) lastSnapshot.current = snapshot;
-      setStatus('saved');
+      if (seq === saveSeqRef.current) { lastSnapshot.current = snapshot; setStatus('saved'); }
     } catch (e) {
       if (e instanceof PageRevisionConflictError) {
         if (!acceptCanonical(e.page.data)) setStatus('conflict');

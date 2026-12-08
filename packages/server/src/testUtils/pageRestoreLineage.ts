@@ -70,7 +70,7 @@ export function registerRestoreLineageTests(make:()=>Promise<{db:Db;actors:Db[];
     }finally{base.destroy();peer.destroy();}
   });
 
-  test('restore identical content is a revision/epoch no-op and unsupported patch falls back',async()=>{
+  test('restore canonicalises extra metadata, keeps identical revisions, and falls back without binary',async()=>{
     const base=doc('base'),target=doc('restored');
     try {
       const page=await store.upsertPage({data:snap(base)});
@@ -78,9 +78,10 @@ export function registerRestoreLineageTests(make:()=>Promise<{db:Db;actors:Db[];
       expect(same.rev).toBe(page.rev);expect(same.contentEpoch).toBe(page.contentEpoch);
       const malformed={...snap(target),blockdoc:{...encodeServerBlockDoc(target),futureMetadata:'cannot project'}};
       expect(patchPageContent(page,malformed)).toBeNull();
-      const fallback=await store.upsertPage({...page,data:malformed},undefined,{restore:true});
-      expect(fallback.contentEpoch).toBeGreaterThan(page.contentEpoch!);
-      const legacy=await store.upsertPage({...fallback,data:emptyPageSnapshot()});
+      const normalized=await store.upsertPage({...page,data:malformed},undefined,{restore:true});
+      expect(normalized.contentEpoch).toBe(page.contentEpoch);
+      expect(snapshotText(normalized.data)).toBe('restored');
+      const legacy=await store.upsertPage({...normalized,data:emptyPageSnapshot()});
       const restored=await store.upsertPage({...legacy,data:snap(target)},undefined,{restore:true});
       expect(restored.contentEpoch).toBeGreaterThan(legacy.contentEpoch!);
       expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('restored');

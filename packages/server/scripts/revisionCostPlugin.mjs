@@ -1,21 +1,47 @@
 import ts from 'typescript';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {resolve} from 'node:path';
+import {resolve, join} from 'node:path';
+import {mkdtempSync, mkdirSync, symlinkSync, readFileSync, realpathSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 const main = 'a99c1acbf0a8d1f6a4031e47410494e11d35c210';
 const reviewed = 'f57ee2ac6f4b8a031fc3096b551899e112649923';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const src = resolve(root, 'packages/server/src');
 const prelude = `const measureRevisionCost = (key, fn) => {const meter = globalThis.__revisionCost; if (!meter) return fn(); const start = performance.now(); try {return fn();} finally {meter[key] = (meter[key] ?? 0) + performance.now() - start;}};\n`;
 
+let mainTree;
+function archiveMain() {
+  if (mainTree) return mainTree;
+  mainTree = realpathSync(mkdtempSync(join(tmpdir(), 'openbook-main-parity-')));
+  const archive = execFileSync('git', ['archive', main, 'packages/server/src', 'packages/server/package.json', 'packages/sdk'], {cwd: root, maxBuffer: 64*1024*1024});
+  execFileSync('tar', ['-x', '-C', mainTree], {input: archive});
+  for (const pkg of ['server', 'sdk']) {
+    mkdirSync(join(mainTree, 'packages', pkg), {recursive:true});
+    symlinkSync(join(root, 'packages', pkg, 'node_modules'), join(mainTree, 'packages', pkg, 'node_modules'), 'dir');
+  }
+  return mainTree;
+}
+
 /** Test-only instrumentation and actual pinned-main source loading. No vendored store. */
 export function revisionCostPlugin() {
   return {name: 'revision-cost-probe', enforce: 'pre',
     async resolveId(id, importer) {
+      if(id==='virtual:revision-main-provenance')return '\0'+id;
+      // Every relative server dependency and the SDK come from one git archive,
+      // not head modules under a pinned store.ts wrapper.
+      const mainEntry = id.match(/^virtual:revision-main-(\w+)$/);
+      if (mainEntry) return join(archiveMain(), 'packages/server/src', `${mainEntry[1]}.ts`);
+      if (id === '@book.dev/sdk' && importer?.startsWith(mainTree ?? '\0never'))
+        return join(archiveMain(), 'packages/sdk/src/index.ts');
       if (/^virtual:revision-(main|reviewed)-/.test(id) && !id.startsWith('virtual:revision-main-ui-')) return `\0${id}.ts`;
       if (importer?.startsWith('\0virtual:revision-') && !importer.startsWith('\0virtual:revision-main-ui-')) return this.resolve(id, resolve(src, 'store.ts'), {skipSelf:true});
     },
     load(id) {
+      if(id==='\0virtual:revision-main-provenance'){
+        const tree=archiveMain(),paths=['packages/server/src/collabPersist.ts','packages/server/src/store.ts','packages/server/src/migrations.ts','packages/sdk/src/index.ts'];
+        return `export default ${JSON.stringify(Object.fromEntries(paths.map(path=>[path,{path:join(tree,path),source:readFileSync(join(tree,path),'utf8')}])))};`;
+      }
       const match = id.match(/^\0virtual:revision-(main|reviewed)-(\w+)\.ts$/);
       if (!match) return;
       const variant = match[1], file = `${match[2]}.ts`, commit = variant === 'main' ? main : reviewed;

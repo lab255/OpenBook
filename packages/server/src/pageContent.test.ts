@@ -57,3 +57,25 @@ test('KNOWN VIOLATION C5-JSON-LEGACY table JSON replacement loses unconfirmed ed
     expect(blockText(findBlock(fresh, 'a')!.block)!.toString()).toBe('outside abc');
   } finally { fresh.destroy(); doc.destroy(); peer.destroy(); }
 });
+
+test('H1 historical surrogate splits never make a lineage foreign to itself',()=>{
+  const alphabet=['😀','😁','👩‍🚀','👨‍👩‍👧‍👦','é','è','𐐀','𐐁','a'];
+  const count=process.env.OPENBOOK_VERIFY_LARGE?16800:600;
+  for(let i=0;i<count;i++){
+    const doc=new Y.Doc(),block=new Y.Map<unknown>(),text=new Y.Text();
+    block.set('id','p');block.set('type','paragraph');block.set('text',text);doc.getArray('blocks').push([block]);
+    let state=i+1;const next=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state;};
+    text.insert(0,'x'+Array.from({length:3+next()%12},()=>alphabet[next()%alphabet.length]).join('')+'y');
+    const before=page(doc),peer=reload(before.data);
+    // Pre-upgrade clients/Yjs can split at any UTF-16 offset. The new server
+    // must accept that actual history even when Yjs repaired a split surrogate.
+    const at=1+next()%(text.length-1);text.delete(at,1+next()%Math.min(5,text.length-at));
+    if(i%2)text.insert(at,alphabet[next()%alphabet.length]);
+    const capture={...before.data,blockdoc:encodeSnapshot(doc)};
+    expect(()=>mergePageContent(before,capture),`seed ${i}`).not.toThrow();
+    const peerText=blockText(findBlock(peer,'p')!.block)!;peerText.insert(peerText.length,' PEER');
+    const merged=mergePageContent({...before,data:page(peer).data},capture),fresh=reload(merged);
+    expect(JSON.stringify(docToJSON(fresh))).toContain('PEER');
+    fresh.destroy();peer.destroy();doc.destroy();
+  }
+});
