@@ -1,4 +1,4 @@
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, expect, test, vi} from 'vitest';
@@ -191,3 +191,46 @@ test('seeded differential: failures clear before mid-flight close, zero head pre
   expect(headViolations).toBe(0);
   console.log(`mirror differential: 256 seeds per drain; main=${mainViolations}, head=${headViolations} pre-boot violations`);
 }, 120_000);
+
+test('D2 successful temp writes remain charged after real rename failure', () => harness(async f => {
+  const target = join(f.dir, 'X');
+  await mkdir(target); // A directory squats the target: real rename EISDIR.
+  f.internal.budget.writes = null;
+  f.internal.budget.bytes = 300_000;
+  let renameFailures = 0;
+  let budgetFailures = 0;
+  const atomic = f.internal.atomicWrite.bind(f.internal);
+  f.internal.atomicWrite = async (path, content) => {
+    try {await atomic(path, content);} catch (error) {
+      if (path === target) {
+        if (error instanceof WriteBudgetError) budgetFailures++;
+        else {
+          expect(error).toMatchObject({code: 'EISDIR'});
+          renameFailures++;
+        }
+      }
+      throw error;
+    }
+  };
+  f.internal.writePageFile = id => f.internal.atomicWrite(join(f.dir, id), 'x'.repeat(100_000));
+  for (let save = 0; save < 30; save++) {
+    f.mirror.enqueueWrite('X');
+    await f.internal.statePersist;
+    try {await f.mirror.flush();} catch (error) {
+      expect(error).toBeInstanceOf(WriteBudgetError);
+    }
+    expect((await readdir(f.dir)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  }
+  expect(renameFailures).toBe(2);
+  expect(budgetFailures).toBe(28);
+  expect(f.internal.window.bytes).toBeGreaterThanOrEqual(200_000);
+  expect(f.internal.window.bytes).toBeLessThanOrEqual(300_000);
+  expect(f.internal.pending.has('X')).toBe(true);
+  await rm(target, {recursive: true});
+  await expect(f.mirror.flush()).rejects.toBeInstanceOf(WriteBudgetError);
+  // Remove the obstacle, roll the real budget window, and read persisted bytes.
+  f.internal.window.start -= 60_001;
+  await f.mirror.flush();
+  expect(await readFile(target, 'utf8')).toBe('x'.repeat(100_000));
+  expect(f.internal.pending.size).toBe(0);
+}), 30_000);

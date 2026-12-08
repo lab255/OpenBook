@@ -5,7 +5,7 @@ import {expect, test} from 'vitest';
 import {BookMirror} from './mirror';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
-import {drainActions, drainRace, drainSnapshot, failureRace, legacyDrain, mirrorInternals, type RaceFixture} from './testUtils/mirrorDrain';
+import {drainActions, drainRace, drainSnapshot, failureRace, joinBudgetRace, legacyDrain, mirrorInternals, type RaceFixture} from './testUtils/mirrorDrain';
 
 async function fixture(run: (f: RaceFixture) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'mirror-drain-'));
@@ -68,4 +68,9 @@ for (const legacy of [false, true]) {
       if (!internal.closed) await mirror.close();
     }
   }), 60_000);
+}
+
+for (const explicitFirst of [false, true]) {
+  test(`D1 explicit flush exposes backed-off budget failure, explicitFirst=${explicitFirst}`, () =>
+    fixture(f => joinBudgetRace(f, {explicitFirst})), 60_000);
 }

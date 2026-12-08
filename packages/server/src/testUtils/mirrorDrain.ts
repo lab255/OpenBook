@@ -1,8 +1,8 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {expect} from 'vitest';
+import {expect, vi} from 'vitest';
 import {bookHtmlToPage, type PageSnapshot} from '@book.dev/sdk';
-import {BookMirror} from '../mirror';
+import {BookMirror, WriteBudgetError} from '../mirror';
 import {mainMirrorDrain} from './fixtures/mainMirrorDrain';
 import type {PageStore} from '../store';
 
@@ -238,5 +238,77 @@ export async function failureRace(f: RaceFixture, options: {shutdown: boolean; w
     internal.atomicWrite = atomic;
     f.store.getPage = get;
     if (!internal.closed) await mirror.close();
+  }
+}
+
+/** A real getPage read parks the timer flight while explicit callers join it. */
+export async function joinBudgetRace(f: RaceFixture, options: {explicitFirst: boolean}) {
+  const x = await f.store.upsertPage({name: 'X', data: drainSnapshot('base')});
+  const y = await f.store.upsertPage({name: 'Y', data: drainSnapshot('base')});
+  const mirror = await BookMirror.create({store: f.store, dir: f.dir, watch: false, writeDebounceMs: 150});
+  const internal = mirrorInternals(mirror) as Internal & {
+    budget: {writes: null; bytes: number; copies: null; intervalMs: number; copyWindowMs: number};
+    flushing: Promise<void> | null;
+  };
+  const get = f.store.getPage.bind(f.store);
+  const entered = latch();
+  const release = latch();
+  try {
+    await f.writer.upsertPage({id: x.id, name: 'X', data: drainSnapshot('x'.repeat(100_000))});
+    await f.writer.upsertPage({id: y.id, name: 'Y', data: drainSnapshot('saved-Y')});
+    internal.budget = {writes: null, bytes: 20_000, copies: null, intervalMs: 60_000, copyWindowMs: 60_000};
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+    mirror.enqueueWrite(x.id);
+    await expect(mirror.flush()).rejects.toBeInstanceOf(WriteBudgetError);
+    f.store.getPage = async id => {
+      const row = await get(id);
+      if (id === y.id) {
+        entered.release();
+        await release.promise;
+      }
+      return row;
+    };
+    mirror.enqueueWrite(y.id);
+    let explicit: Promise<void>;
+    if (options.explicitFirst) {
+      explicit = mirror.flush();
+      await entered.promise;
+      // A new enqueue schedules a timer that overlaps the forced flight.
+      mirror.enqueueWrite(y.id);
+      await vi.advanceTimersByTimeAsync(150);
+    } else {
+      await vi.advanceTimersByTimeAsync(150);
+      await entered.promise;
+      explicit = mirror.flush();
+    }
+    const secondCaller = mirror.flush();
+    const assertions = Promise.all([
+      expect(explicit).rejects.toBeInstanceOf(WriteBudgetError),
+      expect(secondCaller).rejects.toBeInstanceOf(WriteBudgetError),
+    ]);
+    release.release();
+    await assertions;
+    expect(internal.pending.has(x.id)).toBe(true);
+    expect(internal.pending.has(y.id)).toBe(false);
+    const journal = JSON.parse(await readFile(join(f.dir, '.openbook-mirror.json'), 'utf8'));
+    expect(journal.pending[x.id]).toBe('write');
+    expect(JSON.stringify(bookHtmlToPage(await readFile(join(f.dir, journal.index[y.id].path), 'utf8'))!.data))
+      .toContain('saved-Y');
+    await mirror.close();
+    vi.useRealTimers();
+    f.store.getPage = get;
+    const reloaded = await f.reload();
+    const boot = await BookMirror.create({store: reloaded, dir: f.dir, watch: false});
+    try {
+      const state = JSON.parse(await readFile(join(f.dir, '.openbook-mirror.json'), 'utf8'));
+      expect(state.pending).toEqual({});
+      expect(JSON.stringify(bookHtmlToPage(await readFile(join(f.dir, state.index[x.id].path), 'utf8'))!.data))
+        .toContain('x'.repeat(100_000));
+    } finally {await boot.close();}
+  } finally {
+    release.release();
+    f.store.getPage = get;
+    if (!internal.closed) await mirror.close();
+    vi.useRealTimers();
   }
 }

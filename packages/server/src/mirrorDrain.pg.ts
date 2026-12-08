@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {describe, expect, test} from 'vitest';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
 import {PageStore} from './store';
-import {drainActions, drainRace, failureRace, type RaceFixture} from './testUtils/mirrorDrain';
+import {drainActions, drainRace, failureRace, joinBudgetRace, type RaceFixture} from './testUtils/mirrorDrain';
 
 const url = externalPgUrl();
 test('mirror drain races require Postgres in CI', () => {
@@ -26,6 +26,11 @@ async function fixture(run: (f: RaceFixture) => Promise<void>) {
   }
 }
 describe.skipIf(url === null)('M3-drain with independent Postgres sessions', () => {
+  for (const explicitFirst of [false, true]) {
+    test(`D1 explicit flush exposes backed-off budget failure, explicitFirst=${explicitFirst}`, () =>
+      fixture(f => joinBudgetRace(f, {explicitFirst})), 120_000);
+  }
+
   for (const writerFirst of [false, true]) {
     for (const action of drainActions) {
       test(`${action}, writerFirst=${writerFirst}, fresh connection and file boot`, () =>

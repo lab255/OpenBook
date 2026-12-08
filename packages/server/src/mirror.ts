@@ -263,6 +263,7 @@ export class BookMirror {
   private pendingRuntimeHash: string | null | undefined = undefined;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
+  private flushingForced = false;
   private flushAt = 0;
   private statePersist: Promise<void> = Promise.resolve();
   private watchers: FSWatcher[] = [];
@@ -525,7 +526,7 @@ export class BookMirror {
     if (b.bytes !== null && totalBytes > b.bytes) {
       throw new WriteBudgetError('bytes', totalBytes, b.bytes, `${b.intervalMs}ms window`);
     }
-    // Reserve only admitted writes. atomicWrite refunds failed filesystem I/O.
+    // Reserve only admitted writes. atomicWrite refunds failed temp-file writes.
     this.window.writes = writes;
     this.window.bytes = totalBytes;
   }
@@ -592,6 +593,9 @@ export class BookMirror {
 
   /** Explicit callers request an immediate attempt, bypassing retry backoff. */
   async flush(): Promise<void> {
+    // A successful timer flight may have skipped backed-off entries. Explicit
+    // callers must attempt those too; multiple callers coalesce on the forced pass.
+    if (this.flushing && !this.flushingForced) await this.flushing;
     return this.startFlush(true);
   }
 
@@ -599,8 +603,10 @@ export class BookMirror {
     if (this.flushing) return this.flushing;
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
+    this.flushingForced = force;
     this.flushing = this.drain(force).finally(() => {
       this.flushing = null;
+      this.flushingForced = false;
       this.scheduleFlush();
     });
     return this.flushing;
@@ -762,11 +768,15 @@ export class BookMirror {
     this.checkWriteBudget(bytes);
     const tmp = `${abs}.${randomUUID()}.tmp`;
     const reservedWindow = this.window;
+    let tempWritten = false;
     try {
       await writeFile(tmp, content, 'utf8');
+      tempWritten = true;
       await rename(tmp, abs); // atomic on the same filesystem
     } catch (err) {
-      if (this.budget && (this.budget.writes !== null || this.budget.bytes !== null)) {
+      // A failed rename still consumed real disk writes. Keep that reservation;
+      // refund only failure of writeFile itself, and clean up either temp orphan.
+      if (!tempWritten && this.budget && (this.budget.writes !== null || this.budget.bytes !== null)) {
         reservedWindow.writes -= 1;
         reservedWindow.bytes -= bytes;
       }
