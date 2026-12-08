@@ -15,7 +15,7 @@ export interface TreeState {
   pages: TreePage[];
   lastTrash: {root: number; before: string} | null;
 }
-export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent' | 'trash-ancestor' | 'live-purge' | 'restore-dependent';
+export type TreeFault = 'save-parent' | 'save-position' | 'noop' | 'cycle' | 'restore-all' | 'version' | 'trashed-write' | 'trash-parent' | 'trash-ancestor' | 'live-purge' | 'restore-dependent' | 'restore-stamp';
 export interface TreeOptions {
   pageCount?: number;
   maxDepth?: number;
@@ -142,7 +142,7 @@ export function treeModel({
             const restored = new Set([id]);
             for (let n = 0; n < pageCount; n++) {
               t.pages.forEach((q, child) => {
-                if (q.exists && restored.has(q.parent) && (q.stamp === p.stamp || fault === 'restore-all')) {
+                if (q.exists && restored.has(q.parent) && ((fault === 'restore-stamp' ? q.stamp === p.stamp : q.batch === p.batch) || fault === 'restore-all')) {
                   restored.add(child);
                 }
               });

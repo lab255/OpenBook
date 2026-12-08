@@ -2350,7 +2350,7 @@ export class PageStore {
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties,
            position = COALESCE($6, pages.position),
-           deleted_at = NULL, updated_at = now()`,
+           deleted_at = NULL, trash_batch_id = NULL, updated_at = now()`,
         [p.id, name, JSON.stringify(p.data), JSON.stringify(p.properties ?? {}), p.createdAt, position],
       );
     }
@@ -3277,11 +3277,15 @@ export class PageStore {
     return rows.length > 0;
   }
 
+  // NULL batch IDs are legacy SQL-writer rows only; retain their connected
+  // equal-stamp assumption. Every current trash operation writes a UUID.
   private async dependencyIdsTx(tx: Db, ids: string[], restoreRoot?: string): Promise<string[]> {
     return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
       SELECT id FROM pages WHERE id = ANY($1::uuid[])
-      UNION SELECT p.id FROM subtree s ${dependentChildren('s')}
-      ${restoreRoot ? 'WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)' : ''}
+      UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p', Boolean(restoreRoot))}
+      ${restoreRoot ? `WHERE p.trash_batch_id = (SELECT trash_batch_id FROM pages WHERE id = $2)
+        OR (p.trash_batch_id IS NULL AND (SELECT trash_batch_id FROM pages WHERE id = $2) IS NULL
+          AND p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2))` : ''}
     ) SELECT id FROM subtree`, restoreRoot ? [ids, restoreRoot] : [ids])).map(row => row.id);
   }
 
@@ -3309,12 +3313,12 @@ export class PageStore {
     const liveRoots = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL', [ids]);
     if (!liveRoots.length) return [];
     const affected = await this.dependencyIdsTx(tx, liveRoots.map(row => row.id));
-    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected]);
+    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now(), trash_batch_id = $2 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected, randomUUID()]);
   }
 
   /**
    * Restore a trashed page and the descendants that were trashed together with
-   * it (matched by the shared `deleted_at` timestamp — a child trashed in a
+   * it (matched by a per-operation UUID — a child trashed in a
    * separate, earlier operation stays in the trash). Returns the restored page,
    * or `null` if it was not in the trash.
    *
@@ -3331,14 +3335,14 @@ export class PageStore {
 
 
       const root = await tx.query<{deleted_at: Date | string | null}>(
-        'SELECT deleted_at FROM pages WHERE id = $1',
+        'SELECT deleted_at FROM pages WHERE id = $1 FOR UPDATE',
         [id],
       );
       if (root.length === 0 || root[0].deleted_at == null) return false;
 
       // The same batch-filtered dependency closure drives token admission.
       const affected = await this.dependencyIdsTx(tx, [id], id);
-      await tx.query('UPDATE pages SET deleted_at = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
+      await tx.query('UPDATE pages SET deleted_at = NULL, trash_batch_id = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
       return true;
     });
     if (ok) this.bumpAccess(); // restored pages re-enter readers' views (Collab T1)

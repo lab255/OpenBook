@@ -1,9 +1,11 @@
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
+import {backfillTrashBatches} from './trashBatches';
 
 interface Migration {
   name: string;
   statements: string[];
+  after?: (tx: Db) => Promise<void>;
 }
 
 /**
@@ -756,6 +758,11 @@ const MIGRATIONS: Migration[] = [
        END IF; END $$`,
     ],
   },
+  {
+    name: '0032_trash_batch_identity',
+    statements: ['ALTER TABLE pages ADD COLUMN IF NOT EXISTS trash_batch_id UUID'],
+    after: backfillTrashBatches,
+  },
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
@@ -774,6 +781,7 @@ export async function runMigrations(db: Db): Promise<void> {
       for (const statement of migration.statements) {
         await tx.query(statement);
       }
+      await migration.after?.(tx);
       await tx.query('INSERT INTO _migrations (name) VALUES ($1)', [migration.name]);
     });
   }
