@@ -11,7 +11,10 @@ const prelude = `const measureRevisionCost = (key, fn) => {const meter = globalT
 /** Test-only instrumentation and actual pinned-main source loading. No vendored store. */
 export function revisionCostPlugin() {
   return {name: 'revision-cost-probe', enforce: 'pre',
-    resolveId(id) {if (/^virtual:revision-(main|reviewed)-/.test(id)) return `\0${id}.ts`;},
+    async resolveId(id, importer) {
+      if (/^virtual:revision-(main|reviewed)-/.test(id) && !id.startsWith('virtual:revision-main-ui-')) return `\0${id}.ts`;
+      if (importer?.startsWith('\0virtual:revision-') && !importer.startsWith('\0virtual:revision-main-ui-')) return this.resolve(id, resolve(src, 'store.ts'), {skipSelf:true});
+    },
     load(id) {
       const match = id.match(/^\0virtual:revision-(main|reviewed)-(\w+)\.ts$/);
       if (!match) return;
@@ -32,6 +35,7 @@ export function revisionCostPlugin() {
 function instrument(code, id) {
       if (id.endsWith('/server/src/pageContent.ts')) {
         code = code.replace('function decode(value: string): Y.Doc {', 'function decode(value: string): Y.Doc {return measureRevisionCost("decode",()=>decodeRaw(value));}\nfunction decodeRaw(value: string): Y.Doc {');
+        code = code.replace('function sameHistory(a:ReturnType<typeof updateEvidence>,b:ReturnType<typeof updateEvidence>):number {', 'function sameHistory(a:ReturnType<typeof updateEvidence>,b:ReturnType<typeof updateEvidence>):number {return measureRevisionCost("history",()=>sameHistoryRaw(a,b));}\nfunction sameHistoryRaw(a:ReturnType<typeof updateEvidence>,b:ReturnType<typeof updateEvidence>):number {');
         code = code.replace('function updateEvidence(update: Uint8Array) {', 'function updateEvidence(update: Uint8Array) {return measureRevisionCost("decode",()=>evidenceRaw(update));}\nfunction evidenceRaw(update: Uint8Array) {');
         code = code.replace('const bytes = (value: string) => Uint8Array.from(atob(value), ch => ch.charCodeAt(0));', 'const bytes = (value: string) => measureRevisionCost("decode",()=>Uint8Array.from(atob(value), ch => ch.charCodeAt(0)));');
         code = code.replace('Y.applyUpdate(doc, covers(sent, stored) ? sentBytes : Y.mergeUpdates([storedBytes, sentBytes]));', 'const combined = covers(sent, stored) ? sentBytes : measureRevisionCost("merge",()=>Y.mergeUpdates([storedBytes, sentBytes])); measureRevisionCost("decode",()=>Y.applyUpdate(doc, combined));');

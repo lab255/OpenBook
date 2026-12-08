@@ -1,7 +1,6 @@
 import * as Y from 'yjs';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {projectBlockDocument, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
-import type {BaseLoader} from './collab';
 
 /**
  * Server-authoritative Yjs persistence (Collab T9) — the optional end-state that
@@ -126,6 +125,8 @@ function recordTopLevelChanges(
 }
 
 interface PersistDoc {
+  /** Revision of the durable base loaded by this cache (an epoch fence). */
+  baseRevision?: number;
   doc: Y.Doc;
   /** `true` once seeded from the durable snapshot; a Promise while seeding. */
   seeded: boolean | Promise<void>;
@@ -148,7 +149,7 @@ interface PersistDoc {
 
 export interface ServerPersistOptions {
   /** Seed a page's canonical doc from its durable snapshot (raw Yjs update bytes). */
-  loadBase: BaseLoader;
+  loadBase: (pageId: string) => Promise<Uint8Array | {update: Uint8Array | null; rev: number} | null>;
   /**
    * Durably write the canonical block document with per-block attribution. Returns the
    * updated page, or `null` when the page was deleted mid-session (the persister then
@@ -159,6 +160,7 @@ export interface ServerPersistOptions {
     pageId: string,
     blockdoc: ServerBlockDoc,
     authorsByBlock: ReadonlyMap<string, string>,
+    expectedRev?: number,
   ) => Promise<StoredPage | null>;
   /** Fan a durably-checkpointed page out (hub publish → live peers + disk mirror). */
   onPersisted?: (page: StoredPage) => void;
@@ -433,7 +435,9 @@ export class ServerAuthoritativePersister {
     if (entry.seeded === false) {
       const e = entry;
       e.seeded = (async () => {
-        const base = await this.opts.loadBase(pageId).catch(() => null);
+        const loaded = await this.opts.loadBase(pageId).catch(() => null);
+        const base = loaded instanceof Uint8Array ? loaded : loaded?.update;
+        e.baseRevision = loaded && !(loaded instanceof Uint8Array) ? loaded.rev : undefined;
         if (base) {
           try {
             Y.applyUpdate(e.doc, base);
@@ -557,16 +561,17 @@ export class ServerAuthoritativePersister {
     // wins, so bail. Checked AFTER the synchronous capture so no concurrent ingest interleaves.
     if (this.docs.get(pageId) !== entry) return;
     try {
-      const page = await this.opts.saveDoc(pageId, blockdoc, authors);
+      const page = await this.opts.saveDoc(pageId, blockdoc, authors, entry.baseRevision);
       if (page === null) {
         this.drop(pageId); // deleted mid-session — stop tracking, do not resurrect
         return;
       }
+      entry.baseRevision = page.rev;
       entry.failures = 0; entry.retryAt = 0;
       entry.savedSV = svB64;
       this.opts.onPersisted?.(page);
     } catch (err) {
-      if (err instanceof PageRevisionConflictError && err.reason === 'foreign-history') {
+      if (err instanceof PageRevisionConflictError && (err.reason === 'foreign-history' || err.reason === 'stale-base')) {
         const update = (err.page.data.blockdoc as {update?: string} | undefined)?.update;
         if (update) {
           const canonical = new Y.Doc();

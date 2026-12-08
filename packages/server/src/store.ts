@@ -1,4 +1,4 @@
-import {mergePageContent, samePageContent} from './pageContent';
+import {mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
 import {materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -237,7 +237,7 @@ export const PAGE_VERSION_KEEP_MIN = 3;
  *     the coalesce window, so a restore is never destructive even when it lands within
  *     45s of the last save. The identical-data (`IS DISTINCT FROM`) guard still holds.
  */
-export type CaptureMode = 'coalesced' | 'force';
+export type CaptureMode = 'coalesced' | 'force' | 'boundary';
 
 /** Options for {@link PageStore.upsertPage}. */
 export interface UpsertPageOptions {
@@ -2350,7 +2350,7 @@ export class PageStore {
       if (existing.length > 0) overwritten += 1;
       else {created += 1; newPages.push(p.id);}
       // Keep the page's own name; suffix only if a *different* live page holds it.
-      const name = p.name ? await freeName(tx, p.name, taken, 'imported', p.id) : null;
+      const name = prior && prior.name === p.name ? prior.name : p.name ? await freeName(tx, p.name, taken, 'imported', p.id) : null;
       if (name) taken.add(name);
       // Overwrite restores IN PLACE, so a bundle-carried `position` (LGR-15) is
       // taken verbatim — for ledger posting rows it is load-bearing (posting
@@ -2501,7 +2501,7 @@ export class PageStore {
         if (decision === 'update') {
           const page = await this.upsertPageTx(tx, record.id,
             {id:record.id,name:current.name,data:record.data,expectedRev:current.rev,replace:true},
-            undefined,undefined,'force',nowIso);
+            undefined,undefined,'boundary',nowIso);
           return {action:'updated' as const,page};
         }
       }
@@ -2698,6 +2698,7 @@ export class PageStore {
     let incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
     if (priorPage) incoming = await normalizePageJsonIds(id, priorPage.contentEpoch, incoming);
     const legacyBinary = !!priorPage && !!binary && input.expectedRev === undefined && input.revisionAware !== true && captureMode !== 'force' && input.replace !== true;
+    const mergeEvidence:MergeEvidence={};
     let legacyForeign = false;
     let legacyMerged: PageSnapshot | undefined;
     if (legacyBinary && priorPage) {
@@ -2705,7 +2706,7 @@ export class PageStore {
       // are compatible. Ordinary old/new peers share the same union path.
       priorPage.data = await materializePageSeed(id, priorPage.data, priorPage.contentEpoch);
       if ((priorPage.data.blockdoc as {update?:string} | undefined)?.update) {
-        try { legacyMerged = mergePageContent(priorPage, incoming); }
+        try { legacyMerged = mergePageContent(priorPage, incoming, false, mergeEvidence); }
         catch (error) {
           if (!(error instanceof PageRevisionConflictError) || error.reason !== 'foreign-history') throw error;
           legacyForeign = true;
@@ -2729,11 +2730,22 @@ export class PageStore {
     if ((legacyForeign || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
     if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
     let content = sameContent ? priorData! : legacyMerged ?? (legacyForeign ? incoming : priorPage
-      ? mergePageContent(priorPage, incoming, replacement)
+      ? mergePageContent(priorPage, incoming, replacement, mergeEvidence)
       : await materializePageSeed(id, incoming, 1));
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
+    }
+    // A marker alone is not an epoch fence. Cover old bundles and marker-only
+    // callers alike when erased overlap cannot establish a retained identity.
+    const erasedOnlyAdditions = input.expectedRev === undefined && mergeEvidence.erasedOnlyAdditions === true;
+    if (erasedOnlyAdditions) captureMode = 'force';
+    let retiredLineage=false;
+    if(!replacement && priorPage && (priorPage.contentEpoch??1)>1 && mergeEvidence.introducedClients?.length) {
+      const boundaries=await tx.query<{data:PageSnapshot|string}>(
+        'SELECT data FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL ORDER BY created_at DESC',[id]);
+      retiredLineage=boundaries.some(version=>containsHistoryClient(parseSnapshot(version.data),mergeEvidence.introducedClients!));
+      if(retiredLineage)captureMode='force';
     }
     const stamped = stampSnapshotMtimes(priorData, content, stampTime ?? new Date().toISOString());
     const data = authorsByBlock
@@ -2773,11 +2785,12 @@ export class PageStore {
              SELECT 1 FROM page_versions v
              WHERE v.page_id = p.id
                AND v.created_at > now() - ($7::int * interval '1 second')
+               ${captureMode === 'boundary' ? 'AND v.protected_until IS NOT NULL' : ''}
            )`;
     if (captureMode !== 'force') captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
     await tx.query(
       `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until)
-       SELECT $1, p.id, p.data, $4, $5, $6, ${legacyForeign && replacement ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
+       SELECT $1, p.id, p.data, $4, $5, $6, ${erasedOnlyAdditions || retiredLineage || replacement && (captureMode === 'force' || captureMode === 'boundary') ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
        FROM pages p
        WHERE p.id = $3
          AND p.data IS DISTINCT FROM $2::jsonb
@@ -2844,6 +2857,7 @@ export class PageStore {
     id: string,
     blockdoc: unknown,
     authorsByBlock: ReadonlyMap<string, string>,
+    expectedRev?: number,
   ): Promise<StoredPage | null> {
     await this.assertNotLedgerPage(id); // LGR-3: no collab-persist path into ledger rows
     return this.pageWriteTx(async (tx) => {
@@ -2856,7 +2870,7 @@ export class PageStore {
       // Replace only the block document; keep every other snapshot facet (legacy
       // editorjs/values/names, etc.). upsertPageTx re-reads prior + stamps mtimes.
       const data = {...priorData, editor: 'blocks', blockdoc};
-      return this.upsertPageTx(tx, id, {id, name: prior[0].name, data, revisionAware: true}, undefined, authorsByBlock);
+      return this.upsertPageTx(tx, id, {id, name: prior[0].name, data, revisionAware: true, expectedRev}, undefined, authorsByBlock);
     });
   }
 

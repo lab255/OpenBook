@@ -6,7 +6,7 @@ import type {Db} from '../dbCore';
 import {encodeServerBlockDoc} from '../collabPersist';
 import {revisionDoc} from './pageRevisionScenarios';
 
-type Meter = Record<'decode'|'merge'|'encode'|'projection'|'sql', number>;
+type Meter = Record<'decode'|'history'|'merge'|'encode'|'projection'|'sql', number>;
 const globalMeter = globalThis as typeof globalThis & {__revisionCost?: Meter};
 function timedDb(db: Db): Db {
   return {
@@ -40,7 +40,7 @@ export async function revisionCostComparison(backend: string, provision: () => P
       for (let i = 0; i < 9; i++) {
         const page = await store.upsertPage({data: stale});
         await store.upsertPage({...page, data: latest, expectedRev: page.rev});
-        const meter: Meter = {decode: 0, merge: 0, encode: 0, projection: 0, sql: 0}; globalMeter.__revisionCost = meter;
+        const meter: Meter = {decode: 0, history: 0, merge: 0, encode: 0, projection: 0, sql: 0}; globalMeter.__revisionCost = meter;
         const start = performance.now();
         let saved;
         try {saved = await store.upsertPage({...page, data: stale, expectedRev: page.rev});}

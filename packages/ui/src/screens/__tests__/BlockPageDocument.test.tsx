@@ -24,8 +24,9 @@ const observeServerSnapshot = vi.fn();
 vi.mock('@/data', () => ({useData: () => client}));
 
 vi.mock('@/providers', () => ({
+  clearLastPage: () => {},
   useConfirm: () => confirmChoice,
-  useNavigation: () => ({blockAnchor: null, clearBlockAnchor: vi.fn(), primaryPageId: null}),
+  useNavigation: () => ({blockAnchor: null, clearBlockAnchor: vi.fn(), primaryPageId: null, pages: [], setPageHint: () => {}, deletePage: () => {}, closePage: () => {}, selectPage: () => {}}),
   usePreferences: () => ({
     preferences: {
       general: {spellcheck: true},
@@ -66,7 +67,7 @@ vi.mock('@/blockeditor/relay', () => ({
 
 vi.mock('@/blockeditor/awareness', () => ({
   blockSelection: vi.fn(),
-  connectPageAwareness: () => ({awareness: {}, disconnect: vi.fn(), setSelection: vi.fn()}),
+  connectPageAwareness: () => ({awareness: null, disconnect: vi.fn(), setSelection: vi.fn()}),
 }));
 
 vi.mock('@/lib/openAwareness', () => ({
@@ -93,6 +94,8 @@ vi.mock('@/components/PageContextMenu', () => ({
   PageContextMenu: ({children}: {children: React.ReactNode}) => children,
 }));
 vi.mock('@/components/ExportBooksDialog', () => ({ExportBooksDialog: () => null}));
+vi.mock('@/components/database/DatabaseView', () => ({DatabaseView: () => null}));
+vi.mock('@/lib/pageIcon', () => ({hydratePageIcons: () => {}, usePageIcon: () => null, writePageIcon: () => {}}));
 vi.mock('@/components/PageProperties', () => ({PageProperties: () => null}));
 vi.mock('@/components/PageHeaderControls', () => ({PageHeaderControls: () => null}));
 vi.mock('@/components/PageCover', () => ({PageCoverBanner: () => null}));
@@ -475,3 +478,142 @@ it.each(['restore','import','old-tab replacement'])('R2.3 a viewer adopts %s wit
   const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(false);
   expect(save).not.toHaveBeenCalled();
 });
+
+it.each(['own restore','peer restore','import','foreign old replacement'].flatMap(source=>[false,true].map(unsaved=>({source,unsaved}))))('R3.1 $source through ConnectedPageDocument, unsaved=$unsaved',async ({source,unsaved})=>{
+  realSaver=true;
+  const initial=await snapshotWithParagraph('base');
+  let page={id:'saved-replacement',name:'page',data:initial,rev:1,contentEpoch:1,properties:{},hostedDatabaseId:null,updatedAt:'t1'} as import('@book.dev/sdk').StoredPage;
+  let event!: (p:typeof page)=>void;
+  client.getPage=vi.fn(async()=>page);
+  client.savePage=vi.fn(async input=>{page={...page,data:input.data!,rev:page.rev!+1};return page;});
+  client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return ()=>{};};
+  const {default:ConnectedPageDocument}=await import('../ConnectedPageDocument');
+  render(<ConnectedPageDocument pageId={page.id}/>);
+  await waitFor(()=>expect(loadedDoc).not.toBeNull());
+  act(()=>loadedDoc!.transact(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(4,' typed'),'local'));
+  await waitFor(()=>expect(client.savePage).toHaveBeenCalled());
+  await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
+  if(unsaved)act(()=>loadedDoc!.transact(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'UNSAVED '),'local'));
+  const replacement=await snapshotWithParagraph(source);
+  act(()=>{page={...page,data:replacement,rev:page.rev!+1,contentEpoch:page.rev!+1};event(page);});
+  await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe(unsaved?'UNSAVED base typed':source));
+  expect(pageSaveStatus(page.id)).toBe(unsaved?'conflict':'saved');
+  expect(!!registeredActions?.conflict).toBe(unsaved);
+  const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(unsaved);
+});
+
+
+it('R3.6c typing during confirmed conflict reload requires another confirmation',async()=>{
+  realSaver=true;
+  const initial=await snapshotWithParagraph('base'),server=await snapshotWithParagraph('replacement');
+  const {PageRevisionConflictError}=await import('@book.dev/sdk');
+  const page={id:'reload-race',data:server} as import('@book.dev/sdk').StoredPage;
+  const error=new PageRevisionConflictError(page,'foreign-history');
+  await renderDocument(page.id,initial,async()=>{throw error;});
+  act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(4,' local'));
+  await act(async()=>{await Promise.resolve(saverOptions!.save({repair:true})).catch(()=>{});});
+  await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));
+  let release!:(page:import('@book.dev/sdk').StoredPage)=>void;
+  client.getPage=vi.fn(()=>new Promise<import('@book.dev/sdk').StoredPage>(resolve=>{release=resolve;}));
+  confirmChoice.mockClear();confirmChoice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  let reload!:Promise<void>;
+  await act(async()=>{reload=registeredActions!.conflict!.reload();await Promise.resolve();});
+  act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(10,' later'));
+  await act(async()=>{release(page);await reload;});
+  expect(confirmChoice).toHaveBeenCalledTimes(2);
+  expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('base local later');
+  expect(pageSaveStatus(page.id)).toBe('conflict');
+});
+
+
+it.each((['main','head'] as const).flatMap(variant=>(['restore','import'] as const).map(kind=>({variant,kind}))))('KNOWN VIOLATION C5-OLD-REPLACEMENT $variant old client doubles $kind event',async ({variant,kind})=>{
+  realSaver=true;
+  const {PgliteDb,reportRevisionProbe}=await import('@openbook/revision-test');
+  const Store=variant==='main'?(await import('virtual:revision-main-store')).PageStore:(await import('@openbook/revision-test')).PageStore;
+  const {default:OldConnected}=await import('virtual:revision-main-ui-ConnectedPageDocument');
+  const {encodeSnapshot}=await import('@/blockeditor/model');
+  const db=await PgliteDb.create('memory://'),store=new Store(db);await store.migrate();
+  const initial=await snapshotWithParagraph('original');
+  let page=await store.upsertPage({data:initial});
+  let event!:(p:typeof page)=>void;
+  const save=vi.fn(async(input:import('@book.dev/sdk').PageInput)=>{page=await store.upsertPage(input);return page;});
+  client.getPage=async()=>page;client.savePage=save;client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return ()=>{};};
+  const view=render(<OldConnected pageId={page.id}/>);
+  try {
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());
+    const replacement=await snapshotWithParagraph('restored');
+    page=kind==='restore'?await store.upsertPage({...page,data:replacement},undefined,{captureMode:'force'}):
+      (await store.importBookPage({...page,data:replacement},page.updatedAt)).page;
+    // Main does not reseed on restore; the submitted version itself is an
+    // independent history, exactly as an imported/older version can be.
+    act(()=>event({...page,updatedAt:new Date(Date.now()+1000).toISOString()}));
+    await waitFor(()=>expect(save).toHaveBeenCalled(),{timeout:3000});
+    await waitFor(async()=>{
+      const loaded=(await store.getPage(page.id))!;
+      const doc=decodeSnapshot(loaded.data.blockdoc as BlockDocSnapshot);
+      try {expect(encodeSnapshot(doc).blocks.map(b=>b.text?.map(r=>r.t).join('')).sort()).toEqual(['original','restored']);}
+      finally{doc.destroy();}
+    });
+    reportRevisionProbe({probe:'R3.3 real old client',variant,kind,blocks:2,texts:['original','restored']});
+  }finally{view.unmount();await db.close();}
+},30_000);
+
+it.each(['main','head'] as const)('KNOWN VIOLATION C5-OLD-JSON-SEEDS %s mixed-client JSON seed orders, with and without relay',async variant=>{
+  const {PgliteDb,reportRevisionProbe}=await import('@openbook/revision-test');
+  const Store=variant==='main'?(await import('virtual:revision-main-store')).PageStore:(await import('@openbook/revision-test')).PageStore;
+  const {default:OldConnected}=await import('virtual:revision-main-ui-ConnectedPageDocument');
+  const {default:NewConnected}=await import('../ConnectedPageDocument');
+  const Y=await import('yjs');
+  const db=await PgliteDb.create('memory://'),store=new Store(db);await store.migrate();
+  try {for(const relay of [false,true])for(const first of [0,1]) {
+    realSaver=true;loadedDoc=null;
+    const initial={...emptySnapshot(),blockdoc:{v:1,blocks:[{id:'p',type:'paragraph',text:[{t:'base'}]}]}};
+    let page=await store.upsertPage({data:initial});
+    // A pre-upgrade row: both clients load before either first binary save.
+    await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(initial)]);
+    page=(await store.getPage(page.id))!;
+    const listeners=new Set<(p:typeof page)=>void>();
+    const gates:Array<()=>Promise<void>>=[],flights=new Set<Promise<unknown>>();let gated=true,puts=0;
+    client.getPage=async()=>page;
+    client.subscribePage=(_id,handlers)=>{listeners.add(handlers.onPage!);return ()=>listeners.delete(handlers.onPage!);};
+    client.savePage=input=>{
+      puts++;
+      let release!:(p:typeof page)=>void,reject!:(error:unknown)=>void;
+      const promise=new Promise<typeof page>((yes,no)=>{release=yes;reject=no;});
+      const commit=async()=>{
+        try {page=await store.upsertPage(input);for(const notify of listeners)notify(page);release(page);}
+        catch(error){reject(error);}
+      };
+      if(gated)gates.push(commit);else {const flight=commit();flights.add(flight);void flight.finally(()=>flights.delete(flight));}
+      return promise;
+    };
+    const oldView=render(<OldConnected pageId={page.id}/>);
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());const oldDoc=loadedDoc!;
+    const Other=variant==='main'?OldConnected:NewConnected;
+    const newView=render(<Other pageId={page.id}/>);
+    await waitFor(()=>expect(loadedDoc).not.toBe(oldDoc));const newDoc=loadedDoc!;
+    if(relay) {
+      const frames=[Y.encodeStateAsUpdate(oldDoc),Y.encodeStateAsUpdate(newDoc)];
+      act(()=>{Y.applyUpdate(oldDoc,frames[1],'remote');if(variant==='main'||acceptRelay?.(frames[0]))Y.applyUpdate(newDoc,frames[0],'remote');});
+    }
+    // A transport rebind produces the seed teardown flush while both documents
+    // remain mounted. Each side runs its real saver and projection adapter.
+    client={...client};oldView.rerender(<OldConnected pageId={page.id}/>);
+    await waitFor(()=>expect(gates.length).toBeGreaterThanOrEqual(1));
+    newView.rerender(<Other pageId={page.id}/>);
+    await waitFor(()=>expect(gates.length).toBeGreaterThanOrEqual(2));
+    vi.useFakeTimers();gated=false;
+    try {
+      await act(async()=>{await gates[first]();await gates[1-first]();});
+      for(let tick=0;tick<5;tick++)await act(async()=>{await vi.advanceTimersByTimeAsync(700);await Promise.all([...flights]);});
+      const loaded=(await new Store(db).getPage(page.id))!;
+      const decoded=decodeSnapshot(loaded.data.blockdoc as BlockDocSnapshot);
+      const blocks=decoded.getArray('blocks').length;decoded.destroy();
+      expect(blocks).toBe(variant==='main'||relay||first===1?2:1);
+      expect(puts).toBeLessThanOrEqual(12);
+      reportRevisionProbe({probe:'R3.4 real clients',variant,relay,first,blocks,puts});
+    }finally{
+      await act(async()=>{oldView.unmount();newView.unmount();await Promise.all([...flights]);});vi.useRealTimers();
+    }
+  }}finally{await db.close();}
+},30_000);

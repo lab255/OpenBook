@@ -1,3 +1,4 @@
+import {registerRound3RevisionTests} from './testUtils/pageRevisionRound3';
 import {registerRound2RevisionTests} from './testUtils/pageRevisionRound2';
 import {keyedJsonFuzz, projectionUnionFuzz, movedSubtreeParity, priorJsonSeedRace, legacyJsonFirstBinaryRace} from './testUtils/pageRevisionReviewScenarios';
 import {describe, expect, test} from 'vitest';
@@ -43,4 +44,22 @@ describe.skipIf(!url)('round-two revision compatibility',()=>{
     const fixture=await provisionPostgres(url!,'ob_cwd11_');
     return {...fixture,actors:await fixture.participants(2)};
   });
+});
+
+describe.skipIf(!url)('round-three history identity and replacement reloads',()=>{
+  registerRound3RevisionTests(()=>provisionPostgres(url!,'ob_cwd11_'));
+});
+
+
+test.skipIf(!url)('Postgres concurrent cold migration runners serialize ledger and DDL',async()=>{
+  const fixture=await provisionPostgres(url!,'ob_cwd11_');
+  try {
+    // This isolated scratch database is intentionally returned to a cold boot.
+    await fixture.db.query('DROP SCHEMA public CASCADE');await fixture.db.query('CREATE SCHEMA public');
+    const actors=await fixture.participants(2);
+    const results=await Promise.allSettled(actors.map(db=>new PageStore(db).migrate()));
+    expect(results.map(r=>r.status)).toEqual(['fulfilled','fulfilled']);
+    const ledger=await fixture.db.query<{name:string}>('SELECT name FROM _migrations');
+    expect(new Set(ledger.map(row=>row.name)).size).toBe(ledger.length);
+  }finally{await fixture.destroy();}
 });

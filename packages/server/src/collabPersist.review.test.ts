@@ -30,3 +30,25 @@ test('R10 foreign checkpoint adopts durable replacement and drops the old cache 
     expect(save).toHaveBeenCalledTimes(1);expect(persister.size()).toBe(0);expect(persister.savedStateVector('page')).toBeNull();
   }finally{persister.forget('page');await persister.close();old.destroy();replacement.destroy();}
 });
+
+
+test('R3 cached checkpoint carries its loaded revision and advances only after acceptance',async()=>{
+  vi.useFakeTimers();
+  const doc=revisionDoc(),base=Y.encodeStateAsUpdate(doc);
+  const revisions:unknown[]=[];
+  const persister=new ServerAuthoritativePersister({
+    loadBase:async()=>({update:base,rev:7}),
+    saveDoc:async(_id,blockdoc,_authors,expectedRev)=>{
+      revisions.push(expectedRev);
+      return {id:'page',rev:8+revisions.length-1,data:{blockdoc}} as StoredPage;
+    },
+  });
+  try {
+    const text=doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
+    text.insert(0,'first');await persister.ingest('page',Y.encodeStateAsUpdate(doc),'author');
+    await vi.advanceTimersByTimeAsync(600);
+    text.insert(0,'second');await persister.ingest('page',Y.encodeStateAsUpdate(doc),'author');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(revisions).toEqual([7,8]);
+  }finally{persister.forget('page');await persister.close();doc.destroy();}
+});

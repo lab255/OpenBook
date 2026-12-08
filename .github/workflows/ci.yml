@@ -55,6 +55,8 @@ jobs:
       - name: Lint
         run: pnpm run lint
       # Explicit allowlist: selecting the root would recursively test server too.
+      - name: Fetch pinned main for mixed-version client/store tests
+        run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210
       - name: Unit tests (verify, sdk, ui, app, mcp)
         run: pnpm --filter @book.dev/verify --filter @book.dev/sdk --filter @book.dev/ui --filter @book.dev/app --filter @book.dev/mcp --if-present run test
 
@@ -113,7 +115,7 @@ jobs:
       - name: Large revisioned page-write corpus (PGlite)
         env:
           OPENBOOK_VERIFY_LARGE: "1"
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/pageJsonShapes.test.ts --maxWorkers=1
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.round3.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/pageJsonShapes.test.ts --maxWorkers=1
       - name: Server/client projection and binary reload parity
         run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts src/projectionParity.test.ts src/projectionPersistence.test.ts src/projectionRefresh.test.ts --maxWorkers=1
 
@@ -278,7 +280,7 @@ jobs:
       - name: Fetch pinned main source for non-gating revision cost comparison
         run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210 f57ee2ac6f4b8a031fc3096b551899e112649923
       - name: Measure PGlite main and revisioned save phases (non-gating timing)
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts src/pageRevisionDecodeCost.test.ts src/pageRevision.round2.test.ts src/pageJsonShapes.test.ts src/revisionScale.test.ts src/revisionWatermarks.test.ts
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevisionCost.test.ts src/pageRevisionDecodeCost.test.ts src/pageRevision.round2.test.ts src/pageRevision.round3.test.ts src/pageJsonShapes.test.ts src/revisionScale.test.ts src/revisionWatermarks.test.ts
       - name: Exercise deterministic write races on real Postgres
         run: pnpm --filter @book.dev/server run test:pg
 
@@ -296,7 +298,7 @@ jobs:
       - run: pnpm --filter @book.dev/sdk run build
       - run: pnpm --filter @book.dev/mcp run build
       - name: Replay bounded models and explore store schedules
-        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/collabPersist.review.test.ts src/writeLedger.conformance.test.ts src/writeTree.conformance.test.ts src/writeHttp.conformance.test.ts src/writePathHarness.conformance.test.ts src/accessInventory.conformance.test.ts src/accessTrash.conformance.test.ts src/trashedPageWrites.test.ts src/trashedPageRace.test.ts src/trashedPageBoundaries.test.ts src/trashedAncestors.test.ts src/trashLifecycle.test.ts src/trashScale.test.ts src/trashSparse.test.ts src/trashImportScale.test.ts src/trashSmallOperation.test.ts src/trashDominated.test.ts src/trashContainmentCycle.test.ts src/trashBulk.test.ts src/trashCleanupLog.test.ts src/migrations.test.ts src/autoExpiry.test.ts src/trashedRouteSweep.test.ts src/databaseFormUploads.test.ts
+        run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.round3.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/collabPersist.review.test.ts src/writeLedger.conformance.test.ts src/writeTree.conformance.test.ts src/writeHttp.conformance.test.ts src/writePathHarness.conformance.test.ts src/accessInventory.conformance.test.ts src/accessTrash.conformance.test.ts src/trashedPageWrites.test.ts src/trashedPageRace.test.ts src/trashedPageBoundaries.test.ts src/trashedAncestors.test.ts src/trashLifecycle.test.ts src/trashScale.test.ts src/trashSparse.test.ts src/trashImportScale.test.ts src/trashSmallOperation.test.ts src/trashDominated.test.ts src/trashContainmentCycle.test.ts src/trashBulk.test.ts src/trashCleanupLog.test.ts src/migrations.test.ts src/autoExpiry.test.ts src/trashedRouteSweep.test.ts src/databaseFormUploads.test.ts
 
   # Fast P1 core gate — a quick early canary on pull requests (OB-225). Runs only
   # the @p1 specs minus anything tagged @flaky (`test:e2e:core`): ~15 tests in a

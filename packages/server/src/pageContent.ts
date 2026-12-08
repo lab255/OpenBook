@@ -45,7 +45,69 @@ function updateEvidence(update: Uint8Array) {
     if (!(item instanceof Y.Skip) && item.id.clock <= end) clocks.set(item.id.client, Math.max(end, item.id.clock + item.length));
     if (item instanceof Y.Item && (item.parent as unknown) === '_jsonSeed' && item.parentSub === 'hash') seed = item.content.getContent()[0];
   }
-  return {clocks, history, ds: decoded.ds, seed, pending};
+  return {clocks, history, structs: decoded.structs, ds: decoded.ds, seed, pending};
+}
+/** Compare overlapping immutable struct payloads, not just client clocks.
+ * Splits are normalized to the same clock interval. GC/deleted content may
+ * erase payloads legitimately; that side must prove the interval deleted. */
+function sameHistory(a:ReturnType<typeof updateEvidence>,b:ReturnType<typeof updateEvidence>):number {
+  let retained=false;
+  const byClient=new Map<number,typeof a.structs>();
+  for(const item of a.structs) {const list=byClient.get(item.id.client)??[];list.push(item);byClient.set(item.id.client,list);}
+  const cursors=new Map<number,number>();
+  const deleted=(state:typeof a,id:number,start:number,end:number)=>
+    (state.ds.clients.get(id)??[]).some(range=>range.clock<=start && range.clock+range.len>=end);
+  const payload=(item:Y.Item,start:number,end:number)=>{
+    let content=item.content.copy();const offset=start-item.id.clock;
+    if(offset)content=content.splice(offset);
+    if(content.getLength()>end-start)content.splice(end-start);
+    const clipped=new Y.Item(Y.createID(item.id.client,start),null,offset?Y.createID(item.id.client,start-1):item.origin,null,item.rightOrigin,item.parent,item.parentSub,content);
+    const encoder=new Y.UpdateEncoderV1();clipped.write(encoder,0);return encoder.toUint8Array();
+  };
+  for(const right of b.structs) {
+    if(right instanceof Y.Skip)continue;
+    const left=byClient.get(right.id.client)??[];let i=cursors.get(right.id.client)??0;
+    while(i<left.length && left[i].id.clock+left[i].length<=right.id.clock)i++;
+    cursors.set(right.id.client,i);
+    for(;i<left.length && left[i].id.clock<right.id.clock+right.length;i++) {
+      const item=left[i];if(item instanceof Y.Skip)continue;
+      const start=Math.max(item.id.clock,right.id.clock),end=Math.min(item.id.clock+item.length,right.id.clock+right.length);
+      const erasedLeft=item instanceof Y.GC || item instanceof Y.Item && item.content instanceof Y.ContentDeleted;
+      const erasedRight=right instanceof Y.GC || right instanceof Y.Item && right.content instanceof Y.ContentDeleted;
+      if(erasedLeft || erasedRight) {
+        if(erasedLeft&&!deleted(a,item.id.client,start,end) || erasedRight&&!deleted(b,right.id.client,start,end))return 0;
+        continue;
+      }
+      if(!(item instanceof Y.Item) || !(right instanceof Y.Item))return 0;
+      const leftOffset=start-item.id.clock,rightOffset=start-right.id.clock,length=end-start;
+      const origin=(node:Y.Item,offset:number)=>offset?Y.createID(node.id.client,start-1):node.origin;
+      const leftOrigin=origin(item,leftOffset),rightOrigin=origin(right,rightOffset);
+      if(!Y.compareIDs(leftOrigin,rightOrigin)||!Y.compareIDs(item.rightOrigin,right.rightOrigin))return 0;
+      if(leftOrigin===null && item.rightOrigin===null) {
+        const parentEqual=typeof item.parent==='string'?item.parent===right.parent:
+          item.parent instanceof Y.ID && right.parent instanceof Y.ID && Y.compareIDs(item.parent,right.parent);
+        if(!parentEqual||item.parentSub!==right.parentSub)return 0;
+      }
+      const xContent=item.content,yContent=right.content;
+      if(xContent.getRef()!==yContent.getRef())return 0;
+      if(xContent instanceof Y.ContentString && yContent instanceof Y.ContentString) {
+        if(xContent.str.slice(leftOffset,leftOffset+length)!==yContent.str.slice(rightOffset,rightOffset+length))return 0;
+      } else if((xContent instanceof Y.ContentAny && yContent instanceof Y.ContentAny)||(xContent instanceof Y.ContentJSON && yContent instanceof Y.ContentJSON)) {
+        const x=xContent.getContent(),y=yContent.getContent();
+        for(let n=0;n<length;n++)if(!Object.is(x[leftOffset+n],y[rightOffset+n])&&!equal(x[leftOffset+n],y[rightOffset+n]))return 0;
+      } else if(xContent instanceof Y.ContentType && yContent instanceof Y.ContentType &&
+        xContent.type.constructor===yContent.type.constructor &&
+        (xContent.type instanceof Y.Map || xContent.type instanceof Y.Array || xContent.type instanceof Y.Text)) {
+        // These type tags carry no additional payload; their items are compared
+        // independently. Other extension/XML types use their exact encoding.
+      } else {
+        const x=payload(item,start,end),y=payload(right,start,end);
+        if(x.length!==y.length || x.some((byte,index)=>byte!==y[index]))return 0;
+      }
+      retained=true;
+    }
+  }
+  return retained?2:1;
 }
 function covers(a: ReturnType<typeof updateEvidence>, b: ReturnType<typeof updateEvidence>): boolean {
   if (b.pending) return false; // Missing frames are still state we must retain.
@@ -140,7 +202,18 @@ function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBl
   doc.transact(() => patch(doc.getArray('blocks'), desired));
 }
 
-export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, replace = false): PageSnapshot {
+export interface MergeEvidence {
+  introducedClients?: number[];
+  /** Unfenced additions with no retained overlap need a recoverable preimage. */
+  erasedOnlyAdditions?: boolean;
+}
+/** Only used for candidate lineage reintroductions, never ordinary same-client saves. */
+export function containsHistoryClient(snapshot: PageSnapshot, clients: readonly number[]): boolean {
+  const update=binary(snapshot);if(!update)return false;
+  try {const meta=Y.parseUpdateMeta(bytes(update));return clients.some(id=>meta.to.has(id));}
+  catch {return false;} // A corrupt legacy version supplies no trustworthy proof.
+}
+export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, replace = false, evidence?:MergeEvidence): PageSnapshot {
   const previous = binary(prior.data), submitted = binary(incoming);
   const normalizeText = (blocks: ServerBlockJSON[]): ServerBlockJSON[] => blocks.map(block => ({...block,
     ...(typeof block.text === 'string' ? {text:[{t:block.text}]} : {}),
@@ -155,7 +228,11 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       if (previous === submitted) return {...incoming, editor: 'blocks', blockdoc: prior.data.blockdoc};
       const storedBytes = bytes(previous), sentBytes = bytes(submitted);
       const stored = updateEvidence(storedBytes), sent = updateEvidence(sentBytes);
-      if ((stored.seed && sent.seed && stored.seed !== sent.seed)
+      if(evidence)evidence.introducedClients=[...sent.history.keys()].filter(id=>!stored.history.has(id));
+      const history=sameHistory(stored,sent);
+      if (evidence) evidence.erasedOnlyAdditions = history === 1 && sent.structs.some(item =>
+        !(item instanceof Y.Skip) && item.id.clock + item.length > (stored.clocks.get(item.id.client) ?? 0));
+      if (!history || (stored.seed && sent.seed && stored.seed !== sent.seed)
         || (stored.history.size && ![...sent.history].some(([id, ranges]) =>
           ranges.some(range => (stored.history.get(id) ?? []).some(other => range.start < other.end && other.start < range.end))))) {
         throw new PageRevisionConflictError(prior, 'foreign-history');

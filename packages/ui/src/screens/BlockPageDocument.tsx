@@ -250,11 +250,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
     if (bytes) Y.decodeUpdate(bytes);
     if (force || (bytes && !sharesHistory(doc, bytes))) {
-      // Replacement state can already cover our local/relayed work.
+      // Decide against the pre-replacement baseline. A saved writer may
+      // silently adopt; a covering replacement may also resolve dirty state.
+      const pendingBefore = saverRef.current?.hasUnsavedChanges?.() ?? true;
       if (bytes) saverRef.current?.observeServerSnapshot(bytes);
       const loaded = loadedStates.current.get(doc);
       const unchanged = !!loaded && Y.equalSnapshots(loaded, Y.snapshot(doc));
-      const unsaved = canWrite && !unchanged && (saverRef.current?.hasUnsavedChanges?.() ?? true);
+      const unsaved = canWrite && !unchanged && pendingBefore && (saverRef.current?.hasUnsavedChanges?.() ?? true);
       const error = new PageRevisionConflictError({id: pageId ?? '', data: snapshot} as import('@book.dev/sdk').StoredPage, 'foreign-history');
       saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
       if (unsaved && !discardLocal) { setStatus('conflict'); return false; }
@@ -666,10 +668,18 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       downloadText(`${safeFilename(title)}-local-copy.json`, JSON.stringify(snapshot, null, 2), 'application/json');
     },
     reload: async () => {
-      if (!pageId || !await confirm({title: t('page.conflictReload'), description: t('page.conflictDiscard'), confirmText: t('page.conflictReload'), destructive: true})) return;
+      if (!pageId || !doc) return;
+      const ask = () => confirm({title: t('page.conflictReload'), description: t('page.conflictDiscard'), confirmText: t('page.conflictReload'), destructive: true});
+      let approved = Y.snapshot(doc);
+      if (!await ask()) return;
       try {
         const page = await client.getPage(pageId);
-        if (page) acceptCanonical(page.data, true, true);
+        if (!page || retiredDocs.current.has(doc)) return;
+        while (!Y.equalSnapshots(approved, Y.snapshot(doc))) {
+          approved = Y.snapshot(doc);
+          if (!await ask()) return;
+        }
+        acceptCanonical(page.data, true, true);
       } catch (error) { console.error('BlockPageDocument: conflict reload failed:', error); }
     },
     confirmLeave: () => confirm({title: t('page.conflictLeave'), description: t('page.conflictDiscard'), confirmText: t('page.conflictLeave'), destructive: true}),

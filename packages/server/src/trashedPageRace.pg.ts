@@ -1,3 +1,4 @@
+import {contendedPageLock} from './testUtils/contendedPageLock';
 import {dependencyTransaction, dependentChildren} from './pageDependencies';
 import {importTrashRace} from './testUtils/trashImportRace';
 import {retentionProbePlan, sparseRetention} from './testUtils/trashSparse';
@@ -229,6 +230,34 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     expect(faults).toEqual([]);
     expect([...race.matched]).toEqual(['import']);
     expect(await new PageStore(fixture.db).getPage(page.id)).toBeNull();
+  });
+
+  test.each([0,1])('R3 mirror/trash actual row-lock contention, first=%s',async first=>{
+    const store=new PageStore(fixture.db);
+    const page=await store.upsertPage({name:'mirror race',data:emptyPageSnapshot()});
+    const data={...emptyPageSnapshot(),editorjs:{blocks:[{type:'paragraph',data:{text:'disk'}}]}};
+    const actors=await fixture.participants(2);
+    const contention=contendedPageLock(fixture.db,actors,first,[
+      sql=>/^SELECT id, rev, content_epoch, name, data,/.test(sql.trim()),
+      sql=>/^SELECT id FROM pages WHERE id = ANY/.test(sql.trim()) && sql.includes('FOR UPDATE'),
+    ]);
+    const [imported]=await Promise.all([
+      new PageStore(contention.dbs[0]).importBookPage({...page,data},page.updatedAt),
+      new PageStore(contention.dbs[1]).deletePage(page.id),
+    ]);
+    contention.assert();
+    const fresh=new PageStore(fixture.db);
+    expect(await fresh.getPage(page.id)).toBeNull();
+    if(first===0) {
+      expect(imported.page.id).toBe(page.id);
+      await fresh.restorePage(page.id);
+      expect((await fresh.getPage(page.id))!.data.editorjs).toEqual(data.editorjs);
+    } else {
+      expect(imported.action).toBe('conflict');expect(imported.page.id).not.toBe(page.id);
+      expect((await fresh.getPage(imported.page.id))!.data.editorjs).toEqual(data.editorjs);
+      await fresh.restorePage(page.id);
+      expect((await fresh.getPage(page.id))!.data).toEqual(page.data);
+    }
   });
 
   test('nested dependency policy restores settings on its own connection', async () => {

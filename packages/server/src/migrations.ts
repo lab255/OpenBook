@@ -782,8 +782,8 @@ const MIGRATIONS: Migration[] = [
     name: '0033_page_revision_watermarks',
     statements: [
       // Survives purge: reusing an id cannot go behind an editor's event watermark.
-      'CREATE TABLE page_revision_watermarks (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
-      'INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM pages',
+      'CREATE TABLE IF NOT EXISTS page_revision_watermarks (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
+      'INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM pages ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, EXCLUDED.rev)',
       `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
        DECLARE existing_rev BIGINT;
        BEGIN
@@ -832,13 +832,13 @@ const MIGRATIONS: Migration[] = [
          IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
          RETURN NEW;
        END; $$ LANGUAGE plpgsql`,
-      `CREATE FUNCTION remember_purged_page_revisions() RETURNS trigger AS $$
+      `CREATE OR REPLACE FUNCTION remember_purged_page_revisions() RETURNS trigger AS $$
        BEGIN
          INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM purged_pages
          ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, EXCLUDED.rev);
          RETURN NULL;
        END; $$ LANGUAGE plpgsql`,
-      `CREATE TRIGGER page_purge_revisions AFTER DELETE ON pages
+      `CREATE OR REPLACE TRIGGER page_purge_revisions AFTER DELETE ON pages
        REFERENCING OLD TABLE AS purged_pages FOR EACH STATEMENT
        EXECUTE FUNCTION remember_purged_page_revisions()`,
     ],
@@ -870,17 +870,22 @@ const MIGRATIONS: Migration[] = [
   },
 
   {name: '0036_legacy_replacement_history_pin', statements: [
-    'ALTER TABLE page_versions ADD COLUMN protected_until TIMESTAMPTZ',
+    'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS protected_until TIMESTAMPTZ',
   ]},
 
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
 export async function runMigrations(db: Db): Promise<void> {
-  await db.query(`CREATE TABLE IF NOT EXISTS _migrations (
-    name        TEXT PRIMARY KEY,
-    applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-  )`);
+  // Serialize catalog creation too: concurrent CREATE IF NOT EXISTS can race
+  // in PostgreSQL's catalogs before either transaction has committed.
+  await db.begin(async tx => {
+    await tx.query('SELECT pg_advisory_xact_lock(193764, 1)');
+    await tx.query(`CREATE TABLE IF NOT EXISTS _migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  });
 
   const applied = await db.query<{name: string}>('SELECT name FROM _migrations');
   const done = new Set(applied.map((row) => row.name));
@@ -888,6 +893,8 @@ export async function runMigrations(db: Db): Promise<void> {
   for (const migration of MIGRATIONS) {
     if (done.has(migration.name)) continue;
     await dependencyTransaction(db, async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(193764, 1)');
+      if ((await tx.query('SELECT name FROM _migrations WHERE name = $1', [migration.name])).length) return;
       for (const statement of migration.statements) {
         await tx.query(statement);
       }

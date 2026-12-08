@@ -14,3 +14,7 @@ export async function revisionTestStore() {
 }
 
 export {materializePageSeed} from '../pageSeed';
+
+export {PgliteDb, PageStore};
+
+export function reportRevisionProbe(value:unknown):void {process.stdout.write(JSON.stringify(value)+'\n');}

@@ -762,8 +762,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // when enabled, so the default path allocates nothing and behaves identically.
   const persister = opts.serverPersist
     ? new ServerAuthoritativePersister({
-      loadBase: loadRelayBase,
-      saveDoc: (id, blockdoc, authorsByBlock) => store.saveServerDoc(id, blockdoc, authorsByBlock),
+      loadBase: async (id) => {
+        const page = await store.getPage(id);
+        if (!page) return null;
+        const update = (page.data.blockdoc as {update?: string} | undefined)?.update;
+        return {update: update ? Buffer.from(update, 'base64') : null, rev: page.rev!};
+      },
+      saveDoc: (id, blockdoc, authorsByBlock, expectedRev) => store.saveServerDoc(id, blockdoc, authorsByBlock, expectedRev),
       onPersisted: (page) => {
         hub.publishPage(page); // → live peers + OB-241 disk mirror (server.ts subscription)
         void broadcastList();
