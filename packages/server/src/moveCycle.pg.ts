@@ -103,3 +103,59 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
       });
     }
 });
+
+// Regression schedule: a READ COMMITTED ancestry statement waiting on A/C
+// retains its pre-wait CTE. Two committed edges make that chain stale.
+describe.skipIf(!url)('F1 stale ancestry rings', () => {
+  const observed = new Map<number, boolean>();
+  let f: ProvisionedPostgresDb;
+  beforeEach(async () => {f = await provisionPostgres(url!, 'ob_cwd11_');});
+  afterEach(async () => {await f?.destroy();});
+  for (const count of [4, 5]) test(`${count} human moves reproduce the stale-chain ring on 71670470`, async () => {
+    const store = new PageStore(f.db);
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) ids.push((await store.upsertPage({data: emptyPageSnapshot()})).id);
+    const peers = await f.participants(count);
+    const pids = await Promise.all(peers.map(async db => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
+    // The fifth edge lengthens the ring; the other four moves overlap below.
+    if (count === 5) expect(await new PageStore(peers[4]).movePage(ids[4], ids[0], [])).not.toBeNull();
+    const early = createBarrier(3), late = createBarrier(3), faults: unknown[] = [];
+    const pending: Array<Promise<unknown>> = [];
+    const start = (i: number) => {
+      let held = false;
+      const db = withQueryBarrier(peers[i], {barrier: i % 2 ? late : early, harnessFaults: faults,
+        rendezvous: 'after-query', rendezvousTimeoutMs: 15000,
+        matches: sql => {if (held || !sql.includes('SELECT id FROM subtree WHERE id = $2')) return false; held = true; return true;},
+      });
+      const call = new PageStore(db).movePage(ids[i], ids[(i + 1) % count], []);
+      pending.push(call); return call;
+    };
+    try {
+      const a = start(0), c = start(2);
+      await until(async () => early.arrived === 2, 'A and C locked before either commits');
+      start(1); start(3);
+      for (const [waiter, holder] of [[1, 2], [3, 0]]) {
+        await until(async () => (await f.db.query<{blockers: number[]}>('SELECT pg_blocking_pids($1) AS blockers', [pids[waiter]]))[0].blockers.includes(pids[holder]), 'destination ancestry statement blocked on old chain');
+      }
+      await early.arriveAndWait();
+      await Promise.all([a, c]);
+      await until(async () => late.arrived === 2, 'both stale-chain cycle decisions passed before either late write');
+      await late.arriveAndWait();
+    } finally {
+      for (const barrier of [early, late]) while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();
+      await Promise.allSettled(pending);
+    }
+    await Promise.all(pending);
+    expect(faults).toEqual([]);
+    const forest = await persistedForest(f.db);
+    expect(forest, 'the forced schedule must actually reproduce the cycle').toBe(false);
+    observed.set(count, forest);
+    console.info(`F1 ${count}-move ring: 71670470 forest invariant RED after persisted reload`);
+  });
+  // Only the invariant assertion is expected to fail. Schedule/harness failures
+  // above remain ordinary failures and cannot masquerade as a reproduction.
+  for (const count of [4, 5]) test.fails(`F1 desired forest invariant for forced ${count}-move ring`, () => {
+    expect(observed.has(count)).toBe(true);
+    expect(observed.get(count)).toBe(true);
+  });
+});
