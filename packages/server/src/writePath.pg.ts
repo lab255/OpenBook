@@ -87,7 +87,8 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     expect(await new PageStore(fixture.db).getSetting('effect')).toBe(1);
   });
 
-  async function stampScenario(lockPrior = false): Promise<void> {
+  async function stampScenario(unlockedMain = false): Promise<void> {
+    const Store = unlockedMain ? (await import('virtual:revision-main-store')).PageStore : PageStore;
     const setup = new PageStore(fixture.db);
     const page = await setup.upsertPage({name: 'stamp', data: snapshot('old')}, author('seed'));
     const race = new WritePathRace(faults);
@@ -101,9 +102,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
           if (i === 1) await race.wait('first committed');
         },
       });
-      return new PageStore(lockPrior
-        ? withLockingReadMutation(coordinated, /^SELECT data FROM pages WHERE id = \$1\b/i)
-        : coordinated);
+      return new Store(coordinated);
     });
     const results = await runConcurrently(stores.map((store, i) => async () => {
       try {
@@ -116,16 +115,20 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
       }
     }), faults);
     observed(race, ['0', '1']);
-    const message = 'W8-STAMP fixed? Remove the registry row and assert stable authorship.';
-    expect(results[0]!.data.authors, message).not.toEqual(results[1]!.data.authors);
+    const message = 'W8-STAMP stable authorship';
+    if (unlockedMain) {
+      expect(results[0]!.data.authors).not.toEqual(results[1]!.data.authors);
+      expect((await new PageStore(fixture.db).getPage(page.id))!.data.authors).toEqual([['b', author('second').subject]]);
+    }
+    expect(results[0]!.data.authors, message).toEqual(results[1]!.data.authors);
     const fresh = (await new PageStore(fixture.db).getPage(page.id))!;
-    expect(fresh.data.authors, message).toEqual([['b', author('second').subject]]);
+    expect(fresh.data.authors, message).toEqual(results[0]!.data.authors);
   }
 
-  test('KNOWN VIOLATION W8-STAMP concurrent identical content is reattributed', () => stampScenario());
+  test('W8-STAMP serialized identical saves retain stable authorship on reload', () => stampScenario());
 
-  test('W8-STAMP FOR UPDATE mutation reaches the fixed-state message without hanging', async () => {
-    await expect(stampScenario(true)).rejects.toThrow('W8-STAMP fixed?');
+  test('W8-STAMP extracted-main mutation violates stable authorship', async () => {
+    await expect(stampScenario(true)).rejects.toThrow('W8-STAMP stable authorship');
   });
 
   async function checkpointScenario(lockPrior = false): Promise<void> {
@@ -175,7 +178,8 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     await expect(checkpointScenario(true)).rejects.toThrow('W8-CHECKPOINT fixed?');
   });
 
-  async function coalesceScenario(lockPrior = false): Promise<void> {
+  async function coalesceScenario(unlockedMain = false): Promise<void> {
+    const Store = unlockedMain ? (await import('virtual:revision-main-store')).PageStore : PageStore;
     const setup = new PageStore(fixture.db);
     const page = await setup.upsertPage({name: 'versions', data: snapshot('old')});
     const race = new WritePathRace(faults);
@@ -186,9 +190,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
         matches: /^INSERT INTO page_versions\b/i,
         pause: () => race.meet(String(i), String(1 - i)),
       });
-      return new PageStore(lockPrior
-        ? withLockingReadMutation(coordinated, /^SELECT data FROM pages WHERE id = \$1\b/i)
-        : coordinated);
+      return new Store(coordinated);
     });
     await runConcurrently(stores.map((store, i) => () => store.upsertPage({
       id: page.id,
@@ -198,16 +200,17 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     observed(race, ['0', '1']);
     const fresh = new PageStore(fixture.db);
     const versions = await fresh.listPageVersions(page.id);
-    expect(versions, 'W8-COALESCE fixed? Remove the registry row and require one capture.').toHaveLength(2);
+    if (unlockedMain) expect(versions).toHaveLength(2);
     for (const version of versions) {
       expect((await fresh.getPageVersion(page.id, version.id))!.data).toEqual(page.data);
     }
+    expect(versions, 'W8-COALESCE one capture').toHaveLength(1);
   }
 
-  test('KNOWN VIOLATION W8-COALESCE two capture statements duplicate a prior version', () => coalesceScenario());
+  test('W8-COALESCE serialized captures retain one prior version on reload', () => coalesceScenario());
 
-  test('W8-COALESCE FOR UPDATE mutation reaches the fixed-state message without hanging', async () => {
-    await expect(coalesceScenario(true)).rejects.toThrow('W8-COALESCE fixed?');
+  test('W8-COALESCE extracted-main mutation duplicates the prior version', async () => {
+    await expect(coalesceScenario(true)).rejects.toThrow('W8-COALESCE one capture');
   });
 
   test('W8 restore reads the current trash batch at UPDATE time (example, not a proof)', async () => {

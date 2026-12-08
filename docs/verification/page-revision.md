@@ -125,3 +125,5 @@ Matched local PGlite means (one warmup, three samples; 150 small databases and 3
 | 30,000 | Migration | 379.52 | 973.76 | 477.04 |
 
 Milliseconds, non-gating. Before/after were separate matched runs; their main measurements were within 2 ms at 10k/30k. Revision advancement still has a row-trigger cost (~25–26% at 30k), but no longer a second indexed write per row. `revisionScale.test.ts` reports actual main/head at all three sizes in CI; the existing fixed/relative trash-scale gates remain independent.
+
+The new unconditional page lock also exposed W6's existing comment-overlap regression in CI. Page saves and the insert-revision trigger use `FOR NO KEY UPDATE` (0035) so concurrent writes still serialize while a comment's foreign-key `KEY SHARE` pin remains compatible. W8-STAMP and W8-COALESCE were added by VER-1 commit 09887bfc: they now assert stable attribution and one prior-version capture, respectively, with the same concurrent/reload scenarios. Their extracted-main mutations retain the old reattribution / two-version expectations and fail the new invariants. Only those two registry rows were removed; W8-CHECKPOINT is unchanged.

@@ -39,7 +39,7 @@ export async function racePageOperations(dbs: Db[], first: number, operation: (s
       return db.begin(async tx => {
         const query: Db['query'] = async <T>(sql: string, params?: unknown[]): Promise<T[]> => {
           const rows = await tx.query<T>(sql, params);
-          if (actor === first && !reachedRead && (pauseAfterWrite ? /^\s*(UPDATE pages SET|INSERT INTO pages)/.test(sql) : sql === 'SELECT * FROM pages WHERE id = $1 FOR UPDATE')) {
+          if (actor === first && !reachedRead && (pauseAfterWrite ? /^\s*(UPDATE pages SET|INSERT INTO pages)/.test(sql) : /^SELECT \* FROM pages WHERE id = \$1 FOR (?:NO KEY )?UPDATE$/.test(sql))) {
             reachedRead = true; locked(); await secondSubmitted;
           }
           return rows;

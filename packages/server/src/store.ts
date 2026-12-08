@@ -2651,11 +2651,11 @@ export class PageStore {
     await this.assertRowHostLiveTx(tx, id);
     // Every content writer participates in the same epoch/history decision,
     // including legacy EditorJS pages before their first binary checkpoint.
-    let prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
+    let prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR NO KEY UPDATE', [id]);
     if (prior.length === 0) {
-      // FOR UPDATE cannot lock an absent row. Serialize competing first saves.
+      // FOR NO KEY UPDATE cannot lock an absent row. Serialize competing first saves.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
-      prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
+      prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR NO KEY UPDATE', [id]);
     }
     if (prior[0]?.deleted_at != null) throw new PageTrashedError();
     const priorPage = prior.length ? pageFromRow(prior[0]) : null;
@@ -2681,7 +2681,7 @@ export class PageStore {
     if (priorData && refreshProjection(priorData) !== priorData) {
       // Only the format-migration case takes this lock. Recheck after locking so
       // a concurrent genuine save cannot be overwritten by a stale refresh.
-      const locked = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1 FOR UPDATE', [id]);
+      const locked = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1 FOR NO KEY UPDATE', [id]);
       priorData = locked.length ? parseSnapshot(locked[0].data) : null;
       if (priorData) {
         const refreshed = refreshProjection(priorData);

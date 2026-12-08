@@ -844,6 +844,31 @@ const MIGRATIONS: Migration[] = [
     ],
   },
 
+  {
+    name: '0035_page_revision_comment_compatible_lock',
+    statements: [
+      // Preserve serialization while permitting comment/reference KEY SHARE pins.
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR NO KEY UPDATE;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+             NEW.rev := COALESCE(existing_rev + 1, 1);
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSE
+           NEW.rev := OLD.rev;
+           IF NEW IS DISTINCT FROM OLD THEN NEW.rev := OLD.rev + 1; END IF;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
