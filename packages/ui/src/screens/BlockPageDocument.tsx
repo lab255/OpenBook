@@ -1,5 +1,5 @@
 import {PageRevisionConflictError} from '@book.dev/sdk';
-import {seedJsonPage, sharesHistory, hasForeignRoot} from '@/blockeditor/jsonSeed';
+import {seedJsonPage, sharesHistory, hasForeignRoot, copySnapshotRevision, snapshotRevision, documentSnapshotBase} from '@/blockeditor/jsonSeed';
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
@@ -162,7 +162,10 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict'>('idle');
   const repairWritable = useCanWrite({defaultWritable: false});
+  const writePermission = useRef(repairWritable); writePermission.current = repairWritable;
+  const pendingReplacement = useRef<PageSnapshot | null>(null);
   const lastSnapshot = useRef<PageSnapshot | null>(null);
+  const documentBase = useRef<PageSnapshot | null>(null);
   const saveSeqRef = useRef(0);
   const canonicalSeqRef = useRef(0);
   const saverRef = useRef<SaverConnection | null>(null);
@@ -202,6 +205,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const snap = await onLoad?.();
       if (cancelled) return;
       lastSnapshot.current = snap ?? null;
+      documentBase.current = snap ? documentSnapshotBase(snap) : null;
       const update = (snap?.blockdoc as BlockDocSnapshot | undefined)?.update;
       // Deterministic legacy/new-page seeds need no open-only PUT. Random JSON
       // fallback bases do need a binary seed, including corrupt/empty updates.
@@ -250,7 +254,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (!blockdoc?.update && !force) return false; // legacy server
     const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
     if (bytes) Y.decodeUpdate(bytes);
-    if (force || (bytes && !sharesHistory(doc, bytes))) {
+    const ownSeedRepair = loadedBinary.current === null && bytes && sharesHistory(doc, bytes);
+    if ((force && !ownSeedRepair) || (bytes && !sharesHistory(doc, bytes))) {
       // Decide against the pre-replacement baseline. A saved writer may
       // silently adopt; a covering replacement may also resolve dirty state.
       const pendingBefore = saverRef.current?.hasUnsavedChanges?.() ?? true;
@@ -261,13 +266,15 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       canonicalSeqRef.current++;
       const loaded = loadedStates.current.get(doc);
       const unchanged = !!loaded && Y.equalSnapshots(loaded, Y.snapshot(doc));
-      const unsaved = canWrite && !unchanged && pendingBefore && (saverRef.current?.hasUnsavedChanges?.() ?? true);
+      const unsaved = writePermission.current && !unchanged && pendingBefore && (saverRef.current?.hasUnsavedChanges?.() ?? true);
       const error = new PageRevisionConflictError({id: pageId ?? '', data: snapshot} as import('@book.dev/sdk').StoredPage, 'foreign-history');
       saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
-      if (unsaved && !discardLocal) { setStatus('conflict'); return false; }
+      if (unsaved && !discardLocal) { pendingReplacement.current = snapshot; setStatus('conflict'); return false; }
+      pendingReplacement.current = null;
       retiredDocs.current.add(doc);
       saveSeqRef.current++;
       lastSnapshot.current = snapshot;
+      documentBase.current = documentSnapshotBase(snapshot);
       loadedBinary.current = bytes;
       if (blockdoc) installDoc(decodeSnapshot(blockdoc));
       else {
@@ -279,9 +286,17 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     }
     if (!bytes) return false;
     Y.applyUpdate(doc, bytes, 'server');
+    documentBase.current = documentSnapshotBase(snapshot);
     saverRef.current?.observeServerSnapshot(bytes);
+    if (!saverRef.current?.hasUnsavedChanges?.()) pendingReplacement.current = null;
     return true;
   }, [doc, pageId, canWrite]);
+
+  useEffect(() => {
+    if (repairWritable) return;
+    if (pendingReplacement.current) acceptCanonical(pendingReplacement.current, true, true);
+    setStatus('saved');
+  }, [repairWritable, acceptCanonical]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single
@@ -289,9 +304,10 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // on failure — the saver controller relies on that to keep this client "unconfirmed"
   // and retry. Called by {@link connectPageSaver}, never directly on every keystroke,
   // so the timing/election lives in one place.
-  const performSave = useCallback(async (repair = false, onCaptured?: (snapshot: Uint8Array) => void): Promise<void> => {
+  const performSave = useCallback(async (repair = false, onCaptured?: (snapshot: Uint8Array) => void, attempt = 0): Promise<void> => {
     if (!doc || !onSave) return;
     const canonicalSeq = canonicalSeqRef.current;
+    const capturedBase = documentBase.current;
     const prev = lastSnapshot.current;
     const base = prev ?? {editorjs: {blocks: []}, values: [], names: []};
     // Re-project the reactive context on every save: `values`/`names` are what the page
@@ -299,7 +315,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // must track the live document, and a named live-code output must publish its
     // computed value too — the projection only carries its runtime expression.
     const snapshot = await projectBlockPageSnapshot(doc, base);
-    if (canonicalSeq !== canonicalSeqRef.current || retiredDocs.current.has(doc)) return;
+    if (canonicalSeq !== canonicalSeqRef.current || retiredDocs.current.has(doc) || !writePermission.current) return;
+    copySnapshotRevision(capturedBase, snapshot);
     const update = (snapshot.blockdoc as BlockDocSnapshot).update;
     if (update && onCaptured) {
       onCaptured(Uint8Array.from(atob(update), char => char.charCodeAt(0)));
@@ -316,13 +333,39 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     setStatus('saving');
     try {
       const seq = ++saveSeqRef.current;
-      await onSave(snapshot);
+      await onSave(snapshot, {canSave: () => canonicalSeq === canonicalSeqRef.current && !retiredDocs.current.has(doc) && writePermission.current});
+      if (retiredDocs.current.has(doc)) return;
+      const captureStillCurrent = () => {
+        if (!update) return false;
+        const sent = new Y.Doc();
+        try { Y.applyUpdate(sent, Uint8Array.from(atob(update), c => c.charCodeAt(0))); return Y.equalSnapshots(Y.snapshot(sent), Y.snapshot(doc)); }
+        finally { sent.destroy(); }
+      };
+      if (pendingReplacement.current && captureStillCurrent()) {
+        // A response confirms the exact outstanding local state was committed.
+        // If it predates a replacement, there is no unsaved typing to strand.
+        acceptCanonical(pendingReplacement.current, true, true);
+        return;
+      }
+      if (canonicalSeq === canonicalSeqRef.current) {
+        const confirmed = snapshotRevision(snapshot);
+        const current = documentBase.current && snapshotRevision(documentBase.current);
+        if (confirmed && (confirmed.revision ?? 0) >= (current?.revision ?? 0)) documentBase.current = documentSnapshotBase(snapshot);
+      }
       // Safe only because ConnectedPageDocument.tsx:240 keys the ErrorBoundary by pageId;
       // in-place page switching must also guard this assignment by pageId.
       if (seq === saveSeqRef.current) { lastSnapshot.current = snapshot; setStatus('saved'); }
     } catch (e) {
       if (e instanceof PageRevisionConflictError) {
-        if (!acceptCanonical(e.page.data)) setStatus('conflict');
+        if (retiredDocs.current.has(doc) || !writePermission.current) return;
+        const baseEpoch = capturedBase ? snapshotRevision(capturedBase)?.epoch : undefined;
+        const replaced = e.page.contentEpoch !== undefined && baseEpoch !== undefined && e.page.contentEpoch > baseEpoch;
+        if (e.reason === 'stale-base' && !replaced) {
+          if (e.page.data.blockdoc) acceptCanonical(e.page.data);
+          else documentBase.current = documentSnapshotBase(e.page.data); // metadata-only, same lineage
+          if (attempt < 2) return performSave(repair, onCaptured, attempt + 1);
+          setStatus('save failed');
+        } else if (!acceptCanonical(e.page.data, replaced)) setStatus('conflict');
       } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
@@ -364,13 +407,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
-      canWrite,
+      canWrite: repairWritable,
       initialSnapshot: loadedBinary.current,
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
       onTrashed: () => setStatus('trashed'),
-      onConflict: () => { if (!retiredDocs.current.has(doc)) setStatus('conflict'); },
+      onConflict: () => { if (writePermission.current && !retiredDocs.current.has(doc)) setStatus('conflict'); },
     });
     saverRef.current = conn;
     const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
@@ -379,7 +422,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
+  }, [doc, onSave, repairWritable, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).
@@ -658,11 +701,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   }, [pageId, doc]);
 
   useEffect(() => {
-    if (status !== 'conflict') return;
+    if (status !== 'conflict' || !repairWritable) return;
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
-  }, [status]);
+  }, [status, repairWritable]);
 
   const recoveryRef = useRef({
     exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => false,
@@ -704,11 +747,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (isPlugin) kinds.push('plugin');
     return registerPageDocActions(pageId, {
       exportKinds: kinds,
-      conflict: status === 'conflict' ? {exportLocal: () => recoveryRef.current.exportLocal(), reload: () => recoveryRef.current.reload(), confirmLeave: () => recoveryRef.current.confirmLeave()} : undefined,
+      conflict: status === 'conflict' && repairWritable ? {exportLocal: () => recoveryRef.current.exportLocal(), reload: () => recoveryRef.current.reload(), confirmLeave: () => recoveryRef.current.confirmLeave()} : undefined,
       runExport: (kind) => exportRef.current(kind),
       deletePage: onDelete ? () => deleteRef.current?.() : undefined,
     });
-  }, [pageId, doc, isPlugin, !!onDelete, status]);
+  }, [pageId, doc, isPlugin, !!onDelete, status, repairWritable]);
 
   // Publish the save status to the shell so the page-actions cluster can show it
   // (it tracks the right pane's page when the split view is open).

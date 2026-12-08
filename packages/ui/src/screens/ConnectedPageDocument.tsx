@@ -1,5 +1,5 @@
 import {decodeUpdate} from 'yjs';
-import {rememberSnapshotRevision} from '@/blockeditor/jsonSeed';
+import {rememberSnapshotRevision, snapshotRevision} from '@/blockeditor/jsonSeed';
 import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
@@ -80,6 +80,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const applyPage = useCallback(
     (page: StoredPage) => {
+      rememberSnapshotRevision(page.data, page.rev, page.contentEpoch);
       resumePageSaves(pageId);
       // Don't let an incoming name overwrite the title while the field is
       // focused (the user is typing) or a local rename is still unconfirmed
@@ -101,7 +102,6 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       // run backwards. Metadata above retains its pending-title guard.
       if (page.rev !== undefined ? page.rev > (lastRevisionRef.current ?? 0) : page.updatedAt > lastUpdatedRef.current) {
         latestPageRef.current = page;
-        rememberSnapshotRevision(page.data, page.rev, page.contentEpoch);
         lastRevisionRef.current = page.rev;
         lastUpdatedRef.current = page.updatedAt;
         versionRef.current += 1;
@@ -256,22 +256,32 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   }, [client, pageId, setPageHint]);
 
   const onSave = useCallback(
-    async (snapshot: PageSnapshot): Promise<void> => {
-      const expectedRev = lastRevisionRef.current;
+    async (snapshot: PageSnapshot, context?: {canSave(): boolean}): Promise<void> => {
+      // This token belongs to the projected document, never the event watermark.
+      const expectedRev = snapshotRevision(snapshot)?.revision;
+      const checkCurrent = () => {
+        if (context && !context.canSave()) throw new PageRevisionConflictError(latestPageRef.current!, 'foreign-history');
+      };
+      checkCurrent();
       if (replacementRefetchRef.current) {
         const fetched = await client.getPage(pageId);
+        checkCurrent();
         const latest = latestPageRef.current;
         const current = latest && fetched && (latest.rev ?? 0) > (fetched.rev ?? 0) ? latest : fetched;
         if (!current) throw new Error('Page disappeared before replacement recovery');
         applyPage(current);
-        if (current.rev !== expectedRev) throw new PageRevisionConflictError(current, 'stale-base');
+        // A newer observation cannot lend its revision to this capture. The
+        // server decides whether its original base is still compatible.
+        checkCurrent();
         replacementRefetchRef.current = false;
       }
+      checkCurrent();
       const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
         if (error instanceof PageRevisionConflictError) applyPage(error.page);
         throw error;
       });
       reseedRef.current = false;
+      rememberSnapshotRevision(snapshot, saved.rev, saved.contentEpoch);
       if (saved.rev !== undefined) {
         // A union response can contain peer edits absent from our capture. Apply
         // it before suppressing the identical event by revision.

@@ -2,11 +2,21 @@ import * as Y from 'yjs';
 import {jsonPageSeed, seedBlockTree, type PageSnapshot, type SeedBlock} from '@book.dev/sdk';
 import {makeBlock, type BlockDocSnapshot, type NewBlock} from './model';
 
-const epochs = new WeakMap<PageSnapshot, number | undefined>();
-export function rememberSnapshotRevision(snapshot: PageSnapshot, _revision: number | undefined, contentEpoch?: number): void { epochs.set(snapshot, contentEpoch); }
+const bases = new WeakMap<PageSnapshot, {revision: number | undefined; epoch: number | undefined}>();
+export function rememberSnapshotRevision(snapshot: PageSnapshot, revision: number | undefined, contentEpoch?: number): void { bases.set(snapshot, {revision, epoch: contentEpoch}); }
+export function snapshotRevision(snapshot: PageSnapshot) { return bases.get(snapshot); }
+export function copySnapshotRevision(base: PageSnapshot | null, capture: PageSnapshot): void {
+  const known = base && bases.get(base); if (known) bases.set(capture, known);
+}
+
+/** Freeze the token when a document incorporates a snapshot. Events may reuse
+ * the same PageSnapshot object for later metadata revisions. */
+export function documentSnapshotBase(snapshot: PageSnapshot): PageSnapshot {
+  const base = {...snapshot}; copySnapshotRevision(snapshot, base); return base;
+}
 
 /** Both server and editor use the same seed identity and construction codec. */
-export async function seedJsonPage(pageId: string, snapshot: PageSnapshot, contentEpoch = epochs.get(snapshot)): Promise<Y.Doc> {
+export async function seedJsonPage(pageId: string, snapshot: PageSnapshot, contentEpoch = bases.get(snapshot)?.epoch): Promise<Y.Doc> {
   const plan = await jsonPageSeed(pageId, contentEpoch, ((snapshot.blockdoc as BlockDocSnapshot)?.blocks ?? []) as SeedBlock[]);
   const seed = new Y.Doc(); seed.clientID = plan.clientID;
   try {

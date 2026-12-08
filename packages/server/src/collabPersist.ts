@@ -1,3 +1,4 @@
+import {projectBlockJsonExtras} from './blockJsonExtras';
 import * as Y from 'yjs';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {projectBlockDocument, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
@@ -61,11 +62,11 @@ export interface ServerBlockJSON {
 
 /** Shared SDK projection; pure even on conflicts and malformed updates. */
 export function docToBlocksJSON(doc: Y.Doc): ServerBlockJSON[] {
-  return projectBlockDocument(doc, {
+  return projectBlockJsonExtras(doc, projectBlockDocument(doc, {
     isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map,
     isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array,
     isText: (value): value is Y.Text => value instanceof Y.Text,
-  });
+  }));
 }
 
 /** Encode a canonical doc into the persisted block-document snapshot. */

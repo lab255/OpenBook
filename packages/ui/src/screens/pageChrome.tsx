@@ -20,7 +20,7 @@ import {consumePendingRename, onRenamePageRequest} from '@/lib/pageActions';
  * the classic EditorJS surface is gone.
  */
 export interface PageDocumentProps {
-  onSave?: (snap: PageSnapshot) => void | Promise<void>;
+  onSave?: (snap: PageSnapshot, context?: {canSave(): boolean}) => void | Promise<void>;
   onLoad?: () => Promise<PageSnapshot | null>;
   /** Current page title (the page name). Controlled. */
   title?: string;

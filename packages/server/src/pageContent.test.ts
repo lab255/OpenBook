@@ -79,3 +79,29 @@ test('H1 historical surrogate splits never make a lineage foreign to itself',()=
     fresh.destroy();peer.destroy();doc.destroy();
   }
 });
+
+test('KNOWN VIOLATION C5-SURROGATE-COLLISION split erased pair hides a forced client-id collision',()=>{
+  const make=(value:string)=>{const doc=new Y.Doc();doc.clientID=1;const b=new Y.Map<unknown>();b.set('id','p');b.set('type','paragraph');b.set('text',new Y.Text(value));doc.getArray('blocks').push([b]);return doc;};
+  const stored=make('x😀y'),foreign=make('x😁y');
+  try{
+    blockText(findBlock(stored,'p')!.block)!.delete(1,1);
+    const accepted=mergePageContent(page(stored),page(foreign).data),fresh=reload(accepted);
+    try{expect(docToJSON(fresh)).toEqual(docToJSON(stored));}finally{fresh.destroy();}
+  }finally{stored.destroy();foreign.destroy();}
+});
+
+test('KNOWN VIOLATION C5-MALFORMED-UTF16 raw edits of malformed text can be false-foreign',()=>{
+  let refusals=0;
+  for(let seed=0;seed<200;seed++){
+    const doc=new Y.Doc(),b=new Y.Map<unknown>(),t=new Y.Text();b.set('id','p');b.set('type','paragraph');b.set('text',t);doc.getArray('blocks').push([b]);
+    let state=seed+1;const next=()=>state=(Math.imul(state,1664525)+1013904223)>>>0;
+    const alphabet=['😀','\ud800','\udc00','\ufffd','x'];
+    t.insert(0,Array.from({length:8},()=>alphabet[next()%alphabet.length]).join(''));
+    const before=page(doc);
+    for(let i=0;i<5;i++){const at=next()%(t.length+1);t.insert(at,alphabet[next()%alphabet.length]);}
+    try{mergePageContent(before,page(doc).data);}catch(error){expect(error).toMatchObject({reason:'foreign-history'});refusals++;}
+    doc.destroy();
+  }
+  expect(refusals).toBeGreaterThan(0);
+  process.stdout.write(JSON.stringify({probe:'malformed UTF16 residual',sessions:200,refusals})+'\n');
+});

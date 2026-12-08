@@ -2,7 +2,7 @@ import ts from 'typescript';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve, join} from 'node:path';
-import {mkdtempSync, mkdirSync, symlinkSync, readFileSync, realpathSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, symlinkSync, readFileSync, realpathSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 const main = 'a99c1acbf0a8d1f6a4031e47410494e11d35c210';
 const reviewed = 'f57ee2ac6f4b8a031fc3096b551899e112649923';
@@ -11,6 +11,11 @@ const src = resolve(root, 'packages/server/src');
 const prelude = `const measureRevisionCost = (key, fn) => {const meter = globalThis.__revisionCost; if (!meter) return fn(); const start = performance.now(); try {return fn();} finally {meter[key] = (meter[key] ?? 0) + performance.now() - start;}};\n`;
 
 let mainTree;
+function cleanupMain() {
+  if (!mainTree) return;
+  rmSync(mainTree, {recursive:true, force:true}); mainTree = undefined;
+}
+process.once('exit', cleanupMain);
 function archiveMain() {
   if (mainTree) return mainTree;
   mainTree = realpathSync(mkdtempSync(join(tmpdir(), 'openbook-main-parity-')));
@@ -26,6 +31,7 @@ function archiveMain() {
 /** Test-only instrumentation and actual pinned-main source loading. No vendored store. */
 export function revisionCostPlugin() {
   return {name: 'revision-cost-probe', enforce: 'pre',
+    closeBundle() { cleanupMain(); },
     async resolveId(id, importer) {
       if(id==='virtual:revision-main-provenance')return '\0'+id;
       // Every relative server dependency and the SDK come from one git archive,

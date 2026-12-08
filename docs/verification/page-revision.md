@@ -200,40 +200,61 @@ uses 2,000 rows with 20 KB and 200 KB payloads on both backends. Local PGlite me
 server's attributed-text patch is pinned by the same Unicode cases. Extracted main
 already corrupts `x😀😁y → x😁y` to U+FFFD in both ordinary editing helpers. The
 history comparator normalizes clipped surrogate halves exactly as Yjs does at split
-boundaries, so old damaged captures do not become foreign to themselves. Default600 /
+boundaries for the realistic Unicode corpus; malformed-input limits are recorded below. Default600 /
 large16,800 same-lineage pairs cover astral characters, emoji ZWJ and combining marks;
 zero false foreign refusals. Retained BMP contradictions remain foreign. The editing
 fix is folded out of the standalone viewer, preserving its exact bytes/hash.
 
-A replacement without binary contributes empty coverage to the saver's in-flight
-observations. Its old response cannot clear conflict or publish saved on a superseded
-document. A queued save and an asynchronous projection crossing suspension are
-cancelled before PUT. Before any subsequent PUT, the connected client refetches; a changed revision
-refuses that attempt instead of assigning the newer base to an older capture. Both
-response/event orders and a persisted reload are pinned. The initial response-only corrupt-reseed probe was green; forcing the reseed event
-before its HTTP response reproduced self-conflict for both malformed encodings.
-A valid submitted replacement binary is now reused when its projection exactly equals
-the authoritative JSON, instead of inventing another history; the epoch still advances.
-Those two event-first cases pass. An explicit unchanged-JSON repair also bypasses
-the no-op shortcut when the stored encoding is corrupt, establishing readable binary. Saved-writer/read-only adoption and late viewer-refusal
-probes remain green without a separate reproduction or claimed fix.
+Each projected capture carries the revision/epoch of the state its **document incorporated**,
+not the latest event watermark. Event receipt alone never advances that document base.
+A byte-less replacement also contributes empty durable coverage. Saves recheck suspension
+after projection/refetch, and stale captures keep their old revision for server refusal.
+Same-epoch stale-base failures retry by reprojecting after incorporation (at most three
+attempts per dispatch); foreign unsaved content remains a visible conflict. Ordinary
+failed-save scheduling applies if those attempts are exhausted.
 
-Imports/restores canonicalise JSON with the existing seed/project codec **before**
-identity and exactness checks, ignoring any disagreeing binary island. JSON wins;
-main stored both representations without reconciling them. String text, empty attrs
-and props, missing editor/v, ignored extra keys, physical table order, and missing or
-duplicate IDs become stable patches/no-ops. IDs use the same deterministic plan as
-creation/update. Unknown extra blockdoc metadata no longer forces a reseed: the earlier
-fallback test now asserts same epoch under the explicit M2 ruling. Missing usable
-current binary, EditorJS targets, or a remaining canonical codec mismatch still take
-the reseed fallback. Foreign-root relay frames are dropped and trigger a refetch.
+A response confirming the exact current local capture permits adoption of a pending
+replacement: it no longer strands a fully saved writer. New typing since that capture
+still conflicts. Corrupt seed repair reuses its own submitted binary and merges later
+same-history typing, including response-before-event. Unresolved/false write permission
+cannot start saves or arm conflict guards; a viewer adopts the replacement.
 
-No-expectedRev writes that newly delete retained payload capture a protected preimage,
-even if common metadata or a prefix remains: GC erased the comparison evidence.
-This conservatively adds boundary versions for old-bundle/marker-only deletions;
-revision-aware saves retain ordinary coalescing. Protected old-client versions can
-exceed50 within the protection window. Protection is still45 seconds,
-then keep50. Both deletion-only and prefix cases restore from the captured version.
+Imports/restores canonicalise JSON before identity/exactness checks, ignoring a disagreeing
+binary island: JSON wins. String text, empty attrs/props, missing editor/v and physical table
+order normalize. Unknown **block-level** keys are preserved in a server-projected CRDT root
+(`_blockJsonExtras`) that travels in binary updates even through older renderers; main
+preserves those keys too. Unknown blockdoc envelope keys remain ignored. Id-less import
+IDs follow page ID and structural position, not a content hash, so editing one block
+retains other identities and unsaved typing. Explicit IDs win. Reordering id-less blocks
+still has positional identity semantics; provide IDs for logical moves. Missing usable
+current binary, EditorJS targets, or a remaining canonical codec mismatch take the
+reseed fallback. Foreign-root relay frames are dropped and trigger a refetch.
+
+Protected preimages for unfenced removal require **no retained matching overlap**.
+Old-tab, marker-only and `/updates/apply` backspaces on shared retained history use normal
+45-second coalescing: 120 saves leave one current-window version plus the hour-old rollback
+point, which survives pruning. A forced/client-ID-collision retained-prefix case can erase
+text and gets ordinary coalescing (C5-ERASED-COLLISION); entirely erased/no-overlap removals
+remain protected. Protection lasts 45 seconds, then keep-50 applies. The mixed legacy/aware
+corpus, including deliberate foreign replacements, records per-page calendar-minute capture
+buckets: default24 sessions mean2.083/max3; large128 mean2.164/max3. These short synthetic
+sessions are not an estimate of normal-user save traffic; max3 is asserted.
+
+### Round-five remaining Unicode limits and evidence
+
+`C5-SURROGATE-COLLISION`: unrelated forced-id-1 histories differing only at a surrogate
+pair already split/repaired to U+FFFD can be unioned. Structural comparison cannot recover
+the erased character; expectedRev still fences different epochs. `C5-MALFORMED-UTF16`:
+lone surrogates and raw mid-pair insertions into already malformed text can still be
+false-foreign (23/200 deterministic malformed sessions). The zero-false-foreign claim is
+limited to the realistic Unicode corpus; ordinary app edits now avoid splitting pairs.
+
+The metadata-column coverage test fails if a new pages column is absent from content,
+revision-output, or metadata classification; an added-column mutation pins the guard.
+Main archive fixtures remove their own temporary directory on close/exit. Existing owned
+archives were cleaned without touching other worktrees. Nine new client assertions fail
+against reviewed4643326e (two sibling orderings already pass); N1's three backspace traces,
+N4's three import traces and archive cleanup also reproduce red before their fixes.
 
 ### Evidence scope and retained costs/limits
 

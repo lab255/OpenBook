@@ -108,6 +108,7 @@ export function registerRound2RevisionTests(provision:()=>Promise<{db:Db; actors
 
   test('R2.1 mixed legacy/aware history fuzz unions shared captures and never doubles foreign replacements',async()=>{
     const count=process.env.OPENBOOK_VERIFY_LARGE ? 128 : 24;
+    const captures:number[]=[];
     for(let seed=0;seed<count;seed++) {
       const base=revisionDoc(4),left=copy(base),right=copy(base),foreign=revisionDoc();
       try {
@@ -138,8 +139,12 @@ export function registerRound2RevisionTests(provision:()=>Promise<{db:Db; actors
         const loaded=(await new PageStore(db).getPage(page.id))!;
         expect(snapshotText(loaded.data)).toBe(snapshotText(snap(foreign)));
         expect((loaded.data.blockdoc as {blocks:unknown[]}).blocks).toHaveLength(1);
+        const buckets=await db.query<{captures:number}>('SELECT count(*)::integer AS captures FROM page_versions WHERE page_id=$1 GROUP BY date_trunc(\'minute\',created_at)',[page.id]);
+        captures.push(...buckets.map(row=>row.captures));
       }finally{base.destroy();left.destroy();right.destroy();foreign.destroy();}
     }
+    expect(Math.max(...captures)).toBeLessThanOrEqual(3);
+    process.stdout.write(JSON.stringify({probe:'mixed history captures per page per calendar minute',sessions:count,buckets:captures.length,max:Math.max(...captures),mean:captures.reduce((a,b)=>a+b,0)/captures.length})+'\n');
   },30_000);
 
   test('R2.4 tool round-trip of a legacy id-less JSON row assigns stable create-equivalent ids',async()=>{

@@ -1,3 +1,4 @@
+import {patchBlockJsonExtras} from './blockJsonExtras';
 import * as Y from 'yjs';
 import {jsonPageSeed, seedBlockTree, type SeedBlock, type PageSnapshot} from '@book.dev/sdk';
 import {encodeServerBlockDoc} from './collabPersist';
@@ -38,5 +39,23 @@ export async function normalizePageJsonIds(id:string, contentEpoch:number|undefi
 export async function canonicalImportContent(id:string, epoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
   const blockdoc=data.blockdoc as {blocks?:SeedBlock[]} | undefined;
   if(!blockdoc?.blocks)return data;
-  return materializePageSeed(id,{...data,editor:'blocks',blockdoc:{v:1,blocks:blockdoc.blocks}},epoch);
+  // Import identities follow structure, not the hash of changing text. Supplied
+  // IDs win; reserve all of them before generating missing/duplicate identities.
+  const reserved=new Set<string>(),used=new Set<string>();
+  const reserve=(list:SeedBlock[])=>{for(const b of list){if(b.id)reserved.add(b.id);if(b.children)reserve(b.children);}};reserve(blockdoc.blocks);
+  const normalize=(list:SeedBlock[],path:string):SeedBlock[]=>list.map((b,i)=>{
+    let key=b.id;
+    if(!key||used.has(key)){key=`import-${id}-${path}${i}`;let n=0;while(reserved.has(key)||used.has(key))key=`import-${id}-${path}${i}-${++n}`;}
+    used.add(key);return {...b,id:key,...(b.children?{children:normalize(b.children,`${path}${i}-`)}:{})};
+  });
+  const blocks=normalize(blockdoc.blocks,'');
+  const seeded=await materializePageSeed(id,{...data,editor:'blocks',blockdoc:{v:1,blocks}},epoch);
+  const hasExtras=(list:SeedBlock[]):boolean=>list.some(b=>Object.keys(b).some(k=>!['id','type','text','props','children','_a','_c'].includes(k))||!!b.children&&hasExtras(b.children));
+  if(!hasExtras(blocks))return seeded;
+  const doc=new Y.Doc();
+  try {
+    Y.applyUpdate(doc,Uint8Array.from(atob((seeded.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
+    patchBlockJsonExtras(doc,blocks as import('./collabPersist').ServerBlockJSON[]);
+    return {...seeded,blockdoc:encodeServerBlockDoc(doc)};
+  } finally {doc.destroy();}
 }

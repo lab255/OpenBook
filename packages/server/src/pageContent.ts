@@ -1,3 +1,4 @@
+import {patchBlockJsonExtras} from './blockJsonExtras';
 import * as Y from 'yjs';
 import {seedBlockTree, cloneProjectedBlock} from '@book.dev/sdk';
 import {blockSeedFactory} from './pageSeed';
@@ -203,7 +204,7 @@ function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBl
       } else node.delete('children');
     }
   };
-  doc.transact(() => patch(doc.getArray('blocks'), desired));
+  doc.transact(() => { patch(doc.getArray('blocks'), desired); patchBlockJsonExtras(doc, desired); });
 }
 
 /** Restore/import JSON as an edit when the existing binary can represent it
@@ -227,8 +228,7 @@ export interface MergeEvidence {
   introducedClients?: number[];
   /** Unfenced additions with no retained overlap need a recoverable preimage. */
   erasedOnlyAdditions?: boolean;
-  /** A newly deleted retained range has no payload proof after GC. Protect
-   * unfenced deletion preimages even if a matching prefix/metadata survived. */
+  /** Protect unfenced deletions only when no retained overlap proves the lineage. */
   erasedOnlyDeletes?: boolean;
 }
 /** Only used for candidate lineage reintroductions, never ordinary same-client saves. */
@@ -256,7 +256,7 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       const history=sameHistory(stored,sent);
       if (evidence) evidence.erasedOnlyAdditions = history === 1 && sent.structs.some(item =>
         !(item instanceof Y.Skip) && item.id.clock + item.length > (stored.clocks.get(item.id.client) ?? 0));
-      if (evidence?.unfenced) evidence.erasedOnlyDeletes = [...sent.ds.clients].some(([id, ranges]) =>
+      if (evidence?.unfenced && history === 1) evidence.erasedOnlyDeletes = [...sent.ds.clients].some(([id, ranges]) =>
         ranges.some(range => !(stored.ds.clients.get(id) ?? []).some(old => old.clock <= range.clock && old.clock + old.len >= range.clock + range.len) && stored.structs.some(item => item.id.client === id
           && item instanceof Y.Item && !(item.content instanceof Y.ContentDeleted)
           && item.id.clock < range.clock + range.len && range.clock < item.id.clock + item.length)));
@@ -280,6 +280,7 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
         if (next && equal(docToBlocksJSON(next), json)) { doc = next; next = undefined; }
       }
       if (!doc) { doc = new Y.Doc(); doc.getArray<Y.Map<unknown>>('blocks').push(json.map(seedBlock)); }
+      patchBlockJsonExtras(doc, json);
     } else {
       if (previous) doc = decode(previous);
       if (submitted) {

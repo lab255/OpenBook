@@ -333,7 +333,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
-        if (error instanceof PageRevisionConflictError) {
+        if (error instanceof PageRevisionConflictError && error.reason !== 'stale-base') {
           checkpoint.conflict = error; cancel(); refreshStatus(); return;
         }
         if (isPageTrashedError(error)) {

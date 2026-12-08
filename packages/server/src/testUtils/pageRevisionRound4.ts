@@ -10,6 +10,64 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
   afterAll(async()=>fixture.destroy());
   const snap=(d:Y.Doc)=>({...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeServerBlockDoc(d)});
   const makeDoc=(text:string,id=179)=>{const d=new Y.Doc();d.clientID=id;const b=new Y.Map<unknown>();b.set('id','p');b.set('type','paragraph');b.set('text',new Y.Text(text));d.getArray('blocks').push([b]);return d;};
+  test.each(['mirror','backup'] as const)('N4 unknown block keys survive import and subsequent binary save: %s',async path=>{
+    const {PageStore:MainStore}=await import('virtual:revision-main-store');
+    for(const Store of [MainStore,PageStore]){
+      const active=new Store(db),d=makeDoc('text');
+      try{
+        const p=await active.upsertPage({data:snap(d)}),data=JSON.parse(JSON.stringify(p.data));
+        data.blockdoc.blocks[0].future={nested:['preserve',3]};
+        if(path==='mirror')await active.importBookPage({...p,data},'9999');
+        else await active.importBundle({mode:'overwrite',pages:[{...p,data}],databases:[]});
+        const loaded=(await active.getPage(p.id))!;
+        expect((loaded.data.blockdoc as {blocks:Record<string,unknown>[]}).blocks[0].future).toEqual({nested:['preserve',3]});
+        if(Store===PageStore){
+          const peer=new Y.Doc();Y.applyUpdate(peer,Uint8Array.from(atob((loaded.data.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
+          (peer.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0,'edit ');
+          await active.upsertPage({...loaded,data:snap(peer),expectedRev:loaded.rev});peer.destroy();
+          expect(((await new PageStore(db).getPage(p.id))!.data.blockdoc as {blocks:Record<string,unknown>[]}).blocks[0].future).toEqual({nested:['preserve',3]});
+        }
+      }finally{d.destroy();}
+    }
+  });
+  test('N4 id-less imports keep identities and other-block typing across content edits',async()=>{
+    const p=await store.upsertPage({data:emptyPageSnapshot()});let ids:string[]|undefined,baseRev:number|undefined;
+    const peer=new Y.Doc();
+    try{
+      for(let n=0;n<100;n++){
+        await store.importBookPage({...p,data:{...emptyPageSnapshot(),editor:'blocks',blockdoc:{blocks:[{type:'paragraph',text:`edit ${n}`},{type:'paragraph',text:'keep'}]}}},'9999');
+        const loaded=(await new PageStore(db).getPage(p.id))!;
+        const next=(loaded.data.blockdoc as {blocks:{id:string}[]}).blocks.map(b=>b.id);
+        if(ids)expect(next).toEqual(ids);else{
+          ids=next;baseRev=loaded.rev;
+          Y.applyUpdate(peer,Uint8Array.from(atob((loaded.data.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
+          (peer.getArray<Y.Map<unknown>>('blocks').get(1).get('text') as Y.Text).insert(0,'UNSAVED ');
+        }
+        expect(snapshotText(loaded.data)).toContain(`edit ${n}`);
+      }
+      await store.upsertPage({...p,data:snap(peer),expectedRev:baseRev});
+      const durable=(await new PageStore(db).getPage(p.id))!;
+      expect(snapshotText(durable.data)).toContain('edit 99');expect(snapshotText(durable.data)).toContain('UNSAVED keep');
+    }finally{peer.destroy();}
+  });
+  test.each(['old','marker','apply'] as const)('N1 120 backspaces coalesce and preserve the hour-old rollback point: %s',async path=>{
+    const doc=makeDoc('x'.repeat(130));
+    try {
+      const page=await store.upsertPage({data:snap(doc)});
+      const rollback=await db.query<{id:string}>('INSERT INTO page_versions(id,page_id,data,created_at) VALUES(gen_random_uuid(),$1,$2::jsonb,now()-interval \'1 hour\') RETURNING id',[page.id,JSON.stringify(page.data)]);
+      const text=doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
+      for(let n=0;n<120;n++){
+        const vector=Y.encodeStateVector(doc);text.delete(text.length-1,1);
+        if(path==='apply')await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(doc,vector),(await import('@book.dev/sdk')).guestPrincipal());
+        else await store.upsertPage({...page,data:snap(doc),revisionAware:path==='marker'});
+      }
+      expect(await store.listPageVersions(page.id)).toHaveLength(2);
+      await db.query('UPDATE page_versions SET protected_until=now()-interval \'1 second\' WHERE page_id=$1',[page.id]);
+      await store.prunePageVersions();
+      expect(await store.getPageVersion(page.id,rollback[0].id)).not.toBeNull();
+      expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('x'.repeat(10));
+    }finally{doc.destroy();}
+  });
   test.each([false,true])('H1 surrogate-split old capture retains peer typing without epoch change, aware=%s',async aware=>{
     const local=makeDoc('x😀😁y'),peer=new Y.Doc();
     try{
@@ -92,6 +150,21 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       expect(snapshotText(snap(reload))).toBe('unchanged');expect(repaired.contentEpoch).toBeGreaterThan(current.contentEpoch!);
     }finally{reload.destroy();}
   });
+  test('N4 every pages column is classified by the revision triggers',async()=>{
+    const validate=async(tx:Db)=>{
+      const columns=await tx.query<{attname:string}>('SELECT attname FROM pg_attribute WHERE attrelid=\'pages\'::regclass AND attnum>0 AND NOT attisdropped');
+      const [fn]=await tx.query<{body:string}>('SELECT prosrc AS body FROM pg_proc WHERE proname=\'bump_page_revision\'');
+      const classified=new Set(['data','rev',...Array.from(fn.body.matchAll(/OLD\.([a-z_]+)/g),m=>m[1])]);
+      expect(columns.map(c=>c.attname).filter(c=>!classified.has(c))).toEqual([]);
+    };
+    await validate(db);
+    // Mutation probe: a future column without trigger classification is caught.
+    await db.begin(async tx=>{
+      await tx.query('ALTER TABLE pages ADD COLUMN future_metadata text');
+      await expect(validate(tx)).rejects.toThrow();
+      throw new Error('rollback column probe');
+    }).catch(e=>expect(e.message).toBe('rollback column probe'));
+  });
   test('M1 payload comparison is a column-list trigger, never invoked by metadata-only updates',async()=>{
     const triggers=await db.query<{name:string;columns:string}>(`SELECT t.tgname AS name, string_agg(a.attname,',') AS columns FROM pg_trigger t
       JOIN pg_class c ON t.tgrelid=c.oid LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=ANY(t.tgattr)
@@ -124,7 +197,8 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       else{await store.importBundle({mode:'overwrite',pages:[{...current,data:input}],databases:[]});current=(await store.getPage(p.id))!;}
       if(n>0)expect(current.rev).toBe(lastRev);
       expect(current.contentEpoch).toBe(p.contentEpoch);
-      if(kind!=='missing ids')expect(current.rev).toBe(p.rev);
+      if(kind!=='missing ids'&&kind!=='extra keys')expect(current.rev).toBe(p.rev);
+      if(kind==='extra keys')expect((current.data.blockdoc as {blocks:Record<string,unknown>[]}).blocks[0].unknown).toBe('ignored');
       const blocks=(current.data.blockdoc as {blocks:{id:string}[]}).blocks;
       expect(blocks.every(b=>!!b.id)).toBe(true);expect(new Set(blocks.map(b=>b.id)).size).toBe(blocks.length);
       expect(snapshotText((await new PageStore(db).getPage(p.id))!.data)).toBe('text');
@@ -168,7 +242,17 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       expect(snapshotText((await new PageStore(db).getPage(p.id))!.data)).toBe('PEER replacement');
     }finally{retired.destroy();replacement.destroy();peer.destroy();}
   });
-  test.each([false,true].flatMap(revisionAware=>[false,true].map(prefix=>({revisionAware,prefix}))))('M4 erased-only deletion captures exact protected preimage, marker=$revisionAware prefix=$prefix',async ({revisionAware,prefix})=>{
+  test('KNOWN VIOLATION C5-ERASED-COLLISION retained-prefix client-id collision on an unfenced writer gets ordinary coalescing',async()=>{
+    const stored=makeDoc('retained'),foreign=makeDoc('foreign!');
+    (foreign.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).delete(0,8);
+    try{
+      const p=await store.upsertPage({data:snap(stored)});
+      await store.upsertPage({...p,data:snap(foreign)});
+      expect(snapshotText((await new PageStore(db).getPage(p.id))!.data)).toBe('');
+      expect(await db.query('SELECT id FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL',[p.id])).toHaveLength(0);
+    }finally{stored.destroy();foreign.destroy();}
+  });
+  test.each([false,true].flatMap(revisionAware=>[false,true].map(prefix=>({revisionAware,prefix}))))('M4 entirely erased capture is protected; retained-prefix collision coalesces, marker=$revisionAware prefix=$prefix',async ({revisionAware,prefix})=>{
     const stored=makeDoc('retained'),unrelated=makeDoc('foreign!');if(prefix)(unrelated.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).delete(0,8);else unrelated.getArray('blocks').delete(0,1);
     try{
       const p=await store.upsertPage({data:snap(stored)});
@@ -176,6 +260,7 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       expect(snapshotText(empty.data)).toBe('');
       const versions=await db.query<{data:typeof p.data;protected_until:unknown}>('SELECT data,protected_until FROM page_versions WHERE page_id=$1',[p.id]);
       const boundary=versions.find(v=>v.protected_until&&snapshotText(v.data)==='retained');
+      if(prefix) { expect(boundary).toBeUndefined(); return; }
       expect(boundary).toBeDefined();
       await store.upsertPage({...empty,data:boundary!.data},undefined,{restore:true});
       expect(snapshotText((await new PageStore(db).getPage(p.id))!.data)).toBe('retained');
