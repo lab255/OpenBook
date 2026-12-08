@@ -2649,26 +2649,16 @@ export class PageStore {
     // per-block verified authorship (OB-170), so attribution travels with the
     // snapshot through any later sync.
     await this.assertRowHostLiveTx(tx, id);
-    // Lock before interpreting a base revision or merging CRDT history. Keep the
-    // legacy EditorJS path unchanged when no concurrency token was supplied.
-    let revisioned = input.expectedRev !== undefined || !!input.data?.blockdoc || input.replace === true || captureMode === 'force';
-    let prior = await tx.query<PageRow>(revisioned
-      ? 'SELECT * FROM pages WHERE id = $1 FOR UPDATE'
-      : 'SELECT data FROM pages WHERE id = $1', [id]);
-    if (!revisioned && prior[0] && parseSnapshot(prior[0].data).blockdoc && !input.data?.blockdoc) {
-      // A pre-block-editor writer is an explicit compatibility replacement,
-      // never an invisible loss of the binary base. Re-read under the row lock.
-      revisioned = true;
-      prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
-    }
-    if (revisioned && prior.length === 0) {
-      // FOR UPDATE cannot lock an absent row. Serialize competing first saves,
-      // then re-read after the creator commits; existing-page writes need no advisory lock.
+    // Every content writer participates in the same epoch/history decision,
+    // including legacy EditorJS pages before their first binary checkpoint.
+    let prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
+    if (prior.length === 0) {
+      // FOR UPDATE cannot lock an absent row. Serialize competing first saves.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
       prior = await tx.query<PageRow>('SELECT * FROM pages WHERE id = $1 FOR UPDATE', [id]);
     }
     if (prior[0]?.deleted_at != null) throw new PageTrashedError();
-    const priorPage = prior.length && revisioned ? pageFromRow(prior[0]) : null;
+    const priorPage = prior.length ? pageFromRow(prior[0]) : null;
     if (input.expectedRev !== undefined && (!Number.isSafeInteger(input.expectedRev) || input.expectedRev <= 0)) {
       throw new HTTPException(400, {message: 'expectedRev must be a positive safe integer'});
     }
@@ -2711,7 +2701,10 @@ export class PageStore {
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
       finally { validate.destroy(); }
     }
-    const replacementRequested = captureMode === 'force' || input.replace === true || legacyBinary;
+    // EditorJS has no shared binary base to patch. A changed legacy snapshot is
+    // a visible replacement even before the page has ever held a binary doc.
+    const legacyJson = !!priorData && !incoming.blockdoc;
+    const replacementRequested = captureMode === 'force' || input.replace === true || legacyBinary || legacyJson;
     // A restore of identical projected content must retain the live CRDT base.
     // Audit metadata and encoding history do not constitute a content change.
     const contentKey = (snapshot: PageSnapshot) => {
@@ -2726,7 +2719,7 @@ export class PageStore {
     };
     const sameContent = replacementRequested && priorData && contentKey(priorData) === contentKey(incoming);
     const replacement = replacementRequested && !sameContent;
-    if (legacyBinary && replacement) captureMode = 'force';
+    if ((legacyBinary || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
     if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
     let content = sameContent ? priorData! : legacyBinary ? incoming : priorPage
       ? mergePageContent(priorPage, incoming, replacement)

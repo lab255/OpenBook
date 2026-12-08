@@ -1,4 +1,4 @@
-import {keyedJsonFuzz, projectionUnionFuzz, movedSubtreeParity, priorJsonSeedRace} from './testUtils/pageRevisionReviewScenarios';
+import {keyedJsonFuzz, projectionUnionFuzz, movedSubtreeParity, priorJsonSeedRace, legacyJsonFirstBinaryRace} from './testUtils/pageRevisionReviewScenarios';
 import {expect, test} from 'vitest';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
 import {jsonCasRace, mirrorCheckpointRace, revisionCost, revisionFuzz} from './testUtils/pageRevisionScenarios';
@@ -17,6 +17,7 @@ test.skipIf(!url)('Postgres revisions serialize concurrent commits, union delete
     const writes = await Promise.all(participants.map((db, i) => new PageStore(db).upsertPage({...page, name: `writer${i}`})));
     expect(writes.map(p => p.rev).sort()).toEqual([2, 3, 4, 5]);
     expect((await store.getPage(page.id))?.rev).toBe(5);
+    await legacyJsonFirstBinaryRace(fixture.db, participants.slice(0,2));
     await priorJsonSeedRace(fixture.db, participants.slice(0,2));
     await mirrorCheckpointRace(fixture.db, participants.slice(0, 2));
     await jsonCasRace(fixture.db, participants.slice(0, 2));

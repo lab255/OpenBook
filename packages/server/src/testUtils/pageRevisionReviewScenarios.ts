@@ -156,3 +156,42 @@ export async function priorJsonSeedRace(db: Db, participants: Db[] = [db,db]): P
   const reused=await store.upsertPage({id:old.id,data:emptyPageSnapshot()});expect(reused.rev).toBeGreaterThan(Number(removed.rev));
   expect((await new PageStore(db).getPage(old.id))!.rev).toBe(reused.rev);
 }
+
+/** Legacy EditorJS remains a visible replacement, never an unfenced binary base. */
+export async function legacyJsonFirstBinaryRace(db:Db, participants:Db[]=[db,db]):Promise<void> {
+  const {appendTextToSnapshot}=await import('@book.dev/sdk');
+  const store=new PageStore(db);
+  for(const first of [0,1]) {
+    const legacy={...emptyPageSnapshot(),editorjs:{blocks:[{id:'a',type:'paragraph',data:{text:'base'}}]}};
+    const page=await store.upsertPage({data:legacy});
+    const local=createSeededDoc([{id:'a',type:'paragraph',text:'base'}],`mig-${page.id}`);
+    try {
+      blockText(findBlock(local,'a')!.block)!.insert(4,' local typing');
+      const tool=appendTextToSnapshot(legacy,'agent append');
+      const outcomes=await racePageWrites(participants,[{...page,data:tool,expectedRev:page.rev},{...page,data:snap(local),expectedRev:page.rev}],first);
+      if(first===0) {
+        expect(outcomes[0].status).toBe('fulfilled');
+        expect(outcomes[1]).toMatchObject({status:'rejected',reason:{reason:'stale-base'}});
+        const durable=(await new PageStore(db).getPage(page.id))!;
+        expect(durable.contentEpoch).toBe(durable.rev);
+        expect(JSON.stringify(durable.data)).toContain('agent append');
+        // This deliberately remains local until the user exports/reloads/reapplies.
+        expect(blockText(findBlock(local,'a')!.block)!.toString()).toBe('base local typing');
+      } else {
+        expect(outcomes[1].status).toBe('fulfilled');
+        expect(outcomes[0]).toMatchObject({status:'rejected',reason:{reason:'stale-base'}});
+        const fresh=(await store.getPage(page.id))!;
+        await store.upsertPage({...fresh,data:appendTextToSnapshot(fresh.data,'agent append'),expectedRev:fresh.rev});
+        const durable=(await new PageStore(db).getPage(page.id))!;
+        expect(JSON.stringify(durable.data)).toContain('agent append');expect(JSON.stringify(durable.data)).toContain('base local typing');
+      }
+    } finally {local.destroy();}
+  }
+  const data={...emptyPageSnapshot(),editorjs:{blocks:[{id:'a',type:'paragraph',data:{text:'same'}}]}};
+  const page=await store.upsertPage({data});
+  const renamed=await store.upsertPage({...page,name:'metadata only',expectedRev:page.rev});
+  expect(renamed.contentEpoch).toBe(page.contentEpoch);
+  await store.updateInstanceConfig({requireJsonRevision:true});
+  try {await expect(store.upsertPage({...renamed,data:appendTextToSnapshot(data,'legacy')})).rejects.toMatchObject({reason:'revision-required'});}
+  finally {await store.updateInstanceConfig({requireJsonRevision:false});}
+}

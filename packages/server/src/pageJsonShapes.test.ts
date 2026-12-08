@@ -74,3 +74,23 @@ test('JSON shape acceptance matches extracted main on create and update for ever
     process.stdout.write(JSON.stringify({probe:'JSON shape acceptance vs extracted main',catalogueTypes:BLOCK_TYPE_CATALOGUE.length,shapes:cases.length,paths:3,mainAccepted,headAccepted,regressions:0})+'\n');
   } finally {await Promise.all(dbs.map(db=>db.close()));}
 },240_000);
+
+// Actual pre-revision replacement path: the late first binary capture erases
+// the tool's EditorJS append. The upgraded path fences it (review scenarios).
+test('main control: legacy tool append is overwritten by a stale first binary capture',async()=>{
+  const {PageStore:MainStore}=await import('virtual:revision-main-store');
+  const {appendTextToSnapshot}=await import('@book.dev/sdk');
+  const {createSeededDoc,encodeSnapshot}=await import('../../ui/src/blockeditor/model');
+  const db=await PgliteDb.create('memory://'),store=new MainStore(db);
+  const doc=createSeededDoc([{id:'a',type:'paragraph',text:'base local typing'}],'legacy-control');
+  try {
+    await store.migrate();
+    const data={...emptyPageSnapshot(),editorjs:{blocks:[{id:'a',type:'paragraph',data:{text:'base'}}]}};
+    const page=await store.upsertPage({data});
+    await store.upsertPage({...page,data:appendTextToSnapshot(data,'agent append')});
+    await store.upsertPage({...page,data:{...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeSnapshot(doc)}});
+    const durable=(await store.getPage(page.id))!;
+    expect(JSON.stringify(durable.data)).toContain('base local typing');
+    expect(JSON.stringify(durable.data)).not.toContain('agent append');
+  } finally {doc.destroy();await db.close();}
+});

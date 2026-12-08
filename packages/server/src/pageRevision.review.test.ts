@@ -190,3 +190,7 @@ test('R6 trusted apply route retains history epoch while a peer capture is in fl
     expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('peer base applied');
   } finally {base.destroy();peer.destroy();}
 });
+
+test('KNOWN VIOLATION C5-SEED-CONFLICT R4 legacy EditorJS tool and first binary capture, both forced orders and reload',async()=>{
+  const {legacyJsonFirstBinaryRace}=await import('./testUtils/pageRevisionReviewScenarios');await legacyJsonFirstBinaryRace(db);
+});

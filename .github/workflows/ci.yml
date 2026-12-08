@@ -108,12 +108,12 @@ jobs:
         run: pnpm --filter @book.dev/ui exec vitest run src/blockeditor/__tests__/saver.acceptance.test.ts src/blockeditor/__tests__/saver.transport.test.ts --maxWorkers=2
       - name: Fetch pinned main for JSON input acceptance oracle
         run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210
+      - name: Build MCP dependency for real-route projection tests
+        run: pnpm --filter @book.dev/mcp run build
       - name: Large revisioned page-write corpus (PGlite)
         env:
           OPENBOOK_VERIFY_LARGE: "1"
         run: pnpm --filter @book.dev/server exec vitest run src/pageRevision.test.ts src/pageRevision.review.test.ts src/pageContent.test.ts src/pageJsonShapes.test.ts --maxWorkers=1
-      - name: Build MCP dependency for real-route projection tests
-        run: pnpm --filter @book.dev/mcp run build
       - name: Server/client projection and binary reload parity
         run: pnpm --filter @book.dev/server exec vitest run src/blockProjection.conformance.test.ts src/blockIdentity.conformance.test.ts src/blockSequences.conformance.test.ts src/projectionParity.test.ts src/projectionPersistence.test.ts src/projectionRefresh.test.ts --maxWorkers=1
 
