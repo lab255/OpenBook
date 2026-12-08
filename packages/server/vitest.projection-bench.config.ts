@@ -18,4 +18,4 @@ const merged=mergeConfig(config,defineConfig({
   test:{testTimeout:120000},
 }));
 // mergeConfig concatenates include arrays; never run the whole server suite.
-export default {...merged,test:{...merged.test,include:['src/projectionRefresh.bench.ts']}};
+export default {...merged,test:{...merged.test,include:['src/projectionRefresh.diagnostic.ts']}};
