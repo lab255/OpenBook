@@ -11,7 +11,7 @@ import {drainSnapshot, latch, mirrorInternals} from './testUtils/mirrorDrain';
 for (const durableEnqueue of [false, true]) {
   for (const equalStamp of [false, true]) {
     for (const closeFirst of [false, true]) {
-      test(`${equalStamp && !durableEnqueue ? 'KNOWN VIOLATION M3-BUDGET-DEFER' : 'M3 budget deferral recovers'}: durableEnqueue=${durableEnqueue}, equalStamp=${equalStamp}, closeFirst=${closeFirst}`, async () => {
+      test(`${equalStamp && !durableEnqueue ? 'KNOWN VIOLATION M3-SHUTDOWN-DEFER' : 'M3 budget deferral recovers'}: durableEnqueue=${durableEnqueue}, equalStamp=${equalStamp}, closeFirst=${closeFirst}`, async () => {
         const dir = await mkdtemp(join(tmpdir(), 'mirror-budget-'));
         let db = await PgliteDb.create(join(dir, 'db'));
         let store = new PageStore(db);
@@ -84,7 +84,7 @@ for (const durableEnqueue of [false, true]) {
           try {
             const disk = bookHtmlToPage(await readFile(path, 'utf8'))!;
             if (equalStamp && !durableEnqueue) {
-              expect(JSON.stringify(disk.data), 'M3-BUDGET-DEFER disappeared: convert this residual guard').not.toContain('last-accepted');
+              expect(JSON.stringify(disk.data), 'M3-SHUTDOWN-DEFER disappeared: convert this residual guard').not.toContain('last-accepted');
             } else expect(JSON.stringify(disk.data)).toContain('last-accepted');
           } finally {await boot.close();}
         } finally {
@@ -96,4 +96,46 @@ for (const durableEnqueue of [false, true]) {
       }, 60_000);
     }
   }
+}
+
+for (const equalStamp of [false, true]) {
+  test(`${equalStamp ? 'KNOWN VIOLATION M3-SHUTDOWN-DEFER' : 'shutdown I/O deferral recovers'}: ENOSPC blocks file and journal, equalStamp=${equalStamp}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mirror-io-defer-'));
+    let db = await PgliteDb.create(join(dir, 'db'));
+    let store = new PageStore(db);
+    await store.migrate();
+    const out = join(dir, 'book');
+    let mirror: BookMirror | undefined;
+    try {
+      const page = await store.upsertPage({name: 'Disk', data: drainSnapshot('base')});
+      mirror = await BookMirror.create({store, dir: out, watch: false, writeDebounceMs: 60_000});
+      const internal = mirrorInternals(mirror);
+      const journal = JSON.parse(await readFile(join(out, '.openbook-mirror.json'), 'utf8'));
+      const path = join(out, journal.index[page.id].path);
+      await store.upsertPage({id: page.id, name: 'Disk', data: drainSnapshot('accepted')});
+      // Controlled stamp is the only way boot cannot infer the committed change.
+      await db.query('UPDATE pages SET updated_at = $2 WHERE id = $1', [page.id,
+        equalStamp ? journal.index[page.id].updatedAt
+          : new Date(Date.parse(journal.index[page.id].updatedAt) + 1000).toISOString()]);
+      internal.atomicWrite = async () => {throw Object.assign(new Error('disk full'), {code: 'ENOSPC'});};
+      mirror.enqueueWrite(page.id);
+      await internal.statePersist;
+      await mirror.close();
+      expect(internal.pending.has(page.id)).toBe(true);
+      expect(JSON.stringify(bookHtmlToPage(await readFile(path, 'utf8'))!.data)).toContain('base');
+      await store.close();
+      db = await PgliteDb.create(join(dir, 'db'));
+      store = new PageStore(db);
+      expect(JSON.stringify((await store.getPage(page.id))!.data)).toContain('accepted');
+      const boot = await BookMirror.create({store, dir: out, watch: false});
+      try {
+        const disk = JSON.stringify(bookHtmlToPage(await readFile(path, 'utf8'))!.data);
+        expect(disk).toContain(equalStamp ? 'base' : 'accepted');
+      } finally {await boot.close();}
+    } finally {
+      if (mirror && !mirrorInternals(mirror).closed) await mirror.close();
+      await store.close();
+      await rm(dir, {recursive: true, force: true});
+    }
+  }, 60_000);
 }

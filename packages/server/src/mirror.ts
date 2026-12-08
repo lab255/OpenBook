@@ -24,6 +24,12 @@ import {
 import {DirLock, DirLockedError, type DirLockInfo} from './dirLock';
 import type {PageStore} from './store';
 
+/** One enqueue generation with volatile retry state (journal format stays v1). */
+interface PendingEntry {
+  op: 'write' | 'delete';
+  retry?: {attempts: number; at: number; reason: string};
+}
+
 /** What the mirror last wrote for a page — drives dedup + own-write filtering. */
 interface IndexEntry {
   /** Path relative to the mirror root. */
@@ -235,7 +241,7 @@ export class BookMirror {
 
   private index = new Map<string, IndexEntry>();
   // Object identity is the enqueue generation; a same-op re-enqueue is new work.
-  private pending = new Map<string, {op: 'write' | 'delete'}>();
+  private pending = new Map<string, PendingEntry>();
   /** Hash of the runtime bundle we last wrote (mirrors {@link MirrorState.runtimeHash}). */
   private runtimeHash: string | null = null;
   /**
@@ -257,6 +263,7 @@ export class BookMirror {
   private pendingRuntimeHash: string | null | undefined = undefined;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
+  private flushAt = 0;
   private statePersist: Promise<void> = Promise.resolve();
   private watchers: FSWatcher[] = [];
   private importTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -502,23 +509,25 @@ export class BookMirror {
    * Guard a pending write against the active budget **before** touching disk (so
    * a trip never leaves a `.tmp` orphan). Advances the tumbling writes/bytes
    * window and throws {@link WriteBudgetError} when a dimension is exceeded,
-   * after logging a warning. No-op when the budget is off.
+   * without consuming the rejected reservation. The caller reports the failure.
+   * No-op when the budget is off.
    */
   private checkWriteBudget(bytes: number): void {
     const b = this.budget;
     if (!b || (b.writes === null && b.bytes === null)) return;
     const now = Date.now();
     if (now - this.window.start > b.intervalMs) this.window = {start: now, writes: 0, bytes: 0};
-    this.window.writes += 1;
-    this.window.bytes += bytes;
-    if (b.writes !== null && this.window.writes > b.writes) {
-      this.log(`book mirror: WRITE BUDGET TRIPPED — ${this.window.writes} writes in ${b.intervalMs}ms (limit ${b.writes})`);
-      throw new WriteBudgetError('writes', this.window.writes, b.writes, `${b.intervalMs}ms window`);
+    const writes = this.window.writes + 1;
+    const totalBytes = this.window.bytes + bytes;
+    if (b.writes !== null && writes > b.writes) {
+      throw new WriteBudgetError('writes', writes, b.writes, `${b.intervalMs}ms window`);
     }
-    if (b.bytes !== null && this.window.bytes > b.bytes) {
-      this.log(`book mirror: WRITE BUDGET TRIPPED — ${this.window.bytes} bytes in ${b.intervalMs}ms (limit ${b.bytes})`);
-      throw new WriteBudgetError('bytes', this.window.bytes, b.bytes, `${b.intervalMs}ms window`);
+    if (b.bytes !== null && totalBytes > b.bytes) {
+      throw new WriteBudgetError('bytes', totalBytes, b.bytes, `${b.intervalMs}ms window`);
     }
+    // Reserve only admitted writes. atomicWrite refunds failed filesystem I/O.
+    this.window.writes = writes;
+    this.window.bytes = totalBytes;
   }
 
   /**
@@ -565,57 +574,81 @@ export class BookMirror {
   }
 
   private scheduleFlush(): void {
-    if (this.flushTimer) return;
+    if (this.closed || this.pending.size === 0) return;
+    const now = Date.now();
+    let at = Infinity;
+    for (const entry of this.pending.values()) {
+      at = Math.min(at, entry.retry?.at ?? now + this.writeDebounceMs);
+    }
+    if (this.flushTimer && this.flushAt <= at) return;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushAt = at;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
-      // A budget trip (ER-2) rejects this drain; on the timer-driven write-through
-      // path there is no awaiter, so catch-log it (like the import path) rather than
-      // let it surface as an unhandled promise rejection that could crash the host.
-      void this.flush().catch((err) => this.log(`book mirror: scheduled flush failed: ${String(err)}`));
-    }, this.writeDebounceMs);
+      // Per-entry transitions are logged by drain. Explicit flush still rejects.
+      void this.startFlush(false).catch(() => undefined);
+    }, Math.max(0, at - now));
   }
 
-  /** Drain the journal: write/delete every pending page. Safe to call anytime. */
+  /** Explicit callers request an immediate attempt, bypassing retry backoff. */
   async flush(): Promise<void> {
-    // Coalesce concurrent callers onto one in-flight drain.
+    return this.startFlush(true);
+  }
+
+  private startFlush(force: boolean): Promise<void> {
     if (this.flushing) return this.flushing;
-    this.flushing = this.drain().finally(() => {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    this.flushing = this.drain(force).finally(() => {
       this.flushing = null;
+      this.scheduleFlush();
     });
     return this.flushing;
   }
 
-  private async drain(): Promise<void> {
-    // Defense-in-depth (ER-5 review): once torn down, never touch disk again — an
-    // orphaned/stray flush (e.g. a timer that outlived a failed create()) must be a
-    // no-op rather than write-through with no lock held. close()'s own final drain
-    // sets `closing` to bypass this.
+  private async drain(force = true): Promise<void> {
     if (this.closed && !this.closing) return;
-    // Retire only the exact enqueue consumed by a successful attempt. Re-enqueues
-    // during getPage/file I/O survive, even when their operation is still 'write'.
-    // A failed page waits for the next drain rather than spinning in this one.
     const failed = new Set<string>();
+    let budgetError: WriteBudgetError | undefined;
     while (this.pending.size > 0) {
-      const batch = [...this.pending].filter(([id]) => !failed.has(id));
+      const batch = [...this.pending].filter(([id, entry]) =>
+        !failed.has(id) && (force || !entry.retry || entry.retry.at <= Date.now()));
       if (batch.length === 0) break;
+      let changed = false;
       for (const [pageId, entry] of batch) {
         if (this.pending.get(pageId) !== entry) continue;
         try {
           if (entry.op === 'delete') await this.deletePageFile(pageId);
           else await this.writePageFile(pageId);
           if (this.pending.get(pageId) === entry) this.pending.delete(pageId);
+          // File/index may have changed even if a newer enqueue replaced entry.
+          changed = true;
+          if (entry.retry) this.log(`book mirror: recovered ${entry.op} ${pageId}`);
         } catch (err) {
-          // A budget trip remains a circuit breaker, but must not erase work.
-          if (err instanceof WriteBudgetError) throw err;
           failed.add(pageId);
-          this.log(`book mirror: failed to ${entry.op} ${pageId}: ${String(err)}`);
+          const budget = err instanceof WriteBudgetError;
+          if (budget) budgetError ??= err;
+          const reason = budget ? `budget:${err.dimension}`
+            : err && typeof err === 'object' && 'code' in err ? String(err.code) : String(err);
+          const previous = entry.retry;
+          const attempts = (previous?.attempts ?? 0) + 1;
+          const delay = Math.min(30_000, Math.max(1, this.writeDebounceMs) * 2 ** Math.min(attempts - 1, 20));
+          let at = Date.now() + delay;
+          if (budget && this.budget) {
+            at = Math.max(at, this.window.start + this.budget.intervalMs + 1);
+          }
+          entry.retry = {attempts, at, reason};
+          if (previous?.reason !== reason) {
+            const label = budget ? 'scheduled flush failed; deferred' : 'failed to';
+            this.log(`book mirror: ${label} ${entry.op} ${pageId}: ${String(err)}`);
+          }
         }
       }
-      await this.persistState();
+      // Backoff is volatile; unchanged failed attempts need no journal rewrite.
+      if (changed) await this.persistState();
     }
-    // Retry transient failures without requiring another DB write. Shutdown
-    // cancels timers; any failed final attempt stays journaled for the next boot.
-    if (failed.size > 0 && !this.closed) this.scheduleFlush();
+    // A blocked entry never prevents the other entries from being attempted.
+    if (budgetError) throw budgetError;
   }
 
   // ── DB → disk ────────────────────────────────────────────────────────────────
@@ -728,8 +761,18 @@ export class BookMirror {
     const bytes = Buffer.byteLength(content, 'utf8');
     this.checkWriteBudget(bytes);
     const tmp = `${abs}.${randomUUID()}.tmp`;
-    await writeFile(tmp, content, 'utf8');
-    await rename(tmp, abs); // atomic on the same filesystem
+    const reservedWindow = this.window;
+    try {
+      await writeFile(tmp, content, 'utf8');
+      await rename(tmp, abs); // atomic on the same filesystem
+    } catch (err) {
+      if (this.budget && (this.budget.writes !== null || this.budget.bytes !== null)) {
+        reservedWindow.writes -= 1;
+        reservedWindow.bytes -= bytes;
+      }
+      await rm(tmp, {force: true}).catch(() => undefined);
+      throw err;
+    }
     this.writeCount += 1;
     this.bytesWritten += bytes;
     this.renameCount += 1;
@@ -937,15 +980,21 @@ export class BookMirror {
     this.closing = true;
     this.teardown();
     try {
+      const joined = this.flushing;
+      if (joined) {
+        try {await joined;} catch (err) {
+          if (!(err instanceof WriteBudgetError)) throw err;
+        }
+      }
+      // Joining a flight is not a final attempt: it may already have skipped a
+      // failed page. Ignore backoff once after that flight settles.
       try {
         await this.flush();
       } catch (err) {
         if (!(err instanceof WriteBudgetError)) throw err;
-        // Explicit flush callers still see the circuit breaker. Shutdown keeps
-        // its best-effort contract: retain the entry, log the deferral, release
-        // the lock. A budget can also prevent the journal write; reconcile then
-        // remains the fallback (equal-stamp recovery is a known residual).
-        this.log(`book mirror: shutdown deferred pending work after write budget: ${String(err)}`);
+      }
+      if (this.pending.size > 0) {
+        this.log('book mirror: shutdown deferred pending work after final attempt');
       }
       await this.statePersist;
     } finally {

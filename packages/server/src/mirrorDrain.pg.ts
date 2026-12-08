@@ -31,6 +31,8 @@ describe.skipIf(url === null)('M3-drain with independent Postgres sessions', () 
       test(`${action}, writerFirst=${writerFirst}, fresh connection and file boot`, () =>
         fixture(f => drainRace(f, {writerFirst, action})), 120_000);
     }
+    test(`F3 final shutdown retry succeeds before boot, writerFirst=${writerFirst}`, () =>
+      fixture(f => failureRace(f, {writerFirst, shutdown: true, recoverOnClose: true})), 120_000);
     for (const shutdown of [false, true]) {
       test(`failed write, shutdown=${shutdown}, writerFirst=${writerFirst}`, () =>
         fixture(f => failureRace(f, {writerFirst, shutdown})), 120_000);

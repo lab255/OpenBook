@@ -2,7 +2,8 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {expect} from 'vitest';
 import {bookHtmlToPage, type PageSnapshot} from '@book.dev/sdk';
-import {BookMirror, WriteBudgetError} from '../mirror';
+import {BookMirror} from '../mirror';
+import {mainMirrorDrain} from './fixtures/mainMirrorDrain';
 import type {PageStore} from '../store';
 
 export const drainSnapshot = (text: string): PageSnapshot => ({
@@ -29,30 +30,41 @@ interface Internal {
 }
 export const mirrorInternals = (mirror: BookMirror) => mirror as unknown as Internal;
 
-/** Main a99c1acb drain, retained as a differential/mutation baseline.
- * Only adaptation: entry.op unwraps head's in-memory representation. The loop,
- * error behavior and unconditional retire match main; real filesystem/store I/O
- * is unchanged. This baseline is intentionally NOT used by production.
- */
+export interface MainDrainReceiver {
+  closed: boolean;
+  closing: boolean;
+  pending: {
+    readonly size: number;
+    entries(): IterableIterator<[string, 'write' | 'delete']>;
+    delete(id: string): boolean;
+  };
+  writePageFile(id: string): Promise<void>;
+  deletePageFile(id: string): Promise<void>;
+  persistState(): Promise<void>;
+  log(message: string): void;
+}
+
+/** Adapt only pending's representation; execute the extracted main method. */
 export async function legacyDrain(this: Internal): Promise<void> {
-  if (this.closed && !this.closing) return;
-  while (this.pending.size > 0) {
-    const batch = [...this.pending];
-    for (const [id, entry] of batch) {
-      try {
-        if (entry.op === 'delete') await this.deletePageFile(id);
-        else await this.writePageFile(id);
-      } catch (error) {
-        if (error instanceof WriteBudgetError) {
-          this.pending.delete(id);
-          throw error;
-        }
-        this.log(`book mirror: failed to ${entry.op} ${id}: ${String(error)}`);
-      }
-      this.pending.delete(id);
-    }
-    await this.persistState();
-  }
+  await mainMirrorDrain.call(mainReceiver(this));
+}
+
+function mainReceiver(receiver: Internal): MainDrainReceiver {
+  return {
+    get closed() {return receiver.closed;},
+    get closing() {return receiver.closing;},
+    pending: {
+      get size() {return receiver.pending.size;},
+      *entries() {
+        for (const [id, entry] of receiver.pending) yield [id, entry.op] as [string, 'write' | 'delete'];
+      },
+      delete: id => receiver.pending.delete(id),
+    },
+    writePageFile: id => receiver.writePageFile(id),
+    deletePageFile: id => receiver.deletePageFile(id),
+    persistState: () => receiver.persistState(),
+    log: message => receiver.log(message),
+  };
 }
 
 export interface RaceFixture {
@@ -143,7 +155,7 @@ export async function drainRace(f: RaceFixture, options: {
   }
 }
 
-export async function failureRace(f: RaceFixture, options: {shutdown: boolean; writerFirst: boolean}) {
+export async function failureRace(f: RaceFixture, options: {shutdown: boolean; writerFirst: boolean; recoverOnClose?: boolean}) {
   const page = await f.store.upsertPage({name: 'Retry', data: drainSnapshot('R')});
   const mirror = await BookMirror.create({store: f.store, dir: f.dir, watch: false, writeDebounceMs: 20});
   const internal = mirrorInternals(mirror);
@@ -166,7 +178,9 @@ export async function failureRace(f: RaceFixture, options: {shutdown: boolean; w
   internal.atomicWrite = async (file, bytes) => {
     if (file === path) {
       attempts++;
-      if (attempts === 1) throw new Error('injected transient file failure');
+      if (attempts === 1 || (options.shutdown && !options.recoverOnClose)) {
+        throw new Error('injected file failure');
+      }
       retry.release();
       await allowRetry.promise;
     }
@@ -181,18 +195,24 @@ export async function failureRace(f: RaceFixture, options: {shutdown: boolean; w
       if (!options.writerFirst) await resume.promise;
       await f.writer.upsertPage({id: page.id, name: 'Retry', data: drainSnapshot('W')});
       mirror.enqueueWrite(page.id);
-      if (options.shutdown) closing = mirror.close();
+      if (options.shutdown) {
+        if (options.recoverOnClose) allowRetry.release();
+        closing = mirror.close();
+      }
       changed.release();
     })();
     await Promise.all([flight, writer]);
     await closing;
     if (!options.shutdown) await retry.promise;
-    expect(internal.pending.has(page.id)).toBe(true);
+    expect(internal.pending.has(page.id)).toBe(!options.recoverOnClose);
     const journal = JSON.parse(await readFile(join(f.dir, '.openbook-mirror.json'), 'utf8'));
-    expect(journal.pending[page.id]).toBe('write');
-    if (options.shutdown) {
-      // Closed mirrors accept no more work. Boot, not a hidden timer, retries.
-      expect(attempts).toBe(1);
+    expect(journal.pending[page.id]).toBe(options.recoverOnClose ? undefined : 'write');
+    if (options.recoverOnClose) {
+      expect(attempts).toBe(2);
+      expect(JSON.stringify(bookHtmlToPage(await readFile(path, 'utf8'))!.data)).toContain('W');
+    } else if (options.shutdown) {
+      // Both the joined flight and shutdown final attempt fail; boot retries.
+      expect(attempts).toBe(2);
       mirror.enqueueDelete(page.id);
       expect(internal.pending.get(page.id)?.op).toBe('write');
     } else {
