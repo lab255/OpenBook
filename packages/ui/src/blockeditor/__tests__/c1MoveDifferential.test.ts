@@ -313,3 +313,8 @@ test('R6 clone provenance instrumentation preserves model results',async()=>{
     expect(b.kept).toEqual(a.kept);expect(b.errors).toEqual(a.errors);
   }
 });
+
+test('clone tracing plugin supplies per-clone evidence',()=>{
+  expect(typeof head.c1CloneSource).toBe('function');
+  expect(typeof (head as Model).c1TakeClones).toBe('function');
+});

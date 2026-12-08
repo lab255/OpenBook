@@ -32,8 +32,9 @@
   },
   "limits": [
     "Finite generated corpus, not an unbounded proof of all Yjs states.",
-    "JSONB object-key serialization is not byte-preserving; exact wire comparison is between projectors of the same Yjs state, structural equality after DB round-trip.",
-    "No bulk migration of stored JSON; raw binary remains authoritative for recoverable strokes."
+    "Canonical key-sorted JSON equality across instances, reloads, delivery orders and JSONB; exact binary equality only before/after pure reads of one instance.",
+    "No bulk migration; recognized old table JSON refreshes silently on first write. Main crashed before server persistence of any canvas.",
+    "Existing W2-PUBLISH notifications/search invalidation remain on no-op apply; one mirror rewrite corrects table order."
   ],
   "serverAdjacent": {
     "files": 6,
@@ -48,5 +49,35 @@
     "toggle",
     "table",
     "row"
-  ]
+  ],
+  "frozenReferencesInCI": true,
+  "upgradeRegression": {
+    "mutationFailed": 4,
+    "mutationPassed": 2,
+    "persistenceTestsPassed": 15
+  },
+  "reviewProjectionMediansMs": {
+    "serverOrdinary": [
+      2.69,
+      2.31
+    ],
+    "server400RowTable300Strokes": [
+      5.33,
+      7.21
+    ],
+    "clientOrdinary": [
+      2.13,
+      2.57
+    ],
+    "clientLargeTable": [
+      8.87,
+      4.72
+    ]
+  },
+  "threeReplicaTimeout": {
+    "ciObservedMs": 5261,
+    "timeoutMs": 30000,
+    "localMainMs": 1205,
+    "localHeadMs": 1109
+  }
 }

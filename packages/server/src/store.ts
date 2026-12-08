@@ -1,3 +1,4 @@
+import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
 import * as Y from 'yjs';
@@ -2640,8 +2641,24 @@ export class PageStore {
     const prior = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1', [id]);
     await this.assertRowHostLiveTx(tx, id);
     if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
-    const priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
-    const stamped = stampSnapshotMtimes(priorData, input.data ?? EMPTY_SNAPSHOT, new Date().toISOString());
+    let priorData = prior.length > 0 ? parseSnapshot(prior[0].data) : null;
+    if (priorData && refreshProjection(priorData) !== priorData) {
+      // Only the format-migration case takes this lock. Recheck after locking so
+      // a concurrent genuine save cannot be overwritten by a stale refresh.
+      const locked = await tx.query<PageRow>('SELECT data FROM pages WHERE id = $1 FOR UPDATE', [id]);
+      priorData = locked.length ? parseSnapshot(locked[0].data) : null;
+      if (priorData) {
+        const refreshed = refreshProjection(priorData);
+        if (refreshed !== priorData) {
+          // Content order is corrected, but this is not a user revision: retain
+          // updated_at, mtimes and verified authors, and capture no history.
+          await tx.query('UPDATE pages SET data = $2::jsonb WHERE id = $1 AND deleted_at IS NULL', [id, JSON.stringify(refreshed)]);
+          priorData = refreshed;
+        }
+      }
+    }
+    const incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
+    const stamped = stampSnapshotMtimes(priorData, incoming, new Date().toISOString());
     const data = authorsByBlock
       ? stampSnapshotAuthorsPerBlock(priorData, stamped, authorsByBlock)
       : stampSnapshotAuthors(priorData, stamped, authoredSubject(author));

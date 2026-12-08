@@ -6,7 +6,8 @@ import {encodeSnapshot,type BlockJSON,type BlockDocSnapshot,type BlockMap} from 
 import {toHtml} from '@/export/toHtml';
 import type * as Model from '../model';
 test('R4 SDK projection equals the actual folded viewer over 300 fuzz documents including conflicts',async()=>{
-  const path='../model.ts?c1-viewer';const viewer=await import(path) as typeof Model;
+  const path='../model.ts?c1-viewer';const viewer=await import(path) as typeof Model & {c1ViewerFolded?:boolean};
+  expect(viewer.c1ViewerFolded, 'viewer specialization plugin must run').toBe(true);
   let conflicts=0;
   await runMoveFuzz(doc=>{
     const view=liveBlockIdentities(doc,{isArray:(x):x is Y.Array<unknown>=>x instanceof Y.Array,isMap:(x):x is Y.Map<unknown>=>x instanceof Y.Map});

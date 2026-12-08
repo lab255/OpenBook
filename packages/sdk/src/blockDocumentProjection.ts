@@ -23,6 +23,8 @@ export interface ProjectedDocumentBlock {
  * Never invokes identity repair or migrates a legacy table in the canonical doc.
  * Malformed facets degrade independently; original bytes remain recoverable. */
 export function projectBlockDocument(doc: Document, types: BlockProjectionTypes, options: {
+  /** Server upgrade recognition only: the pre-parity physical table format. */
+  physicalTableChildren?: boolean;
   identities?: ReturnType<typeof liveBlockIdentities>;
   projectProps?: (type: string, props: MapNode) => Record<string, unknown> | undefined;
 } = {}): ProjectedDocumentBlock[] {
@@ -55,7 +57,7 @@ export function projectBlockDocument(doc: Document, types: BlockProjectionTypes,
     const children = node.get('children');
     if (types.isArray(children)) {
       json.children = live.blocks(children).map(project);
-      if (json.type === 'table') json.children = projectTableChildren(json);
+      if (json.type === 'table' && !options.physicalTableChildren) json.children = projectTableChildren(json);
     }
     return json;
   };

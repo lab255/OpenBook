@@ -2,10 +2,12 @@ import {test, expect} from 'vitest';
 import * as Y from 'yjs';
 import {BLOCK_TYPE_CATALOGUE} from '@book.dev/sdk';
 import * as client from '@book.dev/ui/verification';
+import * as frozenServer from './testUtils/mainCollabPersist';
 import {docToBlocksJSON, encodeServerBlockDoc} from './collabPersist';
 
 type Model = typeof client;
-const wire = (value: unknown) => JSON.stringify(value);
+// Canonical JSON: object insertion order is not replicated; array order is.
+const wire = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const reload = (doc: Y.Doc) => {const fresh = new Y.Doc();Y.applyUpdate(fresh,Y.encodeStateAsUpdate(doc));return fresh;};
 
 /** Every catalogue type plus nested containers, a keyed table, and raw canvas
@@ -55,13 +57,14 @@ function edits(a:Y.Doc,b:Y.Doc,seed:number):void {
 
 test('projection differential: 3000 all-type documents, both concurrent delivery orders, aliases and persisted reload',async()=>{
   const count=Number(process.env.OPENBOOK_PROJECTION_SEEDS??3000);
-  let mainClient:Model|undefined, mainServer:typeof import('./collabPersist')|undefined;
+  const fixturePath=new URL('../../ui/src/blockeditor/model.ts',import.meta.url).pathname+'?projection-main';
+  let mainClient:Model=await import(fixturePath), mainServer:typeof frozenServer=frozenServer;
   if(process.env.OPENBOOK_PROJECTION_BASELINE==='1') {
     const modelPath=new URL('../../ui/src/blockeditor/projectionBaseline.gen.ts',import.meta.url).pathname;mainClient=await import(modelPath);
     const serverPath=new URL('./projectionBaseline.gen.ts',import.meta.url).pathname;mainServer=await import(serverPath);
   }
   const unregister=client.registerPropsProjection('canvas',client.projectCanvas);
-  const unregisterMain=mainClient?.registerPropsProjection('canvas',client.projectCanvas);
+  const unregisterMain=mainClient.registerPropsProjection('canvas',client.projectCanvas);
   let oldMismatches=0, checks=0, repairs=0;
   try {
     for(let seed=1;seed<=count;seed++) {
@@ -82,8 +85,8 @@ test('projection differential: 3000 all-type documents, both concurrent delivery
         expect(actual,`client seed ${seed}`).toBe(wire(client.docToJSON(canonical)));
         // Independent pre-sharing UI block serializer: does not call the SDK projector.
         expect(actual,`independent UI serializer seed ${seed}`).toBe(wire(client.rootBlocks(canonical).map(client.blockToJSON)));
-        if(mainClient)expect(actual,`actual main client seed ${seed}`).toBe(wire(mainClient.docToJSON(canonical)));
-        if(mainServer&&actual!==wire(mainServer.docToBlocksJSON(canonical)))oldMismatches++;
+        expect(actual,`actual main client seed ${seed}`).toBe(wire(mainClient.docToJSON(canonical)));
+        if(actual!==wire(mainServer.docToBlocksJSON(canonical)))oldMismatches++;
         if(expected)expect(actual,`delivery order seed ${seed}`).toBe(expected);expected=actual;
         const saved=encodeServerBlockDoc(canonical),fresh=new Y.Doc();Y.applyUpdate(fresh,Buffer.from(saved.update,'base64'));
         expect(wire(docToBlocksJSON(fresh)),`reload seed ${seed}`).toBe(actual);
@@ -93,8 +96,8 @@ test('projection differential: 3000 all-type documents, both concurrent delivery
       a.destroy();b.destroy();base.destroy();
     }
     expect(repairs).toBeGreaterThan(0);
-    if(mainServer)expect(oldMismatches).toBe(checks);
-    process.stdout.write(`PROJECTION_PARITY ${JSON.stringify({seeds:count,checks,types:BLOCK_TYPE_CATALOGUE.length,repairs,oldServerMismatches:mainServer?oldMismatches:null})}\n`);
+    expect(oldMismatches).toBe(checks);
+    process.stdout.write(`PROJECTION_PARITY ${JSON.stringify({seeds:count,checks,types:BLOCK_TYPE_CATALOGUE.length,repairs,oldServerMismatches:oldMismatches})}\n`);
   } finally {unregister();unregisterMain?.();}
 },300000);
 
@@ -105,4 +108,18 @@ test('shared projection preserves server degradation and does not write malforme
   const before=Y.encodeStateAsUpdate(doc);expect(wire(client.docToJSON(doc))).toBe(wire(docToBlocksJSON(doc)));
   expect(docToBlocksJSON(doc)).toEqual([{id:'a',type:'paragraph',text:[{t:'before'},{t:'after'}]}]);
   expect(Y.encodeStateAsUpdate(doc)).toEqual(before);doc.destroy();
+});
+
+
+test('unregistered canvas codec now emits the reader discriminator (declared client change)',async()=>{
+  const path=new URL('../../ui/src/blockeditor/model.ts',import.meta.url).pathname+'?projection-main';
+  const main:Model=await import(path),doc=fixture(1);
+  const id=`kind-${BLOCK_TYPE_CATALOGUE.findIndex(b=>b.type==='canvas')}`;
+  const old=(JSON.parse(wire(main.docToJSON(doc))) as ReturnType<Model['docToJSON']>).find(b=>b.id===id)!.props!.shapes as Record<string,Record<string,unknown>>;
+  const current=client.docToJSON(doc).find(b=>b.id===id)!.props!.shapes as Record<string,Record<string,unknown>>;
+  expect(old['variable-undefined'].pointArity).toBeUndefined();
+  expect(old['constant-undefined'].pointArity).toBeUndefined();
+  expect(current['variable-undefined'].pointArity).toBe(3);
+  expect(current['constant-undefined'].pointArity).toBe(2);
+  doc.destroy();
 });
