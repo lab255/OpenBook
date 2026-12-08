@@ -814,4 +814,4 @@ export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './
 export type {TrashPurgeResult} from './pageTrash';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';
 
-export {projectBlockDocument, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
+export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';

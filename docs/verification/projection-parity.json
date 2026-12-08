@@ -79,5 +79,13 @@
     "timeoutMs": 30000,
     "localMainMs": 1205,
     "localHeadMs": 1109
+  },
+  "refreshGate": {
+    "pairs": 3000,
+    "rewrites": 347,
+    "missed": 0,
+    "unsafe": 0,
+    "binaryDecodesForCorrectPage": 0,
+    "benchmark": "projection-refresh-cost.json"
   }
 }
