@@ -184,7 +184,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     const race = new WritePathRace(faults);
     const [db] = await fixture.participants(1);
     const writer = new PageStore(race.wrap(db!, {
-      actor: 'import', matches: /^SELECT id, name, data, database_id, parent_id, properties, created_at, updated_at,/,
+      actor: 'import', matches: /^SELECT id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,/,
       pause: async () => { race.release('read'); await race.wait('trashed'); },
     }));
     await runConcurrently([

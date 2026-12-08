@@ -1,6 +1,6 @@
 import {expect, test} from 'vitest';
 import {externalPgUrl, provisionPostgres} from './ledgerFixtureSeed';
-import {jsonCasRace, revisionCost, revisionFuzz} from './testUtils/pageRevisionScenarios';
+import {jsonCasRace, mirrorCheckpointRace, revisionCost, revisionFuzz} from './testUtils/pageRevisionScenarios';
 import {PageStore} from './store';
 import {emptyPageSnapshot} from '@book.dev/sdk';
 const url = externalPgUrl();
@@ -16,6 +16,7 @@ test.skipIf(!url)('Postgres revisions serialize concurrent commits, union delete
     const writes = await Promise.all(participants.map((db, i) => new PageStore(db).upsertPage({...page, name: `writer${i}`})));
     expect(writes.map(p => p.rev).sort()).toEqual([2, 3, 4, 5]);
     expect((await store.getPage(page.id))?.rev).toBe(5);
+    await mirrorCheckpointRace(fixture.db, participants.slice(0, 2));
     await jsonCasRace(fixture.db, participants.slice(0, 2));
     await revisionFuzz(fixture.db, process.env.OPENBOOK_VERIFY_LARGE ? 300 : 30, participants.slice(0, 2));
     await revisionCost(fixture.db);

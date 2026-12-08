@@ -22,18 +22,24 @@ const clone = (doc: Y.Doc) => { const next = new Y.Doc(); Y.applyUpdate(next, Y.
  * is submitted while that lock/mutex is held; PG waits on the row and PGlite on
  * its transaction mutex. Both orders are real overlapping operations. */
 export async function racePageWrites(dbs: Db[], inputs: PageInput[], first: number): Promise<PromiseSettledResult<StoredPage>[]> {
-  let locked!: () => void, submitted!: () => void;
+  return racePageOperations(dbs, first, (store, actor) => store.upsertPage(inputs[actor]));
+}
+
+export async function racePageOperations(dbs: Db[], first: number, operation: (store: PageStore, actor: number) => Promise<StoredPage>, pauseAfterWrite = false): Promise<PromiseSettledResult<StoredPage>[]> {
+  let locked!: () => void, submitted!: () => void, ready!: () => void;
+  const secondReady = new Promise<void>(resolve => { ready = resolve; });
   const firstLocked = new Promise<void>(resolve => { locked = resolve; });
   const secondSubmitted = new Promise<void>(resolve => { submitted = resolve; });
   let reachedRead = false, secondStarted = false;
   const stores = dbs.map((db, actor) => new PageStore({
     query: db.query.bind(db), close: async () => {},
     async begin(fn, options) {
-      if (actor !== first) { await firstLocked; secondStarted = true; submitted(); }
+      if (actor !== first) { ready(); await firstLocked; secondStarted = true; submitted(); }
+      else await secondReady;
       return db.begin(async tx => {
         const query: Db['query'] = async <T>(sql: string, params?: unknown[]): Promise<T[]> => {
           const rows = await tx.query<T>(sql, params);
-          if (actor === first && !reachedRead && sql === 'SELECT * FROM pages WHERE id = $1 FOR UPDATE') {
+          if (actor === first && !reachedRead && (pauseAfterWrite ? /^\s*(UPDATE pages SET|INSERT INTO pages)/.test(sql) : sql === 'SELECT * FROM pages WHERE id = $1 FOR UPDATE')) {
             reachedRead = true; locked(); await secondSubmitted;
           }
           return rows;
@@ -42,7 +48,7 @@ export async function racePageWrites(dbs: Db[], inputs: PageInput[], first: numb
       }, options);
     },
   }));
-  const result = await Promise.allSettled(stores.map((store, i) => store.upsertPage(inputs[i]).finally(() => { if (i === first) locked(); })));
+  const result = await Promise.allSettled(stores.map((store, i) => operation(store, i).finally(() => { if (i === first) locked(); })));
   expect(reachedRead, 'race must pause inside the first transaction').toBe(true);
   expect(secondStarted, 'second transaction must be submitted while the first holds its lock').toBe(true);
   return result;
@@ -125,5 +131,30 @@ export async function jsonCasRace(db: Db, participants: Db[] = [db, db]): Promis
     expect(fresh.rev).toBe(3);
     expect(snapshotText(fresh.data)).toContain('actor0'); expect(snapshotText(fresh.data)).toContain('actor1');
     doc.destroy();
+  }
+}
+
+
+/** Same foreign-import boundary as M6, with commit orders forced while a row
+ * write remains uncommitted. JSON-only mirror writes retain the M6 limitation. */
+export async function mirrorCheckpointRace(db: Db, participants: Db[] = [db, db]): Promise<void> {
+  const {snapshotText} = await import('@book.dev/sdk');
+  const store = new PageStore(db);
+  for (const binary of [true, false]) for (const first of [0, 1]) {
+    const live = revisionDoc(), external = revisionDoc();
+    (external.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0, 'external ');
+    const page = await store.upsertPage({data: snapshot(live)});
+    (live.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0, 'dirty ');
+    const imported = snapshot(external);
+    if (!binary) delete (imported.blockdoc as {update?: string}).update;
+    const results = await racePageOperations(participants, first, async (actorStore, actor) => actor === 0
+      ? (await actorStore.importBookPage({...page, data: imported}, '9999')).page
+      : (await actorStore.saveServerDoc(page.id, encodeServerBlockDoc(live), new Map()))!, true);
+    expect(results[0].status).toBe('fulfilled');
+    if (binary && first === 0) expect(results[1]).toMatchObject({status: 'rejected', reason: {reason: 'foreign-history'}});
+    else expect(results[1].status).toBe('fulfilled');
+    const reloaded = (await new PageStore(db).getPage(page.id))!;
+    expect(snapshotText(reloaded.data)).toBe(!binary && first === 0 ? 'dirty base 0' : 'external base 0');
+    live.destroy(); external.destroy();
   }
 }

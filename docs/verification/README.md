@@ -206,7 +206,7 @@ read the code before relying on them.
 | M3 | No committed write is missing from the mirror after any crash and reboot. | L1 clean restart only | L3 | Journal persistence is fire-and-forget and a failed drain clears its entry; recovery leans on reconcile. Crash points are untested. |
 | M4 | The mirror never reacts to its own writes, and a converged workspace performs zero disk writes. | L1 | L2 | |
 | M5 | `bookHtmlToPage(pageToBookHtml(p)) = p` for every page, including hostile text. | L1 examples | L3 | Suspected gap: `<!--` is not escaped in the JSON island. |
-| M6 | An external edit imported while a live collaboration document exists is not silently dropped. | L0, suspected | L3 | The import's update path bypasses the persister fence. |
+| M6 | An external edit imported while a live collaboration document exists is not silently dropped. | L0, suspected | L3 | JSON-only mirror imports still bypass the fence; foreign-binary imports survive but leave the persister retrying a refused old history. |
 
 ### 4.3 Collaboration (`C`)
 
@@ -327,7 +327,7 @@ shipped clients.
 | A7-ORDER-ORACLE (admitted) | An agent token whose move order names only pages it can read is refused (403) when a readable sibling would pass a sibling it cannot read. The refusal reveals that a hidden sibling exists under that parent and roughly where it sits. Kept so a token cannot reorder around pages it cannot read; pinned by `accessReorder.conformance.test.ts`. | Write-scope agent token with write access to a page under a parent that has a sibling it cannot read | #466 |
 | W3-PG | Two concurrent opposite moves create a cycle in the page tree. | External Postgres | VER-1 |
 | W8-CHECKPOINT | A collaboration checkpoint reverts a concurrent rename. | External Postgres with the server persister (default off) | VER-1 |
-| M6 | A collaboration checkpoint overwrites an imported external edit. | Server persister (default off) with a book directory | VER-2 |
+| M6 | A collaboration checkpoint overwrites a JSON-only imported edit; foreign-binary imports survive but leave a retrying cache. | Server persister (default off) with a book directory | VER-2 |
 | C6 | Deadlock between an idempotent transaction and a checkpoint or base load on PGlite; every database call hangs until restart. | Latent: needs the server persister and an `Idempotency-Key`, which no shipped client sends | VER-3 |
 | C1 projections | The server's JSON projection keeps physical table-row order and drops the canvas point-arity tag, so exports of server-persisted pages show wrong row order and lose pressure strokes. | Server persister (default off) | VER-4 |
 | W8-STAMP, W8-COALESCE, A7-MANAGED, C3 variants | Cosmetic, inconsistent or latent; see the cards. | — | — |

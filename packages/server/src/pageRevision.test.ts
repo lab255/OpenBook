@@ -230,3 +230,9 @@ test('KNOWN VIOLATION C5-EDITORJS-WRITE a revision-less EditorJS body visibly re
   expect(snapshotText((await new PageStore(db).getPage(first.id))!.data)).toBe('confirmed base 0');
   doc.destroy();
 });
+
+
+test('M6 foreign binary checkpoint refusal and KNOWN VIOLATION M6 JSON-only mirror import, both forced commit orders and reload', async () => {
+  const {mirrorCheckpointRace} = await import('./testUtils/pageRevisionScenarios');
+  await mirrorCheckpointRace(db);
+});

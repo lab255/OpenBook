@@ -243,22 +243,27 @@ describe('BlockPageDocument save checkpoint', () => {
       const base = await store.upsertPage({name: 'json-page', data: initial});
       const staleAgentWrite = appendTextToSnapshot(initial, 'agent addition', 'agent');
       let durable = initial;
+      let committed!: () => void;
+      let saved = new Promise<void>(resolve => { committed = resolve; });
       const onSave = vi.fn(async (snapshot: PageSnapshot) => {
         durable = (await store.upsertPage({id: base.id, name: base.name, data: snapshot})).data;
+        committed();
       });
       const onLoad = () => Promise.resolve(initial);
       const view = render(<BlockPageDocument pageId={base.id} onLoad={onLoad} onSave={onSave} />);
-      await waitFor(() => expect(loadedDoc).not.toBeNull());
+      await waitFor(() => { expect(loadedDoc).not.toBeNull(); expect(saverOptions).not.toBeNull(); });
+      vi.useFakeTimers();
       act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' user edit'); });
-      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-      await waitFor(() => expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); await saved; });
+      expect(onSave).toHaveBeenCalledTimes(1);
+      expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit');
       await expect(store.upsertPage({...base, data: staleAgentWrite, expectedRev: base.rev})).rejects.toBeInstanceOf(PageRevisionConflictError);
       const agent = await modifyPage({getPage: id => store.getPage(id), savePage: input => store.upsertPage(input)}, base.id,
         page => ({...page, data: appendTextToSnapshot(page.data, 'agent addition', 'agent')}));
       durable = agent.data;
       view.rerender(<BlockPageDocument pageId={base.id} onLoad={onLoad} onSave={onSave}
         incoming={{version: 1, data: agent.data}} />);
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
       const reload = decodeSnapshot((await store.readFresh(base.id))!.data.blockdoc as BlockDocSnapshot);
       try {
         expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base user edit');
@@ -267,15 +272,17 @@ describe('BlockPageDocument save checkpoint', () => {
         expect(blockText(findBlock(loadedDoc!, 'agent-0')!.block)!.toString()).toBe('agent addition');
         expect(blockText(findBlock(reload, 'agent-0')!.block)!.toString()).toBe('agent addition');
       } finally { reload.destroy(); }
+      saved = new Promise<void>(resolve => { committed = resolve; });
       act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(14, '!'); });
-      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
-      await waitFor(() => expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit!'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); await saved; });
+      expect(onSave).toHaveBeenCalledTimes(2);
+      expect((durable.blockdoc as BlockDocSnapshot).blocks[0].text?.[0].t).toBe('base user edit!');
       const afterTyping = decodeSnapshot((await store.readFresh(base.id))!.data.blockdoc as BlockDocSnapshot);
       try {
         expect(blockText(findBlock(afterTyping, 'agent-0')!.block)!.toString()).toBe('agent addition');
         expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe('base user edit!');
       } finally { afterTyping.destroy(); }
-    } finally { cleanup(); await store.close(); }
+    } finally { cleanup(); vi.useRealTimers(); await store.close(); }
   });
 
 });
