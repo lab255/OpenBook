@@ -5,7 +5,7 @@ interface MoveState {
   phase: ('check' | 'write' | 'done')[];
   allowed: boolean[];
 }
-export function moveRaceModel({serialized = false}: {serialized?: boolean} = {}): Model<MoveState> {
+export function moveRaceModel({serialized = true}: {serialized?: boolean} = {}): Model<MoveState> {
   return {
     name: `opposite-moves(serialized=${serialized})`,
     init: () => [{parent: [null, null], phase: ['check', 'check'], allowed: [false, false]}],

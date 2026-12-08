@@ -2885,7 +2885,7 @@ export class PageStore {
     const ok = await this.pageWriteTx(async (tx) => {
       await this.assertRowHostLiveTx(tx, id);
       if (parentId) await this.assertPageLiveTx(tx, parentId);
-      const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       if (exists.length === 0) return false;
 
       if (parentId !== null) {

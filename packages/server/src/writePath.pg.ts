@@ -250,7 +250,7 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     }
   });
 
-  test('KNOWN VIOLATION W3-PG opposite concurrent moves create a cycle', async () => {
+  test('W3-PG opposite concurrent moves preserve a forest', async () => {
     const setup = new PageStore(fixture.db);
     const pages = await Promise.all(['a', 'b'].map(name =>
       setup.upsertPage({name, data: emptyPageSnapshot()})));
@@ -261,13 +261,15 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
       matches: /^WITH RECURSIVE subtree AS .*SELECT id FROM subtree WHERE id = \$2\b/i,
       pause: () => race.meet(String(i), String(1 - i)),
     })));
-    await runConcurrently(stores.map((store, i) => () =>
-      store.movePage(pages[i]!.id, pages[1 - i]!.id, [])), faults);
+    const results = await runConcurrently(stores.map((store, i) => async () => {
+      try {return await store.movePage(pages[i]!.id, pages[1 - i]!.id, []);}
+      catch (error) {if ((error as {status?: number}).status === 409) return null; throw error;}
+    }), faults);
     observed(race, ['0', '1']);
     const fresh = new PageStore(fixture.db);
     const reloaded = await Promise.all(pages.map(page => fresh.getPage(page.id)));
-    const message = 'W3-PG fixed? Remove the registry row and assert at least one move is rejected.';
-    expect(reloaded.map(page => page!.parentId), message).toEqual([pages[1]!.id, pages[0]!.id]);
+    expect(results.some(result => result === null)).toBe(true);
+    expect(reloaded.map(page => page!.parentId)).not.toEqual([pages[1]!.id, pages[0]!.id]);
   });
 });
 
