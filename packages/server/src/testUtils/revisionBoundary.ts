@@ -12,3 +12,5 @@ export async function revisionTestStore() {
     close: () => db.close(),
   };
 }
+
+export {materializePageSeed} from '../pageSeed';

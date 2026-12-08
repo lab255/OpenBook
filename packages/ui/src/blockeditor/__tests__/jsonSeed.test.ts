@@ -59,6 +59,7 @@ test('main two-random-seed race: last replacement loses typing; relay union dupl
 
 test('separate module instances seed the full catalogue, generated table ids, aliases and canvas deterministically', async () => {
   const {BLOCK_TYPE_CATALOGUE} = await import('@book.dev/sdk');
+  const {materializePageSeed} = await import('@openbook/revision-test');
   const {registerPropsConstructor, registerPropsProjection, docToJSON, makeTable} = await import('../model');
   const {constructCanvasProps, projectCanvas} = await import('../canvas/schema');
   registerPropsConstructor('canvas', constructCanvasProps);
@@ -78,6 +79,8 @@ test('separate module instances seed the full catalogue, generated table ids, al
       const a = await seedJsonPage('catalogue', snapshot, 3), b = await independent.seedJsonPage('catalogue', snapshot, 3);
       expect(Y.encodeStateAsUpdate(a), entry.type).toEqual(Y.encodeStateAsUpdate(b));
       expect(Y.encodeStateVector(a), entry.type).toEqual(Y.encodeStateVector(b));
+      const server = await materializePageSeed('catalogue', snapshot, 3);
+      expect((server.blockdoc as BlockDocSnapshot).update, entry.type).toBe(encodeSnapshot(a).update);
       expect(docToJSON(a)).toEqual(docToJSON(b));
       a.destroy(); b.destroy();
     }
@@ -88,6 +91,7 @@ test('separate module instances seed the full catalogue, generated table ids, al
       const a = await seedJsonPage('canvas', snapshot, 1), b = await independent.seedJsonPage('canvas', snapshot, 1);
       expect(Y.encodeStateAsUpdate(a)).toEqual(Y.encodeStateAsUpdate(b));
       expect(docToJSON(a)).toEqual(docToJSON(canvas));
+      expect((await materializePageSeed('canvas', snapshot, 1)).blockdoc).toMatchObject({update:encodeSnapshot(a).update});
       a.destroy(); b.destroy(); canvas.destroy();
     }
   } finally { unregister(); }

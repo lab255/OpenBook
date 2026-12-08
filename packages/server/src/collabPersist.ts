@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import {PageRevisionConflictError} from '@book.dev/sdk';
 import {projectBlockDocument, snapshotBlocks, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import type {BaseLoader} from './collab';
 
@@ -141,6 +142,8 @@ interface PersistDoc {
   /** Base64 state vector of the last successful checkpoint (the T3-reconciliation
    *  "how far the durable store is" signal a client confirms its edits against). */
   savedSV: string | null;
+  failures: number;
+  retryAt: number;
 }
 
 export interface ServerPersistOptions {
@@ -419,6 +422,8 @@ export class ServerAuthoritativePersister {
         timer: null,
         persistChain: Promise.resolve(),
         savedSV: null,
+        failures: 0,
+        retryAt: 0,
       };
       this.docs.set(pageId, entry);
       await this.evictLruIfNeeded();
@@ -506,7 +511,7 @@ export class ServerAuthoritativePersister {
     entry.timer = setTimeout(() => {
       entry.timer = null;
       void this.persist(pageId);
-    }, this.debounceMs);
+    }, Math.max(this.debounceMs, entry.retryAt - Date.now()));
     entry.timer.unref?.();
   }
 
@@ -557,9 +562,28 @@ export class ServerAuthoritativePersister {
         this.drop(pageId); // deleted mid-session — stop tracking, do not resurrect
         return;
       }
+      entry.failures = 0; entry.retryAt = 0;
       entry.savedSV = svB64;
       this.opts.onPersisted?.(page);
     } catch (err) {
+      if (err instanceof PageRevisionConflictError && err.reason === 'foreign-history') {
+        const update = (err.page.data.blockdoc as {update?: string} | undefined)?.update;
+        if (update) {
+          const canonical = new Y.Doc();
+          try {
+            Y.applyUpdate(canonical, Uint8Array.from(atob(update), ch => ch.charCodeAt(0)));
+            if (!canonical.store.pendingStructs && !canonical.store.pendingDs) {
+              // The replacement is already durable. Invalidate the refused cache;
+              // the next access loads that base, never confirms the old capture.
+              if (this.docs.get(pageId) === entry) this.drop(pageId);
+              return;
+            }
+          } catch { /* An unreadable replacement cannot justify dropping edits. */ }
+          finally { canonical.destroy(); }
+        }
+      }
+      entry.failures++;
+      entry.retryAt = Date.now() + Math.min(30_000, this.debounceMs * 2 ** Math.min(entry.failures, 10));
       // The checkpoint did NOT land. Restore what we captured so a retry covers it,
       // WITHOUT clobbering a newer attribution an ingest set during the write (newer
       // wins), re-arm the debounce, and RETHROW: a swallowed failure would let
@@ -568,7 +592,7 @@ export class ServerAuthoritativePersister {
       // the drop is refused.
       for (const [id, subject] of authors) if (!entry.pendingAuthors.has(id)) entry.pendingAuthors.set(id, subject);
       entry.dirty = true;
-      this.schedule(pageId); // retry on the debounce
+      this.schedule(pageId); // bounded exponential retry
       throw err;
     }
   }

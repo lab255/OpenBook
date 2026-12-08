@@ -195,7 +195,7 @@ test('W6 cold-page stale PUT retains checkpointed state in the revisioned store'
     await ingest(persister, p.id, 'ingested');
     await persister.flushAll();
     await ingest(persister, q.id, 'other'); // Evict the checkpointed page, same capacity and scenario.
-    await expect(persister.withSnapshotWriteFence(p.id, async () => { await store.upsertPage(p); },
+    await expect(persister.withSnapshotWriteFence(p.id, async () => { await store.upsertPage({...p, expectedRev:p.rev}); },
       {intent: 'merge', snapshotUpdate: null, subject: 'writer'})).rejects.toMatchObject({reason: 'foreign-history'}); // empty capture has no shared history
     await persister.flushAll();
     expect(reload((await new PageStore(db).getPage(p.id))!.data.blockdoc as ServerBlockDoc)).toEqual(['ingested']);

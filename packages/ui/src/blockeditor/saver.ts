@@ -38,6 +38,8 @@ export interface SaverConnection {
   isSaver(): boolean;
   /** Current durable evidence, including peer confirmations, for replacement adoption. */
   hasUnsavedOwnChanges(): boolean;
+  /** Any unpersisted state, including relayed peers and deletion-only changes. */
+  hasUnsavedChanges(): boolean;
   suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
@@ -231,6 +233,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
     if (disposed || !opts.canWrite) return;
+    if (checkpoint.conflict && !state.missing) {
+      checkpoint.conflict = undefined;
+      checkpoint.lastFailure = undefined;
+      lastBusy = true; // notify the shell that a previously refused state is now covered
+    }
     if (checkpoint.conflict) { opts.onConflict?.(); return; }
     if (checkpoint.trashed) {
       if (notifiedTrashEpoch !== checkpoint.trashEpoch) { notifiedTrashEpoch = checkpoint.trashEpoch; opts.onTrashed?.(); }
@@ -434,6 +441,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   return {
     isSaver: () => saver,
     hasUnsavedOwnChanges: () => derive().own,
+    hasUnsavedChanges: () => derive().missing,
     suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;

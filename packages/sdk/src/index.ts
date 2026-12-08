@@ -816,3 +816,5 @@ export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from '
 export {PageRevisionConflictError, modifyPage} from './pageRevision';
 
 export {projectBlockDocument, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
+
+export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed';

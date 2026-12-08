@@ -1,3 +1,4 @@
+import {hasPageLeaveGuard, confirmPageLeave} from '@/lib/pageDocActions';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
@@ -295,6 +296,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const platform = usePlatformCapabilities();
   const [pages, setPages] = useState<PageMeta[]>([]);
   const [win, setWin] = useState<WindowState | null>(null);
+  const winRef = useRef(win); winRef.current = win;
   const [titleHints, setTitleHints] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -382,6 +384,23 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     if (webHistory) browserIndexRef.current = index;
   }, [win, viewParam, paneTargetTick, webHistory]);
 
+  const update = useCallback((fn: (w: WindowState) => WindowState, settled?: (accepted: boolean) => void) => {
+    const before = winRef.current;
+    if (!before || !hasPageLeaveGuard(W.panesOf(before).map(pane => pane.pageId))) {
+      settled?.(true);
+      setWin(prev => prev ? fn(prev) : prev);
+      return;
+    }
+    const after = fn(before), remaining = new Set(W.panesOf(after).map(pane => pane.pageId));
+    const leaving = W.panesOf(before).map(pane => pane.pageId).filter(id => !remaining.has(id));
+    if (!hasPageLeaveGuard(leaving)) { settled?.(true); setWin(after); return; }
+    void confirmPageLeave(leaving).then(accepted => {
+      if (winRef.current !== before) { settled?.(false); return; }
+      settled?.(accepted);
+      if (accepted) setWin(after);
+    });
+  }, []);
+
   // Web only: translate the browser's Back/Forward (a `popstate`) into the
   // window model's back/forward. Each entry we wrote carries its primary-history
   // index in `history.state.obIndex`; step the model until it matches. Entries
@@ -393,24 +412,23 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const state = event.state as HistoryEntryState | null;
       const target = state && typeof state.obIndex === 'number' ? state.obIndex : null;
       if (target === null) return;
-      browserIndexRef.current = target; // mark in sync so the mirror won't re-push
-      setWin((prev) => {
-        if (!prev) return prev;
+      const previousIndex = browserIndexRef.current;
+      update((prev) => {
         let next = prev;
         // Walk one step at a time (guarded by the model's own bounds) so a
         // multi-entry jump — or a stale index — can never spin.
         while (W.activeTab(next).index > target && W.canGoBack(next)) next = W.goBack(next);
         while (W.activeTab(next).index < target && W.canGoForward(next)) next = W.goForward(next);
         return next;
+      }, accepted => {
+        if (accepted) browserIndexRef.current = target;
+        else if (previousIndex !== null && previousIndex !== target) window.history.go(previousIndex - target);
       });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [webHistory]);
+  }, [webHistory, update]);
 
-  const update = useCallback((fn: (w: WindowState) => WindowState) => {
-    setWin((prev) => (prev ? fn(prev) : prev));
-  }, []);
 
   const reload = useCallback(async (): Promise<PageMeta[]> => {
     const list = await client.listPages();
@@ -462,8 +480,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const closeTab = useCallback((tabId: string) => update((w) => W.closeTab(w, tabId)), [update]);
 
   const closePage = useCallback(
-    (id: string) => setWin((w) => (w ? W.reconcile(w, (pid) => pid !== id, pages[0]?.id ?? HOME_PAGE_ID) : w)),
-    [pages],
+    (id: string) => update(w => W.reconcile(w, pid => pid !== id, pages[0]?.id ?? HOME_PAGE_ID)),
+    [pages, update],
   );
 
   const openInNew = useCallback(
@@ -620,7 +638,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       await trashAfterSaving(id, () => client.deletePage(id));
       removeFavorite(id); // a trashed page shouldn't linger in favourites
       const list = await reload();
-      setWin((w) => (w ? W.reconcile(w, (pid) => pid !== id, list[0]?.id ?? HOME_PAGE_ID) : w));
+      update(w => W.reconcile(w, pid => pid !== id, list[0]?.id ?? HOME_PAGE_ID));
       // Every delete path gets a moment-of-mistake recovery affordance; the
       // Trash dialog remains the durable one.
       showToast({
@@ -635,7 +653,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         },
       });
     },
-    [client, reload, pageLabel, selectPage],
+    [client, reload, pageLabel, selectPage, update],
   );
 
   const renamePage = useCallback(
@@ -816,9 +834,9 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (removed.length === 0) return;
       removed.forEach(removeFavorite); // drop deleted pages from favourites
       const removedSet = new Set(removed);
-      setWin((w) => (w ? W.reconcile(w, (id) => !removedSet.has(id), list[0]?.id ?? HOME_PAGE_ID) : w));
+      update(w => W.reconcile(w, id => !removedSet.has(id), list[0]?.id ?? HOME_PAGE_ID));
     });
-  }, [client]);
+  }, [client, update]);
 
   // Bridge the inline subpage blocks (which live outside React's context) to
   // navigation. Re-installing on every label/action change refreshes the blocks

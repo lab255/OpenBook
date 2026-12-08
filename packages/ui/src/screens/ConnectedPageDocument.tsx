@@ -100,7 +100,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       // run backwards. Metadata above retains its pending-title guard.
       if (page.rev !== undefined ? page.rev > (lastRevisionRef.current ?? 0) : page.updatedAt > lastUpdatedRef.current) {
         latestPageRef.current = page;
-        rememberSnapshotRevision(page.data, page.rev);
+        rememberSnapshotRevision(page.data, page.rev, page.contentEpoch);
         lastRevisionRef.current = page.rev;
         lastUpdatedRef.current = page.updatedAt;
         versionRef.current += 1;
@@ -240,7 +240,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       hydratePageIcons([{id: page.id, icon: page.properties[ICON_PROPERTY_ID] as string | null | undefined}]);
     }
     if (page) {
-      rememberSnapshotRevision(page.data, page.rev);
+      rememberSnapshotRevision(page.data, page.rev, page.contentEpoch);
       const update = (page.data.blockdoc as {update?: string} | undefined)?.update;
       reseedRef.current = false;
       if (update && page.rev !== undefined) {
@@ -253,7 +253,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
 
   const onSave = useCallback(
     async (snapshot: PageSnapshot): Promise<void> => {
-      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, expectedRev: lastRevisionRef.current, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
+      const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev: lastRevisionRef.current, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
         if (error instanceof PageRevisionConflictError) applyPage(error.page);
         throw error;
       });

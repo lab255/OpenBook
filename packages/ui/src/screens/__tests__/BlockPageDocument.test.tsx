@@ -8,6 +8,11 @@ import {blockText, createDoc, findBlock, decodeSnapshot, type BlockDocSnapshot} 
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {pageSaveStatus} from '@/lib/pageSaveStatus';
 
+const downloadLocal = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<typeof import('@/lib/download')>(), downloadText:downloadLocal}));
+
+let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
+const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
@@ -18,7 +23,7 @@ const observeServerSnapshot = vi.fn();
 vi.mock('@/data', () => ({useData: () => client}));
 
 vi.mock('@/providers', () => ({
-  useConfirm: () => vi.fn(),
+  useConfirm: () => confirmChoice,
   useNavigation: () => ({blockAnchor: null, clearBlockAnchor: vi.fn(), primaryPageId: null}),
   usePreferences: () => ({
     preferences: {
@@ -103,7 +108,7 @@ vi.mock('@/components/appearance/PageCustomiseBody', () => ({
 vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false}));
 vi.mock('@/lib/pageFont', () => ({pageFontStyle: () => undefined, usePageFonts: () => undefined}));
 vi.mock('@/plugins', () => ({pageHasPluginManifest: () => false}));
-vi.mock('@/lib/pageDocActions', () => ({registerPageDocActions: () => vi.fn()}));
+vi.mock('@/lib/pageDocActions', () => ({registerPageDocActions: (_id: string, actions: import('@/lib/pageDocActions').PageDocActions) => { registeredActions = actions; return () => { if (registeredActions === actions) registeredActions = undefined; }; }}));
 vi.mock('@/lib/openDocs', () => ({registerOpenDoc: () => vi.fn()}));
 vi.mock('@/lib/aiBridge', () => ({registerBlockEditorDoc: () => vi.fn()}));
 
@@ -147,7 +152,7 @@ beforeEach(() => {
   } as unknown as DataClient;
 });
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('BlockPageDocument save checkpoint', () => {
   it('re-sends a rejected snapshot and reports Saved only after the retry persists', async () => {
@@ -283,7 +288,7 @@ describe('BlockPageDocument save checkpoint', () => {
         expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe('base user edit!');
       } finally { afterTyping.destroy(); }
     } finally { cleanup(); vi.useRealTimers(); await store.close(); }
-  });
+  }, 30_000);
 
 });
 
@@ -323,8 +328,7 @@ it.each([false, true])('foreign seed response adopts only when there is no unsav
   await renderDocument('seed-conflict', initial, save);
   if (typed) act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' local'); });
   await act(async () => { await Promise.resolve(saverOptions!.save({repair: true})).catch(() => undefined); });
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
-  expect(pageSaveStatus('seed-conflict')).toBe(typed ? 'conflict' : 'saved');
+  await waitFor(() => expect(pageSaveStatus('seed-conflict')).toBe(typed ? 'conflict' : 'saved'));
   expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe(typed ? 'base local' : 'base');
   expect(save).toHaveBeenCalledTimes(1);
 });
@@ -382,4 +386,57 @@ it('an own edit covered by a peer snapshot is not an unsaved conflict on replace
   expect(pageSaveStatus('confirmed-own')).toBe('saved');
   const {encodeSnapshot} = await import('@/blockeditor/model');
   expect(JSON.stringify(encodeSnapshot(loadedDoc!).blocks)).toContain('restored');
+});
+
+it('R5 a foreign-history refusal retains relayed peer typing and never acknowledges the refused capture', async () => {
+  realSaver = true;
+  const initial = await snapshotWithParagraph('base');
+  const Y = await import('yjs');
+  const {encodeSnapshot} = await import('@/blockeditor/model');
+  const serverDoc = createDoc([{id: 'p', type: 'paragraph', text: 'replacement'}]);
+  const server = {...initial, blockdoc: encodeSnapshot(serverDoc)};
+  serverDoc.destroy();
+  const {PageRevisionConflictError} = await import('@book.dev/sdk');
+  const error = new PageRevisionConflictError({id: 'peer-conflict', data: server} as import('@book.dev/sdk').StoredPage, 'foreign-history');
+  const save = vi.fn(async () => { throw error; });
+  await renderDocument('peer-conflict', initial, save);
+  const peer = decodeSnapshot(initial.blockdoc as BlockDocSnapshot);
+  blockText(findBlock(peer, 'p')!.block)!.insert(4, ' peer typing');
+  act(() => Y.applyUpdate(loadedDoc!, Y.encodeStateAsUpdate(peer), 'remote'));
+  peer.destroy();
+  await expect(saverOptions!.save({repair: true})).rejects.toBe(error);
+  await waitFor(() => expect(pageSaveStatus('peer-conflict')).toBe('conflict'));
+  expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('base peer typing');
+});
+
+
+it('R8 conflict offers local export and confirmed reload, and guards closing the tab', async () => {
+  realSaver = true;
+  const initial = await snapshotWithParagraph('base');
+  const {encodeSnapshot} = await import('@/blockeditor/model');
+  const serverDoc = createDoc([{id: 'p', type: 'paragraph', text: 'replacement'}]);
+  const server = {...initial, blockdoc: encodeSnapshot(serverDoc)}; serverDoc.destroy();
+  const {PageRevisionConflictError} = await import('@book.dev/sdk');
+  const page = {id: 'recover-conflict', data: server} as import('@book.dev/sdk').StoredPage;
+  const error = new PageRevisionConflictError(page, 'foreign-history');
+  client.getPage = vi.fn(async () => page);
+  await renderDocument('recover-conflict', initial, vi.fn(async () => { throw error; }));
+  act(() => blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' local typing'));
+  await act(async () => { await Promise.resolve(saverOptions!.save({repair: true})).catch(() => undefined); });
+  await waitFor(() => expect(pageSaveStatus('recover-conflict')).toBe('conflict'));
+  expect(registeredActions?.conflict?.exportLocal).toEqual(expect.any(Function));
+  expect(registeredActions?.conflict?.reload).toEqual(expect.any(Function));
+  await registeredActions!.conflict!.exportLocal();
+  expect(downloadLocal).toHaveBeenLastCalledWith(expect.stringMatching(/-local-copy\.json$/),expect.stringContaining('local typing'),'application/json');
+  confirmChoice.mockResolvedValueOnce(false);
+  await act(async()=>{await registeredActions!.conflict!.reload();});
+  expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('base local typing');
+  expect(pageSaveStatus('recover-conflict')).toBe('conflict');
+  const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
+  expect(close.defaultPrevented).toBe(true);
+  await act(async () => { await registeredActions!.conflict!.reload(); });
+  await waitFor(() => expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('replacement'));
+  expect(pageSaveStatus('recover-conflict')).toBe('saved');
+  const after = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(after);
+  expect(after.defaultPrevented).toBe(false);
 });

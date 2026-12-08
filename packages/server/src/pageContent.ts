@@ -1,4 +1,6 @@
 import * as Y from 'yjs';
+import {seedBlockTree, cloneProjectedBlock} from '@book.dev/sdk';
+import {blockSeedFactory} from './pageSeed';
 import {canonicalJson, liveBlockIdentities, PageRevisionConflictError, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {docToBlocksJSON, encodeServerBlockDoc, type ServerBlockJSON} from './collabPersist';
 
@@ -14,88 +16,111 @@ function decode(value: string): Y.Doc {
   } catch (error) { doc.destroy(); throw error; }
 }
 
-/** Canvas's JSON seed has one nested-map/array representation. Same construction
- * as the editor's constructCanvasProps, including unknown-field preservation. */
-function canvasProps(input: Record<string, unknown>): Y.Map<unknown> {
-  const props = new Y.Map<unknown>(Object.entries(input).filter(([key]) => key !== 'shapes'));
-  if (!input.shapes || typeof input.shapes !== 'object' || Array.isArray(input.shapes)) {
-    props.set('shapes', input.shapes); return props;
-  }
-  const shapes = new Y.Map<unknown>();
-  for (const [id, value] of Object.entries(input.shapes)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) { shapes.set(id, value); continue; }
-    const source = value as Record<string, unknown>, shape = new Y.Map<unknown>();
-    for (const [key, field] of Object.entries(source)) {
-      if (key === 'pointArity' && field === (source.pressureMode === 'variable' ? 3 : 2)) continue;
-      if (key === 'points' && Array.isArray(field)) {
-        const points = new Y.Array(); points.push(field); shape.set(key, points);
-      } else shape.set(key, field);
-    }
-    shapes.set(id, shape);
-  }
-  props.set('shapes', shapes); return props;
-}
+const seedBlock = (json: ServerBlockJSON): Y.Map<unknown> => seedBlockTree(json, blockSeedFactory);
 
-function seedBlock(json: ServerBlockJSON): Y.Map<unknown> {
-  const node = new Y.Map<unknown>();
-  node.set('id', json.id); node.set('type', json.type);
-  if (json.text) {
-    const text = new Y.Text();
-    let offset = 0;
-    for (const run of json.text) { text.insert(offset, run.t, run.a ?? {}); offset += run.t.length; }
-    node.set('text', text);
+/** Full-update coverage must include contiguous clocks AND deletion ranges. */
+function updateEvidence(update: Uint8Array) {
+  const decoded = Y.decodeUpdate(update), clocks = new Map<number, number>();
+  let seed: unknown; let pending = false;
+  for (const item of decoded.structs) {
+    const end = clocks.get(item.id.client) ?? 0;
+    if (item instanceof Y.Skip || item.id.clock > end) pending = true;
+    if (!(item instanceof Y.Skip) && item.id.clock <= end) clocks.set(item.id.client, Math.max(end, item.id.clock + item.length));
+    if (item instanceof Y.Item && (item.parent as unknown) === '_jsonSeed' && item.parentSub === 'hash') seed = item.content.getContent()[0];
   }
-  if (json.props) node.set('props', json.type === 'canvas' ? canvasProps(json.props) : new Y.Map(Object.entries(json.props)));
-  if (json.children) { const children = new Y.Array(); children.push(json.children.map(seedBlock)); node.set('children', children); }
-  return node;
+  return {clocks, ds: decoded.ds, seed, pending};
 }
+function covers(a: ReturnType<typeof updateEvidence>, b: ReturnType<typeof updateEvidence>): boolean {
+  if (b.pending) return false; // Missing frames are still state we must retain.
+  for (const [id, clock] of b.clocks) if ((a.clocks.get(id) ?? 0) < clock) return false;
+  for (const [id, wanted] of b.ds.clients) {
+    const available = a.ds.clients.get(id) ?? []; let i = 0;
+    for (const range of wanted) {
+      while (i < available.length && available[i].clock + available[i].len <= range.clock) i++;
+      if (!available[i] || available[i].clock > range.clock || available[i].clock + available[i].len < range.clock + range.len) return false;
+    }
+  }
+  return true;
+}
+const bytes = (value: string) => Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
 
 /** Patch existing blocks in place; a JSON replacement has no concurrent intent
  * within a changed table/canvas, so reseed only that subtree. */
-function patchBlocks(array: Y.Array<Y.Map<unknown>>, desired: ServerBlockJSON[], projected: ServerBlockJSON[], live: ReturnType<typeof liveBlockIdentities>): void {
-  const visible = new Set(live.blocks(array));
-  for (let i = array.length - 1; i >= 0; i--) if (!visible.has(array.get(i))) array.delete(i, 1);
-  const id = (node: Y.Map<unknown>) => live.id(node) ?? node.get('id');
-  const before = new Map(projected.map(block => [block.id, block]));
-  for (let i = 0; i < desired.length; i++) {
-    const json = desired[i];
-    let node = array.get(i);
-    if (!node || id(node) !== json.id) {
-      const found = array.toArray().findIndex((value, index) => index >= i && id(value) === json.id);
-      if (found >= 0) array.delete(found, 1);
-      node = seedBlock(json); array.insert(i, [node]); continue;
-    }
-    const old = before.get(json.id);
-    if (equal(old, json)) continue;
-    if (json.type === 'table' || json.type === 'canvas' || node.get('type') !== json.type) {
-      array.delete(i, 1); array.insert(i, [seedBlock(json)]); continue;
-    }
-    if (!equal(old?.text, json.text)) {
-      const text = node.get('text');
-      if (json.text && text instanceof Y.Text) {
-        text.delete(0, text.length);
-        for (const run of json.text) text.insert(text.length, run.t, run.a ?? {});
-      } else if (json.text) {
-        const added = new Y.Text(); let offset = 0;
-        for (const run of json.text) { added.insert(offset, run.t, run.a ?? {}); offset += run.t.length; }
-        node.set('text', added);
-      }
-      else node.delete('text');
-    }
-    if (!equal(old?.props, json.props)) {
-      let props = node.get('props');
-      if (!(props instanceof Y.Map)) { props = new Y.Map(); node.set('props', props); }
-      const map = props as Y.Map<unknown>;
-      for (const key of map.keys()) if (!(key in (json.props ?? {}))) map.delete(key);
-      for (const [key, value] of Object.entries(json.props ?? {})) if (!equal(map.get(key), value)) map.set(key, value);
-    }
-    if (json.children) {
-      let children = node.get('children');
-      if (!(children instanceof Y.Array)) { children = new Y.Array(); node.set('children', children); }
-      patchBlocks(children as Y.Array<Y.Map<unknown>>, json.children, old?.children ?? [], live);
-    } else node.delete('children');
+/** Longest common subsequence: only genuinely moved nodes are cloned/deleted. */
+function retainedIds(current: string[], desired: string[]): Set<string> {
+  // IDs are unique; LCS is the LIS of current positions in desired order.
+  const positions = new Map(current.map((id, i) => [id, i]));
+  const sequence = desired.filter(id => positions.has(id));
+  const tails: number[] = [], previous = new Int32Array(sequence.length).fill(-1);
+  for (let i = 0; i < sequence.length; i++) {
+    const value = positions.get(sequence[i])!; let lo = 0, hi = tails.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (positions.get(sequence[tails[mid]])! < value) lo = mid + 1; else hi = mid; }
+    if (lo) previous[i] = tails[lo - 1]; tails[lo] = i;
   }
-  if (array.length > desired.length) array.delete(desired.length, array.length - desired.length);
+  const kept = new Set<string>(); let index = tails.at(-1) ?? -1;
+  while (index >= 0) { kept.add(sequence[index]); index = previous[index]; }
+  return kept;
+}
+function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBlockJSON[]): void {
+  const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
+  const before = new Map<string, ServerBlockJSON>();
+  const copies = new Map<string, ReturnType<typeof cloneProjectedBlock>>();
+  const collect = (blocks: ServerBlockJSON[]) => { for (const block of blocks) {
+    before.set(block.id, block);
+    copies.set(block.id, cloneProjectedBlock(block, {node: id => live.node(id), alias: node => live.alias(node as Y.Map<unknown>)}));
+    if (block.children) collect(block.children);
+  } };
+  collect(projected);
+  const id = (node: Y.Map<unknown>) => live.id(node) ?? String(node.get('id'));
+  const patch = (array: Y.Array<Y.Map<unknown>>, wanted: ServerBlockJSON[]) => {
+    const kept = retainedIds(array.toArray().map(id), wanted.map(block => block.id));
+    for (let i = array.length - 1; i >= 0; i--) if (!kept.has(id(array.get(i)))) array.delete(i, 1);
+    for (let i = 0; i < wanted.length; i++) {
+      const json = wanted[i], old = before.get(json.id);
+      if (!kept.has(json.id)) array.insert(i, [copies.has(json.id) ? seedBlockTree(copies.get(json.id)!, blockSeedFactory) : seedBlock(json)]);
+      const node = array.get(i);
+      if (equal(old, json)) continue;
+      if (!old) continue; // new subtree already seeded from submitted JSON
+      if (json.type === 'table' || json.type === 'canvas' || node.get('type') !== json.type) {
+        array.delete(i, 1); array.insert(i, [seedBlock(json)]); continue;
+      }
+      if (!equal(old.text, json.text)) {
+        const text = node.get('text');
+        if (json.text && text instanceof Y.Text) {
+          // Preserve the common prefix/suffix, including formatting. Only the
+          // changed run interval is replaced; untouched text retains its IDs.
+          const chars = (runs: NonNullable<ServerBlockJSON['text']>) => runs.flatMap(run => run.t.split('').map(t => ({t, a: run.a ?? {}})));
+          const a = chars(old.text ?? []), b = chars(json.text); let start = 0, end = 0;
+          while (start < a.length && start < b.length && equal(a[start], b[start])) start++;
+          while (end < a.length - start && end < b.length - start && equal(a[a.length - 1 - end], b[b.length - 1 - end])) end++;
+          const splitPair = (chars: typeof a, at: number) => at > 0 && at < chars.length
+            && /[\uD800-\uDBFF]/.test(chars[at - 1].t) && /[\uDC00-\uDFFF]/.test(chars[at].t);
+          if (splitPair(a, start) || splitPair(b, start)) start--;
+          if (splitPair(a, a.length - end) || splitPair(b, b.length - end)) end--;
+          if (a.length - start - end) text.delete(start, a.length - start - end);
+          for (let at = start; at < b.length - end;) {
+            let next = at + 1;
+            while (next < b.length - end && equal(b[at].a, b[next].a)) next++;
+            text.insert(at, b.slice(at, next).map(char => char.t).join(''), b[at].a); at = next;
+          }
+        } else if (json.text) node.set('text', blockSeedFactory.text(json.text));
+        else node.delete('text');
+      }
+      if (!equal(old.props, json.props)) {
+        let props = node.get('props');
+        if (!(props instanceof Y.Map)) { props = new Y.Map(); node.set('props', props); }
+        const map = props as Y.Map<unknown>;
+        for (const key of map.keys()) if (!(key in (json.props ?? {}))) map.delete(key);
+        for (const [key, value] of Object.entries(json.props ?? {})) if (!equal(map.get(key), value)) map.set(key, value);
+      }
+      if (json.children) {
+        let children = node.get('children');
+        if (!(children instanceof Y.Array)) { children = new Y.Array(); node.set('children', children); }
+        patch(children as Y.Array<Y.Map<unknown>>, json.children);
+      } else node.delete('children');
+    }
+  };
+  doc.transact(() => patch(doc.getArray('blocks'), desired));
 }
 
 export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, replace = false): PageSnapshot {
@@ -104,6 +129,19 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
   if (!previous && !submitted && !(replace && json)) return incoming;
   let doc: Y.Doc | undefined, next: Y.Doc | undefined;
   try {
+    if (!replace && previous && submitted) {
+      if (previous === submitted) return {...incoming, editor: 'blocks', blockdoc: prior.data.blockdoc};
+      const storedBytes = bytes(previous), sentBytes = bytes(submitted);
+      const stored = updateEvidence(storedBytes), sent = updateEvidence(sentBytes);
+      if ((stored.seed && sent.seed && stored.seed !== sent.seed)
+        || (stored.clocks.size && ![...sent.clocks].some(([id, clock]) => clock > 0 && (stored.clocks.get(id) ?? 0) > 0))) {
+        throw new PageRevisionConflictError(prior, 'foreign-history');
+      }
+      if (covers(stored, sent)) return {...incoming, editor: 'blocks', blockdoc: prior.data.blockdoc};
+      doc = new Y.Doc();
+      Y.applyUpdate(doc, covers(sent, stored) ? sentBytes : Y.mergeUpdates([storedBytes, sentBytes]));
+      return {...incoming, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)};
+    }
     if (replace) {
       // New history makes delayed pre-restore updates incompatible, even when
       // the selected version originally shared the old document's history.
@@ -127,8 +165,7 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       } else if (doc && json) {
         const projected = docToBlocksJSON(doc);
         if (!equal(projected, json)) {
-          const live = liveBlockIdentities(doc, {isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map, isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array});
-          doc.transact(() => patchBlocks(doc!.getArray('blocks'), json, projected, live));
+          patchBlocks(doc, json, projected);
         }
       } else return incoming;
     }

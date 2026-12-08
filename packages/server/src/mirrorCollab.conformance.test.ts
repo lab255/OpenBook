@@ -22,7 +22,7 @@ for (const mode of ['binary', 'clean', 'json', 'replacement-mutation'] as const)
   const dirty = mode !== 'clean';
   const title = mode === 'binary' ? 'M6 foreign binary import survives the refused live checkpoint; same three schedules and reload'
     : mode === 'clean' ? 'M6 fault-removal probe: a clean live document does not checkpoint over import'
-      : mode === 'json' ? 'KNOWN VIOLATION M6 JSON-only mirror import is overwritten by a live checkpoint; concurrent schedules and reload'
+      : mode === 'json' ? 'M6 JSON-only mirror import survives the refused live checkpoint; concurrent schedules and reload'
         : 'M6 mutation probe: old checkpoint replacement erases the foreign binary import';
   test(title, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ver-m6-'));
@@ -67,18 +67,19 @@ for (const mode of ['binary', 'clean', 'json', 'replacement-mutation'] as const)
           },
         ],
         check: async c => {
-          if (c.clobbered && (mode === 'json' || mode === 'replacement-mutation')) {
+          if (c.clobbered && mode === 'replacement-mutation') {
             expect(JSON.stringify((await store.getPage(c.page.id))!.data)).toContain('dirty live');
             lost++;
           } else {
             expect(JSON.stringify((await store.getPage(c.page.id))!.data)).toContain('external');
           }
-          if (mode === 'binary' && c.clobbered) {
+          if ((mode === 'binary' || mode === 'json') && c.clobbered) {
             expect(c.refused).not.toHaveLength(0);
             expect(c.refused[0]).toMatchObject({reason: 'foreign-history'});
             const attempts = c.refused.length;
             await c.persister.flushAll();
-            expect(c.refused.length).toBeGreaterThan(attempts); // dirty cache retries; no automatic reseed
+            expect(c.refused.length).toBe(attempts); // valid replacement drops the foreign cache
+            expect(c.persister.size()).toBe(0);
             expect(JSON.stringify((await store.getPage(c.page.id))!.data)).toContain('external');
           }
         },
@@ -91,7 +92,7 @@ for (const mode of ['binary', 'clean', 'json', 'replacement-mutation'] as const)
       expect(result.complete).toBe(true);
       expect(result.failures).toEqual([]);
       expect(result.schedules).toBe(3);
-      expect(lost).toBe(mode === 'json' || mode === 'replacement-mutation' ? 2 : 0);
+      expect(lost).toBe(mode === 'replacement-mutation' ? 2 : 0);
       if (mode === 'replacement-mutation') expect(() => expect(lost).toBe(0)).toThrow();
       console.log(`M6: ${result.schedules} schedules, ${lost} losses`);
       const durable = await store.exportAll();

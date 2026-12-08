@@ -420,6 +420,8 @@ export interface StoredPageVersion extends PageVersionMeta {
  * routine content save never clobbers them.
  */
 export interface PageInput extends ExpectedRevInput {
+  /** Upgraded writer that understands revision/history conflicts. */
+  revisionAware?: boolean;
   id?: string;
   /** Explicit history replacement/reseed; existing pages require expectedRev. */
   replace?: boolean;

@@ -778,6 +778,36 @@ const MIGRATIONS: Migration[] = [
     ],
   },
 
+  {
+    name: '0033_page_revision_watermarks',
+    statements: [
+      // Survives purge: reusing an id cannot go behind an editor's event watermark.
+      'CREATE TABLE page_revision_watermarks (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
+      'INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM pages',
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             INSERT INTO page_revision_watermarks (id, rev) VALUES (NEW.id, 1)
+             ON CONFLICT (id) DO UPDATE SET rev = page_revision_watermarks.rev + 1
+             RETURNING rev INTO NEW.rev;
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSIF (to_jsonb(NEW) - 'rev') IS DISTINCT FROM (to_jsonb(OLD) - 'rev') THEN
+           INSERT INTO page_revision_watermarks (id, rev) VALUES (NEW.id, OLD.rev + 1)
+           ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, OLD.rev) + 1
+           RETURNING rev INTO NEW.rev;
+         ELSE NEW.rev := OLD.rev;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

@@ -1,3 +1,4 @@
+import {revisionCostPlugin} from './scripts/revisionCostPlugin.mjs';
 import {readFileSync} from 'node:fs';
 import {defineConfig} from 'vitest/config';
 
@@ -5,7 +6,7 @@ import {defineConfig} from 'vitest/config';
 // the disk-mirror book-file round-trip, the write journal, and conflict import.
 // The broader CRUD/persistence/headless flows stay in `scripts/e2e.mts`.
 export default defineConfig({
-  plugins: [{name: 'frozen-main-projection', enforce: 'pre', transform(_code, id) {
+  plugins: [revisionCostPlugin(), {name: 'frozen-main-projection', enforce: 'pre', transform(_code, id) {
     if (id.endsWith('/blockeditor/model.ts?projection-main')) return {code: readFileSync(new URL('./src/testUtils/projectionMainModel.txt', import.meta.url), 'utf8'), map: null};
   }}],
   define: {__OB_SAFE_EXPORT_VIEWER__: 'false'},

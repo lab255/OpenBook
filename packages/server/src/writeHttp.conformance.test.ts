@@ -120,3 +120,16 @@ test('W7 HTTP version restore captures the pre-restore state inside the coalesce
   const snapshots = await Promise.all(versions.map(async v => (await fresh.getPageVersion(page.id, v.id))!.data));
   expect(snapshots).toContainEqual(before);
 });
+
+test('R10 a revision conflict never returns a page body to a caller who cannot read it', async () => {
+  const page = await store.upsertPage({name: 'conflict-private', data: emptyPageSnapshot()});
+  await store.upsertPage({...page, name: 'conflict-private-new'});
+  const canRead = vi.spyOn(store, 'canReadPage').mockResolvedValue(false);
+  try {
+    const response = await createApp(store).request(`/api/pages/${page.id}`, {
+      method: 'PUT', headers, body: JSON.stringify({...page, expectedRev: page.rev}),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty('page');
+  } finally { canRead.mockRestore(); }
+});

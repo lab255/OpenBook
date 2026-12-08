@@ -2151,6 +2151,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // The instance-wide agent-edits mode (AGED-1) — so a client can render the
       // policy and resolve a page's `inherit` without a second probe.
       agentEdits: config.agentEdits,
+      requireJsonRevision: config.requireJsonRevision ?? false,
       // Stable, opaque per-library id (STAB-5) so an out-of-process MCP connector
       // can confirm it reached THIS library and refuse a foreign responder on the
       // same port. Not a secret — authorizes nothing.
@@ -2197,6 +2198,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // AGED-1: enum-validate the agent-edits mode before any owner/claim path so an
     // unknown value is a 400 (never silently persisted by the shallow merge). Only
     // `suggest` / `direct` are valid at the instance level (`inherit` is page-only).
+    if (patch.requireJsonRevision !== undefined && typeof patch.requireJsonRevision !== 'boolean') {
+      return c.json({error: 'requireJsonRevision must be a boolean'}, 400);
+    }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
     }
@@ -3721,7 +3725,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
   app.onError(async (err, c) => {
-    if (err instanceof PageRevisionConflictError) return c.json({error: err.message, code: err.code, reason: err.reason, page: err.page}, 409);
+    if (err instanceof PageRevisionConflictError) {
+      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
+    }
     if (err instanceof TrashOperationBlockedError) {
       const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);

@@ -1,3 +1,4 @@
+import {cloneProjectedBlock, type SeedBlock} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
@@ -601,14 +602,15 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
   } else {
 
     const view = b.doc ? resolvedBlocks(b.doc) : undefined;
-    const strip = (json: BlockJSON, node?: BlockMap): NewBlock => ({...json,
-      // Synthetic table void cells have no physical node or lineage metadata.
-      id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
-      [identityAlias]: freshIds || !node ? undefined : view?.alias(node),
-      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,
-      children: json.children?.map(child => strip(child, view?.node(child.id) as BlockMap)),
+    const input = cloneProjectedBlock(projectBlock(b, view) as Parameters<typeof cloneProjectedBlock>[0], {
+      node: id => view?.node(id) as BlockMap | undefined,
+      alias: node => view?.alias(node as BlockMap),
+    }, freshIds);
+    const adapt = (node: SeedBlock): NewBlock => ({...node,
+      [identityAlias]: node._a, [constituent]: node._c,
+      children: node.children?.map(adapt),
     });
-    return strip(projectBlock(b, view), b);
+    return adapt(input);
 
   }
 }

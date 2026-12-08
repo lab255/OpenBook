@@ -58,7 +58,7 @@ export async function racePageOperations(dbs: Db[], first: number, operation: (s
  * the stored union equals the independently integrated document, deletions too. */
 export async function revisionFuzz(db: Db, count: number, participants: Db[] = [db, db]): Promise<void> {
   const store = new PageStore(db);
-  let oldLosses = 0;
+  let divergentLastCaptures = 0;
   for (let seed = 0; seed < count; seed++) {
     let rng = seed + 1;
     const random = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng; };
@@ -85,13 +85,13 @@ export async function revisionFuzz(db: Db, count: number, participants: Db[] = [
       const fresh = new Y.Doc();
       Y.applyUpdate(fresh, Buffer.from((reloaded.data.blockdoc as {update: string}).update, 'base64'));
       expect(encodeServerBlockDoc(fresh).blocks, `seed ${seed}, order ${order}`).toEqual(encodeServerBlockDoc(expected).blocks);
-      if (JSON.stringify(encodeServerBlockDoc(peers[order[1]]).blocks) !== JSON.stringify(encodeServerBlockDoc(expected).blocks)) oldLosses++;
+      if (JSON.stringify(encodeServerBlockDoc(peers[order[1]]).blocks) !== JSON.stringify(encodeServerBlockDoc(expected).blocks)) divergentLastCaptures++;
       fresh.destroy();
     }
     for (const doc of [base, ...peers, expected]) doc.destroy();
   }
-  expect(oldLosses).toBeGreaterThan(0);
-  process.stdout.write(JSON.stringify({probe: 'revision differential', sessions: count, orders: count * 2, losses: 0, replacementLosses: oldLosses}) + '\n');
+  expect(divergentLastCaptures, 'corpus must require a union rather than accepting its last capture').toBeGreaterThan(0);
+  process.stdout.write(JSON.stringify({probe: 'revision union corpus', sessions: count, orders: count * 2, losses: 0}) + '\n');
 }
 
 /** Non-gating cost probe, run against both backends. */
@@ -102,7 +102,7 @@ export async function revisionCost(db: Db): Promise<void> {
   const text = doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
   for (let i = 0; i < 1000; i++) { text.insert(0, `history-${i}`); text.delete(0, 1); }
   const changed = snapshot(doc);
-  await store.upsertPage({...page, data: changed});
+  await store.upsertPage({...page, data: changed, expectedRev: page.rev});
   const start = performance.now();
   const merged = await store.upsertPage({...page, data: stale, expectedRev: page.rev});
   process.stdout.write(JSON.stringify({probe: 'revision merge cost (non-gating)',
@@ -151,10 +151,10 @@ export async function mirrorCheckpointRace(db: Db, participants: Db[] = [db, db]
       ? (await actorStore.importBookPage({...page, data: imported}, '9999')).page
       : (await actorStore.saveServerDoc(page.id, encodeServerBlockDoc(live), new Map()))!, true);
     expect(results[0].status).toBe('fulfilled');
-    if (binary && first === 0) expect(results[1]).toMatchObject({status: 'rejected', reason: {reason: 'foreign-history'}});
+    if (first === 0) expect(results[1]).toMatchObject({status: 'rejected', reason: {reason: 'foreign-history'}});
     else expect(results[1].status).toBe('fulfilled');
     const reloaded = (await new PageStore(db).getPage(page.id))!;
-    expect(snapshotText(reloaded.data)).toBe(!binary && first === 0 ? 'dirty base 0' : 'external base 0');
+    expect(snapshotText(reloaded.data)).toBe('external base 0');
     live.destroy(); external.destroy();
   }
 }

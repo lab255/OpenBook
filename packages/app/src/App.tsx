@@ -6,6 +6,7 @@ import {open as openExternal} from '@tauri-apps/plugin-shell';
 import {getCurrent as currentDeepLink, onOpenUrl} from '@tauri-apps/plugin-deep-link';
 import {
   stopAllMeetingSessions,
+  createPageCloseGuard,
   AccountProvider,
   DataProvider,
   DefaultLayout,
@@ -230,7 +231,7 @@ const platform: PlatformCapabilities = {
 function App() {
   const sidecar = useSidecarStatus();
   useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(() => stopAllMeetingSessions());
+    const unlisten = getCurrentWindow().onCloseRequested(createPageCloseGuard(() => getCurrentWindow().close(), stopAllMeetingSessions));
     return () => { void unlisten.then((dispose) => dispose()); };
   }, []);
   // Embedded local server by default, or an external one if configured. Built

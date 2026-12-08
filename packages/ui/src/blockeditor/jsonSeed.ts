@@ -1,38 +1,32 @@
 import * as Y from 'yjs';
-import type {PageSnapshot} from '@book.dev/sdk';
-import {encodeSnapshot, makeBlock, type BlockDocSnapshot, type NewBlock} from './model';
+import {jsonPageSeed, seedBlockTree, type PageSnapshot, type SeedBlock} from '@book.dev/sdk';
+import {makeBlock, type BlockDocSnapshot, type NewBlock} from './model';
 
-const revisions = new WeakMap<PageSnapshot, number | undefined>();
-export function rememberSnapshotRevision(snapshot: PageSnapshot, revision: number | undefined): void { revisions.set(snapshot, revision); }
-const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'
-  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, child]) => [key, stable(child)])) : value;
+const epochs = new WeakMap<PageSnapshot, number | undefined>();
+export function rememberSnapshotRevision(snapshot: PageSnapshot, _revision: number | undefined, contentEpoch?: number): void { epochs.set(snapshot, contentEpoch); }
 
-/** Default Yjs users use random uint32 IDs. Seeds occupy [2^32, 2^53),
- * disjoint from those users; the full digest also detects a truncated-ID collision. */
-export async function seedJsonPage(pageId: string, snapshot: PageSnapshot, revision = revisions.get(snapshot)): Promise<Y.Doc> {
-  const blocks = (snapshot.blockdoc as BlockDocSnapshot).blocks;
-  const json = stable({pageId, revision: revision ?? null, blocks});
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(json))));
-  const hash = [...digest].map(value => value.toString(16).padStart(2, '0')).join('');
-  const value = Number.parseInt(hash.slice(0, 13), 16); // exactly 52 bits
-  const withIds = (list: NewBlock[], path: string): NewBlock[] => list.map((block, i) => ({
-    ...block, id: block.id ?? `${path}-${i}`,
-    ...(block.children ? {children: withIds(block.children, `${path}-${i}`)} : {}),
-  }));
-  const build = (): string => {
-    const seed = new Y.Doc(); seed.clientID = 2 ** 32 + value;
+/** Both server and editor use the same seed identity and construction codec. */
+export async function seedJsonPage(pageId: string, snapshot: PageSnapshot, contentEpoch = epochs.get(snapshot)): Promise<Y.Doc> {
+  const plan = await jsonPageSeed(pageId, contentEpoch, ((snapshot.blockdoc as BlockDocSnapshot)?.blocks ?? []) as SeedBlock[]);
+  const seed = new Y.Doc(); seed.clientID = plan.clientID;
+  try {
+    seed.getMap('_jsonSeed').set('hash', plan.hash);
+    seed.getArray('blocks').push(plan.blocks.map(block => seedBlockTree(block, {
+      map: entries => new Y.Map(entries), array: items => { const array = new Y.Array(); array.push(items); return array; },
+      text: runs => { const text = new Y.Text(); let offset = 0; for (const run of runs) { text.insert(offset, run.t, run.a ?? {}); offset += run.t.length; } return text; },
+    })));
+    const update = Y.encodeStateAsUpdate(seed);
+    // A plugin constructor outside the shared codec must use the visible
+    // conflict fallback, never claim the canonical seed identity for other bytes.
+    const check = new Y.Doc(); check.clientID = plan.clientID;
     try {
-      seed.getMap('_jsonSeed').set('hash', hash);
-      const normalized = (stable(blocks) as NewBlock[] | undefined) ?? [];
-      seed.getArray('blocks').push(withIds(normalized.length ? normalized : [{type: 'paragraph'}], `seed-${hash}`).map(makeBlock));
-      // Resolve #464 identity/alias metadata while the deterministic seed owns it.
-      return encodeSnapshot(seed).update;
-    } finally { seed.destroy(); }
-  };
-  const update = build();
-  if (update !== build()) throw new Error('JSON codec is not deterministic; use the conflict fallback');
-  const doc = new Y.Doc(); Y.applyUpdate(doc, Uint8Array.from(atob(update), c => c.charCodeAt(0)));
-  return doc;
+      check.getMap('_jsonSeed').set('hash', plan.hash);
+      check.getArray('blocks').push(plan.blocks.map(block => makeBlock(block as NewBlock)));
+      const actual = Y.encodeStateAsUpdate(check);
+      if (actual.length !== update.length || actual.some((byte, i) => byte !== update[i])) throw new Error('JSON codec is not deterministic; use the conflict fallback');
+    } finally { check.destroy(); }
+    const doc = new Y.Doc(); Y.applyUpdate(doc, update); return doc;
+  } finally { seed.destroy(); }
 }
 
 /** Full snapshots with no shared history must not be merged into another base. */

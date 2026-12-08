@@ -1,3 +1,5 @@
+import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
+import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {Globe, Link2, Presentation, Share2, Star} from 'lucide-react';
@@ -45,6 +47,8 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = pageSaveStatus(targetPageId);
   const statusKey = STATUS_LABEL[status];
+  useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
+  const recovery = pageDocActions(targetPageId)?.conflict;
 
   const fav = useSyncExternalStore(
     subscribeFavorites,
@@ -69,6 +73,10 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
           {t(statusKey)}
         </span>
       )}
+      {recovery && <>
+        <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
+        <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
+      </>}
       {/* Present (IA-8): a visible one-click way into the slide deck — it was
           buried in the "…" submenu + palette. Click = full-screen deck (the
           primary action); the presenter console stays in the "…" ▸ Present

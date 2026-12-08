@@ -1,0 +1,60 @@
+import {CONTAINER_BLOCK_TYPES, TEXT_BLOCK_TYPES} from './blockCatalogue';
+import {canonicalJson} from './plugins';
+import type {ProjectedDocumentBlock} from './blockDocumentProjection';
+
+/** Constructor injection keeps the SDK independent of the host's Yjs instance. */
+export interface BlockSeedFactory<Node> {
+  map(entries: Array<[string, unknown]>): Node;
+  array(items: unknown[]): unknown;
+  text(runs: Array<{t: string; a?: Record<string, unknown>}>): unknown;
+}
+export type SeedBlock = Omit<ProjectedDocumentBlock, 'id' | 'children'> & {id?: string; children?: SeedBlock[]; _a?: string; _c?: boolean};
+
+/** Shared JSON construction, including canvas's nested CRDT state. */
+export function seedBlockTree<Node>(block: SeedBlock, factory: BlockSeedFactory<Node>): Node {
+  const fields: Array<[string, unknown]> = [['id', block.id], ['type', block.type]];
+  if (block._a !== undefined) fields.splice(1, 0, ['_a', block._a]);
+  if (block._c !== undefined) fields.splice(1, 0, ['_c', block._c]);
+  if (TEXT_BLOCK_TYPES.has(block.type as never)) fields.push(['text', factory.text(block.text ?? [])]);
+  if (block.props && Object.keys(block.props).length) {
+    let props = Object.entries(block.props);
+    if (block.type === 'canvas') {
+      props = props.filter(([key]) => key !== 'shapes');
+      const source = block.props.shapes;
+      props.push(['shapes', source && typeof source === 'object' && !Array.isArray(source)
+        ? factory.map(Object.entries(source).map(([id, value]) => [id, value && typeof value === 'object' && !Array.isArray(value)
+          ? factory.map(Object.entries(value).filter(([key, field]) => key !== 'pointArity' || field !== ((value as Record<string, unknown>).pressureMode === 'variable' ? 3 : 2)).map(([key, field]) => [key, key === 'points' && Array.isArray(field) ? factory.array(field) : field]))
+          : value])) : source]);
+    }
+    fields.push(['props', factory.map(props)]);
+  }
+  if (CONTAINER_BLOCK_TYPES.has(block.type)) fields.push(['children', factory.array((block.children ?? []).map(child => seedBlockTree(child, factory)))]);
+  return factory.map(fields);
+}
+
+/** Content epochs distinguish replacements, while metadata revisions do not. */
+export async function jsonPageSeed(pageId: string, contentEpoch: number | undefined, blocks: SeedBlock[]) {
+  blocks = JSON.parse(JSON.stringify(blocks)) as SeedBlock[];
+  const canonical = canonicalJson({pageId, contentEpoch: contentEpoch ?? 1, blocks});
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
+  const hash = [...digest].map(value => value.toString(16).padStart(2, '0')).join('');
+  const normalize = (list: SeedBlock[], path: string): SeedBlock[] => list.map((block, i) => ({...block,
+    id: block.id ?? `${path}-${i}`, ...(block.children ? {children: normalize(block.children, `${path}-${i}`)} : {}),
+  }));
+  return {hash, clientID: 2 ** 32 + Number.parseInt(hash.slice(0, 13), 16),
+    blocks: normalize(JSON.parse(canonicalJson(blocks.length ? blocks : [{type: 'paragraph'}])) as SeedBlock[], `seed-${hash}`)};
+}
+
+/** The clone input shared with editor moveBlock: keep #464 lineage aliases. */
+export function cloneProjectedBlock(
+  json: ProjectedDocumentBlock,
+  identity: {node(id: string): {get(key: string): unknown} | undefined; alias(node: {get(key: string): unknown}): string | undefined},
+  freshIds = false,
+): SeedBlock {
+  const node = identity.node(json.id);
+  return {...json, id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
+    _a: freshIds || !node ? undefined : identity.alias(node),
+    _c: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,
+    children: json.children?.map(child => cloneProjectedBlock(child, identity, freshIds)),
+  };
+}

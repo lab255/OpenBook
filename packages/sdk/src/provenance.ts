@@ -52,6 +52,8 @@ export interface TrustedIssuerConfig {
 
 /** The instance's multi-user policy, persisted in the `settings` table. */
 export interface InstanceConfig {
+  /** Refuse revision-less legacy page writes. Default off for cached clients. */
+  requireJsonRevision?: boolean;
   guestAccess: GuestAccess;
   /**
    * Instance-wide agent-edits mode (AGED-1): whether an agent (an MCP tool or the
@@ -177,6 +179,7 @@ export interface LibraryRoster {
 }
 
 export const DEFAULT_INSTANCE_CONFIG: InstanceConfig = {
+  requireJsonRevision: false,
   guestAccess: 'write',
   // Agents SUGGEST by default (AGED-1) — no unattended direct edits until the owner
   // opts the instance (or a page) into `'direct'`.
@@ -208,6 +211,7 @@ export const DEFAULT_INSTANCE_CONFIG: InstanceConfig = {
  * *current* request, so a client can render "you are signed in as …" / "guest".
  */
 export interface InstanceInfo {
+  requireJsonRevision?: boolean;
   /** Durable-write capability; absent on servers that cannot safely deduplicate replay. */
   writeContract?: 1;
   /** Optimistic-concurrency token; absent only when reading from a legacy server. */

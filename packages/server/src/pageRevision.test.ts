@@ -26,6 +26,9 @@ test('migration backfills existing pages and remains idempotent', async () => {
     await runMigrations(old);
     await old.query('DROP TRIGGER IF EXISTS page_revision ON pages');
     await old.query('ALTER TABLE pages DROP COLUMN rev');
+    await old.query('ALTER TABLE pages DROP COLUMN content_epoch');
+    await old.query('DROP TABLE page_revision_watermarks');
+    await old.query('DELETE FROM _migrations WHERE name = \'0033_page_revision_watermarks\'');
     await old.query('DELETE FROM _migrations WHERE name = \'0032_page_revision\'');
     await old.query('INSERT INTO pages (id, name) VALUES (\'00000000-0000-0000-0000-000000000001\', \'old\')');
     await runMigrations(old);
@@ -90,7 +93,7 @@ test('restore replaces history; pre-restore captures and corrupt/foreign updates
   expect(restored.rev).toBe(2); expect(restored.contentEpoch).toBe(2);
   await expect(store.upsertPage({...page, expectedRev: page.rev})).rejects.toBeInstanceOf(PageRevisionConflictError);
   for (const update of ['!!!!', 'YWJj', (page.data.blockdoc as {update: string}).update]) {
-    await expect(store.upsertPage({...restored, data: {...restored.data, blockdoc: {update}}})).rejects.toBeInstanceOf(PageRevisionConflictError);
+    await expect(store.upsertPage({...restored, expectedRev: restored.rev, data: {...restored.data, blockdoc: {update}}})).rejects.toBeInstanceOf(PageRevisionConflictError);
     expect(await new PageStore(db).getPage(page.id)).toMatchObject(restored);
   }
   doc.destroy();
@@ -158,7 +161,7 @@ test.each([false, true])('independent modern JSON seeds converge in either commi
   docs.forEach(doc => doc.destroy()); fresh.destroy();
 });
 
-test.each([false, true])('KNOWN VIOLATION C5-SEED-CONFLICT mixed-version users typing on independent JSON seeds leave one unpersisted (reverse=%s)', async reverse => {
+test.each([false, true])('KNOWN VIOLATION C5-BINARY-LEGACY mixed-version random seed replaces modern typing or fences its pending save (reverse=%s)', async reverse => {
   const {seedJsonPage} = await import('@book.dev/ui/verification');
   const {encodeSnapshot, blockText, findBlock, decodeSnapshot} = await import('@book.dev/ui/verification');
   const initial = {...emptyPageSnapshot(), editor: 'blocks', blockdoc: {v: 1 as const, update: '', blocks: [{id: 'p', type: 'paragraph', text: [{t: 'base'}]}]}};
@@ -168,10 +171,11 @@ test.each([false, true])('KNOWN VIOLATION C5-SEED-CONFLICT mixed-version users t
   const [first, second] = reverse ? [1, 0] : [0, 1];
   const writes = await racePageWrites([db, db], docs.map((doc, i) => ({...page, expectedRev: i ? page.rev : undefined, data: {...initial, blockdoc: encodeSnapshot(doc)}})), first);
   expect(writes[first].status).toBe('fulfilled');
-  expect(writes[second]).toMatchObject({status: 'rejected', reason: {reason: 'foreign-history'}});
+  if (second === 0) expect(writes[second].status).toBe('fulfilled'); // legacy writer replaces compatibly
+  else expect(writes[second]).toMatchObject({status: 'rejected', reason: {reason: 'stale-base'}});
   const fresh = decodeSnapshot((await new PageStore(db).getPage(page.id))!.data.blockdoc as ReturnType<typeof encodeSnapshot>);
   expect(fresh.getArray('blocks').length).toBe(1);
-  expect(blockText(findBlock(fresh, 'p')!.block)!.toString()).toBe(`base writer${first}`);
+  expect(blockText(findBlock(fresh, 'p')!.block)!.toString()).toBe('base writer0');
   expect(blockText(findBlock(docs[second], 'p')!.block)!.toString()).toBe(`base writer${second}`); // retained for explicit recovery
   docs.forEach(doc => doc.destroy()); fresh.destroy();
 });
@@ -232,7 +236,7 @@ test('KNOWN VIOLATION C5-EDITORJS-WRITE a revision-less EditorJS body visibly re
 });
 
 
-test('M6 foreign binary checkpoint refusal and KNOWN VIOLATION M6 JSON-only mirror import, both forced commit orders and reload', async () => {
+test('M6 binary and JSON mirror imports survive a refused foreign checkpoint, both forced orders and reload', async () => {
   const {mirrorCheckpointRace} = await import('./testUtils/pageRevisionScenarios');
   await mirrorCheckpointRace(db);
 });

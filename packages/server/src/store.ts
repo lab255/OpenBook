@@ -1,4 +1,6 @@
 import {mergePageContent} from './pageContent';
+import {materializePageSeed} from './pageSeed';
+import {canonicalJson} from '@book.dev/sdk';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
@@ -2672,8 +2674,9 @@ export class PageStore {
     }
     if (priorPage && input.replace && input.expectedRev === undefined) throw new PageRevisionConflictError(priorPage, 'revision-required');
     const binary = (input.data?.blockdoc as {update?: string} | undefined)?.update;
-    if (priorPage && captureMode !== 'force' && this.requireJsonRevision && input.expectedRev === undefined && ((!binary && priorPage.data.blockdoc) || (binary && !priorPage.data.blockdoc && Number(prior[0].content_epoch ?? 1) > 1))) {
-      throw new PageRevisionConflictError(priorPage, 'revision-required');
+    if (priorPage && captureMode !== 'force' && input.expectedRev === undefined && (!binary || input.revisionAware !== true)) {
+      const strict = this.requireJsonRevision || (await new PageStore(tx).getInstanceConfig()).requireJsonRevision;
+      if (strict) throw new PageRevisionConflictError(priorPage, 'revision-required');
     }
     if (priorPage && input.expectedRev !== undefined && (input.expectedRev < Number(prior[0].content_epoch ?? 1) || (input.expectedRev !== priorPage.rev && (!binary || input.replace)))) {
       throw new PageRevisionConflictError(priorPage);
@@ -2700,7 +2703,34 @@ export class PageStore {
         }
       }
     }
-    let content = priorPage ? mergePageContent({...priorPage, data: priorData ?? priorPage.data}, refreshProjection(input.data ?? EMPTY_SNAPSHOT), captureMode === 'force' || input.replace === true) : input.data ?? EMPTY_SNAPSHOT;
+    const incoming = refreshProjection(input.data ?? EMPTY_SNAPSHOT);
+    const legacyBinary = !!priorPage && !!binary && input.expectedRev === undefined && input.revisionAware !== true && captureMode !== 'force' && input.replace !== true;
+    if (legacyBinary) {
+      const validate = new Y.Doc();
+      try { Y.applyUpdate(validate, Uint8Array.from(atob(binary!), ch => ch.charCodeAt(0))); }
+      catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
+      finally { validate.destroy(); }
+    }
+    const replacementRequested = captureMode === 'force' || input.replace === true || legacyBinary;
+    // A restore of identical projected content must retain the live CRDT base.
+    // Audit metadata and encoding history do not constitute a content change.
+    const contentKey = (snapshot: PageSnapshot) => {
+      const content = {...snapshot};
+      delete content.mtimes; delete content.authors;
+      if (content.blockdoc) {
+        const projection = {...content.blockdoc as {update?: string; blocks?: unknown}};
+        delete projection.update;
+        content.blockdoc = projection;
+      }
+      return canonicalJson(JSON.parse(JSON.stringify(content)));
+    };
+    const sameContent = replacementRequested && priorData && contentKey(priorData) === contentKey(incoming);
+    const replacement = replacementRequested && !sameContent;
+    if (legacyBinary && replacement) captureMode = 'force';
+    if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
+    let content = sameContent ? priorData! : legacyBinary ? incoming : priorPage
+      ? mergePageContent(priorPage, incoming, replacement)
+      : await materializePageSeed(id, incoming, 1);
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
@@ -2779,7 +2809,7 @@ export class PageStore {
             OR pages.name IS DISTINCT FROM EXCLUDED.name)
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at,
          (SELECT id FROM databases WHERE page_id = pages.id) AS hosted_database_id`,
-      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null, captureMode === 'force' || input.replace === true],
+      [id, input.name ?? null, JSON.stringify(data), input.parentId ?? null, input.listed ?? null, replacement],
     );
     // ON CONFLICT locks/rechecks the current row, including after a concurrent
     // trash commits. Refusal rolls back the speculative version capture above.
@@ -2826,7 +2856,7 @@ export class PageStore {
       // Replace only the block document; keep every other snapshot facet (legacy
       // editorjs/values/names, etc.). upsertPageTx re-reads prior + stamps mtimes.
       const data = {...priorData, editor: 'blocks', blockdoc};
-      return this.upsertPageTx(tx, id, {id, name: prior[0].name, data}, undefined, authorsByBlock);
+      return this.upsertPageTx(tx, id, {id, name: prior[0].name, data, revisionAware: true}, undefined, authorsByBlock);
     });
   }
 

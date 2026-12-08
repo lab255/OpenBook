@@ -409,6 +409,7 @@ export const ja: PartialMessages = {
     saved: '保存済み',
     saveFailed: '保存できませんでした',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: '保存が競合しました。再読み込みの前に変更内容をコピーしてください'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'ローカルコピーをエクスポート', conflictReload: 'サーバー版を再読み込み', conflictDiscard: '再読み込みや移動を行うと未保存の変更が失われます。先にローカルコピーをエクスポートしてください。', conflictLeave: '保存せずに移動しますか？'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'このページまたは上位のページがゴミ箱にあります — 最新の変更は保存されていません'}),
     publishedAt: '公開中 — リンクを知っている人なら誰でも {host} で開けます',
     actions: 'ページ操作',
