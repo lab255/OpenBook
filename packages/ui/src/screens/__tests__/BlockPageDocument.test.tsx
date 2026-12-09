@@ -1143,9 +1143,13 @@ it.each([150,1500])('R10-N1 pristine JSON seed waits for departure when permissi
   await act(async()=>{await vi.advanceTimersByTimeAsync(resolveAt);});
   permissionPending=false;await act(async()=>{view!.rerender(element());});
   await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});expect(save).not.toHaveBeenCalled();
-  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+  await act(async()=>{view!.unmount();});
+  // Projection is asynchronous even after React's unmount work has completed.
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
   await act(async()=>{view=render(element());await vi.advanceTimersByTimeAsync(4000);});
-  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+  await act(async()=>{view!.unmount();});
+  // Projection is asynchronous even after React's unmount work has completed.
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
 });
 it.each(['binary','legacy','image'].flatMap(kind=>[false,true].map(pending=>({kind,pending}))))('R10-N2 lookup failure: $kind pending=$pending',async({kind,pending})=>{
   realSaver=true;saverDebounceMs=600;permissionPending=true;realEditor=kind==='image';
@@ -1156,9 +1160,38 @@ it.each(['binary','legacy','image'].flatMap(kind=>[false,true].map(pending=>({ki
   await act(async()=>{view=render(<BlockPageDocument pageId={`r10-error-${kind}-${pending}`} onLoad={async()=>durable} onSave={save}/>);});
   await act(async()=>{await vi.advanceTimersByTimeAsync(20000);});expect(save).not.toHaveBeenCalled();
   if(pending)expect(anyPageSavePending()).toBe(false);
-  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+  await act(async()=>{view!.unmount();});
+  // Projection is asynchronous even after React's unmount work has completed.
+  await vi.waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
   const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
   if(kind==='image')expect(reload.getArray('blocks').length).toBe(2);
   else expect((reload.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).toString()).toBe('TYPING base');
   reload.destroy();
+});
+
+
+it('KNOWN VIOLATION C5-PERMISSION-REGRANT: mid-mount permission cycle strands typing as saved',async()=>{
+  realSaver=true;saverDebounceMs=600;
+  let durable=await snapshotWithParagraph('base');
+  const save=vi.fn(async(data:PageSnapshot)=>{durable=data;});
+  const load=async()=>durable;
+  const element=()=> <BlockPageDocument pageId="permission-regrant" onLoad={load} onSave={save}/>;
+  vi.useFakeTimers();let view:ReturnType<typeof render>;
+  await act(async()=>{view=render(element());});
+  expect(saverOptions).not.toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1000);});
+  act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+  writable=false;
+  await act(async()=>{view!.rerender(element());});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1300);});
+  writable=true;
+  await act(async()=>{view!.rerender(element());});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(10000);});
+  expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('TYPING base');
+  expect(pageSaveStatus('permission-regrant')).toBe('saved');
+  expect(save).not.toHaveBeenCalled();
+  const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+  expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('base');reload.destroy();
+  await act(async()=>{view!.unmount();});
 });
