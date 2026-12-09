@@ -813,3 +813,5 @@ export * from './formSchema';
 export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair';
 export type {TrashPurgeResult} from './pageTrash';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';
+
+export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
