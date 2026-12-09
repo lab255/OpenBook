@@ -36,8 +36,11 @@ export function destroysPageContent(before:PageSnapshot, after:PageSnapshot):boo
     if(old&&typeof old==='object')return !!next&&typeof next==='object'&&Object.entries(old).every(([k,v])=>contains(v,(next as Record<string,unknown>)[k],k));
     return equal(old,next);
   };
-  const old=(before.blockdoc as {blocks?:ServerBlockJSON[]}|undefined)?.blocks;
-  const next=(after.blockdoc as {blocks?:ServerBlockJSON[]}|undefined)?.blocks;
+  const blocks=(snapshot:PageSnapshot)=>{
+    const value=(snapshot.blockdoc as {blocks?:ServerBlockJSON[]}|undefined)?.blocks;
+    return Array.isArray(value)?value:undefined;
+  };
+  const old=blocks(before),next=blocks(after);
   // A legacy replacement drops the structured block identities entirely;
   // its EditorJS text cannot establish containment of those blocks.
   if(old?.length && !next)return true;
@@ -254,7 +257,7 @@ function patchBlocks(doc: Y.Doc, desired: ServerBlockJSON[], projected: ServerBl
 export function patchPageContent(prior: StoredPage, target: PageSnapshot): PageSnapshot | null {
   if (!binary(prior.data)) return null;
   const blockdoc = target.blockdoc as {blocks?: ServerBlockJSON[]; update?: string} | undefined;
-  if (!blockdoc?.blocks) return null;
+  if (!Array.isArray(blockdoc?.blocks)) return null;
   try {
     const patched = mergePageContent(prior, {...target, blockdoc: {...blockdoc, update: undefined}});
     return samePageContent(patched, target) ? patched : null;
@@ -286,7 +289,7 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
     ...(block.children ? {children:normalizeText(block.children)} : {}),
   }));
   const submittedBlocks = (incoming.blockdoc as {blocks?: ServerBlockJSON[]} | undefined)?.blocks;
-  const json = submittedBlocks && (!submitted || replace ? normalizeText(submittedBlocks) : submittedBlocks);
+  const json = Array.isArray(submittedBlocks) ? (!submitted || replace ? normalizeText(submittedBlocks) : submittedBlocks) : undefined;
   if (!previous && !submitted && !(replace && json)) return incoming;
   let doc: Y.Doc | undefined, next: Y.Doc | undefined;
   try {
@@ -315,7 +318,7 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
       // next actual content save before regenerating JSON from the union.
       if (!doc.share.has('_blockJsonExtras')) {
         const blocks = (prior.data.blockdoc as {blocks?: ServerBlockJSON[]})?.blocks;
-        if (blocks) patchBlockJsonExtras(doc, blocks);
+        if (Array.isArray(blocks)) patchBlockJsonExtras(doc, blocks);
       }
       return {...incoming, editor: 'blocks', blockdoc: encodeServerBlockDoc(doc)};
     }

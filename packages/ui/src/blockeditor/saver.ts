@@ -49,6 +49,7 @@ export interface SaverConnection {
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   flush(): Promise<void>;
   resume(): void;
+  releaseInitialEdits(): void;
   disconnect(): void;
 }
 
@@ -244,7 +245,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     repair: opts.canWrite && !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.initialEditsHeld && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
+  const mayWrite = (probe = false, teardown = false) => opts.canWrite && (!checkpoint.initialEditsHeld || teardown) && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
@@ -263,7 +264,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     }
     // Obligation is separate from permission to dispatch, so suspension can keep
     // showing pending without issuing PUTs.
-    const busy = checkpoint.flights.size > 0 || (state.missing && (saver || state.own || state.repair));
+    const busy = checkpoint.flights.size > 0 || (!checkpoint.initialEditsHeld && state.missing && (saver || state.own || state.repair));
     if (busy !== lastBusy) { lastBusy = busy; (busy ? opts.onPending : opts.onPersisted)?.(); }
   };
   const publishEvidence = (reason: EvidenceChange = 'update') => {
@@ -309,7 +310,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   // Bypassing retry delay is deliberately separate from teardown and write access.
   const dispatch = ({teardown = false, bypassCooldown = false, probe = false}: {teardown?: boolean; bypassCooldown?: boolean; probe?: boolean} = {}): Promise<void> | undefined => {
     state = derive();
-    if (!mayWrite(teardown || probe) || (disposed && !teardown) || !(teardown && checkpoint.trashed ? state.missing : needsSave(teardown))) return;
+    if (!mayWrite(teardown || probe, teardown) || (disposed && !teardown) || !(teardown && checkpoint.trashed ? state.missing : needsSave(teardown))) return;
     for (const active of checkpoint.flights) {
       // A new binding owns its own debounce; teardown sends newer state now.
       // Only connected work coalesces captures; departure must survive a rejected flight.
@@ -510,6 +511,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       }
     },
     resume() { probeTrash(); },
+    releaseInitialEdits() {
+      if (disposed || !opts.canWrite || !checkpoint.initialEditsHeld) return;
+      checkpoint.initialEditsHeld = false;
+      schedule();
+    },
     disconnect() {
       if (disposed) return;
       state = derive();

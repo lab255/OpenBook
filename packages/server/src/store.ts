@@ -2709,7 +2709,7 @@ export class PageStore {
     const healPrior = async (): Promise<void> => {
       const blockdoc = priorData?.blockdoc as {update?:string} | undefined;
       if (!priorPage || !blockdoc?.update) return;
-      priorData = await materializePageSeed(id, {...priorData!, blockdoc:{...blockdoc, update:undefined}}, priorPage.contentEpoch);
+      priorData = await materializePageSeed(id, {...priorData!, blockdoc:{...blockdoc, update:undefined}}, priorPage.contentEpoch, true);
       priorPage.data = priorData;
       healedBinary = true;
       captureMode = 'boundary';
@@ -2955,7 +2955,7 @@ export class PageStore {
       try {
         try { Y.decodeUpdate(Buffer.from(base,'base64')); } catch {
           data=await materializePageSeed(id,{...data,blockdoc:{...data.blockdoc as object,update:undefined}},
-            Number((await tx.query<{content_epoch:number|string}>('SELECT content_epoch FROM pages WHERE id=$1',[id]))[0].content_epoch));
+            Number((await tx.query<{content_epoch:number|string}>('SELECT content_epoch FROM pages WHERE id=$1',[id]))[0].content_epoch), true);
           base=(data.blockdoc as {update:string}).update;
         }
         // Missing JSON blocks heals to an empty base, as on ordinary writes.

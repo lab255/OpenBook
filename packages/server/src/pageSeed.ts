@@ -14,11 +14,11 @@ export const blockSeedFactory = {
 };
 
 /** Materialize only JSON block documents. Legacy EditorJS compatibility is explicit. */
-export async function materializePageSeed(id: string, data: PageSnapshot, contentEpoch?: number): Promise<PageSnapshot> {
+export async function materializePageSeed(id: string, data: PageSnapshot, contentEpoch?: number, heal = false): Promise<PageSnapshot> {
   const blockdoc = data.blockdoc as {update?: string; blocks?: SeedBlock[]} | undefined;
   if (!blockdoc || blockdoc.update) return data;
-  // Historical malformed JSON has no usable block list, just like a missing one.
-  if (!Array.isArray(blockdoc.blocks)) return {...data, blockdoc:{...blockdoc, blocks:undefined}};
+  // Preserve raw legacy input; only corrupt-binary healing discards unusable JSON.
+  if (!Array.isArray(blockdoc.blocks)) return heal ? {...data, blockdoc:{...blockdoc, blocks:undefined}} : data;
   const plan = await jsonPageSeed(id, contentEpoch, blockdoc.blocks);
   const seed = new Y.Doc(); seed.clientID = plan.clientID;
   try {
@@ -31,7 +31,7 @@ export async function materializePageSeed(id: string, data: PageSnapshot, conten
 /** JSON patches use exactly the same deterministic identity normalization as creation. */
 export async function normalizePageJsonIds(id:string, contentEpoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
   const blockdoc=data.blockdoc as {update?:string;blocks?:SeedBlock[]} | undefined;
-  if (!blockdoc?.blocks || blockdoc.update) return data;
+  if (!Array.isArray(blockdoc?.blocks) || blockdoc.update) return data;
   const plan=await jsonPageSeed(id,contentEpoch,blockdoc.blocks);
   return {...data,blockdoc:{...blockdoc,blocks:plan.blocks}};
 }
@@ -40,7 +40,7 @@ export async function normalizePageJsonIds(id:string, contentEpoch:number|undefi
  * accompanies it. Normalize accepted wire shapes through the existing codec. */
 export async function canonicalImportContent(id:string, epoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
   const blockdoc=data.blockdoc as {blocks?:SeedBlock[]} | undefined;
-  if(!blockdoc?.blocks)return data;
+  if(!Array.isArray(blockdoc?.blocks))return data;
   if (!blockdoc.blocks.length) {
     const empty = new Y.Doc();
     try { return {...data, editor:'blocks', blockdoc:encodeServerBlockDoc(empty)}; }

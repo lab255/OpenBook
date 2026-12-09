@@ -417,7 +417,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
-      initialEditsWritable: repairWritable,
+      initialEditsWritable: confirmedWritePermission.current,
       initialSnapshot: loadedBinary.current,
       loadedSnapshot: loadedStates.current.get(doc),
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
@@ -434,7 +434,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, repairWritable, awarenessInstance, pageId]);
+  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
+
+  // Permission resolution releases only held startup work, without tearing down
+  // an ordinary typing debounce or flushing a pristine JSON seed.
+  useEffect(() => {
+    if (repairWritable) saverRef.current?.releaseInitialEdits?.();
+  }, [repairWritable, doc]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).
