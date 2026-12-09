@@ -1,3 +1,4 @@
+import {registerRound7Tests} from './testUtils/pageRevisionRound7';
 import {registerRound4Tests} from './testUtils/pageRevisionRound4';
 import {registerRestoreLineageTests} from './testUtils/pageRestoreLineage';
 import {registerRound3RevisionTests} from './testUtils/pageRevisionRound3';
@@ -80,3 +81,7 @@ test.skipIf(!url)('Postgres realistic payload metadata cost against full main',a
   const {revisionPayloadCost}=await import('./testUtils/revisionPayloadCost');
   await revisionPayloadCost(()=>provisionPostgres(url!,'ob_cwd11_'),'Postgres');
 },240000);
+
+describe.skipIf(!url)('round-seven history and corruption',()=>{
+  registerRound7Tests(()=>provisionPostgres(url!,'ob_cwd11_'));
+});

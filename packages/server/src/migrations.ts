@@ -901,6 +901,11 @@ const MIGRATIONS: Migration[] = [
      FOR EACH ROW EXECUTE FUNCTION bump_page_content_revision()`,
   ]},
 
+  {name: '0038_history_capture_class', statements: [
+    // 0 ordinary, 1 automatic boundary, 2 deliberate boundary, 3 immutable restore.
+    'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS capture_class SMALLINT NOT NULL DEFAULT 0',
+    'UPDATE page_versions SET capture_class=2 WHERE protected_until IS NOT NULL AND capture_class=0',
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

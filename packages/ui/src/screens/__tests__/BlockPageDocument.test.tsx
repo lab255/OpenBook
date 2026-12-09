@@ -998,7 +998,13 @@ it('R6 repeated corrupt stale-base responses stop at three attempts and retain t
     expect(save).toHaveBeenCalledTimes(3);expect(pageSaveStatus('limit')).toBe('save failed');
     const {flushPageSaves}=await import('@/lib/pageSaveStatus');
     await expect(flushPageSaves('limit')).rejects.toThrow('three save attempts');
-    expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('TYPING base');
+    act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'AGAIN '));
+    await act(async()=>vi.advanceTimersByTimeAsync(8000));
+    expect(save).toHaveBeenCalledTimes(6);expect(pageSaveStatus('limit')).toBe('save failed');
+    const covered={...initial,blockdoc:encodeSnapshot(loadedDoc!)};rememberSnapshotRevision(covered,3,1);
+    view.rerender(<BlockPageDocument pageId="limit" onLoad={async()=>initial} onSave={save} incoming={{data:covered,version:3}}/>);
+    expect(pageSaveStatus('limit')).toBe('saved');
+    expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('AGAIN TYPING base');
   }finally{view.unmount();vi.useRealTimers();}
 });
 
@@ -1021,5 +1027,10 @@ it('R6 two corrupt-page tabs without relay preserve both writers after stale res
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(4);
     const reloaded=JSON.stringify((await new PageStore(db).getPage(page.id))!.data);
     expect(reloaded).toContain('TAB0');expect(reloaded).toContain('TAB1');expect(pageSaveStatus(page.id)).toBe('saved');
+    expect(page.contentEpoch).toBe(opened.contentEpoch);
+    act(()=>blockText(findBlock(first,'p')!.block)!.insert(0,'FIRST LATER '));
+    await act(async()=>vi.advanceTimersByTimeAsync(1000));
+    expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('FIRST LATER');
+    expect(page.contentEpoch).toBe(opened.contentEpoch);
   }finally{a.unmount();b?.unmount();vi.useRealTimers();await db.close();}
 },30_000);

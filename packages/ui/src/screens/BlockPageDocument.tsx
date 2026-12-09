@@ -378,7 +378,6 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           }
           else documentBase.current = documentSnapshotBase(e.page.data); // metadata-only, same lineage
           if (attempt < 2) return performSave(repair, onCaptured, attempt + 1);
-          setStatus('save failed');
           throw new SaveRetryLimitError('Page revision changed during three save attempts');
         } else if (!acceptCanonical(e.page.data, replaced) && confirmedWritePermission.current) setStatus('conflict');
       } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');

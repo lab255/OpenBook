@@ -140,7 +140,10 @@ test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-s
       const path = [...node.path, edge];
       for (const step of path) {
         await apply(step.action, before, step.state);
-        await compare(step.state);
+        try { await compare(step.state); } catch (error) {
+          console.error(`Failing tree path: ${path.map(s=>s.action).join(' -> ')}`);
+          throw error;
+        }
         before = step.state;
       }
       edges++;

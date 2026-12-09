@@ -17,7 +17,7 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       const next=makeDoc(`state ${n}`,900+n);
       try{p=await store.upsertPage({...p,data:snap(next),replace:true,expectedRev:p.rev});}finally{next.destroy();}
       const rows=await db.query<{id:string;created_at:unknown}>('SELECT id,created_at FROM page_versions WHERE page_id=$1 ORDER BY created_at,id',[p.id]);
-      if(n===2)slots=rows;if(n>2)expect(rows).toEqual(slots);
+      if(n===2)slots=rows;if(n>2){expect(rows[0]).toEqual(slots[0]);expect(rows[1].id).not.toBe(slots[1].id);slots=rows;}
     }
     const versions=await store.listPageVersions(p.id);
     expect(versions).toHaveLength(2);
@@ -58,7 +58,9 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
         if(path==='apply')await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(doc,vector),(await import('@book.dev/sdk')).guestPrincipal());
         else await store.upsertPage({...page,data:snap(doc),revisionAware:path==='marker'});
       }
-      expect((await store.listPageVersions(page.id)).length).toBeLessThanOrEqual(4);
+      expect((await store.listPageVersions(page.id)).length).toBe(2);
+      expect((await db.query('SELECT id FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL',[page.id])).length).toBe(0);
+      process.stdout.write(JSON.stringify({probe:'stale erased burst',path,totalVersions:2,protected:0})+'\n');
       await db.query('UPDATE page_versions SET protected_until=now()-interval \'1 second\' WHERE page_id=$1',[page.id]);await store.prunePageVersions();
       expect(await store.getPageVersion(page.id,rollback[0].id)).not.toBeNull();
       expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('replacement');
@@ -76,7 +78,8 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
         if(path==='apply')await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(doc,vector),(await import('@book.dev/sdk')).guestPrincipal());
         else await store.upsertPage({...page,data:snap(doc),revisionAware:path==='marker'});
       }
-      expect((await store.listPageVersions(page.id)).length).toBeLessThanOrEqual(4);
+      expect((await store.listPageVersions(page.id)).length).toBe(3);
+      process.stdout.write(JSON.stringify({probe:'erase retype burst',path,totalVersions:3,protected:2})+'\n');
       expect((await db.query('SELECT id FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL',[page.id])).length).toBeLessThanOrEqual(2);
       await db.query('UPDATE page_versions SET protected_until=now()-interval \'1 second\' WHERE page_id=$1',[page.id]);await store.prunePageVersions();
       expect(await store.getPageVersion(page.id,rollback[0].id)).not.toBeNull();

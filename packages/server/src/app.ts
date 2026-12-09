@@ -1974,11 +1974,6 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // snapshot), so a suggest-mode agent PAT must be steered to the review path rather
     // than rolling the page back straight through — same gate as save/PATCH (AGED-2).
     await requireAgentDirectWrite(c, id);
-    const version = await store.getPageVersion(id, c.req.param('vid'));
-    if (!version) return c.json({error: 'version not found'}, 404);
-    // Preserve the page's current name — only the document content rolls back.
-    const existing = await store.getPage(id);
-    if (!existing) return c.json({error: 'page not found'}, 404);
     // Restore is the overwrite arm of `withSnapshotWriteFence` (PVH-8), not the client
     // snapshot merge arm above. The fence owns this full ordered interval:
     //  • quiesce drains every pre-restore checkpoint before the durable restore write;
@@ -1987,11 +1982,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // Keeping relay invalidation inside the fence closes the window where an unfrozen
     // restored canonical doc could coexist with the relay's pre-restore state.
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const writeRestore = () => activeStore.upsertPage(
-        {id, name: existing.name, data: version.data},
-        c.get('principal'),
-        {captureMode: 'force', restore: true},
-      );
+      const writeRestore = async () => {
+        const page=await activeStore.restorePageVersion(id,c.req.param('vid'),c.get('principal'));
+        if(!page)throw new HTTPException(404,{message:'version no longer exists'});
+        return page;
+      };
       const page = persister
         ? await persister.withSnapshotWriteFence(id, writeRestore, {
           intent: 'overwrite',

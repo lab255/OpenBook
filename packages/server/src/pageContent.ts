@@ -17,6 +17,48 @@ export function samePageContent(a:PageSnapshot,b:PageSnapshot):boolean {
   };
   return key(a)===key(b);
 }
+/** Whether projected content is removed, rather than merely appended/inserted.
+ * Binary history/audit stamps are not user content. Used only on boundary paths. */
+export function destroysPageContent(before:PageSnapshot, after:PageSnapshot):boolean {
+  const contains=(old:unknown,next:unknown,key=''):boolean=>{
+    if (key==='text') {
+      const tokens=(value:unknown):string[]=>{
+        const runs=typeof value==='string'?[{t:value}]:Array.isArray(value)?value:[];
+        return runs.flatMap(run=>typeof run?.t==='string'?[...run.t].map(c=>canonical([c,run.a??{}])!):[]);
+      };
+      const a=tokens(old),b=tokens(next);let i=0;for(const t of b)if(t===a[i])i++;return i===a.length;
+    }
+    if (old===undefined)return true;
+    if (Array.isArray(old)) {
+      if(!Array.isArray(next))return false;
+      let i=0;for(const value of next)if(i<old.length&&contains(old[i],value))i++;return i===old.length;
+    }
+    if(old&&typeof old==='object')return !!next&&typeof next==='object'&&Object.entries(old).every(([k,v])=>contains(v,(next as Record<string,unknown>)[k],k));
+    return equal(old,next);
+  };
+  const old=(before.blockdoc as {blocks?:ServerBlockJSON[]}|undefined)?.blocks;
+  const next=(after.blockdoc as {blocks?:ServerBlockJSON[]}|undefined)?.blocks;
+  // A legacy replacement drops the structured block identities entirely;
+  // its EditorJS text cannot establish containment of those blocks.
+  if(old?.length && !next)return true;
+  if(old&&next){
+    const flat=(blocks:ServerBlockJSON[]):ServerBlockJSON[]=>blocks.flatMap(b=>[b,...flat(b.children??[])]);
+    const oldBlocks=flat(old),newBlocks=flat(next);
+    const counts=(blocks:ServerBlockJSON[])=>{const map=new Map<string,number>();for(const b of blocks)map.set(b.id,(map.get(b.id)??0)+1);return map;};
+    const was=counts(oldBlocks),now=counts(newBlocks);
+    // A result is destructive when it no longer contains content the preimage
+    // held, or newly duplicates a logical id (including retired-lineage merges).
+    if([...now].some(([id,n])=>n>1&&n>(was.get(id)??0)))return true;
+    if(!contains(old.map(b=>b.id),next.map(b=>b.id)))return true;
+    return !oldBlocks.every(b=>newBlocks.some(found=>{
+      if(found.id!==b.id)return false;
+      const own:Record<string,unknown>={...b},other:Record<string,unknown>={...found};delete own.children;delete other.children;
+      delete own._a;delete own._c;delete other._a;delete other._c;
+      return contains(own,other)&&contains((b.children??[]).map(c=>c.id),(found.children??[]).map(c=>c.id));
+    }));
+  }
+  return !contains(before.editorjs,after.editorjs)||!contains(before.values,after.values)||!contains(before.names,after.names);
+}
 function decode(value: string): Y.Doc {
   const doc = new Y.Doc();
   try {

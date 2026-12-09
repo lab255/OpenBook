@@ -101,7 +101,7 @@ export function registerRound3RevisionTests(make:()=>Promise<{db:Db;destroy:()=>
     }finally{original.destroy();deleted.destroy();}
   });
 
-  test.each([false,true])('R3.2 erased-only additions protect their preimage without expectedRev (marker=%s)',async(revisionAware)=>{
+  test.each([false,true])('R3.2 erased-only additions that destroy nothing coalesce without a protected boundary (marker=%s)',async(revisionAware)=>{
     const original=seeded('one block',1),deleted=new Y.Doc();
     try {
       const page=await store.upsertPage({data:snap(original)});
@@ -113,8 +113,8 @@ export function registerRound3RevisionTests(make:()=>Promise<{db:Db;destroy:()=>
       expect((legacy.data.blockdoc as {blocks:unknown[]}).blocks).toHaveLength(0);
       const versions=await db.query<{data:typeof page.data;protected_until:unknown}>('SELECT data,protected_until FROM page_versions WHERE page_id=$1',[page.id]);
       const preimage=versions.find(v=>(v.data.blockdoc as {blocks:unknown[]}).blocks.length===0);
-      expect(preimage).toBeDefined();expect(preimage!.protected_until).not.toBeNull();
-      await store.upsertPage({...legacy,data:preimage!.data},undefined,{captureMode:'force'});
+      expect(preimage).toBeUndefined();
+      await store.upsertPage({...legacy,data:empty.data},undefined,{captureMode:'force'});
       expect(((await new PageStore(db).getPage(page.id))!.data.blockdoc as {blocks:unknown[]}).blocks).toHaveLength(0);
     }finally{original.destroy();deleted.destroy();}
   });
@@ -145,7 +145,7 @@ export function registerRound3RevisionTests(make:()=>Promise<{db:Db;destroy:()=>
       expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('unrelated addition');
       const versions=await db.query<{data:typeof page.data;protected_until:unknown}>('SELECT data,protected_until FROM page_versions WHERE page_id=$1',[page.id]);
       const boundary=versions.find(v=>(v.data.blockdoc as {blocks:unknown[]}).blocks.length===0);
-      expect(boundary?.protected_until).toBeTruthy();
+      expect(boundary).toBeUndefined(); // empty preimage lost no content; no protected capture
       // Identical ambiguous structure cannot override an explicit stale epoch.
       const replaced=await store.upsertPage({...accepted,data:snap(seeded('new epoch',99))},undefined,{captureMode:'force'});
       await expect(store.upsertPage({...empty,data:snap(unrelated),expectedRev:empty.rev})).rejects.toMatchObject({reason:'stale-base'});

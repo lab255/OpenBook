@@ -1,4 +1,4 @@
-import {patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -2655,6 +2655,7 @@ export class PageStore {
     // concurrent save can't race the stamp. The same prior read also stamps
     // per-block verified authorship (OB-170), so attribution travels with the
     // snapshot through any later sync.
+    const immutableRestore = captureMode === 'force' && input.replace !== true;
     await this.assertRowHostLiveTx(tx, id);
     // Every content writer participates in the same epoch/history decision,
     // including legacy EditorJS pages before their first binary checkpoint.
@@ -2795,7 +2796,7 @@ export class PageStore {
     let retiredLineage=false;
     if(!replacement && priorPage && (priorPage.contentEpoch??1)>1 && mergeEvidence.introducedClients?.length) {
       const boundaries=await tx.query<{data:PageSnapshot|string}>(
-        'SELECT data FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL ORDER BY created_at DESC',[id]);
+        'SELECT data FROM page_versions WHERE page_id=$1 AND (protected_until IS NOT NULL OR capture_class=3) ORDER BY created_at DESC',[id]);
       retiredLineage=boundaries.some(version=>containsHistoryClient(parseSnapshot(version.data),mergeEvidence.introducedClients!));
       if(retiredLineage)captureMode='force';
     }
@@ -2829,44 +2830,36 @@ export class PageStore {
       author?.issuer ?? null,
       author?.name ?? null,
     ];
-    // Protected boundaries share two page-wide slots, even across writers.
-    const protectedBoundary = healedBinary || erasedOnlyAdditions || retiredLineage || replacement || patchReplacement;
-    if (protectedBoundary) {
-      captureMode = 'boundary';
-      // Keep the first boundary immutable and update only the second (latest)
-      // slot, preserving its id and ordering timestamp for history consumers.
-      await tx.query(`UPDATE page_versions v SET data=p.data,
-          author_subject=$2, author_issuer=$3, author_name=$4,
-          protected_until=now()+($5::int*interval '1 second')
-        FROM pages p WHERE p.id=$1 AND p.data IS DISTINCT FROM $6::jsonb
-          AND v.id=(SELECT id FROM page_versions WHERE page_id=$1
-            AND protected_until IS NOT NULL
-            AND created_at>now()-($5::int*interval '1 second')
-            ORDER BY created_at,id OFFSET 1 LIMIT 1)`,
-      [id,author?.subject??null,author?.issuer??null,author?.name??null,PAGE_VERSION_COALESCE_SECONDS,JSON.stringify(data)]);
+    const boundaryRequested = healedBinary || erasedOnlyAdditions || retiredLineage
+      || ((replacement || patchReplacement) && (captureMode === 'force' || captureMode === 'boundary' || input.replace === true));
+    const destructive = boundaryRequested && !!priorData && destroysPageContent(priorData,content);
+    const protectedBoundary = !immutableRestore && boundaryRequested && (healedBinary || destructive);
+    const captureClass = immutableRestore ? 3 : protectedBoundary
+      ? (!healedBinary && !patchReplacement && (input.replace === true || replacement && input.expectedRev !== undefined) ? 2 : 1) : 0;
+    if (immutableRestore) captureMode='force';
+    else captureMode=protectedBoundary?'boundary':'coalesced';
+    if(protectedBoundary){
+      // Preserve the immutable first slot. A lower-class automatic capture may
+      // not replace the deliberate latest slot. A new id makes previews stable.
+      await tx.query(`DELETE FROM page_versions WHERE id=(
+        SELECT id FROM page_versions WHERE page_id=$1 AND capture_class IN (1,2)
+          AND created_at>now()-($2::int*interval '1 second')
+        ORDER BY created_at,id OFFSET 1 LIMIT 1) AND capture_class <= $3`,
+      [id,PAGE_VERSION_COALESCE_SECONDS,captureClass]);
     }
-    const coalesceClause =
-      captureMode === 'force'
-        ? ''
-        : captureMode === 'boundary'
-          ? `AND (SELECT count(*) FROM page_versions v WHERE v.page_id=p.id
-              AND v.protected_until IS NOT NULL
-              AND v.created_at>now()-($7::int*interval '1 second')) < 2`
-          : `AND NOT EXISTS (
-             SELECT 1 FROM page_versions v
-             WHERE v.page_id = p.id
-               AND v.created_at > now() - ($7::int * interval '1 second')
-           )`;
-    if (captureMode !== 'force') captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
-    await tx.query(
-      `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until, created_at)
-       SELECT $1, p.id, p.data, $4, $5, $6, ${protectedBoundary ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}, ${protectedBoundary ? 'GREATEST(now(), (SELECT max(created_at)+interval \'1 microsecond\' FROM page_versions WHERE page_id=p.id))' : 'now()'}
-       FROM pages p
-       WHERE p.id = $3
-         AND p.data IS DISTINCT FROM $2::jsonb
-         ${coalesceClause}`,
-      captureParams,
-    );
+    const coalesceClause = captureMode==='force' ? '' : captureMode==='boundary'
+      ? `AND (SELECT count(*) FROM page_versions v WHERE v.page_id=p.id AND v.capture_class IN (1,2)
+          AND v.created_at>now()-($7::int*interval '1 second')) < 2`
+      : `AND NOT EXISTS (SELECT 1 FROM page_versions v WHERE v.page_id=p.id
+          AND v.created_at>now()-($7::int*interval '1 second'))`;
+    if(captureMode!=='force')captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
+    await tx.query(`INSERT INTO page_versions
+      (id,page_id,data,author_subject,author_issuer,author_name,protected_until,created_at,capture_class)
+      SELECT $1,p.id,p.data,$4,$5,$6,
+        ${protectedBoundary?`now()+interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'`:'NULL'},
+        ${protectedBoundary?'GREATEST(now(),(SELECT max(created_at)+interval \'1 microsecond\' FROM page_versions WHERE page_id=p.id))':'now()'},
+        ${captureClass}
+      FROM pages p WHERE p.id=$3 AND p.data IS DISTINCT FROM $2::jsonb ${coalesceClause}`,captureParams);
     const rows = await tx.query<PageRow>(
       // A new page is appended to the bottom of its sibling group (one past the
       // current max position). Like `parent_id`, `position` is set only on
@@ -2953,12 +2946,17 @@ export class PageStore {
         'SELECT name, data FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id],
       );
       if (!prior.length) return null;
-      const data = parseSnapshot(prior[0].data);
-      const base = (data.blockdoc as {update?: string} | undefined)?.update;
+      let data = parseSnapshot(prior[0].data);
+      let base = (data.blockdoc as {update?: string} | undefined)?.update;
       if (!base) return 'stale' as const;
       const doc = new Y.Doc();
       try {
-        if (base) Y.applyUpdate(doc, Buffer.from(base, 'base64'));
+        try { Y.decodeUpdate(Buffer.from(base,'base64')); } catch {
+          data=await materializePageSeed(id,{...data,blockdoc:{...data.blockdoc as object,update:undefined}},
+            Number((await tx.query<{content_epoch:number|string}>('SELECT content_epoch FROM pages WHERE id=$1',[id]))[0].content_epoch));
+          base=(data.blockdoc as {update:string}).update;
+        }
+        Y.applyUpdate(doc,Buffer.from(base,'base64'));
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;
         return await this.upsertPageTx(tx, id, {
@@ -4546,6 +4544,20 @@ export class PageStore {
   // capture (schema + coalescing) is the PVH-1 foundation; the routes/SDK (PVH-3),
   // retention (PVH-2), and restore/UI (PVH-4+) build on these helpers.
 
+  /** Resolve the previewed id only after locking its page, in the same
+   * transaction as restore. Retired rolling ids cannot restore different bytes. */
+  async restorePageVersion(pageId:string, versionId:string, author?:Principal):Promise<StoredPage|null> {
+    await this.assertNotLedgerPage(pageId);
+    return this.pageWriteTx(async tx=>{
+      await this.assertRowHostLiveTx(tx,pageId);
+      const pages=await tx.query<{name:string|null}>('SELECT name FROM pages WHERE id=$1 AND deleted_at IS NULL FOR NO KEY UPDATE',[pageId]);
+      if(!pages.length)return null;
+      const versions=await tx.query<{data:PageSnapshot|string}>('SELECT data FROM page_versions WHERE id=$1 AND page_id=$2 FOR SHARE',[versionId,pageId]);
+      if(!versions.length)return null;
+      return this.upsertPageTx(tx,pageId,{id:pageId,name:pages[0].name,data:parseSnapshot(versions[0].data)},author,undefined,'force',undefined,true);
+    });
+  }
+
   /** List a page's captured versions, newest first (metadata only — no snapshot
    *  payload, so a history list stays cheap). */
   async listPageVersions(pageId: string, limit = 100): Promise<PageVersionMeta[]> {
@@ -4601,7 +4613,8 @@ export class PageStore {
          SELECT id FROM (
            SELECT id,
                   created_at,
-                  ROW_NUMBER() OVER (PARTITION BY page_id ORDER BY created_at DESC) AS rn
+                  ROW_NUMBER() OVER (PARTITION BY page_id ORDER BY
+                    CASE WHEN capture_class=1 AND protected_until<=now() THEN 1 ELSE 0 END, created_at DESC) AS rn
            FROM page_versions
          ) ranked
          WHERE rn > $2
