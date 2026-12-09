@@ -7,6 +7,9 @@ const MaintenancePhase = {Pending: 0, Done: 1} as const;
 // flushAll(), not a call to the unused-in-production persister.close().
 
 interface State {
+  revision: number;
+  generation: number;
+  capturedGeneration: number;
   ingestedObligations: number;
   memory: number;
   durable: number;
@@ -21,7 +24,7 @@ interface State {
   shutdown: number;
   shutdownAttempted: boolean;
 }
-export type PersistFault = 'none' | 'dropDirty' | 'bypassFence' | 'forgetUnfreezes' | 'resurrect' | 'blockShutdownOnFailure';
+export type PersistFault = 'none' | 'dropDirty' | 'bypassFence' | 'forgetUnfreezes' | 'resurrect' | 'blockShutdownOnFailure' | 'lastWriterWins';
 /** One page, two op IDs, two serialized snapshot writers (a stale empty merge and an empty restore), one delete, one best-effort shutdown and one eviction/TTL request. Checkpoint
  * failures may repeat; the finite graph includes retries. Pending capture is an
  * owner of ingested ops while dirty is optimistically cleared in production.
@@ -31,6 +34,7 @@ export function collabPersister({fault = 'none'}: {fault?: PersistFault} = {}): 
   return {
     name: `C3/C4(two ops, two fences, fault=${fault})`,
     init: () => [{
+      revision: 1, generation: 0, capturedGeneration: 0,
       ingestedObligations: 0,
       memory: 0,
       durable: 0,
@@ -61,16 +65,17 @@ export function collabPersister({fault = 'none'}: {fault?: PersistFault} = {}): 
       }
       if (s.dirty && !s.frozen && !s.queued && s.shutdown === ShutdownPhase.Running) step('debounce.fire', {queued: true});
       if (s.queued && s.captured === null && s.dirty && (!s.frozen || fault === 'bypassFence') && s.shutdown < ShutdownPhase.Exited && (s.shutdown === ShutdownPhase.Running || !s.shutdownAttempted))
-        step('checkpoint.begin', {captured: s.memory, dirty: false, queued: false, shutdownAttempted: s.shutdown !== ShutdownPhase.Running});
+        step('checkpoint.begin', {captured: s.memory, capturedGeneration: s.generation, dirty: false, queued: false, shutdownAttempted: s.shutdown !== ShutdownPhase.Running});
       if (s.captured !== null) {
-        step('checkpoint.commit', {durable: s.deleted && fault !== 'resurrect' ? s.durable : s.captured, captured: null});
+        const next = (s.deleted && fault !== 'resurrect') || s.capturedGeneration !== s.generation ? s.durable : fault === 'lastWriterWins' ? s.captured : s.durable | s.captured;
+        step('checkpoint.commit', {durable: next, revision: s.revision + (next === s.durable ? 0 : 1), captured: null});
         step('checkpoint.fail', {dirty: true, captured: null});
       }
       s.writers.forEach((pc, i) => {
         const writer = (phase: number) => s.writers.map((v, j) => i === j ? phase : v);
         if (s.shutdown === ShutdownPhase.Running && !s.deleted && pc === WriterPhase.Idle && !s.writers.some(v => v === WriterPhase.Frozen || v === WriterPhase.Written))
           step(`writer.${i}.freeze`, {writers: writer(WriterPhase.Frozen), frozen: s.frozen + 1});
-        if (pc === WriterPhase.Frozen && s.captured === null) step(`writer.${i}.${i === 0 ? 'snapshot' : 'restore'}`, {writers: writer(WriterPhase.Written), durable: 0});
+        if (pc === WriterPhase.Frozen && s.captured === null) step(`writer.${i}.${i === 0 ? 'snapshot' : 'restore'}`, {writers: writer(WriterPhase.Written), durable: i === 0 && fault !== 'lastWriterWins' ? s.durable : 0, generation: s.generation + (i === 1 ? 1 : 0), revision: s.revision + (i === 1 || (fault === 'lastWriterWins' && s.durable !== 0) ? 1 : 0)});
         if (pc === WriterPhase.Written) {
           step(`writer.${i}.${i === 0 ? 'merge' : 'reseed'}.unfreeze`, {
             writers: writer(WriterPhase.Done),
@@ -97,6 +102,8 @@ export function collabPersister({fault = 'none'}: {fault?: PersistFault} = {}): 
       C4freeze: s => !s.writers.some(v => v === WriterPhase.Frozen || v === WriterPhase.Written) || s.frozen > 0,
     },
     transitionInvariants: {
+      Rmonotonic: (before, _action, after) => after.revision >= before.revision,
+      Rmerge: (before, action, after) => !['writer.0.snapshot', 'checkpoint.commit'].includes(action) || before.deleted || before.generation !== after.generation || (before.durable & ~after.durable) === 0,
       C4lastWrite: (before, action) => action !== 'checkpoint.commit' || !before.writers.some(v => v === WriterPhase.Written),
       C4delete: (before, action, after) => action !== 'checkpoint.commit' || !before.deleted || after.durable === 0,
     },

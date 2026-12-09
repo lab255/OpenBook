@@ -100,3 +100,20 @@ test('C5 R4 a read-only holder never attempts repair or teardown PUTs', async ()
   expect(save).not.toHaveBeenCalled();
   doc.destroy();
 });
+
+
+test('R8 a covering server snapshot clears conflict and resumes ordinary saving', async () => {
+  vi.useFakeTimers();
+  const {PageRevisionConflictError} = await import('@book.dev/sdk');
+  const doc = new Y.Doc(), persisted = vi.fn(), save = vi.fn(async () => {});
+  const connection = connectPageSaver(doc, null, {canWrite:true, save, onPersisted:persisted});
+  try {
+    doc.getText('text').insert(0,'typed');
+    connection.suspendConflict(new PageRevisionConflictError({id:'page', data:{}} as never,'foreign-history'));
+    connection.observeServerSnapshot(Y.encodeStateAsUpdate(doc));
+    expect(persisted).toHaveBeenCalled();
+    doc.getText('text').insert(5,' again');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally {connection.disconnect(); doc.destroy();}
+});

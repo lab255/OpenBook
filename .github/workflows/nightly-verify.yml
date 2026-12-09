@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Main/head differential checks read the pinned main source.
+      - name: Fetch pinned revision comparison baselines
+        run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210 f57ee2ac6f4b8a031fc3096b551899e112649923
       - name: Guard — no committed private-key material
         run: bash scripts/check-no-private-keys.sh
       - name: Setup pnpm

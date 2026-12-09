@@ -1,6 +1,7 @@
 import type {PartialMessages} from './en';
 
 export const ja: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {history: {versionMissing: 'このバージョンは存在しません。'}}),
   blockEditor: {togglelistToggle: 'トグルリストを開閉', togglelistEmpty: '空のトグル。クリックして内容を追加。', togglelistSummary: 'トグル', resizeColumn: '列 {column} の幅を変更', accordionItem: '項目 {number}', accordionAddLabel: '項目', accordionAdd: '項目を追加', accordionItemLabel: '項目のラベル'},
   navigation: {
     loadError: {
@@ -408,6 +409,8 @@ export const ja: PartialMessages = {
     saving: '保存中…',
     saved: '保存済み',
     saveFailed: '保存できませんでした',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: '保存が競合しました。再読み込みの前に変更内容をコピーしてください'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'ローカルコピーをエクスポート', conflictReload: 'サーバー版を再読み込み', conflictDiscard: '再読み込みや移動を行うと未保存の変更が失われます。先にローカルコピーをエクスポートしてください。', conflictLeave: '保存せずに移動しますか？'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'このページまたは上位のページがゴミ箱にあります — 最新の変更は保存されていません'}),
     publishedAt: '公開中 — リンクを知っている人なら誰でも {host} で開けます',
     actions: 'ページ操作',

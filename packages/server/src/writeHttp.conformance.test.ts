@@ -21,20 +21,23 @@ beforeAll(async () => {
 afterAll(async () => {await db.close();});
 const headers = {'Content-Type': 'application/json', [CLIENT_HEADER]: '1'};
 
-test('KNOWN VIOLATION W6 contract/flag drift: legal expectedRev is silently ignored', async () => {
+test('W6 advertised page revisions are returned and stale JSON writes are refused', async () => {
   const page = await store.upsertPage({name: 'base', data: emptyPageSnapshot()});
   const app = createApp(store);
   expect(await (await app.request('/api/instance')).json()).toMatchObject({writeContract: 1});
   const current = await (await app.request(`/api/pages/${page.id}`)).json() as StoredPage;
   const message = 'W6 contract/flag drift changed: amend the document or implement rev, then update this diagnostic.';
-  expect(current, message).not.toHaveProperty('rev');
+  expect(current, message).toHaveProperty('rev', 1);
   const response = await app.request(`/api/pages/${page.id}`, {
     method: 'PUT',
     headers,
     body: JSON.stringify({...current, name: 'changed', expectedRev: 1}),
   });
   expect(response.status, message).toBe(200);
-  expect(await response.json(), message).not.toHaveProperty('rev');
+  expect(await response.json(), message).toHaveProperty('rev', 2);
+  const stale = await app.request(`/api/pages/${page.id}`, {method: 'PUT', headers, body: JSON.stringify({...current, name: 'stale', expectedRev: 1})});
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({code: 'page-revision-conflict', page: {rev: 2}});
   expect((await new PageStore(db).getPage(page.id))!.name).toBe('changed');
 });
 
@@ -116,4 +119,17 @@ test('W7 HTTP version restore captures the pre-restore state inside the coalesce
   const versions = await fresh.listPageVersions(page.id);
   const snapshots = await Promise.all(versions.map(async v => (await fresh.getPageVersion(page.id, v.id))!.data));
   expect(snapshots).toContainEqual(before);
+});
+
+test('R10 a revision conflict never returns a page body to a caller who cannot read it', async () => {
+  const page = await store.upsertPage({name: 'conflict-private', data: emptyPageSnapshot()});
+  await store.upsertPage({...page, name: 'conflict-private-new'});
+  const canRead = vi.spyOn(store, 'canReadPage').mockResolvedValue(false);
+  try {
+    const response = await createApp(store).request(`/api/pages/${page.id}`, {
+      method: 'PUT', headers, body: JSON.stringify({...page, expectedRev: page.rev}),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty('page');
+  } finally { canRead.mockRestore(); }
 });

@@ -279,6 +279,7 @@ export const en = {
     confirmAction: 'Restore',
     restored: 'Version restored.',
     restoreError: 'Couldn’t restore this version.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {versionMissing: string} : {versionMissing: 'Version no longer exists.'}),
     // PVH-6 — Preview ⇄ Compare toggle + the diff view.
     viewMode: 'View mode',
     preview: 'Preview',
@@ -569,6 +570,8 @@ export const en = {
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Save conflict — keep a copy of your changes before reloading'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'Export local copy', conflictReload: 'Reload server version', conflictDiscard: 'Reloading or leaving will discard changes that have not been saved. Export a local copy first.', conflictLeave: 'Leave without saving?'}),
     // Editing is absent from the standalone viewer; keep this editor-only copy out.
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveTrashed: string} : {saveTrashed: 'Page or containing page is in trash — latest changes are not saved'}),
     // GATE-6 titlebar indicator: this page is live at the published site address.

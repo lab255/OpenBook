@@ -1,3 +1,4 @@
+import {modifyPage} from '@book.dev/sdk';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {z} from 'zod';
 import {
@@ -798,7 +799,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     const applied = setBlockProps(page.data, form.blockId, props);
     if (!applied) return failure(`No form block for "${form.formId}" on that page.`);
     try {
-      await client.savePage({id: page.id, name: page.name, data: applied.data});
+      await modifyPage(client, page.id, latest => {
+        const data = setBlockProps(latest.data, form.blockId, props)?.data;
+        if (!data) throw new Error('The edit target changed; re-read the page.');
+        return {id: latest.id, name: latest.name, data};
+      }, page);
     } catch (err) {
       return failure(`Could not update the form (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1088,7 +1093,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const data = appendTextToSnapshot(page.data, content, `mcp-${Date.now().toString(36)}`);
       if (data === page.data) return failure('Nothing to append.');
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = appendTextToSnapshot(latest.data, content, `mcp-${Date.now().toString(36)}`);
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not append (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1510,7 +1519,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const data = appendBlocksToSnapshot(page.data, blocks, `mcp-${Date.now().toString(36)}`);
       if (!data) return failure('That page is a legacy editor page — use append_to_page instead.');
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = appendBlocksToSnapshot(latest.data, blocks, `mcp-${Date.now().toString(36)}`);
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not append (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1554,7 +1567,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const data = setBlockText(page.data, blockId, newText, plain);
       if (!data) return failure(`No block "${blockId}" on that block-editor page — use inspect_page_structure.`);
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = setBlockText(latest.data, blockId, newText, plain);
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not update the block (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1622,7 +1639,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const applied = setBlockProps(page.data, blockId, props);
       if (!applied) return failure(missing);
       try {
-        await client.savePage({id: page.id, name: page.name, data: applied.data});
+        await modifyPage(client, page.id, latest => {
+          const data = setBlockProps(latest.data, blockId, props)?.data;
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not update the props (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1669,7 +1690,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const data = deleteBlock(page.data, blockId, `mcp-${Date.now().toString(36)}`);
       if (!data) return failure(missing);
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = deleteBlock(latest.data, blockId, `mcp-${Date.now().toString(36)}`);
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not delete the block (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1694,9 +1719,8 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     async ({pageId, blockId, parentId, index, afterId}) => {
       const page = await client.getPage(pageId);
       if (!page) return failure('Page not found.');
-      let data: PageSnapshot;
       try {
-        data = moveBlock(page.data, {blockId, ...(parentId === undefined ? {} : {parentId}), ...(index === undefined ? {} : {index}), ...(afterId === undefined ? {} : {afterId})});
+        moveBlock(page.data, {blockId, ...(parentId === undefined ? {} : {parentId}), ...(index === undefined ? {} : {index}), ...(afterId === undefined ? {} : {afterId})});
       } catch (error) {
         return failure(error instanceof BlockSnapshotError ? error.message : `Could not move the block: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1715,7 +1739,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         return suggested(summary, suggestion);
       }
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = moveBlock(latest.data, {blockId, ...(parentId === undefined ? {} : {parentId}), ...(index === undefined ? {} : {index}), ...(afterId === undefined ? {} : {afterId})});
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (error) {
         return failure(`Could not move the block (the server declined the direct write): ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1743,9 +1771,8 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const invalid = blockPayloadError(blocks);
       if (invalid) return failure(invalid);
       const position = {...(parentId === undefined ? {} : {parentId}), ...(index === undefined ? {} : {index}), ...(afterId === undefined ? {} : {afterId})};
-      let data: PageSnapshot;
       try {
-        data = insertBlocks(page.data, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
+        insertBlocks(page.data, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
       } catch (error) {
         return failure(error instanceof BlockSnapshotError ? error.message : `Could not insert blocks: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1763,7 +1790,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         return suggested(summary, suggestion);
       }
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = insertBlocks(latest.data, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (error) {
         return failure(`Could not insert blocks (the server declined the direct write): ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1804,7 +1835,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const data = setKitValueInSnapshot(page.data, name, value);
       if (!data) return failure(`No input named "${name}" on that page — use get_kit_values.`);
       try {
-        await client.savePage({id: page.id, name: page.name, data});
+        await modifyPage(client, page.id, latest => {
+          const data = setKitValueInSnapshot(latest.data, name, value);
+          if (!data) throw new Error('The edit target changed; re-read the page.');
+          return {id: latest.id, name: latest.name, data};
+        }, page);
       } catch (err) {
         return failure(`Could not set the value (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -2154,7 +2189,11 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     const applied = applyTableOpToSnapshot(page.data, tableId, op);
     if (!applied) return failure(`No table "${tableId}" on that page — use inspect_table.`);
     try {
-      await client.savePage({id: page.id, name: page.name, data: applied.data});
+      await modifyPage(client, page.id, latest => {
+        const data = applyTableOpToSnapshot(latest.data, tableId, op)?.data;
+        if (!data) throw new Error('The edit target changed; re-read the page.');
+        return {id: latest.id, name: latest.name, data};
+      }, page);
     } catch (err) {
       return failure(`Could not apply the table op (the server declined the direct write): ${err instanceof Error ? err.message : String(err)}`);
     }

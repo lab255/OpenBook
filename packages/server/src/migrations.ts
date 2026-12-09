@@ -763,14 +763,170 @@ const MIGRATIONS: Migration[] = [
     statements: ['ALTER TABLE pages ADD COLUMN IF NOT EXISTS trash_batch_id UUID'],
     after: backfillTrashBatches,
   },
+
+  {
+    name: '0033_page_revision',
+    statements: [
+      // A database trigger covers every content writer, including import, ledger
+      // writes and older binaries during a rolling upgrade. No-op SQL updates
+      // keep the token; inserts/backfilled rows start at one.
+      'ALTER TABLE pages ADD COLUMN IF NOT EXISTS rev BIGINT NOT NULL DEFAULT 1 CHECK (rev > 0 AND rev <= 9007199254740991)',
+      'ALTER TABLE pages ADD COLUMN IF NOT EXISTS content_epoch BIGINT NOT NULL DEFAULT 1',
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       BEGIN
+         IF TG_OP = 'INSERT' THEN NEW.rev := 1;
+         ELSIF (to_jsonb(NEW) - 'rev') IS DISTINCT FROM (to_jsonb(OLD) - 'rev') THEN
+           NEW.rev := OLD.rev + 1;
+         ELSE NEW.rev := OLD.rev;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+      'CREATE OR REPLACE TRIGGER page_revision BEFORE INSERT OR UPDATE ON pages FOR EACH ROW EXECUTE FUNCTION bump_page_revision()',
+    ],
+  },
+
+  {
+    name: '0034_page_revision_watermarks',
+    statements: [
+      // Survives purge: reusing an id cannot go behind an editor's event watermark.
+      'CREATE TABLE IF NOT EXISTS page_revision_watermarks (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
+      'INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM pages ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, EXCLUDED.rev)',
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             INSERT INTO page_revision_watermarks (id, rev) VALUES (NEW.id, 1)
+             ON CONFLICT (id) DO UPDATE SET rev = page_revision_watermarks.rev + 1
+             RETURNING rev INTO NEW.rev;
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSIF (to_jsonb(NEW) - 'rev') IS DISTINCT FROM (to_jsonb(OLD) - 'rev') THEN
+           INSERT INTO page_revision_watermarks (id, rev) VALUES (NEW.id, OLD.rev + 1)
+           ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, OLD.rev) + 1
+           RETURNING rev INTO NEW.rev;
+         ELSE NEW.rev := OLD.rev;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+    ],
+  },
+
+  {
+    name: '0035_page_revision_bulk_watermarks',
+    statements: [
+      // A live row already serializes its own revision. Persist its last token
+      // only at purge, in one set-based statement, instead of a second indexed
+      // write for every row in a restore/trash/migration batch.
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR UPDATE;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+             NEW.rev := COALESCE(existing_rev + 1, 1);
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSE
+           NEW.rev := OLD.rev;
+           IF NEW IS DISTINCT FROM OLD THEN NEW.rev := OLD.rev + 1; END IF;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+      `CREATE OR REPLACE FUNCTION remember_purged_page_revisions() RETURNS trigger AS $$
+       BEGIN
+         INSERT INTO page_revision_watermarks (id, rev) SELECT id, rev FROM purged_pages
+         ON CONFLICT (id) DO UPDATE SET rev = GREATEST(page_revision_watermarks.rev, EXCLUDED.rev);
+         RETURN NULL;
+       END; $$ LANGUAGE plpgsql`,
+      `CREATE OR REPLACE TRIGGER page_purge_revisions AFTER DELETE ON pages
+       REFERENCING OLD TABLE AS purged_pages FOR EACH STATEMENT
+       EXECUTE FUNCTION remember_purged_page_revisions()`,
+    ],
+  },
+
+  {
+    name: '0036_page_revision_comment_compatible_lock',
+    statements: [
+      // Preserve serialization while permitting comment/reference KEY SHARE pins.
+      `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+       DECLARE existing_rev BIGINT;
+       BEGIN
+         IF TG_OP = 'INSERT' THEN
+           SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR NO KEY UPDATE;
+           IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+           ELSE
+             SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+             NEW.rev := COALESCE(existing_rev + 1, 1);
+             NEW.content_epoch := NEW.rev;
+           END IF;
+         ELSE
+           NEW.rev := OLD.rev;
+           IF NEW IS DISTINCT FROM OLD THEN NEW.rev := OLD.rev + 1; END IF;
+         END IF;
+         IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`,
+    ],
+  },
+
+  {name: '0037_legacy_replacement_history_pin', statements: [
+    'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS protected_until TIMESTAMPTZ',
+  ]},
+
+  {name: '0038_revision_metadata_without_payload', statements: [
+    // Column-list dispatch avoids detoasting data on metadata-only batches.
+    `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+     DECLARE existing_rev BIGINT;
+     BEGIN
+       IF TG_OP = 'INSERT' THEN
+         SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR NO KEY UPDATE;
+         IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+         ELSE
+           SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+           NEW.rev := COALESCE(existing_rev + 1, 1); NEW.content_epoch := NEW.rev;
+         END IF;
+       ELSE
+         NEW.rev := OLD.rev;
+         IF ROW(NEW.id, NEW.name, NEW.created_at, NEW.updated_at, NEW.database_id, NEW.properties, NEW.parent_id, NEW.deleted_at, NEW.position, NEW.visibility, NEW.agent_edits, NEW.listed, NEW.trash_batch_id, NEW.content_epoch) IS DISTINCT FROM ROW(OLD.id, OLD.name, OLD.created_at, OLD.updated_at, OLD.database_id, OLD.properties, OLD.parent_id, OLD.deleted_at, OLD.position, OLD.visibility, OLD.agent_edits, OLD.listed, OLD.trash_batch_id, OLD.content_epoch) THEN NEW.rev := OLD.rev + 1; END IF;
+       END IF;
+       IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE OR REPLACE FUNCTION bump_page_content_revision() RETURNS trigger AS $$
+     BEGIN
+       IF NEW.data IS DISTINCT FROM OLD.data THEN NEW.rev := OLD.rev + 1; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE OR REPLACE TRIGGER page_revision_content BEFORE UPDATE OF data ON pages
+     FOR EACH ROW EXECUTE FUNCTION bump_page_content_revision()`,
+  ]},
+
+  {name: '0039_history_capture_class', statements: [
+    // 0 ordinary, 1 automatic boundary, 2 deliberate boundary, 3 immutable restore.
+    'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS capture_class SMALLINT NOT NULL DEFAULT 0',
+    'UPDATE page_versions SET capture_class=2 WHERE protected_until IS NOT NULL AND capture_class=0',
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
 export async function runMigrations(db: Db): Promise<void> {
-  await db.query(`CREATE TABLE IF NOT EXISTS _migrations (
-    name        TEXT PRIMARY KEY,
-    applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-  )`);
+  // Serialize catalog creation too: concurrent CREATE IF NOT EXISTS can race
+  // in PostgreSQL's catalogs before either transaction has committed.
+  await db.begin(async tx => {
+    await tx.query('SELECT pg_advisory_xact_lock(193764, 1)');
+    await tx.query(`CREATE TABLE IF NOT EXISTS _migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+  });
 
   const applied = await db.query<{name: string}>('SELECT name FROM _migrations');
   const done = new Set(applied.map((row) => row.name));
@@ -778,6 +934,8 @@ export async function runMigrations(db: Db): Promise<void> {
   for (const migration of MIGRATIONS) {
     if (done.has(migration.name)) continue;
     await dependencyTransaction(db, async (tx) => {
+      await tx.query('SELECT pg_advisory_xact_lock(193764, 1)');
+      if ((await tx.query('SELECT name FROM _migrations WHERE name = $1', [migration.name])).length) return;
       for (const statement of migration.statements) {
         await tx.query(statement);
       }

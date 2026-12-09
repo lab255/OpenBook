@@ -16,12 +16,15 @@ export function c1CloneTrace() {
           : `const source=__c1Snapshot(${input}); const result=__trace_${name}(${args.join(',')}); __c1JSON.set(result,source); return result;`;
         edits.push({start:node.end,end:node.end,text:`\n${signature}{${body}}`});
       }
-      if(ts.isVariableDeclaration(node)&&node.name.getText(file)==='strip'&&ts.isArrowFunction(node.initializer)) {
+      if(ts.isVariableDeclaration(node)&&['strip','adapt'].includes(node.name.getText(file))&&ts.isArrowFunction(node.initializer)) {
         const arrow=node.initializer, body=arrow.body;
         if(ts.isParenthesizedExpression(body)&&ts.isObjectLiteralExpression(body.expression)) {
           const input=arrow.parameters[0].name.getText(file);
           edits.push({start:body.getStart(file),end:body.end,text:`__c1Input(${input}, ${body.getText(file)})`});
         }
+      }
+      if(ts.isCallExpression(node)&&node.expression.getText(file)==='cloneProjectedBlock') {
+        edits.push({start:node.expression.getStart(file),end:node.expression.end,text:'__c1ProjectedClone'});
       }
       ts.forEachChild(node,visit);
     };visit(file);
@@ -37,7 +40,12 @@ function __c1Snapshot(b:BlockMap){
   const walk=(n:BlockMap)=>{const witness=(n.get('props') as any)?.get('c1Witness');if(witness)tokens.add('block:'+witness);const text=n.get('text');if(text instanceof Y.Text)for(const m of text.toString().matchAll(/\\[\\[edit-\\d+\\]\\]/g))tokens.add(m[0]);const children=n.get('children');if(children instanceof Y.Array)for(const c of children)walk(c);};walk(b);
   return {key:item.id.client+'.'+item.id.clock,tokens};
 }
-function __c1Input(json:object,input:NewBlock){const source=__c1JSON.get(json);if(source)__c1Inputs.set(input,source);return input;}
+function __c1Input(json:object,input:NewBlock){const source=__c1JSON.get(json)??__c1Inputs.get(json);if(source)__c1Inputs.set(input,source);return input;}
+function __c1ProjectedClone(json:any,...args:any[]){
+  const input=cloneProjectedBlock(json,...args);
+  const link=(a:any,b:any)=>{__c1Input(a,b);a.children?.forEach((child:any,i:number)=>link(child,b.children[i]));};
+  link(json,input);return input;
+}
 export function c1CloneSource(block:BlockMap):{key:string;tokens:Set<string>}|undefined{return __c1Clones.get(block);}
 `,map:null};
   }};

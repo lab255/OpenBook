@@ -74,6 +74,7 @@ const put = (path: string, body: unknown, extraHeaders: Record<string, string> =
   });
 
 const INSTANCE_FIELDS = {
+  requireJsonRevision: true,
   guestAccess: 'read',
   agentEdits: 'direct',
   instanceId: 'attacker-selected-instance-id',

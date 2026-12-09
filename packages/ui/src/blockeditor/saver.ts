@@ -1,4 +1,4 @@
-import {isPageTrashedError, PageTrashedError} from '@book.dev/sdk';
+import {isPageTrashedError, PageTrashedError, PageRevisionConflictError} from '@book.dev/sdk';
 import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import {isLocalEditOrigin} from './localHistoryOrigin';
 import * as Y from 'yjs';
@@ -33,14 +33,23 @@ export const SAVER_REPAIR_RETRY_MAX_MS = 30_000;
  */
 export const SAVER_BACKSTOP_MS = 8_000;
 
+/** Three stale-base attempts exhausted; retry only after a new edit. */
+export class SaveRetryLimitError extends Error {}
+
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
+  /** Current durable evidence, including peer confirmations, for replacement adoption. */
+  hasUnsavedOwnChanges(): boolean;
+  /** Any unpersisted state, including relayed peers and deletion-only changes. */
+  hasUnsavedChanges(): boolean;
+  suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   flush(): Promise<void>;
   resume(): void;
+  releaseInitialEdits(): void;
   disconnect(): void;
 }
 
@@ -49,6 +58,10 @@ export interface ConnectSaverOptions {
   canWrite: boolean;
   /** Actual loaded binary state; null means a JSON-only page needs a binary seed. */
   initialSnapshot?: Uint8Array | null;
+  /** Pristine local state after decoding/seeding, before editor or relay changes. */
+  loadedSnapshot?: Y.Snapshot;
+  /** Hold missed pre-bind changes until permission resolves; later user edits retain ordinary policy. */
+  initialEditsWritable?: boolean;
   /**
    * Persist the current doc (the component's projection + `onSave` + no-op skip).
    * Resolves on success, REJECTS on failure — the controller relies on that to keep
@@ -61,9 +74,11 @@ export interface ConnectSaverOptions {
   save: (options?: {repair: boolean; onCaptured?: (snapshot: Uint8Array) => void}) => Promise<void> | void;
   /** Called when this client gains un-persisted edits (→ a "saving" indicator). */
   onPending?: () => void;
+  onFailed?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
   onPersisted?: () => void;
   onTrashed?: () => void;
+  onConflict?: () => void;
   /** Called when the elected role flips (tests / a "you are the saver" affordance). */
   onRoleChange?: (isSaver: boolean) => void;
   /** Override the debounce window (ms). */
@@ -176,6 +191,9 @@ interface Checkpoint {
   lastFailure?: unknown;
   failures: number;
   retryAt: number;
+  initialEditsHeld?: boolean;
+  retryExhausted?: boolean;
+  conflict?: PageRevisionConflictError;
   trashed?: boolean;
   trashProbeAt?: number;
   trashEpoch?: number;
@@ -191,18 +209,24 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let saver = false;
   const current = Y.snapshot(doc);
   let stored = checkpoints.get(doc);
+  let editedBeforeFirstBind = false;
   if (!stored) {
-    let durable = current;
+    let durable = opts.loadedSnapshot ?? current;
     let needsSeed = opts.initialSnapshot === null;
-    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current; }
+    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : (opts.loadedSnapshot ?? current); }
     catch { durable = empty(); needsSeed = true; } // JSON fallback was decoded from unreadable binary.
+    const loaded = opts.loadedSnapshot ?? (needsSeed ? current : durable);
+    editedBeforeFirstBind = !contains(loaded, current);
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed ? empty() : seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
+    stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
     checkpoints.set(doc, stored);
   } else stored.current = current;
   const checkpoint = stored;
+  const releasedInitialEdits = checkpoint.initialEditsHeld && opts.initialEditsWritable !== false;
+  if (releasedInitialEdits) checkpoint.initialEditsHeld = false;
   const gainedWrite = opts.canWrite && !checkpoint.canWrite;
   checkpoint.canWrite = opts.canWrite;
   let resumeAt = checkpoint.resumeAt;
@@ -215,24 +239,32 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
 
   // Evidence changes in one place; scheduling and the indicator follow it.
   const derive = () => ({
-    missing: !contains(checkpoint.durable, checkpoint.current),
-    own: !contains(checkpoint.durable, checkpoint.ownChanges),
-    fresh: !contains(checkpoint.durable, checkpoint.freshChanges),
-    repair: !contains(checkpoint.durable, checkpoint.repairTarget),
+    missing: opts.canWrite && !contains(checkpoint.durable, checkpoint.current),
+    own: opts.canWrite && !contains(checkpoint.durable, checkpoint.ownChanges),
+    fresh: opts.canWrite && !contains(checkpoint.durable, checkpoint.freshChanges),
+    repair: opts.canWrite && !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = (probe = false) => opts.canWrite && (!checkpoint.trashed || probe);
+  const mayWrite = (probe = false, teardown = false) => opts.canWrite && (!checkpoint.initialEditsHeld || teardown) && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
     if (disposed || !opts.canWrite) return;
+    if (checkpoint.conflict && !state.missing) {
+      checkpoint.conflict = undefined;
+      checkpoint.lastFailure = undefined;
+      lastBusy = true; // notify the shell that a previously refused state is now covered
+    }
+    if (checkpoint.retryExhausted && !state.missing) { checkpoint.retryExhausted = false; lastBusy = true; }
+    if (checkpoint.retryExhausted) { opts.onFailed?.(); return; }
+    if (checkpoint.conflict) { opts.onConflict?.(); return; }
     if (checkpoint.trashed) {
       if (notifiedTrashEpoch !== checkpoint.trashEpoch) { notifiedTrashEpoch = checkpoint.trashEpoch; opts.onTrashed?.(); }
       return;
     }
     // Obligation is separate from permission to dispatch, so suspension can keep
     // showing pending without issuing PUTs.
-    const busy = checkpoint.flights.size > 0 || (state.missing && (saver || state.own || state.repair));
+    const busy = checkpoint.flights.size > 0 || (!checkpoint.initialEditsHeld && state.missing && (saver || state.own || state.repair));
     if (busy !== lastBusy) { lastBusy = busy; (busy ? opts.onPending : opts.onPersisted)?.(); }
   };
   const publishEvidence = (reason: EvidenceChange = 'update') => {
@@ -278,7 +310,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   // Bypassing retry delay is deliberately separate from teardown and write access.
   const dispatch = ({teardown = false, bypassCooldown = false, probe = false}: {teardown?: boolean; bypassCooldown?: boolean; probe?: boolean} = {}): Promise<void> | undefined => {
     state = derive();
-    if (!mayWrite(teardown || probe) || (disposed && !teardown) || !(teardown && checkpoint.trashed ? state.missing : needsSave(teardown))) return;
+    if (!mayWrite(teardown || probe, teardown) || (disposed && !teardown) || !(teardown && checkpoint.trashed ? state.missing : needsSave(teardown))) return;
     for (const active of checkpoint.flights) {
       // A new binding owns its own debounce; teardown sends newer state now.
       // Only connected work coalesces captures; departure must survive a rejected flight.
@@ -293,10 +325,14 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const flight: Flight = {capture: dispatched, promise: Promise.resolve(), ownerDisposed: () => disposed};
     checkpoint.lastOutgoing = dispatched;
     checkpoint.flights.add(flight);
-    flight.promise = Promise.resolve().then(() => opts.save({repair: repairing, onCaptured: update => {
-      flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
-      checkpoint.lastOutgoing = flight.capture;
-    }}))
+    flight.promise = Promise.resolve().then(() => {
+      // A replacement can suspend this history after dispatch but before this
+      // microtask. Never start a PUT on the newly superseded document.
+      if (checkpoint.conflict) throw checkpoint.conflict;
+      return opts.save({repair: repairing, onCaptured: update => {
+        flight.capture = checkpoint.current === dispatched ? dispatched : summary(update);
+        checkpoint.lastOutgoing = flight.capture;
+      }}); })
       .then(() => {
         // The response does not establish commit order relative to an observed
         // peer write. Keep only coverage common to both possible orders.
@@ -316,6 +352,10 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
+        if (error instanceof SaveRetryLimitError) { checkpoint.retryExhausted = true; cancel(); refreshStatus(); return; }
+        if (error instanceof PageRevisionConflictError && error.reason !== 'stale-base') {
+          checkpoint.conflict = error; cancel(); refreshStatus(); return;
+        }
         if (isPageTrashedError(error)) {
           checkpoint.trashed = true;
           checkpoint.trashEpoch = (checkpoint.trashEpoch ?? 0) + 1;
@@ -358,10 +398,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     if (disposed || !opts.canWrite) return;
     checkpoint.current = Y.snapshot(doc);
     if (origin === 'server') { state = derive(); return; }
+    checkpoint.retryExhausted = false;
     const change = summary(update, true);
     checkpoint.ages.push({change, at: Date.now()});
     checkpoint.freshChanges = union(checkpoint.freshChanges, change);
     if (isLocalEditOrigin(doc, origin) || origin == null || (origin instanceof Y.UndoManager && origin.doc === doc)) {
+      checkpoint.initialEditsHeld = false;
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
@@ -420,10 +462,16 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   }
   doc.on('update', onDocUpdate);
   recompute(!gainedWrite);
+  // Only the first binding can miss updates emitted before our listener exists.
+  // A pristine seed still follows the existing open-only and re-bind policy.
+  if (editedBeforeFirstBind || releasedInitialEdits) schedule();
   probeTrash();
   if (gainedWrite && needsSave()) void dispatch();
   return {
     isSaver: () => saver,
+    hasUnsavedOwnChanges: () => derive().own,
+    hasUnsavedChanges: () => derive().missing,
+    suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;
       checkpoint.current = Y.snapshot(doc);
@@ -454,6 +502,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           if (!await waitForSave(Promise.all([...checkpoint.flights].map(flight => flight.promise)), until)) return;
           if (disposed) return;
         }
+        if (checkpoint.conflict) throw checkpoint.conflict;
+        if (checkpoint.retryExhausted) throw checkpoint.lastFailure;
         if (checkpoint.trashed) throw new PageTrashedError();
         const work = dispatch({bypassCooldown: true});
         if (!work || !await waitForSave(work, until)) return;
@@ -461,6 +511,11 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       }
     },
     resume() { probeTrash(); },
+    releaseInitialEdits() {
+      if (disposed || !opts.canWrite || !checkpoint.initialEditsHeld) return;
+      checkpoint.initialEditsHeld = false;
+      schedule();
+    },
     disconnect() {
       if (disposed) return;
       state = derive();

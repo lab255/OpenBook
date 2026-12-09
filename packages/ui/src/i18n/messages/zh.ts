@@ -1,6 +1,7 @@
 import type {PartialMessages} from './en';
 
 export const zh: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {history: {versionMissing: '此版本已不存在。'}}),
   blockEditor: {togglelistToggle: '展开或折叠列表', togglelistEmpty: '空折叠列表。点击添加内容。', togglelistSummary: '折叠列表', resizeColumn: '调整列 {column} 的宽度', accordionItem: '项目 {number}', accordionAddLabel: '项目', accordionAdd: '添加项目', accordionItemLabel: '项目标签'},
   navigation: {
     loadError: {
@@ -407,6 +408,8 @@ export const zh: PartialMessages = {
     saving: '保存中…',
     saved: '已保存',
     saveFailed: '无法保存',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: '保存冲突，请先复制您的更改再重新加载'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: '导出本地副本', conflictReload: '重新加载服务器版本', conflictDiscard: '重新加载或离开将丢弃未保存的更改。请先导出本地副本。', conflictLeave: '不保存并离开？'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: '此页面或上级页面在回收站中 — 最新更改尚未保存'}),
     publishedAt: '已发布——任何拥有链接的人都能在 {host} 打开此页面',
     actions: '页面操作',

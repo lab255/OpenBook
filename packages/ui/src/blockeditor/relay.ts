@@ -80,13 +80,14 @@ const fromBase64 = (b64: string): Uint8Array => {
   return bytes;
 };
 
-export function connectPageRelay(doc: Y.Doc, pageId: string, client: DataClient): RelayConnection {
+export function connectPageRelay(doc: Y.Doc, pageId: string, client: DataClient, acceptRemote?: (update: Uint8Array) => boolean): RelayConnection {
   let disposed = false;
   const incoming = remoteFrameQueue(doc,'net');
 
   // ── Receive: live frames + late-joiner catch-up (apply as 'net') ─────────────
   const applyRemote = (update: Uint8Array): void => {
     try {
+      if (acceptRemote?.(update) === false) return;
       incoming.receive(update);
     } catch {
       // A malformed remote update is dropped rather than corrupting local state.

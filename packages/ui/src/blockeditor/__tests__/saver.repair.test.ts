@@ -1,3 +1,4 @@
+import {revisionedCommit} from './revisionedCommit';
 import {afterEach, expect, test, vi} from 'vitest';
 import * as Y from 'yjs';
 import {Awareness} from 'y-protocols/awareness';
@@ -65,7 +66,7 @@ test.each([false, true])('C5 repairs a no-op stale merge without resurrecting de
   doc.destroy();
 });
 
-test('KNOWN VIOLATION C5-DEPART-ORDER old capture can erase the parallel departure repair', async () => {
+test('C5-DEPART-ORDER old capture preserves the parallel departure repair', async () => {
   vi.useFakeTimers();
   const doc = new Y.Doc();
   let durable = Y.encodeStateAsUpdate(doc);
@@ -77,7 +78,7 @@ test('KNOWN VIOLATION C5-DEPART-ORDER old capture can erase the parallel departu
     async save() {
       const snapshot = Y.encodeStateAsUpdate(doc);
       if (++saves === 1) await new Promise<void>(resolve => { release = resolve; });
-      durable = snapshot;
+      durable = revisionedCommit(durable, snapshot);
     },
   });
   doc.getMap('ops').set('a', true);
@@ -91,9 +92,9 @@ test('KNOWN VIOLATION C5-DEPART-ORDER old capture can erase the parallel departu
   expect(saves).toBe(2);
   const reload = new Y.Doc();
   Y.applyUpdate(reload, durable);
-  expect(reload.getMap('ops').size).toBe(1); // D1: no chained save after departure
+  expect(reload.getMap('ops').size).toBe(2); // server union; no chained save after departure
   expect(reload.getMap('ops').has('a')).toBe(true);
-  expect(reload.getMap('ops').has('b')).toBe(false);
+  expect(reload.getMap('ops').has('b')).toBe(true);
   reload.destroy();
   doc.destroy();
 });

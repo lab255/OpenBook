@@ -8,3 +8,5 @@ export {readViewerCanvas} from '../../viewer/canvasScene';
 export * from '../exportBlocks';
 export * from './extendedFixtures';
 export {runMoveFuzz, runOnlineIdentityFuzz} from './moveFuzz';
+
+export {seedJsonPage} from '../jsonSeed';

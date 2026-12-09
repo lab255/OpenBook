@@ -1,3 +1,5 @@
+declare const __OB_SAFE_EXPORT_VIEWER__: boolean;
+import {PageRevisionConflictError} from './pageRevision';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from './pageTrash';
 import {API, type ApiError, type CompactResult} from './routes';
 import type {PluginPackage, StoredPlugin} from './plugins';
@@ -2386,6 +2388,11 @@ function base64ToBytes(b64: string): Uint8Array {
 async function throwIfNotOk(res: Response): Promise<void> {
   if (res.ok) return;
   const body = await res.clone().json().catch(() => null) as {code?: string; reason?: string; containing?: boolean; page?: {id: string; name: string | null}} | null;
+  // The standalone viewer never writes pages. Keep its byte-for-byte transport
+  // footprint unchanged; editing clients decode the typed conflict response.
+  if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__)) {
+    if (res.status === 409 && body?.code === 'page-revision-conflict' && body.page) throw new PageRevisionConflictError(body.page as StoredPage, body.reason);
+  }
   if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError(body.containing);
   if (res.status === 409 && body?.code === 'trash-blocked' && (body.reason === 'ancestor' || body.reason === 'live-descendant')) throw new TrashOperationBlockedError(body.reason, body.page);
   const detail = await readErrorDetail(res);

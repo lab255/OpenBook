@@ -34,7 +34,7 @@ export function covers(doc: Y.Doc, update: Uint8Array): boolean {
 }
 
 export type LoadKind = 'binary' | 'json' | 'legacy' | 'null' | 'empty' | 'bad-base64' | 'bad-update';
-export async function harness(connect: Connector, nonSaver = false, selfEcho = false, config: {jsonOnly?: boolean; initiallySolo?: boolean; asyncEvents?: boolean; canWrite?: boolean; updatedAt?: boolean; loadKind?: LoadKind} = {}) {
+export async function harness(connect: Connector, nonSaver = false, selfEcho = false, config: {persist?: (stored: Uint8Array, incoming: Uint8Array) => Uint8Array; jsonOnly?: boolean; initiallySolo?: boolean; asyncEvents?: boolean; canWrite?: boolean; updatedAt?: boolean; loadKind?: LoadKind} = {}) {
   const kind = config.loadKind ?? (config.jsonOnly ? 'json' : 'binary');
   const seeded = kind === 'legacy' || kind === 'null';
   const jsonOnly = !seeded && kind !== 'binary';
@@ -57,6 +57,7 @@ export async function harness(connect: Connector, nonSaver = false, selfEcho = f
   const commits: Commit[] = [];
   const deliveries: Array<{commit: number; at: number; kind: 'event' | 'response' | 'vector'; order: number; held: Y.Snapshot}> = [];
   const commit = (update: Uint8Array, source: Commit['source'], stamp = Date.now()): Commit => {
+    if (source !== 'initial' && config.persist) update = config.persist(server.update, update);
     const replica = new Y.Doc(); Y.applyUpdate(replica, update);
     const entry = {id: commits.length, at: Date.now(), order: ++order, vector: b64(Y.encodeStateVector(replica)), update, stamp, state: Y.snapshot(replica), source, frames: frames.map(frame => frame.id)};
     replica.destroy(); commits.push(entry); return entry;

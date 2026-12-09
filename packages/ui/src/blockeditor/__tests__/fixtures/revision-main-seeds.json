@@ -1,0 +1,44 @@
+{
+  "main": "a99c1acbf0a8d1f6a4031e47410494e11d35c210",
+  "cases": [
+    {
+      "relay": false,
+      "reverse": false,
+      "texts": [
+        "base B"
+      ],
+      "blocks": 1
+    },
+    {
+      "relay": false,
+      "reverse": true,
+      "texts": [
+        "base A"
+      ],
+      "blocks": 1
+    },
+    {
+      "relay": true,
+      "reverse": false,
+      "texts": [
+        "base A",
+        "base B"
+      ],
+      "blocks": 2
+    },
+    {
+      "relay": true,
+      "reverse": true,
+      "texts": [
+        "base A",
+        "base B"
+      ],
+      "blocks": 2
+    }
+  ],
+  "legacyRestore": "pre-restore",
+  "legacyWrite": {
+    "text": "legacy write",
+    "exactPriorCaptured": false
+  }
+}

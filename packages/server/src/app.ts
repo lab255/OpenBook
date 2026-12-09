@@ -1,3 +1,4 @@
+import {PageRevisionConflictError} from '@book.dev/sdk';
 import {PageTrashedError, TrashOperationBlockedError} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {createHash, randomUUID} from 'node:crypto';
@@ -761,8 +762,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // when enabled, so the default path allocates nothing and behaves identically.
   const persister = opts.serverPersist
     ? new ServerAuthoritativePersister({
-      loadBase: loadRelayBase,
-      saveDoc: (id, blockdoc, authorsByBlock) => store.saveServerDoc(id, blockdoc, authorsByBlock),
+      loadBase: async (id) => {
+        const page = await store.getPage(id);
+        if (!page) return null;
+        const update = (page.data.blockdoc as {update?: string} | undefined)?.update;
+        return {update: update ? Buffer.from(update, 'base64') : null, rev: page.rev!};
+      },
+      saveDoc: (id, blockdoc, authorsByBlock, expectedRev) => store.saveServerDoc(id, blockdoc, authorsByBlock, expectedRev),
       onPersisted: (page) => {
         hub.publishPage(page); // → live peers + OB-241 disk mirror (server.ts subscription)
         void broadcastList();
@@ -772,9 +778,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     : null;
   // One boundary for client-originated route-level whole-snapshot writes. The persister
   // owns quiesce→write→merge (including same-page writer serialization), while the store's
-  // internal `saveServerDoc` checkpoint bypasses it — no feedback loop. A stale PUT/POST
-  // is therefore only a transient durable replacement: its blockdoc update is folded into
-  // the retained canonical doc and the next checkpoint writes the CRDT union back.
+  // internal `saveServerDoc` checkpoint bypasses it — no feedback loop. The store
+  // unions compatible binary PUTs durably; this fence also contributes their state
+  // to the optional persister's retained canonical document.
   //
   // Coverage assumption (F3): localClient.ts calls store.upsertPage directly, but that
   // in-webview transport does not construct a persister today. If it gains one, its save
@@ -1968,11 +1974,6 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // snapshot), so a suggest-mode agent PAT must be steered to the review path rather
     // than rolling the page back straight through — same gate as save/PATCH (AGED-2).
     await requireAgentDirectWrite(c, id);
-    const version = await store.getPageVersion(id, c.req.param('vid'));
-    if (!version) return c.json({error: 'version not found'}, 404);
-    // Preserve the page's current name — only the document content rolls back.
-    const existing = await store.getPage(id);
-    if (!existing) return c.json({error: 'page not found'}, 404);
     // Restore is the overwrite arm of `withSnapshotWriteFence` (PVH-8), not the client
     // snapshot merge arm above. The fence owns this full ordered interval:
     //  • quiesce drains every pre-restore checkpoint before the durable restore write;
@@ -1981,11 +1982,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // Keeping relay invalidation inside the fence closes the window where an unfrozen
     // restored canonical doc could coexist with the relay's pre-restore state.
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const writeRestore = () => activeStore.upsertPage(
-        {id, name: existing.name, data: version.data},
-        c.get('principal'),
-        {captureMode: 'force'},
-      );
+      const writeRestore = async () => {
+        const page=await activeStore.restorePageVersion(id,c.req.param('vid'),c.get('principal'));
+        if(!page)throw new HTTPException(404,{message:'version no longer exists'});
+        return page;
+      };
       const page = persister
         ? await persister.withSnapshotWriteFence(id, writeRestore, {
           intent: 'overwrite',
@@ -2150,6 +2151,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // The instance-wide agent-edits mode (AGED-1) — so a client can render the
       // policy and resolve a page's `inherit` without a second probe.
       agentEdits: config.agentEdits,
+      requireJsonRevision: config.requireJsonRevision ?? false,
       // Stable, opaque per-library id (STAB-5) so an out-of-process MCP connector
       // can confirm it reached THIS library and refuse a foreign responder on the
       // same port. Not a secret — authorizes nothing.
@@ -2196,6 +2198,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // AGED-1: enum-validate the agent-edits mode before any owner/claim path so an
     // unknown value is a 400 (never silently persisted by the shallow merge). Only
     // `suggest` / `direct` are valid at the instance level (`inherit` is page-only).
+    if (patch.requireJsonRevision !== undefined && typeof patch.requireJsonRevision !== 'boolean') {
+      return c.json({error: 'requireJsonRevision must be a boolean'}, 400);
+    }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
     }
@@ -3720,6 +3725,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
   app.onError(async (err, c) => {
+    if (err instanceof PageRevisionConflictError) {
+      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
+    }
     if (err instanceof TrashOperationBlockedError) {
       const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);

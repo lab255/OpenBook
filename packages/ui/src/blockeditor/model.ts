@@ -1,3 +1,4 @@
+import {cloneProjectedBlock, type SeedBlock} from '@book.dev/sdk';
 import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
@@ -339,12 +340,18 @@ export function replaceText(text: Y.Text, next: string): void {
   let start = 0;
   const max = Math.min(current.length, next.length);
   while (start < max && current[start] === next[start]) start += 1;
+  // Yjs repairs split surrogate halves to U+FFFD. Keep both splice boundaries
+  // on code points so editing emoji never creates a damaged retained struct.
+  const splitsPair = (value: string, at: number) => at > 0 && at < value.length
+    && /[\uD800-\uDBFF]/.test(value[at - 1]) && /[\uDC00-\uDFFF]/.test(value[at]);
+  if (!__OB_SAFE_EXPORT_VIEWER__ && (splitsPair(current, start) || splitsPair(next, start))) start--;
   let endC = current.length;
   let endN = next.length;
   while (endC > start && endN > start && current[endC - 1] === next[endN - 1]) {
     endC -= 1;
     endN -= 1;
   }
+  if (!__OB_SAFE_EXPORT_VIEWER__ && (splitsPair(current, endC) || splitsPair(next, endN))) { endC++; endN++; }
   if (endC > start) text.delete(start, endC - start);
   if (endN > start) text.insert(start, next.slice(start, endN));
 }
@@ -601,14 +608,15 @@ function toJSONWithIds(b: BlockMap, freshIds: boolean): NewBlock {
   } else {
 
     const view = b.doc ? resolvedBlocks(b.doc) : undefined;
-    const strip = (json: BlockJSON, node?: BlockMap): NewBlock => ({...json,
-      // Synthetic table void cells have no physical node or lineage metadata.
-      id: freshIds ? undefined : node ? String(node.get('id')) : json.id,
-      [identityAlias]: freshIds || !node ? undefined : view?.alias(node),
-      [constituent]: json.type === 'cell' && /.+:(?:split|row|col):.+:.+/.test(String(node?.get('id') ?? json.id)) ? false : undefined,
-      children: json.children?.map(child => strip(child, view?.node(child.id) as BlockMap)),
+    const input = cloneProjectedBlock(projectBlock(b, view) as Parameters<typeof cloneProjectedBlock>[0], {
+      node: id => view?.node(id) as BlockMap | undefined,
+      alias: node => view?.alias(node as BlockMap),
+    }, freshIds, b);
+    const adapt = (node: SeedBlock): NewBlock => ({...node,
+      [identityAlias]: node._a, [constituent]: node._c,
+      children: node.children?.map(adapt),
     });
-    return strip(projectBlock(b, view), b);
+    return adapt(input);
 
   }
 }

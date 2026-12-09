@@ -864,7 +864,8 @@ describe('durable stored-page deltas', () => {
     expect((await apply(app, id, Y.encodeStateAsUpdate(client, deleteSV))).status).toBe(409);
     expect(await store.getPage(id)).toEqual(before);
     const jsonOnly = {...encodeServerBlockDoc(unrelated), update: undefined};
-    await store.upsertPage({id, data: {editor: 'blocks', blockdoc: jsonOnly} as unknown as PageSnapshot});
+    // A pre-upgrade row: accepted JSON writes now materialize binary state.
+    await (store as unknown as {db: import('./dbCore').Db}).db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1', [id, JSON.stringify({editor: 'blocks', blockdoc: jsonOnly})]);
     const legacy = await store.getPage(id);
     expect((await apply(app, id, Y.encodeStateAsUpdate(client))).status).toBe(409);
     if (enabled) await (app as AppWithCollab).collabPersist!.close();

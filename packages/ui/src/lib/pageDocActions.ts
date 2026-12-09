@@ -16,6 +16,12 @@ export type ExportKind =
   | 'plugin';
 
 export interface PageDocActions {
+  /** Recovery is registered only while this live document has a save conflict. */
+  conflict?: {
+    exportLocal(): Promise<void>;
+    reload(): Promise<void>;
+    confirmLeave(): Promise<boolean>;
+  };
   /** Which export formats this document offers (order = menu order). */
   exportKinds: ExportKind[];
   runExport: (kind: ExportKind) => void | Promise<void>;
@@ -53,3 +59,26 @@ export const subscribePageDocActions = (cb: () => void): (() => void) => {
 
 /** Monotonic change counter — pair with useSyncExternalStore. */
 export const pageDocActionsVersion = (): number => version;
+
+/** Navigation asks only documents that would actually leave the visible panes. */
+export function hasPageLeaveGuard(ids: Iterable<string>): boolean {
+  return [...ids].some(id => !!registry.get(id)?.conflict);
+}
+export async function confirmPageLeave(ids: Iterable<string>): Promise<boolean> {
+  for (const id of new Set(ids)) if (registry.get(id)?.conflict && !await registry.get(id)!.conflict!.confirmLeave()) return false;
+  return true;
+}
+
+/** Native windows do not reliably dispatch browser beforeunload. */
+export function createPageCloseGuard(close: () => Promise<void>, beforeClose: () => void) {
+  let approved = false;
+  return (event: {preventDefault(): void}): void => {
+    if (approved || !hasPageLeaveGuard(registry.keys())) {beforeClose(); return;}
+    event.preventDefault();
+    void confirmPageLeave(registry.keys()).then(async accepted => {
+      if (!accepted) return;
+      approved = true;
+      try {await close();} catch {approved = false;}
+    });
+  };
+}

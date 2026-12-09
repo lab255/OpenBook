@@ -199,7 +199,11 @@ export function HistoryPaneBody() {
       setRestoringId(version.id);
       try {
         const restored = await client.restoreVersion(pageId, version.id);
-        if (!restored) throw new Error('restore returned null');
+        if (!restored) {
+          showToast({message: t('history.versionMissing')});
+          await refetch();
+          return;
+        }
         await refetch();
         showToast({message: t('history.restored')});
       } catch {

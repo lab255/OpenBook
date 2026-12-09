@@ -1,3 +1,4 @@
+import {revisionedCommit} from './revisionedCommit';
 import {afterEach, expect, test, vi} from 'vitest';
 import * as Y from 'yjs';
 import {connectPageSaver} from '../saver';
@@ -243,8 +244,8 @@ test('C5 D3 stalled saver leaves peer work to the non-saver backstop', async () 
   h.disconnect(); h.destroy();
 });
 
-test('KNOWN VIOLATION C5-DEPART-ORDER an older own PUT can commit after the departure PUT', async () => {
-  begin(); const h = await harness(connectPageSaver);
+test('C5-DEPART-ORDER an older own PUT preserves the departure PUT', async () => {
+  begin(); const h = await harness(connectPageSaver, false, false, {persist: revisionedCommit});
   let release!: () => void;
   h.gate = new Promise<void>(resolve => { release = resolve; });
   await h.tick(1000); h.edit(' first'); await h.tick(800); h.edit(' last');
@@ -254,10 +255,10 @@ test('KNOWN VIOLATION C5-DEPART-ORDER an older own PUT can commit after the depa
   expect(sameState(h.doc, h.durable)).toBe(true);
   await h.tick(600); release(); await h.tick(10000);
   expect(h.puts.map(put => put.at)).toEqual([1600, 2000]);
-  expect(sameState(h.doc, h.durable)).toBe(false); // no live holder or page revision
+  expect(sameState(h.doc, h.durable)).toBe(true); // server union needs no live holder
   const reload = new Y.Doc(); Y.applyUpdate(reload, h.durable);
   const {blockText, findBlock} = await import('../model');
-  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base first');
+  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base first last');
   reload.destroy(); h.destroy();
 });
 
@@ -312,8 +313,8 @@ test.each([false, true])('C5 E2 rejected JSON seed uses repair backoff unless a 
   h.disconnect(); await h.tick(100); h.destroy();
 });
 
-test('KNOWN VIOLATION C5-DEPART-PEER departure capture can erase a later peer edit after both leave', async () => {
-  begin(); const h = await harness(connectPageSaver); h.latency = 2000;
+test('C5-DEPART-PEER departure capture preserves a later peer edit after both leave', async () => {
+  begin(); const h = await harness(connectPageSaver, false, false, {persist: revisionedCommit}); h.latency = 2000;
   const {Awareness} = await import('y-protocols/awareness');
   const {blockText, findBlock} = await import('../model');
   const peer = new Y.Doc(); Y.applyUpdate(peer, h.initial); peer.clientID = h.doc.clientID + 1;
@@ -338,8 +339,8 @@ test('KNOWN VIOLATION C5-DEPART-PEER departure capture can erase a later peer ed
   expect(h.puts.map(put => put.at)).toEqual([1600, 2500]);
   expect(times).toEqual([2520, 3600]);
   const reload = new Y.Doc(); Y.applyUpdate(reload, h.durable);
-  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('base a1 a2');
-  expect(sameState(peer, h.durable)).toBe(false);
+  expect(blockText(findBlock(reload, 'p')!.block)!.toString()).toBe('b1 base a1 a2');
+  expect(sameState(peer, h.durable)).toBe(true);
   h.doc.off('update', relay); awareness.destroy(); peer.destroy(); reload.destroy(); h.destroy();
 });
 

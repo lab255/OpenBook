@@ -5,6 +5,7 @@ import React, {
   useContext,
   useEffect,
   useState,
+  useRef,
 } from 'react';
 import type {DataClient, PageSnapshot} from '@book.dev/sdk';
 
@@ -40,15 +41,18 @@ export const useOptionalData = (): DataClient | null => useContext(DataContext);
  */
 export const usePagePersistence = (pageId: string, name?: string | null) => {
   const client = useData();
+  const revision = useRef<number | undefined>(undefined);
 
   const onLoad = useCallback(async (): Promise<PageSnapshot | null> => {
     const page = await client.getPage(pageId);
+    revision.current = page?.rev;
     return page ? page.data : null;
   }, [client, pageId]);
 
   const onSave = useCallback(
     async (snapshot: PageSnapshot): Promise<void> => {
-      await client.savePage({id: pageId, name: name ?? null, data: snapshot});
+      const saved = await client.savePage({id: pageId, name: name ?? null, data: snapshot, expectedRev: revision.current});
+      revision.current = saved.rev;
     },
     [client, pageId, name],
   );

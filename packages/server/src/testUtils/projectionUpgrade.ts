@@ -71,11 +71,15 @@ export async function canvasServerProcessing(db:Db,kind:'empty'|'constant'|'vari
   // Run the real route with main's extracted projection/encode implementation.
   const mutant=vi.spyOn(current,'encodeServerBlockDoc').mockImplementation(main.encodeServerBlockDoc);
   const errors=vi.spyOn(console,'error').mockImplementation(()=>{});
+  const changed=new Y.Doc();Y.applyUpdate(changed,Y.encodeStateAsUpdate(base));
+  (changed.getArray<Y.Map<unknown>>('blocks').get(0).get('props') as Y.Map<unknown>).set('width',313);
   try {
-    const oldResponse=await createApp(store).request(`/api/pages/${page.id}/updates/apply`,{method:'POST',headers:{'Content-Type':'application/json','X-OpenBook-Client':'1'},body:JSON.stringify({update:encoded.update,clientId:base.clientID})});
+    // Send an actual change: Card R can skip encoding an already-covered capture.
+    // The old projector must still fail when the write requires projection.
+    const oldResponse=await createApp(store).request(`/api/pages/${page.id}/updates/apply`,{method:'POST',headers:{'Content-Type':'application/json','X-OpenBook-Client':'1'},body:JSON.stringify({update:Buffer.from(Y.encodeStateAsUpdate(changed)).toString('base64'),clientId:changed.clientID})});
     expect(oldResponse.status).toBe(500);
     expect(errors.mock.calls.flat().some(error=>error instanceof RangeError&&error.message.includes('Maximum call stack'))).toBe(true);
-  } finally {mutant.mockRestore();errors.mockRestore();}
+  } finally {mutant.mockRestore();errors.mockRestore();changed.destroy();}
   const persister=new ServerAuthoritativePersister({loadBase:async()=>Buffer.from(encoded.update,'base64'),saveDoc:(id,b,authors)=>store.saveServerDoc(id,b,authors),debounceMs:60_000});
   const peer=new Y.Doc();Y.applyUpdate(peer,Y.encodeStateAsUpdate(base));
   (peer.getArray<Y.Map<unknown>>('blocks').get(0).get('props') as Y.Map<unknown>).set('width',500);
