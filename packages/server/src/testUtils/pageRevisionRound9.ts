@@ -1,3 +1,4 @@
+import {registerRound10Tests} from './pageRevisionRound10';
 import {beforeAll, afterAll, test, expect} from 'vitest';
 import * as Y from 'yjs';
 import {emptyPageSnapshot, snapshotText, guestPrincipal} from '@book.dev/sdk';
@@ -6,6 +7,7 @@ import type {Db} from '../dbCore';
 import {encodeServerBlockDoc} from '../collabPersist';
 
 export function registerRound9Tests(make: () => Promise<{db: Db; destroy: () => Promise<void>}>) {
+  registerRound10Tests(make);
   let db: Db, store: PageStore, fixture: Awaited<ReturnType<typeof make>>;
   beforeAll(async () => { fixture = await make(); db = fixture.db; store = new PageStore(db); await store.migrate(); });
   afterAll(async () => fixture.destroy());

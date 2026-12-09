@@ -6,7 +6,7 @@ import type * as Y from 'yjs';
 import type {ConnectSaverOptions} from '@/blockeditor/saver';
 import {blockText, createDoc, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
-import {pageSaveStatus} from '@/lib/pageSaveStatus';
+import {pageSaveStatus, anyPageSavePending} from '@/lib/pageSaveStatus';
 
 const downloadLocal = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<typeof import('@/lib/download')>(), downloadText:downloadLocal}));
@@ -1114,3 +1114,51 @@ it.each(['image', 'database', 'embed'].flatMap(type => [false, true].map(allowed
       expect(save).toHaveBeenCalledTimes(1);
     }
   });
+
+
+it.each([150,300,1000])('R10-N1 permission at %s ms does not interrupt typing debounce',async resolveAt=>{
+  realSaver=true;saverDebounceMs=600;permissionPending=true;
+  let durable=await snapshotWithParagraph('base');const times:number[]=[];
+  const load=async()=>durable,save=async(data:PageSnapshot)=>{times.push(Date.now());durable=data;};
+  const element=()=> <BlockPageDocument pageId={`r10-typing-${resolveAt}`} onLoad={load} onSave={save}/>;
+  vi.useFakeTimers();vi.setSystemTime(0);let view:ReturnType<typeof render>;
+  await act(async()=>{view=render(element());});
+  for(let t=50;t<=4000;t+=50){
+    await act(async()=>{await vi.advanceTimersByTimeAsync(50);});
+    if(t<=3000&&t%100===0)act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'k'));
+    if(t===resolveAt){permissionPending=false;await act(async()=>{view!.rerender(element());});}
+  }
+  expect(times).toEqual([3600]);
+  await act(async()=>{view!.unmount();});expect(times).toEqual([3600]);
+  const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+  expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('k'.repeat(30)+'base');reload.destroy();
+});
+it.each([150,1500])('R10-N1 pristine JSON seed waits for departure when permission resolves at %s',async resolveAt=>{
+  realSaver=true;saverDebounceMs=600;permissionPending=true;
+  let durable:PageSnapshot={...emptySnapshot(),editor:'blocks',blockdoc:{v:1,blocks:[{id:'p',type:'paragraph',text:[{t:'base'}]}]}};
+  const save=vi.fn(async(data:PageSnapshot)=>{durable=data;}),load=async()=>durable;
+  const element=()=> <BlockPageDocument pageId={`r10-seed-${resolveAt}`} onLoad={load} onSave={save}/>;
+  vi.useFakeTimers();let view:ReturnType<typeof render>;
+  await act(async()=>{view=render(element());});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(resolveAt);});
+  permissionPending=false;await act(async()=>{view!.rerender(element());});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});expect(save).not.toHaveBeenCalled();
+  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+  await act(async()=>{view=render(element());await vi.advanceTimersByTimeAsync(4000);});
+  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+});
+it.each(['binary','legacy','image'].flatMap(kind=>[false,true].map(pending=>({kind,pending}))))('R10-N2 lookup failure: $kind pending=$pending',async({kind,pending})=>{
+  realSaver=true;saverDebounceMs=600;permissionPending=true;realEditor=kind==='image';
+  let durable:PageSnapshot;
+  if(kind==='image'){const d=createDoc([{id:'i',type:'image',props:{src:'x.png'}}]);durable=await projectBlockPageSnapshot(d,emptySnapshot());d.destroy();}
+  else {durable=kind==='binary'?await snapshotWithParagraph('base'):{...emptySnapshot(),editorjs:{blocks:[{id:'p',type:'paragraph',data:{text:'base'}}]}};beforeSaverBind=doc=>(doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0,'TYPING ');}
+  const save=vi.fn(async(data:PageSnapshot)=>{durable=data;});vi.useFakeTimers();let view:ReturnType<typeof render>;
+  await act(async()=>{view=render(<BlockPageDocument pageId={`r10-error-${kind}-${pending}`} onLoad={async()=>durable} onSave={save}/>);});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(20000);});expect(save).not.toHaveBeenCalled();
+  if(pending)expect(anyPageSavePending()).toBe(false);
+  await act(async()=>{view!.unmount();});expect(save).toHaveBeenCalledTimes(1);
+  const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+  if(kind==='image')expect(reload.getArray('blocks').length).toBe(2);
+  else expect((reload.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).toString()).toBe('TYPING base');
+  reload.destroy();
+});
