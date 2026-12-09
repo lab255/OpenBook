@@ -162,7 +162,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict'>('idle');
   const repairWritable = useCanWrite({defaultWritable: false});
-  const writePermission = useRef(repairWritable); writePermission.current = repairWritable;
+  const writePermission = useRef(canWrite); writePermission.current = canWrite;
+  const confirmedWritePermission = useRef(repairWritable); confirmedWritePermission.current = repairWritable;
   const pendingReplacement = useRef<PageSnapshot | null>(null);
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const documentBase = useRef<PageSnapshot | null>(null);
@@ -269,7 +270,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const unsaved = writePermission.current && !unchanged && pendingBefore && (saverRef.current?.hasUnsavedChanges?.() ?? true);
       const error = new PageRevisionConflictError({id: pageId ?? '', data: snapshot} as import('@book.dev/sdk').StoredPage, 'foreign-history');
       saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
-      if (unsaved && !discardLocal) { pendingReplacement.current = snapshot; setStatus('conflict'); return false; }
+      if (unsaved && !discardLocal) { pendingReplacement.current = snapshot; setStatus(confirmedWritePermission.current ? 'conflict' : 'saving'); return false; }
       pendingReplacement.current = null;
       retiredDocs.current.add(doc);
       saveSeqRef.current++;
@@ -294,10 +295,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   }, [doc, pageId, canWrite]);
 
   useEffect(() => {
-    if (repairWritable) return;
-    if (pendingReplacement.current) acceptCanonical(pendingReplacement.current, true, true);
-    setStatus('saved');
-  }, [repairWritable, acceptCanonical]);
+    if (!canWrite) {
+      if (pendingReplacement.current) acceptCanonical(pendingReplacement.current, true, true);
+      setStatus('saved');
+    } else if (repairWritable && pendingReplacement.current) setStatus('conflict');
+  }, [canWrite, repairWritable, acceptCanonical]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single
@@ -366,7 +368,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           else documentBase.current = documentSnapshotBase(e.page.data); // metadata-only, same lineage
           if (attempt < 2) return performSave(repair, onCaptured, attempt + 1);
           setStatus('save failed');
-        } else if (!acceptCanonical(e.page.data, replaced)) setStatus('conflict');
+        } else if (!acceptCanonical(e.page.data, replaced) && confirmedWritePermission.current) setStatus('conflict');
       } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
@@ -408,13 +410,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
-      canWrite: repairWritable,
+      canWrite,
       initialSnapshot: loadedBinary.current,
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onPersisted: () => setStatus('saved'),
       onTrashed: () => setStatus('trashed'),
-      onConflict: () => { if (writePermission.current && !retiredDocs.current.has(doc)) setStatus('conflict'); },
+      onConflict: () => { if (confirmedWritePermission.current && !retiredDocs.current.has(doc)) setStatus('conflict'); },
     });
     saverRef.current = conn;
     const unregister = pageId ? registerPageSaver(pageId, conn) : () => {};
@@ -423,7 +425,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, repairWritable, awarenessInstance, pageId]);
+  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).

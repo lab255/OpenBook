@@ -15,6 +15,7 @@ let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
 let writable = true;
+let permissionPending = false;
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
@@ -37,7 +38,7 @@ vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => key}),
 }));
 
-vi.mock('@/lib/useCanWrite', () => ({useCanWrite: () => writable}));
+vi.mock('@/lib/useCanWrite', () => ({useCanWrite: (options?: {defaultWritable?:boolean}) => permissionPending && options?.defaultWritable === false ? false : writable}));
 
 vi.mock('@/blockeditor/BlockEditor', () => ({
   BlockEditor: ({doc}: {doc: Y.Doc}) => {
@@ -144,6 +145,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 beforeEach(() => {
   realSaver = false;
   writable = true;
+  permissionPending = false;
   observeServerSnapshot.mockClear();
   loadedDoc = null;
   saverOptions = null;
@@ -700,13 +702,14 @@ it.each(['not base64!',btoa('not a Yjs update')])('H2 a successful corrupt-binar
   page.data={...page.data,blockdoc:{...page.data.blockdoc as object,update:corrupt}};
   await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(page.data)]);page=(await store.getPage(page.id))!;
   let event!:(p:typeof page)=>void,release!:()=>void,first=true;
+  let notifyReady!:()=>void;const ready=new Promise<void>(resolve=>{notifyReady=resolve;});
   client.getPage=async()=>page;client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
-  client.savePage=vi.fn(async input=>{page=await store.upsertPage(input);if(first){first=false;event(page);await new Promise<void>(resolve=>{release=resolve;});}return page;});
+  client.savePage=vi.fn(async input=>{page=await store.upsertPage(input);if(first){first=false;event(page);await new Promise<void>(resolve=>{release=resolve;notifyReady();});}return page;});
   const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
   try{
     await waitFor(()=>expect(loadedDoc).not.toBeNull());const original=loadedDoc!;
     act(()=>blockText(findBlock(original,'p')!.block)!.insert(0,'TYPING '));
-    await waitFor(()=>expect(release).toBeDefined());
+    await ready;
     // The canonical reseed event is processed before its accepted PUT response.
     await act(async()=>{});await act(async()=>release());
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
@@ -801,12 +804,13 @@ it.each([false,true])('N4 corrupt repair merges mid-flight typing, event first=%
   page.data={...page.data,blockdoc:{...page.data.blockdoc as object,update:btoa('corrupt')}};
   await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(page.data)]);page=(await store.getPage(page.id))!;
   let event!:(p:typeof page)=>void,release!:()=>void,first=true;
+  let notifyReady!:()=>void;const ready=new Promise<void>(resolve=>{notifyReady=resolve;});
   client.getPage=async()=>page;client.subscribePage=(_id,h)=>{event=h.onPage!;return()=>{};};
-  client.savePage=async input=>{const saved=await store.upsertPage(input);page=saved;if(first){first=false;await new Promise<void>(r=>{release=r;});if(eventFirst)event(saved);}return saved;};
+  client.savePage=async input=>{const saved=await store.upsertPage(input);page=saved;if(first){first=false;await new Promise<void>(r=>{release=r;notifyReady();});if(eventFirst)event(saved);}return saved;};
   const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
   try{
     await waitFor(()=>expect(loadedDoc).not.toBeNull());act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'FIRST '));
-    await waitFor(()=>expect(release).toBeDefined());act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'SECOND '));
+    await ready;act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'SECOND '));
     await act(async()=>release());if(!eventFirst)event(page);
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
     expect(registeredActions?.conflict).toBeUndefined();
@@ -901,3 +905,38 @@ it('N4 own seed repair exemption expires before a later same-history replacement
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).not.toContain('SAVED base');
   }finally{view.unmount();await db.close();}
 },30_000);
+
+
+it.each([false,true])('N4 unresolved permission retains typing until permission resolves, writer=%s',async writer=>{
+  realSaver=true;permissionPending=true;
+  const initial=await snapshotWithParagraph('base'),replacement=await snapshotWithParagraph('replacement');
+  const load=async()=>initial,save=vi.fn(async()=>{});
+  const view=render(<BlockPageDocument pageId="pending-permission" onLoad={load} onSave={save}/>);
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());vi.useFakeTimers();const original=loadedDoc!;
+    act(()=>blockText(findBlock(original,'p')!.block)!.insert(0,'TYPING '));
+    const incoming={version:2,replace:true,data:replacement};
+    view.rerender(<BlockPageDocument pageId="pending-permission" onLoad={load} onSave={save} incoming={incoming}/>);
+    expect(loadedDoc).toBe(original);expect(blockText(findBlock(original,'p')!.block)!.toString()).toBe('TYPING base');
+    expect(pageSaveStatus('pending-permission')).not.toBe('conflict');expect(registeredActions?.conflict).toBeUndefined();
+    const close=new Event('beforeunload',{cancelable:true});window.dispatchEvent(close);expect(close.defaultPrevented).toBe(false);
+    permissionPending=false;writable=writer;
+    view.rerender(<BlockPageDocument pageId="pending-permission" onLoad={load} onSave={save} incoming={incoming}/>);
+    if(writer){expect(loadedDoc).toBe(original);expect(pageSaveStatus('pending-permission')).toBe('conflict');expect(registeredActions?.conflict).toBeDefined();}
+    else{expect(loadedDoc).not.toBe(original);expect(pageSaveStatus('pending-permission')).toBe('saved');expect(registeredActions?.conflict).toBeUndefined();}
+  }finally{view.unmount();vi.useRealTimers();}
+});
+
+it('N4 unresolved permission keeps ordinary optimistic saves instead of silently disabling them',async()=>{
+  realSaver=true;permissionPending=true;const initial=await snapshotWithParagraph('base');let durable=initial;
+  const save=vi.fn(async(snapshot:PageSnapshot)=>{durable=snapshot;});
+  const view=render(<BlockPageDocument pageId="pending-save" onLoad={async()=>initial} onSave={save}/>);
+  try{
+    await waitFor(()=>expect(loadedDoc).not.toBeNull());vi.useFakeTimers();
+    act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
+    await act(async()=>vi.advanceTimersByTimeAsync(600));
+    expect(save).toHaveBeenCalled();const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+    try{expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('TYPING base');}finally{reload.destroy();}
+    expect(registeredActions?.conflict).toBeUndefined();
+  }finally{view.unmount();vi.useRealTimers();}
+});
