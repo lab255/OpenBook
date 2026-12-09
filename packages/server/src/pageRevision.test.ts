@@ -28,8 +28,8 @@ test('migration backfills existing pages and remains idempotent', async () => {
     await old.query('ALTER TABLE pages DROP COLUMN rev');
     await old.query('ALTER TABLE pages DROP COLUMN content_epoch');
     await old.query('DROP TABLE page_revision_watermarks');
-    await old.query('DELETE FROM _migrations WHERE name = \'0033_page_revision_watermarks\'');
-    await old.query('DELETE FROM _migrations WHERE name = \'0032_page_revision\'');
+    await old.query('DELETE FROM _migrations WHERE name = \'0034_page_revision_watermarks\'');
+    await old.query('DELETE FROM _migrations WHERE name = \'0033_page_revision\'');
     await old.query('INSERT INTO pages (id, name) VALUES (\'00000000-0000-0000-0000-000000000001\', \'old\')');
     await runMigrations(old);
     await runMigrations(old);

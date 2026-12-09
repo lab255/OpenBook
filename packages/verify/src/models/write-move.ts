@@ -5,7 +5,12 @@ interface MoveState {
   phase: ('check' | 'write' | 'done')[];
   allowed: boolean[];
 }
-export function moveRaceModel({serialized = false}: {serialized?: boolean} = {}): Model<MoveState> {
+/** Bound: exactly two actors and two roots, with atomic cycle-read steps.
+ * This model does NOT model READ COMMITTED CTE snapshots retained across lock
+ * waits and cannot establish the four/five-actor property. Those schedules run
+ * against real Postgres in moveCycle.pg.ts; the general safety argument relies
+ * on a fresh, stable destination chain pinned through the final cycle check. */
+export function moveRaceModel({serialized = true}: {serialized?: boolean} = {}): Model<MoveState> {
   return {
     name: `opposite-moves(serialized=${serialized})`,
     init: () => [{parent: [null, null], phase: ['check', 'check'], allowed: [false, false]}],

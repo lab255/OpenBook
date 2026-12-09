@@ -1,9 +1,11 @@
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
+import {backfillTrashBatches} from './trashBatches';
 
 interface Migration {
   name: string;
   statements: string[];
+  after?: (tx: Db) => Promise<void>;
 }
 
 /**
@@ -757,7 +759,13 @@ const MIGRATIONS: Migration[] = [
     ],
   },
   {
-    name: '0032_page_revision',
+    name: '0032_trash_batch_identity',
+    statements: ['ALTER TABLE pages ADD COLUMN IF NOT EXISTS trash_batch_id UUID'],
+    after: backfillTrashBatches,
+  },
+
+  {
+    name: '0033_page_revision',
     statements: [
       // A database trigger covers every content writer, including import, ledger
       // writes and older binaries during a rolling upgrade. No-op SQL updates
@@ -779,7 +787,7 @@ const MIGRATIONS: Migration[] = [
   },
 
   {
-    name: '0033_page_revision_watermarks',
+    name: '0034_page_revision_watermarks',
     statements: [
       // Survives purge: reusing an id cannot go behind an editor's event watermark.
       'CREATE TABLE IF NOT EXISTS page_revision_watermarks (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
@@ -809,7 +817,7 @@ const MIGRATIONS: Migration[] = [
   },
 
   {
-    name: '0034_page_revision_bulk_watermarks',
+    name: '0035_page_revision_bulk_watermarks',
     statements: [
       // A live row already serializes its own revision. Persist its last token
       // only at purge, in one set-based statement, instead of a second indexed
@@ -845,7 +853,7 @@ const MIGRATIONS: Migration[] = [
   },
 
   {
-    name: '0035_page_revision_comment_compatible_lock',
+    name: '0036_page_revision_comment_compatible_lock',
     statements: [
       // Preserve serialization while permitting comment/reference KEY SHARE pins.
       `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
@@ -869,11 +877,11 @@ const MIGRATIONS: Migration[] = [
     ],
   },
 
-  {name: '0036_legacy_replacement_history_pin', statements: [
+  {name: '0037_legacy_replacement_history_pin', statements: [
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS protected_until TIMESTAMPTZ',
   ]},
 
-  {name: '0037_revision_metadata_without_payload', statements: [
+  {name: '0038_revision_metadata_without_payload', statements: [
     // Column-list dispatch avoids detoasting data on metadata-only batches.
     `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
      DECLARE existing_rev BIGINT;
@@ -887,7 +895,7 @@ const MIGRATIONS: Migration[] = [
          END IF;
        ELSE
          NEW.rev := OLD.rev;
-         IF ROW(NEW.id, NEW.name, NEW.created_at, NEW.updated_at, NEW.database_id, NEW.properties, NEW.parent_id, NEW.deleted_at, NEW.position, NEW.visibility, NEW.agent_edits, NEW.listed, NEW.content_epoch) IS DISTINCT FROM ROW(OLD.id, OLD.name, OLD.created_at, OLD.updated_at, OLD.database_id, OLD.properties, OLD.parent_id, OLD.deleted_at, OLD.position, OLD.visibility, OLD.agent_edits, OLD.listed, OLD.content_epoch) THEN NEW.rev := OLD.rev + 1; END IF;
+         IF ROW(NEW.id, NEW.name, NEW.created_at, NEW.updated_at, NEW.database_id, NEW.properties, NEW.parent_id, NEW.deleted_at, NEW.position, NEW.visibility, NEW.agent_edits, NEW.listed, NEW.trash_batch_id, NEW.content_epoch) IS DISTINCT FROM ROW(OLD.id, OLD.name, OLD.created_at, OLD.updated_at, OLD.database_id, OLD.properties, OLD.parent_id, OLD.deleted_at, OLD.position, OLD.visibility, OLD.agent_edits, OLD.listed, OLD.trash_batch_id, OLD.content_epoch) THEN NEW.rev := OLD.rev + 1; END IF;
        END IF;
        IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
        RETURN NEW;
@@ -901,7 +909,7 @@ const MIGRATIONS: Migration[] = [
      FOR EACH ROW EXECUTE FUNCTION bump_page_content_revision()`,
   ]},
 
-  {name: '0038_history_capture_class', statements: [
+  {name: '0039_history_capture_class', statements: [
     // 0 ordinary, 1 automatic boundary, 2 deliberate boundary, 3 immutable restore.
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS capture_class SMALLINT NOT NULL DEFAULT 0',
     'UPDATE page_versions SET capture_class=2 WHERE protected_until IS NOT NULL AND capture_class=0',
@@ -931,6 +939,7 @@ export async function runMigrations(db: Db): Promise<void> {
       for (const statement of migration.statements) {
         await tx.query(statement);
       }
+      await migration.after?.(tx);
       await tx.query('INSERT INTO _migrations (name) VALUES ($1)', [migration.name]);
     });
   }

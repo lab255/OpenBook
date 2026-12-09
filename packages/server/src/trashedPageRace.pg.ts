@@ -324,7 +324,7 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     } finally {release(); await comment;}
   });
 
-  test('W6 trash versus X-to-P move with X.id < P.id retries a deadlock victim cleanly', async () => {
+  for (const trashFirst of [true, false]) test(`W6 trash versus X-to-P move with X.id < P.id retries a deadlock victim cleanly${trashFirst ? '' : ' (move locks first)'}`, async () => {
     const root = '00000000-0000-4000-8000-000000000003';
     const x = '00000000-0000-4000-8000-000000000001';
     const p = '00000000-0000-4000-8000-000000000002';
@@ -333,13 +333,29 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
     await store.upsertPage({id: x, parentId: root, data: emptyPageSnapshot()});
     await store.upsertPage({id: p, parentId: root, data: emptyPageSnapshot()});
     const [trashDb, moveDb] = await fixture.participants(2);
+    const pids = await Promise.all([trashDb, moveDb].map(async db => (await db!.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
     let lockedX!: () => void;
     let lockedP!: () => void;
     const hasX = new Promise<void>(r => {lockedX = r;});
     const hasP = new Promise<void>(r => {lockedP = r;});
+    let deadlocks = 0;
+    const observe = (inner: Db): Db => ({
+      query: async (sql, params) => {
+        try {return await inner.query(sql, params);}
+        catch (error) {if ((error as {code?: string}).code === '40P01') deadlocks++; throw error;}
+      },
+      begin: (fn, options) => inner.begin(async tx => {
+        // Leave enough time to observe the real wait-for cycle before Postgres
+        // chooses a victim; this is a test setting, never production policy.
+        await tx.query('SET LOCAL deadlock_timeout = \'5s\'');
+        return fn(observe(tx));
+      }, options),
+      close: () => inner.close(),
+    });
     let gatedTrash = false;
     let gatedMove = false;
-    const trash = new PageStore(intercept(trashDb!, async (tx, sql) => {
+    const trash = new PageStore(intercept(observe(trashDb!), async (tx, sql) => {
+      if (!trashFirst && !gatedTrash) await hasP;
       if (!gatedTrash && sql.includes('WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE')) {
         gatedTrash = true;
         await tx.query('SELECT id FROM pages WHERE id = $1 FOR UPDATE', [x]);
@@ -347,18 +363,34 @@ describe.skipIf(url === null)('A11 real Postgres trash/write atomicity', () => {
         await hasP;
       }
     }));
-    const move = new PageStore(intercept(moveDb!, async (_tx, sql) => {
-      if (!gatedMove && sql.startsWith('UPDATE pages SET parent_id')) {
+    const move = new PageStore(intercept(observe(moveDb!), async (_tx, sql) => {
+      if (trashFirst && !gatedMove) await hasX;
+      if (!gatedMove && sql === 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE') {
+        // The move now locks X before its cycle decision. Pause before that
+        // lock, while destination P is held, so the database (not a JS gate)
+        // observes the original X/P deadlock and the real retry absorbs it.
         gatedMove = true;
         lockedP();
         await hasX;
       }
     }));
     const faults: unknown[] = [];
-    await runConcurrently([
+    const race = runConcurrently([
       async () => {await trash.deletePage(root);},
       async () => {try {await move.movePage(x, p, [x]);} catch (error) {expect(String(error)).toContain('page is in trash');}},
     ], faults);
+    try {
+      const end = Date.now() + 4000;
+      let mutual = false;
+      do {
+        const waits = await fixture.db.query<{pid: number; blockers: number[]}>(
+          'SELECT pid, pg_blocking_pids(pid) AS blockers FROM unnest($1::int[]) AS pid', [pids]);
+        mutual = pids.every((pid, i) => waits.find(row => row.pid === pid)?.blockers.includes(pids[1 - i]));
+        if (!mutual) await new Promise(r => setTimeout(r, 10));
+      } while (!mutual && Date.now() < end);
+      expect(mutual, 'both writers must block on each other, not a JavaScript barrier').toBe(true);
+    } finally {await race;}
+    expect(deadlocks).toBeGreaterThan(0);
     expect(faults).toEqual([]);
     expect(gatedTrash && gatedMove).toBe(true);
     const rows = await fixture.db.query<{deleted_at: unknown}>('SELECT deleted_at FROM pages WHERE id = ANY($1)', [[root, x, p]]);
