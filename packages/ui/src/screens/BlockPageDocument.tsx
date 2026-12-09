@@ -423,6 +423,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
       initialSnapshot: loadedBinary.current,
+      loadedSnapshot: loadedStates.current.get(doc),
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
       onFailed: () => setStatus('save failed'),

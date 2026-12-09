@@ -57,6 +57,8 @@ export interface ConnectSaverOptions {
   canWrite: boolean;
   /** Actual loaded binary state; null means a JSON-only page needs a binary seed. */
   initialSnapshot?: Uint8Array | null;
+  /** Pristine local state after decoding/seeding, before editor or relay changes. */
+  loadedSnapshot?: Y.Snapshot;
   /**
    * Persist the current doc (the component's projection + `onSave` + no-op skip).
    * Resolves on success, REJECTS on failure — the controller relies on that to keep
@@ -203,13 +205,16 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   let saver = false;
   const current = Y.snapshot(doc);
   let stored = checkpoints.get(doc);
+  let editedBeforeFirstBind = false;
   if (!stored) {
-    let durable = current;
+    let durable = opts.loadedSnapshot ?? current;
     let needsSeed = opts.initialSnapshot === null;
-    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : current; }
+    try { durable = opts.initialSnapshot === null ? empty() : opts.initialSnapshot ? summary(opts.initialSnapshot) : (opts.loadedSnapshot ?? current); }
     catch { durable = empty(); needsSeed = true; } // JSON fallback was decoded from unreadable binary.
+    const loaded = opts.loadedSnapshot ?? (needsSeed ? current : durable);
+    editedBeforeFirstBind = !contains(loaded, current);
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed ? empty() : seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     checkpoints.set(doc, stored);
@@ -449,6 +454,9 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   }
   doc.on('update', onDocUpdate);
   recompute(!gainedWrite);
+  // Only the first binding can miss updates emitted before our listener exists.
+  // A pristine seed still follows the existing open-only and re-bind policy.
+  if (editedBeforeFirstBind) schedule();
   probeTrash();
   if (gainedWrite && needsSave()) void dispatch();
   return {

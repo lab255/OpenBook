@@ -365,3 +365,22 @@ Immutable restores skip the discarded containment calculation and retain their i
 Review measurements versus 830f7d30, milliseconds for 5,000 blocks: replace:true append 184 → 452; mirror-import append 298 → 575; restore 194 → 255; main JSON write 56. Containment itself measured about 44 ms at 1,000 blocks / 243 ms at 5,000. Ordinary saves are unchanged. This round removes the unnecessary containment call only for immutable restore; these figures describe the reviewed candidate before that short-circuit, not a remeasurement of the fix. A future structural pure-append proof could avoid containment when all existing block content/order and identities are unchanged; it must preserve the duplicate-id criterion and is not implemented here.
 
 Round-eight validation: the entire native local server suite passed **2,251 tests / 9 skipped** across **170 passing files / 2 skipped**, with no failures or unhandled errors. Large round-seven/eight tests passed **31/31**: erase/retype retains the rollback through 2,600 saves (main through 2,209); stale-erased matches main through 2,209. All five default controls retain through 1,300. Red on ce108f94: five server assertions (two mature-page histories, missing-blocks store and HTTP, restore containment) and one History UI test; immutableRestore=false independently loses the typed preimage. The fixed UI file passes 2/2. Viewer remains 1,942,405 bytes, SHA256 `60c516011e03c091f31156cb8105b5c83f794fe163165bb124c07f440691cab4`.
+
+### Inherited startup-save race (C5-STARTUP)
+
+The unmodified full BlockPageDocument file failed 3/30 runs on 7526c1d6 (two R3.1 initial-save waits and one H2 commit wait), versus 0/10 on ce108f94. N4 passed both isolated series but failed once in the initial hook. These small counts do not establish a round-eight regression. A probe captured an edit before binding: no save at the one-second deadline or during 15 additional seconds; an explicit save then succeeded. Deterministic tests fail identically on main 8744f632 and 7526c1d6 for binary, legacy and JSON-seeded pages. The behavior is inherited, with no demonstrated increase in real-world frequency from this PR.
+
+Before the fix, a next keystroke saves all typing. Unmount flushes binary/JSON, but legacy incorrectly appears clean and does not flush. Binary/JSON stay Saving; legacy stays Saved. Browser pagehide alone makes no PUT, and the conflict-only leave/close guards do not warn. The fix passes the pristine local snapshot already recorded at installDoc into the saver. Only its first binding checks for missed changes and schedules the normal debounce. A legacy seed is the initial durable baseline, not the already-mutated doc; a JSON seed becomes an ordinary dirty save only if changed. Recompute, rebind timing, seed-only opens and healthy schedule transcripts are unchanged. The legacy regression asserts Saving before debounce and flush/reload on earlier unmount.
+
+Local Chromium measurement: built UI in Next's development shell, five opens per cell (60 total), milliseconds, medians. “Load” is installing the decoded/seeded doc; “mounted” is the parent layout effect after editable DOM is committed. These elapsed intervals include synchronous rendering/effects and **are not entirely keyboard-deliverable windows**. In 16 further opens, neither a queued microtask nor a timer ran before binding. Ordinary keyboard typing in the gap was not demonstrated; the controlled programmatic edit is reproducible on all three load paths.
+
+| Page / blocks | Load→bind, normal / 4× CPU | Mounted→bind, normal / 4× CPU |
+| --- | ---: | ---: |
+| Binary / 1 | 4.5 / 19.3 | 1.9 / 8.2 |
+| Binary / 200 | 95.3 / 365.0 | 18.9 / 71.6 |
+| Binary / 1,000 | 444.2 / 1,764.9 | 89.7 / 410.6 |
+| Legacy / 1 | 5.7 / 23.0 | 2.3 / 7.7 |
+| Legacy / 200 | 88.8 / 350.4 | 17.8 / 68.1 |
+| Legacy / 1,000 | 448.3 / 1,742.1 | 93.5 / 387.9 |
+
+Normal mounted→bind ranges were 1.7–109.8 ms; throttled ranges 7.4–413.7 ms. Main's deterministic recovery matrix matches the pre-fix candidate, but no main/head browser-frequency comparison is claimed. No browser measurement instrumentation ships.
