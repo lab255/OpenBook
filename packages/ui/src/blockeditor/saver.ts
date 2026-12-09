@@ -59,6 +59,8 @@ export interface ConnectSaverOptions {
   initialSnapshot?: Uint8Array | null;
   /** Pristine local state after decoding/seeding, before editor or relay changes. */
   loadedSnapshot?: Y.Snapshot;
+  /** Hold missed pre-bind changes until permission resolves; later user edits retain ordinary policy. */
+  initialEditsWritable?: boolean;
   /**
    * Persist the current doc (the component's projection + `onSave` + no-op skip).
    * Resolves on success, REJECTS on failure — the controller relies on that to keep
@@ -188,6 +190,7 @@ interface Checkpoint {
   lastFailure?: unknown;
   failures: number;
   retryAt: number;
+  initialEditsHeld?: boolean;
   retryExhausted?: boolean;
   conflict?: PageRevisionConflictError;
   trashed?: boolean;
@@ -217,9 +220,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
+    stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
     checkpoints.set(doc, stored);
   } else stored.current = current;
   const checkpoint = stored;
+  const releasedInitialEdits = checkpoint.initialEditsHeld && opts.initialEditsWritable !== false;
+  if (releasedInitialEdits) checkpoint.initialEditsHeld = false;
   const gainedWrite = opts.canWrite && !checkpoint.canWrite;
   checkpoint.canWrite = opts.canWrite;
   let resumeAt = checkpoint.resumeAt;
@@ -238,7 +244,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     repair: opts.canWrite && !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
+  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.initialEditsHeld && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
@@ -396,6 +402,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     checkpoint.ages.push({change, at: Date.now()});
     checkpoint.freshChanges = union(checkpoint.freshChanges, change);
     if (isLocalEditOrigin(doc, origin) || origin == null || (origin instanceof Y.UndoManager && origin.doc === doc)) {
+      checkpoint.initialEditsHeld = false;
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
@@ -456,7 +463,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
   recompute(!gainedWrite);
   // Only the first binding can miss updates emitted before our listener exists.
   // A pristine seed still follows the existing open-only and re-bind policy.
-  if (editedBeforeFirstBind) schedule();
+  if (editedBeforeFirstBind || releasedInitialEdits) schedule();
   probeTrash();
   if (gainedWrite && needsSave()) void dispatch();
   return {

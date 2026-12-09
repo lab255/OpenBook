@@ -2783,6 +2783,8 @@ export class PageStore {
     let content = sameContent ? priorData! : patched ?? legacyMerged ?? (legacyForeign ? incoming : priorPage
       ? await merge(replacement)
       : await materializePageSeed(id, incoming, 1));
+    // A JSON write after healing an absent block list must also leave readable binary.
+    if (healedBinary) content = await materializePageSeed(id, content, priorPage?.contentEpoch);
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }

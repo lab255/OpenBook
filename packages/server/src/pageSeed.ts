@@ -16,7 +16,9 @@ export const blockSeedFactory = {
 /** Materialize only JSON block documents. Legacy EditorJS compatibility is explicit. */
 export async function materializePageSeed(id: string, data: PageSnapshot, contentEpoch?: number): Promise<PageSnapshot> {
   const blockdoc = data.blockdoc as {update?: string; blocks?: SeedBlock[]} | undefined;
-  if (!blockdoc || blockdoc.update || !blockdoc.blocks) return data;
+  if (!blockdoc || blockdoc.update) return data;
+  // Historical malformed JSON has no usable block list, just like a missing one.
+  if (!Array.isArray(blockdoc.blocks)) return {...data, blockdoc:{...blockdoc, blocks:undefined}};
   const plan = await jsonPageSeed(id, contentEpoch, blockdoc.blocks);
   const seed = new Y.Doc(); seed.clientID = plan.clientID;
   try {

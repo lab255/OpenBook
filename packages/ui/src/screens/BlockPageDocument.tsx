@@ -411,17 +411,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // non-saver saving its own edits when the saver can't confirm them — never a lost
   // edit. See blockeditor/saver.ts.
   //
-  // Runs UNCONDITIONALLY for a write-capable OR read-only client (no `!canWrite`
-  // guard): the controller already no-ops a viewer (never elected, never saves), and
-  // running it is what lets a viewer publish `canWrite:false` to peers. `useCanWrite`
-  // defaults `true` while it loads, so without this a client that resolves to a viewer
-  // would leak a stale `canWrite:true` into awareness (the true→false re-run would just
-  // early-return and never republish), letting it win the election ~1/N, 403 every
-  // save, and strand real writers on the backstop — defeating the write-amp win.
+  // Bind viewers too, publishing canWrite:false. Keep ordinary optimistic edits,
+  // but hold pre-bind layout changes until write permission is confirmed.
   useEffect(() => {
     if (!doc || !onSave) return;
     const conn = connectPageSaver(doc, awarenessInstance ?? null, {
       canWrite,
+      initialEditsWritable: repairWritable,
       initialSnapshot: loadedBinary.current,
       loadedSnapshot: loadedStates.current.get(doc),
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
@@ -438,7 +434,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
+  }, [doc, onSave, canWrite, repairWritable, awarenessInstance, pageId]);
 
   // ── Live collaboration ────────────────────────────────────────────────────
   // Server-pushed snapshots merge into the live doc (CRDT union, no clobber).
