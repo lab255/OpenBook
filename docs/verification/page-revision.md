@@ -386,3 +386,5 @@ Local Chromium measurement: built UI in Next's development shell, five opens per
 Normal mounted→bind ranges were 1.7–109.8 ms; throttled ranges 7.4–413.7 ms. Main's deterministic recovery matrix matches the pre-fix candidate, but no main/head browser-frequency comparison is claimed. No browser measurement instrumentation ships.
 
 Startup validation: all 30 repeated full component-file runs passed (77 tests each; 2,310 test executions), after the deterministic regression was red before the fix. The saver files passed 148/148 tests, including unchanged healthy PUT transcripts. The large acceptance/transport run passed 25/25 tests over 9,000 sessions, with the existing 61 unobserved-overwrite residual count unchanged.
+
+Final startup/retention validation on 8e31a3a5: the entire native server suite passed **2,253 tests / 9 skipped**, **170 files passed / 2 skipped**, with no failures or unhandled errors. The final large retention run passed **33/33**, including both later-restore neighbors; the 2,600-save flood results above remain unchanged.
