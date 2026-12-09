@@ -70,7 +70,7 @@ jobs:
           cache: "pnpm"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @book.dev/sdk build
-      - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorReachability.conformance.test.ts src/mirrorCollab.conformance.test.ts
+      - run: pnpm --filter @book.dev/server exec vitest run src/mirror.conformance.test.ts src/mirrorReachability.conformance.test.ts src/mirrorDrain.conformance.test.ts src/mirrorBudget.conformance.test.ts src/mirrorRetry.conformance.test.ts src/mirrorCollab.conformance.test.ts
 
   collaboration-conformance:
     name: Collaboration durability conformance (VER-3)
