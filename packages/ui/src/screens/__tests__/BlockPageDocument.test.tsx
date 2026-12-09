@@ -14,6 +14,8 @@ vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<type
 let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
+let saverDebounceMs = 10;
+let beforeSaverBind: ((doc: Y.Doc) => void) | undefined;
 let writable = true;
 let permissionPending = false;
 let loadedDoc: Y.Doc | null = null;
@@ -53,7 +55,9 @@ vi.mock('@/blockeditor/saver', async importOriginal => {
     SaveRetryLimitError: actual.SaveRetryLimitError,
     connectPageSaver: (doc: Y.Doc, _awareness: unknown, options: ConnectSaverOptions) => {
       saverOptions = options;
-      if (realSaver) return actual.connectPageSaver(doc, null, {...options, debounceMs: 10});
+      const editBeforeBinding = beforeSaverBind; beforeSaverBind = undefined;
+      editBeforeBinding?.(doc);
+      if (realSaver) return actual.connectPageSaver(doc, null, {...options, debounceMs: saverDebounceMs});
       return {disconnect: vi.fn(), isSaver: () => true, observeServerSnapshot};
     },
   };
@@ -145,6 +149,8 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 
 beforeEach(() => {
   realSaver = false;
+  saverDebounceMs = 10;
+  beforeSaverBind = undefined;
   writable = true;
   permissionPending = false;
   observeServerSnapshot.mockClear();
@@ -1034,3 +1040,35 @@ it('R6 two corrupt-page tabs without relay preserve both writers after stale res
     expect(page.contentEpoch).toBe(opened.contentEpoch);
   }finally{a.unmount();b?.unmount();vi.useRealTimers();await db.close();}
 },30_000);
+
+
+it.each(['binary','legacy','json'] as const)('C5-STARTUP %s typing before saver binding persists and reloads',async kind=>{
+  realSaver=true;
+  const initial=kind==='binary'?await snapshotWithParagraph('base'):kind==='legacy'
+    ?{...emptySnapshot(),editorjs:{blocks:[{id:'p',type:'paragraph',data:{text:'base'}}]}}
+    :{...emptySnapshot(),editor:'blocks',blockdoc:{v:1,blocks:[{id:'p',type:'paragraph',text:[{t:'base'}]}]}};
+  beforeSaverBind=doc=>(doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(4,' typed');
+  let durable:PageSnapshot|undefined;
+  const save=vi.fn(async(snapshot:PageSnapshot)=>{durable=snapshot;});
+  await renderDocument(`startup-${kind}`,initial,save);
+  await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+  const reloaded=decodeSnapshot(durable!.blockdoc as BlockDocSnapshot);
+  try { expect((reloaded.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).toString()).toBe('base typed'); }
+  finally { reloaded.destroy(); }
+  await waitFor(()=>expect(pageSaveStatus(`startup-${kind}`)).toBe('saved'));
+});
+
+
+it('C5-STARTUP legacy pre-bind typing shows Saving and unmount flushes before debounce',async()=>{
+  realSaver=true;saverDebounceMs=60_000; // No timer can fire before this test's own timeout.
+  const initial={...emptySnapshot(),editorjs:{blocks:[{id:'p',type:'paragraph',data:{text:'base'}}]}};
+  beforeSaverBind=doc=>(doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(4,' typed');
+  let durable:PageSnapshot|undefined;const save=vi.fn(async(snapshot:PageSnapshot)=>{durable=snapshot;});
+  const view=render(<BlockPageDocument pageId="startup-legacy-departure" onLoad={async()=>initial} onSave={save}/>);
+  await waitFor(()=>expect(saverOptions).not.toBeNull());
+  expect(pageSaveStatus('startup-legacy-departure')).toBe('saving');expect(save).not.toHaveBeenCalled();
+  view.unmount();await waitFor(()=>expect(save).toHaveBeenCalledOnce());
+  const reloaded=decodeSnapshot(durable!.blockdoc as BlockDocSnapshot);
+  try { expect((reloaded.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).toString()).toBe('base typed'); }
+  finally { reloaded.destroy(); }
+});
