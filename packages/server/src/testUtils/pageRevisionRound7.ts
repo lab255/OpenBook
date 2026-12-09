@@ -1,3 +1,4 @@
+import {registerRound8Tests} from './pageRevisionRound8';
 import {beforeAll,afterAll,test,expect} from 'vitest';
 import * as Y from 'yjs';
 import {emptyPageSnapshot,snapshotText,guestPrincipal} from '@book.dev/sdk';
@@ -5,6 +6,7 @@ import {PageStore} from '../store';
 import type {Db} from '../dbCore';
 import {encodeServerBlockDoc} from '../collabPersist';
 export function registerRound7Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<void>}>) {
+  registerRound8Tests(make);
   let db:Db,store:PageStore,fixture:Awaited<ReturnType<typeof make>>;
   beforeAll(async()=>{fixture=await make();db=fixture.db;store=new PageStore(db);await store.migrate();});
   afterAll(async()=>fixture.destroy());
@@ -108,15 +110,16 @@ export function registerRound7Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
     await db.query('INSERT INTO page_versions(id,page_id,data,created_at,protected_until,capture_class) SELECT gen_random_uuid(),$1,$2::jsonb,now()-interval \'1 minute\',now()-interval \'1 second\',1 FROM generate_series(1,60)',[p.id,JSON.stringify(p.data)]);
     await store.prunePageVersions();expect(await store.getPageVersion(p.id,rollback)).not.toBeNull();
   });
-  test.each(['retype-old','retype-marker','retype-apply','stale-old','stale-marker'] as const)('F3 rollback retention matches main through 1300 clocked saves: %s',async mode=>{
+  const floodBound=process.env.OPENBOOK_VERIFY_LARGE ? 2600 : 1300;
+  test.each(['retype-old','retype-marker','retype-apply','stale-old','stale-marker'] as const)('F3 rollback retention matches main through the clocked-save bound: %s',async mode=>{
     const {PageStore:MainStore}=await import('virtual:revision-main-store');
     const survived:number[]=[];
     for(const [variant,Store] of [['main',MainStore],['head',PageStore]] as const){
       const active=new Store(db),local=doc('base');let p=await active.upsertPage({data:snap(local)});
       const rollback=(await db.query<{id:string}>('INSERT INTO page_versions(id,page_id,data,created_at) VALUES(gen_random_uuid(),$1,$2::jsonb,now()-interval \'1 hour\') RETURNING id',[p.id,JSON.stringify(p.data)]))[0].id;
       if(mode.startsWith('stale'))p=await active.upsertPage({...p,data:{...p.data,blockdoc:{v:1,blocks:[{id:'other',type:'paragraph',text:[{t:'other'}]}]}}});
-      let retainedThrough=1300;
-      try{for(let n=1;n<=1300;n++){
+      let retainedThrough=floodBound;
+      try{for(let n=1;n<=floodBound;n++){
         await db.query('UPDATE page_versions SET created_at=created_at-interval \'1 second\',protected_until=protected_until-interval \'1 second\' WHERE page_id=$1',[p.id]);
         const vector=Y.encodeStateVector(local);
         if(mode.startsWith('stale'))text(local).insert(0,'x');
@@ -129,7 +132,7 @@ export function registerRound7Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
       process.stdout.write(JSON.stringify({probe:'F3 retention',variant,mode,retainedThrough,count})+'\n');survived.push(retainedThrough);
       }finally{local.destroy();}
     }
-    expect(survived[0]).toBe(1300);expect(survived[1]).toBeGreaterThanOrEqual(survived[0]);
+    if(floodBound===1300)expect(survived[0]).toBe(1300);expect(survived[1]).toBeGreaterThanOrEqual(survived[0]);
   },180_000);
   test.each(['runs','string','missing'] as const)('F5 apply delta heals corrupt binary from %s JSON',async shape=>{
     const {materializePageSeed}=await import('../pageSeed');const d=doc('base');let p=await store.upsertPage({data:snap(d)});d.destroy();

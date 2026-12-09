@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 
-const {confirmRestore, listVersions, restoreVersion} = vi.hoisted(() => ({
+const {confirmRestore, listVersions, restoreVersion, toast} = vi.hoisted(() => ({
+  toast: vi.fn(),
   confirmRestore: vi.fn(async () => true),
   listVersions: vi.fn(async () => [
     {
@@ -13,8 +14,10 @@ const {confirmRestore, listVersions, restoreVersion} = vi.hoisted(() => ({
       createdAt: '2026-08-11T00:00:00.000Z',
     },
   ]),
-  restoreVersion: vi.fn(async () => ({id: 'page-1'})),
+  restoreVersion: vi.fn(async ():Promise<{id:string}|null> => ({id: 'page-1'})),
 }));
+
+vi.mock('@/components/ui/toast', () => ({showToast: toast}));
 
 vi.mock('@/data', () => ({
   useData: () => ({
@@ -66,4 +69,13 @@ describe('HistoryPaneBody entry context menu', () => {
     await waitFor(() => expect(confirmRestore).toHaveBeenCalledOnce());
     await waitFor(() => expect(restoreVersion).toHaveBeenCalledWith('page-1', 'version-1'));
   });
+});
+
+it('R8-6 expired restore reports the missing version and refreshes history',async()=>{
+  restoreVersion.mockResolvedValueOnce(null);
+  render(<HistoryPaneBody />);
+  fireEvent.contextMenu(await screen.findByText('Automatic checkpoint'));
+  fireEvent.click(screen.getByRole('menuitem',{name:'Restore this version'}));
+  await waitFor(()=>expect(toast).toHaveBeenCalledWith({message:'Version no longer exists.'}));
+  expect(listVersions).toHaveBeenCalledTimes(2);
 });
