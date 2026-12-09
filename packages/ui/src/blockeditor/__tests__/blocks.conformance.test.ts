@@ -51,7 +51,7 @@ test('C1/C2 three replicas, two concurrent writers, all 80 schedules', () => {
       local: (doc, op, r) => { operations[op](doc, r); },
       check: docs => docs.forEach(doc => assertStructure(docToJSON(doc)))});
   }
-});
+}, 30_000); // CI #468: 5,261 ms; >4x headroom, assertions unchanged.
 
 test('C1/C2 racing deterministic seeds and legacy migrations: six schedules each', () => {
   for (const legacy of [false, true]) {

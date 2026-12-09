@@ -79,7 +79,7 @@ test('KNOWN VIOLATION M1 reachability probe: natural equal-millisecond writes ad
 }, 30000);
 
 for (const equalStamp of [false, true]) {
-  test(`KNOWN VIOLATION M3-drain drops re-enqueue after getPage (${equalStamp ? 'forced equal' : 'natural different'} stamps)`, async () => {
+  test(`M3-drain retains re-enqueue after getPage (${equalStamp ? 'forced equal' : 'natural different'} stamps)`, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ver-drain-'));
     let db = await PgliteDb.create(join(dir, 'db'));
     let store = new PageStore(db);
@@ -124,15 +124,15 @@ for (const equalStamp of [false, true]) {
       store.getPage = originalGet;
       const path = join(out, `drain--${initial.id.slice(0, 8)}`, `drain--${initial.id.slice(0, 8)}.html`);
       const disk = async () => bookHtmlToPage(await readFile(path, 'utf8'))!;
-      expect((await disk()).data).toEqual(base.data);
-      // Exercise the queued debounce and another explicit drain: neither sees W.
+      expect(JSON.stringify((await disk()).data)).toContain('W');
+      // The queued debounce and another explicit drain must remain converged.
       await new Promise(resolve => setTimeout(resolve, 50));
       await mirror.flush();
-      expect((await disk()).data, 'M3-drain fixed? Flip to W and remove the registry row.').toEqual(base.data);
+      expect(JSON.stringify((await disk()).data)).toContain('W');
       expect(JSON.stringify((await originalGet(initial.id))!.data)).toContain('W');
       await mirror.reconcileAll();
       await mirror.flush();
-      expect(JSON.stringify((await disk()).data)).toContain(equalStamp ? 'R' : 'W');
+      expect(JSON.stringify((await disk()).data)).toContain('W');
       await mirror.close();
       mirror = undefined;
       await store.close();
@@ -140,7 +140,7 @@ for (const equalStamp of [false, true]) {
       store = new PageStore(db);
       mirror = await BookMirror.create({store, dir: out, watch: false});
       expect(JSON.stringify((await store.getPage(initial.id))!.data)).toContain('W');
-      expect(JSON.stringify((await disk()).data)).toContain(equalStamp ? 'R' : 'W');
+      expect(JSON.stringify((await disk()).data)).toContain('W');
     } finally {
       resumeWrite.release();
       await mirror?.close();

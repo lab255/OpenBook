@@ -1,9 +1,8 @@
 import {expect, test} from 'vitest';
 import {binaryReload, blockPrograms, tablePrograms, createExtended, extendedOperations, docToJSON, replay, schedules} from '@book.dev/ui/verification';
 import {docToBlocksJSON, encodeServerBlockDoc} from './collabPersist';
-import {normalizeTableChildren} from './testUtils/tableProjection';
 
-test('C1/C2 extended block and legacy-table programs retain only the known table-child discrepancy', () => {
+test('C1/C2 extended block and legacy-table programs have canonical server/client parity', () => {
   let count = 0;
   // Same two-operation programs as the UI matrix; all 630 schedules per program.
   for (const program of [...blockPrograms, ...tablePrograms]) {
@@ -12,7 +11,7 @@ test('C1/C2 extended block and legacy-table programs retain only the known table
         local: (doc, op, replica) => { extendedOperations[op](doc, replica); },
         check: docs => {
           for (const doc of docs) {
-            expect(normalizeTableChildren(docToBlocksJSON(doc))).toEqual(docToJSON(doc));
+            expect(docToBlocksJSON(doc)).toEqual(docToJSON(doc));
             const fresh = binaryReload(encodeServerBlockDoc(doc));
             try {
               expect(docToJSON(fresh)).toEqual(docToJSON(doc));

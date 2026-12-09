@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import {
   CONTAINER_BLOCK_TYPES,
   liveBlockIdentities,
+  projectBlockDocument,
   BLOCK_CONSTITUENT,
   blockInsertionIdentity,
   richTextRuns,
@@ -2952,13 +2953,15 @@ function projectBlock(b: BlockMap, view?: ReturnType<typeof liveBlockIdentities>
   if (seen && !(b instanceof Y.Map)) throw needsResolvedProjection;
   const json: BlockJSON = {id: view?.changed ? view.id(b) : b.get('id') as string, type: blockType(b)};
   if (seen) {
-    if (typeof json.id !== 'string' || json.type === 'table') throw needsResolvedProjection;
+    if (typeof json.id !== 'string' || typeof json.type !== 'string' || json.type === 'table' || json.type === 'canvas') throw needsResolvedProjection;
+    if ((b.has('text') && !(b.get('text') instanceof Y.Text)) || (b.has('props') && !(b.get('props') instanceof Y.Map)) || (b.has('children') && !(b.get('children') instanceof Y.Array))) throw needsResolvedProjection;
     const count = seen.size;
     seen.add(json.id);
     if (seen.size === count) throw needsResolvedProjection;
   }
   const text = blockText(b);
   if (text) {
+    if (seen && (text.toDelta() as {insert: unknown}[]).some(op => typeof op.insert !== 'string')) throw needsResolvedProjection;
     json.text = (text.toDelta() as {insert: string; attributes?: InlineAttrs}[]).map((op) => ({
       t: op.insert,
       ...(op.attributes && Object.keys(op.attributes).length > 0 ? {a: op.attributes} : {}),
@@ -3032,7 +3035,11 @@ export function docToJSON(doc: Y.Doc): BlockJSON[] {
       catch (error) { if (error !== needsResolvedProjection) throw error; }
     }
     const view = resolvedBlocks(doc);
-    return (view.blocks(rootBlocks(doc)) as BlockMap[]).map(block => projectBlock(block, view));
+    return projectBlockDocument(doc, {
+      isMap: (value): value is Y.Map<unknown> => value instanceof Y.Map,
+      isArray: (value): value is Y.Array<unknown> => value instanceof Y.Array,
+      isText: (value): value is Y.Text => value instanceof Y.Text,
+    }, {identities: view, projectProps: (type, props) => propsProjections.get(type)?.(props as Y.Map<unknown>)}) as BlockJSON[];
 
   }
 }

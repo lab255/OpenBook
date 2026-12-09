@@ -1,9 +1,13 @@
+import {readFileSync} from 'node:fs';
 import {defineConfig} from 'vitest/config';
 
 // Unit suites for the server's pure-ish logic: the PGlite serialization mutex,
 // the disk-mirror book-file round-trip, the write journal, and conflict import.
 // The broader CRUD/persistence/headless flows stay in `scripts/e2e.mts`.
 export default defineConfig({
+  plugins: [{name: 'frozen-main-projection', enforce: 'pre', transform(_code, id) {
+    if (id.endsWith('/blockeditor/model.ts?projection-main')) return {code: readFileSync(new URL('./src/testUtils/projectionMainModel.txt', import.meta.url), 'utf8'), map: null};
+  }}],
   define: {__OB_SAFE_EXPORT_VIEWER__: 'false'},
   resolve: {
     // The LGR-13 beancount gate test imports the ledger plugin's report fold
