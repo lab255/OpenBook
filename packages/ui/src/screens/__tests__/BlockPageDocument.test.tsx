@@ -884,13 +884,16 @@ it('N4 own seed repair exemption expires before a later same-history replacement
   await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(page.data)]);page=(await store.getPage(page.id))!;
   let event!:(p:typeof page)=>void;
   client.getPage=async()=>page;client.subscribePage=(_id,h)=>{event=h.onPage!;return()=>{};};
-  client.savePage=async input=>{page=await store.upsertPage(input);return page;};
+  let confirmed!:()=>void;const savedTyping=new Promise<void>(resolve=>{confirmed=resolve;});
+  client.savePage=async input=>{page=await store.upsertPage(input);if(JSON.stringify(input.data).includes('SAVED base'))confirmed();return page;};
   const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
   try{
     await waitFor(()=>expect(loadedDoc).not.toBeNull());
     const before=await projectBlockPageSnapshot(loadedDoc!,page.data);
     act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'SAVED '));
-    await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
+    // Wait for the actual response, not Testing Library's 1 s wall-clock budget.
+    await act(async()=>{await savedTyping;});
+    expect(pageSaveStatus(page.id)).toBe('saved');
     expect(JSON.stringify((await store.getPage(page.id))!.data)).toContain('SAVED base');
     page=await store.upsertPage({...page,data:before,expectedRev:page.rev,replace:true});act(()=>event(page));
     await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('base'));
