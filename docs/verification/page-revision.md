@@ -216,7 +216,7 @@ failed-save scheduling applies if those attempts are exhausted.
 A response confirming the exact current local capture permits adoption of a pending
 replacement: it no longer strands a fully saved writer. New typing since that capture
 still conflicts. Corrupt seed repair reuses its own submitted binary and merges later
-same-history typing, including response-before-event. Unresolved/false write permission
+same-history typing, including response-before-event. That seed-only exception ends as soon as valid server binary is incorporated; later forced replacements use the normal adoption/conflict rule. Unresolved/false write permission
 cannot start saves or arm conflict guards; a viewer adopts the replacement.
 
 Imports/restores canonicalise JSON before identity/exactness checks, ignoring a disagreeing

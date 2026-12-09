@@ -286,6 +286,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     }
     if (!bytes) return false;
     Y.applyUpdate(doc, bytes, 'server');
+    loadedBinary.current = bytes; // the seed-repair exception ends at confirmation
     documentBase.current = documentSnapshotBase(snapshot);
     saverRef.current?.observeServerSnapshot(bytes);
     if (!saverRef.current?.hasUnsavedChanges?.()) pendingReplacement.current = null;
