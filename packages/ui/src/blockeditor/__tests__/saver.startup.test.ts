@@ -1,4 +1,3 @@
-import {stdout} from 'node:process';
 import {afterEach, expect, test, vi} from 'vitest';
 import * as Y from 'yjs';
 import {connectPageSaver} from '../saver';
@@ -54,7 +53,7 @@ test.each(kinds)('C5-STARTUP recovery probe: %s', async kind => {
       if (recovery === 'unmount') h.conn.disconnect();
       if (recovery === 'pagehide') window.dispatchEvent(new Event('pagehide'));
       await vi.advanceTimersByTimeAsync(1000);
-      stdout.write('STARTUP_RECOVERY '+JSON.stringify({kind, recovery, before, after: {puts: h.puts, status: h.status()}})+'\n');
+      console.log('STARTUP_RECOVERY',JSON.stringify({kind, recovery, before, after: {puts: h.puts, status: h.status()}}));
       if (recovery === 'next-key') expect(h.puts[h.puts.length-1]?.text).toBe('base typed!');
     } finally { h.conn.disconnect(); base.doc.destroy(); }
   }
