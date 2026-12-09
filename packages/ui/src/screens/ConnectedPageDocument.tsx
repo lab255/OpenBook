@@ -277,7 +277,11 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       }
       checkCurrent();
       const saved = await client.savePage({id: pageId, name: nameRef.current, data: snapshot, revisionAware: true, expectedRev, ...(reseedRef.current ? {replace: true} : {})}).catch((error: unknown) => {
-        if (error instanceof PageRevisionConflictError) applyPage(error.page);
+        if (error instanceof PageRevisionConflictError) {
+          const update = (error.page.data.blockdoc as {update?:string} | undefined)?.update;
+          if (update) try { decodeUpdate(Uint8Array.from(atob(update), c=>c.charCodeAt(0))); reseedRef.current = false; } catch { /* still requires repair */ }
+          applyPage(error.page);
+        }
         throw error;
       });
       reseedRef.current = false;

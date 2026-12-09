@@ -27,7 +27,7 @@ import {useData} from '@/data';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
-import {connectPageSaver, type SaverConnection} from '@/blockeditor/saver';
+import {connectPageSaver, SaveRetryLimitError, type SaverConnection} from '@/blockeditor/saver';
 import {connectPageAwareness, blockSelection} from '@/blockeditor/awareness';
 import {registerOpenAwareness, openAwareness, subscribeOpenAwareness} from '@/lib/openAwareness';
 import {PresenceAvatars} from '@/components/presence/PresenceAvatars';
@@ -251,6 +251,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
 
   const acceptCanonical = useCallback((snapshot: PageSnapshot, force = false, discardLocal = false): boolean => {
     if (!doc) return false;
+    const baseEpoch = documentBase.current ? snapshotRevision(documentBase.current)?.epoch : undefined;
+    const incomingEpoch = snapshotRevision(snapshot)?.epoch;
+    force ||= baseEpoch !== undefined && incomingEpoch !== undefined && incomingEpoch > baseEpoch;
     const blockdoc = snapshot.blockdoc as BlockDocSnapshot | undefined;
     if (!blockdoc?.update && !force) return false; // legacy server
     const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
@@ -364,10 +367,19 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         const baseEpoch = capturedBase ? snapshotRevision(capturedBase)?.epoch : undefined;
         const replaced = e.page.contentEpoch !== undefined && baseEpoch !== undefined && e.page.contentEpoch > baseEpoch;
         if (e.reason === 'stale-base' && !replaced) {
-          if (e.page.data.blockdoc) acceptCanonical(e.page.data);
+          if (e.page.data.blockdoc) {
+            const update = (e.page.data.blockdoc as BlockDocSnapshot).update;
+            let readable = true;
+            if (update) try { Y.decodeUpdate(Uint8Array.from(atob(update), c=>c.charCodeAt(0))); } catch { readable = false; }
+            if (readable) acceptCanonical(e.page.data);
+            // Preserve the reseed and typing when the server still has corrupt
+            // bytes, but use the response's current base on the bounded retry.
+            else documentBase.current = documentSnapshotBase(e.page.data);
+          }
           else documentBase.current = documentSnapshotBase(e.page.data); // metadata-only, same lineage
           if (attempt < 2) return performSave(repair, onCaptured, attempt + 1);
           setStatus('save failed');
+          throw new SaveRetryLimitError('Page revision changed during three save attempts');
         } else if (!acceptCanonical(e.page.data, replaced) && confirmedWritePermission.current) setStatus('conflict');
       } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
@@ -414,6 +426,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       initialSnapshot: loadedBinary.current,
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
       onPending: () => setStatus('saving'),
+      onFailed: () => setStatus('save failed'),
       onPersisted: () => setStatus('saved'),
       onTrashed: () => setStatus('trashed'),
       onConflict: () => { if (confirmedWritePermission.current && !retiredDocs.current.has(doc)) setStatus('conflict'); },

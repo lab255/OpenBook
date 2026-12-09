@@ -2704,6 +2704,35 @@ export class PageStore {
       ? await canonicalImportContent(id, priorPage?.contentEpoch, input.data ?? EMPTY_SNAPSHOT)
       : refreshProjection(input.data ?? EMPTY_SNAPSHOT);
     if (priorPage) incoming = await normalizePageJsonIds(id, priorPage.contentEpoch, incoming);
+    let healedBinary = false;
+    const healPrior = async (): Promise<void> => {
+      const blockdoc = priorData?.blockdoc as {update?:string} | undefined;
+      if (!priorPage || !blockdoc?.update) return;
+      priorData = await materializePageSeed(id, {...priorData!, blockdoc:{...blockdoc, update:undefined}}, priorPage.contentEpoch);
+      priorPage.data = priorData;
+      healedBinary = true;
+      captureMode = 'boundary';
+    };
+    // Explicit repairs are rare; ordinary saves detect corruption in the
+    // existing merge decode, avoiding an additional hot-path decode.
+    if (input.replace && priorData?.blockdoc) {
+      const update = (priorData.blockdoc as {update?:string}).update;
+      if (update) try { Y.decodeUpdate(Uint8Array.from(atob(update), c=>c.charCodeAt(0))); }
+      catch { await healPrior(); }
+    }
+    const merge = async (replacement=false): Promise<PageSnapshot> => {
+      try { return mergePageContent(priorPage!, incoming, replacement, mergeEvidence); }
+      catch (error) {
+        if (!(error instanceof PageRevisionConflictError) || error.reason !== 'invalid-binary' || healedBinary) throw error;
+        // Only heal an unreadable stored update; an invalid submitted body is
+        // still refused without mutating the page or its revision.
+        const update = (priorData?.blockdoc as {update?:string} | undefined)?.update;
+        if (!update) throw error;
+        try { Y.decodeUpdate(Uint8Array.from(atob(update), c=>c.charCodeAt(0))); }
+        catch { await healPrior(); return mergePageContent(priorPage!, incoming, false, mergeEvidence); }
+        throw error;
+      }
+    };
     const legacyBinary = !!priorPage && !!binary && input.expectedRev === undefined && input.revisionAware !== true && captureMode !== 'force' && input.replace !== true;
     const mergeEvidence:MergeEvidence={unfenced: input.expectedRev === undefined};
     let legacyForeign = false;
@@ -2713,7 +2742,7 @@ export class PageStore {
       // are compatible. Ordinary old/new peers share the same union path.
       priorPage.data = await materializePageSeed(id, priorPage.data, priorPage.contentEpoch);
       if ((priorPage.data.blockdoc as {update?:string} | undefined)?.update) {
-        try { legacyMerged = mergePageContent(priorPage, incoming, false, mergeEvidence); }
+        try { legacyMerged = await merge(); }
         catch (error) {
           if (!(error instanceof PageRevisionConflictError) || error.reason !== 'foreign-history') throw error;
           legacyForeign = true;
@@ -2729,7 +2758,12 @@ export class PageStore {
     // EditorJS has no shared binary base to patch. A changed legacy snapshot is
     // a visible replacement even before the page has ever held a binary doc.
     const legacyJson = !!priorData && !incoming.blockdoc;
-    const replacementRequested = captureMode === 'force' || input.replace === true || legacyForeign || legacyJson;
+    let compatibleRepair = false;
+    if (healedBinary && input.replace && priorPage) {
+      try { mergePageContent(priorPage, incoming); compatibleRepair = true; }
+      catch (error) { if (!(error instanceof PageRevisionConflictError) || error.reason !== 'foreign-history') throw error; }
+    }
+    const replacementRequested = captureMode === 'force' || input.replace === true && !compatibleRepair || legacyForeign || legacyJson;
     // A restore of identical projected content must retain the live CRDT base.
     // Audit metadata and encoding history do not constitute a content change.
     let sameContent = replacementRequested && priorData && samePageContent(priorData, incoming);
@@ -2746,7 +2780,7 @@ export class PageStore {
     if ((legacyForeign || (legacyJson && !!priorData?.blockdoc)) && replacement) captureMode = 'force';
     if (priorPage && priorData && !replacement) priorPage.data = await materializePageSeed(id, priorData, priorPage.contentEpoch);
     let content = sameContent ? priorData! : patched ?? legacyMerged ?? (legacyForeign ? incoming : priorPage
-      ? mergePageContent(priorPage, incoming, replacement, mergeEvidence)
+      ? await merge(replacement)
       : await materializePageSeed(id, incoming, 1));
     if (!priorPage && binary) {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
@@ -2754,8 +2788,8 @@ export class PageStore {
     }
     // A marker alone is not an epoch fence. Cover old bundles and marker-only
     // callers alike when erased overlap cannot establish a retained identity.
-    // Deletion-only captures need the same protection: retained metadata/prefix
-    // does not prove the identity of the erased payload.
+    // Retained-prefix matches coalesce ordinarily; only entirely erased
+    // overlap can request this ambiguous-removal boundary.
     const erasedOnlyAdditions = input.expectedRev === undefined && (mergeEvidence.erasedOnlyAdditions === true || mergeEvidence.erasedOnlyDeletes === true);
     if (erasedOnlyAdditions) captureMode = 'force';
     let retiredLineage=false;
@@ -2779,11 +2813,10 @@ export class PageStore {
     //   • the coalesce `NOT EXISTS` — skip when a version was captured within the
     //     last PAGE_VERSION_COALESCE_SECONDS, so a burst of saves collapses to one.
     //     Applied only in `'coalesced'` mode (the default, every routine save).
-    // `captureMode: 'force'` (PVH-3, the restore route) OMITS the coalesce clause so
-    // the pre-restore state is ALWAYS snapshotted, even when the user restores within
-    // 45s of the last capture — otherwise the restore would be destructive and not
-    // undoable (contra the non-destructive guarantee). The `IS DISTINCT FROM` guard
-    // still holds, so restoring identical data still writes no version.
+    // Replacement/restore/ambiguous boundaries may add one protected capture
+    // beyond ordinary coalescing, but never more than two per page/window.
+    // The first is immutable; the second rolls to the latest preimage, not
+    // every intermediate state. Identical JSON still captures nothing.
     // A brand-new page matches no `p.id` row, so a create captures nothing (it
     // replaces no prior state). Author is the verified saving principal (who
     // superseded the captured state); a server-merged checkpoint has no single save
@@ -2796,19 +2829,38 @@ export class PageStore {
       author?.issuer ?? null,
       author?.name ?? null,
     ];
+    // Protected boundaries share two page-wide slots, even across writers.
+    const protectedBoundary = healedBinary || erasedOnlyAdditions || retiredLineage || replacement || patchReplacement;
+    if (protectedBoundary) {
+      captureMode = 'boundary';
+      // Keep the first boundary immutable and update only the second (latest)
+      // slot, preserving its id and ordering timestamp for history consumers.
+      await tx.query(`UPDATE page_versions v SET data=p.data,
+          author_subject=$2, author_issuer=$3, author_name=$4,
+          protected_until=now()+($5::int*interval '1 second')
+        FROM pages p WHERE p.id=$1 AND p.data IS DISTINCT FROM $6::jsonb
+          AND v.id=(SELECT id FROM page_versions WHERE page_id=$1
+            AND protected_until IS NOT NULL
+            AND created_at>now()-($5::int*interval '1 second')
+            ORDER BY created_at,id OFFSET 1 LIMIT 1)`,
+      [id,author?.subject??null,author?.issuer??null,author?.name??null,PAGE_VERSION_COALESCE_SECONDS,JSON.stringify(data)]);
+    }
     const coalesceClause =
       captureMode === 'force'
         ? ''
-        : `AND NOT EXISTS (
+        : captureMode === 'boundary'
+          ? `AND (SELECT count(*) FROM page_versions v WHERE v.page_id=p.id
+              AND v.protected_until IS NOT NULL
+              AND v.created_at>now()-($7::int*interval '1 second')) < 2`
+          : `AND NOT EXISTS (
              SELECT 1 FROM page_versions v
              WHERE v.page_id = p.id
                AND v.created_at > now() - ($7::int * interval '1 second')
-               ${captureMode === 'boundary' ? 'AND v.protected_until IS NOT NULL' : ''}
            )`;
     if (captureMode !== 'force') captureParams.push(PAGE_VERSION_COALESCE_SECONDS);
     await tx.query(
-      `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until)
-       SELECT $1, p.id, p.data, $4, $5, $6, ${erasedOnlyAdditions || retiredLineage || (replacement || patchReplacement) && (captureMode === 'force' || captureMode === 'boundary') ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}
+      `INSERT INTO page_versions (id, page_id, data, author_subject, author_issuer, author_name, protected_until, created_at)
+       SELECT $1, p.id, p.data, $4, $5, $6, ${protectedBoundary ? `now() + interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'` : 'NULL'}, ${protectedBoundary ? 'GREATEST(now(), (SELECT max(created_at)+interval \'1 microsecond\' FROM page_versions WHERE page_id=p.id))' : 'now()'}
        FROM pages p
        WHERE p.id = $3
          AND p.data IS DISTINCT FROM $2::jsonb

@@ -233,6 +233,38 @@ test('KNOWN VIOLATION W6-COLD-LEGACY revision-less foreign empty capture replace
   } finally { await persister.close(); await db.close(); }
 });
 
+test('R6 main parity W6-COLD-LEGACY has no recoverable checkpoint preimage', async () => {
+  const {PgliteDb} = await import('./db');
+  const {PageStore} = await import('virtual:revision-main-store');
+  const {ServerAuthoritativePersister}=await import('virtual:revision-main-collabPersist');
+  const {emptyPageSnapshot} = await import('@book.dev/sdk');
+  const db = await PgliteDb.create('memory://');
+  const store = new PageStore(db); await store.migrate();
+  const blank = new Y.Doc(), empty = encodeServerBlockDoc(blank); blank.destroy();
+  const p = await store.upsertPage({name: 'p', data: {...emptyPageSnapshot(), blockdoc: empty}});
+  const q = await store.upsertPage({name: 'q', data: {...emptyPageSnapshot(), blockdoc: empty}});
+  const persister = new ServerAuthoritativePersister({
+    maxPages: 1, ttlMs: 0, debounceMs: DEBOUNCE_MS,
+    loadBase: async id => Buffer.from(((await store.getPage(id))!.data.blockdoc as ServerBlockDoc).update, 'base64'),
+    saveDoc: (id, snapshot, authors) => store.saveServerDoc(id, snapshot, authors),
+  });
+  try {
+    await ingest(persister, p.id, 'ingested');
+    await persister.flushAll();
+    await ingest(persister, q.id, 'other'); // Evict the checkpointed page, same capacity and scenario.
+    await persister.withSnapshotWriteFence(p.id, async () => { await store.upsertPage({...p}); },
+      {intent: 'merge', snapshotUpdate: null, subject: 'writer'});
+    await persister.flushAll();
+    expect(reload((await new PageStore(db).getPage(p.id))!.data.blockdoc as ServerBlockDoc)).toEqual([]);
+    const versions=await store.listPageVersions(p.id);
+    const retained=await Promise.all(versions.map(v=>store.getPageVersion(p.id,v.id)));
+    const checkpoint=retained.find(v=>v && reload(v.data.blockdoc as ServerBlockDoc).includes('ingested'));
+    expect(checkpoint).toBeUndefined();
+    expect(versions).toHaveLength(1);
+    console.log(JSON.stringify({probe:'R6 W6-COLD-LEGACY preimage',variant:'main',recoverable:!!checkpoint,versions:versions.length}));
+  } finally { await persister.close(); await db.close(); }
+});
+
 test('W6 mutation probe: the old cold-page replacement loses the checkpoint', async () => {
   const context = harness({maxPages: 1});
   try {

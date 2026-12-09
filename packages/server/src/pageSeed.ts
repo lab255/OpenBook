@@ -39,6 +39,11 @@ export async function normalizePageJsonIds(id:string, contentEpoch:number|undefi
 export async function canonicalImportContent(id:string, epoch:number|undefined, data:PageSnapshot):Promise<PageSnapshot> {
   const blockdoc=data.blockdoc as {blocks?:SeedBlock[]} | undefined;
   if(!blockdoc?.blocks)return data;
+  if (!blockdoc.blocks.length) {
+    const empty = new Y.Doc();
+    try { return {...data, editor:'blocks', blockdoc:encodeServerBlockDoc(empty)}; }
+    finally { empty.destroy(); }
+  }
   // Import identities follow structure, not the hash of changing text. Supplied
   // IDs win; reserve all of them before generating missing/duplicate identities.
   const reserved=new Set<string>(),used=new Set<string>();

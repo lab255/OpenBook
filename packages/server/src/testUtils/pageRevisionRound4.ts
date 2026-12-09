@@ -10,6 +10,95 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
   afterAll(async()=>fixture.destroy());
   const snap=(d:Y.Doc)=>({...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeServerBlockDoc(d)});
   const makeDoc=(text:string,id=179)=>{const d=new Y.Doc();d.clientID=id;const b=new Y.Map<unknown>();b.set('id','p');b.set('type','paragraph');b.set('text',new Y.Text(text));d.getArray('blocks').push([b]);return d;};
+  test('KNOWN VIOLATION C5-BOUNDARY-WINDOW middle destructive preimages are overwritten, first/latest remain',async()=>{
+    const doc=makeDoc('first');let p=await store.upsertPage({data:snap(doc)});doc.destroy();
+    let slots:{id:string;created_at:unknown}[]=[];
+    for(let n=1;n<=4;n++){
+      const next=makeDoc(`state ${n}`,900+n);
+      try{p=await store.upsertPage({...p,data:snap(next),replace:true,expectedRev:p.rev});}finally{next.destroy();}
+      const rows=await db.query<{id:string;created_at:unknown}>('SELECT id,created_at FROM page_versions WHERE page_id=$1 ORDER BY created_at,id',[p.id]);
+      if(n===2)slots=rows;if(n>2)expect(rows).toEqual(slots);
+    }
+    const versions=await store.listPageVersions(p.id);
+    expect(versions).toHaveLength(2);
+    const retained=await Promise.all(versions.map(v=>store.getPageVersion(p.id,v.id)));
+    expect(retained.map(v=>snapshotText(v!.data)).sort()).toEqual(['first','state 3']);
+    const latest=retained.find(v=>snapshotText(v!.data)==='state 3')!;
+    await store.upsertPage({...p,data:latest.data},undefined,{restore:true});
+    expect(snapshotText((await new PageStore(db).getPage(p.id))!.data)).toBe('state 3');
+  });
+  test.each([false,true])('R6 corrupt binary heals deterministically and retains two offline-relay writers, reverse=%s',async reverse=>{
+    const {materializePageSeed}=await import('../pageSeed');
+    const original=makeDoc('base');const first=await store.upsertPage({data:snap(original)});original.destroy();
+    const corrupt={...first.data,blockdoc:{...first.data.blockdoc as object,update:btoa('corrupt')}};
+    await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[first.id,JSON.stringify(corrupt)]);
+    const loaded=(await store.getPage(first.id))!,docs=[new Y.Doc(),new Y.Doc()];
+    try{
+      const seed=await materializePageSeed(loaded.id,{...loaded.data,blockdoc:{...loaded.data.blockdoc as object,update:undefined}},loaded.contentEpoch);
+      for(const [i,doc] of docs.entries()){
+        Y.applyUpdate(doc,Uint8Array.from(atob((seed.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
+        (doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0,`TAB${i} `);
+      }
+      const renamed=(await store.renamePage(loaded.id,'renamed'))!;
+      await Promise.all((reverse?[1,0]:[0,1]).map(i=>store.upsertPage({...renamed,data:snap(docs[i]),expectedRev:renamed.rev})));
+      const durable=(await new PageStore(db).getPage(loaded.id))!;
+      expect(snapshotText(durable.data)).toContain('TAB0');expect(snapshotText(durable.data)).toContain('TAB1');
+      expect(durable.contentEpoch).toBe(loaded.contentEpoch);
+      expect((await store.listPageVersions(loaded.id)).length).toBeGreaterThan(0);
+    }finally{docs.forEach(d=>d.destroy());}
+  });
+  test.each(['old','marker','apply'] as const)('KNOWN VIOLATION C5-ERASED-TYPING stale unfenced typing is acknowledged but erased; versions bounded: %s',async path=>{
+    const doc=makeDoc('base');try{
+      const page=await store.upsertPage({data:snap(doc)});
+      const rollback=await db.query<{id:string}>('INSERT INTO page_versions(id,page_id,data,created_at) VALUES(gen_random_uuid(),$1,$2::jsonb,now()-interval \'1 hour\') RETURNING id',[page.id,JSON.stringify(page.data)]);
+      await store.upsertPage({...page,data:{...page.data,blockdoc:{v:1,blocks:[{id:'replacement',type:'paragraph',text:[{t:'replacement'}]}]}},expectedRev:page.rev});
+      const text=doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
+      for(let n=0;n<60;n++){
+        const vector=Y.encodeStateVector(doc);text.insert(text.length,` LOST${n}`);
+        if(path==='apply')await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(doc,vector),(await import('@book.dev/sdk')).guestPrincipal());
+        else await store.upsertPage({...page,data:snap(doc),revisionAware:path==='marker'});
+      }
+      expect((await store.listPageVersions(page.id)).length).toBeLessThanOrEqual(4);
+      await db.query('UPDATE page_versions SET protected_until=now()-interval \'1 second\' WHERE page_id=$1',[page.id]);await store.prunePageVersions();
+      expect(await store.getPageVersion(page.id,rollback[0].id)).not.toBeNull();
+      expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('replacement');
+    }finally{doc.destroy();}
+  });
+  test.each(['old','marker','apply'] as const)('R6 boundary captures are bounded for erase/retype loops: %s',async path=>{
+    const doc=makeDoc('base');
+    try {
+      const page=await store.upsertPage({data:snap(doc)});
+      const rollback=await db.query<{id:string}>('INSERT INTO page_versions(id,page_id,data,created_at) VALUES(gen_random_uuid(),$1,$2::jsonb,now()-interval \'1 hour\') RETURNING id',[page.id,JSON.stringify(page.data)]);
+      for(let n=0;n<60;n++){
+        const vector=Y.encodeStateVector(doc),blocks=doc.getArray<Y.Map<unknown>>('blocks');
+        blocks.delete(0,blocks.length);
+        const b=new Y.Map<unknown>();b.set('id',`p${n}`);b.set('type','paragraph');b.set('text',new Y.Text(`text ${n}`));blocks.push([b]);
+        if(path==='apply')await store.applyPageUpdate(page.id,Y.encodeStateAsUpdate(doc,vector),(await import('@book.dev/sdk')).guestPrincipal());
+        else await store.upsertPage({...page,data:snap(doc),revisionAware:path==='marker'});
+      }
+      expect((await store.listPageVersions(page.id)).length).toBeLessThanOrEqual(4);
+      expect((await db.query('SELECT id FROM page_versions WHERE page_id=$1 AND protected_until IS NOT NULL',[page.id])).length).toBeLessThanOrEqual(2);
+      await db.query('UPDATE page_versions SET protected_until=now()-interval \'1 second\' WHERE page_id=$1',[page.id]);await store.prunePageVersions();
+      expect(await store.getPageVersion(page.id,rollback[0].id)).not.toBeNull();
+      expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('text 59');
+    }finally{doc.destroy();}
+  });
+  test('R6 explicit revision-aware replacement captures a preimage',async()=>{
+    const doc=makeDoc('before'),replacement=makeDoc('after',921);
+    try{let p=await store.upsertPage({data:snap(doc)});(doc.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).insert(0,'edit ');p=await store.upsertPage({...p,data:snap(doc),expectedRev:p.rev});await store.upsertPage({...p,data:snap(replacement),replace:true,expectedRev:p.rev});
+      const versions=await store.listPageVersions(p.id);expect(versions).toHaveLength(2);
+      expect(snapshotText((await store.getPageVersion(p.id,versions[0].id))!.data)).toBe('edit before');
+    }finally{doc.destroy();replacement.destroy();}
+  });
+  test('R6 restore empty blocks projects exactly and becomes an identical no-op',async()=>{
+    const doc=makeDoc('before');try{const p=await store.upsertPage({data:snap(doc)});
+      const input={...p,data:{...p.data,blockdoc:{v:1,blocks:[]}}};
+      const saved=await store.upsertPage(input,undefined,{restore:true});
+      expect((saved.data.blockdoc as {blocks:unknown[]}).blocks).toEqual([]);
+      const again=await store.upsertPage(input,undefined,{restore:true});expect(again.rev).toBe(saved.rev);
+      expect(((await new PageStore(db).getPage(p.id))!.data.blockdoc as {blocks:unknown[]}).blocks).toEqual([]);
+    }finally{doc.destroy();}
+  });
   test.each(['mirror','backup'] as const)('N4 unknown block keys survive import and subsequent binary save: %s',async path=>{
     const {PageStore:MainStore}=await import('virtual:revision-main-store');
     for(const Store of [MainStore,PageStore]){
@@ -162,7 +251,7 @@ export function registerRound4Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
     const repaired=await store.upsertPage({...current,data:p.data,expectedRev:current.rev,replace:true});
     const fresh=(await new PageStore(db).getPage(p.id))!,reload=new Y.Doc();
     try{Y.applyUpdate(reload,Uint8Array.from(atob((fresh.data.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
-      expect(snapshotText(snap(reload))).toBe('unchanged');expect(repaired.contentEpoch).toBeGreaterThan(current.contentEpoch!);
+      expect(snapshotText(snap(reload))).toBe('unchanged');expect(repaired.contentEpoch).toBe(current.contentEpoch); // deterministic repair retains the current lineage
     }finally{reload.destroy();}
   });
   test('N4 every pages column is classified by the revision triggers',async()=>{

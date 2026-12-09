@@ -35,8 +35,9 @@ export function registerRound3RevisionTests(make:()=>Promise<{db:Db;destroy:()=>
       try{await store.importBookPage({...page,data:snap(doc)},'9999');}finally{doc.destroy();}
     }
     const versions=await store.listPageVersions(page.id);
-    expect(versions).toHaveLength(1);
-    expect(snapshotText((await store.getPageVersion(page.id,versions[0].id))!.data)).toBe('preimage');
+    expect(versions).toHaveLength(2);
+    const preimages=await Promise.all(versions.map(v=>store.getPageVersion(page.id,v.id)));
+    expect(preimages.map(v=>snapshotText(v!.data)).sort()).toEqual(['disk 58','preimage']);
     expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('disk 59');
   });
 
@@ -65,6 +66,24 @@ export function registerRound3RevisionTests(make:()=>Promise<{db:Db;destroy:()=>
       expect(clean).toBeDefined();expect(clean!.protected_until).not.toBeNull();
       await store.upsertPage({...doubled,data:clean!.data},undefined,{captureMode:'force'});
       expect(snapshotText((await new PageStore(db).getPage(page.id))!.data)).toBe('restored');
+    }finally{old.destroy();restored.destroy();}
+  });
+
+  test('R6 main parity retired-lineage reintroduction lacks the clean replacement preimage',async()=>{
+    const {PageStore:MainStore}=await import('virtual:revision-main-store');const store=new MainStore(db);
+    const old=seeded('retired',91),restored=seeded('restored',92);
+    try {
+      const page=await store.upsertPage({data:snap(old)});
+      const replacement=await store.upsertPage({...page,data:snap(restored)},undefined,{captureMode:'force'});
+      const update=(replacement.data.blockdoc as {update:string}).update;
+      Y.applyUpdate(old,Uint8Array.from(atob(update),c=>c.charCodeAt(0)));
+      const doubled=await store.upsertPage({...replacement,data:snap(old)});
+      expect((doubled.data.blockdoc as {blocks:unknown[]}).blocks).toHaveLength(2);
+      const versions=await db.query<{data:typeof page.data;protected_until:unknown}>('SELECT data,protected_until FROM page_versions WHERE page_id=$1',[page.id]);
+      const clean=versions.find(v=>snapshotText(v.data)==='restored');
+      expect(clean).toBeUndefined();
+      expect(versions).toHaveLength(1);
+      console.log(JSON.stringify({probe:'R6 R3.3 preimage',variant:'main',recoverable:!!clean,versions:versions.length}));
     }finally{old.destroy();restored.destroy();}
   });
 

@@ -33,6 +33,9 @@ export const SAVER_REPAIR_RETRY_MAX_MS = 30_000;
  */
 export const SAVER_BACKSTOP_MS = 8_000;
 
+/** Three stale-base attempts exhausted; retry only after a new edit. */
+export class SaveRetryLimitError extends Error {}
+
 export interface SaverConnection {
   /** Whether this client is currently the elected saver (tests / inspection). */
   isSaver(): boolean;
@@ -66,6 +69,7 @@ export interface ConnectSaverOptions {
   save: (options?: {repair: boolean; onCaptured?: (snapshot: Uint8Array) => void}) => Promise<void> | void;
   /** Called when this client gains un-persisted edits (→ a "saving" indicator). */
   onPending?: () => void;
+  onFailed?: () => void;
   /** Called when all of this client's edits are durably persisted (→ "saved"). */
   onPersisted?: () => void;
   onTrashed?: () => void;
@@ -182,6 +186,7 @@ interface Checkpoint {
   lastFailure?: unknown;
   failures: number;
   retryAt: number;
+  retryExhausted?: boolean;
   conflict?: PageRevisionConflictError;
   trashed?: boolean;
   trashProbeAt?: number;
@@ -228,7 +233,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     repair: opts.canWrite && !contains(checkpoint.durable, checkpoint.repairTarget),
   });
   let state = derive();
-  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.conflict && (!checkpoint.trashed || probe);
+  const mayWrite = (probe = false) => opts.canWrite && !checkpoint.retryExhausted && !checkpoint.conflict && (!checkpoint.trashed || probe);
   const needsSave = (teardown = false) => state.missing && (!teardown || saver || state.own
     || checkpoint.ages.some(item => Date.now() - item.at >= backstopMs));
   const refreshStatus = () => {
@@ -238,6 +243,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       checkpoint.lastFailure = undefined;
       lastBusy = true; // notify the shell that a previously refused state is now covered
     }
+    if (checkpoint.retryExhausted && !state.missing) { checkpoint.retryExhausted = false; lastBusy = true; }
+    if (checkpoint.retryExhausted) { opts.onFailed?.(); return; }
     if (checkpoint.conflict) { opts.onConflict?.(); return; }
     if (checkpoint.trashed) {
       if (notifiedTrashEpoch !== checkpoint.trashEpoch) { notifiedTrashEpoch = checkpoint.trashEpoch; opts.onTrashed?.(); }
@@ -333,6 +340,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       .catch(error => {
         checkpoint.lastFailure = error;
         state = derive();
+        if (error instanceof SaveRetryLimitError) { checkpoint.retryExhausted = true; cancel(); refreshStatus(); return; }
         if (error instanceof PageRevisionConflictError && error.reason !== 'stale-base') {
           checkpoint.conflict = error; cancel(); refreshStatus(); return;
         }
@@ -378,6 +386,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     if (disposed || !opts.canWrite) return;
     checkpoint.current = Y.snapshot(doc);
     if (origin === 'server') { state = derive(); return; }
+    checkpoint.retryExhausted = false;
     const change = summary(update, true);
     checkpoint.ages.push({change, at: Date.now()});
     checkpoint.freshChanges = union(checkpoint.freshChanges, change);
@@ -478,6 +487,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           if (disposed) return;
         }
         if (checkpoint.conflict) throw checkpoint.conflict;
+        if (checkpoint.retryExhausted) throw checkpoint.lastFailure;
         if (checkpoint.trashed) throw new PageTrashedError();
         const work = dispatch({bypassCooldown: true});
         if (!work || !await waitForSave(work, until)) return;
