@@ -356,7 +356,7 @@ Main integration (8744f632, including #468/#469/#470): Card R migrations are ren
 
 ### Round-eight retention, healing and History
 
-The mature-page regression is closed for legacy EditorJS replacements and erased old-bundle captures: pruning retains the newest automatic preimage of each window under ordinary keep-50 rules. Surplus expired automatic captures alone receive lower retention priority. The 1,300/2,600 clocked-save controls compare rollback retention to extracted main.
+The mature-page regression is closed for legacy EditorJS replacements and erased old-bundle captures: pruning retains the newest automatic preimage of each window under ordinary keep-50 rules. Surplus expired automatic captures alone receive lower retention priority; a later immutable restore does not make the newest automatic capture surplus. The 1,300/2,600 clocked-save controls compare rollback retention to extracted main.
 
 After two deliberate replacements within 45 s, an automatic destructive write (mirror import or old client) in the same window keeps no copy of typing made in between; main also loses it. Who: anyone combining deliberate replacements with a mirror import or old client inside 45 s. C5-BOUNDARY-PRIORITY pins both writers and reloads.
 
@@ -384,3 +384,5 @@ Local Chromium measurement: built UI in Next's development shell, five opens per
 | Legacy / 1,000 | 448.3 / 1,742.1 | 93.5 / 387.9 |
 
 Normal mounted→bind ranges were 1.7–109.8 ms; throttled ranges 7.4–413.7 ms. Main's deterministic recovery matrix matches the pre-fix candidate, but no main/head browser-frequency comparison is claimed. No browser measurement instrumentation ships.
+
+Startup validation: all 30 repeated full component-file runs passed (77 tests each; 2,310 test executions), after the deterministic regression was red before the fix. The saver files passed 148/148 tests, including unchanged healthy PUT transcripts. The large acceptance/transport run passed 25/25 tests over 9,000 sessions, with the existing 61 unobserved-overwrite residual count unchanged.

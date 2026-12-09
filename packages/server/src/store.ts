@@ -4643,7 +4643,7 @@ export class PageStore {
                     CASE WHEN v.capture_class=1 AND v.protected_until<=now()
                       AND EXISTS (
                         SELECT 1 FROM page_versions newer
-                        WHERE newer.page_id=v.page_id
+                        WHERE newer.page_id=v.page_id AND newer.capture_class=1
                           AND (newer.created_at,newer.id)>(v.created_at,v.id)
                           AND newer.created_at<=v.protected_until
                       ) THEN 1 ELSE 0 END, created_at DESC) AS rn

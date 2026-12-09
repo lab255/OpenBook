@@ -12,7 +12,7 @@ export function registerRound8Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
   const doc=(value:string,id=31)=>{const d=new Y.Doc();d.clientID=id;const b=new Y.Map<unknown>();b.set('id','p');b.set('type','paragraph');b.set('text',new Y.Text(value));d.getArray('blocks').push([b]);return d;};
   const snap=(d:Y.Doc)=>({...emptyPageSnapshot(),editor:'blocks',blockdoc:encodeServerBlockDoc(d)});
   const text=(d:Y.Doc)=>d.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text;
-  test.each(['legacy-editorjs','erased-binary'] as const)('R8-1 newest expired automatic preimage survives mature-page prune: %s',async kind=>{
+  test.each((['legacy-editorjs','erased-binary'] as const).flatMap(kind=>[false,true].map(newerRestore=>({kind,newerRestore}))))('R8-1 newest expired automatic preimage survives mature-page prune: $kind newerRestore=$newerRestore',async ({kind,newerRestore})=>{
     const {PageStore:MainStore}=await import('virtual:revision-main-store');
     for(const [variant,Store] of [['main',MainStore],['head',PageStore]] as const){
       const active=new Store(db),live=doc('base');let p=await active.upsertPage({data:snap(live)});
@@ -22,6 +22,11 @@ export function registerRound8Tests(make:()=>Promise<{db:Db;destroy:()=>Promise<
         await db.query('UPDATE page_versions SET created_at=created_at-interval \'120 seconds\' WHERE page_id=$1',[p.id]);
         if(kind==='legacy-editorjs')await active.upsertPage({id:p.id,data:{...emptyPageSnapshot(),editorjs:{blocks:[{id:'e',type:'paragraph',data:{text:'legacy'}}]}}});
         else {const erased=new Y.Doc();try{Y.applyUpdate(erased,Y.encodeStateAsUpdate(live));erased.getArray('blocks').delete(0,1);await active.upsertPage({...p,data:snap(erased),expectedRev:undefined});}finally{erased.destroy();}}
+        if(newerRestore){
+          const after=(await active.getPage(p.id))!;
+          // A later immutable restore capture is not a second automatic slot.
+          await db.query('INSERT INTO page_versions(id,page_id,data,created_at,capture_class) VALUES(gen_random_uuid(),$1,$2::jsonb,now()+interval \'1 microsecond\',3)',[p.id,JSON.stringify(after.data)]);
+        }
         await db.query('UPDATE page_versions SET created_at=created_at-interval \'90 seconds\',protected_until=protected_until-interval \'90 seconds\' WHERE page_id=$1',[p.id]);
         const current=(await active.getPage(p.id))!;
         await active.upsertPage({...current,data:{...current.data,values:[['later',1]]},expectedRev:current.rev});
