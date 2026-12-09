@@ -14,6 +14,7 @@ vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<type
 let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
+let realEditor = false;
 let saverDebounceMs = 10;
 let beforeSaverBind: ((doc: Y.Doc) => void) | undefined;
 let writable = true;
@@ -42,12 +43,13 @@ vi.mock('@/providers', () => ({
 
 vi.mock('@/lib/useCanWrite', () => ({useCanWrite: (options?: {defaultWritable?:boolean}) => permissionPending && options?.defaultWritable === false ? false : writable}));
 
-vi.mock('@/blockeditor/BlockEditor', () => ({
-  BlockEditor: ({doc}: {doc: Y.Doc}) => {
-    loadedDoc = doc;
-    return <div data-testid="block-editor" />;
-  },
-}));
+vi.mock('@/blockeditor/BlockEditor', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/blockeditor/BlockEditor')>();
+  return {BlockEditor: (props: React.ComponentProps<typeof actual.BlockEditor>) => {
+    loadedDoc = props.doc;
+    return realEditor ? <actual.BlockEditor {...props} /> : <div data-testid="block-editor" />;
+  }};
+});
 
 vi.mock('@/blockeditor/saver', async importOriginal => {
   const actual = await importOriginal<typeof import('@/blockeditor/saver')>();
@@ -149,6 +151,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 
 beforeEach(() => {
   realSaver = false;
+  realEditor = false;
   saverDebounceMs = 10;
   beforeSaverBind = undefined;
   writable = true;
@@ -1072,3 +1075,42 @@ it('C5-STARTUP legacy pre-bind typing shows Saving and unmount flushes before de
   try { expect((reloaded.getArray<Y.Map<unknown>>('blocks').get(0).get('text') as Y.Text).toString()).toBe('base typed'); }
   finally { reloaded.destroy(); }
 });
+
+// Real BlockEditor adds its typing row in a layout effect before the saver binds.
+it.each(['image', 'database', 'embed'].flatMap(type => [false, true].map(allowed => ({type, allowed}))))(
+  'R9-F2 real $type editor waits for permission (writer=$allowed)', async ({type, allowed}) => {
+    realEditor = true; realSaver = true; saverDebounceMs = 600;
+    permissionPending = true;
+    const seed = createDoc([{id:'only', type, props:{src:'x.png'}}]);
+    let durable = await projectBlockPageSnapshot(seed, emptySnapshot()); seed.destroy();
+    let resolved = false;
+    const save = vi.fn(async (data: PageSnapshot) => {
+      if (!resolved || !allowed) throw Object.assign(new Error('Forbidden'), {status:403});
+      durable = data;
+    });
+    const pageId = `r9-${type}-${allowed}`;
+    const load = async () => durable;
+    const element = () => <BlockPageDocument pageId={pageId} onLoad={load} onSave={save} />;
+    vi.useFakeTimers();
+    let view: ReturnType<typeof render>;
+    await act(async () => { view = render(element()); });
+    expect(saverOptions).not.toBeNull();
+    expect(loadedDoc!.getArray('blocks').length).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(save).not.toHaveBeenCalled();
+    expect(pageSaveStatus(pageId)).not.toBe('save failed');
+    resolved = true; permissionPending = false; writable = allowed;
+    await act(async () => { view!.rerender(element()); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(save).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    expect(pageSaveStatus(pageId)).not.toBe('save failed');
+    await act(async () => { view!.unmount(); });
+    if (allowed) {
+      const reload = decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
+      expect(reload.getArray('blocks').length).toBe(2); reload.destroy();
+      await act(async () => { view = render(element()); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      await act(async () => { view!.unmount(); });
+      expect(save).toHaveBeenCalledTimes(1);
+    }
+  });
