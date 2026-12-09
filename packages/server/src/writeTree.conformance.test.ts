@@ -157,7 +157,7 @@ test('W1-W4,W7 every graph edge: three pages, depth two, full forest and fresh-s
 }, 55_000);
 
 for (const transport of ['store', 'HTTP'] as const) {
-  test(`KNOWN VIOLATION W4-COLLISION PGlite millisecond timestamps across separate ${transport} deletes`, async () => {
+  test(`W4-COLLISION natural clock probe: separate ${transport} deletes`, async () => {
     const trials = 80;
     let collisions = 0;
     let wrongRestores = 0;
@@ -181,22 +181,22 @@ for (const transport of ['store', 'HTTP'] as const) {
       if (await new PageStore(db).getPage(ids[1]!)) wrongRestores++;
     }
     const message = `W4-COLLISION ${transport}: ${collisions}/${trials} collisions, `
-      + `${wrongRestores}/${trials} wrong restores. No hit: investigate timing or a fix; update the registry.`;
+      + `${wrongRestores}/${trials} wrong restores. Natural hits are informational; no collision count gates CI.`;
     // Whether two independent deletes share a millisecond depends on the
     // machine (a laptop hits it within 80 trials; a CI runner may never). A
     // probabilistic outcome must not gate CI, so a run without a collision says
-    // so loudly and passes. Every collision that does occur must restore the
-    // wrong page. The deterministic pin of the mechanism is the next test.
+    // so loudly and passes. Regardless of clock hits, independent deletes must stay separate.
+    // The deterministic forced-stamp case below pins the repair.
     if (collisions === 0) {
       console.warn(`[W4-COLLISION] NOT DEMONSTRATED on this run (${transport}): ${message}`);
     } else {
       process.stdout.write(`${message}\n`);
     }
-    expect(wrongRestores, message).toBe(collisions);
+    expect(wrongRestores, message).toBe(0);
   }, 15_000);
 }
 
-test('KNOWN VIOLATION W4-COLLISION mechanism: restore groups independent deletes by equal stamp', async () => {
+test('W4-COLLISION distinct batches survive forced equal stamps', async () => {
   await seed(2);
   await store.deletePage(ids[1]!);
   await store.deletePage(ids[0]!);
@@ -209,8 +209,8 @@ test('KNOWN VIOLATION W4-COLLISION mechanism: restore groups independent deletes
   await store.restorePage(ids[0]!);
   expect(
     await new PageStore(db).getPage(ids[1]!),
-    'W4-COLLISION fixed? Assert the independently deleted page stays trashed and remove the registry row.',
-  ).toBeTruthy();
+    'An independently deleted child must stay trashed even when the timestamps coincide.',
+  ).toBeNull();
 });
 
 test('W4 distinct-time nested trash stays trashed', async () => {

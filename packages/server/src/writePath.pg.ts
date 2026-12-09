@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type PageSnapshot, type Principal} from '@book.dev/sdk';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {PageStore} from './store';
-import {runConcurrently} from './testUtils/concurrency';
+import {runConcurrently, createBarrier, withQueryBarrier} from './testUtils/concurrency';
 import {WritePathRace, withLockingReadMutation} from './testUtils/writePathRace';
 
 const url = externalPgUrl();
@@ -250,24 +250,47 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
     }
   });
 
-  test('KNOWN VIOLATION W3-PG opposite concurrent moves create a cycle', async () => {
+  for (const reverse of [false, true]) test(`W3-PG opposite concurrent moves preserve a forest${reverse ? ' (reverse order)' : ''}`, async () => {
     const setup = new PageStore(fixture.db);
-    const pages = await Promise.all(['a', 'b'].map(name =>
-      setup.upsertPage({name, data: emptyPageSnapshot()})));
-    const race = new WritePathRace(faults);
+    const pages = await Promise.all(['a', 'b'].map(name => setup.upsertPage({name, data: emptyPageSnapshot()})));
     const participants = await fixture.participants(2);
-    const stores = participants.map((db, i) => new PageStore(race.wrap(db, {
-      actor: String(i),
-      matches: /^WITH RECURSIVE subtree AS .*SELECT id FROM subtree WHERE id = \$2\b/i,
-      pause: () => race.meet(String(i), String(1 - i)),
-    })));
-    await runConcurrently(stores.map((store, i) => () =>
-      store.movePage(pages[i]!.id, pages[1 - i]!.id, [])), faults);
-    observed(race, ['0', '1']);
+    const pids = await Promise.all(participants.map(async db => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
+    const first = reverse ? 1 : 0, second = 1 - first;
+    const barrier = createBarrier(2), checked = new Set<number>();
+    const waitFor = async (check: () => Promise<boolean>) => {
+      const end = Date.now() + 10000;
+      while (!await check()) {if (Date.now() > end) throw new Error('forced opposite-move schedule timed out'); await new Promise(r => setTimeout(r, 10));}
+    };
+    const stores = participants.map((db, i) => {
+      let paused = false;
+      return new PageStore(withQueryBarrier(db, {barrier, harnessFaults: faults, rendezvous: 'after-query', rendezvousTimeoutMs: 15000,
+        matches: sql => {
+          if (!sql.includes('SELECT id FROM subtree WHERE id = $2')) return false;
+          checked.add(i);
+          if (i !== first || paused) return false;
+          paused = true; return true;
+        },
+      }));
+    });
+    const run = async (i: number) => {
+      try {return await stores[i].movePage(pages[i]!.id, pages[1 - i]!.id, []);}
+      catch (error) {if ((error as {status?: number}).status === 409) return null; throw error;}
+    };
+    const pending = [run(first)];
+    try {
+      await waitFor(async () => barrier.arrived === 1);
+      pending.push(run(second));
+      await waitFor(async () => (await fixture.db.query<{blockers: number[]}>('SELECT pg_blocking_pids($1) AS blockers', [pids[second]]))[0].blockers.includes(pids[first]));
+    } finally {
+      while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();
+      await Promise.allSettled(pending);
+    }
+    const results = await Promise.all(pending);
+    expect([...checked].sort()).toEqual([0, 1]);
     const fresh = new PageStore(fixture.db);
     const reloaded = await Promise.all(pages.map(page => fresh.getPage(page.id)));
-    const message = 'W3-PG fixed? Remove the registry row and assert at least one move is rejected.';
-    expect(reloaded.map(page => page!.parentId), message).toEqual([pages[1]!.id, pages[0]!.id]);
+    expect(results.some(result => result === null)).toBe(true);
+    expect(reloaded.map(page => page!.parentId)).not.toEqual([pages[1]!.id, pages[0]!.id]);
   });
 });
 

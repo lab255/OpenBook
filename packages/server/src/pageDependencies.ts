@@ -27,13 +27,13 @@ export function dependencyTransaction<T>(db: Db, run: (tx: Db) => Promise<T>, op
 }
 
 /** Separate indexed containment edges; no workspace-wide host map. OFFSET 0
- * keeps the restore timestamp predicate outside the child lookup. Recursive
+ * keeps the restore membership predicate outside the child lookup. Recursive
  * UNION deduplicates converging paths and terminates corrupt cycles. */
-export function dependentChildren(parent: 'a' | 's' | 'root' | 'b', alias: 'p' | 'child' = 'p'): string {
+export function dependentChildren(parent: 'a' | 's' | 'root' | 'b', alias: 'p' | 'child' = 'p', withBatch = false): string {
   return `/* dependency-indexes */ JOIN LATERAL (
-    SELECT child.id, child.deleted_at FROM pages child WHERE child.parent_id = ${parent}.id
+    SELECT child.id, child.deleted_at${withBatch ? ', child.trash_batch_id' : ''} FROM pages child WHERE child.parent_id = ${parent}.id
     UNION ALL
-    SELECT row.id, row.deleted_at FROM pages row
+    SELECT row.id, row.deleted_at${withBatch ? ', row.trash_batch_id' : ''} FROM pages row
     WHERE row.database_id = (SELECT id FROM databases WHERE page_id = ${parent}.id)
     OFFSET 0
   ) ${alias} ON true`;

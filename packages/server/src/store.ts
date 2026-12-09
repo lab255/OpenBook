@@ -2351,7 +2351,7 @@ export class PageStore {
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name, data = EXCLUDED.data, properties = EXCLUDED.properties,
            position = COALESCE($6, pages.position),
-           deleted_at = NULL, updated_at = now()`,
+           deleted_at = NULL, trash_batch_id = NULL, updated_at = now()`,
         [p.id, name, JSON.stringify(p.data), JSON.stringify(p.properties ?? {}), p.createdAt, position],
       );
     }
@@ -2902,8 +2902,9 @@ export class PageStore {
     const ok = await this.pageWriteTx(async (tx) => {
       await this.assertRowHostLiveTx(tx, id);
       if (parentId) await this.assertPageLiveTx(tx, parentId);
-      const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const exists = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       if (exists.length === 0) return false;
+      if (parentId) await this.lockStableMoveDestinationTx(tx, parentId);
 
       if (parentId !== null) {
         // The new parent must not be the page itself or any of its descendants,
@@ -2964,8 +2965,23 @@ export class PageStore {
     await this.checkPageAncestry(this.db, pageId, true, false);
   }
 
+  /** A lock wait does not refresh a READ COMMITTED statement's recursive CTE.
+   * Once the moving row is locked, repeat in fresh statements until the chain
+   * contains exactly the already-locked set. All its outgoing parent/host edges
+   * are then pinned against other moves' UPDATE locks through the cycle check
+   * and commit. A changed chain grows the pinned set; a lock-order deadlock is
+   * handled by the existing human/token transaction retry owner. */
+  private async lockStableMoveDestinationTx(tx: Db, pageId: string): Promise<void> {
+    let previous: string | undefined;
+    for (;;) {
+      const current = (await this.checkPageAncestry(tx, pageId, true, true)).join(',');
+      if (current === previous) return;
+      previous = current;
+    }
+  }
+
   /** Follow both containment edges, with UNION terminating malformed cycles. */
-  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<void> {
+  private async checkPageAncestry(tx: Db, pageId: string, includeSelf: boolean, lock: boolean, ignoreTrashIds?: ReadonlySet<string>): Promise<string[]> {
     const rows = await tx.query<{id: string; deleted_at: unknown}>(
       `WITH RECURSIVE ancestors(id) AS (
          SELECT id FROM pages WHERE id = $1
@@ -2979,6 +2995,7 @@ export class PageStore {
       [pageId, includeSelf],
     );
     if (rows.some(row => row.deleted_at != null && !ignoreTrashIds?.has(row.id))) throw new PageTrashedError(!rows.some(row => row.id === pageId && row.deleted_at != null));
+    return rows.map(row => row.id);
   }
 
   private async assertRowHostLiveTx(tx: Db, pageId: string): Promise<void> {
@@ -3294,11 +3311,17 @@ export class PageStore {
     return rows.length > 0;
   }
 
+  // NULL batch IDs are legacy SQL-writer rows only; retain their connected
+  // equal-stamp assumption. Every current trash operation writes a UUID.
+  // Also match the stamp: an old server can reuse stale UUIDs after rollback.
   private async dependencyIdsTx(tx: Db, ids: string[], restoreRoot?: string): Promise<string[]> {
     return (await tx.query<{id: string}>(`WITH RECURSIVE subtree(id) AS (
       SELECT id FROM pages WHERE id = ANY($1::uuid[])
-      UNION SELECT p.id FROM subtree s ${dependentChildren('s')}
-      ${restoreRoot ? 'WHERE p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)' : ''}
+      UNION SELECT p.id FROM subtree s ${dependentChildren('s', 'p', Boolean(restoreRoot))}
+      ${restoreRoot ? `WHERE p.trash_batch_id = (SELECT trash_batch_id FROM pages WHERE id = $2)
+        AND p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2)
+        OR (p.trash_batch_id IS NULL AND (SELECT trash_batch_id FROM pages WHERE id = $2) IS NULL
+          AND p.deleted_at = (SELECT deleted_at FROM pages WHERE id = $2))` : ''}
     ) SELECT id FROM subtree`, restoreRoot ? [ids, restoreRoot] : [ids])).map(row => row.id);
   }
 
@@ -3326,12 +3349,12 @@ export class PageStore {
     const liveRoots = await tx.query<{id: string}>('SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL', [ids]);
     if (!liveRoots.length) return [];
     const affected = await this.dependencyIdsTx(tx, liveRoots.map(row => row.id));
-    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected]);
+    return tx.query<{id: string}>('UPDATE pages SET deleted_at = now(), trash_batch_id = $2 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL RETURNING id', [affected, randomUUID()]);
   }
 
   /**
    * Restore a trashed page and the descendants that were trashed together with
-   * it (matched by the shared `deleted_at` timestamp — a child trashed in a
+   * it (matched by a per-operation UUID — a child trashed in a
    * separate, earlier operation stays in the trash). Returns the restored page,
    * or `null` if it was not in the trash.
    *
@@ -3348,14 +3371,14 @@ export class PageStore {
 
 
       const root = await tx.query<{deleted_at: Date | string | null}>(
-        'SELECT deleted_at FROM pages WHERE id = $1',
+        'SELECT deleted_at FROM pages WHERE id = $1 FOR UPDATE',
         [id],
       );
       if (root.length === 0 || root[0].deleted_at == null) return false;
 
       // The same batch-filtered dependency closure drives token admission.
       const affected = await this.dependencyIdsTx(tx, [id], id);
-      await tx.query('UPDATE pages SET deleted_at = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
+      await tx.query('UPDATE pages SET deleted_at = NULL, trash_batch_id = NULL, updated_at = now() WHERE id = ANY($1::uuid[])', [affected]);
       return true;
     });
     if (ok) this.bumpAccess(); // restored pages re-enter readers' views (Collab T1)

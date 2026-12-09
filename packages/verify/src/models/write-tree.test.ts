@@ -14,8 +14,13 @@ test('W1-W4,W7 three-page forest, all operations, depth three, distinct trash ti
   expect([result.states, result.transitions]).toEqual([424, 1489]);
   assertHolds(result);
 });
-test('KNOWN VIOLATION W4-COLLISION two nested trashes share a timestamp', () => {
+test('W4-COLLISION UUID batches isolate two nested trashes sharing a timestamp', () => {
   const result = run({pageCount: 2, maxDepth: 3, collideTrashTimestamps: true});
+  expect([result.states, result.transitions]).toEqual([125, 376]);
+  assertHolds(result);
+});
+test('W4-COLLISION mutation: timestamp membership restores the independent child', () => {
+  const result = run({pageCount: 2, maxDepth: 3, collideTrashTimestamps: true, fault: 'restore-stamp'});
   expect([result.states, result.transitions]).toEqual([125, 376]);
   expect(assertViolates(result, 'W4').trace.map(s => s.action)).toEqual([null, 'trash:1', 'trash:0', 'restore:0']);
   assertViolates(result, 'W4identity');
