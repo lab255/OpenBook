@@ -402,3 +402,5 @@ Corrupt stored binary with object/string blocks is healed as a missing list. Bin
 | Additional conversion | Old → current expectation and reason |
 | --- | --- |
 | Round-seven F3 `survived[0]).toBe(1300)` | Unconditional exact 1,300 → exact only at the default 1,300 bound; large runs explore 2,600 and compare head retention against the measured main result. The head ≥ main assertion remains at both bounds. |
+
+Round-nine validation: the entire native server suite passed **2,274 tests / 9 skipped**, **170 files passed / 2 skipped**, with no failures or unhandled errors. BlockPageDocument passed **15/15 full-file runs**, **83 tests per run (1,245 executions)**, zero failures. All saver files passed **148/148**; new server cases passed **21/21**. The window-bound mutation fails the 46-second assertion. Rebuilt viewer remains **1,942,405 bytes**, byte-identical. Types, lint and UI/server builds passed. The malformed-list cases were 18/18 red before fixing; the six real-editor permission cases were red before fixing.
