@@ -19,14 +19,15 @@ const {confirmRestore, listVersions, restoreVersion, toast} = vi.hoisted(() => (
 
 vi.mock('@/components/ui/toast', () => ({showToast: toast}));
 
-vi.mock('@/data', () => ({
-  useData: () => ({
+vi.mock('@/data', () => {
+  const client = {
     getPage: async () => null,
     getVersion: async () => null,
     listVersions,
     restoreVersion,
-  }),
-}));
+  };
+  return {useData: () => client};
+});
 
 vi.mock('@/lib/historyPane', () => ({
   getHistoryTarget: () => ({pageId: 'page-1', revision: 1}),

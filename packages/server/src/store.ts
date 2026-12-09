@@ -2832,7 +2832,7 @@ export class PageStore {
     ];
     const boundaryRequested = healedBinary || erasedOnlyAdditions || retiredLineage
       || ((replacement || patchReplacement) && (captureMode === 'force' || captureMode === 'boundary' || input.replace === true));
-    const destructive = boundaryRequested && !!priorData && destroysPageContent(priorData,content);
+    const destructive = !immutableRestore && boundaryRequested && !!priorData && destroysPageContent(priorData,content);
     const protectedBoundary = !immutableRestore && boundaryRequested && (healedBinary || destructive);
     const captureClass = immutableRestore ? 3 : protectedBoundary
       ? (!healedBinary && !patchReplacement && (input.replace === true || replacement && input.expectedRev !== undefined) ? 2 : 1) : 0;
@@ -2956,7 +2956,8 @@ export class PageStore {
             Number((await tx.query<{content_epoch:number|string}>('SELECT content_epoch FROM pages WHERE id=$1',[id]))[0].content_epoch));
           base=(data.blockdoc as {update:string}).update;
         }
-        Y.applyUpdate(doc,Buffer.from(base,'base64'));
+        // Missing JSON blocks heals to an empty base, as on ordinary writes.
+        if (base) Y.applyUpdate(doc,Buffer.from(base,'base64'));
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;
         return await this.upsertPageTx(tx, id, {
@@ -4627,6 +4628,8 @@ export class PageStore {
     const keepN = Math.max(keepMin, Math.trunc(keep) > 0 ? Math.trunc(keep) : keepMin);
     const ageMs = maxAgeMs > 0 ? Math.trunc(maxAgeMs) : 0;
     const rows = await this.db.query<{id: string}>(
+      // Prefer eviction only for surplus automatic captures superseded inside
+      // their own window. The newest capture of each window ranks ordinarily.
       // Rank each page's versions newest-first, then delete those beyond the floor
       // that also breach keep-N or (when enabled) max-age. The floor (`rn > $2`)
       // guards the age branch so the newest few survive even if all are old; the
@@ -4637,8 +4640,14 @@ export class PageStore {
            SELECT id,
                   created_at,
                   ROW_NUMBER() OVER (PARTITION BY page_id ORDER BY
-                    CASE WHEN capture_class=1 AND protected_until<=now() THEN 1 ELSE 0 END, created_at DESC) AS rn
-           FROM page_versions
+                    CASE WHEN v.capture_class=1 AND v.protected_until<=now()
+                      AND EXISTS (
+                        SELECT 1 FROM page_versions newer
+                        WHERE newer.page_id=v.page_id
+                          AND (newer.created_at,newer.id)>(v.created_at,v.id)
+                          AND newer.created_at<=v.protected_until
+                      ) THEN 1 ELSE 0 END, created_at DESC) AS rn
+           FROM page_versions v
          ) ranked
          WHERE rn > $2
            AND (

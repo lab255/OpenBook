@@ -1,6 +1,7 @@
 import type {PartialMessages} from './en';
 
 export const de: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {history: {versionMissing: 'Diese Version existiert nicht mehr.'}}),
   blockEditor: {togglelistToggle: 'Aufklappbare Liste öffnen oder schließen', togglelistEmpty: 'Leer. Klicken, um Inhalt hinzuzufügen.', togglelistSummary: 'Aufklappbare Liste', resizeColumn: 'Spalte {column} vergrößern oder verkleinern', accordionItem: 'Element {number}', accordionAddLabel: 'Element', accordionAdd: 'Element hinzufügen', accordionItemLabel: 'Elementbeschriftung'},
   navigation: {
     loadError: {

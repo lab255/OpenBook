@@ -1,6 +1,7 @@
 import type {PartialMessages} from './en';
 
 export const zh: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {history: {versionMissing: '此版本已不存在。'}}),
   blockEditor: {togglelistToggle: '展开或折叠列表', togglelistEmpty: '空折叠列表。点击添加内容。', togglelistSummary: '折叠列表', resizeColumn: '调整列 {column} 的宽度', accordionItem: '项目 {number}', accordionAddLabel: '项目', accordionAdd: '添加项目', accordionItemLabel: '项目标签'},
   navigation: {
     loadError: {

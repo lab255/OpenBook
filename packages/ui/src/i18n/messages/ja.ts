@@ -1,6 +1,7 @@
 import type {PartialMessages} from './en';
 
 export const ja: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {history: {versionMissing: 'このバージョンは存在しません。'}}),
   blockEditor: {togglelistToggle: 'トグルリストを開閉', togglelistEmpty: '空のトグル。クリックして内容を追加。', togglelistSummary: 'トグル', resizeColumn: '列 {column} の幅を変更', accordionItem: '項目 {number}', accordionAddLabel: '項目', accordionAdd: '項目を追加', accordionItemLabel: '項目のラベル'},
   navigation: {
     loadError: {

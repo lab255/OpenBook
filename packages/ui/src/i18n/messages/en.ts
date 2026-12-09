@@ -279,6 +279,7 @@ export const en = {
     confirmAction: 'Restore',
     restored: 'Version restored.',
     restoreError: 'Couldn’t restore this version.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {versionMissing: string} : {versionMissing: 'Version no longer exists.'}),
     // PVH-6 — Preview ⇄ Compare toggle + the diff view.
     viewMode: 'View mode',
     preview: 'Preview',
