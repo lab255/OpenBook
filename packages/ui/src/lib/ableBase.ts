@@ -3,6 +3,8 @@ import {houseTokens} from './ableHouse.gen';
 import type {ThemeTokens} from './themes';
 
 export type AbleAppearance = {
+  keepPalette: boolean;
+  dark: boolean;
   keepHairline: boolean;
   paper: boolean;
   scaleRadii: boolean;
@@ -19,26 +21,36 @@ export function resolveAble(
 ): AbleAppearance | undefined {
   // Vite folds this branch at build time and drops the reference palette.
   const scaleRadii = (import.meta.env.DEV || import.meta.env.VITE_ADS_CAPTURE === '1') && name === 'house';
-  if (!scaleRadii && name !== 'openbook') return undefined;
+  if (!scaleRadii && name !== 'openbook' && name !== 'mix') return undefined;
   const kit = scaleRadii ? houseTokens : ableTokens.openbook;
   const colors = more ? kit[`${scheme}More`] : kit[scheme];
   const paper = scheme === 'light' && !scaleRadii;
+  const keepPalette = name === 'mix' && scheme === 'dark';
   return {
-    colors, radius: kit.radius, more, paper,
+    colors, radius: kit.radius, more, paper, keepPalette, dark: scheme === 'dark',
     keepHairline: !scaleRadii && !more,
     scaleRadii,
-    sheetBackground: paper ? undefined : colors.sidebarBackground,
+    sheetBackground: paper || keepPalette ? undefined : colors.sidebarBackground,
   };
 }
 
 /** Replace the base before OpenBook applies user choices, including page-local choices. */
 export function ableBase(
   base: ThemeTokens,
-  {paper, keepHairline, colors: p}: AbleAppearance,
+  {paper, keepHairline, keepPalette, dark, colors: p}: AbleAppearance,
   defaultAccent: boolean,
 ): ThemeTokens {
+  // Destructive is ink. Solid actions get a separate fill in applyAbleRoles.
+  const controls = {
+    destructive: p.danger,
+    destructiveForeground: dark ? base.destructiveForeground : p.onDanger,
+    border: keepHairline ? base.border : p.border,
+    input: p.controlBorder,
+  };
+  if (keepPalette) return {...base, ...controls};
   return {
     ...base,
+    ...controls,
     background: paper ? p.controlBackground : p.windowBackground,
     card: p.controlBackground,
     popover: p.elevatedBackground,
@@ -52,10 +64,6 @@ export function ableBase(
     muted: p.fillHover,
     secondary: p.fillHover,
     accent: p.fillPressed,
-    destructive: p.danger,
-    destructiveForeground: p.onDanger,
-    border: keepHairline ? base.border : p.border,
-    input: p.controlBorder,
     scrim: p.scrim,
     ...(defaultAccent && {
       primary: p.accent,

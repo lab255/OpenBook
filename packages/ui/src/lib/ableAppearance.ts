@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useState} from 'react';
 import {resolveAble, type AbleAppearance} from './ableBase';
+import type {ThemeTokens} from './themes';
 export type {AbleAppearance} from './ableBase';
 
 /** App-only preview. The viewer has no ThemeProvider. Never persist this in a page or profile. */
@@ -29,8 +30,16 @@ export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | un
 
 /** These roles normally come from index.css, outside composeAppearance.
  * Restore the previous inline values when leaving the preview. */
-export function applyAbleRoles(root: HTMLElement, {scaleRadii, colors, radius}: AbleAppearance, defaultAccent: boolean) {
+export function applyAbleRoles(
+  root: HTMLElement,
+  {scaleRadii, colors, radius, keepPalette, dark, more}: AbleAppearance,
+  original: ThemeTokens,
+  defaultAccent: boolean,
+) {
   const roles = {
+    '--outline-border': more ? colors.border : original.input,
+    '--switch-off': more ? colors.controlBorder : dark ? '0 0% 48%' : '0 0% 55%',
+    '--danger-button': dark ? original.destructive : colors.danger,
     '--radius-md': radius.control,
     // The OpenBook control is 6px. The app's base (8px), inline (4px),
     // menu (8px) and dialog (12px) still come from the shared stylesheet.
@@ -40,14 +49,18 @@ export function applyAbleRoles(root: HTMLElement, {scaleRadii, colors, radius}: 
       '--radius-lg': radius.large,
       '--radius-xl': radius.xl,
     }),
-    '--placeholder-foreground': colors.placeholder,
-    '--muted-foreground-strong': colors.secondaryLabel,
-    // A fill accent used as ink fails on today's 15% wash. Keep the
-    // solved pair together. Full-accent chrome remaps both on its subtree.
+    ...(!keepPalette && {
+      '--placeholder-foreground': colors.placeholder,
+      '--muted-foreground-strong': colors.secondaryLabel,
+    }),
+    // On the lighter legacy dark sheet, tint the actual sheet with selection
+    // ink. The opaque kit wash barely differs from that sheet. Full-accent
+    // chrome still remaps all three roles on its own subtree.
     ...(defaultAccent && {
       '--color-sidebar-selection': `hsl(${colors.onAccentSubtle})`,
-      '--color-sidebar-selection-wash': 'hsl(var(--brand-subtle))',
-      '--color-sidebar-selection-wash-strong': 'color-mix(in srgb, hsl(var(--brand-subtle)), hsl(var(--primary)) 5%)',
+      '--color-sidebar-selection-wash': keepPalette ? `hsl(${colors.onAccentSubtle} / 0.155)` : 'hsl(var(--brand-subtle))',
+      '--color-sidebar-selection-wash-strong': keepPalette ? `hsl(${colors.onAccentSubtle} / 0.16)`
+        : 'color-mix(in srgb, hsl(var(--brand-subtle)), hsl(var(--primary)) 5%)',
     }),
   };
   const previous = Object.keys(roles).map(key => [key, root.style.getPropertyValue(key)]);

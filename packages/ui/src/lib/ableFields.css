@@ -1,15 +1,44 @@
-/* App-only preview. The shared Input and Select already consume --input.
-   These editor fields normally use a separator or currentColor instead.
-   Preserve focus, validation, disabled states and native check marks. */
-:root[data-ads] .obe-todo-box:not(:checked, :disabled),
-:root[data-ads] :is(.obe-kit-name, .obe-kit-num, .obe-kit-options, .obe-kit-select, .obe-kit-textinput,
-  .obe-form-field :is(input:not([type='checkbox'], [type='range']), select, textarea)):not(:focus, :disabled, [aria-invalid='true']) {
-  border-color: hsl(var(--input));
+/* App-only preview. Keep border-input on fields and combobox triggers, but
+   restore quieter strokes on the outline actions and icon pickers sharing it. */
+:root[data-ads] .border-input:not(input, textarea, select, [role='combobox']) {
+  --color-input: hsl(var(--outline-border));
 }
 
+/* The menu has ten groups. A muted fill can disappear against a popover. */
+:root[data-ads] [role='menu'] [role='separator'] {
+  background-color: hsl(var(--border));
+}
+
+/* Rebind both the Tailwind alias and the raw role used for the active fill.
+   Destructive text keeps the brighter ink, including in menus. */
+:root[data-ads] .bg-destructive.text-destructive-foreground {
+  --destructive: var(--danger-button);
+  --color-destructive: hsl(var(--danger-button));
+}
+
+/* Avoid changing geometry, keyboard rings or the native forced-colour state.
+   A hollow track and left-hand thumb distinguish off from a solid on track. */
 @media (forced-colors: none) {
+  :root[data-ads] :is([role='switch'][data-state='unchecked'], .obe-kit-switch:not(.obe-kit-switch-on)) {
+    background-color: transparent;
+    outline: 1px solid hsl(var(--switch-off));
+    outline-offset: -1px;
+  }
+  :root[data-ads] :is([role='switch'][data-state='unchecked'] > span, .obe-kit-switch:not(.obe-kit-switch-on) .obe-kit-knob) {
+    background-color: hsl(var(--switch-off));
+  }
   :root[data-ads] input[type='checkbox']:not(.obe-todo-box, :checked, :indeterminate, :disabled, :focus-visible) {
     outline: 1px solid hsl(var(--input));
     outline-offset: -1px;
+  }
+}
+
+/* Match the live form's state specificity, including its hover selector. */
+:root[data-ads] .obe-todo-box:not(:checked, :disabled),
+:root[data-ads] :is(.obe-kit-name, .obe-kit-num, .obe-kit-options, .obe-kit-select, .obe-kit-textinput, .obe-ui-field,
+  .obe-form-field :is(input:not([type='checkbox']):not([type='range']), select, textarea)):not(:focus):not(:disabled):not([aria-invalid='true']) {
+  border-color: hsl(var(--input));
+  &:hover {
+    border-color: color-mix(in srgb, hsl(var(--input)), hsl(var(--foreground)) 15%);
   }
 }

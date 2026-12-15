@@ -85,11 +85,11 @@ export function ThemeProvider({
   const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : (mode as ColorScheme);
 
   const able = useAbleAppearance(resolvedScheme);
-  const defaultAccent = getTheme(appearance.themeId).id === DEFAULT_THEME_ID;
+  const theme = getTheme(appearance.themeId);
   React.useEffect(() => {
-    if (able) return applyAbleRoles(document.documentElement, able, defaultAccent);
+    if (able) return applyAbleRoles(document.documentElement, able, theme[resolvedScheme], theme.id === DEFAULT_THEME_ID);
     return undefined;
-  }, [able, defaultAccent]);
+  }, [able, theme, resolvedScheme]);
 
   // Apply the composed appearance whenever the choice or resolved scheme changes.
   React.useEffect(() => {

@@ -161,7 +161,7 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
     <div className="grid grid-cols-3 gap-2">
       {PAGE_THEME_PRESETS.map((preset) => {
         const accent = getTheme(preset.override.themeId ?? 'default');
-        const swatch = able && accent.id === 'default' ? able.colors.accent : accent[scheme].primary;
+        const swatch = able && !able.keepPalette && accent.id === 'default' ? able.colors.accent : accent[scheme].primary;
         const wash = preset.cover?.kind === 'gradient' ? preset.cover.css : `hsl(${swatch} / 0.14)`;
         return (
           <button

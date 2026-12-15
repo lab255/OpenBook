@@ -82,7 +82,7 @@ export function AccentPicker({
             </span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {group_themes.map((theme) => {
-                const tokens = able && theme.id === DEFAULT_THEME_ID
+                const tokens = able && !able.keepPalette && theme.id === DEFAULT_THEME_ID
                   ? {primary: able.colors.accent, primaryForeground: able.colors.onAccent}
                   : theme[scheme];
                 const active = theme.id === value;

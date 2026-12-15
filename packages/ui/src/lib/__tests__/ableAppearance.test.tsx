@@ -34,6 +34,16 @@ describe('Able preview', () => {
     act(() => result.current.setMode('dark'));
     expect(root.classList.contains('dark')).toBe(true);
     expect(read('--primary')).toBe(ableTokens.openbook.dark.accent);
+    root.dataset.ads = 'mix';
+    const originalDark = composeAppearance(DEFAULT_APPEARANCE, 'dark');
+    await waitFor(() => expect(read('--primary')).toBe(originalDark.primary));
+    expect(read('--placeholder-foreground')).toBe('');
+    expect(read('--color-sidebar-selection-wash')).toContain(ableTokens.openbook.dark.onAccentSubtle);
+    expect(read('--danger-button')).toBe(originalDark.destructive);
+    expect(read('--destructive')).toBe(ableTokens.openbook.dark.danger);
+    expect(read('--outline-border')).not.toBe(read('--input'));
+    expect(read('--switch-off')).not.toBe(read('--outline-border'));
+    expect(read('--switch-off')).not.toBe(read('--input'));
     root.dataset.ads = 'house';
     await waitFor(() => expect(read('--radius-md')).toBe('0.625rem'));
     expect(read('--primary')).toBe(houseTokens.dark.accent);
@@ -41,6 +51,24 @@ describe('Able preview', () => {
     act(() => result.current.setMode('light'));
     delete root.dataset.ads;
     await waitFor(() => expect(root.style.cssText).toBe(original));
+  });
+
+  it('uses the light kit unchanged and preserves dark reading, chrome and action colours in mix', () => {
+    expect(resolveAble('mix', 'light')).toEqual(resolveAble('openbook', 'light'));
+    const mix = resolveAble('mix', 'dark')!;
+    for (const theme of themes) {
+      for (const sidebar of ['tinted', 'accent'] as const) {
+        const opts = {...DEFAULT_APPEARANCE, themeId: theme.id, sidebar};
+        const today = composeAppearance(opts, 'dark');
+        const preview = composeAppearance(opts, 'dark', mix);
+        expect(preview).toEqual({...today, input: preview.input, destructive: mix.colors.danger});
+        expect(preview.input).not.toBe(today.input);
+      }
+    }
+    const more = resolveAble('mix', 'dark', true)!;
+    expect(more.keepHairline).toBe(false);
+    expect(composeAppearance(DEFAULT_APPEARANCE, 'dark', more).border)
+      .not.toBe(composeAppearance(DEFAULT_APPEARANCE, 'dark', mix).border);
   });
 
   for (const name of ['openbook', 'house'] as const) {

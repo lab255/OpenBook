@@ -523,10 +523,10 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
   // Preserve the kit's own hue unless the theme explicitly chooses a family.
   // Some derived fills round to gray. Borrow the kit's secondary ink tint
   // there so the intensity controls still have a continuous range.
-  const tint = able && parseHsl(able.colors.secondaryLabel);
+  const tint = able && !able.keepPalette ? parseHsl(able.colors.secondaryLabel) : undefined;
   const familyHue = theme.neutral || !tint ? FAMILY_HUE[family] : tint.h;
   const gray = family === 'neutral';
-  const surfaceHue = (c: Hsl) => (gray || (able && !theme.neutral && c.s)) ? c.h : familyHue;
+  const surfaceHue = (c: Hsl) => (gray || (tint && !theme.neutral && c.s)) ? c.h : familyHue;
   const tintFloor = (scheme === 'dark' ? TINT_FLOOR_DARK : TINT_FLOOR_LIGHT)[opts.interfaceIntensity];
 
   // Neutral surfaces: keep their base lightness, restyle hue + saturation.
