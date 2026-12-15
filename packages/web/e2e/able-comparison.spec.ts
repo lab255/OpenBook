@@ -1,6 +1,6 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import type {Page} from '@playwright/test';
+import type {Locator, Page} from '@playwright/test';
 import {expect, test} from './fixtures';
 import {newPage, SERVER} from './seed';
 
@@ -30,6 +30,17 @@ function contrast(surface: string) {
     const layers: string[] = [];
     for (let el = edge === 'fill' || edge === 'track' ? node.parentElement : node; el; el = el.parentElement) {
       layers.unshift(getComputedStyle(el).backgroundColor);
+      // FluidHover paints a sibling behind a hovered menu or sidebar row.
+      if (el === node && node.matches(':hover')) {
+        const glide = node.parentElement?.querySelector(':scope > [data-fluid-hover-ready]');
+        if (glide) {
+          const row = node.getBoundingClientRect();
+          const box = glide.getBoundingClientRect();
+          if (box.top <= row.top + row.height / 2 && box.bottom >= row.top + row.height / 2) {
+            layers.unshift(getComputedStyle(glide).backgroundColor);
+          }
+        }
+      }
     }
     const foreground = edge === 'rail' ? getComputedStyle(node, '::before').backgroundColor
       : edge === 'border' ? style.borderBottomColor
@@ -50,12 +61,12 @@ function contrast(surface: string) {
     probe('outline', '#settings-profile button.border-input:not(#ob-profile-avatar)', 'border');
     probe('picker', '#ob-profile-avatar', 'border');
     probe('profileField', '#ob-profile-name', 'border');
-    probe('off', '#settings-profile [role=switch][aria-checked=false]', 'track');
     break;
   case 'settings':
     probe('language', '#ob-language');
     probe('selectEdge', '#ob-language', 'border');
-    probe('switch', '[role=switch]', 'fill');
+    probe('switch', '#settings-general [role=switch][aria-checked=true]', 'fill');
+    probe('off', '#settings-general [role=switch][aria-checked=false]', 'track');
     probe('reset', '#settings-general button.bg-destructive');
     probe('resetFill', '#settings-general button.bg-destructive', 'fill');
     break;
@@ -81,6 +92,7 @@ function contrast(surface: string) {
     probe('rail', '[role=treeitem].text-sidebar-selection', 'rail');
     probe('wash', '[role=treeitem].text-sidebar-selection', 'fill');
     if (surface === 'teal') {
+      probe('editorOff', '.obe-kit-switch', 'track');
       probe('numberEdge', '.obe-kit-stepper', 'border');
       probe('action', '.obe-kit-action');
       probe('actionFill', '.obe-kit-action', 'fill');
@@ -91,6 +103,37 @@ function contrast(surface: string) {
     probe('checkedEdge', '.obe-todo-box:checked', 'fill');
   }
   return results;
+}
+
+// Tab back onto an actual off switch. A mouse click alone cannot prove
+// :focus-visible, and the two implementations draw their rings differently.
+async function checkSwitch(control: Locator, editor: boolean, preview: boolean) {
+  await expect(control).toHaveAttribute('aria-checked', 'false');
+  if (preview) {
+    const knob = control.locator('span');
+    await expect(knob).toHaveCSS('box-shadow', 'none');
+    await expect(knob).toHaveCSS('background-clip', 'padding-box');
+    await expect(knob).toHaveCSS('border-width', '1px');
+    const gaps = await control.evaluate(el => {
+      const track = el.getBoundingClientRect();
+      const thumb = el.querySelector('span')!.getBoundingClientRect();
+      return [thumb.left - track.left, thumb.top - track.top, track.bottom - thumb.bottom];
+    });
+    expect(gaps).toEqual([2, 2, 2]);
+  }
+  await control.focus();
+  await control.press('Shift+Tab');
+  await expect(control).not.toBeFocused();
+  await control.page().keyboard.press('Tab');
+  await expect(control).toBeFocused();
+  expect(await control.evaluate(el => el.matches(':focus-visible'))).toBe(true);
+  if (editor) {
+    await expect(control).toHaveCSS('outline-style', 'solid');
+    await expect(control).toHaveCSS('outline-width', '2px');
+    await expect(control).toHaveCSS('outline-offset', '2px');
+  } else {
+    await expect(control).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+  }
 }
 
 // Exercise the app stylesheet in Chromium. These isolated state probes never
@@ -172,6 +215,7 @@ test('Able comparison', async ({ownerPage: page, request}) => {
     editor: 'blocks', blockdoc: {blocks: [
       {id: 'count', type: 'number', props: {label: 'Readers at the long table', name: 'readers', value: 12}},
       {id: 'increment', type: 'actionbutton', props: {btnlabel: 'Add a reader', action: 'increment', target: 'readers', amount: 1}},
+      {id: 'remind', type: 'toggle', props: {name: 'reminder', label: 'Remind me next Saturday', value: false}},
     ]}, editorjs: {blocks: []}, names: [], values: [],
   });
   await compare(teal, true);
@@ -221,6 +265,26 @@ test('Able comparison', async ({ownerPage: page, request}) => {
             return Object.fromEntries(vars.map(k => [k, root.getPropertyValue('--' + k)]));
           });
           const ratios = await page.evaluate(contrast, surface);
+          // Sample additional interaction states after saving the resting
+          // frame. Release outside Connect so no connection is attempted.
+          if (surface === 'document' || surface === 'menu' || surface === 'form') {
+            const [selector, key] = surface === 'document' ? ['[role=treeitem].text-sidebar-selection', 'selected']
+              : surface === 'menu' ? ['[role=menu] .text-destructive', 'destructive']
+                : ['[role=dialog] button.bg-primary', 'connect'];
+            const target = page.locator(selector);
+            await target.hover();
+            await page.waitForTimeout(200);
+            ratios[key + 'Hover'] = (await page.evaluate(contrast, surface))[key];
+            if (surface === 'form') {
+              await page.mouse.down();
+              await page.waitForTimeout(200);
+              expect(await target.evaluate(el => el.matches(':active'))).toBe(true);
+              ratios.connectPressed = (await page.evaluate(contrast, surface)).connect;
+              await page.locator('#ws-name').hover();
+              await page.mouse.up();
+            }
+            await page.mouse.move(0, 0);
+          }
           if (preview) {
             if (surface === 'document' && kit === 'mix' && scheme === 'dark') {
               expect(ratios.wash.ratio).toBeGreaterThanOrEqual(1.28);
@@ -228,16 +292,19 @@ test('Able comparison', async ({ownerPage: page, request}) => {
             }
             if (surface === 'controls') {
               expect(ratios.profileField.ratio).toBeGreaterThanOrEqual(3);
-              expect(ratios.off.ratio).toBeGreaterThanOrEqual(3);
               expect(ratios.outline.ratio).toBeLessThan(2);
               expect(ratios.picker.ratio).toBeLessThan(2);
             }
             if (surface === 'settings') {
+              expect(ratios.off.ratio).toBeGreaterThanOrEqual(3);
               expect(ratios.selectEdge.ratio).toBeGreaterThanOrEqual(3);
               if (scheme === 'dark') expect(ratios.reset.fg).toEqual([255, 255, 255]);
             }
             if (surface === 'menu') expect(ratios.divider.fg).toEqual(ratios.menuEdge.fg);
-            if (surface === 'teal') expect(ratios.numberEdge.ratio).toBeGreaterThanOrEqual(3);
+            if (surface === 'teal') {
+              expect(ratios.numberEdge.ratio).toBeGreaterThanOrEqual(3);
+              expect(ratios.editorOff.ratio).toBeGreaterThanOrEqual(3);
+            }
             const radii = await page.evaluate(() => {
               const roles = ['#ws-name', '[role=menu]', '[role=dialog]'];
               return roles.map(sel => {
@@ -254,6 +321,7 @@ test('Able comparison', async ({ownerPage: page, request}) => {
         await open();
         if (isTeal) {
           await capture('teal');
+          await checkSwitch(page.locator('.obe-kit-switch'), true, preview);
           continue;
         }
         await capture('document');
@@ -268,7 +336,13 @@ test('Able comparison', async ({ownerPage: page, request}) => {
         await page.getByRole('button', {name: 'Settings', exact: true}).first().click();
         await page.getByRole('button', {name: 'General', exact: true}).click();
         await expect(page.locator('#ob-language')).toBeVisible();
+        const spellcheck = page.locator('#settings-general [role=switch]').last();
+        await spellcheck.click();
+        await spellcheck.blur();
         await capture('settings');
+        await checkSwitch(spellcheck, false, preview);
+        await spellcheck.click();
+        await expect(spellcheck).toHaveAttribute('aria-checked', 'true');
         await page.keyboard.press('Escape');
         await page.getByRole('button', {name: /Fieldwork|127\.0\.0\.1/}).first().click({timeout: 5000});
         await page.getByRole('menuitem', {name: /Connect to a library/}).click();
@@ -277,12 +351,9 @@ test('Able comparison', async ({ownerPage: page, request}) => {
         await capture('form');
         await open();
         await page.getByRole('button', {name: 'Settings', exact: true}).first().click();
-        await page.getByRole('button', {name: 'General', exact: true}).click();
-        await page.locator('#settings-general [role=switch]').last().click();
         await page.getByRole('button', {name: 'Profile', exact: true}).first().click();
-        await expect(page.locator('#settings-profile [role=switch][aria-checked=false]')).toBeVisible();
+        await expect(page.locator('#ob-profile-name')).toBeVisible();
         await capture('controls');
-        await page.locator('#settings-profile [role=switch]').click();
         await page.keyboard.press('Escape');
         await expect(page.locator('#settings-profile')).toBeHidden();
         await open('violet');

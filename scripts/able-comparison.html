@@ -72,8 +72,8 @@
   const data = JSON.parse(document.querySelector('#captures').textContent);
   const prompts = {
     document: 'Compare the selected page, the contrast of long paragraphs and the empty checkboxes.',
-    settings: 'Compare the language field, search box and Reset button against the lighter panel borders.',
-    controls: 'Capture fixture · Profile with the General spellcheck toggle. Compare the outline button, icon picker, text field and off track.',
+    settings: 'Compare the select, on and off tracks, and Reset against the panel.',
+    controls: 'Compare Upload image and the icon picker with the Name field. See General for the off switch.',
     teal: 'Teal with the standard sidebar · Check the selected page and the label on Add a reader. Named colours remain unchanged.',
     form: 'Compare the icon and name outlines, URL focus glow and Connect label.',
     menu: 'Check the top and bottom rows against the corners and the legibility of Move to trash.',
@@ -81,7 +81,8 @@
     violet: 'Check the full sidebar, selection rail and checked fill against the document.',
   };
   const labels = {
-    numberEdge: 'Number edge',
+    numberEdge: 'Number edge', editorOff: 'Off track',
+    selectedHover: 'Selected hover', destructiveHover: 'Trash hover', connectHover: 'Connect hover', connectPressed: 'Connect pressed',
     wash: 'Row wash', divider: 'Divider', reset: 'Reset', resetFill: 'Reset fill', upload: 'Upload',
     outline: 'Outline', picker: 'Picker', profileField: 'Name edge', off: 'Off track', action: 'Add a reader', actionFill: 'Fill',
     body: 'Body', selected: 'Selected', rail: 'Rail', uncheckedEdge: 'Empty box', checkedEdge: 'Ticked fill',

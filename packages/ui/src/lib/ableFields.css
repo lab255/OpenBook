@@ -16,16 +16,22 @@
   --color-destructive: hsl(var(--danger-button));
 }
 
-/* Avoid changing geometry, keyboard rings or the native forced-colour state.
-   A hollow track and left-hand thumb distinguish off from a solid on track. */
+/* Preserve the 36 × 20 target. Leave the outline to the editor's keyboard
+   ring on focus. Settings draws its own keyboard ring with a shadow. */
 @media (forced-colors: none) {
-  :root[data-ads] :is([role='switch'][data-state='unchecked'], .obe-kit-switch:not(.obe-kit-switch-on)) {
+  :root[data-ads] [role='switch'][aria-checked='false'] {
     background-color: transparent;
-    outline: 1px solid hsl(var(--switch-off));
-    outline-offset: -1px;
-  }
-  :root[data-ads] :is([role='switch'][data-state='unchecked'] > span, .obe-kit-switch:not(.obe-kit-switch-on) .obe-kit-knob) {
-    background-color: hsl(var(--switch-off));
+    &:not(:focus-visible) {
+      outline: 1px solid hsl(var(--switch-off));
+      outline-offset: -1px;
+    }
+    & > span {
+      /* Inset the ink without moving or resizing the 16px thumb. */
+      border: 1px solid transparent;
+      background-clip: padding-box;
+      background-color: hsl(var(--switch-off));
+      box-shadow: none;
+    }
   }
   :root[data-ads] input[type='checkbox']:not(.obe-todo-box, :checked, :indeterminate, :disabled, :focus-visible) {
     outline: 1px solid hsl(var(--input));
