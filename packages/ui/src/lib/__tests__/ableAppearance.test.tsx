@@ -2,6 +2,7 @@ import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {ThemeProvider, useTheme} from '@/providers/ThemeProvider';
 import {resolveAble} from '../ableBase';
+import {houseTokens} from '../ableHouse.gen';
 import {ableTokens} from '../ableTokens.gen';
 import {composePageAppearance} from '../pageTheme';
 import {composeAppearance, DEFAULT_APPEARANCE, PAGE_BACKGROUNDS, themes} from '../themes';
@@ -35,7 +36,7 @@ describe('Able preview', () => {
     expect(read('--primary')).toBe(ableTokens.openbook.dark.accent);
     root.dataset.ads = 'house';
     await waitFor(() => expect(read('--radius-md')).toBe('0.625rem'));
-    expect(read('--primary')).toBe(ableTokens.house.dark.accent);
+    expect(read('--primary')).toBe(houseTokens.dark.accent);
     expect(localStorage.getItem('openbook.appearance')).toBeNull();
     act(() => result.current.setMode('light'));
     delete root.dataset.ads;
@@ -43,13 +44,13 @@ describe('Able preview', () => {
   });
 
   for (const name of ['openbook', 'house'] as const) {
-    const kit = ableTokens[name];
+    const kit = name === 'house' ? houseTokens : ableTokens.openbook;
     for (const scheme of ['light', 'dark'] as const) {
       const p = kit[scheme];
-      const preview = resolveAble(name, scheme);
+      const preview = resolveAble(name, scheme)!;
 
       it(`${name} ${scheme} uses kit borders with increased contrast`, () => {
-        const more = resolveAble(name, scheme, true);
+        const more = resolveAble(name, scheme, true)!;
         const tokens = composeAppearance(DEFAULT_APPEARANCE, scheme, more);
         expect(more.keepHairline).toBe(false);
         expect(parseFloat(tokens.border.split(' ')[2])).toBeCloseTo(parseFloat(more.colors.border.split(' ')[2]), 1);

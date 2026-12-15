@@ -18,12 +18,17 @@ function pnpm(args, env = {}) {
 }
 
 // Both the Next shell and fixture server consume built libraries.
-pnpm(['build:libs']);
-pnpm(['--filter', '@book.dev/web', 'exec', 'playwright', 'test', 'able-comparison.spec.ts',
-  '--grep', 'Able comparison', '--workers=1', '--retries=0', '--reporter=list'], {
-  WATCHPACK_POLLING: 'true', CI: '1', SINGLE_PROCESS: '1',
-  OPENBOOK_WEB_PORT: process.env.OPENBOOK_WEB_PORT ?? '3741', ADS1_DIR: out, ADS1_BASELINE: '0',
-});
+try {
+  pnpm(['build:libs'], {VITE_ADS_CAPTURE: '1'});
+  pnpm(['--filter', '@book.dev/web', 'exec', 'playwright', 'test', 'able-comparison.spec.ts',
+    '--grep', 'Able comparison', '--workers=1', '--retries=0', '--reporter=list'], {
+    WATCHPACK_POLLING: 'true', CI: '1', SINGLE_PROCESS: '1',
+    OPENBOOK_WEB_PORT: process.env.OPENBOOK_WEB_PORT ?? '3741', ADS1_DIR: out, ADS1_BASELINE: '0',
+  });
+} finally {
+  // Never leave the reference palette in dist for a subsequent web/app build.
+  pnpm(['--filter', '@book.dev/ui', 'run', 'build']);
+}
 
 const images = {};
 const table = [
@@ -54,5 +59,5 @@ const template = readFileSync(join(import.meta.dirname, 'able-comparison.html'),
 writeFileSync(join(out, 'comparison.html'), template.replace('{{revision}}', revision)
   .replace('{{captures}}', () => JSON.stringify(images)));
 writeFileSync(join(out, 'contrast.md'), table.join('\n') + '\n');
-writeFileSync(join(out, 'kits.txt'), tokens.split('\n').slice(0, 3).join('\n') + '\n');
+writeFileSync(join(out, 'kits.txt'), tokens.split('\n').slice(0, 4).join('\n') + '\n');
 console.log('Comparison written to', join(out, 'comparison.html'));

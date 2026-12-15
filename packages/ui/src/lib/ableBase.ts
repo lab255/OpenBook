@@ -1,4 +1,5 @@
 import {ableTokens} from './ableTokens.gen';
+import {houseTokens} from './ableHouse.gen';
 import type {ThemeTokens} from './themes';
 
 export type AbleAppearance = {
@@ -12,17 +13,20 @@ export type AbleAppearance = {
 };
 
 export function resolveAble(
-  name: keyof typeof ableTokens,
+  name: string | undefined,
   scheme: 'light' | 'dark',
   more = false,
-): AbleAppearance {
-  const kit = ableTokens[name];
+): AbleAppearance | undefined {
+  // Vite folds this branch at build time and drops the reference palette.
+  const scaleRadii = (import.meta.env.DEV || import.meta.env.VITE_ADS_CAPTURE === '1') && name === 'house';
+  if (!scaleRadii && name !== 'openbook') return undefined;
+  const kit = scaleRadii ? houseTokens : ableTokens.openbook;
   const colors = more ? kit[`${scheme}More`] : kit[scheme];
-  const paper = scheme === 'light' && name !== 'house';
+  const paper = scheme === 'light' && !scaleRadii;
   return {
     colors, radius: kit.radius, more, paper,
-    keepHairline: name !== 'house' && !more,
-    scaleRadii: name === 'house',
+    keepHairline: !scaleRadii && !more,
+    scaleRadii,
     sheetBackground: paper ? undefined : colors.sidebarBackground,
   };
 }

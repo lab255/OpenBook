@@ -1,17 +1,16 @@
 import {useEffect, useMemo, useState} from 'react';
-import {ableTokens} from './ableTokens.gen';
 import {resolveAble, type AbleAppearance} from './ableBase';
 export type {AbleAppearance} from './ableBase';
 
 /** App-only preview. The viewer has no ThemeProvider. Never persist this in a page or profile. */
 export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | undefined {
-  const [preview, setPreview] = useState<{kit: keyof typeof ableTokens; more: boolean}>();
+  const [preview, setPreview] = useState<{kit?: string; more: boolean}>();
   useEffect(() => {
     const root = document.documentElement;
     const contrast = window.matchMedia('(prefers-contrast: more)');
     const read = () => {
       const kit = root.dataset.ads;
-      setPreview(kit === 'openbook' || kit === 'house' ? {kit, more: contrast.matches} : undefined);
+      setPreview(kit ? {kit, more: contrast.matches} : undefined);
     };
     const observer = new MutationObserver(read);
     observer.observe(root, {attributes: true, attributeFilter: ['data-ads']});
