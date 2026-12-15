@@ -1,78 +1,101 @@
 # Able in OpenBook · December 2026
 
-**Recommendation** — Keep the OpenBook kit as an opt-in trial. Keep white paper, the warm desk and today's geometry. The clearest gains are the selected page label and the ability to find a field before clicking. I would take those changes first. I would hold the dark reading surface for another pass. Several paragraphs of near-white on near-black look harsher than today's page.
+**Recommend Mix.** Take the OpenBook kit in light mode. Keep today's dark page, sidebar, text and button colours. In dark mode bring over the field edges, danger ink and an adjusted default-blue page selection. The document stays at 10.545:1 for reading, the selected title clears 4.5:1 and the wash is slightly more visible than today. Keep the bridge off until the owner chooses.
 
-**Owner decisions**
+## What to look at
 
-1. Approve the stronger control edge on inputs, selects and checkboxes. The general line token stays quiet. Today the same input token also draws outline buttons, icon pickers and the off switch. I'd split those consumers before rollout. In particular the library icon looks like a second text field. Empty document checkboxes actually get lighter because their old edge was text ink.
-2. Choose how far to take the palette. I'd keep the paired selection ink and wash, retain today's dark reading contrast and reserve the stronger dark ink for short labels. The house kit makes a useful reference. Its cool grey page and very round overlay corners work less well with this density.
-3. Keep named accents authoritative. Decide separately whether weak user-selected combinations should be corrected for contrast. The preview never rewrites a saved choice.
+Open **comparison.html** in the accompanying `ads1-captures` directory. It starts on the recommended dark Mix. Press **1** for Today, **2** for OpenBook kit, **3** for Mix, **4** for Able house, or **5** for all four. D switches schemes. Click a frame for actual pixels. Escape returns to the comparison.
 
-## Review the renders
+- **Start with Document.** Compare Mix with Today for the selection, then with the full kit for the glare from long paragraphs. In default light mode the area surrounding the white page is cool blue-grey (#f1f5f9). The warm neutral settings in the kit describe a different layer.
+- **Check Profile controls.** I recommend strong edges for inputs, selects and checkboxes, quiet outlines on actions and pickers, and a hollow neutral track with the thumb at left for off. It avoids a filled grey pill that could read as active. The thin stroke makes the switch look lighter than the solid on state. The owner should approve the new field edges and off track before rollout.
+- **Look at Teal before judging accents.** The selected-page fix applies **only to the default accent** on the standard sidebar. Teal's filled action has poor label contrast in both schemes. Changing the ink on named accents needs a separate owner decision. Violet tests the full-colour sidebar only.
 
-Open **comparison.html** in the accompanying `ads1-captures` directory. It contains all 36 Chromium renders offline. Choose a scene and press 1, 2, 3 or 4 for Today, OpenBook, Able house or all three. D switches schemes. Click a capture to see its original pixels. Escape returns to the comparison. All three use the real OpenBook components. These are kit comparisons through the bridge, before any component migration.
+### Two dark regressions fixed after the first review
 
-The [capture spec](../../packages/web/e2e/able-comparison.spec.ts) fixes the desktop shell at 1280 × 860, the Reading room fixture, selected page, mouse position, loaded fonts and reduced motion. It reopens overlays after switching because FluidHover measures corner geometry on entry. A live switch with a menu already open can leave the old hover shape until re-entry. No motion judgement follows from these stills.
+1. The first dark OpenBook kit used the muted fill between menu groups. The line dropped from about 1.07:1 to 1.03:1 and almost disappeared. The new menu uses the panel border in all previews. The line stays subordinate to the actions.
+2. Reset became bright coral with black text, drawing more attention than anything else in Settings. The fill jumped from 3.48:1 to 7.06:1 against the panel. Dark previews now keep today's red fill with white type. Coral remains useful as the text of Move to trash. The full kit's darker background still makes the same red look stronger than in Mix.
 
-| File stem | State held across versions | Polish judgement for the OpenBook kit | Deliberately retained |
-| --- | --- | --- | --- |
-| document | Reading room, tinted sidebar, one completed item | **Legibility** improves for the selected title and rail, despite a paler wash. Dark text is harsh and the page almost merges with the desk. Empty boxes are less obvious. | Page width, type, tree indent, check marks and white paper in light mode |
-| settings | Settings → General, English, both switches on | **Precision** improves at the language selector. The search box competes more with General in the left pane. | Section hierarchy, row spacing, separators and switch geometry |
-| form | Connect to a library, City Library entered, URL focused, library menu behind, no submit | **Precision** improves for Name. The icon outline adds noise. Dark Connect text loses contrast. | Existing focus glow, button placement, scrim behaviour and dialog size |
-| menu | Page actions open, no submenu | **Legibility** improves for Move to trash, especially in dark mode. House corners crowd the end rows. | Density, shortcuts, shadow and borderless actions |
-| palette | Empty query, Field notes selected, Reading room current | **Legibility** improves for group labels. The dark prompt is worse and the two blue rows still compete. | Search order, row highlights, current marker and divider |
-| violet | Same document with Violet and full-accent sidebar | **Continuity** holds across the switch. No sidebar improvement. The checked box gains definition in dark mode while the empty edges recede. | Violet primary, sheet ink, rail, wash and veil |
+## Rendered review
+
+All 64 frames come from the real OpenBook app in Chromium. The [spec](../../packages/web/e2e/able-comparison.spec.ts) fixes the desktop shell at 1280 × 860, page data, mouse position, fonts and reduced motion. The controls scene is a capture-only composition of Profile with General's real spellcheck toggle. The other scenes use the standard layouts. The spec reopens overlays after switching because FluidHover measures corner geometry on entry. A live switch with a popup already open can leave its previous hover shape until re-entry. Stills cannot establish immediacy.
+
+| Scene and fixed state | Mix compared with Today | Deliberately retained and remaining drawbacks |
+| --- | --- | --- |
+| Document · Reading room, tinted sidebar, one item done | **Legibility** improves for the selected title. The dark wash stands out at least as well as today. | Same geometry and reading width. Light wash is fainter. The full dark kit makes paragraphs glaring and flattens the page against the sidebar. |
+| Settings · General, English, both switches on | **Precision** improves at Language. Dark Reset keeps its existing weight. | Same row spacing and switch dimensions. The stronger light search box competes with General. |
+| Profile controls · Upload image, avatar picker, empty Name and spellcheck off | **Precision** improves. Name looks editable and the off track has a distinct outline. | Same controls and focus rings. Upload and the picker deliberately keep quieter strokes. The off thumb has little clearance against the outline. |
+| Form · Connect to a library, City Library, URL focused, menu behind | **Forgiveness** improves because Name is easier to find before clicking. | Same focus glow, icon and action positions. The full dark kit lowers Connect label contrast, though it still passes. Mix preserves it. |
+| Menu · Page actions, no submenu | **Legibility** improves for Move to trash and group boundaries. | Density, shortcuts and shadows remain. House corners crowd the first and last rows. |
+| Palette · empty search, Field notes selected, Reading room current | **Legibility** improves for light group headings. No dark improvement in Mix. | Same order and highlights. The two blue rows still compete. The full dark kit weakens the prompt. |
+| Violet · Reading room with full-colour sidebar | **Continuity** holds. No improvement to the sidebar. | The rail, ink and sheet veil remain unchanged. The checked box in dark Mix still misses 3:1. |
+| Teal · Library visits, count 12, standard sidebar, Add a reader | **Precision** improves on the number field. No improvement to action label contrast. | Retains the user's accent and foreground. Light selected text and both button labels remain weak. |
 
 ### Contrast at rest
 
-Each number is a ratio to 1. Columns in each group run **Today / OpenBook / House**. The spec reads computed colours on the pictured elements, composites transparent layers over their solid ancestors on an sRGB canvas and compares linear relative luminance. Each PNG has a JSON sidecar with the sampled RGB pairs. These are design checks against 4.5 for ordinary text and 3 for identifying edges. They cover the listed states only.
+Each cell shows **Today / OpenBook / Mix / House** as ratios to 1. The spec composites computed colours over the pictured surfaces on an sRGB canvas and compares linear relative luminance. The PNG sidecars include RGB pairs. `contrast.md` has all probes to three decimals. Use 4.5 for ordinary text and 3 for identifying edges. The menu divider and palette rule are structural lines. Neither is a control boundary.
 
 | Scene and sample | Light | Dark |
 | --- | --- | --- |
-| Document and Violet · paragraph | 12.91 / 17.22 / 16.20 | 10.55 / 17.78 / 17.78 |
-| Document · selected label and rail on wash | 3.46 / 5.14 / 5.09 | 4.44 / 5.77 / 5.83 |
-| Document and Violet · empty checkbox edge | 12.91 / 3.78 / 3.57 | 10.55 / 4.23 / 4.25 |
-| Document · checked fill on page | 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 4.99 |
-| Settings · English | 12.91 / 17.22 / 16.20 | 10.55 / 17.78 / 17.78 |
-| Settings · select edge | 1.33 / 3.78 / 3.57 | 1.60 / 4.23 / 4.25 |
-| Settings · on switch against row | 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 4.99 |
-| Form · name value | 12.91 / 17.22 / 16.20 | 10.55 / 17.78 / 17.78 |
-| Form · unfocused input edge | 1.33 / 3.78 / 3.57 | 1.60 / 4.23 / 4.25 |
-| Form · Connect label on button | 4.58 / 4.58 / 5.92 | 6.33 / 5.38 / 5.13 |
-| Form · button fill on dialog | 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 4.99 |
-| Menu · first action | 12.91 / 17.22 / 17.22 | 9.40 / 14.77 / 14.67 |
-| Menu · Move to trash | 4.36 / 4.80 / 4.80 | 3.10 / 5.87 / 5.82 |
-| Menu · panel hairline | 1.25 / 1.25 / 1.56 | 1.22 / 1.34 / 1.39 |
-| Palette · search hint | 5.01 / 5.37 / 5.34 | 4.91 / 4.60 / 4.64 |
-| Palette · group heading | 5.01 / 7.20 / 7.14 | 4.91 / 6.54 / 6.53 |
-| Palette · search divider | 1.25 / 1.25 / 1.56 | 1.22 / 1.34 / 1.39 |
-| Violet · selected label and rail | 7.36 / 7.36 / 7.36 | 8.08 / 8.08 / 8.08 |
-| Violet · checked fill on page | 5.67 / 5.67 / 5.33 | 2.70 / 3.16 / 3.16 |
+| Document · Body | 12.91 / 17.22 / 17.22 / 16.20 | 10.54 / 17.78 / 10.54 / 17.78 |
+| Document · Selected text and rail | 3.46 / 5.14 / 5.14 / 5.09 | 4.44 / 5.77 / 4.59 / 5.83 |
+| Document · Selection wash on sidebar | 1.21 / 1.13 / 1.13 / 1.07 | 1.27 / 1.35 / 1.30 / 1.33 |
+| Document · Empty checkbox | 12.91 / 3.78 / 3.78 / 3.57 | 10.54 / 4.23 / 3.60 / 4.25 |
+| Document · Checked fill | 4.58 / 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 6.14 / 4.99 |
+| Settings · English | 12.91 / 17.22 / 17.22 / 16.20 | 10.54 / 17.78 / 10.54 / 17.78 |
+| Settings · Select edge | 1.33 / 3.78 / 3.78 / 3.57 | 1.60 / 4.23 / 3.60 / 4.25 |
+| Settings · On track | 4.58 / 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 6.14 / 4.99 |
+| Settings · Reset label | 4.36 / 4.80 / 4.80 / 4.80 | 4.63 / 4.63 / 4.63 / 4.63 |
+| Settings · Reset fill | 4.36 / 4.80 / 4.80 / 4.51 | 3.48 / 4.08 / 3.48 / 4.08 |
+| Controls · Upload label | 12.91 / 17.22 / 17.22 / 16.20 | 10.54 / 17.78 / 10.54 / 17.78 |
+| Controls · Outline button edge | 1.33 / 1.33 / 1.33 / 1.25 | 1.60 / 1.88 / 1.60 / 1.88 |
+| Controls · Picker edge | 1.33 / 1.33 / 1.33 / 1.25 | 1.60 / 1.88 / 1.60 / 1.88 |
+| Controls · Name edge | 1.33 / 3.78 / 3.78 / 3.57 | 1.60 / 4.23 / 3.60 / 4.25 |
+| Controls · Off track | 1.33 / 3.36 / 3.36 / 3.16 | 1.60 / 4.40 / 3.75 / 4.40 |
+| Form · Name value | 12.91 / 17.22 / 17.22 / 16.20 | 10.54 / 17.78 / 10.54 / 17.78 |
+| Form · Name edge | 1.33 / 3.78 / 3.78 / 3.57 | 1.60 / 4.23 / 3.60 / 4.25 |
+| Form · Connect label | 4.58 / 4.58 / 4.58 / 5.92 | 6.33 / 5.38 / 6.33 / 5.13 |
+| Form · Button fill | 4.58 / 4.58 / 4.58 / 5.57 | 6.14 / 5.23 / 6.14 / 4.99 |
+| Menu · Action text | 12.91 / 17.22 / 17.22 / 17.22 | 9.40 / 14.77 / 9.40 / 14.66 |
+| Menu · Move to trash | 4.36 / 4.80 / 4.80 / 4.80 | 3.10 / 5.87 / 5.37 / 5.82 |
+| Menu · Group divider | 1.09 / 1.25 / 1.25 / 1.56 | 1.07 / 1.34 / 1.22 / 1.39 |
+| Menu · Panel line | 1.25 / 1.25 / 1.25 / 1.56 | 1.22 / 1.34 / 1.22 / 1.39 |
+| Palette · Search hint | 5.01 / 5.37 / 5.37 / 5.34 | 4.91 / 4.60 / 4.91 / 4.63 |
+| Palette · Group heading | 5.01 / 7.20 / 7.20 / 7.14 | 4.91 / 6.54 / 4.91 / 6.53 |
+| Palette · Search divider | 1.25 / 1.25 / 1.25 / 1.56 | 1.22 / 1.34 / 1.22 / 1.39 |
+| Violet · Selected text and rail | 7.36 / 7.36 / 7.36 / 7.36 | 8.07 / 8.07 / 8.07 / 8.07 |
+| Violet · Selection wash | 1.30 / 1.30 / 1.30 / 1.30 | 1.48 / 1.48 / 1.48 / 1.48 |
+| Violet · Checked fill | 5.67 / 5.67 / 5.67 / 5.33 | 2.70 / 3.16 / 2.70 / 3.16 |
+| Teal · Selected text and rail | 2.42 / 2.42 / 2.42 / 2.31 | 5.32 / 7.25 / 5.32 / 7.25 |
+| Teal · Selection wash | 1.16 / 1.16 / 1.16 / 1.15 | 1.32 / 1.26 / 1.32 / 1.26 |
+| Teal · Add a reader label | 2.98 / 2.98 / 2.98 / 2.98 | 2.12 / 2.12 / 2.12 / 2.12 |
+| Teal · Action fill | 2.98 / 2.98 / 2.98 / 2.81 | 7.59 / 8.90 / 7.59 / 8.90 |
+| Teal · Number field edge | 1.25 / 3.78 / 3.78 / 3.80 | 1.24 / 3.90 / 3.26 / 3.93 |
 
-Menu items and the palette search have no enclosing control strokes. Their nearest lines are structural hairlines against the inside surface. They stay below 3 in every version and must never be the only way to recognise a control. Today's default selected text and destructive action miss 4.5 in both schemes. Today's Violet checked fill misses 3 in dark. The new dark prompt has little margin.
+Menu items and the palette search have no enclosing control strokes. Their nearest lines are structural hairlines against the inside surface. They stay below 3 in every version and must never be the only way to recognise a control. Today's default selected text and destructive action miss 4.5 in both schemes. Today's Violet checked fill misses 3 in dark. The full dark kit prompt has little margin. Mix keeps today’s dark prompt.
 
-**Known upstream at 54acb93.** Able has reported insufficient text contrast on some hover, press and selection combinations involving accent-text, link, secondary-label, status text colours, fill-hover, fill-pressed and accent-subtle. The measured selected label and palette heading in both previews clear 4.5 in the captured states. The table does not exercise every interaction state. Keep the generated values intact and rerun the comparison on the next revision. The Today failures above predate Able.
+**Known upstream at 54acb93.** Able has reported insufficient text contrast on some hover, press and selection combinations involving accent-text, link, secondary-label, status text colours, fill-hover, fill-pressed and accent-subtle. The default selected label and the palette heading clear 4.5 in all three previews. Teal has different ink and fails on the light selected row. The table does not exercise every interaction state. Keep the generated values intact and rerun the comparison on the next revision. The Today failures above predate Able.
 
 ## Running it
 
-Use Node 24 in the OpenBook worktree. Point DESIGN at the built `packages/design` directory from Able commit 54acb93, or its `dist` directory. The revision argument records provenance supplied by the caller. The generator imports the local build only. No registry, lockfile, Able stylesheet or runtime package is involved.
+Use Node 24, with DESIGN pointing to the built `packages/design` directory or its `dist`. The [generator](../../scripts/generate-able-tokens.mjs) checks for an entry point and checks the approved revision and SHA-256 before importing any code. It hashes sorted relative JS paths with forward slashes, each followed by NUL and the binary SHA-256 of that file. The supplied archive has no git history. This identifies the approved build, without independently proving its source history.
 
 ```sh
 node scripts/generate-able-tokens.mjs "$DESIGN" 54acb93
-git diff --exit-code -- packages/ui/src/lib/ableTokens.gen.ts
 ```
 
-In the running app set `document.documentElement.dataset.ads = 'openbook'` or `'house'`. Remove it with `delete document.documentElement.dataset.ads`. No preference or sync field is created. ThemeProvider follows the same resolved mode that sets `.dark`, watches the attribute and listens for increased contrast. The app owns the choice even when the OS scheme disagrees.
+For the next reviewed build, verify its provenance, then replace the revision and digest together in `approved` in one edit. Pass that revision when regenerating. A digest mismatch reports the computed value. Review both generated files. Run `node --test scripts/generate-able-tokens.test.mjs` to exercise the rejection paths.
 
-For a refresh, pass the new source SHA in the generator command above. With Playwright Chromium installed, set ADS1_DIR to a fresh writable directory outside git. Run this [capture command](../../scripts/capture-able-comparison.mjs) from the repo root.
+Set `document.documentElement.dataset.ads = 'mix'` or use `'openbook'` for the full palette. Remove it with `delete document.documentElement.dataset.ads`. No preference or sync field is created. ThemeProvider follows the same resolved scheme that sets `.dark`, observes the attribute and listens for increased contrast. House is available as `'house'` only in a development UI build or a capture build. A dev shell consuming an ordinary prebuilt UI also needs the capture build to show House.
+
+With Playwright Chromium installed, set ADS1_DIR to a writable directory outside git. Run the [capture command](../../scripts/capture-able-comparison.mjs) from the repo root.
 
 ```sh
 node scripts/capture-able-comparison.mjs "$ADS1_DIR"
 ```
 
-It rebuilds the workspace libraries, runs the spec and writes the PNGs, JSON sidecars, offline comparison, `kits.txt` provenance and `contrast.md` table. The judgements in this document refer to 54acb93. Compare fresh results before carrying them forward.
+It builds the libraries with `VITE_ADS_CAPTURE=1`, renders the scenes and restores the production UI build on exit. It writes `{scene}-{light,dark}-{today,openbook,mix,house}.{png,json}`, the offline comparison, `kits.txt` and `contrast.md`. The judgements here refer to 54acb93. Review them again on refresh.
 
-For a baseline or a diagnostic run against **already built** libraries, the underlying spec command is
+For a diagnostic run against libraries already built with the capture flag, use
 
 ```sh
 WATCHPACK_POLLING=true CI=1 SINGLE_PROCESS=1 OPENBOOK_WEB_PORT=3741 ADS1_DIR="$ADS1_DIR" \
@@ -80,29 +103,34 @@ WATCHPACK_POLLING=true CI=1 SINGLE_PROCESS=1 OPENBOOK_WEB_PORT=3741 ADS1_DIR="$A
   --grep 'Able comparison' --workers=1 --retries=0 --reporter=list
 ```
 
-The spec emits `{scene}-{light,dark}-{today,openbook,house}.{png,json}`. For a clean baseline copy just this spec into 5123ca83 and add `ADS1_BASELINE=1` to write the separate `before` series. Use the same Playwright build, machine and fonts.
+For the separate `before` series, use the UI at 5123ca83 with only the capture fixture in `components/settings/ProfileSettings.tsx` copied across. Build it with `VITE_ADS_CAPTURE=1 pnpm --filter @book.dev/ui exec vite build` after building dependencies. Run the same spec with `ADS1_BASELINE=1` against those libraries. Match the browser, fonts and machine.
 
 ## Bridge contract
 
-[The generator](../../scripts/generate-able-tokens.mjs) is the single kit definition. [The generated file](../../packages/ui/src/lib/ableTokens.gen.ts) records both inputs and the revision. Both are friendly, product and explicitly flat. The house uses the remaining defaults. OpenBook sets #1c79c4, radius 6, neutral hue 75, chroma 0.006, contrast 0.5, height 36, speed 1.25, crisp web emphasis and a 2px focus ring.
+[The generator](../../scripts/generate-able-tokens.mjs) is the single kit definition. The generated [OpenBook](../../packages/ui/src/lib/ableTokens.gen.ts) and [House](../../packages/ui/src/lib/ableHouse.gen.ts) files record both inputs, the approved revision and the build digest. Both are friendly, product and explicitly flat. The house uses the remaining defaults. OpenBook sets #1c79c4, radius 6, neutral hue 75, chroma 0.006, contrast 0.5, height 36, speed 1.25, crisp web emphasis and a 2px focus ring.
 
 The generator resolves `buildTokens` web variables for light and dark, then repeats with `highContrastVars` overlaid. It accepts hex or paired hex in `light-dark()` and rejects unknown colour syntax. It flattens translucent fills once over the kit window so consumers can still write `hsl(var(--primary) / 0.1)`. Scrim alone carries alpha. On paper, tinted sheets and custom page colours the flattened fills approximate their appearance over the original window. The app imports HSL channels and rem radii only.
+
+The table describes the full OpenBook and House previews. Mix uses the OpenBook mapping in light. In dark it starts from today’s palette, including the sheet, page, muted text, placeholder, actions and scrim. Only field edges, danger ink and the default selected row use the kit in normal contrast. The new off track, divider and separation of ink from fill apply to every preview. Increased contrast also takes the kit border.
 
 | Able source, omitting `--able-color-` | OpenBook destination and policy |
 | --- | --- |
 | window-background, control-background | `--background` gets the window except OpenBook light uses the white control surface. `--card` gets control. Page background overrides still win. |
-| sidebar-background | `--desk` except for OpenBook's warm light desk. Tinted `--sheet-1` follows sidebar lightness with the original second-sheet delta, except OpenBook light retains its pale accent treatment. |
+| sidebar-background | `--desk` and the lightness of tinted `--sheet-1`, preserving the second sheet’s lightness difference. OpenBook light keeps its original desk token and pale accent sheet. That sheet is the visible cool blue-grey surround at the default accent. |
 | elevated-background, scrim | `--popover`, `--scrim`. OpenBook dialogs using background still use the page surface. Blur remains independent. |
 | label | `--foreground` and the foregrounds for card, popover, secondary and accent |
 | secondary-label, placeholder | `--muted-foreground`, `--muted-foreground-strong` and `--placeholder-foreground`. The two muted levels converge. |
 | fill-hover, fill-pressed | `--muted` and `--secondary` use hover. `--accent` is the neutral pressed fill. Interactive hover still tints with primary. |
 | accent, on-accent, focus-ring | `--primary` and `--brand`, their foregrounds and `--ring` on the default theme. Named accents retain all their pairs. |
-| accent-subtle, on-accent-subtle | Default `--brand-subtle`, selection wash and selected ink/rail. Strong wash mixes in 5% primary. The old 15% wash put house selection ink below 4.5. Full chrome remaps locally. |
-| danger, on-danger | `--destructive`, `--destructive-foreground`. Keep status, tag and chart palettes independent. |
-| control-border, border | `--input` for controls. The OpenBook kit keeps its own `--border` for panels and separators. House takes Able border. [App-only field rules](../../packages/ui/src/lib/ableFields.css) bring editor fields and unchecked boxes along, keeping checked, invalid and focus treatments. |
+| accent-subtle, on-accent-subtle | Default accent only. Map to `--brand-subtle`, selected wash and ink/rail. Strong wash adds 5% primary. In dark Mix, tint the existing sheet with selection ink at 15.5% (16% on hover). An opaque kit wash here would be only about 1.03:1. Full-colour chrome remaps locally. |
+| danger, on-danger | `--destructive` is danger ink. Solid destructive actions use `--danger-button` and `--destructive-foreground`, today’s pair in dark and the kit pair in light. Status, tag and chart palettes stay independent. |
+| control-border, border | `--input` for fields, selects and empty checkboxes. Panels and menu dividers use `--border`, today’s hairline for OpenBook and Mix, kit border for House or increased contrast. |
+| Local outline and switch | `--outline-border` keeps the original input line on outline buttons and pickers. `--switch-off` is neutral at 55% lightness in light mode and 48% in dark, used for the hollow outline and thumb. Increased contrast takes kit border and control-border respectively. |
 | `--able-radius-control` | `--radius-md`, 6px OpenBook and 10px house at 16px root. House also maps control to base and small, large, xl to sm, lg, xl. OpenBook leaves those roles at 8, 4, 8, 12px respectively. |
 
-[The bridge](../../packages/ui/src/lib/ableAppearance.ts) supplies a base before [composition](../../packages/ui/src/lib/themes.ts). Grey themes still choose warm, cool or zero saturation. Other themes use kit hues, with secondary ink providing a tint for rounded-to-grey fills. Interface and control intensity retain their separate multipliers and floors. Full-accent sheets keep named lightness and ink exceptions, the dark blend, veil and local chrome remap. Swatches use the same base. Page overrides merge over global settings and rebind Tailwind colour aliases and hover on the page wrapper. This prevents inherited root aliases from masking a local primary. Portalled app chrome follows the root. The preview never becomes document data.
+[The React-free policy](../../packages/ui/src/lib/ableBase.ts) resolves the preview into named options before [composition](../../packages/ui/src/lib/themes.ts). [The root adapter](../../packages/ui/src/lib/ableAppearance.ts) owns extra roles and restores the original inline values. [App-only field rules](../../packages/ui/src/lib/ableFields.css) cover live forms, editor widgets, plugin fields and checkboxes. Hover mixes 15% foreground into the field edge for live forms and plugin inputs. Focus, invalid and disabled retain their own treatments.
+
+Grey themes still choose warm, cool or zero saturation. Other themes use kit hues, with secondary ink providing a tint for rounded-to-grey fills. Interface and control intensity retain their separate multipliers and floors. Full-accent sheets keep named lightness and ink exceptions, the dark blend, veil and local chrome remap. Swatches use the same base. Page overrides merge over global settings and rebind Tailwind colour aliases and hover on the page wrapper. This prevents inherited root aliases from masking a local primary. Portalled app chrome follows the root. The preview never becomes document data.
 
 ## Differences to carry through migration
 
@@ -110,8 +138,8 @@ The [design system manifest](./design-system-manifest-2026-10.md) and [spacing m
 
 | Area | Difference and recommendation |
 | --- | --- |
-| Surface hierarchy | Able's grey window sits behind white controls. OpenBook puts white paper on a warm desk and distinguishes pages, two sidebar sheets and portals. Keep the paper exception and local sheet composition. Ask for a content surface independent of control fill. |
-| Semantic colour | Able separates accent ink, action fill, selection and hover pairs. OpenBook uses primary and destructive as both ink and fill, calls a neutral fill accent and uses translucent washes. Retain the paired selection fix. Introduce separate link, danger-text and interactive surface roles before swapping every primary usage. Preserve the editor selection wash and explicit status glyphs. |
+| Surface hierarchy | Able's grey window sits behind white controls. OpenBook puts white paper on a cool blue-grey surround by default and distinguishes pages, two sidebar sheets and portals. Keep the paper exception and local sheet composition. Ask for a content surface independent of control fill. |
+| Semantic colour | Able separates accent ink, action fill, selection and hover pairs. OpenBook uses primary and destructive as both ink and fill, calls a neutral fill accent and uses translucent washes. Retain the default selection fix and the split between danger ink and fill. Introduce separate link and interactive surface roles before swapping every primary usage. Preserve the editor selection wash and explicit status glyphs. |
 | Edges and focus | Keep panel hairlines independent from field identification. OpenBook clickable focus is a 2px ring with 2px offset, while fields keep a flush 3px glow and coloured border. The house ring is 3px with 2px offset. Apply focus colour only, including in house previews. Check native boxes in forced colours. |
 | Shape | Able scales from 6 to 3/6/12/18px for small/control/large/xl. Keep OpenBook's 4/6/8/12px. Changing base radius to 6 would shrink the computed medium again. House displays 5/10/20/30px for comparison. Keep window corners and pills separate. |
 | Density and targets | Both kits emit heights 29/36/43px, a 36px row, 24px hit target, row insets 12 × 8 and 15px horizontal button padding. Keep 28/36px and the 4px grid with dense 10 × 6, panel 12 × 8 and menu 8 × 6 recipes where used. Preserve legacy 24/32 aliases during migration, including the 32px icon picker. Check hit area overlap in narrow tree rows before adding hit slop. |
@@ -159,10 +187,13 @@ Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup
 
 ## Migration order
 
-1. **Compare and lock the visual contract.** Keep the flag off. Agree on borders, paper, selection and dark reading contrast. Add the owner-approved roles to app adapters and keep these renders as references. Recheck focus, disabled, invalid, pending, forced colours, zoom, RTL and keyboard-only operation before enabling.
-2. **Migrate standalone controls.** Start with decorative badge and skeleton, then button, icon button, label, text field and switch behind existing signatures. Test keyboard submission, native refs, names and form errors. Keep editor inputs and selection controls with popups separate.
-3. **Move whole overlay flows.** Trial an isolated tooltip then a standalone popover, followed by one complete menu and its submenus. Move a dialog together with all its internal menus and selects. Cover command palette, context menus and toasts separately. Do not nest React Aria and Radix in either direction without a dedicated compatibility test. Check Escape one layer at a time, outside press, pointer capture, focus return, inert siblings, scroll locking, stacking, portal colours and rapid reopen. Keep any mixed flow entirely on Radix until it passes.
-4. **Change appearance last.** Compare persisted settings, old documents, reset and sync, OS changes, every accent and neutral family, both sidebars, page overrides, presentation and data colours. Verify app-off, export and viewer parity before removing aliases. Treat tree navigation and document rendering as separate projects.
+1. **Regenerate after Able's upstream contrast fix.** Verify the new build, refresh all eight scenes in both schemes and rerun the state probes. The present comparison is pinned to 54acb93.
+2. **Separate the shared roles.** Keep field and outline borders, off track, menu divider, danger ink and fill, and selected-page ink and wash independent. This trial exercises those roles behind the flag.
+3. **Ship approved colours through existing OpenBook controls for every accent.** Decide the policy for weak combinations first. Cover reset, sync, system mode, both sidebars, page overrides and data colours. Recheck focus, disabled, invalid, pressed and pending states, zoom, forced colours, screen readers, narrow windows, RTL and dense code, tables and callouts.
+4. **Map OpenBook into Able.** Component work from this step onward waits for the npm release of `@able.online/design`. The current bridge only carries Able values into OpenBook. Prove the reverse mapping on one Able button with the preview off, all accents, both modes, page overrides and portals.
+5. **Move simple controls.** Start with badge and skeleton, then button, icon button, label and text field behind existing signatures. Verify refs, names, keyboard submission and validation. Wait for approval of the off track before moving Switch.
+6. **Move complete overlay flows.** Start with a standalone tooltip or popover, then a whole menu family, then a dialog with its internal selects and menus. Keep each flow on one overlay library. React Aria and Radix nesting is unproven in both directions. Test Escape one level at a time, outside press, focus return, inert siblings, scroll lock, portal colour, stacking and rapid reopen. Treat the palette and toast region separately.
+7. **Retire aliases and the preview flag.** Require parity across saved preferences, old documents, app and presentation, and exported HTML and the standalone viewer. Keep page tree navigation and document rendering as separate projects.
 
 ## Feedback for Able, with reproductions
 
@@ -207,18 +238,18 @@ NODE
 - **Known upstream state contrast** — The last loop probes standard Able web tokens directly, independently of OpenBook's rendered controls. In the OpenBook kit, light danger-text over fill-hover on the window measures 4.494. Link over fill-pressed on the window measures 4.08 light and 3.77 dark. Link over accent-subtle on a dark elevated surface measures 3.45. The same dark pairs in house measure 3.80 and 3.50. Recheck these combinations after the planned upstream fix. No local correction to the source colours.
 - **Independent radii** — At radius 6, large and xl resolve to 0.75 and 1.125rem. Allow menu and dialog to resolve to 0.5 and 0.75rem independently. Already requested upstream.
 - **Explicit size and time steps** — With height 36 and speed 1.25, small is 1.8125rem and long is 280ms. Expose 1.75rem and 240ms overrides without perturbing the matching regular, short and medium values. Expose a normal tracking option for the 0.0022em friendly labels.
-- **Paper role** — Compare light window and control in the first kit. Only control is white. Model paper separately so content can sit above a warm desk while controls remain independently themeable.
+- **Paper role** — Compare light window and control in the first kit. Only control is white. Model paper separately so content can sit above a tinted sheet while controls remain independently themeable.
 - **Resolved web palette** — The engine returns undefined for controlBorder while the web variable is a light-dark pair. Expose the complete derived web colour set per scheme and contrast so adapters can consume it without parsing CSS.
 - **Increased contrast** — The high-contrast onAccent/accent pair gives 4.58 and 5.38 for OpenBook, 5.92 and 5.13 for house. Clarify whether the 7 target for body text should include solid button labels. I'd solve both fill and ink together in increased contrast if it does.
-- **Overlay interoperability** — A test request, not a confirmed defect. Open a React Aria Select in a Radix dialog, choose by keyboard, reopen and press Escape twice. Repeat with the libraries reversed and test an outside click. Check one dismissal per step, scroll unlock, visible focus returned to the opener and usable portal content. Publish the supported boundaries before mixed adoption.
+- **Overlay interoperability** — This needs interoperability testing. Open a React Aria Select in a Radix dialog, choose by keyboard, reopen and press Escape twice. Repeat with the libraries reversed and test an outside click. Check one dismissal per step, scroll unlock, visible focus returned to the opener and usable portal content. Publish the supported boundaries before mixed adoption.
 
 ## Evidence with the bridge off
 
-**App.** Captured 12 reference frames on the original UI from 5123ca83 and compared them to the 12 Today frames. All seven sampled root values matched in every pair. Eight pairs were pixel-identical. Of 13,209,600 pixels, 88 changed, confined to rounded edges. Light document had 3 and light Settings 17 with at most one channel level of difference. The light and dark forms had 28 and 40 respectively near the field corners, with maximum deltas of 15 and 13 out of 255. I saw no layout, content or visible style change.
+**App.** Compared with 5123ca83, `composeAppearance` and `appearanceStyle` returned identical results across 9,792 combinations of theme, intensity pair, scheme, sidebar and page background. The [theme tests](../../packages/ui/src/lib/__tests__/ableAppearance.test.tsx) also check full root inline style restoration after switching live.
 
-Repeating the same off build gave 77 different pixels against Today, including the same 28 light form pixels. This is consistent with raster variation. The 40 dark form pixels still differed from the original on repeat, so a small residual remains. See `off-comparison.txt` for coordinates and `repeat-off/` for the second run. The [theme tests](../../packages/ui/src/lib/__tests__/ableAppearance.test.tsx) also check restoring the complete root inline style after live kit and scheme switches, plus both sidebars, all named themes, intensities and page overrides.
+All 16 reference frames match Today in every recorded root value, colour pair and ratio. The first run caught a fading scrollbar along the right edge in dark Violet. Repeating the entire reference set reproduced that scrollbar on the base. On that repeat, 12 pairs were pixel-identical. Of 17,612,800 pixels, 62 differed by at most two levels out of 255 across dark Controls (7), dark Settings (23), light Teal (30) and dark Violet (2). I saw no visible layout or style change. See `off-comparison.txt` for coordinates and `review-baseline/` for the first run.
 
-**Export and viewer.** Built the UI and standalone viewer before and after. An early generator emitted kebab-case keys that made Tailwind include an extra utility in the viewer. Camel-case keys eliminated the difference. The final bundle and stylesheet match byte for byte. For HTML, the fixture creates fresh document IDs, so `fixed.test.ts` saves the parity page and site inputs once in `input.json` and passes identical data and metadata to both builds. Both pairs pass `cmp`. The captures directory contains the four HTML files and `fixed-exports.sha256`. Run `shasum -a 256 -c fixed-exports.sha256` there and check `app-assets.sha256` from the built worktree.
+**Export and viewer.** Rebuilt the standalone viewer and UI stylesheet on both revisions and compared the bytes. For HTML, the fixture creates fresh document IDs, so `fixed.test.ts` saves the parity page and site inputs once in `input.json` and passes identical data and metadata to both builds. Both HTML pairs pass `cmp`. Run `shasum -a 256 -c fixed-exports.sha256` in the captures directory and check `app-assets.sha256` from the built worktree.
 
 | Artefact | Shared SHA-256 |
 | --- | --- |
@@ -226,3 +257,21 @@ Repeating the same off build gave 77 different pixels against Today, including t
 | UI dist/style.css | `21e966f7663412c7294bfb94610e63285770c47a019137e2d3df2e679eb4c6ef` |
 | Exported page | `4e82e6090fc6e93f8d269bb685db97f6d168f0f7b4dbb3e9120139def8295480` |
 | Exported site | `d5083a260cdd5fb57b73ee571bd606309926f665616f5de33ef49893ba1a6311` |
+
+## Production size and House exclusion
+
+Node 24 production builds, compared with 1e8487d7 on the same machine. Totals sum the bytes of every JS file in the directory and gzip each file separately with Node defaults. The UI and Next outputs overlap. The changes include Mix, the new control roles and guards as well as removal of House.
+
+| Output | Raw bytes before → after | Gzip bytes before → after |
+| --- | --- | --- |
+| UI dist · 23 files | 6,516,115 → 6,515,096 (−1,019) | 1,933,981 → 1,934,143 (+162) |
+| Next static · 59 files | 14,212,965 → 14,211,579 (−1,386) | 4,177,545 → 4,177,866 (+321) |
+
+The dark House accent occurred once in UI and twice in Next static on 1e8487d7. Neither House accent occurs in the new UI, Next client or server JS. The UI also has no quoted house selector. The light OpenBook accent remains in one UI and two Next client files. Reproduce on this revision with the following commands. The final search should return no matches.
+
+```sh
+pnpm build:libs
+pnpm --filter @book.dev/web run build
+rg -l -g '*.js' '223.0435 100% 63.9216%|224.5361 79.5082% 52.1569%' \
+  packages/ui/dist packages/web/.next/static packages/web/.next/server
+```
