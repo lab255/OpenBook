@@ -35,6 +35,7 @@
 
 /* Match the live form's state specificity, including its hover selector. */
 :root[data-ads] .obe-todo-box:not(:checked, :disabled),
+:root[data-ads] :is(.obe-kit-stepper, .obe-kit-tags):has(input:enabled):not(:focus-within, :has([aria-invalid='true'])),
 :root[data-ads] :is(.obe-kit-name, .obe-kit-num, .obe-kit-options, .obe-kit-select, .obe-kit-textinput, .obe-ui-field,
   .obe-form-field :is(input:not([type='checkbox']):not([type='range']), select, textarea)):not(:focus):not(:disabled):not([aria-invalid='true']) {
   border-color: hsl(var(--input));

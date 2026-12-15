@@ -33,13 +33,13 @@ try {
 const images = {};
 const table = [
   `# Able ${revision} · Contrast relative to 1`, '',
-  '| Scene | Probe | Scheme | Today | OpenBook | House |',
-  '| --- | --- | --- | --- | --- | --- |',
+  '| Scene | Probe | Scheme | Today | OpenBook | Mix | House |',
+  '| --- | --- | --- | --- | --- | --- | --- |',
 ];
-for (const scene of ['document', 'settings', 'form', 'menu', 'palette', 'violet']) {
+for (const scene of ['document', 'settings', 'form', 'menu', 'palette', 'violet', 'controls', 'teal']) {
   for (const scheme of ['light', 'dark']) {
     const probes = new Map();
-    for (const kit of ['today', 'openbook', 'house']) {
+    for (const kit of ['today', 'openbook', 'mix', 'house']) {
       const key = [scene, scheme, kit].join('-');
       const {ratios} = JSON.parse(readFileSync(join(out, key + '.json'), 'utf8'));
       const image = readFileSync(join(out, key + '.png')).toString('base64');

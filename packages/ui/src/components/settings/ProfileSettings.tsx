@@ -5,7 +5,7 @@ import {IconPicker} from '@/components/IconPicker';
 import {ProfileAvatar} from '@/components/ProfileAvatar';
 import {usePreferences, useSelfIdentity, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
-import {SettingsScreen, SettingsSection, SettingsField} from '@/components/settings/primitives';
+import {SettingsScreen, SettingsSection, SettingsField, SettingsToggle} from '@/components/settings/primitives';
 
 /** Downscale an upload to a small square data URL (fits in localStorage). */
 async function fileToAvatarDataUrl(file: File, size = 96): Promise<string> {
@@ -88,6 +88,16 @@ export default function ProfileSettings() {
           />
         </SettingsField>
 
+        {/* Capture fixture only. Compare the actual General toggle alongside
+            Profile's picker, Upload and Name without changing shipped settings. */}
+        {import.meta.env.VITE_ADS_CAPTURE === '1' && (
+          <SettingsToggle
+            label={t('general.spellcheck')}
+            hint={t('general.spellcheckHint')}
+            checked={preferences.general.spellcheck}
+            onCheckedChange={(spellcheck) => update({general: {spellcheck}})}
+          />
+        )}
         <SettingsField label={t('profile.displayName')} hint={t('profile.displayNameHint')} htmlFor="ob-profile-display">
           <Input
             inputSize="sm"

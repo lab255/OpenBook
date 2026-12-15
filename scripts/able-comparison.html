@@ -18,6 +18,8 @@
   button:hover {box-shadow: inset 0 0 0 1px var(--ink)}
   select {height: 38px; padding-inline: 10px}
   main {display: flex; justify-content: center; gap: 1.25vw; padding-bottom: 0}
+  main:has(figure:nth-child(2)) {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))}
+  main:has(figure:nth-child(2)) figure {width: 100%}
   figure {margin: 0; min-width: 0; width: min(1280px, max(680px, calc((100vh - 204px)*1.4884)),100%)}
   a {display: block; cursor: zoom-in}
   dialog {padding: 0; border: 0; max-width: 96vw; max-height: 96vh}
@@ -29,6 +31,7 @@
   footer {flex-direction: column; text-align: center; gap: 4px}
   small {color: var(--ink); font-size: 12px}
   @media (max-width: 900px) {
+    main:has(figure:nth-child(2)) {grid-template-columns: 1fr}
     main {flex-wrap: wrap}
     button {padding-inline: 8px}
     h1 {width: 100%}
@@ -39,16 +42,19 @@
   <select aria-label="Surface">
     <option value="document">Document and sidebar</option>
     <option value="settings">Settings</option>
+    <option value="controls">Profile controls</option>
     <option value="form">Connect to a library</option>
     <option value="menu">Page actions</option>
     <option value="palette">Command palette</option>
     <option value="violet">Violet sidebar</option>
+    <option value="teal">Teal with action</option>
   </select>
   <nav aria-label="Kit">
     <button value="today">Today</button>
     <button value="openbook">OpenBook kit</button>
+    <button value="mix">Mix</button>
     <button value="house">Able house</button>
-    <button value="all">All three</button>
+    <button value="all">All four</button>
   </nav>
   <nav aria-label="Scheme">
     <button value="light">Light</button>
@@ -59,20 +65,25 @@
 <dialog aria-label="Full size capture"></dialog>
 <footer>
   <div></div>
-  <small>Chromium · 1280 × 860 · OpenBook components · Able {{revision}} · Click for actual size · Press 1–4 for kits and D for light or dark</small>
+  <small>Chromium · 1280 × 860 · OpenBook components · Able {{revision}} · Click for actual size · Press 1–4 for kits, 5 for all and D for light or dark</small>
 </footer>
 <script type="application/json" id="captures">{{captures}}</script>
 <script>
   const data = JSON.parse(document.querySelector('#captures').textContent);
   const prompts = {
     document: 'Compare the selected page, the contrast of long paragraphs and the empty checkboxes.',
-    settings: 'Compare the language field and search box against the lighter panel borders.',
+    settings: 'Compare the language field, search box and Reset button against the lighter panel borders.',
+    controls: 'Capture fixture · Profile with the General spellcheck toggle. Compare the outline button, icon picker, text field and off track.',
+    teal: 'Teal with the standard sidebar · Check the selected page and the label on Add a reader. Named colours remain unchanged.',
     form: 'Compare the icon and name outlines, URL focus glow and Connect label.',
     menu: 'Check the top and bottom rows against the corners and the legibility of Move to trash.',
     palette: 'Compare the prompt, group headings and the two highlighted rows.',
     violet: 'Check the full sidebar, selection rail and checked fill against the document.',
   };
   const labels = {
+    numberEdge: 'Number edge',
+    wash: 'Row wash', divider: 'Divider', reset: 'Reset', resetFill: 'Reset fill', upload: 'Upload',
+    outline: 'Outline', picker: 'Picker', profileField: 'Name edge', off: 'Off track', action: 'Add a reader', actionFill: 'Fill',
     body: 'Body', selected: 'Selected', rail: 'Rail', uncheckedEdge: 'Empty box', checkedEdge: 'Ticked fill',
     language: 'English', selectEdge: 'Select edge', switch: 'Switch', name: 'Name', inputEdge: 'Input edge',
     connect: 'Connect', buttonEdge: 'Button fill', label: 'Label', menuEdge: 'Panel line',
@@ -82,8 +93,8 @@
   const select = document.querySelector('select');
   const modal = document.querySelector('dialog');
   modal.onclick = () => modal.close();
-  let kit = 'openbook';
-  let scheme = 'light';
+  let kit = 'mix';
+  let scheme = 'dark';
 
   function render() {
     document.body.className = scheme;
@@ -91,7 +102,7 @@
     document.querySelector('footer div').textContent = prompts[select.value];
     const main = document.querySelector('main');
     main.replaceChildren();
-    for (const b of buttons.slice(0, 3)) {
+    for (const b of buttons.slice(0, 4)) {
       if (kit !== 'all' && b.value !== kit) continue;
       const {image, ratios} = data[[select.value, scheme, b.value].join('-')];
       const figure = document.createElement('figure');
@@ -123,7 +134,7 @@
 
   buttons.forEach((button, index) => {
     button.onclick = () => {
-      if (index < 4) kit = button.value;
+      if (index < 5) kit = button.value;
       else scheme = button.value;
       render();
     };
@@ -131,8 +142,8 @@
   select.onchange = render;
   document.onkeydown = event => {
     if (modal.open || event.altKey || event.ctrlKey || event.metaKey || event.target === select) return;
-    if (/^[1-4]$/.test(event.key)) buttons[Number(event.key) - 1].click();
-    if (event.key.toLowerCase() === 'd') buttons[scheme === 'light' ? 5 : 4].click();
+    if (/^[1-5]$/.test(event.key)) buttons[Number(event.key) - 1].click();
+    if (event.key.toLowerCase() === 'd') buttons[scheme === 'light' ? 6 : 5].click();
   };
   render();
 </script>
