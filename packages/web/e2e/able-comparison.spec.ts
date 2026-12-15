@@ -249,6 +249,12 @@ test('Able comparison', async ({ownerPage: page, request}) => {
           await page.mouse.move(0, 0);
           await page.evaluate(() => document.fonts.ready);
           await page.waitForTimeout(450);
+          if (isTeal) {
+            // A previous editor session can briefly remain in the awareness
+            // list after reload. Wait for the real single-user state.
+            await expect(page.locator('[aria-label$="other person here"], [aria-label$="other people here"]'))
+              .toHaveCount(0, {timeout: 40_000});
+          }
           if (surface === 'form') {
             // Radix may auto-select the URL after fill. Capture one focus state.
             const url = page.locator('#ws-url');
@@ -272,9 +278,17 @@ test('Able comparison', async ({ownerPage: page, request}) => {
               : surface === 'menu' ? ['[role=menu] .text-destructive', 'destructive']
                 : ['[role=dialog] button.bg-primary', 'connect'];
             const target = page.locator(selector);
-            await target.hover();
-            await page.waitForTimeout(200);
-            ratios[key + 'Hover'] = (await page.evaluate(contrast, surface))[key];
+            // A single synthetic mousemove can be lost during hydration.
+            // Require a changed backplate after the colour transition.
+            const hover = key + 'Hover';
+            await expect(async () => {
+              await page.mouse.move(0, 0);
+              await target.hover();
+              await page.waitForTimeout(240);
+              expect(await target.evaluate(el => el.matches(':hover'))).toBe(true);
+              ratios[hover] = (await page.evaluate(contrast, surface))[key];
+              expect(ratios[hover].bg).not.toEqual(ratios[key].bg);
+            }).toPass({timeout: 5000});
             if (surface === 'form') {
               await page.mouse.down();
               await page.waitForTimeout(200);
