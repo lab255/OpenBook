@@ -55,7 +55,10 @@ function palette(vars, scheme) {
     const c = color(role);
     // Only scrim owns its alpha. Consumers may add /opacity to any other role.
     const opaque = c.a === 255 || role === 'scrim' ? c : engine.composite(c, window);
-    return [role, channels(opaque)];
+    // Kebab-case role names can be mistaken for utilities by Tailwind's
+    // source scanner, adding unrequested CSS to the standalone viewer.
+    const key = role.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    return [key, channels(opaque)];
   }));
 }
 
