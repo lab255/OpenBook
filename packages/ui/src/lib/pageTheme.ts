@@ -15,7 +15,7 @@ import {
   useAppearanceFacet,
   writeAppearanceFacet,
 } from '@/lib/pageAppearance';
-import type {AbleAppearance} from './ableAppearance';
+import type {AbleAppearance} from './ableBase';
 import {appearanceStyle, mergeAppearance, type AppearanceOptions, type AppearanceOverride} from '@/lib/themes';
 
 /** Subscribe to per-page theme changes (any page). Returns an unsubscribe fn. */

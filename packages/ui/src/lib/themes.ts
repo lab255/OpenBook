@@ -28,7 +28,7 @@
  * `--radius` is intentionally not themed (it's part of the brand geometry).
  */
 import {DATA_COLOR_SCHEMES, DEFAULT_DATA_COLOR_SCHEME, type DataColorScheme} from '@book.dev/sdk';
-import {ableBase, type AbleAppearance} from './ableAppearance';
+import {ableBase, type AbleAppearance} from './ableBase';
 
 /** One palette: every themable token as an `H S% L%` triple (no `hsl(...)`). */
 export interface ThemeTokens {
@@ -513,7 +513,7 @@ const SHEET_LIGHT_OVERRIDES: Record<string, {l?: number; ink?: boolean}> = {
 export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'dark', able?: AbleAppearance): ThemeTokens {
   const theme = getTheme(opts.themeId);
   const palette = scheme === 'dark' ? theme.dark : theme.light;
-  const base = able ? ableBase(palette, able, scheme, theme.id === DEFAULT_THEME_ID) : palette;
+  const base = able ? ableBase(palette, able, theme.id === DEFAULT_THEME_ID) : palette;
   const tokens: ThemeTokens = {...base};
 
   const accentHue = hueOf(base.primary);
@@ -533,7 +533,7 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
   for (const key of NEUTRAL_KEYS) {
     const c = parseHsl(base[key]);
     const weight = SURFACE_WEIGHT[key];
-    const keepHairline = able?.name === 'openbook' && key === 'border';
+    const keepHairline = able?.keepHairline && key === 'border';
     const saturation = c.s || (tint && !keepHairline ? tint.s * weight : 0);
     const hue = keepHairline && !gray ? FAMILY_HUE[family] : surfaceHue(c);
     const sat = gray ? 0 : Math.max(saturation * TINT_MUL[opts.interfaceIntensity], tintFloor * weight);
@@ -570,8 +570,8 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
       scheme === 'dark'
         ? {h: 24, s1: 6, l1: 15.5, s2: 5, l2: 18.5}
         : {h: accentHue, s1: 42, l1: 96, s2: 50, l2: 90.5};
-    if (able && (scheme === 'dark' || able.name === 'house')) {
-      const lightness = parseHsl(able.colors.sidebarBackground).l;
+    if (able?.sheetBackground) {
+      const lightness = parseHsl(able.sheetBackground).l;
       sheet.l2 += lightness - sheet.l1;
       sheet.l1 = lightness;
       if (scheme === 'dark') sheet.h = familyHue;

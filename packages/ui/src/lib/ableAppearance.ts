@@ -1,12 +1,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import {ableTokens} from './ableTokens.gen';
-import type {ThemeTokens} from './themes';
-
-export type AbleAppearance = {
-  name: keyof typeof ableTokens;
-  colors: Record<keyof typeof ableTokens.openbook.light, string>;
-  radius: Record<keyof typeof ableTokens.openbook.radius, string>;
-};
+import {resolveAble, type AbleAppearance} from './ableBase';
+export type {AbleAppearance} from './ableBase';
 
 /** App-only preview. The viewer has no ThemeProvider. Never persist this in a page or profile. */
 export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | undefined {
@@ -29,59 +24,18 @@ export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | un
   }, []);
   return useMemo(() => {
     if (!preview) return undefined;
-    const kit = ableTokens[preview.kit];
-    const colors = preview.more ? kit[`${scheme}More`] : kit[scheme];
-    return {name: preview.kit, radius: kit.radius, colors};
+    return resolveAble(preview.kit, scheme, preview.more);
   }, [preview, scheme]);
-}
-
-/** Replace the base before OpenBook applies user choices, including page-local choices. */
-export function ableBase(
-  base: ThemeTokens,
-  {name, colors: p}: AbleAppearance,
-  scheme: 'light' | 'dark',
-  defaultAccent: boolean,
-): ThemeTokens {
-  const paper = name === 'openbook' && scheme === 'light';
-  return {
-    ...base,
-    background: paper ? p.controlBackground : p.windowBackground,
-    card: p.controlBackground,
-    popover: p.elevatedBackground,
-    desk: paper ? base.desk : p.sidebarBackground,
-    foreground: p.label,
-    cardForeground: p.label,
-    popoverForeground: p.label,
-    secondaryForeground: p.label,
-    accentForeground: p.label,
-    mutedForeground: p.secondaryLabel,
-    muted: p.fillHover,
-    secondary: p.fillHover,
-    accent: p.fillPressed,
-    destructive: p.danger,
-    destructiveForeground: p.onDanger,
-    border: name === 'openbook' ? base.border : p.border,
-    input: p.controlBorder,
-    scrim: p.scrim,
-    ...(defaultAccent && {
-      primary: p.accent,
-      primaryForeground: p.onAccent,
-      brand: p.accent,
-      brandForeground: p.onAccent,
-      brandSubtle: p.accentSubtle,
-      ring: p.focusRing,
-    }),
-  };
 }
 
 /** These roles normally come from index.css, outside composeAppearance.
  * Restore the previous inline values when leaving the preview. */
-export function applyAbleRoles(root: HTMLElement, {name, colors, radius}: AbleAppearance, defaultAccent: boolean) {
+export function applyAbleRoles(root: HTMLElement, {scaleRadii, colors, radius}: AbleAppearance, defaultAccent: boolean) {
   const roles = {
     '--radius-md': radius.control,
     // The OpenBook control is 6px. The app's base (8px), inline (4px),
     // menu (8px) and dialog (12px) still come from the shared stylesheet.
-    ...(name === 'house' && {
+    ...(scaleRadii && {
       '--radius': radius.control,
       '--radius-sm': radius.small,
       '--radius-lg': radius.large,
