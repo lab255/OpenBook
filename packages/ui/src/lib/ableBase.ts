@@ -7,7 +7,6 @@ export type AbleAppearance = {
   dark: boolean;
   keepHairline: boolean;
   paper: boolean;
-  scaleRadii: boolean;
   sheetBackground?: string;
   more: boolean;
   colors: Record<keyof typeof ableTokens.openbook.light, string>;
@@ -20,16 +19,15 @@ export function resolveAble(
   more = false,
 ): AbleAppearance | undefined {
   // Vite folds this branch at build time and drops the reference palette.
-  const scaleRadii = (import.meta.env.DEV || import.meta.env.VITE_ADS_CAPTURE === '1') && name === 'house';
-  if (!scaleRadii && name !== 'openbook' && name !== 'mix') return undefined;
-  const kit = scaleRadii ? houseTokens : ableTokens.openbook;
+  const house = (import.meta.env.DEV || import.meta.env.VITE_ADS_CAPTURE === '1') && name === 'house';
+  if (!house && name !== 'openbook' && name !== 'mix') return undefined;
+  const kit = house ? houseTokens : ableTokens.openbook;
   const colors = more ? kit[`${scheme}More`] : kit[scheme];
-  const paper = scheme === 'light' && !scaleRadii;
+  const paper = scheme === 'light' && !house;
   const keepPalette = name === 'mix' && scheme === 'dark';
   return {
     colors, radius: kit.radius, more, paper, keepPalette, dark: scheme === 'dark',
-    keepHairline: !scaleRadii && !more,
-    scaleRadii,
+    keepHairline: !house && !more,
     sheetBackground: paper || keepPalette ? undefined : colors.sidebarBackground,
   };
 }
@@ -42,7 +40,7 @@ export function ableBase(
 ): ThemeTokens {
   // Destructive is ink. Solid actions get a separate fill in applyAbleRoles.
   const controls = {
-    destructive: p.danger,
+    destructive: p.dangerText,
     destructiveForeground: dark ? base.destructiveForeground : p.onDanger,
     border: keepHairline ? base.border : p.border,
     input: p.controlBorder,

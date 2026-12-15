@@ -32,7 +32,7 @@ export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | un
  * Restore the previous inline values when leaving the preview. */
 export function applyAbleRoles(
   root: HTMLElement,
-  {scaleRadii, colors, radius, keepPalette, dark, more}: AbleAppearance,
+  {colors, radius, keepPalette, dark, more}: AbleAppearance,
   original: ThemeTokens,
   defaultAccent: boolean,
 ) {
@@ -40,15 +40,10 @@ export function applyAbleRoles(
     '--outline-border': more ? colors.border : original.input,
     '--switch-off': more ? colors.controlBorder : dark ? '0 0% 48%' : '0 0% 55%',
     '--danger-button': dark ? original.destructive : colors.danger,
+    '--radius-sm': radius.small,
     '--radius-md': radius.control,
-    // The OpenBook control is 6px. The app's base (8px), inline (4px),
-    // menu (8px) and dialog (12px) still come from the shared stylesheet.
-    ...(scaleRadii && {
-      '--radius': radius.control,
-      '--radius-sm': radius.small,
-      '--radius-lg': radius.large,
-      '--radius-xl': radius.xl,
-    }),
+    '--radius-lg': radius.large,
+    '--radius-xl': radius.xl,
     ...(!keepPalette && {
       '--placeholder-foreground': colors.placeholder,
       '--muted-foreground-strong': colors.secondaryLabel,

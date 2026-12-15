@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   applyAppearance,
+  composeAppearance,
   getTheme,
   normalizeAppearance,
   themes,
@@ -87,9 +88,12 @@ export function ThemeProvider({
   const able = useAbleAppearance(resolvedScheme);
   const theme = getTheme(appearance.themeId);
   React.useEffect(() => {
-    if (able) return applyAbleRoles(document.documentElement, able, theme[resolvedScheme], theme.id === DEFAULT_THEME_ID);
+    if (able) {
+      const original = composeAppearance(appearance, resolvedScheme);
+      return applyAbleRoles(document.documentElement, able, original, theme.id === DEFAULT_THEME_ID);
+    }
     return undefined;
-  }, [able, theme, resolvedScheme]);
+  }, [able, appearance, theme, resolvedScheme]);
 
   // Apply the composed appearance whenever the choice or resolved scheme changes.
   React.useEffect(() => {

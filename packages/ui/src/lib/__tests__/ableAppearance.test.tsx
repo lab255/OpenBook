@@ -26,8 +26,9 @@ describe('Able preview', () => {
     root.dataset.ads = 'openbook';
     await waitFor(() => expect(read('--primary')).toBe(ableTokens.openbook.light.accent));
     expect(read('--radius-md')).toBe('0.375rem');
-    expect(read('--radius-lg')).toBe('');
-    expect(read('--radius-xl')).toBe('');
+    expect(read('--radius-sm')).toBe('0.25rem');
+    expect(read('--radius-lg')).toBe('0.5rem');
+    expect(read('--radius-xl')).toBe('0.75rem');
     expect(read('--background')).toMatch(/ 100%$/);
     expect(read('--desk')).toBe(composeAppearance(DEFAULT_APPEARANCE, 'light').desk);
     expect(read('--color-sidebar-selection')).toBe(`hsl(${ableTokens.openbook.light.onAccentSubtle})`);
@@ -40,7 +41,7 @@ describe('Able preview', () => {
     expect(read('--placeholder-foreground')).toBe('');
     expect(read('--color-sidebar-selection-wash')).toContain(ableTokens.openbook.dark.onAccentSubtle);
     expect(read('--danger-button')).toBe(originalDark.destructive);
-    expect(read('--destructive')).toBe(ableTokens.openbook.dark.danger);
+    expect(read('--destructive')).toBe(ableTokens.openbook.dark.dangerText);
     expect(read('--outline-border')).not.toBe(read('--input'));
     expect(read('--switch-off')).not.toBe(read('--outline-border'));
     expect(read('--switch-off')).not.toBe(read('--input'));
@@ -53,6 +54,25 @@ describe('Able preview', () => {
     await waitFor(() => expect(root.style.cssText).toBe(original));
   });
 
+  it('takes quiet outlines from the composed global and page greys', async () => {
+    const root = document.documentElement;
+    root.dataset.ads = 'mix';
+    const {result} = renderHook(useTheme, {
+      wrapper: ({children}) => <ThemeProvider defaultColorMode="light">{children}</ThemeProvider>,
+    });
+    await waitFor(() => expect(result.current.able).toBeDefined());
+    for (const themeId of ['slate', 'graphite']) {
+      for (const interfaceIntensity of [2, 3] as const) {
+        const override = {themeId, interfaceIntensity};
+        act(() => result.current.setAppearance(override));
+        const input = composeAppearance({...DEFAULT_APPEARANCE, ...override}, 'light').input;
+        expect(root.style.getPropertyValue('--outline-border')).toBe(input);
+        const page = composePageAppearance(DEFAULT_APPEARANCE, override, 'light', result.current.able);
+        expect(page?.['--outline-border']).toBe(input);
+      }
+    }
+  });
+
   it('uses the light kit unchanged and preserves dark reading, chrome and action colours in mix', () => {
     expect(resolveAble('mix', 'light')).toEqual(resolveAble('openbook', 'light'));
     const mix = resolveAble('mix', 'dark')!;
@@ -61,7 +81,7 @@ describe('Able preview', () => {
         const opts = {...DEFAULT_APPEARANCE, themeId: theme.id, sidebar};
         const today = composeAppearance(opts, 'dark');
         const preview = composeAppearance(opts, 'dark', mix);
-        expect(preview).toEqual({...today, input: preview.input, destructive: mix.colors.danger});
+        expect(preview).toEqual({...today, input: preview.input, destructive: mix.colors.dangerText});
         expect(preview.input).not.toBe(today.input);
       }
     }

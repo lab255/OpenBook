@@ -622,6 +622,7 @@ export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark
     if (able) out['--color' + name.slice(1)] = `hsl(var(${name}))`;
   }
   if (able) {
+    out['--outline-border'] = able.more ? able.colors.border : composeAppearance(opts, scheme).input;
     out['--color-hover'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.2)' : 'hsl(var(--primary) / 0.1)';
     out['--color-hover-strong'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.25)' : 'hsl(var(--primary) / 0.15)';
   }
