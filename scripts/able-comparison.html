@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenBook · Kit review</title>
+<style>
+  * {box-sizing: border-box}
+  body {font: 14px/1.45 -apple-system,BlinkMacSystemFont, system-ui, sans-serif; margin: 0; background: #f4f3f1; color: #242120; --card: white; --rule: #d8d6d2; --ink: #5b5754; --blue: #1b67ac}
+  body.dark {background: #201f1e; color: #f2f2f1; --card: #302f2e; --rule: #52504e; --ink: #c0bbb7; --blue: #235f9d; color-scheme: dark}
+  header, footer, main {max-width: 1800px; margin: auto; padding: 12px 2vw}
+  header, nav, footer {display: flex; align-items: center; flex-wrap: wrap; gap: 10px}
+  header {border-bottom: 1px solid var(--rule)}
+  h1 {margin: 0 auto 0 0; font-size: 17px; font-weight: 630}
+  nav, select {border-radius: 8px; background: var(--card); border: 1px solid var(--rule); padding: 3px; gap: 2px}
+  button, select {font: inherit; color: inherit; cursor: pointer; font-weight: 530}
+  button {padding: 5px 12px; background: none; border: 0; border-radius: 5px}
+  button[aria-pressed=true] {background: var(--blue); color: white}
+  button:hover {box-shadow: inset 0 0 0 1px var(--ink)}
+  select {height: 38px; padding-inline: 10px}
+  main {display: flex; justify-content: center; gap: 1.25vw; padding-bottom: 0}
+  figure {margin: 0; min-width: 0; width: min(1280px, max(680px, calc((100vh - 204px)*1.4884)),100%)}
+  a {display: block; cursor: zoom-in}
+  dialog {padding: 0; border: 0; max-width: 96vw; max-height: 96vh}
+  dialog::backdrop {background: #121314be}
+  dialog img {width: 1280px; cursor: zoom-out}
+  img {display: block; width: 100%; height: auto; outline: 1px solid var(--rule)}
+  figcaption {margin: 6px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums}
+  span, b {white-space: nowrap}
+  footer {flex-direction: column; text-align: center; gap: 4px}
+  small {color: var(--ink); font-size: 12px}
+  @media (max-width: 900px) {
+    main {flex-wrap: wrap}
+    button {padding-inline: 8px}
+    h1 {width: 100%}
+  }
+</style>
+<header>
+  <h1>OpenBook · Kit review</h1>
+  <select aria-label="Surface">
+    <option value="document">Document and sidebar</option>
+    <option value="settings">Settings</option>
+    <option value="form">Connect to a library</option>
+    <option value="menu">Page actions</option>
+    <option value="palette">Command palette</option>
+    <option value="violet">Violet sidebar</option>
+  </select>
+  <nav aria-label="Kit">
+    <button value="today">Today</button>
+    <button value="openbook">OpenBook kit</button>
+    <button value="house">Able house</button>
+    <button value="all">All three</button>
+  </nav>
+  <nav aria-label="Scheme">
+    <button value="light">Light</button>
+    <button value="dark">Dark</button>
+  </nav>
+</header>
+<main aria-live="polite"></main>
+<dialog aria-label="Full size capture"></dialog>
+<footer>
+  <div></div>
+  <small>Chromium · 1280 × 860 · OpenBook components · Able {{revision}} · Click for actual size · Press 1–4 for kits and D for light or dark</small>
+</footer>
+<script type="application/json" id="captures">{{captures}}</script>
+<script>
+  const data = JSON.parse(document.querySelector('#captures').textContent);
+  const prompts = {
+    document: 'Compare the selected page, the contrast of long paragraphs and the empty checkboxes.',
+    settings: 'Compare the language field and search box against the lighter panel borders.',
+    form: 'Compare the icon and name outlines, URL focus glow and Connect label.',
+    menu: 'Check the top and bottom rows against the corners and the legibility of Move to trash.',
+    palette: 'Compare the prompt, group headings and the two highlighted rows.',
+    violet: 'Check the full sidebar, selection rail and checked fill against the document.',
+  };
+  const labels = {
+    body: 'Body', selected: 'Selected', rail: 'Rail', uncheckedEdge: 'Empty box', checkedEdge: 'Ticked fill',
+    language: 'English', selectEdge: 'Select edge', switch: 'Switch', name: 'Name', inputEdge: 'Input edge',
+    connect: 'Connect', buttonEdge: 'Button fill', label: 'Label', menuEdge: 'Panel line',
+    destructive: 'Move to trash', hint: 'Hint', searchEdge: 'Divider', heading: 'Heading',
+  };
+  const buttons = [...document.querySelectorAll('button')];
+  const select = document.querySelector('select');
+  const modal = document.querySelector('dialog');
+  modal.onclick = () => modal.close();
+  let kit = 'openbook';
+  let scheme = 'light';
+
+  function render() {
+    document.body.className = scheme;
+    for (const b of buttons) b.setAttribute('aria-pressed', b.value === kit || b.value === scheme);
+    document.querySelector('footer div').textContent = prompts[select.value];
+    const main = document.querySelector('main');
+    main.replaceChildren();
+    for (const b of buttons.slice(0, 3)) {
+      if (kit !== 'all' && b.value !== kit) continue;
+      const {image, ratios} = data[[select.value, scheme, b.value].join('-')];
+      const figure = document.createElement('figure');
+      const img = new Image(1280, 860);
+      img.src = image;
+      img.alt = [select.selectedOptions[0].text, scheme, b.textContent].join(', ');
+      const caption = document.createElement('figcaption');
+      const title = document.createElement('b');
+      title.textContent = b.textContent;
+      caption.append(title);
+      for (const [key, value] of Object.entries(ratios)) {
+        const span = document.createElement('span');
+        span.textContent = labels[key] + ' ' + value.toFixed(2) + ':1';
+        caption.append(span);
+      }
+      const link = document.createElement('a');
+      link.href = image;
+      link.title = 'View actual pixels';
+      link.onclick = event => {
+        event.preventDefault();
+        modal.replaceChildren(img.cloneNode(true));
+        modal.showModal();
+      };
+      link.append(img);
+      figure.append(link, caption);
+      main.append(figure);
+    }
+  }
+
+  buttons.forEach((button, index) => {
+    button.onclick = () => {
+      if (index < 4) kit = button.value;
+      else scheme = button.value;
+      render();
+    };
+  });
+  select.onchange = render;
+  document.onkeydown = event => {
+    if (modal.open || event.altKey || event.ctrlKey || event.metaKey || event.target === select) return;
+    if (/^[1-4]$/.test(event.key)) buttons[Number(event.key) - 1].click();
+    if (event.key.toLowerCase() === 'd') buttons[scheme === 'light' ? 5 : 4].click();
+  };
+  render();
+</script>
+</html>

@@ -51,6 +51,8 @@ Each number is a ratio to 1. Columns in each group run **Today / OpenBook / Hous
 
 Menu items and the palette search have no enclosing control strokes. Their nearest lines are structural hairlines against the inside surface. They stay below 3 in every version and must never be the only way to recognise a control. Today's default selected text and destructive action miss 4.5 in both schemes. Today's Violet checked fill misses 3 in dark. The new dark prompt has little margin.
 
+**Known upstream at 54acb93.** Able has reported insufficient text contrast on some hover, press and selection combinations involving accent-text, link, secondary-label, status text colours, fill-hover, fill-pressed and accent-subtle. The measured selected label and palette heading in both previews clear 4.5 in the captured states. The table does not exercise every interaction state. Keep the generated values intact and rerun the comparison on the next revision. The Today failures above predate Able.
+
 ## Running it
 
 Use Node 24 in the OpenBook worktree. Point DESIGN at the built `packages/design` directory from Able commit 54acb93, or its `dist` directory. The revision argument records provenance supplied by the caller. The generator imports the local build only. No registry, lockfile, Able stylesheet or runtime package is involved.
@@ -62,7 +64,15 @@ git diff --exit-code -- packages/ui/src/lib/ableTokens.gen.ts
 
 In the running app set `document.documentElement.dataset.ads = 'openbook'` or `'house'`. Remove it with `delete document.documentElement.dataset.ads`. No preference or sync field is created. ThemeProvider follows the same resolved mode that sets `.dark`, watches the attribute and listens for increased contrast. The app owns the choice even when the OS scheme disagrees.
 
-To reproduce with Playwright Chromium installed, set ADS1_DIR to a writable absolute path outside git and run from the repo root.
+For a refresh, pass the new source SHA in the generator command above. With Playwright Chromium installed, set ADS1_DIR to a fresh writable directory outside git. Run this [capture command](../../scripts/capture-able-comparison.mjs) from the repo root.
+
+```sh
+node scripts/capture-able-comparison.mjs "$ADS1_DIR"
+```
+
+It rebuilds the workspace libraries, runs the spec and writes the PNGs, JSON sidecars, offline comparison, `kits.txt` provenance and `contrast.md` table. The judgements in this document refer to 54acb93. Compare fresh results before carrying them forward.
+
+For a baseline or a diagnostic run against **already built** libraries, the underlying spec command is
 
 ```sh
 WATCHPACK_POLLING=true CI=1 SINGLE_PROCESS=1 OPENBOOK_WEB_PORT=3741 ADS1_DIR="$ADS1_DIR" \
@@ -174,10 +184,27 @@ for (const line of header.slice(1, 3)) {
     console.log(scheme, p.controlBorder, vars['--able-color-control-border'],
       engine.contrastRatio(engine.parseHex(p.onAccent), engine.parseHex(p.accent)))
   }
+  for (const scheme of ['light', 'dark']) {
+    const read = key => {
+      const value = vars['--able-color-' + key]
+      const pair = /^light-dark\((#\w+),\s*(#\w+)\)$/.exec(value)
+      return engine.parseHex(pair ? pair[scheme === 'light' ? 1 : 2] : value)
+    }
+    for (const [surface, fill, ink] of [
+      ['window', 'fill-hover', 'danger-text'],
+      ['window', 'fill-pressed', 'link'],
+      ['elevated', 'accent-subtle', 'link'],
+    ]) {
+      const base = engine.composite(read(surface + '-background'), read('window-background'))
+      const bg = engine.composite(read(fill), base)
+      console.log(scheme, surface, fill, ink, engine.contrastRatio(engine.composite(read(ink), bg), bg))
+    }
+  }
 }
 NODE
 ```
 
+- **Known upstream state contrast** — The last loop probes standard Able web tokens directly, independently of OpenBook's rendered controls. In the OpenBook kit, light danger-text over fill-hover on the window measures 4.494. Link over fill-pressed on the window measures 4.08 light and 3.77 dark. Link over accent-subtle on a dark elevated surface measures 3.45. The same dark pairs in house measure 3.80 and 3.50. Recheck these combinations after the planned upstream fix. No local correction to the source colours.
 - **Independent radii** — At radius 6, large and xl resolve to 0.75 and 1.125rem. Allow menu and dialog to resolve to 0.5 and 0.75rem independently. Already requested upstream.
 - **Explicit size and time steps** — With height 36 and speed 1.25, small is 1.8125rem and long is 280ms. Expose 1.75rem and 240ms overrides without perturbing the matching regular, short and medium values. Expose a normal tracking option for the 0.0022em friendly labels.
 - **Paper role** — Compare light window and control in the first kit. Only control is white. Model paper separately so content can sit above a warm desk while controls remain independently themeable.
