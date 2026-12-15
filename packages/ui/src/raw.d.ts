@@ -20,5 +20,5 @@ declare module '*?url&inline' {
 // wildcard module declarations would collide with the ones in this directory.
 interface ImportMeta {
   glob(pattern: string, options: {query: '?raw'; import: 'default'; eager: true}): Record<string, string>;
-  readonly env: {readonly MODE: string};
+  readonly env: {readonly MODE: string; readonly DEV: boolean; readonly VITE_ADS_CAPTURE?: string};
 }
