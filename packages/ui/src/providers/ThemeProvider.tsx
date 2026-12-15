@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   applyAppearance,
+  getTheme,
   normalizeAppearance,
   themes,
   DEFAULT_THEME_ID,
@@ -8,6 +9,8 @@ import {
   type AppearanceOptions,
   type Theme,
 } from '@/lib/themes';
+import {applyAbleRoles, useAbleAppearance, type AbleAppearance} from '@/lib/ableAppearance';
+import ableFields from '@/lib/ableFields.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 
@@ -21,6 +24,7 @@ export type ThemeProviderProps = {
 }
 
 type ThemeProviderState = {
+  able?: AbleAppearance;
   colorScheme: ColorScheme;
   mode: ColorMode;
   setMode: (theme: ColorMode) => void;
@@ -80,15 +84,22 @@ export function ThemeProvider({
 
   const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : (mode as ColorScheme);
 
+  const able = useAbleAppearance(resolvedScheme);
+  const defaultAccent = getTheme(appearance.themeId).id === DEFAULT_THEME_ID;
+  React.useEffect(() => {
+    if (able) return applyAbleRoles(document.documentElement, able, defaultAccent);
+    return undefined;
+  }, [able, defaultAccent]);
+
   // Apply the composed appearance whenever the choice or resolved scheme changes.
   React.useEffect(() => {
-    applyAppearance(appearance, resolvedScheme);
+    applyAppearance(appearance, resolvedScheme, document.documentElement, able);
     // Data-colour palette (tags, charts, status lights) as CSS vars, for the
     // user's chosen scheme (OB-379). The `.dark` chip flip in the emitted CSS
     // follows the root `.dark` class below. Concrete-hex surfaces (charts, map
     // pins) read the scheme via the DataSchemeProvider instead.
     applyDataColors(appearance.dataColors);
-  }, [appearance, resolvedScheme]);
+  }, [appearance, resolvedScheme, able]);
 
   // Overlay blur is a global, scheme-independent preference: drive a single CSS
   // var that the dialog/search overlays read (default 0 = no blur).
@@ -137,6 +148,7 @@ export function ThemeProvider({
   }, []);
 
   const value: ThemeProviderState = {
+    able,
     mode,
     colorScheme: resolvedScheme,
     setMode: (theme: ColorMode) => {
@@ -152,6 +164,7 @@ export function ThemeProvider({
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>
+      {able && <style>{ableFields}</style>}
       <DataSchemeProvider value={appearance.dataColors}>{children}</DataSchemeProvider>
     </ThemeProviderContext.Provider>
   );

@@ -24,11 +24,11 @@ import {AccentPicker, Field, LevelPicker, Segmented} from './AppearanceControls'
  * so the override recolors the page content while the app chrome stays global.
  */
 export function usePageThemeStyle(pageId: string): CSSProperties | undefined {
-  const {appearance, colorScheme} = useTheme();
+  const {appearance, colorScheme, able} = useTheme();
   const override = usePageTheme(pageId);
   return useMemo(
-    () => composePageAppearance(appearance, override, colorScheme) as CSSProperties | undefined,
-    [appearance, override, colorScheme],
+    () => composePageAppearance(appearance, override, colorScheme, able) as CSSProperties | undefined,
+    [appearance, override, colorScheme, able],
   );
 }
 
@@ -151,6 +151,7 @@ function TypefacePicker({value, onChange}: {value: string | undefined; onChange:
  */
 function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark'}) {
   const {t} = useTranslation();
+  const {able} = useTheme();
   const apply = (preset: PageThemePreset): void => {
     writePageTheme(pageId, preset.override); // an empty override clears (= follow app)
     writePageFonts(pageId, preset.fonts);
@@ -160,7 +161,7 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
     <div className="grid grid-cols-3 gap-2">
       {PAGE_THEME_PRESETS.map((preset) => {
         const accent = getTheme(preset.override.themeId ?? 'default');
-        const swatch = (scheme === 'dark' ? accent.dark : accent.light).primary;
+        const swatch = able && accent.id === 'default' ? able.colors.accent : accent[scheme].primary;
         const wash = preset.cover?.kind === 'gradient' ? preset.cover.css : `hsl(${swatch} / 0.14)`;
         return (
           <button

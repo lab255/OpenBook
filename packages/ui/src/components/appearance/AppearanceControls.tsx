@@ -1,8 +1,8 @@
 import {type ComponentType, type ReactNode} from 'react';
 import {CheckIcon} from '@radix-ui/react-icons';
 import {cn} from '@/lib/utils';
-import {useTranslation} from '@/providers';
-import {themes, type AccentGroup, type Level} from '@/lib/themes';
+import {useTheme, useTranslation} from '@/providers';
+import {DEFAULT_THEME_ID, themes, type AccentGroup, type Level} from '@/lib/themes';
 import type {TKey} from '@/i18n';
 
 const SELECTED_OPTION = 'border-primary bg-primary text-primary-foreground';
@@ -69,6 +69,7 @@ export function AccentPicker({
   scheme: 'light' | 'dark';
 }) {
   const {t} = useTranslation();
+  const {able} = useTheme();
   return (
     <div className="flex flex-col gap-3">
       {GROUP_ORDER.map((group) => {
@@ -81,7 +82,9 @@ export function AccentPicker({
             </span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {group_themes.map((theme) => {
-                const tokens = scheme === 'dark' ? theme.dark : theme.light;
+                const tokens = able && theme.id === DEFAULT_THEME_ID
+                  ? {primary: able.colors.accent, primaryForeground: able.colors.onAccent}
+                  : theme[scheme];
                 const active = theme.id === value;
                 return (
                   <button
