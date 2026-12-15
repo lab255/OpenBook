@@ -8,8 +8,8 @@ import {pathToFileURL} from 'node:url';
 
 // Replace this pair together only after verifying the new upstream build.
 const approved = {
-  revision: '54acb93',
-  sha256: 'c418f0fa01161eaf5a1e0d384ee702c9da81b700269cae3f15496159a2917ae8',
+  revision: '219941af38554b7a36d8cf9d17d278a369fe528f',
+  sha256: 'fd88665079f9fd98fdbed3e32ce5c8a953d0c40675ece61e1ca6ab311910cb05',
 };
 
 const [dir, revision] = process.argv.slice(2);
@@ -30,64 +30,45 @@ for (const file of files.map(name => name.split(sep).join('/')).sort()) {
 }
 const digest = hash.digest('hex');
 if (digest !== approved.sha256) throw new Error(`Unapproved build for ${revision}. Computed SHA-256 ${digest}`);
-const {createKit, buildTokens, engine} = await import(pathToFileURL(entry));
+const {createKit, buildTokens, kitColors, hslChannels} = await import(pathToFileURL(entry));
 
 const house = {language: 'friendly', purpose: 'product', relief: 'flat'};
 const openbook = {
   ...house,
   name: 'OpenBook',
   accent: '#1c79c4',
-  radius: 6,
+  radius: {small: 4, control: 6, large: 8, xl: 12},
   web: {emphasis: 'crisp'},
   focusRing: {width: 2},
   neutral: {hue: 75, chroma: 0.006, contrast: 0.5},
-  controlHeight: 36,
-  motion: {speed: 1.25},
+  controlHeight: {small: 28, regular: 36, large: 44},
+  motion: {short: 80, medium: 160, long: 240},
+  press: 'none',
 };
 
-// CSS hsl() channels, with enough precision to round-trip 8-bit sRGB.
-function channels({r, g, b, a}) {
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
-  const h = !d ? 0 : max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  const s = !d ? 0 : d / (255 - Math.abs(max + min - 255));
-  const round = n => Number(n.toFixed(4));
-  const triple = `${round((h * 60 + 360) % 360)} ${round(s * 100)}% ${round((max + min) / 5.1)}%`;
-  return a === 255 ? triple : `${triple} / ${round(a / 255)}`;
-}
-
-function palette(vars, scheme) {
-  // Read the web set, including its derived control border and on-colours.
-  // Fail loudly if a future release changes the representation.
-  function color(role) {
-    const value = vars['--able-color-' + role];
-    const pair = /^light-dark\((#\w+),\s*(#\w+)\)$/.exec(value);
-    const hex = pair ? pair[scheme === 'light' ? 1 : 2] : value;
-    if (!/^#[\da-f]{6}([\da-f]{2})?$/i.test(hex)) throw new Error(`Unexpected ${role}: ${value}`);
-    return engine.parseHex(hex);
-  }
-  const window = color('window-background');
+function palette(colors, scheme) {
+  const over = colors['window-background'][scheme].hex;
   const roles = [
     'window-background', 'control-background', 'elevated-background', 'sidebar-background',
     'label', 'secondary-label', 'placeholder', 'accent', 'on-accent', 'accent-subtle',
-    'on-accent-subtle', 'focus-ring', 'danger', 'on-danger', 'border', 'control-border',
+    'on-accent-subtle', 'focus-ring', 'danger', 'danger-text', 'on-danger', 'border', 'control-border',
     'fill-hover', 'fill-pressed', 'scrim',
   ];
   return Object.fromEntries(roles.map(role => {
-    const c = color(role);
     // Only scrim owns its alpha. Consumers may add /opacity to any other role.
-    const opaque = c.a === 255 || role === 'scrim' ? c : engine.composite(c, window);
+    const value = hslChannels(colors[role][scheme].hex, role === 'scrim' ? {} : {over});
     // Kebab-case role names can be mistaken for utilities by Tailwind's
     // source scanner, adding unrequested CSS to the standalone viewer.
     const key = role.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    return [key, channels(opaque)];
+    return [key, value];
   }));
 }
 
 function generate(options) {
-  const {vars, highContrastVars} = buildTokens(createKit(options));
-  const high = {...vars, ...highContrastVars};
+  const kit = createKit(options);
+  const {vars} = buildTokens(kit);
+  const standard = kitColors(kit);
+  const high = kitColors(kit, {contrast: 'more'});
   const radius = Object.fromEntries(['small', 'control', 'large', 'xl'].map(key => {
     const value = vars['--able-radius-' + key];
     if (!value) throw new Error('Missing radius ' + key);
@@ -95,7 +76,7 @@ function generate(options) {
   }));
   return {
     radius,
-    light: palette(vars, 'light'), dark: palette(vars, 'dark'),
+    light: palette(standard, 'light'), dark: palette(standard, 'dark'),
     lightMore: palette(high, 'light'), darkMore: palette(high, 'dark'),
   };
 }
