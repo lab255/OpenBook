@@ -28,6 +28,7 @@
  * `--radius` is intentionally not themed (it's part of the brand geometry).
  */
 import {DATA_COLOR_SCHEMES, DEFAULT_DATA_COLOR_SCHEME, type DataColorScheme} from '@book.dev/sdk';
+import {ableBase, type AbleAppearance} from './ableBase';
 
 /** One palette: every themable token as an `H S% L%` triple (no `hsl(...)`). */
 export interface ThemeTokens {
@@ -509,25 +510,33 @@ const SHEET_LIGHT_OVERRIDES: Record<string, {l?: number; ink?: boolean}> = {
  * color scheme. Pure (no DOM) so it powers both the global apply and the inline
  * per-page style, and is unit-testable.
  */
-export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'dark'): ThemeTokens {
+export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'dark', able?: AbleAppearance): ThemeTokens {
   const theme = getTheme(opts.themeId);
-  const base = scheme === 'dark' ? theme.dark : theme.light;
+  const palette = scheme === 'dark' ? theme.dark : theme.light;
+  const base = able ? ableBase(palette, able, theme.id === DEFAULT_THEME_ID) : palette;
   const tokens: ThemeTokens = {...base};
 
   const accentHue = hueOf(base.primary);
   // The neutral temperature now rides on the accent theme (gray accents set it;
   // coloured accents keep the warm-minimal brand).
   const family = theme.neutral ?? 'warm';
-  const familyHue = FAMILY_HUE[family];
+  // Preserve the kit's own hue unless the theme explicitly chooses a family.
+  // Some derived fills round to gray. Borrow the kit's secondary ink tint
+  // there so the intensity controls still have a continuous range.
+  const tint = able && !able.keepPalette ? parseHsl(able.colors.secondaryLabel) : undefined;
+  const familyHue = theme.neutral || !tint ? FAMILY_HUE[family] : tint.h;
   const gray = family === 'neutral';
+  const surfaceHue = (c: Hsl) => (gray || (tint && !theme.neutral && c.s)) ? c.h : familyHue;
   const tintFloor = (scheme === 'dark' ? TINT_FLOOR_DARK : TINT_FLOOR_LIGHT)[opts.interfaceIntensity];
 
   // Neutral surfaces: keep their base lightness, restyle hue + saturation.
   for (const key of NEUTRAL_KEYS) {
     const c = parseHsl(base[key]);
     const weight = SURFACE_WEIGHT[key];
-    const sat = gray ? 0 : Math.max(c.s * TINT_MUL[opts.interfaceIntensity], tintFloor * weight);
-    const hue = gray ? c.h : familyHue;
+    const keepHairline = able?.keepHairline && key === 'border';
+    const saturation = c.s || (tint && !keepHairline ? tint.s * weight : 0);
+    const hue = keepHairline && !gray ? FAMILY_HUE[family] : surfaceHue(c);
+    const sat = gray ? 0 : Math.max(saturation * TINT_MUL[opts.interfaceIntensity], tintFloor * weight);
     tokens[key] = toTriple({h: hue, s: sat, l: c.l});
   }
 
@@ -536,9 +545,9 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
   {
     const c = parseHsl(base.accent);
     const accentFloor = (scheme === 'dark' ? ACCENT_FLOOR_DARK : ACCENT_FLOOR_LIGHT)[opts.controlIntensity];
-    const sat = gray ? 0 : Math.max(c.s * ACCENT_MUL[opts.controlIntensity], accentFloor);
-    const hue = gray ? c.h : familyHue;
-    tokens.accent = toTriple({h: hue, s: sat, l: c.l});
+    const saturation = c.s || tint?.s || 0;
+    const sat = gray ? 0 : Math.max(saturation * ACCENT_MUL[opts.controlIntensity], accentFloor);
+    tokens.accent = toTriple({h: surfaceHue(c), s: sat, l: c.l});
   }
 
   // Optional page-canvas tint (per-page background). Only the canvas surfaces
@@ -561,6 +570,12 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
       scheme === 'dark'
         ? {h: 24, s1: 6, l1: 15.5, s2: 5, l2: 18.5}
         : {h: accentHue, s1: 42, l1: 96, s2: 50, l2: 90.5};
+    if (able?.sheetBackground) {
+      const lightness = parseHsl(able.sheetBackground).l;
+      sheet.l2 += lightness - sheet.l1;
+      sheet.l1 = lightness;
+      if (scheme === 'dark') sheet.h = familyHue;
+    }
     const mul = TINT_MUL[opts.interfaceIntensity];
     tokens.sheet1 = toTriple({h: sheet.h, s: gray ? 0 : sheet.s1 * mul, l: sheet.l1});
     tokens.sheet2 = toTriple({h: sheet.h, s: gray ? 0 : sheet.s2 * mul, l: sheet.l2});
@@ -580,7 +595,7 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
     // The primary verbatim, with the audited per-theme escape hatches.
     const p = parseHsl(base.primary);
     const override = SHEET_LIGHT_OVERRIDES[theme.id] ?? {};
-    const l = override.l ?? p.l;
+    const l = able && theme.id === DEFAULT_THEME_ID ? p.l : override.l ?? p.l;
     tokens.sheet1 = toTriple({h: p.h, s: p.s, l});
     tokens.sheet2 = toTriple({h: p.h, s: Math.min(p.s + 4, 100), l: l - 6});
     const fg = override.ink ? toTriple({h: p.h, s: 55, l: 15}) : base.primaryForeground;
@@ -596,10 +611,21 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
 const cssVar = (key: string): string => `--${key.replace(/([A-Z0-9])/g, '-$1').toLowerCase()}`;
 
 /** A composed appearance as a CSS-variable map, for use as an inline `style`. */
-export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark'): Record<string, string> {
-  const tokens = composeAppearance(opts, scheme);
+export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark', able?: AbleAppearance): Record<string, string> {
+  const tokens = composeAppearance(opts, scheme, able);
   const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(tokens)) out[cssVar(key)] = value;
+  for (const [key, value] of Object.entries(tokens)) {
+    const name = cssVar(key);
+    out[name] = value;
+    // Tailwind aliases resolve where declared. Rebind them on the page too
+    // so bg-primary and hsl(var(--primary)) see the same local override.
+    if (able) out['--color' + name.slice(1)] = `hsl(var(${name}))`;
+  }
+  if (able) {
+    out['--outline-border'] = able.more ? able.colors.border : composeAppearance(opts, scheme).input;
+    out['--color-hover'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.2)' : 'hsl(var(--primary) / 0.1)';
+    out['--color-hover-strong'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.25)' : 'hsl(var(--primary) / 0.15)';
+  }
   return out;
 }
 
@@ -608,10 +634,11 @@ export function applyAppearance(
   opts: AppearanceOptions,
   scheme: 'light' | 'dark',
   target?: HTMLElement,
+  able?: AbleAppearance,
 ): void {
   const el = target ?? (typeof document === 'undefined' ? null : document.documentElement);
   if (!el) return;
-  const tokens = composeAppearance(opts, scheme);
+  const tokens = composeAppearance(opts, scheme, able);
   for (const [key, value] of Object.entries(tokens)) el.style.setProperty(cssVar(key), value);
   // Gate the accent-chrome CSS (index.css): the sidebar's foreground/hover token
   // remaps only apply under `[data-sidebar='accent']`.
