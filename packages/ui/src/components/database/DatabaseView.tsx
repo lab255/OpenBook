@@ -506,7 +506,7 @@ const GroupSummaryRow: React.FC<{
 }> = ({db, columns, rows, summaryOf}) => (
   // Summaries resolve against the rollup rows/properties (cross-database
   // rollups fold real foreign rows), same as the cells above them.
-  <tr className="bg-muted/10 text-xs text-muted-foreground/80">
+  <tr className="bg-muted/10 text-xs text-muted-foreground">
     <td className="px-2 py-1 align-middle tabular-nums">
       {summarizeColumn(rows, TITLE_PROPERTY_ID, summaryOf(TITLE_PROPERTY_ID), db.rollupProperties, db.rollupRows)}
     </td>

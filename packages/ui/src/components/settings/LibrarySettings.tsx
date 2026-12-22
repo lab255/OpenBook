@@ -139,7 +139,7 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
         <div className="flex items-center gap-2 pt-6">
           <LibraryStatusDot serverUrl={library.serverUrl} active={active} />
           {active ? (
-            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand">
+            <span className="rounded-full bg-brand/10 px-2 py-0.5 text-xs font-medium text-foreground">
               {t('librarySettings.active')}
             </span>
           ) : (

@@ -29,6 +29,7 @@
  */
 import {DATA_COLOR_SCHEMES, DEFAULT_DATA_COLOR_SCHEME, type DataColorScheme} from '@book.dev/sdk';
 import {ableBase, type AbleAppearance} from './ableBase';
+import {fillStates} from './fillStates';
 
 /** One palette: every themable token as an `H S% L%` triple (no `hsl(...)`). */
 export interface ThemeTokens {
@@ -613,7 +614,7 @@ const cssVar = (key: string): string => `--${key.replace(/([A-Z0-9])/g, '-$1').t
 /** A composed appearance as a CSS-variable map, for use as an inline `style`. */
 export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark', able?: AbleAppearance): Record<string, string> {
   const tokens = composeAppearance(opts, scheme, able);
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = primaryStates(tokens);
   for (const [key, value] of Object.entries(tokens)) {
     const name = cssVar(key);
     out[name] = value;
@@ -635,6 +636,12 @@ export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark
   return out;
 }
 
+/** Written wherever `--primary` is, so a page with its own accent gets its own states. */
+function primaryStates(tokens: ThemeTokens): Record<string, string> {
+  const {hover, press} = fillStates(tokens.primary, tokens.primaryForeground);
+  return {'--primary-hover': hover, '--primary-press': press};
+}
+
 /** Write a composed appearance onto an element (defaults to the document root). */
 export function applyAppearance(
   opts: AppearanceOptions,
@@ -646,6 +653,7 @@ export function applyAppearance(
   if (!el) return;
   const tokens = composeAppearance(opts, scheme, able);
   for (const [key, value] of Object.entries(tokens)) el.style.setProperty(cssVar(key), value);
+  for (const [name, value] of Object.entries(primaryStates(tokens))) el.style.setProperty(name, value);
   // Gate the accent-chrome CSS (index.css): the sidebar's foreground/hover token
   // remaps only apply under `[data-sidebar='accent']`.
   el.setAttribute('data-sidebar', opts.sidebar);

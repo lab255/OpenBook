@@ -168,7 +168,7 @@ export default function ExtensionsSettings() {
 
       <TrustedRegistries />
 
-      <p className="text-xs text-muted-foreground/70">{t('extensions.trustNote')}</p>
+      <p className="text-xs text-muted-foreground">{t('extensions.trustNote')}</p>
     </SettingsScreen>
   );
 }
@@ -319,7 +319,7 @@ const StoreSection: React.FC<{
               <Store className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">
                 <span className="text-sm font-medium">{store.name}</span>
-                <p className="truncate font-mono text-[11px] text-muted-foreground/70">{store.baseUrl}</p>
+                <p className="truncate font-mono text-[11px] text-muted-foreground">{store.baseUrl}</p>
                 {revocationFeedStatus(store.baseUrl).state !== 'fresh' && (
                   <p className={cn('mt-0.5 flex items-center gap-1 text-[11px]', STATUS_INK_CLASS.warn)} data-store-revocations-stale>
                     <TriangleAlert className="h-3 w-3" />
@@ -376,7 +376,7 @@ const StoreSection: React.FC<{
           <p className="text-xs text-muted-foreground">
             {pending.doc.name} · <span className="font-mono">{pending.baseUrl}</span>
           </p>
-          <div className="flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground/80">
+          <div className="flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground">
             <span>
               {t('extensions.storeNotaryFp')}: {pending.notaryFp ?? t('extensions.storeNoKey')}
             </span>
@@ -449,7 +449,7 @@ const StoreSection: React.FC<{
                       )}
                     </div>
                     {row.entry.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{row.entry.description}</p>}
-                    <p className="mt-0.5 text-[11px] text-muted-foreground/70">
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
                       {row.entry.id}
                       {row.entry.publisher ? ` · ${t('extensions.storeBy', {publisher: row.entry.publisher})}` : ''} · {t('extensions.storeVia', {store: row.store.name})}
                     </p>
@@ -630,7 +630,7 @@ const TrustedRegistries: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <p className="truncate font-mono text-[11px] text-muted-foreground/70">{registry.publicKey}</p>
+                <p className="truncate font-mono text-[11px] text-muted-foreground">{registry.publicKey}</p>
               </div>
               {!builtIn && (
                 <Button
@@ -756,7 +756,7 @@ const ExtensionCard: React.FC<{
           )}
         </div>
         {m.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{m.description}</p>}
-        <p className="mt-0.5 text-[11px] text-muted-foreground/70">
+        <p className="mt-0.5 text-[11px] text-muted-foreground">
           {m.id}
           {m.author ? ` · ${m.author}` : ''}
         </p>

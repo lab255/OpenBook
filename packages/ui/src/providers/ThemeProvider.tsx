@@ -17,6 +17,7 @@ import ableFields from '@/lib/ableFields.css?raw';
 import menuInk from '@/lib/menuInk.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
+import {useAppStates} from '@/lib/useAppStates';
 
 export type ColorScheme = 'light' | 'dark';
 export type ColorMode = ColorScheme | 'system';
@@ -80,6 +81,7 @@ export function ThemeProvider({
   storageKey = 'theme',
   ...props
 }: ThemeProviderProps) {
+  useAppStates();
   const [mode, setMode] = React.useState<ColorMode>(() => {
     return ((typeof window !== 'undefined' && localStorage.getItem(storageKey)) || defaultColorMode) as ColorScheme;
   });

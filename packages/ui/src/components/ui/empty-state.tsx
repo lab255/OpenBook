@@ -34,7 +34,7 @@ const EmptyState = React.forwardRef<HTMLDivElement, EmptyStateProps>(
     >
       {icon}
       <div className={cn("text-sm", variant === "panel" && "text-muted-foreground")}>{title}</div>
-      {hint && <div className="max-w-sm text-xs text-muted-foreground/70">{hint}</div>}
+      {hint && <div className={__OB_SAFE_EXPORT_VIEWER__ ? "max-w-sm text-xs text-muted-foreground/70" : "max-w-sm text-xs text-muted-foreground"}>{hint}</div>}
       {action}
     </div>
   )

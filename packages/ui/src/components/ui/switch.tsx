@@ -17,7 +17,9 @@ const Switch = React.forwardRef<
   >
     <SwitchPrimitives.Thumb
       className={cn(
-        "pointer-events-none block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform duration-(--motion-base) ease-spring data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0"
+        __OB_SAFE_EXPORT_VIEWER__
+          ? "pointer-events-none block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform duration-(--motion-base) ease-spring data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0"
+          : "pointer-events-none block h-4 w-4 rounded-full bg-background shadow-lg ring-0 transition-transform duration-(--motion-base) ease-out-soft data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0"
       )}
     />
   </SwitchPrimitives.Root>

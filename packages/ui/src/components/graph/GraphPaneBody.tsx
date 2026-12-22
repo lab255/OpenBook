@@ -401,7 +401,7 @@ export function GraphPaneBody() {
           >
             <Network className="h-6 w-6 text-muted-foreground/50" aria-hidden />
             <p className="text-sm text-muted-foreground">{loading ? t('graph.loading') : t('graph.empty')}</p>
-            {!loading && <p className="max-w-xs text-xs text-muted-foreground/70">{t('graph.emptyHint')}</p>}
+            {!loading && <p className="max-w-xs text-xs text-muted-foreground">{t('graph.emptyHint')}</p>}
           </div>
         ) : (
           <ContextMenu onOpenChange={(open) => !open && setMenuNode(null)}>

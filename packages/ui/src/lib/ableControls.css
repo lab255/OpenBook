@@ -11,15 +11,22 @@
   --color-destructive: hsl(var(--danger-button));
 }
 
-/* Preserve the 36 × 20 target. Leave the outline to the editor's keyboard
-   ring on focus. Settings draws its own keyboard ring with a shadow. */
+/* Preserve the 36 × 20 target. The track edge is its own layer, because both
+   keyboard rings replace the outline: the editor's ring is an outline too. */
 @media (forced-colors: none) {
   :root[data-ads] [role='switch'][aria-checked='false'] {
+    position: relative;
     background-color: transparent;
-    &:not(:focus-visible) {
-      outline: 1px solid hsl(var(--switch-off));
-      outline-offset: -1px;
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border: 1px solid hsl(var(--switch-off));
+      border-radius: 9999px;
+      pointer-events: none;
     }
+    /* Settings' switch has a 2px transparent border. Cover it. */
+    &.border-2::after { inset: -2px; }
     & > span {
       /* Inset the ink without moving or resizing the 16px thumb. */
       border: 1px solid transparent;
@@ -27,5 +34,19 @@
       background-color: hsl(var(--switch-off));
       box-shadow: none;
     }
+  }
+}
+
+/* With increased contrast the resting edge is already dark, so a new border
+   colour alone does not show focus. */
+@media (prefers-contrast: more) and (forced-colors: none) {
+  :root[data-ads] :is(
+    .obe-kit-name, .obe-kit-num, .obe-kit-options, .obe-kit-select, .obe-kit-textinput, .obe-kit-searchtrigger, .obe-ui-field,
+    .obe-form-field :is(input:not([type='checkbox']):not([type='range']), select, textarea)
+  ):focus-visible,
+  :root[data-ads] :is(.obe-kit-stepper, .obe-kit-tags):focus-within {
+    border-color: hsl(var(--ring));
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
   }
 }

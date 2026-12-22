@@ -79,7 +79,7 @@ export function LastEditedBy({
   return (
     <span
       data-page-header-item="last-edited"
-      className={cn('inline-flex min-w-0 shrink items-center gap-1 px-1 text-xs text-muted-foreground/80', className)}
+      className={cn('inline-flex min-w-0 shrink items-center gap-1 px-1 text-xs text-muted-foreground', className)}
       title={full}
     >
       <History className="h-3.5 w-3.5" aria-hidden />
