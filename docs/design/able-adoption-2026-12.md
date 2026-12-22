@@ -1,6 +1,10 @@
 # Able in OpenBook · December 2026
 
-**Owner decision · 2026-12-22.** Use Mix (`data-ads="mix"`) with today's field borders at rest and on hover in both schemes. The kit edges felt too strong. OpenBook and House retain them for comparison. With increased contrast, all three previews use the kit borders. The bridge stays opt-in.
+**Owner decisions · 2026-12-22.** Use Mix (`data-ads="mix"`). The bridge stays opt-in.
+
+- **Field borders.** Keep today's edges at rest and on hover in both schemes. The kit edges felt too strong. OpenBook and House retain them for comparison. With increased contrast, all three previews use the kit borders.
+- **Off switch.** Keep the hollow track in Mix for both Settings and the editor.
+- **Named accents.** Keep today's accent colours and button text colours, including combinations with weak contrast such as Teal.
 
 Mix takes the OpenBook light colours and keeps today's dark page, sidebar, text and button colours. In dark mode it brings over danger ink and an adjusted default-blue page selection. The document stays at 10.545:1 for reading, the selected title reaches 5.26:1 (5.20:1 hovered) and the wash reaches 1.35:1 against today's sidebar.
 
@@ -10,7 +14,7 @@ Open **comparison.html** in the accompanying `ads-mix-borders-captures` director
 
 - **Start with Document.** Compare Mix with Today for the selection, then with the full kit for the glare from long paragraphs. In default light mode the area surrounding the white page is cool blue-grey (#f1f5f9). The warm neutral settings in the kit describe a different layer.
 - **Check General and Profile.** Language and Name keep today's edges. Upload and the avatar picker keep their quiet outlines. The hollow off switch has a neutral track and a thumb at left, with a thinner stroke than the solid on state.
-- **Look at Teal before judging accents.** The selected-page fix applies **only to the default accent** on the standard sidebar. Teal's filled action has poor label contrast in both schemes. Changing the ink on named accents needs a separate owner decision. Violet tests the full-colour sidebar only.
+- **Compare Teal with Today.** The Add a reader label stays at 2.98:1 in light and 2.12:1 in dark. The selected-page fix applies **only to the default accent** on the standard sidebar. Violet tests the full-colour sidebar only.
 
 ### Two dark regressions fixed after the first review
 
@@ -90,7 +94,7 @@ These resting ratios come from isolated Chromium probes on the default page and 
 
 Menu items and the palette search have no enclosing control strokes. Their nearest lines are structural hairlines against the inside surface. They stay below 3 in every version and must never be the only way to recognise a control. Today's default selected text and destructive action miss 4.5 in both schemes. Today's Violet checked fill misses 3 in dark. The full dark kit prompt has little margin. Mix keeps today’s dark prompt.
 
-**Remaining interaction failures.** The new raw Able palette clears the upstream state checks below. OpenBook's [button](../../packages/ui/src/components/ui/button.tsx) still uses `hover:bg-primary/90`. Hover Connect in the light form and the label drops from 4.58 to 3.89 in Today, OpenBook and Mix. House drops to 4.35 in dark. Review an opaque, contrast-tested hover fill before adopting controls. Named accent failures remain a separate decision. In dark Mix the trash action clears 4.5 even on hover, with little margin.
+**Remaining interaction failures.** The new raw Able palette clears the upstream state checks below. OpenBook's [button](../../packages/ui/src/components/ui/button.tsx) still uses `hover:bg-primary/90`. Hover Connect in the light form and the label drops from 4.58 to 3.89 in Today, OpenBook and Mix. House drops to 4.35 in dark. Review an opaque, contrast-tested hover fill for the default accent before adopting controls. In dark Mix the trash action clears 4.5 even on hover, with little margin.
 
 **Field checks.** In both schemes the Chromium spec compares the computed border colour of 17 controls in Mix and Today at rest and on hover. These include the native checkbox, the todo, the combobox trigger, all seven editor field classes, live form inputs and the plugin field. It also changes the contrast preference while the app is running and checks the kit colour, the checkbox outline and the rendered field contrast in each preview.
 
@@ -210,7 +214,7 @@ Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup
 
 1. **Regenerate after Able’s contrast fix.** Completed at 219941a, with all eight scenes in both schemes and new interaction probes.
 2. **Separate the shared roles.** Keep field and outline borders, off track, menu divider, danger ink and fill, and selected-page ink and wash independent. This trial exercises those roles behind the flag.
-3. **Ship approved colours through existing OpenBook controls for every accent.** Decide the policy for weak combinations first. Cover reset, sync, system mode, both sidebars, page overrides and data colours. Recheck focus, disabled, invalid, pressed and pending states, zoom, forced colours, screen readers, narrow windows, RTL and dense code, tables and callouts.
+3. **Ship approved colours through existing OpenBook controls for every accent.** Preserve each named accent and its button text colour, even when contrast is weak. Cover reset, sync, system mode, both sidebars, page overrides and data colours. Recheck focus, disabled, invalid, pressed and pending states, zoom, forced colours, screen readers, narrow windows, RTL and dense code, tables and callouts.
 4. **Map OpenBook into Able.** Component work from this step onward waits for the npm release of `@able.online/design`. The current bridge only carries Able values into OpenBook. Prove the reverse mapping on one Able button with the preview off, all accents, both modes, page overrides and portals.
 5. **Move simple controls.** Start with badge and skeleton, then button, icon button, label and text field behind existing signatures. Verify refs, names, keyboard submission and validation. Retain the hollow off track when moving Switch.
 6. **Move complete overlay flows.** Start with a standalone tooltip or popover, then a whole menu family, then a dialog with its internal selects and menus. Keep each flow on one overlay library. React Aria and Radix nesting is unproven in both directions. Test Escape one level at a time, outside press, focus return, inert siblings, scroll lock, portal colour, stacking and rapid reopen. Treat the palette and toast region separately.
