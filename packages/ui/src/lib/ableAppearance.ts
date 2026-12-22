@@ -32,11 +32,12 @@ export function useAbleAppearance(scheme: 'light' | 'dark'): AbleAppearance | un
  * Restore the previous inline values when leaving the preview. */
 export function applyAbleRoles(
   root: HTMLElement,
-  {colors, radius, keepPalette, dark, more}: AbleAppearance,
+  {colors, radius, keepPalette, keepFieldEdges, dark, more}: AbleAppearance,
   original: ThemeTokens,
   defaultAccent: boolean,
 ) {
   const roles = {
+    ...(keepFieldEdges && {'--field-ink': original.foreground}),
     '--outline-border': more ? colors.border : original.input,
     '--switch-off': more ? colors.controlBorder : dark ? '0 0% 48%' : '0 0% 55%',
     '--danger-button': dark ? original.destructive : colors.danger,

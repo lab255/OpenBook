@@ -1,0 +1,12 @@
+/* Keep the original ink where the edge follows the text colour. Native
+   checkboxes resolve to currentColor even with border-color set. */
+:root[data-ads='mix'] input[type='checkbox']:not(:checked, :indeterminate, :disabled, :focus-visible, [aria-invalid='true']) {
+  color: hsl(var(--field-ink));
+}
+
+:root[data-ads='mix'] .obe-kit-select:hover:not(:disabled, :focus, [aria-invalid='true']),
+:root[data-ads='mix'] .obe-form-field :is(
+  input:not([type='checkbox']):not([type='range']), textarea, select
+):hover:not(:disabled):not(:focus):not([aria-invalid='true']) {
+  border-color: hsl(var(--field-ink) / 0.2);
+}

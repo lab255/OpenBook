@@ -42,7 +42,8 @@ describe('Able preview', () => {
     expect(read('--color-sidebar-selection-wash')).toContain(ableTokens.openbook.dark.onAccentSubtle);
     expect(read('--danger-button')).toBe(originalDark.destructive);
     expect(read('--destructive')).toBe(ableTokens.openbook.dark.dangerText);
-    expect(read('--outline-border')).not.toBe(read('--input'));
+    expect(read('--input')).toBe(originalDark.input);
+    expect(read('--outline-border')).toBe(originalDark.input);
     expect(read('--switch-off')).not.toBe(read('--outline-border'));
     expect(read('--switch-off')).not.toBe(read('--input'));
     root.dataset.ads = 'house';
@@ -69,27 +70,43 @@ describe('Able preview', () => {
         expect(root.style.getPropertyValue('--outline-border')).toBe(input);
         const page = composePageAppearance(DEFAULT_APPEARANCE, override, 'light', result.current.able);
         expect(page?.['--outline-border']).toBe(input);
+        expect(page?.['--input']).toBe(input);
+        expect(page?.['--field-ink']).toBe(composeAppearance(DEFAULT_APPEARANCE, 'light').foreground);
       }
     }
   });
 
-  it('uses the light kit unchanged and preserves dark reading, chrome and action colours in mix', () => {
-    expect(resolveAble('mix', 'light')).toEqual(resolveAble('openbook', 'light'));
-    const mix = resolveAble('mix', 'dark')!;
-    for (const theme of themes) {
-      for (const sidebar of ['tinted', 'accent'] as const) {
-        const opts = {...DEFAULT_APPEARANCE, themeId: theme.id, sidebar};
-        const today = composeAppearance(opts, 'dark');
-        const preview = composeAppearance(opts, 'dark', mix);
-        expect(preview).toEqual({...today, input: preview.input, destructive: mix.colors.dangerText});
-        expect(preview.input).not.toBe(today.input);
+  for (const scheme of ['light', 'dark'] as const) {
+    it(`mix ${scheme} keeps today's field edges across themes and intensities`, () => {
+      const mix = resolveAble('mix', scheme)!;
+      const full = resolveAble('openbook', scheme);
+      for (const theme of themes) {
+        for (const sidebar of ['tinted', 'accent'] as const) {
+          for (const interfaceIntensity of [0, 1, 2, 3] as const) {
+            const opts = {...DEFAULT_APPEARANCE, themeId: theme.id, sidebar, interfaceIntensity};
+            const today = composeAppearance(opts, scheme);
+            const expected = scheme === 'light'
+              ? {...composeAppearance(opts, scheme, full), input: today.input}
+              : {...today, destructive: mix.colors.dangerText};
+            expect(composeAppearance(opts, scheme, mix)).toEqual(expected);
+          }
+        }
       }
+    });
+
+    for (const name of ['mix', 'openbook', 'house']) {
+      it(`${name} ${scheme} takes both kit borders with increased contrast`, () => {
+        const more = resolveAble(name, scheme, true)!;
+        const tokens = composeAppearance(DEFAULT_APPEARANCE, scheme, more);
+        const today = composeAppearance(DEFAULT_APPEARANCE, scheme);
+        const lightness = (value: string) => parseFloat(value.split(' ')[2]);
+        expect(lightness(tokens.input)).toBeCloseTo(lightness(more.colors.controlBorder), 1);
+        expect(lightness(tokens.border)).toBeCloseTo(lightness(more.colors.border), 1);
+        expect(tokens.input).not.toBe(today.input);
+        expect(tokens.border).not.toBe(today.border);
+      });
     }
-    const more = resolveAble('mix', 'dark', true)!;
-    expect(more.keepHairline).toBe(false);
-    expect(composeAppearance(DEFAULT_APPEARANCE, 'dark', more).border)
-      .not.toBe(composeAppearance(DEFAULT_APPEARANCE, 'dark', mix).border);
-  });
+  }
 
   for (const name of ['openbook', 'house'] as const) {
     const kit = name === 'house' ? houseTokens : ableTokens.openbook;
@@ -97,13 +114,6 @@ describe('Able preview', () => {
       const p = kit[scheme];
       const preview = resolveAble(name, scheme)!;
 
-      it(`${name} ${scheme} uses kit borders with increased contrast`, () => {
-        const more = resolveAble(name, scheme, true)!;
-        const tokens = composeAppearance(DEFAULT_APPEARANCE, scheme, more);
-        expect(more.keepHairline).toBe(false);
-        expect(parseFloat(tokens.border.split(' ')[2])).toBeCloseTo(parseFloat(more.colors.border.split(' ')[2]), 1);
-        expect(tokens.border).not.toBe(composeAppearance(DEFAULT_APPEARANCE, scheme).border);
-      });
       it(`${name} ${scheme} keeps accent choices, sidebar modes and page scopes independent`, () => {
         for (const theme of themes) {
           const opts = {...DEFAULT_APPEARANCE, themeId: theme.id};

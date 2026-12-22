@@ -533,9 +533,9 @@ export function composeAppearance(opts: AppearanceOptions, scheme: 'light' | 'da
   for (const key of NEUTRAL_KEYS) {
     const c = parseHsl(base[key]);
     const weight = SURFACE_WEIGHT[key];
-    const keepHairline = able?.keepHairline && key === 'border';
-    const saturation = c.s || (tint && !keepHairline ? tint.s * weight : 0);
-    const hue = keepHairline && !gray ? FAMILY_HUE[family] : surfaceHue(c);
+    const keepEdge = (able?.keepHairline && key === 'border') || (able?.keepFieldEdges && key === 'input');
+    const saturation = c.s || (tint && !keepEdge ? tint.s * weight : 0);
+    const hue = keepEdge && !gray ? FAMILY_HUE[family] : surfaceHue(c);
     const sat = gray ? 0 : Math.max(saturation * TINT_MUL[opts.interfaceIntensity], tintFloor * weight);
     tokens[key] = toTriple({h: hue, s: sat, l: c.l});
   }
@@ -622,7 +622,13 @@ export function appearanceStyle(opts: AppearanceOptions, scheme: 'light' | 'dark
     if (able) out['--color' + name.slice(1)] = `hsl(var(${name}))`;
   }
   if (able) {
-    out['--outline-border'] = able.more ? able.colors.border : composeAppearance(opts, scheme).input;
+    if (able.more) {
+      out['--outline-border'] = able.colors.border;
+    } else {
+      const original = composeAppearance(opts, scheme);
+      out['--outline-border'] = original.input;
+      if (able.keepFieldEdges) out['--field-ink'] = original.foreground;
+    }
     out['--color-hover'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.2)' : 'hsl(var(--primary) / 0.1)';
     out['--color-hover-strong'] = scheme === 'dark' ? 'hsl(var(--primary) / 0.25)' : 'hsl(var(--primary) / 0.15)';
   }

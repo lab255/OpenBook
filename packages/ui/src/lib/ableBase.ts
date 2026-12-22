@@ -6,6 +6,7 @@ export type AbleAppearance = {
   keepPalette: boolean;
   dark: boolean;
   keepHairline: boolean;
+  keepFieldEdges: boolean;
   paper: boolean;
   sheetBackground?: string;
   more: boolean;
@@ -28,6 +29,7 @@ export function resolveAble(
   return {
     colors, radius: kit.radius, more, paper, keepPalette, dark: scheme === 'dark',
     keepHairline: !house && !more,
+    keepFieldEdges: name === 'mix' && !more,
     sheetBackground: paper || keepPalette ? undefined : colors.sidebarBackground,
   };
 }
@@ -35,7 +37,7 @@ export function resolveAble(
 /** Replace the base before OpenBook applies user choices, including page-local choices. */
 export function ableBase(
   base: ThemeTokens,
-  {paper, keepHairline, keepPalette, dark, colors: p}: AbleAppearance,
+  {paper, keepHairline, keepFieldEdges, keepPalette, dark, colors: p}: AbleAppearance,
   defaultAccent: boolean,
 ): ThemeTokens {
   // Destructive is ink. Solid actions get a separate fill in applyAbleRoles.
@@ -43,7 +45,7 @@ export function ableBase(
     destructive: p.dangerText,
     destructiveForeground: dark ? base.destructiveForeground : p.onDanger,
     border: keepHairline ? base.border : p.border,
-    input: p.controlBorder,
+    input: keepFieldEdges ? base.input : p.controlBorder,
   };
   if (keepPalette) return {...base, ...controls};
   return {
