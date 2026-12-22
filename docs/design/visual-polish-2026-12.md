@@ -8,6 +8,13 @@
 4. **Compact controls.** 28px with a mouse and 36px on touch. The pointer type decides (`pointer: coarse`), not the window width.
 5. **Mix off.** The changes apply with Mix off too, except the two that only exist in Mix: the off switch edge under a focus ring, and editor field focus under increased contrast.
 
+## Sidebar and page header
+
+- Everything in the sidebar starts 12px in: a 4px gutter, then 8px inside the row. That covers navigation, section headings, Favorites, Suggested, the first-run actions, the library switcher and the profile. Pages in the tree start further in, to leave room for the arrow, and line up whether or not they have subpages.
+- Section headings are 12px, medium weight and muted.
+- Page header buttons are `IconButton`s at 28px, or 36px on touch.
+- A menu closes before the dialog it opens.
+
 ## Control sizes
 
 Set a control's height with its `size` prop. A height class at the call site does not work: `tailwind-merge` does not know `h-control-lg`, so it keeps both classes and the 36px one wins. That is how #437 made compact controls grow. `controlSizes.test.ts` fails when a `Button` or `IconButton` gets a height class.

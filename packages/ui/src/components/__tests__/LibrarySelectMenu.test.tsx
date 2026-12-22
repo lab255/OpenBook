@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
+import {cleanup, createEvent, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import LibrarySelectMenu from '../LibrarySelectMenu';
 
 const library = {id: 'local', name: 'My Library', serverUrl: null, icon: '📚'};
@@ -48,6 +48,17 @@ describe('LibrarySelectMenu titlebar trigger', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(screen.getByText('Libraries')).toBeTruthy();
     expect(screen.getByText('Manage libraries')).toBeTruthy();
+  });
+
+  it('closes before Connect opens, and gets focus back when Connect closes', async () => {
+    render(<LibrarySelectMenu variant="titlebar" />);
+    const trigger = screen.getByRole('button', {name: /My Library/});
+    fireEvent.contextMenu(trigger);
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Connect to a library…'}));
+    const dialog = await screen.findByRole('dialog');
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.keyDown(dialog, {key: 'Escape'});
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it('removes the focused row with Delete and reveals its reserved action on row focus', () => {
