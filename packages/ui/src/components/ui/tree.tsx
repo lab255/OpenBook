@@ -345,7 +345,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
           // foreground at interface levels 0–1, so this stays correct there too.
           "group/row relative flex items-center mx-1 py-1 pr-1.5 rounded-md cursor-pointer text-sm text-sheet-1-foreground transition-colors hover:bg-hover",
           // The row a right-click menu belongs to stays lit while the menu is open.
-          isSelected ? SIDEBAR_SELECTED_ROW : "data-[state=open]:bg-hover",
+          isSelected ? SIDEBAR_SELECTED_ROW : "data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]",
           where === "inside" && "ring-2 ring-inset ring-[hsl(var(--sheet-1-foreground))] bg-hover",
           isDragged && "opacity-50",
         )}

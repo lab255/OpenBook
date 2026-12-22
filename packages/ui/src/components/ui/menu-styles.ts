@@ -6,6 +6,7 @@ import type {MenuDensity} from './menu-density';
  *
  * One fill per list: the travelling FluidHover fill means "Enter acts here" and
  * nothing else. Checked and current rows carry a mark, never a second fill.
+ * Marks use text ink, not the accent: some accents are too weak to read on white.
  */
 const VIEWER = __OB_SAFE_EXPORT_VIEWER__;
 
@@ -16,7 +17,7 @@ const ROW = 'relative flex cursor-pointer select-none items-center rounded-sm ou
 const ICON = '[&>svg]:shrink-0 [&>svg:first-child]:text-[var(--menu-icon,hsl(var(--muted-foreground)))]';
 
 // Secondary text needs more ink on the lit row: plain muted drops to 3.5:1 there in dark.
-const LIT = VIEWER ? '' : 'data-highlighted:[--color-muted-foreground:hsl(var(--foreground)/0.78)]';
+const LIT = VIEWER ? '' : 'data-highlighted:[--color-muted-foreground:hsl(var(--foreground)/0.88)]';
 
 const size = (density: MenuDensity): string =>
   density === 'compact' ? 'py-1 text-xs' : VIEWER ? 'py-1.5 text-sm' : 'min-h-control-sm py-1.5 text-sm leading-4';
@@ -30,7 +31,7 @@ export const menuSubTriggerRow = (density: MenuDensity): string =>
   `${ROW} px-2 ${VIEWER ? 'data-[state=open]:bg-hover-strong' : ICON} ${size(density)}`;
 
 /** Slot for the check, or for the row's own icon while it is unchecked. */
-export const MENU_MARK = `absolute left-2 flex items-center justify-center ${VIEWER ? 'h-3.5 w-3.5' : 'h-4 w-4 text-brand'}`;
+export const MENU_MARK = `absolute left-2 flex items-center justify-center ${VIEWER ? 'h-3.5 w-3.5' : 'h-4 w-4'}`;
 
 export const menuLabel = (density: MenuDensity): string => VIEWER
   ? `px-2 font-semibold ${density === 'compact' ? 'py-1 text-xs' : 'py-1.5 text-sm'}`

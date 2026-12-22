@@ -1,4 +1,4 @@
-import { FluidHover } from "./fluid-hover"
+import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
@@ -61,7 +61,7 @@ const ContextMenuSubContent = React.forwardRef<
         className
       )}
       {...props}
-    ><FluidHover surface="context" selector="[role^=menuitem]" />{children}</ContextMenuPrimitive.SubContent>
+    ><FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />{children}</ContextMenuPrimitive.SubContent>
   )
 })
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName
@@ -86,7 +86,7 @@ const ContextMenuContent = React.forwardRef<
           className
         )}
         {...props}
-      ><FluidHover surface="context" selector="[role^=menuitem]" />{children}</ContextMenuPrimitive.Content>
+      ><FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />{children}</ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 })

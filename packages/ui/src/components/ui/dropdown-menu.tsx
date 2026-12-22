@@ -1,4 +1,4 @@
-import {FluidHover} from "./fluid-hover"
+import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
@@ -68,7 +68,7 @@ const DropdownMenuSubContent = React.forwardRef<
         className
       )}
       {...props}
-    ><FluidHover surface="dropdown" selector="[role^=menuitem]" />{children}</DropdownMenuPrimitive.SubContent>
+    ><FluidHover surface="dropdown" selector="[role^=menuitem]" className={MENU_FILL} />{children}</DropdownMenuPrimitive.SubContent>
   )
 })
 DropdownMenuSubContent.displayName =
@@ -96,7 +96,7 @@ const DropdownMenuContent = React.forwardRef<
           className
         )}
         {...props}
-      ><FluidHover surface="dropdown" selector="[role^=menuitem]" />{children}</DropdownMenuPrimitive.Content>
+      ><FluidHover surface="dropdown" selector="[role^=menuitem]" className={MENU_FILL} />{children}</DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   )
 })
@@ -104,7 +104,7 @@ DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName
 
 export const menuItemClass = __OB_SAFE_EXPORT_VIEWER__
   ? "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-colors hover:bg-hover focus-visible:bg-hover"
-  : "relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-hover focus-visible:bg-hover"
+  : "relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-(--menu-fill) focus-visible:bg-(--menu-fill)"
 
 const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,

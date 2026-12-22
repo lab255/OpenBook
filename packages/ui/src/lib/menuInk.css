@@ -4,3 +4,8 @@
 :root.dark { --danger-ink: 4 86% 73%; }
 /* A preview kit already ships its own danger ink as --destructive. */
 :root[data-ads] { --danger-ink: var(--destructive); }
+/* The one fill in a menu, select or the palette. It is the only sign of what
+   Enter does, so it can't lean on the accent alone: a weak one (Teal, the
+   pastels) washes out on white. A little text ink underneath sets a floor. */
+:root { --menu-fill: color-mix(in srgb, hsl(var(--primary)) 10%, hsl(var(--foreground)) 5%); }
+:root.dark { --menu-fill: color-mix(in srgb, hsl(var(--primary)) 16%, hsl(var(--foreground)) 5%); }

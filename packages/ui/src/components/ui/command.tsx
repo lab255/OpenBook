@@ -1,4 +1,4 @@
-import {FluidHover} from "./fluid-hover"
+import {FluidHover, MENU_FILL} from "./fluid-hover"
 import * as React from "react"
 import { DialogProps } from "@radix-ui/react-dialog"
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
@@ -99,7 +99,7 @@ const CommandList = React.forwardRef<
     ref={ref}
     className={cn("relative isolate max-h-[300px] overflow-y-auto overflow-x-hidden", className)}
     {...props}
-  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' />{children}</CommandPrimitive.List>
+  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' className={MENU_FILL} />{children}</CommandPrimitive.List>
 ))
 
 CommandList.displayName = CommandPrimitive.List.displayName
@@ -187,7 +187,7 @@ const CommandItem = React.forwardRef<
         // rows use the small ladder step, without clipping multi-line content.
         __OB_SAFE_EXPORT_VIEWER__
           ? "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none"
-          : "aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.78)] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none",
+          : "aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.88)] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none",
         className
       )}
     />

@@ -214,12 +214,12 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           )}
         </span>
         {active ? (
-          <CheckIcon className="h-4 w-4 shrink-0 text-brand" />
+          <CheckIcon className="h-4 w-4 shrink-0" />
         ) : row.local ? (
           <LibraryStatusDot serverUrl={ws.serverUrl} active={false} className="mr-1" />
         ) : blocked ? null : (
           // A synced library not connected here yet — a one-click connect.
-          <span className="shrink-0 text-xs font-medium text-brand">{t('library.connectFromAccount')}</span>
+          <span className="shrink-0 text-xs font-medium">{t('library.connectFromAccount')}</span>
         )}
         {canRemove && (
           // Keep the flex reservation on a non-interactive shell. The button's

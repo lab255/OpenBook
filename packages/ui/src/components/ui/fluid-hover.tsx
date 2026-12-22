@@ -3,6 +3,9 @@ import {LazyMotion, domAnimation, animate, useMotionValue, useReducedMotion} fro
 import * as m from 'motion/react-m';
 import {spring} from '@/lib/springs-lane';
 
+/** Fill for menus, selects and the palette (lib/menuInk.css); the viewer keeps the plain hover. */
+export const MENU_FILL = __OB_SAFE_EXPORT_VIEWER__ ? undefined : "bg-(--menu-fill)";
+
 /** One persistent object per surface; native focus/cmdk remain navigation owners. */
 export function FluidHover({surface, selector, selected, className = "bg-hover"}: {
   surface: string; selector: string; selected?: string; className?: string;
