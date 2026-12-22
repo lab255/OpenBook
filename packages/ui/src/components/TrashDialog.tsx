@@ -10,6 +10,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
+import {DANGER_OUTLINE} from '@/components/ui/danger-app-classes';
 import {Kbd, ShortcutTooltip} from '@/components/ui/kbd';
 import {ScrollArea} from '@/components/ui/scroll-area';
 import {useHud, useNavigation, useTranslation} from '@/providers';
@@ -84,7 +85,7 @@ export default function TrashDialog() {
             <Button
               variant="outline"
               size="sm"
-              className="text-destructive hover:text-destructive"
+              className={DANGER_OUTLINE}
               disabled={busy !== null}
               onClick={() => void emptyTrash()}
             >

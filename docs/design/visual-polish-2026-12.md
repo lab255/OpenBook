@@ -14,6 +14,7 @@
 - Section headings are 12px, medium weight and muted.
 - Page header buttons are `IconButton`s at 28px, or 36px on touch.
 - A menu closes before the dialog it opens.
+
 ## Hover, focus and text
 
 - A filled button gets darker or lighter on hover and press, always away from its label. Each step is at least 1.10:1, and label contrast rises. `lib/fillStates.ts` works the colours out for every accent.
@@ -23,8 +24,9 @@
 
 ## Databases
 
-- An empty view says whether search, filters or both hide its rows. Filters are named only if they really hide some.
-- The button clears exactly what the message names. Filters are saved on the view, so people who can't edit are only offered search.
+- An empty view says whether search, filters or both hide its rows, and how many. Filters are named only if they leave no rows on their own. If they let rows through, only the search is named and only those rows are counted.
+- The button clears exactly what the message names. Filters are saved on the view, so clearing them shows a toast with Undo, and people who can't edit are only offered search.
+- After a clear, focus moves to the search field. On touch it doesn't, because the keyboard would cover the rows.
 - The message is centred in the visible part of the table. Grouped layouts keep their groups below it.
 - Below 640px, a database page uses the full width.
 
@@ -32,6 +34,7 @@
 
 - Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 100ms. A leaving toast can't be used.
 - Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover.
+- Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
 - Dialog headers align left at every width. About stays centred.
 
 ## Control sizes

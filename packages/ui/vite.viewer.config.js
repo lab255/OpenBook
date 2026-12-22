@@ -55,6 +55,7 @@ const inlineCssPlugin = () => ({
 const APP_ONLY_CLASSES = [
   "components/ui/button-app-classes.ts",
   "components/settings/settings-app-classes.ts",
+  "components/ui/danger-app-classes.ts",
   "components/ui/dialog-app-classes.ts",
   "components/ui/menu-app-classes.ts",
   "components/ui/toast-app-classes.ts",
