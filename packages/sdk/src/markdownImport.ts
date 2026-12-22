@@ -52,7 +52,7 @@ import {
   type ImportedDoc,
   type ImportInlineAttrs,
   type ImportTextRun,
-} from './import';
+} from './import.js';
 
 /** Options for {@link markdownToImportedDoc}. */
 export interface MarkdownImportOptions {

@@ -6,7 +6,7 @@
 // signs the canonical attach message, and the relay verifies it against the Site
 // row's public key. The nonce + timestamp window stop replay.
 
-import {b64uEncode} from './encoding';
+import {b64uEncode} from './encoding.js';
 
 export const ATTACH_MESSAGE_VERSION = 'openbook.attach.v1';
 

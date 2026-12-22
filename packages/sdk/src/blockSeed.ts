@@ -1,6 +1,6 @@
-import {CONTAINER_BLOCK_TYPES, TEXT_BLOCK_TYPES} from './blockCatalogue';
-import {canonicalJson} from './plugins';
-import type {ProjectedDocumentBlock} from './blockDocumentProjection';
+import {CONTAINER_BLOCK_TYPES, TEXT_BLOCK_TYPES} from './blockCatalogue.js';
+import {canonicalJson} from './plugins.js';
+import type {ProjectedDocumentBlock} from './blockDocumentProjection.js';
 
 /** Constructor injection keeps the SDK independent of the host's Yjs instance. */
 export interface BlockSeedFactory<Node> {

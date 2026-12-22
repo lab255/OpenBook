@@ -1,9 +1,9 @@
-import type {DataClient} from './client';
-import type {PageSnapshot, StoredPage} from './types';
-import type {DatabaseSchema} from './database';
-import {TITLE_PROPERTY_ID} from './database';
-import {buildSampleDocument} from './sampleDocument';
-import type {LedgerAccountInput, LedgerDraftInput} from './ledger';
+import type {DataClient} from './client.js';
+import type {PageSnapshot, StoredPage} from './types.js';
+import type {DatabaseSchema} from './database.js';
+import {TITLE_PROPERTY_ID} from './database.js';
+import {buildSampleDocument} from './sampleDocument.js';
+import type {LedgerAccountInput, LedgerDraftInput} from './ledger.js';
 
 /**
  * The built-in **template gallery**: ready-made pages instantiated client-side

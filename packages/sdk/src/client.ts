@@ -1,8 +1,8 @@
 declare const __OB_SAFE_EXPORT_VIEWER__: boolean;
-import {PageRevisionConflictError} from './pageRevision';
-import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from './pageTrash';
-import {API, type ApiError, type CompactResult} from './routes';
-import type {PluginPackage, StoredPlugin} from './plugins';
+import {PageRevisionConflictError} from './pageRevision.js';
+import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from './pageTrash.js';
+import {API, type ApiError, type CompactResult} from './routes.js';
+import type {PluginPackage, StoredPlugin} from './plugins.js';
 import type {
   AgentChatEvent,
   AgentChatMessage,
@@ -21,10 +21,10 @@ import type {
   McpConfigResponse,
   McpServerConfig,
   McpTestResult,
-} from './ai';
-import type {AclLevel, AgentEditsMode, AgentEditsPolicy, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types';
-import type {InstanceConfig, InstanceInfo, StoredEdit} from './provenance';
-import {ICON_PROPERTY_ID} from './pageProperties';
+} from './ai.js';
+import type {AclLevel, AgentEditsMode, AgentEditsPolicy, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types.js';
+import type {InstanceConfig, InstanceInfo, StoredEdit} from './provenance.js';
+import {ICON_PROPERTY_ID} from './pageProperties.js';
 import {
   DatabaseFormRequestError,
   FormSubmissionError,
@@ -38,11 +38,11 @@ import {
   type FormSubmissionResult,
   type FormUploadInput,
   type FormUploadResult,
-} from './forms';
-import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema';
-import type {AgentTokenMeta, AgentTokenScope} from './identity';
-import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup';
-import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection';
+} from './forms.js';
+import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
+import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
+import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
+import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
 import type {
   DatabaseFormDescriptor,
   DatabaseInput,
@@ -51,7 +51,7 @@ import type {
   RowInput,
   RowUpdate,
   StoredDatabase,
-} from './database';
+} from './database.js';
 import type {
   CommentInput,
   StoredComment,
@@ -59,8 +59,8 @@ import type {
   SuggestionInput,
   SuggestionStatus,
   SuggestionUpdate,
-} from './suggestions';
-import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger';
+} from './suggestions.js';
+import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import type {
   LedgerAccount,
   LedgerAccountInput,
@@ -84,7 +84,7 @@ import type {
   LedgerTransaction,
   LedgerTransactionState,
   LedgerVerifyReport,
-} from './ledger';
+} from './ledger.js';
 
 /** Handlers for a single page's live update stream. */
 export interface PageSubscription {

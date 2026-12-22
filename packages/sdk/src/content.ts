@@ -1,5 +1,5 @@
-import type {PageSnapshot} from './types';
-import {richTextRuns, type RichTextInput, type Run} from './richTextInput';
+import type {PageSnapshot} from './types.js';
+import {richTextRuns, type RichTextInput, type Run} from './richTextInput.js';
 
 /**
  * Plain-text projection of page content, shared by every consumer that needs

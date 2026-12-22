@@ -23,7 +23,7 @@
  * the real loader), and the CI bean-check job.
  */
 
-import {sumAmounts} from './money';
+import {sumAmounts} from './money.js';
 import type {
   LedgerAccount,
   LedgerAccountType,
@@ -32,7 +32,7 @@ import type {
   LedgerPeriod,
   LedgerPosting,
   LedgerTransaction,
-} from './ledger';
+} from './ledger.js';
 
 /** The entity slices {@link buildLedgerBeancount} consumes — one book. */
 export interface LedgerBeancountFixtureBook {

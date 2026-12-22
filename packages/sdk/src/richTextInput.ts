@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {isSafeHref} from './bookfile';
+import {isSafeHref} from './bookfile.js';
 
 /** Inline attributes supported by agent/MCP rich-text input. */
 export interface RunAttrs extends Record<string, unknown> {

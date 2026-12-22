@@ -11,8 +11,8 @@
  * setting the current author on changed/new blocks. Pure + isomorphic, mirroring
  * `mtime.ts` so it runs on the server write path and in tests alike.
  */
-import {snapshotBlocks} from './mtime';
-import type {PageSnapshot} from './types';
+import {snapshotBlocks} from './mtime.js';
+import type {PageSnapshot} from './types.js';
 
 /**
  * Compute the `[blockId, subject]` authorship for `next`. Unchanged blocks keep

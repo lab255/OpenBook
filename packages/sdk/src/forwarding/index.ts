@@ -18,15 +18,15 @@ export {
   type SiteIdentity,
   type SiteVisibility,
   type ForwardingClientOptions,
-} from './forwardingClient';
+} from './forwardingClient.js';
 export {
   createNamespacedKeyStore,
   KeychainLockedError,
   type NamespacedKeyStoreOptions,
   type RawSecretStore,
-} from './namespacedKeyStore';
-export {TunnelClient, type TunnelStatus, type TunnelClientOptions} from './tunnelClient';
-export {mintSiteKeypair, signWithSiteKey, verifyWithSiteKey, type SiteKeypair} from './siteKey';
+} from './namespacedKeyStore.js';
+export {TunnelClient, type TunnelStatus, type TunnelClientOptions} from './tunnelClient.js';
+export {mintSiteKeypair, signWithSiteKey, verifyWithSiteKey, type SiteKeypair} from './siteKey.js';
 export {
   signRosterAssertion,
   verifyRosterAssertion,
@@ -42,7 +42,7 @@ export {
   type SignRosterAssertionInput,
   type VerifyRosterAssertionInput,
   type VerifiedRosterAssertion,
-} from './rosterAssertion';
+} from './rosterAssertion.js';
 export {
   buildAttachMessage,
   buildReattachMessage,
@@ -50,7 +50,7 @@ export {
   newNonce,
   isFreshTimestamp,
   type AttachClaim,
-} from './challenge';
+} from './challenge.js';
 export {
   encodeControl,
   decodeControl,
@@ -58,4 +58,4 @@ export {
   decodeBody,
   FORWARDED_HEADER,
   type ControlFrame,
-} from './tunnelProtocol';
+} from './tunnelProtocol.js';

@@ -37,10 +37,10 @@
  * the projection.
  */
 
-import {shortId} from './database';
-import {isOrderKey, keyBetween, keysBetween, ORDER_KEY_REBALANCE_LENGTH} from './orderKeys';
-import type {PageSnapshot} from './types';
-import {richTextRuns, type RichTextInput} from './richTextInput';
+import {shortId} from './database.js';
+import {isOrderKey, keyBetween, keysBetween, ORDER_KEY_REBALANCE_LENGTH} from './orderKeys.js';
+import type {PageSnapshot} from './types.js';
+import {richTextRuns, type RichTextInput} from './richTextInput.js';
 
 /** Prefix of the column-registry entries in a table block's props. */
 export const TABLE_COL_PREFIX = 'col:';

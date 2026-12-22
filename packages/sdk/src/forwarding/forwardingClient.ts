@@ -10,10 +10,10 @@
 // Runtime-agnostic (fetch + WebSocket globals); no Node-only APIs, so it runs in
 // the Tauri webview or a sidecar alike.
 
-import {globalFetch, type FetchLike} from '../client';
-import {buildAttachMessage, buildReattachMessage} from './challenge';
-import {signWithSiteKey} from './siteKey';
-import {TunnelClient, type TunnelStatus} from './tunnelClient';
+import {globalFetch, type FetchLike} from '../client.js';
+import {buildAttachMessage, buildReattachMessage} from './challenge.js';
+import {signWithSiteKey} from './siteKey.js';
+import {TunnelClient, type TunnelStatus} from './tunnelClient.js';
 
 export interface SiteIdentity {
   siteId: string;

@@ -36,7 +36,7 @@ export interface CommentRun {
   };
 }
 
-import type {VerifiedVia} from './identity';
+import type {VerifiedVia} from './identity.js';
 
 /** Who authored a suggestion or comment. */
 export type SuggestionAuthorKind = 'ai' | 'human';

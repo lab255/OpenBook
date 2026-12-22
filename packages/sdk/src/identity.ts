@@ -14,7 +14,7 @@
  * web shell, and tests alike.
  */
 
-import {b64uDecode, b64uEncode, b64uDecodeString, b64uEncodeString, utf8} from './forwarding/encoding';
+import {b64uDecode, b64uEncode, b64uDecodeString, b64uEncodeString, utf8} from './forwarding/encoding.js';
 
 const ED25519 = {name: 'Ed25519'} as const;
 

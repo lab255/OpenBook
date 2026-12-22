@@ -10,7 +10,7 @@
  * legacy stored blocks (`editorjs.blocks`) — so the same logic runs on the
  * server write path and in unit tests.
  */
-import type {PageSnapshot} from './types';
+import type {PageSnapshot} from './types.js';
 
 /** A top-level block reduced to the bits that define its identity + content. */
 export interface BlockDigest {

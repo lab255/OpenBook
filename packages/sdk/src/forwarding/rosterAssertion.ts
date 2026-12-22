@@ -23,8 +23,8 @@
 //
 // Runtime-agnostic (Web Crypto via {@link signWithSiteKey}/{@link verifyWithSiteKey}).
 
-import {b64uDecodeString, b64uEncodeString} from './encoding';
-import {signWithSiteKey, verifyWithSiteKey} from './siteKey';
+import {b64uDecodeString, b64uEncodeString} from './encoding.js';
+import {signWithSiteKey, verifyWithSiteKey} from './siteKey.js';
 
 /**
  * The legacy assertion version tag (v1) — carries `workspaceId`. Still ACCEPTED.

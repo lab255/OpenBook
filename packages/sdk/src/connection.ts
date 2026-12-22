@@ -125,7 +125,7 @@ export function setServerTokenOverride(token: string | null): void {
  *    reloads (PreferencesProvider mirrors the profile display name).
  * The data client reads both fresh per request via {@link getIdentityCredential}.
  */
-import type {IdentityCredential} from './client';
+import type {IdentityCredential} from './client.js';
 
 let identityJws: string | null = null;
 let guestName: string | null = null;

@@ -1,8 +1,11 @@
 {
-  // The emit config for `pnpm build` / `build:libs`. Identical to `tsconfig.json`
-  // (used by `typecheck`, which does cover the tests) but excludes `*.test.ts` so
-  // vitest specs never land in the published `dist`.
   "extends": "./tsconfig.json",
+  // tsc preserves module specifiers in JS and declarations. Enforce Node ESM
+  // paths for published code while Vitest specs use bundler resolution.
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext"
+  },
   "include": ["src"],
   "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
 }

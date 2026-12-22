@@ -8,11 +8,11 @@
 // `fetchImpl` is the IPC transport, so forwarded traffic reaches the portless
 // local server without opening a TCP port.
 
-import {globalFetch, type FetchLike} from '../client';
-import {LOCAL_OWNER_HEADER} from '../identity';
-import {buildRelayAttachMessage} from './challenge';
-import {signWithSiteKey} from './siteKey';
-import {decodeBody, decodeControl, encodeBody, encodeControl, FORWARDED_HEADER, type ControlFrame} from './tunnelProtocol';
+import {globalFetch, type FetchLike} from '../client.js';
+import {LOCAL_OWNER_HEADER} from '../identity.js';
+import {buildRelayAttachMessage} from './challenge.js';
+import {signWithSiteKey} from './siteKey.js';
+import {decodeBody, decodeControl, encodeBody, encodeControl, FORWARDED_HEADER, type ControlFrame} from './tunnelProtocol.js';
 
 export type TunnelStatus = 'connecting' | 'online' | 'reconnecting' | 'stalled' | 'offline';
 

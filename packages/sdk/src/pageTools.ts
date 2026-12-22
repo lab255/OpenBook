@@ -7,8 +7,8 @@ import {
   THEME_PROPERTY_ID,
   VERIFICATION_PROPERTY_ID,
   type VerificationValue,
-} from './pageProperties';
-import type {PageMeta, StoredPage} from './types';
+} from './pageProperties.js';
+import type {PageMeta, StoredPage} from './types.js';
 
 export const PAGE_THEME_IDS = [
   'default', 'amber', 'forest', 'graphite', 'ocean', 'rose', 'sandstone', 'slate', 'sunset', 'teal', 'violet',

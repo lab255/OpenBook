@@ -176,19 +176,19 @@ export type PageConflict =
 /** CAS response from a database-row property route. */
 export interface DatabaseRowConflict extends WriteConflictBase {
   readonly entity: Extract<WriteEntityRef, {kind: 'database-row'}>;
-  readonly current: WithRev<import('./database').DatabaseRow> | null;
+  readonly current: WithRev<import('./database.js').DatabaseRow> | null;
 }
 
 /** CAS response from a database route. */
 export interface DatabaseConflict extends WriteConflictBase {
   readonly entity: Extract<WriteEntityRef, {kind: 'database'}>;
-  readonly current: WithRev<import('./database').StoredDatabase> | null;
+  readonly current: WithRev<import('./database.js').StoredDatabase> | null;
 }
 
 /** CAS response from the instance-policy route. */
 export interface InstanceConfigConflict extends WriteConflictBase {
   readonly entity: Extract<WriteEntityRef, {kind: 'instance-config'}>;
-  readonly current: WithRev<import('./provenance').InstanceConfig> | null;
+  readonly current: WithRev<import('./provenance.js').InstanceConfig> | null;
 }
 
 /** HTTP 409 body for an opt-in CAS miss, discriminated by `entity.kind`. */

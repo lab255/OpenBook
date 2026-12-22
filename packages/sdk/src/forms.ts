@@ -1,4 +1,4 @@
-import type {FormValidationError} from './formSchema';
+import type {FormValidationError} from './formSchema.js';
 
 /** Stable pointer used by a standalone form block to project a database view. */
 export interface DatabaseFormReference {
