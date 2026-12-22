@@ -2,6 +2,7 @@
 // @ts-expect-error -- node:fs is available to Vitest, not the browser package.
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
+import {APP_CHECKED, APP_COMMAND_ROW} from '../menu-app-classes';
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const hover = source('../fluid-hover.tsx').match(/\bbg-(hover(?:-strong)?)\b/)![1];
 const css = source('../../../index.css');
@@ -27,17 +28,21 @@ describe('FF-4 pairwise hover ≠ active', () => {
 // In menus, selects and the palette the travelling fill is the only fill: it means
 // "Enter acts here". Checked, selected and current rows carry a mark and a weight.
 describe('one fill per list', () => {
-  const surfaces = {
-    menu: [source('../menu-styles.ts'), /VIEWER \? '[^']*' : 'data-\[state=checked\]:font-medium'/],
+  const fill = /(state=(checked|on)|current=page|aria-checked=true)\]:bg-/;
+  const surfaces: Record<string, [string, RegExp]> = {
+    menu: [APP_CHECKED, /data-\[state=checked\]:font-medium/],
+    command: [APP_COMMAND_ROW, /aria-\[current=page\]:font-medium/],
     select: [source('../select.tsx'), /__OB_SAFE_EXPORT_VIEWER__ \? "bg-hover-strong" : "font-medium"/],
-    command: [source('../command.tsx'), /aria-\[current=page\]:font-medium/],
-  } as const;
-  for (const [surface, [text, mark]] of Object.entries(surfaces)) {
+  };
+  for (const [surface, [classes, mark]] of Object.entries(surfaces)) {
     it(`${surface}: state is a mark, not a second fill`, () => {
-      expect(text).toMatch(mark);
-      expect(text).not.toMatch(/aria-\[current=page\]:bg-|: 'data-\[state=checked\]:bg-/);
+      expect(classes).toMatch(mark);
+      expect(classes).not.toMatch(fill);
     });
   }
+  it('no app-only menu class fills a row for its state', () => {
+    expect(source('../menu-app-classes.ts')).not.toMatch(fill);
+  });
 });
 
 const sidebar = source('../../../lib/sidebarStyles.ts');

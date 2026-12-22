@@ -169,9 +169,17 @@ export function ThemeProvider({
     themes,
   };
 
+  // Into <head>, not rendered: static pages send no app markup, and an element
+  // of ours would be the first thing to differ when the browser hydrates them.
+  React.useInsertionEffect(() => {
+    const sheet = document.createElement('style');
+    sheet.textContent = menuInk;
+    document.head.append(sheet);
+    return () => sheet.remove();
+  }, []);
+
   return (
     <ThemeProviderContext.Provider {...props} value={value}>
-      <style>{menuInk}</style>
       {able && <style>{ableControls + (able.keepFieldEdges ? mixFields : ableFields)}</style>}
       <DataSchemeProvider value={appearance.dataColors}>{children}</DataSchemeProvider>
     </ThemeProviderContext.Provider>
