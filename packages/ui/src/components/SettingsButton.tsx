@@ -14,7 +14,8 @@ export default function SettingsButton() {
     <ShortcutTooltip combo={SHORTCUTS.openSettings} label={t('common.settings')}>
       <Button
         variant="ghost"
-        className={cn('flex h-7 grow justify-start gap-2 px-2 text-muted-foreground', SIDEBAR_HOVER, SIDEBAR_PRESS)}
+        size="sm"
+        className={cn('flex grow justify-start gap-2 px-2 text-sm text-muted-foreground', SIDEBAR_HOVER, SIDEBAR_PRESS)}
         onClick={() => setHud((draft) => {draft.settings.open = true; return draft;})}
       >
         <GearIcon className="h-4 w-4 shrink-0" />

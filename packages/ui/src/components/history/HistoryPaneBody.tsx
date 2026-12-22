@@ -410,7 +410,7 @@ export function HistoryPaneBody() {
                   <Button
                     size="sm"
                     variant={mode === 'preview' ? 'secondary' : 'ghost'}
-                    className="h-6 px-2 text-[11px]"
+                    className="px-2 text-[11px]"
                     aria-pressed={mode === 'preview'}
                     title={t('history.previewTitle')}
                     onClick={() => setMode('preview')}
@@ -420,7 +420,7 @@ export function HistoryPaneBody() {
                   <Button
                     size="sm"
                     variant={mode === 'compare' ? 'secondary' : 'ghost'}
-                    className="h-6 px-2 text-[11px]"
+                    className="px-2 text-[11px]"
                     aria-pressed={mode === 'compare'}
                     title={t('history.compareTitle')}
                     onClick={() => setMode('compare')}

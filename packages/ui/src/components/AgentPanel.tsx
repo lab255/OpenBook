@@ -12,6 +12,7 @@ import {
   type StoredSuggestion,
 } from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {Input, inputVariants} from '@/components/ui/input';
 import {Markdown} from '@/components/ui/markdown';
@@ -402,9 +403,9 @@ export function AgentPanel() {
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
         <Bot className="size-4 text-muted-foreground" aria-hidden />
         <h2 className="flex-1 truncate text-sm font-medium">{t('agent.title')}</h2>
-        <Button size="icon" variant="ghost" className="size-7" onClick={reset} title={t('agent.reset')} aria-label={t('agent.reset')}>
+        <IconButton onClick={reset} title={t('agent.reset')} aria-label={t('agent.reset')}>
           <Plus className="size-4" />
-        </Button>
+        </IconButton>
       </header>
 
       <div
@@ -763,13 +764,13 @@ export function AgentPanel() {
           )}
           <span className="flex-1" />
           {busy ? (
-            <Button size="icon" variant="outline" className="size-7" onClick={stop} title={t('agent.stop')} aria-label={t('agent.stop')}>
+            <Button size="sm" variant="outline" className="ob-compact w-7 p-0" onClick={stop} title={t('agent.stop')} aria-label={t('agent.stop')}>
               <Square className="size-3.5" />
             </Button>
           ) : (
             <Button
-              size="icon"
-              className="size-7"
+              size="sm"
+              className="ob-compact w-7 p-0"
               data-agent-send
               onClick={send}
               disabled={!input.trim()}

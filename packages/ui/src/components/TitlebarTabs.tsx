@@ -70,7 +70,7 @@ export default function TitlebarTabs() {
         <BackForwardCluster />
       </div>
 
-      <div className="flex min-w-0 items-end gap-1 overflow-x-auto scrollbar-none">
+      <div className="ob-fixed-controls flex min-w-0 items-end gap-1 overflow-x-auto scrollbar-none">
         {tabs.map((tab) => {
           const active = tab.id === activeTabId;
           const closeOthers = tabIdsToCloseOthers(tabs, tab.id);

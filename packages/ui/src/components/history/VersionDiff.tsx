@@ -220,7 +220,7 @@ function UnchangedRun({entries}: {entries: BlockDiffEntry[]}) {
       <Button
         size="sm"
         variant="ghost"
-        className="h-6 w-full justify-start px-2 text-[11px] text-muted-foreground"
+        className="w-full justify-start px-2 text-[11px] text-muted-foreground"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >

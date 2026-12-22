@@ -16,6 +16,7 @@ import {
   type Library,
 } from '@/providers';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {IconPicker} from '@/components/IconPicker';
@@ -144,16 +145,14 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
             </span>
           ) : (
             !isLocal && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+              <IconButton
+                className="text-muted-foreground hover:text-destructive"
                 aria-label={t('library.removeLibrary', {name: library.name})}
                 title={t('common.remove')}
                 onClick={onRemove}
               >
                 <Trash2 className="h-4 w-4" />
-              </Button>
+              </IconButton>
             )
           )}
         </div>

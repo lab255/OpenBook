@@ -4,6 +4,7 @@ import {providerSettings, type AiConfig, type AiEffort, type AiProvider, type Ai
 import {ScopeChip, SettingsField, SettingsScreen, SettingsSection, SettingsToggle, SETTINGS_CONTROL_CLASS} from '@/components/settings/primitives';
 import {LocalTranscription} from './LocalTranscription';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
@@ -524,9 +525,9 @@ function SkillsEditor({
             <span className="font-mono text-sm font-medium">{skill.name}</span>
             {skill.description && <span className="text-xs text-muted-foreground">{skill.description}</span>}
           </span>
-          <Button size="icon" variant="ghost" className="size-7 shrink-0" onClick={() => void remove(skill)} aria-label={t('ai.skillDelete')}>
+          <IconButton onClick={() => void remove(skill)} aria-label={t('ai.skillDelete')}>
             <Trash2 className="size-4" />
-          </Button>
+          </IconButton>
         </div>
       ))}
 

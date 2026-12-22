@@ -253,7 +253,8 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           {variant === 'titlebar' ? (
             <Button
               variant="ghost"
-              className="flex h-7 max-w-[200px] items-center gap-1.5 px-2"
+              size="sm"
+              className="flex max-w-[200px] items-center gap-1.5 px-2"
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenuOpen(true);
@@ -268,7 +269,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               <ChevronUpDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </Button>
           ) : (
-            <Button variant="ghost" className="flex h-12 w-full justify-start gap-1 px-2">
+            <Button variant="ghost" className="flex w-full justify-start gap-1 px-2">
               <LibraryInfo
                 icon={library.icon}
                 name={nameFor(library)}

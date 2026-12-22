@@ -110,7 +110,7 @@ export default function AccountSwitcher() {
                     aria-label={t('account.switcher.removeAccount', {name: acc.name})}
                     title={t('common.remove')}
                     onClick={() => void handleRemove(acc)}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-hover hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                    className="ob-compact flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-hover hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>

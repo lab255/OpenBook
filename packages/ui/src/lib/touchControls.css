@@ -1,0 +1,13 @@
+/* App-only. Compact controls are 28px with a mouse and 36px with a finger. The
+   pointer decides, not the window width: a narrow desktop window keeps 28px. */
+@media (pointer: coarse) {
+  html.ob-app { --height-control-sm: 36px; }
+  html.ob-app :is(.ob-compact, [data-sidebar-page-row]) { min-height: var(--height-control-sm); }
+  html.ob-app .ob-compact { min-width: var(--height-control-sm); }
+
+  /* These keep 28px: the document must match its export, menus set their own row
+     height, and window tabs have to fit a 38px titlebar. */
+  html.ob-app :is(.obe-root, .obe-insert-menu, [role='menu'], [role='listbox'], .ob-fixed-controls) {
+    --height-control-sm: 28px;
+  }
+}
