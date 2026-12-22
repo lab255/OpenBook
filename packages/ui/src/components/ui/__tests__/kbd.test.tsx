@@ -13,7 +13,8 @@ afterEach(() => cleanup());
 describe('Kbd modifier reveal', () => {
   it('renders the shortcut but hidden until the modifier is held', () => {
     render(<Kbd combo={SHORTCUTS.commandPalette} />);
-    const kbd = screen.getByText('Ctrl+K'); // SSR-safe default = Ctrl style
+    const kbd = screen.getByText('Ctrl').closest<HTMLElement>('.transition-opacity')!; // SSR-safe default = Ctrl style
+    expect([...kbd.querySelectorAll('kbd')].map((cap) => cap.textContent)).toEqual(['Ctrl', 'K']);
     expect(kbd.className).toContain('opacity-0');
 
     act(() => {

@@ -42,8 +42,9 @@ const KEY_GLYPHS: Record<string, string> = {
   ' ': 'Space',
 };
 
-const keyLabel = (key: string): string => {
+const keyLabel = (key: string, mac: boolean): string => {
   if (key.length === 1) return key.toUpperCase();
+  if (key.toLowerCase() === 'delete') return mac ? '⌦' : 'Del';
   return KEY_GLYPHS[key.toLowerCase()] ?? key.charAt(0).toUpperCase() + key.slice(1);
 };
 
@@ -53,20 +54,23 @@ const keyLabel = (key: string): string => {
  * each platform's convention.
  */
 export function formatShortcut(combo: ShortcutCombo, mac: boolean = isMacPlatform): string {
+  return shortcutKeys(combo, mac).join(mac ? '' : '+');
+}
+
+/** The same combo as separate keys, for one cap per key. */
+export function shortcutKeys(combo: ShortcutCombo, mac: boolean = isMacPlatform): string[] {
+  const keys: string[] = [];
   if (mac) {
-    const parts: string[] = [];
-    if (combo.alt) parts.push('⌥');
-    if (combo.shift) parts.push('⇧');
-    if (combo.mod) parts.push('⌘');
-    parts.push(keyLabel(combo.key));
-    return parts.join('');
+    if (combo.alt) keys.push('⌥');
+    if (combo.shift) keys.push('⇧');
+    if (combo.mod) keys.push('⌘');
+  } else {
+    if (combo.mod) keys.push('Ctrl');
+    if (combo.shift) keys.push('Shift');
+    if (combo.alt) keys.push('Alt');
   }
-  const parts: string[] = [];
-  if (combo.mod) parts.push('Ctrl');
-  if (combo.shift) parts.push('Shift');
-  if (combo.alt) parts.push('Alt');
-  parts.push(keyLabel(combo.key));
-  return parts.join('+');
+  keys.push(keyLabel(combo.key, mac));
+  return keys;
 }
 
 /** True when `e` is exactly this combo (modifiers must match, not just be present). */

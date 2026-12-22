@@ -6,9 +6,6 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'u
 const hover = source('../fluid-hover.tsx').match(/\bbg-(hover(?:-strong)?)\b/)![1];
 const css = source('../../../index.css');
 const pairs = {
-  dropdown: source('../dropdown-menu.tsx').match(/data-\[state=checked\]:bg-([\w-]+)/)![1],
-  select: source('../select.tsx').match(/current && "bg-([\w-]+)"/)![1],
-  command: source('../command.tsx').match(/aria-\[current=page\]:bg-([\w-]+)/)![1],
   settings: source('../../SettingsPanel.tsx').match(/tab === id \? 'hover:bg-([\w-]+)'/)![1],
   form: css.match(/--obe-chrome-active: var\(--([\w-]+)\)/)![1],
 };
@@ -25,6 +22,22 @@ describe('FF-4 pairwise hover ≠ active', () => {
   it('form active binding uses the guarded token', () => {
     expect(css).toContain('.obe-form-palette-item[data-active] { background: var(--obe-chrome-active); }');
   });
+});
+
+// In menus, selects and the palette the travelling fill is the only fill: it means
+// "Enter acts here". Checked, selected and current rows carry a mark and a weight.
+describe('one fill per list', () => {
+  const surfaces = {
+    menu: [source('../menu-styles.ts'), /VIEWER \? '[^']*' : 'data-\[state=checked\]:font-medium'/],
+    select: [source('../select.tsx'), /__OB_SAFE_EXPORT_VIEWER__ \? "bg-hover-strong" : "font-medium"/],
+    command: [source('../command.tsx'), /aria-\[current=page\]:font-medium/],
+  } as const;
+  for (const [surface, [text, mark]] of Object.entries(surfaces)) {
+    it(`${surface}: state is a mark, not a second fill`, () => {
+      expect(text).toMatch(mark);
+      expect(text).not.toMatch(/aria-\[current=page\]:bg-|: 'data-\[state=checked\]:bg-/);
+    });
+  }
 });
 
 const sidebar = source('../../../lib/sidebarStyles.ts');

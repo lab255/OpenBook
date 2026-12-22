@@ -125,7 +125,7 @@ import {
   MENU_WIDTH_SM,
   type MenuComponentSet,
 } from '@/components/ui/menu-components';
-import {formatShortcut, matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
+import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 import {t, type TKey} from '../i18n';
 import {TextBlockView} from './TextBlockView';
@@ -1980,20 +1980,20 @@ const BlockMenuItems: React.FC<{
       <C.Item onSelect={() => editor.setSelection([id])}>Select block</C.Item>
       <C.Item onSelect={ops.duplicate}>
         Duplicate
-        <C.Shortcut>{formatShortcut(SHORTCUTS.duplicateBlock)}</C.Shortcut>
+        <C.Shortcut combo={SHORTCUTS.duplicateBlock} />
       </C.Item>
       <C.Item onSelect={() => ops.move(-1)}>
         Move up
-        <C.Shortcut>{formatShortcut(SHORTCUTS.moveBlockUp)}</C.Shortcut>
+        <C.Shortcut combo={SHORTCUTS.moveBlockUp} />
       </C.Item>
       <C.Item onSelect={() => ops.move(1)}>
         Move down
-        <C.Shortcut>{formatShortcut(SHORTCUTS.moveBlockDown)}</C.Shortcut>
+        <C.Shortcut combo={SHORTCUTS.moveBlockDown} />
       </C.Item>
       <C.Separator />
       <C.Item className={MENU_DESTRUCTIVE_CLASS} onSelect={ops.remove}>
         Delete
-        <C.Shortcut>{formatShortcut(SHORTCUTS.deleteBlock)}</C.Shortcut>
+        <C.Shortcut combo={SHORTCUTS.deleteBlock} />
       </C.Item>
     </>
   );

@@ -14,6 +14,7 @@ import {applyAbleRoles, useAbleAppearance, type AbleAppearance} from '@/lib/able
 import ableControls from '@/lib/ableControls.css?raw';
 import mixFields from '@/lib/mixFields.css?raw';
 import ableFields from '@/lib/ableFields.css?raw';
+import menuInk from '@/lib/menuInk.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 
@@ -170,6 +171,7 @@ export function ThemeProvider({
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>
+      <style>{menuInk}</style>
       {able && <style>{ableControls + (able.keepFieldEdges ? mixFields : ableFields)}</style>}
       <DataSchemeProvider value={appearance.dataColors}>{children}</DataSchemeProvider>
     </ThemeProviderContext.Provider>

@@ -283,17 +283,14 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
               {localOnly.map((lib) => renderRow({lib, local: true}))}
               <DropdownMenuSeparator />
               <DropdownMenuLabel>{t('library.fromAccount')}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
               {accountRows.map(renderRow)}
             </>
           ) : (
             <>
               <DropdownMenuLabel>{t('library.libraries')}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
               {libraries.map((lib) => renderRow({lib, local: true}))}
             </>
           )}
@@ -305,7 +302,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               setAddOpen(true);
             }}
           >
-            <PlusIcon className="mr-2 h-4 w-4" />
+            <PlusIcon className="ml-1 mr-3 h-4 w-4" />
             {t('library.connectAction')}
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -318,7 +315,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               });
             }}
           >
-            <Cog6ToothIcon className="mr-2 h-4 w-4" />
+            <Cog6ToothIcon className="ml-1 mr-3 h-4 w-4" />
             {t('library.manage')}
           </DropdownMenuItem>
         </DropdownMenuContent>

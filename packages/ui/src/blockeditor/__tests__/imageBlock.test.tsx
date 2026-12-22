@@ -278,7 +278,7 @@ describe('image block — render, resize, alt/caption', () => {
     const {container} = render(<BlockEditor doc={doc} />);
     fireEvent.contextMenu(container.querySelector('img.obe-image-img')!);
 
-    expect(screen.getByText('Copy image').closest('[role="menu"]')?.classList.contains('w-52')).toBe(true);
+    expect(screen.getByText('Copy image').closest('[role="menu"]')?.classList.contains('min-w-52')).toBe(true);
 
     for (const label of [
       'Copy image',

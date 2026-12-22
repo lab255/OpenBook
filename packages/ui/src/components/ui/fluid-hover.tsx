@@ -10,6 +10,7 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
   const ref = React.useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
   const [radius, setRadius] = React.useState<string>();
+  const [fill, setFill] = React.useState<string>();
   const [rect, setRect] = React.useState<{x: number; y: number; width: number; height: number} | null>(null);
   const x = useMotionValue(0);
   const y = useMotionValue(0);
@@ -33,7 +34,10 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
     let target: HTMLElement | null = null;
     const measure = () => {
       if (!target?.isConnected || !parent.contains(target)) { setRect(null); return; }
-      setRadius(getComputedStyle(target).borderRadius);
+      const style = getComputedStyle(target);
+      setRadius(style.borderRadius);
+      // A row may tint the one travelling fill (destructive actions do).
+      setFill(style.getPropertyValue('--fluid-hover').trim() || undefined);
       const r = target.getBoundingClientRect();
       const p = parent.getBoundingClientRect();
       // Popup entry scales an ancestor. Convert viewport rects back into
@@ -45,10 +49,22 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
         width: r.width / scaleX, height: r.height / scaleY};
       setRect((previous) => previous && Object.entries(next).every(([key, value]) => previous[key as keyof typeof next] === value) ? previous : next);
     };
+    const openTrigger = () => __OB_SAFE_EXPORT_VIEWER__ ? null : parent.querySelector<HTMLElement>(':scope [aria-haspopup="menu"][data-state="open"]');
+    // Radix renders a submenu inside its parent's element, so the parent hears
+    // the submenu's events too. Those rows belong to the submenu's own fill.
+    const rowAt = (element: Element | null) => {
+      const row = element?.closest<HTMLElement>(selector) ?? null;
+      if (__OB_SAFE_EXPORT_VIEWER__) return row;
+      const menu = row?.closest('[role="menu"]');
+      return menu && menu !== parent && parent.contains(menu) ? openTrigger() : row;
+    };
     const move = (event: Event) => {
-      const row = (event.target as Element).closest<HTMLElement>(selector);
+      const row = rowAt(event.target as Element);
       if (!row || !parent.contains(row) || row.matches(':disabled,[aria-disabled="true"],[data-disabled="true"]') || row.hasAttribute('data-disabled') && row.dataset.disabled !== 'false') return;
-      target = row; measure();
+      // While a submenu is open its trigger stays lit: the pointer may cut
+      // across other rows on the way there. Focus moves it once Radix agrees.
+      const open = event.type === 'pointermove' ? openTrigger() : null;
+      target = open ?? row; measure();
     };
     const sync = () => {
       if (selected) {
@@ -59,9 +75,10 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
         target = next; measure();
       }
       else if (target && !target.isConnected) { target = null; setRect(null); }
+      else { const open = openTrigger(); if (open && open !== target) { target = open; measure(); } }
     };
     const leave = () => {
-      target = selected ? parent.querySelector<HTMLElement>(selected) : parent.contains(document.activeElement) ? (document.activeElement as HTMLElement).closest(selector) : null;
+      target = selected ? parent.querySelector<HTMLElement>(selected) : (parent.contains(document.activeElement) ? rowAt(document.activeElement) : null) ?? openTrigger();
       if (target) measure(); else setRect(null);
     };
     parent.addEventListener('pointermove', move);
@@ -70,12 +87,12 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
     parent.addEventListener('focusout', leave);
     parent.addEventListener('scroll', measure);
     const observer = new MutationObserver(sync);
-    observer.observe(parent, {subtree: true, childList: true, attributes: true, attributeFilter: ['aria-selected', 'hidden']});
+    observer.observe(parent, {subtree: true, childList: true, attributes: true, attributeFilter: ['aria-selected', 'hidden', 'data-state']});
     const resize = new ResizeObserver(measure);
     resize.observe(parent);
     sync();
     if (!selected && parent.contains(document.activeElement)) {
-      target = (document.activeElement as HTMLElement).closest(selector); measure();
+      target = rowAt(document.activeElement); measure();
     }
     return () => {
       observer.disconnect(); resize.disconnect();
@@ -90,7 +107,7 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
   // has no global provider; this non-strict leaf provider supplies the renderer
   // without changing the app's provider architecture or registry components.
   return <LazyMotion features={domAnimation}><m.div ref={ref} aria-hidden data-fluid-hover={surface} data-fluid-hover-ready={rect ? '' : undefined}
-    className={`pointer-events-none absolute left-0 top-0 ${className}`}
-    style={{borderRadius: radius, zIndex: -1, x, y, width, height, opacity: rect ? 1 : 0}}
+    className={`pointer-events-none absolute left-0 top-0 transition-[background-color] duration-(--motion-fast) ${className}`}
+    style={{borderRadius: radius, backgroundColor: fill, zIndex: -1, x, y, width, height, opacity: rect ? 1 : 0}}
     initial={false} /></LazyMotion>;
 }

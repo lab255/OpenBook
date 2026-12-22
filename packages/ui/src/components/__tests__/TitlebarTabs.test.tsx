@@ -133,7 +133,7 @@ describe('TitlebarTabs context menu', () => {
     }
     expect(screen.queryByText('Open in new tab')).toBeNull();
     expect(screen.queryByText('Open in new window')).toBeNull();
-    expect(screen.getByRole('menu').classList.contains('w-60')).toBe(true);
+    expect(screen.getByRole('menu').classList.contains('min-w-60')).toBe(true);
 
     fireEvent.click(screen.getByText('Favorite'));
     expect(mocks.toggleFavorite).toHaveBeenCalledWith('page-1');

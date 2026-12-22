@@ -10,6 +10,9 @@ import {
 
 import { cn } from "@/lib/utils"
 import { useMenuDensity } from "@/components/ui/menu-density"
+import { KeyCaps } from "@/components/ui/key-cap"
+import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
+import { MENU_MARK, MENU_SEPARATOR, MENU_SHORTCUT, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSubTriggerRow } from "./menu-styles"
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 
@@ -23,8 +26,6 @@ const DropdownMenuSub = DropdownMenuPrimitive.Sub
 
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
 
-// App-only ladder: the export viewer retains its existing row geometry (ruling 8).
-// Compact remains py-1/text-xs; comfortable keeps padding and uses a 16px line.
 const DropdownMenuSubTrigger = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.SubTrigger>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger> & {
@@ -36,15 +37,14 @@ const DropdownMenuSubTrigger = React.forwardRef<
     <DropdownMenuPrimitive.SubTrigger
       ref={ref}
       className={cn(
-        "flex cursor-pointer select-none items-center rounded-sm px-2 outline-hidden data-[state=open]:bg-hover-strong",
-        density === "compact" ? "py-1 text-xs" : (__OB_SAFE_EXPORT_VIEWER__ ? "py-1.5 text-sm" : "min-h-control-sm py-1.5 text-sm leading-4"),
+        menuSubTriggerRow(density),
         inset && "pl-8",
         className
       )}
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto h-4 w-4" />
+      <ChevronRightIcon className={cn("ml-auto h-4 w-4", !__OB_SAFE_EXPORT_VIEWER__ && "text-muted-foreground")} />
     </DropdownMenuPrimitive.SubTrigger>
   )
 })
@@ -60,6 +60,7 @@ const DropdownMenuSubContent = React.forwardRef<
     <DropdownMenuPrimitive.SubContent
       ref={ref}
       collisionPadding={collisionPadding}
+      {...SUBMENU_OFFSET}
       className={cn(
         "relative isolate z-50 min-w-32 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
@@ -116,8 +117,7 @@ const DropdownMenuItem = React.forwardRef<
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-sm px-2 outline-hidden focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
-        density === "compact" ? "py-1 text-xs" : (__OB_SAFE_EXPORT_VIEWER__ ? "py-1.5 text-sm" : "min-h-control-sm py-1.5 text-sm leading-4"),
+        menuItemRow(density),
         inset && "pl-8",
         className
       )}
@@ -129,21 +129,24 @@ DropdownMenuItem.displayName = DropdownMenuPrimitive.Item.displayName
 
 const DropdownMenuCheckboxItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.CheckboxItem>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>
->(({ className, children, checked, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem> & {
+    /** Shown in the mark's slot while unchecked, so the row keeps its place in an icon column. */
+    icon?: React.ReactNode
+  }
+>(({ className, children, checked, icon, ...props }, ref) => {
   const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-sm pl-8 pr-2 data-[state=checked]:bg-hover-strong outline-hidden focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
-        density === "compact" ? "py-1 text-xs" : (__OB_SAFE_EXPORT_VIEWER__ ? "py-1.5 text-sm" : "min-h-control-sm py-1.5 text-sm leading-4"),
+        menuCheckRow(density),
         className
       )}
       checked={checked}
       {...props}
     >
-      <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+      <span className={MENU_MARK}>
+        {icon && !checked && <span className="text-muted-foreground">{icon}</span>}
         <DropdownMenuPrimitive.ItemIndicator>
           <CheckIcon className="h-4 w-4" />
         </DropdownMenuPrimitive.ItemIndicator>
@@ -164,15 +167,14 @@ const DropdownMenuRadioItem = React.forwardRef<
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-sm pl-8 pr-2 data-[state=checked]:bg-hover-strong outline-hidden focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
-        density === "compact" ? "py-1 text-xs" : (__OB_SAFE_EXPORT_VIEWER__ ? "py-1.5 text-sm" : "min-h-control-sm py-1.5 text-sm leading-4"),
+        menuCheckRow(density),
         className
       )}
       {...props}
     >
-      <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+      <span className={MENU_MARK}>
         <DropdownMenuPrimitive.ItemIndicator>
-          <DotFilledIcon className="h-4 w-4 fill-current" />
+          {__OB_SAFE_EXPORT_VIEWER__ ? <DotFilledIcon className="h-4 w-4 fill-current" /> : <CheckIcon className="h-4 w-4" />}
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
@@ -192,8 +194,7 @@ const DropdownMenuLabel = React.forwardRef<
     <DropdownMenuPrimitive.Label
       ref={ref}
       className={cn(
-        "px-2 font-semibold",
-        density === "compact" ? "py-1 text-xs" : "py-1.5 text-sm",
+        menuLabel(density),
         inset && "pl-8",
         className
       )}
@@ -209,7 +210,7 @@ const DropdownMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={cn("-mx-1 my-1 h-px bg-muted", className)}
+    className={cn(MENU_SEPARATOR, className)}
     {...props}
   />
 ))
@@ -217,13 +218,14 @@ DropdownMenuSeparator.displayName = DropdownMenuPrimitive.Separator.displayName
 
 const DropdownMenuShortcut = ({
   className,
+  combo,
+  children,
   ...props
-}: React.HTMLAttributes<HTMLSpanElement>) => {
+}: React.HTMLAttributes<HTMLSpanElement> & { combo?: ShortcutCombo }) => {
   return (
-    <span
-      className={cn("ml-auto text-xs tracking-widest opacity-60", className)}
-      {...props}
-    />
+    <span className={cn(MENU_SHORTCUT, className)} {...props}>
+      {!combo ? children : __OB_SAFE_EXPORT_VIEWER__ ? formatShortcut(combo) : <KeyCaps combo={combo} />}
+    </span>
   )
 }
 DropdownMenuShortcut.displayName = "DropdownMenuShortcut"

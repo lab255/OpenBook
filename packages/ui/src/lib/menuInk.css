@@ -1,0 +1,6 @@
+/* App-only roles for menus. Danger text and danger buttons need different reds:
+   the button red is a fill under white type and is too dark to read as text. */
+:root { --danger-ink: 4 74% 42%; }
+:root.dark { --danger-ink: 4 86% 73%; }
+/* A preview kit already ships its own danger ink as --destructive. */
+:root[data-ads] { --danger-ink: var(--destructive); }

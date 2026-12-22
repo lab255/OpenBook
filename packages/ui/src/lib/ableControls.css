@@ -4,11 +4,6 @@
   --color-input: hsl(var(--outline-border));
 }
 
-/* The menu has ten groups. A muted fill can disappear against a popover. */
-:root[data-ads] [role='menu'] [role='separator'] {
-  background-color: hsl(var(--border));
-}
-
 /* Rebind both the Tailwind alias and the raw role used for the active fill.
    Destructive text keeps the brighter ink, including in menus. */
 :root[data-ads] .bg-destructive.text-destructive-foreground {
