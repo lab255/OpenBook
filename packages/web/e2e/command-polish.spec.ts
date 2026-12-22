@@ -78,9 +78,9 @@ for (const width of [1280, 390]) {
       const offTokenDurations = nodes.flatMap(el => ['animationDuration', 'transitionDuration'].flatMap(property =>
         getComputedStyle(el)[property as 'animationDuration' | 'transitionDuration'].split(',').map(v => Number.parseFloat(v)*1000)
           .filter(ms => ![0,60,80,120,160,240].includes(ms))));
-      const decorativeOpacity = [panel.querySelector('[cmdk-input-wrapper] > svg')!, panel.querySelector(':scope > button')!]
+      const decorativeOpacity = [panel.querySelector('[cmdk-input-wrapper] > svg')!, panel.querySelector('[cmdk-input-wrapper] button')!]
         .map(el => ({opacity: getComputedStyle(el).opacity, color: getComputedStyle(el).color}));
-      return {list: list.getBoundingClientRect().toJSON(), row: r.toJSON(), glide: h.toJSON(),
+      return {more: list.hasAttribute('data-more'), list: list.getBoundingClientRect().toJSON(), row: r.toJSON(), glide: h.toJSON(),
         offTokenDurations, decorativeOpacity,
         drift: Math.max(Math.abs(r.left-h.left), Math.abs(r.top-h.top), Math.abs(r.width-h.width), Math.abs(r.height-h.height)),
         minHeight: getComputedStyle(selected).minHeight, weight: getComputedStyle(selected).fontWeight,
@@ -179,8 +179,9 @@ for (const width of [1280, 390]) {
       expect(metrics.cls.queryIncludingRecentInput).toBeLessThan(0.1);
       expect(metrics.cls.clear).toBeLessThan(0.1);
       expect(metrics.cls.clearIncludingRecentInput).toBeLessThan(0.1);
-      expect(full.weight).toBe('500');
-      expect(full.minHeight).toBe('28px');
+      // The fill alone marks the lit row; weight is kept for the current page.
+      expect(full.weight).toBe('400');
+      expect(full.minHeight).toBe('36px');
       expect(full.hoverFills).toBe(0);
       // The pre-existing global reduced-motion override is 0.01ms; record it,
       // but do not misreport it as an ordinary palette timing regression.
@@ -188,8 +189,10 @@ for (const width of [1280, 390]) {
       else expect(full.offTokenDurations).toHaveLength(0);
       expect(full.decorativeOpacity.every(el => el.opacity === '1')).toBe(true);
       expect(cleared.row.top).toBeGreaterThanOrEqual(cleared.list.top);
-      expect(cleared.row.bottom).toBeLessThanOrEqual(cleared.list.bottom - 20);
-      expect(scrolled.row.bottom).toBeLessThanOrEqual(scrolled.list.bottom - 20);
+      // The list fades its last 28px while rows remain below; the lit row stays clear of it.
+      expect(scrolled.more, 'rows remain below after 28 steps').toBe(true);
+      expect(cleared.row.bottom).toBeLessThanOrEqual(cleared.list.bottom - 28);
+      expect(scrolled.row.bottom).toBeLessThanOrEqual(scrolled.list.bottom - 28);
       const boundary = (transit.from.bottom + transit.to.top) / 2;
       if (reduced) {
         expect(transit.frames.every(f => Math.abs(f.top-transit.from.top) < 0.5 || Math.abs(f.top-transit.to.top) < 0.5),

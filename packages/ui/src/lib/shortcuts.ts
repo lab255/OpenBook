@@ -73,9 +73,15 @@ export function shortcutKeys(combo: ShortcutCombo, mac: boolean = isMacPlatform)
   return keys;
 }
 
+/** `aria-keyshortcuts` takes key names as KeyboardEvent.key spells them. */
+const ARIA_KEYS: Record<string, string> = {
+  ' ': 'Space', arrowdown: 'ArrowDown', arrowup: 'ArrowUp', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight',
+  backspace: 'Backspace', delete: 'Delete', enter: 'Enter', escape: 'Escape', tab: 'Tab',
+};
+
 /** The combo for `aria-keyshortcuts`. Key caps are drawn for sight only. */
 export function ariaShortcut(combo: ShortcutCombo, mac: boolean = isMacPlatform): string {
-  const key = combo.key === ' ' ? 'Space' : combo.key.length === 1 ? combo.key.toUpperCase() : combo.key;
+  const key = ARIA_KEYS[combo.key.toLowerCase()] ?? (combo.key.length === 1 ? combo.key.toUpperCase() : combo.key);
   return [combo.mod && (mac ? 'Meta' : 'Control'), combo.alt && 'Alt', combo.shift && 'Shift', key].filter(Boolean).join('+');
 }
 

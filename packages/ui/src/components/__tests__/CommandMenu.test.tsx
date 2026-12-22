@@ -8,7 +8,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
  * matching notes landed above them.
  */
 const ran = vi.hoisted(() => ({database: vi.fn(), template: vi.fn(), note: vi.fn()}));
-const search = vi.hoisted(() => ({settle: (_notes: unknown[]) => {}}));
+const search = vi.hoisted((): {settle: (notes: unknown[]) => void} => ({settle: () => {}}));
 const icon = () => null;
 
 vi.mock('@/data', () => ({
@@ -50,7 +50,7 @@ const type = async (value: string) => {
 };
 const land = async (...titles: string[]) => {
   await act(async () => {
-    search.settle(titles.map((title, i) => ({pageId: `n${i}`, blockId: `b${i}`, title, snippet: `${title} snippet`})));
+    search.settle(titles.map((title) => ({pageId: `page of ${title}`, blockId: 'b', title, snippet: `${title} snippet`})));
     await vi.advanceTimersByTimeAsync(20);
   });
 };
@@ -79,7 +79,7 @@ describe('CommandMenu search selection', () => {
     expect(rows().map((row) => row.textContent)).toHaveLength(3);
     expect(lit()).toBe(0);
     fireEvent.keyDown(input(), {key: 'Enter'});
-    expect(ran.note).toHaveBeenCalledWith('n0', 'b0');
+    expect(ran.note).toHaveBeenCalledWith('page of Autumn budget', 'b');
     expect(ran[command]).not.toHaveBeenCalled();
   });
 
