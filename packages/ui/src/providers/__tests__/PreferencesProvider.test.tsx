@@ -42,16 +42,16 @@ describe('PreferencesProvider', () => {
     // A key absent from storage falls back to its default (forward-compatible).
     expect(result.current.preferences.profile.avatar).toBe(DEFAULT_PREFERENCES.profile.avatar);
     expect(result.current.preferences.general.confirmOnTrash).toBe(true);
-    expect(result.current.preferences.general.menuDensity).toBe('comfortable');
   });
 
-  it('persists menu density across provider remounts', () => {
-    const first = renderHook(() => usePreferences(), {wrapper});
-    act(() => first.result.current.update({general: {menuDensity: 'compact'}}));
-    expect(first.result.current.preferences.general.menuDensity).toBe('compact');
-    first.unmount();
+  it.each(['compact', 'comfortable', 'gone', 7, null])('ignores and drops a stored menu density of %j', (menuDensity) => {
+    localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({general: {spellcheck: false, menuDensity}}));
+    const {result} = renderHook(() => usePreferences(), {wrapper});
+    expect(result.current.preferences.general).toEqual({confirmOnTrash: true, spellcheck: false});
 
-    const second = renderHook(() => usePreferences(), {wrapper});
-    expect(second.result.current.preferences.general.menuDensity).toBe('compact');
+    // An older device can still send it through account sync.
+    act(() => result.current.update({general: {confirmOnTrash: false, menuDensity} as object}));
+    expect(result.current.preferences.general).toEqual({confirmOnTrash: false, spellcheck: false});
+    expect(localStorage.getItem(PREFERENCES_STORAGE_KEY)).not.toContain('menuDensity');
   });
 });

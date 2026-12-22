@@ -5,7 +5,6 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { CheckIcon, ChevronRightIcon } from "@radix-ui/react-icons"
 
 import { cn } from "@/lib/utils"
-import { useMenuDensity } from "@/components/ui/menu-density"
 import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
@@ -32,12 +31,11 @@ const ContextMenuSubTrigger = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.SubTrigger
       ref={ref}
       className={cn(
-        menuSubTriggerRow(density, "context"),
+        menuSubTriggerRow("context"),
         inset && "pl-8",
         className
       )}
@@ -54,7 +52,6 @@ const ContextMenuSubContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
 >(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.SubContent
       ref={ref}
@@ -64,7 +61,7 @@ const ContextMenuSubContent = React.forwardRef<
         PANEL,
         "z-50 min-w-32 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
-        density === "compact" ? "p-0.5" : "p-1",
+        "p-1",
         className
       )}
       {...props}
@@ -77,7 +74,6 @@ const ContextMenuContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
 >(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
@@ -90,7 +86,7 @@ const ContextMenuContent = React.forwardRef<
           PANEL,
           "z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
-          density === "compact" ? "p-0.5" : "p-1",
+          "p-1",
           className
         )}
         {...props}
@@ -106,12 +102,11 @@ const ContextMenuItem = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.Item
       ref={ref}
       className={cn(
-        menuItemRow(density, "context"),
+        menuItemRow("context"),
         inset && "pl-8",
         className
       )}
@@ -128,12 +123,11 @@ const ContextMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        menuCheckRow(density, "context"),
+        menuCheckRow("context"),
         className
       )}
       checked={checked}
@@ -157,12 +151,11 @@ const ContextMenuLabel = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.Label
       ref={ref}
       className={cn(
-        menuLabel(density, "context"),
+        menuLabel("context"),
         inset && "pl-8",
         className
       )}

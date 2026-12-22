@@ -3,7 +3,6 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cn} from '@/lib/utils';
 import * as Context from '../context-menu';
 import * as Dropdown from '../dropdown-menu';
-import {MenuDensityProvider, type MenuDensity} from '../menu-density';
 import {OVERLAY_MOTION} from '../overlay-motion';
 
 /**
@@ -114,14 +113,14 @@ const menus = {
 describe.runIf(__OB_SAFE_EXPORT_VIEWER__).each(['context', 'dropdown'] as const)('viewer %s menu', (family) => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-  it.each<MenuDensity>(['comfortable', 'compact'])('keeps main\'s classes on every part, %s', async (density) => {
-    const view = render(<MenuDensityProvider density={density}>{menus[family]}</MenuDensityProvider>);
+  it('keeps main\'s classes on every part', async () => {
+    const view = render(menus[family]);
     await act(async () => {
       if (family === 'context') fireEvent.contextMenu(view.getByText('target'), {clientX: 0, clientY: 0});
     });
     const main = MAIN[family];
-    const size = density === 'compact' ? 'py-1 text-xs' : 'py-1.5 text-sm';
-    const padding = density === 'compact' ? 'p-0.5' : 'p-1';
+    const size = 'py-1.5 text-sm';
+    const padding = 'p-1';
     const text = (value: string) => [...document.querySelectorAll('[role="menu"] *')]
       .find((element) => element.firstChild?.nodeValue === value || (element.lastChild?.nodeValue === value && element.matches('[role^="menuitem"]')));
     const [panel, subPanel] = document.querySelectorAll('[role="menu"]');
