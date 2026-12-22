@@ -82,12 +82,6 @@
     "overrides": {
       "postcss@<8.5.10": "^8.5.15"
     },
-    "peerDependencyRules": {
-      "allowedVersions": {
-        "use-resize-observer>react": "19",
-        "use-resize-observer>react-dom": "19"
-      }
-    },
     "patchedDependencies": {
       "@chromatic-com/playwright@0.14.5": "patches/@chromatic-com__playwright@0.14.5.patch"
     }

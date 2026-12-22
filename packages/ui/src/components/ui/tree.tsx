@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { PageIcon } from "@/components/PageIcon";
 import type { DropWhere } from "@/lib/treeMove";
-import useResizeObserver from "use-resize-observer";
+import { useResizeObserver } from "use-resize-observer";
 import { MENU_WIDTH_MD } from "@/components/ui/menu-components";
 import { SIDEBAR_SELECTED_ROW } from "@/lib/sidebarStyles";
 
@@ -194,7 +194,8 @@ const Tree = React.forwardRef<
 
   return (
     <div ref={refRoot} className={cn("overflow-hidden", className)} {...props}>
-      <ScrollArea style={{ width, height }}>
+      {/* Keep collapsed axes auto-sized until the observer measures the reopened sidebar. */}
+      <ScrollArea style={{ width: width || undefined, height: height || undefined }}>
         <div className="relative" ref={ref}>
           <TreeItem
             data={data}

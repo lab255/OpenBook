@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, render, screen} from '@testing-library/react';
+import {useResizeObserver} from 'use-resize-observer';
 import type {PageMeta} from '@book.dev/sdk';
 import FavoritesNav from '@/components/FavoritesNav';
 import {SidebarPageRow} from '@/components/SidebarSections';
@@ -21,7 +22,9 @@ vi.mock('@/providers', () => ({
 }));
 
 vi.mock('@/components/PageContextMenu', () => ({PageMenuItems: () => null}));
-vi.mock('use-resize-observer', () => ({default: () => ({ref: () => {}, width: 320, height: 480})}));
+vi.mock('use-resize-observer', () => ({
+  useResizeObserver: vi.fn(() => ({ref: () => {}, width: 320, height: 480})),
+}));
 
 const page = (id: string, name: string): PageMeta => ({
   id,
@@ -55,6 +58,26 @@ afterEach(() => {
   localStorage.clear();
   mocks.pages = [];
   mocks.selectPageInPane.mockClear();
+});
+
+describe('sidebar tree sizing', () => {
+  it.each([
+    [undefined, undefined, '', ''],
+    [0, 0, '', ''],
+    [0, 480, '', '480px'],
+    [320, 0, '320px', ''],
+  ] as const)('leaves unmeasured or collapsed axes auto-sized at %s × %s', (width, height, cssWidth, cssHeight) => {
+    vi.mocked(useResizeObserver).mockReturnValueOnce({ref: () => {}, width, height});
+    const data = [{id: 'selected', name: 'Tree page'}];
+    const {rerender} = render(<Tree data={data} />);
+    const area = screen.getByRole('treeitem').closest('[data-radix-scroll-area-viewport]')!.parentElement!;
+    expect(area.style.width).toBe(cssWidth);
+    expect(area.style.height).toBe(cssHeight);
+
+    rerender(<Tree data={data} />);
+    expect(area.style.width).toBe('320px');
+    expect(area.style.height).toBe('480px');
+  });
 });
 
 describe('selected sidebar page rows', () => {
