@@ -267,66 +267,66 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
         </div>
 
         {(searching || !narrow) && <div className={SETTINGS_RAIL_LIST}>
-        <FluidHover surface="settings" selector="[data-settings-tab]" className={searching ? SETTINGS_RESULT_FILL : undefined}
-          selected={searching ? '#settings-search-listbox [aria-selected="true"]' : undefined} />
-        {searching ? (
-          <div id="settings-search-listbox" className="flex flex-col gap-0.5" role="listbox" aria-label={t('settings.searchPlaceholder')}>
-            {results.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-muted-foreground">{t('settings.searchNoResults')}</p>
-            ) : (
-              results.map((entry, i) => {
-                const {icon: Icon} = TAB_META[entry.tab];
-                return (
-                  <button
-                    key={`${entry.tab}:${entry.sectionId}`}
-                    id={`settings-search-opt-${i}`}
-                    data-settings-tab={entry.tab}
-                    type="button"
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    onMouseEnter={() => setActiveIndex(i)}
-                    onClick={() => openResult(entry)}
-                    className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors"
-                  >
-                    <span className="flex w-full items-center gap-2">
-                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate text-sm">{t(entry.labelKey)}</span>
-                    </span>
-                    <span className="truncate pl-6 text-[11px] text-muted-foreground">{t(TAB_META[entry.tab].labelKey)}</span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        ) : (
-          SETTINGS_SECTIONS.map((section) => (
-            <div key={section.id} className="flex shrink-0 flex-col gap-0.5">
-              <span className="px-2 pb-0.5 pt-2 text-xs font-medium text-muted-foreground">
-                {t(SECTION_LABEL[section.id])}
-              </span>
-              {section.tabs
-                .filter(tabVisible)
-                .map((id) => {
-                  const {labelKey, icon: Icon} = TAB_META[id];
+          <FluidHover surface="settings" selector="[data-settings-tab]" className={searching ? SETTINGS_RESULT_FILL : undefined}
+            selected={searching ? '#settings-search-listbox [aria-selected="true"]' : undefined} />
+          {searching ? (
+            <div id="settings-search-listbox" className="flex flex-col gap-0.5" role="listbox" aria-label={t('settings.searchPlaceholder')}>
+              {results.length === 0 ? (
+                <p className="px-2 py-3 text-xs text-muted-foreground">{t('settings.searchNoResults')}</p>
+              ) : (
+                results.map((entry, i) => {
+                  const {icon: Icon} = TAB_META[entry.tab];
                   return (
-                    <Button
-                      key={id}
-                      data-settings-tab={id}
-                      data-active={tab === id || undefined}
-                      size="sm"
-                      aria-current={tab === id ? 'page' : undefined}
-                      variant="ghost"
-                      className={cn(SETTINGS_TAB, tab === id && SETTINGS_TAB_ON)}
-                      onClick={() => onTabChange(id)}
+                    <button
+                      key={`${entry.tab}:${entry.sectionId}`}
+                      id={`settings-search-opt-${i}`}
+                      data-settings-tab={entry.tab}
+                      type="button"
+                      role="option"
+                      aria-selected={i === activeIndex}
+                      onMouseEnter={() => setActiveIndex(i)}
+                      onClick={() => openResult(entry)}
+                      className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors"
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{t(labelKey)}</span>
-                    </Button>
+                      <span className="flex w-full items-center gap-2">
+                        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-sm">{t(entry.labelKey)}</span>
+                      </span>
+                      <span className="truncate pl-6 text-[11px] text-muted-foreground">{t(TAB_META[entry.tab].labelKey)}</span>
+                    </button>
                   );
-                })}
+                })
+              )}
             </div>
-          ))
-        )}
+          ) : (
+            SETTINGS_SECTIONS.map((section) => (
+              <div key={section.id} className="flex shrink-0 flex-col gap-0.5">
+                <span className="px-2 pb-0.5 pt-2 text-xs font-medium text-muted-foreground">
+                  {t(SECTION_LABEL[section.id])}
+                </span>
+                {section.tabs
+                  .filter(tabVisible)
+                  .map((id) => {
+                    const {labelKey, icon: Icon} = TAB_META[id];
+                    return (
+                      <Button
+                        key={id}
+                        data-settings-tab={id}
+                        data-active={tab === id || undefined}
+                        size="sm"
+                        aria-current={tab === id ? 'page' : undefined}
+                        variant="ghost"
+                        className={cn(SETTINGS_TAB, tab === id && SETTINGS_TAB_ON)}
+                        onClick={() => onTabChange(id)}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{t(labelKey)}</span>
+                      </Button>
+                    );
+                  })}
+              </div>
+            ))
+          )}
         </div>}
         {!narrow && <ProfileChip onClick={() => onTabChange('profile')} />}
       </nav>

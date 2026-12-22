@@ -270,7 +270,7 @@ export default function BackupSettings() {
         <SettingsAdvancedSection title={t('storage.compactHeading')} description={t('storage.intro')}>
           <div className="flex flex-wrap gap-2">
             <Button
-            size="sm"
+              size="sm"
               variant="secondary"
               onClick={() => void onCompact()}
               disabled={busy !== null || !!remote}
