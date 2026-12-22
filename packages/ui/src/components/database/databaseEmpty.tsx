@@ -1,14 +1,71 @@
-import React, {createContext, useContext} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef} from 'react';
 import {Plus} from 'lucide-react';
 import {applyView, type DatabaseView as DbView} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
+import {dismissToast, showToast} from '@/components/ui/toast';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 import type {UseDatabase} from './useDatabase';
 
-/** Whether the reader may change the view. Filters are saved on it, so a reader can't clear them. */
-export const DatabaseCanEdit = createContext(true);
+interface Recovery {
+  /** Filters are saved on the view, so someone who can't edit can't clear them. */
+  canEdit: boolean;
+  clear: (view: DbView, what: {search: boolean; filters: boolean}) => void;
+}
+const RecoveryContext = createContext<Recovery>({canEdit: false, clear: () => {}});
+
+/**
+ * Brings hidden rows back. The notice unmounts as soon as they return, so this
+ * wraps the view to own what comes after: focus, and Undo for the saved filters.
+ */
+export const DatabaseRecovery: React.FC<{
+  db: UseDatabase;
+  canEdit: boolean;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  children: React.ReactNode;
+}> = ({db, canEdit, searchRef, children}) => {
+  const {t} = useTranslation();
+  // `updateView` saves the whole schema it was rendered with. Undo has to go
+  // through the latest one, or it would revert edits made since.
+  const latest = useRef(db);
+  useEffect(() => {
+    latest.current = db;
+  }, [db]);
+  const undoToast = useRef<number | null>(null);
+  const dropUndo = useCallback(() => {
+    if (undoToast.current !== null) dismissToast(undoToast.current);
+    undoToast.current = null;
+  }, []);
+  // Past this database there is no live schema to restore into.
+  const databaseId = db.database?.id;
+  useEffect(() => dropUndo, [databaseId, dropUndo]);
+
+  const clear = useCallback<Recovery['clear']>((view, what) => {
+    // On touch, focusing the field would open the keyboard over the rows.
+    const focusSearch = (): void => {
+      if (!window.matchMedia?.('(pointer: coarse)').matches) searchRef.current?.focus();
+    };
+    if (what.search) latest.current.setSearch('');
+    if (what.filters) {
+      const {filterRoot, filters} = view;
+      void latest.current.updateView(view.id, {filterRoot: undefined, filters: []});
+      dropUndo();
+      undoToast.current = showToast({
+        message: t('database.empty.filtersCleared'),
+        actionLabel: t('common.undo'),
+        onAction: () => {
+          void latest.current.updateView(view.id, {filterRoot, filters});
+          focusSearch();
+        },
+      });
+    }
+    focusSearch();
+  }, [dropUndo, searchRef, t]);
+
+  const value = useMemo(() => ({canEdit, clear}), [canEdit, clear]);
+  return <RecoveryContext.Provider value={value}>{children}</RecoveryContext.Provider>;
+};
 
 /** One look for every layout with no rows. */
 const DatabaseNotice: React.FC<{title: string; hint?: string; action?: React.ReactNode; className?: string}> = ({title, hint, action, className}) => (
@@ -20,22 +77,22 @@ const DatabaseNotice: React.FC<{title: string; hint?: string; action?: React.Rea
   />
 );
 
-/** What hides the rows: only a filter that really drops rows counts. */
-export function hiddenBy(db: UseDatabase, view: DbView): 'search' | 'filters' | 'both' | null {
+/** What leaves the view empty, and how many rows it hides. Filters that let rows
+ *  through are not to blame: the search hides those, and clearing it is enough. */
+export function hiddenBy(db: UseDatabase, view: DbView): {cause: 'search' | 'filters' | 'both'; count: number} | null {
   if (db.rows.length === 0) return null;
-  const search = db.search.trim().length > 0;
-  const filters = applyView(db.rows, view, db.rollupProperties, db.rollupRows).length < db.rows.length;
-  if (search && filters) return 'both';
-  return search ? 'search' : 'filters';
+  const filtered = applyView(db.rows, view, db.rollupProperties, db.rollupRows).length;
+  if (filtered > 0) return {cause: 'search', count: filtered};
+  return {cause: db.search.trim() ? 'both' : 'filters', count: db.rows.length};
 }
 
 /** Why a view shows no rows, with the way out. */
 export const DatabaseEmpty: React.FC<{db: UseDatabase; view: DbView; onAdd?: () => void; className?: string}> = ({db, view, onAdd, className}) => {
   const {t} = useTranslation();
-  const canEdit = useContext(DatabaseCanEdit);
-  const cause = hiddenBy(db, view);
+  const {canEdit, clear} = useContext(RecoveryContext);
+  const hidden = hiddenBy(db, view);
 
-  if (!cause) {
+  if (!hidden) {
     return (
       <DatabaseNotice
         title={t('database.empty.noRows')}
@@ -50,19 +107,16 @@ export const DatabaseEmpty: React.FC<{db: UseDatabase; view: DbView; onAdd?: () 
     );
   }
 
+  const {cause, count} = hidden;
   const clearSearch = cause !== 'filters';
   const clearFilters = cause !== 'search' && canEdit;
-  const clear = (): void => {
-    if (clearSearch) db.setSearch('');
-    if (clearFilters) void db.updateView(view.id, {filterRoot: undefined, filters: []});
-  };
   return (
     <DatabaseNotice
       title={t('database.empty.noMatches')}
-      hint={t(({search: 'database.empty.hiddenBySearch', filters: 'database.empty.hiddenByFilters', both: 'database.empty.hiddenByBoth'} as const)[cause], {count: db.rows.length})}
+      hint={t(({search: 'database.empty.hiddenBySearch', filters: 'database.empty.hiddenByFilters', both: 'database.empty.hiddenByBoth'} as const)[cause], {count})}
       className={className}
       action={(clearSearch || clearFilters) && (
-        <Button variant="outline" size="sm" onClick={clear}>
+        <Button variant="outline" size="sm" onClick={() => clear(view, {search: clearSearch, filters: clearFilters})}>
           {t(clearSearch && clearFilters ? 'database.empty.clearBoth' : clearSearch ? 'database.empty.clearSearch' : 'database.empty.clearFilters')}
         </Button>
       )}

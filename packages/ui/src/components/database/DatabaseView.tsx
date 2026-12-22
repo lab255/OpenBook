@@ -81,7 +81,7 @@ import {MapView} from './databaseMap';
 import {GraphView} from './databaseGraph';
 import {dotStyle} from './databaseColors';
 import {DatabaseForm} from './databaseForm';
-import {DatabaseCanEdit, DatabaseEmpty, GroupedEmpty, TABLE_EMPTY_SCROLLER, TableEmptyRow} from './databaseEmpty';
+import {DatabaseEmpty, DatabaseRecovery, GroupedEmpty, TABLE_EMPTY_SCROLLER, TableEmptyRow} from './databaseEmpty';
 
 const exprValueOf = (row: DatabaseRow, property: DatabaseProperty): unknown =>
   row.exports[property.cellName ?? property.name];
@@ -1057,10 +1057,11 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 };
 
 /** Quick-search box: filters the active view's rows across every column. */
-const SearchBox: React.FC<{db: UseDatabase}> = ({db}) => (
+const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
   <div className="flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
+      ref={inputRef}
       value={db.search}
       onChange={(e) => db.setSearch(e.target.value)}
       onKeyDown={(e) => {
@@ -1203,6 +1204,7 @@ export const Toolbar: React.FC<{
   onAddView: (type: DatabaseViewType) => void;
   chipEditor?: 'filter' | 'sort' | 'group' | null;
   onChipEditorChange?: (editor: 'filter' | 'sort' | 'group' | null) => void;
+  searchRef?: React.Ref<HTMLInputElement>;
 }> = ({
   db,
   view,
@@ -1211,6 +1213,7 @@ export const Toolbar: React.FC<{
   onAddView,
   chipEditor,
   onChipEditorChange,
+  searchRef,
 }) => {
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
@@ -1288,7 +1291,7 @@ export const Toolbar: React.FC<{
         {rowAware && (
           <>
             <NewRowMenu db={db} />
-            <SearchBox db={db} />
+            <SearchBox db={db} inputRef={searchRef} />
             <FilterMenu
               database={db.database!}
               view={view}
@@ -1627,6 +1630,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   // the primary pane, so a split-pane database never fights for the param.
   const db = useDatabase(pageId, databaseIdHint, {syncViewToUrl: !inline});
   const anchorRootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   useDatabaseAnchor(pageId, inline, db.loading, anchorRootRef);
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null);
   const [chipEditor, setChipEditor] = useState<'filter' | 'sort' | 'group' | null>(null);
@@ -1680,6 +1684,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
             onAddView={addView}
             chipEditor={chipEditor}
             onChipEditorChange={setChipEditor}
+            searchRef={searchRef}
           />
           {rowAware && (
             <>
@@ -1691,7 +1696,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               <MetricsBar db={db} view={view} />
             </>
           )}
-          <DatabaseCanEdit.Provider value={canEdit}>
+          <DatabaseRecovery db={db} canEdit={canEdit} searchRef={searchRef}>
             <ViewBody
               db={db}
               view={view}
@@ -1700,7 +1705,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               canEdit={canEdit}
               canManagePublication={canManagePublication}
             />
-          </DatabaseCanEdit.Provider>
+          </DatabaseRecovery>
         </div>
       </DatabaseContextMenu>
     </>

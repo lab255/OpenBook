@@ -1515,7 +1515,7 @@ export const ja: PartialMessages = {
   },
   database: {
     empty: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
         noRows: '行はまだありません',
         addRow: '新しい行',
         noMatches: '一致する行がありません',
@@ -1525,6 +1525,7 @@ export const ja: PartialMessages = {
         clearSearch: '検索をクリア',
         clearFilters: 'フィルターをクリア',
         clearBoth: '検索とフィルターをクリア',
+        filtersCleared: 'フィルターをクリアしました',
       }),
       noGroups: 'グループはまだありません。',
       noConditions: '条件はまだありません。',
