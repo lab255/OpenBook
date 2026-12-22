@@ -110,18 +110,19 @@ describe('CommandMenu search selection', () => {
 
   it('draws no fill while no row is lit, and says what it is waiting for', async () => {
     const filled = () => document.querySelector<HTMLElement>('[data-fluid-hover="command"]')!.style.opacity;
+    const status = screen.getByRole('status');
     await type('table');
     await land('Seating table p', 'Table plan');
     expect(filled()).toBe('1');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(status.textContent).toBe('');
     await type('table p');
     expect(lit()).toBe(-1);
     expect(filled()).toBe('0');
-    expect(screen.getByRole('status').textContent).toBe('Searching…');
+    expect(status.textContent, 'the same element throughout').toBe('Searching…');
     await land('Seating table p', 'Table plan');
     expect(lit()).toBe(0);
     expect(filled()).toBe('1');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(status.textContent).toBe('');
   });
 
   it('lets the person pick a leftover row out by hand', async () => {

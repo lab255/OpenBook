@@ -5,7 +5,8 @@
 }
 /* Says why nothing is lit, but only once a search is slow enough to notice. */
 [data-command-palette-wait] {
-  animation: command-palette-wait var(--motion-fast) var(--ease-out-soft) 400ms both;
+  --search-feels-slow: 400ms;
+  animation: command-palette-wait var(--motion-fast) var(--ease-out-soft) var(--search-feels-slow) both;
 }
 @keyframes command-palette-wait {
   from { opacity: 0; visibility: hidden; }

@@ -327,11 +327,10 @@ export function CommandMenu() {
         onValueChange={changeSearch}
         trailing={
           <>
-            {waiting && (
-              <span role="status" data-command-palette-wait="" className="ml-2 shrink-0 text-xs text-muted-foreground">
-                {t('command.searching')}
-              </span>
-            )}
+            {/* Always mounted, so a screen reader hears its text change. */}
+            <span role="status" className="shrink-0 text-xs text-muted-foreground">
+              {waiting && <span data-command-palette-wait="" className="ml-2">{t('command.searching')}</span>}
+            </span>
             <CommandDialogClose label={t('command.close')} />
           </>
         }
