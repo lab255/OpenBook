@@ -21,6 +21,7 @@ import type { DropWhere } from "@/lib/treeMove";
 import { useResizeObserver } from "use-resize-observer";
 import { MENU_WIDTH_MD } from "@/components/ui/menu-components";
 import { SIDEBAR_SELECTED_ROW } from "@/lib/sidebarStyles";
+import { APP_MENU_OWNER } from "@/components/ui/menu-app-classes"
 
 interface TreeDataItem {
   id: string;
@@ -344,8 +345,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
           // veil-based hover/active. `--sheet-1-foreground` collapses to the app
           // foreground at interface levels 0–1, so this stays correct there too.
           "group/row relative flex items-center mx-1 py-1 pr-1.5 rounded-md cursor-pointer text-sm text-sheet-1-foreground transition-colors hover:bg-hover",
-          // The row a right-click menu belongs to stays lit while the menu is open.
-          isSelected ? SIDEBAR_SELECTED_ROW : "data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]",
+          isSelected ? SIDEBAR_SELECTED_ROW : APP_MENU_OWNER,
           where === "inside" && "ring-2 ring-inset ring-[hsl(var(--sheet-1-foreground))] bg-hover",
           isDragged && "opacity-50",
         )}

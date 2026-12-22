@@ -1,4 +1,5 @@
 import React from 'react';
+import {APP_DESTRUCTIVE, APP_WIDTH} from '@/components/ui/menu-app-classes';
 import {
   ContextMenuCheckboxItem,
   ContextMenuItem,
@@ -25,13 +26,15 @@ export {MenuDensityProvider, useMenuDensity, type MenuDensity} from '@/component
  * rebinds the ink to the danger-text role (solid buttons keep `--destructive`),
  * and hands the travelling fill a danger tint so red text never sits on blue.
  */
-export const MENU_DESTRUCTIVE_CLASS = `text-destructive hover:text-destructive focus:text-destructive${__OB_SAFE_EXPORT_VIEWER__ ? '' : ' [--color-destructive:hsl(var(--danger-ink,var(--destructive)))] [--menu-icon:currentColor] [--fluid-hover:hsl(var(--danger-ink,var(--destructive))/0.12)]'}`;
+export const MENU_DESTRUCTIVE_CLASS = __OB_SAFE_EXPORT_VIEWER__
+  ? 'text-destructive hover:text-destructive focus:text-destructive'
+  : `text-destructive hover:text-destructive focus:text-destructive ${APP_DESTRUCTIVE}`;
 
 /** Shared widths for profile, page, block, and database menus; w-44/w-56 stragglers await a sizing decision.
  *  Each is a floor: a long label (or a longer language) widens the panel instead of wrapping its row. */
-export const MENU_WIDTH_SM = __OB_SAFE_EXPORT_VIEWER__ ? 'w-40' : 'w-max min-w-40 max-w-80';
-export const MENU_WIDTH_MD = __OB_SAFE_EXPORT_VIEWER__ ? 'w-52' : 'w-max min-w-52 max-w-80';
-export const MENU_WIDTH_LG = __OB_SAFE_EXPORT_VIEWER__ ? 'w-60' : 'w-max min-w-60 max-w-80';
+export const MENU_WIDTH_SM = __OB_SAFE_EXPORT_VIEWER__ ? 'w-40' : APP_WIDTH.sm;
+export const MENU_WIDTH_MD = __OB_SAFE_EXPORT_VIEWER__ ? 'w-52' : APP_WIDTH.md;
+export const MENU_WIDTH_LG = __OB_SAFE_EXPORT_VIEWER__ ? 'w-60' : APP_WIDTH.lg;
 
 /**
  * The two Radix menu families expose the same item/checkbox/sub/separator shape,

@@ -4,8 +4,34 @@
 :root.dark { --danger-ink: 4 86% 73%; }
 /* A preview kit already ships its own danger ink as --destructive. */
 :root[data-ads] { --danger-ink: var(--destructive); }
+/* The lit destructive row. Dark needs twice the tint to show as strongly as the
+   normal fill, so its text lightens to stay readable on it. */
+:root { --danger-fill: hsl(var(--danger-ink) / 0.12); --danger-ink-lit: hsl(var(--danger-ink)); }
+:root.dark { --danger-fill: hsl(var(--danger-ink) / 0.24); --danger-ink-lit: color-mix(in srgb, hsl(var(--danger-ink)) 55%, white); }
 /* The one fill in a menu, select or the palette. It is the only sign of what
    Enter does, so it can't lean on the accent alone: a weak one (Teal, the
    pastels) washes out on white. A little text ink underneath sets a floor. */
 :root { --menu-fill: color-mix(in srgb, hsl(var(--primary)) 10%, hsl(var(--foreground)) 5%); }
 :root.dark { --menu-fill: color-mix(in srgb, hsl(var(--primary)) 16%, hsl(var(--foreground)) 5%); }
+/* A parent row whose submenu has focus: still marked, no longer where Enter acts. */
+:root { --menu-fill-aside: hsl(var(--foreground) / 0.05); }
+
+/* Forced colours drop every background, and with it the fill. Give the row Enter
+   acts on the system highlight, and nothing else an outline that looks like it. */
+@media (forced-colors: active) {
+  :is([role='menu'], [role='listbox']) :is([role^='menuitem'], [role='option']) { outline: none; }
+  [role='menu'] [role^='menuitem'][data-highlighted],
+  [role='listbox'] [cmdk-item][aria-selected='true'],
+  [role='listbox'] button[role='option']:is(:focus, :hover) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  [role='menu'] [role^='menuitem'][data-highlighted] *,
+  [role='listbox'] [cmdk-item][aria-selected='true'] *,
+  [role='listbox'] button[role='option']:is(:focus, :hover) * {
+    background: transparent;
+    color: HighlightText !important;
+  }
+  [role^='menuitem'][data-state='open']:not([data-highlighted]) { outline: 1px solid Highlight; }
+}

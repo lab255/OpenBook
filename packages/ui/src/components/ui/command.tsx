@@ -1,4 +1,5 @@
 import {FluidHover, MENU_FILL} from "./fluid-hover"
+import {APP_COMMAND_ROW, APP_ESC, APP_PALETTE, APP_PINNED} from "./menu-app-classes"
 import * as React from "react"
 import { DialogProps } from "@radix-ui/react-dialog"
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
@@ -34,21 +35,36 @@ interface CommandDialogProps extends DialogProps {
   commandProps?: React.ComponentPropsWithoutRef<typeof CommandPrimitive>
 }
 
-/* The field is pinned to a fixed top edge and the list grows and shrinks below
-   it, so the input never moves while you type. Rows sit on the 36px step. */
-const PINNED = "self-start mt-[max(6vh,calc(50vh-236px))]"
-const DIALOG_LIST = "**:[[cmdk-list]]:max-h-[min(420px,60vh)] **:[[cmdk-list]]:h-[calc(var(--cmdk-list-height,420px)+16px)] **:[[cmdk-list]]:scroll-py-2 **:[[cmdk-list]]:p-2 **:[[cmdk-list]]:transition-[height] **:[[cmdk-list]]:duration-(--motion-base) **:[[cmdk-list]]:ease-out-soft **:[[cmdk-list-sizer]]:relative"
-const DIALOG_ROWS = "**:[[cmdk-group]]:p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-3 [&_[data-fluid-hover]+[cmdk-group]_[cmdk-group-heading]]:pt-1 **:[[cmdk-item]]:min-h-control-lg **:[[cmdk-item]]:px-2"
+/** Flags the list while rows remain below, so the palette can fade its last row.
+ *  Measured against the height the list is heading for, not one mid-transition. */
+const markMoreBelow = (root: HTMLElement | null) => {
+  const list = root?.querySelector<HTMLElement>("[cmdk-list]")
+  const rows = list?.querySelector<HTMLElement>("[cmdk-list-sizer]")
+  if (!list || !rows) return
+  const update = () => {
+    const room = Math.max(list.clientHeight, parseFloat(getComputedStyle(list).maxHeight) || 0)
+    list.toggleAttribute("data-more", rows.offsetHeight + 16 - list.scrollTop - room > 8)
+  }
+  const resize = new ResizeObserver(update)
+  resize.observe(rows)
+  resize.observe(list)
+  list.addEventListener("scroll", update, { passive: true })
+  update()
+  return () => {
+    resize.disconnect()
+    list.removeEventListener("scroll", update)
+  }
+}
 
 const CommandDialog = ({ children, title = "Command palette", description = "Search pages or run a command", commandProps, ...props }: CommandDialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent size="lg" showClose={false} className={cn("overflow-hidden p-0", PINNED)}>
+      <DialogContent size="lg" showClose={false} className={cn("overflow-hidden p-0", APP_PINNED)}>
         {/* Visually hidden, but gives the dialog an accessible name/description
             (Radix warns without a DialogTitle). */}
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
-        <Command {...commandProps} className={cn(DIALOG_LIST, DIALOG_ROWS, "**:[[cmdk-input-wrapper]]:px-4 **:[[cmdk-input]]:h-12", commandProps?.className)}>
+        <Command ref={markMoreBelow} {...commandProps} className={cn(APP_PALETTE, commandProps?.className)}>
           {children}
         </Command>
       </DialogContent>
@@ -58,7 +74,7 @@ const CommandDialog = ({ children, title = "Command palette", description = "Sea
 
 /** The way out, drawn as the key that does it. Still a button for pointer and touch. */
 const CommandDialogClose = ({ label }: { label: string }) => (
-  <DialogClose aria-label={label} className="-mr-1 ml-2 flex h-control-sm shrink-0 cursor-pointer items-center rounded-sm px-1 outline-hidden focus-visible:shadow-[var(--ring-control)]">
+  <DialogClose aria-label={label} className={APP_ESC}>
     <KeyCap className="transition-colors duration-(--motion-fast) hover:text-foreground">Esc</KeyCap>
   </DialogClose>
 )
@@ -186,8 +202,8 @@ const CommandItem = React.forwardRef<
         // CommandDialog deliberately keeps its py-3 density override; default
         // rows use the small ladder step, without clipping multi-line content.
         __OB_SAFE_EXPORT_VIEWER__
-          ? "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none"
-          : "aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.88)] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none",
+          ? "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden aria-[current=page]:bg-hover-strong aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none"
+          : APP_COMMAND_ROW,
         className
       )}
     />

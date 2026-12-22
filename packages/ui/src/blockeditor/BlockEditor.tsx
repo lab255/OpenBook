@@ -125,7 +125,7 @@ import {
   MENU_WIDTH_SM,
   type MenuComponentSet,
 } from '@/components/ui/menu-components';
-import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
+import {ariaShortcut, matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 import {t, type TKey} from '../i18n';
 import {TextBlockView} from './TextBlockView';
@@ -1978,20 +1978,20 @@ const BlockMenuItems: React.FC<{
 
       <C.Separator />
       <C.Item onSelect={() => editor.setSelection([id])}>Select block</C.Item>
-      <C.Item onSelect={ops.duplicate}>
+      <C.Item onSelect={ops.duplicate} aria-keyshortcuts={ariaShortcut(SHORTCUTS.duplicateBlock)}>
         Duplicate
         <C.Shortcut combo={SHORTCUTS.duplicateBlock} />
       </C.Item>
-      <C.Item onSelect={() => ops.move(-1)}>
+      <C.Item onSelect={() => ops.move(-1)} aria-keyshortcuts={ariaShortcut(SHORTCUTS.moveBlockUp)}>
         Move up
         <C.Shortcut combo={SHORTCUTS.moveBlockUp} />
       </C.Item>
-      <C.Item onSelect={() => ops.move(1)}>
+      <C.Item onSelect={() => ops.move(1)} aria-keyshortcuts={ariaShortcut(SHORTCUTS.moveBlockDown)}>
         Move down
         <C.Shortcut combo={SHORTCUTS.moveBlockDown} />
       </C.Item>
       <C.Separator />
-      <C.Item className={MENU_DESTRUCTIVE_CLASS} onSelect={ops.remove}>
+      <C.Item className={MENU_DESTRUCTIVE_CLASS} onSelect={ops.remove} aria-keyshortcuts={ariaShortcut(SHORTCUTS.deleteBlock)}>
         Delete
         <C.Shortcut combo={SHORTCUTS.deleteBlock} />
       </C.Item>

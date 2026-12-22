@@ -73,6 +73,12 @@ export function shortcutKeys(combo: ShortcutCombo, mac: boolean = isMacPlatform)
   return keys;
 }
 
+/** The combo for `aria-keyshortcuts`. Key caps are drawn for sight only. */
+export function ariaShortcut(combo: ShortcutCombo, mac: boolean = isMacPlatform): string {
+  const key = combo.key === ' ' ? 'Space' : combo.key.length === 1 ? combo.key.toUpperCase() : combo.key;
+  return [combo.mod && (mac ? 'Meta' : 'Control'), combo.alt && 'Alt', combo.shift && 'Shift', key].filter(Boolean).join('+');
+}
+
 /** True when `e` is exactly this combo (modifiers must match, not just be present). */
 export function matchShortcut(e: KeyboardEvent, combo: ShortcutCombo): boolean {
   // `mod` accepts either accelerator (⌘ on mac, Ctrl elsewhere) so matching never

@@ -1,9 +1,9 @@
 import * as React from 'react';
 import {cn} from '@/lib/utils';
-import {type ShortcutCombo} from '@/lib/shortcuts';
+import {ariaShortcut, type ShortcutCombo} from '@/lib/shortcuts';
 import {useModifierHeld} from '@/lib/useModifierHeld';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {KeyCaps} from '@/components/ui/key-cap';
+import {KeyCaps, useIsMac} from '@/components/ui/key-cap';
 
 /**
  * A keyboard-shortcut hint, drawn with the shared key caps. Hidden at rest to keep
@@ -44,9 +44,10 @@ export function ShortcutTooltip({
   side?: 'top' | 'right' | 'bottom' | 'left';
   children: React.ReactNode;
 }) {
+  const mac = useIsMac();
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger asChild aria-keyshortcuts={ariaShortcut(combo, mac)}>{children}</TooltipTrigger>
       <TooltipContent side={side} className="flex items-center gap-2">
         {label && <span>{label}</span>}
         <KeyCaps combo={combo} className="-my-0.5 -mr-1" />

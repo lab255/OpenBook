@@ -1,4 +1,5 @@
 import {FluidHover, MENU_FILL} from "./fluid-hover"
+import {APP_BUTTON_ROW} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
@@ -104,7 +105,7 @@ DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName
 
 export const menuItemClass = __OB_SAFE_EXPORT_VIEWER__
   ? "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-colors hover:bg-hover focus-visible:bg-hover"
-  : "relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-(--menu-fill) focus-visible:bg-(--menu-fill)"
+  : APP_BUTTON_ROW
 
 const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,

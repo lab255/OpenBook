@@ -34,7 +34,7 @@ import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
 import {togglePageFullWidth, usePageFullWidth} from '@/lib/pageFullWidth';
-import {SHORTCUTS} from '@/lib/shortcuts';
+import {ariaShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {
   pageDocActions,
   pageDocActionsVersion,
@@ -264,6 +264,7 @@ export function PageMenuItems({
               preventDefault keeps the menu open so the layout change is visible. */}
           <C.CheckboxItem
             icon={<StretchHorizontal className="h-4 w-4" />}
+            aria-keyshortcuts={ariaShortcut(SHORTCUTS.toggleFullWidth)}
             checked={fullWidth}
             disabled={!pageScoped}
             onCheckedChange={() => id && togglePageFullWidth(id, isDatabase)}

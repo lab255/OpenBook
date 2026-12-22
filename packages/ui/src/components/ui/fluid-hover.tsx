@@ -2,9 +2,10 @@ import * as React from 'react';
 import {LazyMotion, domAnimation, animate, useMotionValue, useReducedMotion} from 'motion/react';
 import * as m from 'motion/react-m';
 import {spring} from '@/lib/springs-lane';
+import {APP_FILL} from './menu-app-classes';
 
 /** Fill for menus, selects and the palette (lib/menuInk.css); the viewer keeps the plain hover. */
-export const MENU_FILL = __OB_SAFE_EXPORT_VIEWER__ ? undefined : "bg-(--menu-fill)";
+export const MENU_FILL = __OB_SAFE_EXPORT_VIEWER__ ? undefined : APP_FILL;
 
 /** One persistent object per surface; native focus/cmdk remain navigation owners. */
 export function FluidHover({surface, selector, selected, className = "bg-hover"}: {
@@ -14,6 +15,7 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
   const reduced = useReducedMotion();
   const [radius, setRadius] = React.useState<string>();
   const [fill, setFill] = React.useState<string>();
+  const [aside, setAside] = React.useState(false);
   const [rect, setRect] = React.useState<{x: number; y: number; width: number; height: number} | null>(null);
   const x = useMotionValue(0);
   const y = useMotionValue(0);
@@ -39,8 +41,14 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
       if (!target?.isConnected || !parent.contains(target)) { setRect(null); return; }
       const style = getComputedStyle(target);
       setRadius(style.borderRadius);
-      // A row may tint the one travelling fill (destructive actions do).
-      setFill(style.getPropertyValue('--fluid-hover').trim() || undefined);
+      if (!__OB_SAFE_EXPORT_VIEWER__) {
+        // A row may rebind the one travelling fill (destructive actions do).
+        const own = style.getPropertyValue('--menu-fill');
+        setFill(own === getComputedStyle(parent).getPropertyValue('--menu-fill') ? undefined : own);
+        // Enter acts in the submenu once focus is there, so its parent row steps back.
+        const focused = document.activeElement?.closest('[role="menu"]');
+        setAside(!!focused && focused !== parent && parent.contains(focused));
+      }
       const r = target.getBoundingClientRect();
       const p = parent.getBoundingClientRect();
       // Popup entry scales an ancestor. Convert viewport rects back into
@@ -109,8 +117,8 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
   // Bare m.* cannot drive MotionValues without LazyContext.renderer. The app
   // has no global provider; this non-strict leaf provider supplies the renderer
   // without changing the app's provider architecture or registry components.
-  return <LazyMotion features={domAnimation}><m.div ref={ref} aria-hidden data-fluid-hover={surface} data-fluid-hover-ready={rect ? '' : undefined}
-    className={`pointer-events-none absolute left-0 top-0 transition-[background-color] duration-(--motion-fast) ${className}`}
-    style={{borderRadius: radius, backgroundColor: fill, zIndex: -1, x, y, width, height, opacity: rect ? 1 : 0}}
+  return <LazyMotion features={domAnimation}><m.div ref={ref} aria-hidden data-fluid-hover={surface} data-fluid-hover-ready={rect ? '' : undefined} {...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {'data-aside': aside ? '' : undefined})}
+    className={`pointer-events-none absolute left-0 top-0 ${className}`}
+    style={{borderRadius: radius, ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {backgroundColor: fill}), zIndex: -1, x, y, width, height, opacity: rect ? 1 : 0}}
     initial={false} /></LazyMotion>;
 }

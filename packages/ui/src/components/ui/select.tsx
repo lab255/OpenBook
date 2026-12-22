@@ -1,4 +1,5 @@
 import {FluidHover, MENU_FILL} from "./fluid-hover"
+import {APP_OPTION} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import {Check, ChevronDown} from "lucide-react"
@@ -232,7 +233,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(function Select(
                     // A minimum preserves multi-line descriptions; the viewer stays byte-stable.
                     __OB_SAFE_EXPORT_VIEWER__
                       ? "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden"
-                      : "hover:[--color-muted-foreground:hsl(var(--foreground)/0.88)] focus-visible:[--color-muted-foreground:hsl(var(--foreground)/0.88)] flex min-h-control-sm w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden",
+                      : APP_OPTION,
                     it.value === current && (__OB_SAFE_EXPORT_VIEWER__ ? "bg-hover-strong" : "font-medium"),
                     it.disabled && "pointer-events-none opacity-50",
                   )}

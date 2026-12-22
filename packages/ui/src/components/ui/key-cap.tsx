@@ -24,11 +24,20 @@ export function KeyCap({children, className}: {children: React.ReactNode; classN
   return <kbd className={cn(CAP, className)}>{children}</kbd>;
 }
 
-/** A combo as one cap per key. Menus, the palette and tooltips all draw this. */
+/** Enter's cap, on a palette row that is lit (the row is the `group/row`). Its space is
+ *  reserved, so nothing shifts. Hidden from assistive tech, which would read it on every row. */
+export const EnterCap = () => (
+  <span aria-hidden="true" className="ml-auto flex shrink-0 pl-3 opacity-0 group-aria-selected/row:opacity-100">
+    <KeyCap>↵</KeyCap>
+  </span>
+);
+
+/** A combo as one cap per key. Menus, the palette and tooltips all draw this. For
+ *  sight only: the control itself names the shortcut with `aria-keyshortcuts`. */
 export function KeyCaps({combo, className}: {combo: ShortcutCombo; className?: string}) {
   const mac = useIsMac();
   return (
-    <span className={cn('inline-flex shrink-0 items-center gap-0.5', className)}>
+    <span aria-hidden="true" className={cn('inline-flex shrink-0 items-center gap-0.5', className)}>
       {shortcutKeys(combo, mac).map((key) => <KeyCap key={key}>{key}</KeyCap>)}
     </span>
   );

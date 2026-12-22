@@ -14,6 +14,7 @@ import {useNavigation, useTranslation} from '@/providers';
 import {onMovePageRequest} from '@/lib/pageActions';
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
+import {EnterCap} from '@/components/ui/key-cap';
 import {t as bareT} from '@/i18n';
 
 const displayName = (name: string | null): string => (name && name.trim().length > 0 ? name : bareT('common.untitled'));
@@ -95,14 +96,16 @@ export default function MovePageDialog() {
         <CommandEmpty>{t('move.noResults')}</CommandEmpty>
         <CommandGroup heading={moving ? t('move.heading', {page: displayName(moving.name)}) : t('move.title')}>
           {moving?.parentId != null && (
-            <CommandItem value="__top__" onSelect={() => moveTo(null)}>
+            <CommandItem className="group/row" value="__top__" onSelect={() => moveTo(null)}>
               <ArrowUpToLine className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
               {t('move.topLevel')}
+              <EnterCap />
             </CommandItem>
           )}
           {candidates.map((p) => (
             <CommandItem
               key={p.id}
+              className="group/row"
               // The page name isn't unique — the ancestor path + id keep cmdk
               // values distinct (and let a typed parent name match).
               value={`${displayName(p.name)} ${pathLabel(p, byId)} ${p.id}`}
@@ -114,9 +117,9 @@ export default function MovePageDialog() {
               {pathLabel(p, byId) && (
                 <span className="ml-2 min-w-0 truncate text-xs text-muted-foreground">{pathLabel(p, byId)}</span>
               )}
-              {p.id === moving?.parentId && (
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t('move.currentLocation')}</span>
-              )}
+              {p.id === moving?.parentId
+                ? <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t('move.currentLocation')}</span>
+                : <EnterCap />}
             </CommandItem>
           ))}
         </CommandGroup>

@@ -12,7 +12,7 @@ import './command-menu.css';
 import './command-palette-polish.css';
 import type {AiSearchResult, PageMeta} from '@book.dev/sdk';
 import {FilePlus2, FileText} from 'lucide-react';
-import {KeyCap} from '@/components/ui/key-cap';
+import {EnterCap} from '@/components/ui/key-cap';
 import {useData} from '@/data';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {useAppCommands, type AppCommand, type CommandGroup as CmdGroup} from '@/components/useAppCommands';
@@ -23,6 +23,7 @@ import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {readRecents, subscribeRecents} from '@/lib/recents';
 import {pagePathLabel} from '@/lib/pagePath';
 import {featureShown, isAiFeature, readFeatureVisibility} from '@/lib/aiFeatures';
+import {ariaShortcut} from '@/lib/shortcuts';
 import {t} from '@/i18n';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
@@ -46,11 +47,6 @@ const ranked = <T,>(items: T[], score: (item: T) => number): {items: T[]; best: 
   return {items: hits.map((hit) => hit.item), best: hits[0]?.at ?? 9};
 };
 
-/** Enter's cap, on the lit row only. Its space is reserved, so nothing shifts. */
-const EnterCap = () => (
-  <KeyCap className="ml-auto shrink-0 opacity-0 group-aria-selected/row:opacity-100">↵</KeyCap>
-);
-
 const displayName = (name: string | null): string =>
   name && name.trim().length > 0 ? name : t('common.untitled');
 
@@ -72,6 +68,10 @@ interface AsyncResults {
   rows: PageLinkResult[];
   notes: AiSearchResult[];
 }
+
+/** Whether the rows and notes on hand still answer an earlier query. */
+const isPending = (query: string, answer: AsyncResults) =>
+  query.length >= MIN_ASYNC_QUERY && answer.query.toLowerCase() !== query;
 
 export function CommandMenu() {
   const {hud, setHud} = useHud();
@@ -135,6 +135,25 @@ export function CommandMenu() {
     return () => clearTimeout(timer);
   }, [search, open, searchRows, client]);
 
+  // Results land after the query, and can land above the lit row. Until the person
+  // moves it, the fill belongs on the first row: Enter must never act on something
+  // further down than the best match. Home goes through cmdk's own selection, so
+  // `aria-activedescendant` follows.
+  const movedRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    movedRef.current = false;
+  }, [search, open]);
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    const first = list?.querySelector('[cmdk-item]:not([aria-disabled="true"])');
+    if (movedRef.current || !first || first.getAttribute('aria-selected') === 'true') return;
+    list?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+  }, [async_]);
+  const trackMove = (event: React.KeyboardEvent) => {
+    const step = event.ctrlKey ? /^[npjk]$/ : /^(Arrow(Up|Down)|Home|End)$/;
+    if (event.nativeEvent.isTrusted && step.test(event.key)) movedRef.current = true;
+  };
+
   // cmdk can retain a scroll offset while restoring/reordering filtered groups.
   // Reconcile after its layout effects, including async result arrival, so the
   // selected row and its glide return to the visible portion of this list.
@@ -152,6 +171,17 @@ export function CommandMenu() {
   const [version, setVersion] = React.useState(0);
   React.useEffect(() => subscribeFavorites(() => setVersion((v) => v + 1)), []);
   React.useEffect(() => subscribeRecents(() => setVersion((v) => v + 1)), []);
+
+  // The list keeps its height while a search is out, so it moves once per answer
+  // instead of collapsing to the "Searching…" line and growing back.
+  const [held, setHeld] = React.useState<string>();
+  const changeSearch = (next: string) => {
+    if (!isPending(query, async_)) {
+      const rows = listRef.current?.style.getPropertyValue('--cmdk-list-height');
+      setHeld(rows ? `calc(${rows} + 16px)` : undefined);
+    }
+    setSearch(next);
+  };
 
   const setOpen = React.useCallback(
     (open: boolean) => {
@@ -224,7 +254,7 @@ export function CommandMenu() {
 
   // The last async answer stays up while the next one loads, narrowed to the
   // rows that still hold every typed word, so results never blink out and back.
-  const pending = query.length >= MIN_ASYNC_QUERY && async_.query.toLowerCase() !== query;
+  const pending = isPending(query, async_);
   const holds = (text: string) => !pending || searchTokens.every((token) => text.toLowerCase().includes(token));
   const showAsync = query.length >= MIN_ASYNC_QUERY;
   const rows = showAsync ? async_.rows.filter((row) => holds(`${row.label} ${row.path ?? ''}`)) : [];
@@ -238,15 +268,18 @@ export function CommandMenu() {
   const foundPages = ranked(searching ? pages : pages.filter((page) => !listed.has(page.id)), (page) =>
     searching ? rank(searchTokens, query, displayName(page.name), pagePathLabel(page, byId)) : 0,
   );
-  const nothing = searching && foundPages.items.length + foundCommands.items.length + rows.length + notes.length === 0;
-
   const commandsLead = !searching || foundCommands.best < Math.min(foundPages.best, 3);
   const keywordsOnly = foundCommands.best === 3;
+  // Commands that match on hidden keywords alone wait for the notes that will sit
+  // above them; shown early, one would hold the fill and Enter would run it.
+  const commandsReady = !(keywordsOnly && pending);
+  const found = foundPages.items.length + (commandsReady ? foundCommands.items.length : 0) + rows.length + notes.length;
+  const nothing = searching && found === 0;
 
   const commandItem = (cmd: AppCommand) => {
     const Icon = cmd.icon;
     return (
-      <CommandItem key={cmd.id} className="group/row" value={`command ${cmd.id}`} disabled={cmd.disabled} onSelect={() => run(cmd.run)}>
+      <CommandItem key={cmd.id} className="group/row" value={`command ${cmd.id}`} disabled={cmd.disabled} aria-keyshortcuts={cmd.shortcut && ariaShortcut(cmd.shortcut)} onSelect={() => run(cmd.run)}>
         <Icon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{cmd.title}</span>
         {cmd.shortcut ? <CommandShortcut combo={cmd.shortcut} /> : <EnterCap />}
@@ -276,17 +309,23 @@ export function CommandMenu() {
       onOpenChange={setOpen}
       title={t('command.title')}
       description={t('command.placeholder')}
-      commandProps={{shouldFilter: false}}
+      commandProps={{shouldFilter: false, onKeyDown: trackMove}}
     >
       {/* App-owned entry policy; the installed CommandDialog stays untouched. */}
       <CommandInput
         data-command-palette-input=""
         placeholder={t('command.placeholder')}
         value={search}
-        onValueChange={setSearch}
+        onValueChange={changeSearch}
         trailing={<CommandDialogClose label={t('command.close')} />}
       />
-      <CommandList ref={listRef} data-command-palette-list="" onContextMenu={suppressContextMenu}>
+      <CommandList
+        ref={listRef}
+        data-command-palette-list=""
+        style={pending ? {height: held} : undefined}
+        onPointerMove={() => { movedRef.current = true; }}
+        onContextMenu={suppressContextMenu}
+      >
         {!searching && favorites.length > 0 && (
           <CommandGroup heading={t('command.groupFavorites')}>
             {favorites.map((page) => pageItem(page, 'favorite'))}
@@ -361,7 +400,7 @@ export function CommandMenu() {
             ))}
           </CommandGroup>
         )}
-        {!commandsLead && keywordsOnly && commandGroups}
+        {!commandsLead && keywordsOnly && commandsReady && commandGroups}
         {nothing && (
           <>
             <div role="status" className="px-2 pb-2 pt-1.5 text-sm text-muted-foreground">
