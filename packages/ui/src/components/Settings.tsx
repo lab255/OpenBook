@@ -43,6 +43,10 @@ export default function Settings() {
         <DialogOverlay />
         <DialogPrimitive.Content
           onContextMenu={suppressContextMenu}
+          // An open search takes the first Escape.
+          onEscapeKeyDown={(e) => {
+            if ((e.target as Element | null)?.closest?.('[data-settings-search]')) e.preventDefault();
+          }}
           // Keyframes own entry/exit; transitions only cover opacity/transform between modes.
           className={cn(
             'fixed z-50 flex overflow-hidden bg-background p-0 shadow-overlay duration-(--motion-slow)',

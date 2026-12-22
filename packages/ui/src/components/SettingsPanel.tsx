@@ -190,7 +190,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   };
 
   const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (!searching && !(narrow && e.key === 'Escape')) return;
+    if (!searching) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((i) => Math.min(i + 1, results.length - 1));
@@ -203,17 +203,26 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
         e.preventDefault();
         openResult(entry);
       }
-    } else if (e.key === 'Escape') {
-      // Clear the search first (don't let it bubble up and close the dialog).
-      e.preventDefault();
-      e.stopPropagation();
-      closeSearch();
     }
+  };
+  // Escape leaves the search before it leaves Settings. The dialog hears the key
+  // first, so it looks for this marker (see Settings.tsx) and lets the nav have it.
+  const searchActive = searching || (narrow && searchOpen);
+  const onNavKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Escape' || !searchActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSearch();
   };
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col sm:flex-row">
-      <nav aria-label={t('settings.title')} className={cn(SETTINGS_RAIL, !fullscreen && SETTINGS_RAIL_CORNERS)}>
+      <nav
+        aria-label={t('settings.title')}
+        data-settings-search={searchActive || undefined}
+        onKeyDown={onNavKeyDown}
+        className={cn(SETTINGS_RAIL, !fullscreen && SETTINGS_RAIL_CORNERS)}
+      >
         {/* The window controls float over this row when the rail is on top. */}
         <h4 className="flex h-control-sm shrink-0 items-center px-2 text-sm font-semibold">{t('settings.title')}</h4>
         <div className="flex shrink-0 items-center gap-1 px-1">

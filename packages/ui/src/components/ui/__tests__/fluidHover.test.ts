@@ -2,12 +2,13 @@
 // @ts-expect-error -- node:fs is available to Vitest, not the browser package.
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
+import {SETTINGS_TAB_ON} from '../../settings/settings-app-classes';
 import {APP_CHECKED, APP_COMMAND_ROW} from '../menu-app-classes';
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const hover = source('../fluid-hover.tsx').match(/\bbg-(hover(?:-strong)?)\b/)![1];
 const css = source('../../../index.css');
 const pairs = {
-  settings: source('../../SettingsPanel.tsx').match(/tab === id \? 'hover:bg-([\w-]+)'/)![1],
+  settings: SETTINGS_TAB_ON.match(/hover:bg-([\w-]+)/)![1],
   form: css.match(/--obe-chrome-active: var\(--([\w-]+)\)/)![1],
 };
 function assertPair(surface: string, active: string) {

@@ -1,7 +1,8 @@
 import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
-import {render, screen, cleanup, fireEvent} from '@testing-library/react';
+import {act, render, screen, cleanup, fireEvent} from '@testing-library/react';
+import Settings from '../Settings';
 import SettingsPanel from '../SettingsPanel';
-import {ConfirmProvider, HudProvider, I18nProvider, PreferencesProvider} from '@/providers';
+import {ConfirmProvider, HudProvider, I18nProvider, PreferencesProvider, useHud} from '@/providers';
 
 const noop = () => {};
 
@@ -112,6 +113,38 @@ describe('SettingsPanel', () => {
       if (how === 'Escape') fireEvent.keyDown(screen.getByRole('combobox', {name: 'Search settings…'}), {key: 'Escape'});
       else fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
       expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Search settings…'}));
+    });
+
+    // Radix hears Escape on the document before the field does, so this needs the real dialog.
+    it('closes only the search with Escape, then Settings with the next one', () => {
+      let hud: ReturnType<typeof useHud>;
+      const Open = () => {
+        hud = useHud();
+        return null;
+      };
+      render(
+        <I18nProvider>
+          <HudProvider>
+            <PreferencesProvider>
+              <ConfirmProvider><Open /><Settings /></ConfirmProvider>
+            </PreferencesProvider>
+          </HudProvider>
+        </I18nProvider>,
+      );
+      act(() => hud.setHud((draft) => {
+        draft.settings.open = true;
+        return draft;
+      }));
+      const escape = () => fireEvent.keyDown(document.activeElement!, {key: 'Escape'});
+      for (const focus of ['Search settings…', 'Cancel']) {
+        fireEvent.click(screen.getByRole('button', {name: 'Search settings…'}));
+        screen.getByRole(focus === 'Cancel' ? 'button' : 'combobox', {name: focus}).focus();
+        escape();
+        expect(hud!.hud.settings.open).toBe(true);
+        expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Search settings…'}));
+      }
+      escape();
+      expect(hud!.hud.settings.open).toBe(false);
     });
   });
 });
