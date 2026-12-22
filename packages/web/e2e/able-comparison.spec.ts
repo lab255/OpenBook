@@ -176,8 +176,12 @@ async function checkFields(page: Page, kit: string, today: Map<string, string>) 
     return value;
   }, name);
   const checkbox = host.locator('#checkbox');
-  const nativeBox = kit === 'today' || kit === 'mix';
-  if (nativeBox) await expect(checkbox).toHaveCSS('outline-style', 'none');
+  const compareWithToday = kit === 'today' || kit === 'mix';
+  function checkEdge(state: string, value: string) {
+    if (kit === 'today') today.set(state, value);
+    else expect(value, state).toBe(today.get(state));
+  }
+  if (compareWithToday) await expect(checkbox).toHaveCSS('outline-style', 'none');
   const ids = await host.locator('[id]').evaluateAll(els => els.map(el => el.id));
   const edge = (el: Element) => getComputedStyle(el).borderColor;
   const rest = await page.evaluate(contrast, 'fields');
@@ -188,17 +192,36 @@ async function checkFields(page: Page, kit: string, today: Map<string, string>) 
     await probe.hover();
     const hover = await probe.evaluate(edge);
     if (id !== 'checkbox') hovered[id] = (await page.evaluate(contrast, 'fields'))[id].ratio;
-    else if (nativeBox) await expect(probe).toHaveCSS('outline-style', 'none');
-    if (kit === 'today') {
-      today.set(id, normal);
-      today.set(id + ':hover', hover);
-    } else if (kit === 'mix') {
-      expect(normal, id).toBe(today.get(id));
-      expect(hover, id + ' hover').toBe(today.get(id + ':hover'));
+    else if (compareWithToday) await expect(probe).toHaveCSS('outline-style', 'none');
+    if (compareWithToday) {
+      checkEdge(id, normal);
+      checkEdge(id + ':hover', hover);
     } else if (id !== 'checkbox') {
       expect(rest[id].ratio, id).toBeGreaterThanOrEqual(3);
       expect(hovered[id], id + ' hover').toBeGreaterThanOrEqual(rest[id].ratio);
     }
+    await page.mouse.move(0, 0);
+  }
+  if (compareWithToday) {
+    const todo = host.locator('#todo');
+    await checkbox.press('Tab');
+    await expect(todo).toBeFocused();
+    expect(await todo.evaluate(el => el.matches(':focus-visible'))).toBe(true);
+    checkEdge('todo:focus-visible', await todo.evaluate(edge));
+    await todo.evaluate(el => el.setAttribute('disabled', ''));
+    checkEdge('todo:disabled', await todo.evaluate(edge));
+    await todo.hover();
+    checkEdge('todo:disabled:hover', await todo.evaluate(edge));
+    await todo.evaluate(el => el.removeAttribute('disabled'));
+
+    const select = host.locator('#kit-select');
+    await select.focus();
+    await select.hover();
+    await expect(select).toBeFocused();
+    checkEdge('kit-select:focus:hover', await select.evaluate(edge));
+    await select.evaluate(el => { el.blur(); el.setAttribute('aria-invalid', 'true'); });
+    checkEdge('kit-select[aria-invalid=true]:hover', await select.evaluate(edge));
+    await select.evaluate(el => el.removeAttribute('aria-invalid'));
     await page.mouse.move(0, 0);
   }
   if (kit === 'today') {
