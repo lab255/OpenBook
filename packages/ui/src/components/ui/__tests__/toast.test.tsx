@@ -1,5 +1,6 @@
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {exitFallbackMs, spring} from '@/lib/springs';
 import {dismissToast, showToast, ToastHost} from '../toast';
 
 describe('toast', () => {
@@ -18,6 +19,9 @@ describe('toast', () => {
     fireEvent.click(undo);
     expect(onAction).toHaveBeenCalledOnce();
     expect(screen.getByText('Moved to trash').parentElement?.hasAttribute('inert')).toBe(true);
+    // Still there when the fade ends, so a late frame can't cut it short.
+    act(() => void vi.advanceTimersByTime(spring.moderate.exit.duration * 1000));
+    expect(screen.getByText('Moved to trash').parentElement?.style.animationDuration).toBe('0.12s');
     act(() => void vi.advanceTimersByTime(100));
     expect(screen.queryByText('Moved to trash')).toBeNull();
   });
@@ -32,7 +36,7 @@ describe('toast', () => {
     expect(screen.getByText('Link copied')).toBeTruthy();
     act(() => dismissToast(id));
     fireEvent.mouseLeave(host);
-    act(() => void vi.advanceTimersByTime(100));
+    act(() => void vi.advanceTimersByTime(exitFallbackMs(spring.moderate)));
     expect(screen.queryByText('Link copied')).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });

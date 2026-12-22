@@ -3,6 +3,7 @@ import {X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {cn} from '@/lib/utils';
+import {exitFallbackMs, spring} from '@/lib/springs';
 import {t} from '@/i18n';
 import {TOAST, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
 
@@ -40,8 +41,6 @@ interface ToastItem extends ToastInput {
   leaving?: boolean;
 }
 
-/** How long a dismissed toast stays mounted to fade out. */
-const EXIT_MS = 100;
 
 let items: ToastItem[] = [];
 let seq = 0;
@@ -69,7 +68,7 @@ export function dismissToast(id: number): void {
   setTimeout(() => {
     items = items.filter((item) => item.id !== id);
     notify();
-  }, EXIT_MS);
+  }, exitFallbackMs(spring.moderate));
 }
 
 const arm = (item: ToastItem): void => {
@@ -118,6 +117,7 @@ function Toast({item}: {item: ToastItem}) {
     <div
       inert={item.leaving}
       className={cn(TOAST, item.leaving ? TOAST_LEAVE : TOAST_ENTER)}
+      style={item.leaving ? {animationDuration: `${spring.moderate.exit.duration}s`} : undefined}
     >
       <span className="min-w-0 flex-1 pr-2">{item.message}</span>
       {item.actionLabel && (

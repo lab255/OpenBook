@@ -32,8 +32,8 @@
 
 ## Toasts, trash and dialogs
 
-- Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 100ms. A leaving toast can't be used.
-- Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover.
+- Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.
+- Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover or keyboard focus.
 - Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
 - Dialog headers align left at every width. About stays centred.
 
