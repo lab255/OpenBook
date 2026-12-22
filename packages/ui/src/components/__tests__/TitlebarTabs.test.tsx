@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import TitlebarTabs, {tabIdsToCloseOthers, tabIdsToCloseRight} from '../TitlebarTabs';
 
@@ -133,7 +134,7 @@ describe('TitlebarTabs context menu', () => {
     }
     expect(screen.queryByText('Open in new tab')).toBeNull();
     expect(screen.queryByText('Open in new window')).toBeNull();
-    expect(screen.getByRole('menu').classList.contains('min-w-60')).toBe(true);
+    expect(screen.getByRole('menu').className).toContain(MENU_WIDTH_LG);
 
     fireEvent.click(screen.getByText('Favorite'));
     expect(mocks.toggleFavorite).toHaveBeenCalledWith('page-1');

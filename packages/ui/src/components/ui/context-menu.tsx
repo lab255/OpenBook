@@ -8,7 +8,13 @@ import { cn } from "@/lib/utils"
 import { useMenuDensity } from "@/components/ui/menu-density"
 import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
-import { MENU_MARK, MENU_SEPARATOR, MENU_SHORTCUT, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSubTriggerRow } from "./menu-styles"
+import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
+
+/** Fluid hover and window clearance are the app's; the export viewer keeps its own menu (ruling 8). */
+const VIEWER = __OB_SAFE_EXPORT_VIEWER__
+const PANEL = VIEWER ? "" : "relative isolate"
+const EDGE = VIEWER ? undefined : 10
+const GLIDE = VIEWER ? null : <FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />
 
 const ContextMenu = ContextMenuPrimitive.Root
 
@@ -31,14 +37,14 @@ const ContextMenuSubTrigger = React.forwardRef<
     <ContextMenuPrimitive.SubTrigger
       ref={ref}
       className={cn(
-        menuSubTriggerRow(density),
+        menuSubTriggerRow(density, "context"),
         inset && "pl-8",
         className
       )}
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto h-4 w-4 text-muted-foreground" />
+      <ChevronRightIcon className={cn("ml-auto h-4 w-4", !VIEWER && "text-muted-foreground")} />
     </ContextMenuPrimitive.SubTrigger>
   )
 })
@@ -47,7 +53,7 @@ ContextMenuSubTrigger.displayName = ContextMenuPrimitive.SubTrigger.displayName
 const ContextMenuSubContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.SubContent>
->(({ className, collisionPadding = 10, children, ...props }, ref) => {
+>(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
   const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.SubContent
@@ -55,13 +61,14 @@ const ContextMenuSubContent = React.forwardRef<
       collisionPadding={collisionPadding}
       {...SUBMENU_OFFSET}
       className={cn(
-        "relative isolate z-50 min-w-32 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-overlay",
+        PANEL,
+        "z-50 min-w-32 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
         density === "compact" ? "p-0.5" : "p-1",
         className
       )}
       {...props}
-    ><FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />{children}</ContextMenuPrimitive.SubContent>
+    >{GLIDE}{children}</ContextMenuPrimitive.SubContent>
   )
 })
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName
@@ -69,7 +76,7 @@ ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName
 const ContextMenuContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
->(({ className, collisionPadding = 10, children, ...props }, ref) => {
+>(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
   const density = useMenuDensity()
   return (
     <ContextMenuPrimitive.Portal>
@@ -80,13 +87,14 @@ const ContextMenuContent = React.forwardRef<
           // Match the dropdown: bound to the viewport and scroll rather than
           // clip, so the unified page menu's (CM-2) lower items stay reachable
           // when the right-click opens near the bottom of the screen.
-          "relative isolate z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
+          PANEL,
+          "z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
           density === "compact" ? "p-0.5" : "p-1",
           className
         )}
         {...props}
-      ><FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />{children}</ContextMenuPrimitive.Content>
+      >{GLIDE}{children}</ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 })
@@ -103,7 +111,7 @@ const ContextMenuItem = React.forwardRef<
     <ContextMenuPrimitive.Item
       ref={ref}
       className={cn(
-        menuItemRow(density),
+        menuItemRow(density, "context"),
         inset && "pl-8",
         className
       )}
@@ -125,7 +133,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
     <ContextMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        menuCheckRow(density),
+        menuCheckRow(density, "context"),
         className
       )}
       checked={checked}
@@ -154,7 +162,7 @@ const ContextMenuLabel = React.forwardRef<
     <ContextMenuPrimitive.Label
       ref={ref}
       className={cn(
-        menuLabel(density),
+        menuLabel(density, "context"),
         inset && "pl-8",
         className
       )}
@@ -170,7 +178,7 @@ const ContextMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ContextMenuPrimitive.Separator
     ref={ref}
-    className={cn(MENU_SEPARATOR, className)}
+    className={cn(menuSeparator("context"), className)}
     {...props}
   />
 ))
@@ -183,7 +191,7 @@ const ContextMenuShortcut = ({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement> & { combo?: ShortcutCombo }) => {
   return (
-    <span className={cn(MENU_SHORTCUT, className)} {...props}>
+    <span className={cn(menuShortcut("context"), className)} {...props}>
       {!combo ? children : __OB_SAFE_EXPORT_VIEWER__ ? formatShortcut(combo) : <KeyCaps combo={combo} />}
     </span>
   )

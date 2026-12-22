@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import { useMenuDensity } from "@/components/ui/menu-density"
 import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
-import { MENU_MARK, MENU_SEPARATOR, MENU_SHORTCUT, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSubTriggerRow } from "./menu-styles"
+import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
 
 const DropdownMenu = DropdownMenuPrimitive.Root
 
@@ -38,7 +38,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
     <DropdownMenuPrimitive.SubTrigger
       ref={ref}
       className={cn(
-        menuSubTriggerRow(density),
+        menuSubTriggerRow(density, "dropdown"),
         inset && "pl-8",
         className
       )}
@@ -118,7 +118,7 @@ const DropdownMenuItem = React.forwardRef<
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        menuItemRow(density),
+        menuItemRow(density, "dropdown"),
         inset && "pl-8",
         className
       )}
@@ -140,7 +140,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        menuCheckRow(density),
+        menuCheckRow(density, "dropdown"),
         className
       )}
       checked={checked}
@@ -168,7 +168,7 @@ const DropdownMenuRadioItem = React.forwardRef<
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
-        menuCheckRow(density),
+        menuCheckRow(density, "dropdown"),
         className
       )}
       {...props}
@@ -195,7 +195,7 @@ const DropdownMenuLabel = React.forwardRef<
     <DropdownMenuPrimitive.Label
       ref={ref}
       className={cn(
-        menuLabel(density),
+        menuLabel(density, "dropdown"),
         inset && "pl-8",
         className
       )}
@@ -211,7 +211,7 @@ const DropdownMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={cn(MENU_SEPARATOR, className)}
+    className={cn(menuSeparator("dropdown"), className)}
     {...props}
   />
 ))
@@ -224,7 +224,7 @@ const DropdownMenuShortcut = ({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement> & { combo?: ShortcutCombo }) => {
   return (
-    <span className={cn(MENU_SHORTCUT, className)} {...props}>
+    <span className={cn(menuShortcut("dropdown"), className)} {...props}>
       {!combo ? children : __OB_SAFE_EXPORT_VIEWER__ ? formatShortcut(combo) : <KeyCaps combo={combo} />}
     </span>
   )

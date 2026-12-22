@@ -137,6 +137,17 @@ it('checks the complete emitted Motion closure transitively reachable from the v
   expect(productionGraph.modules.filter((module: {id: string; bytes: number}) => module.bytes > 0 && module.id.includes('/render/components/motion/'))).toEqual([]);
 });
 
+// Ruling 8: a right-click in an exported page opens the same menu it always has.
+// The app's glide and row recipe sit behind the viewer flag, so check the bundle.
+it('keeps the app menu treatment out of the viewer context menu', () => {
+  const viewer = readFileSync('src/export/vendor/openbook-viewer.js', 'utf8');
+  const count = (text: string) => viewer.split(text).length - 1;
+  expect(count('data-fluid-hover'), 'the bundle still carries FluidHover for its other menus').toBeGreaterThan(0);
+  expect(viewer).not.toMatch(/surface:[`"']context[`"']/);
+  expect(count('outline-hidden transition-colors focus:bg-hover focus:text-accent-foreground'), 'item, checkbox and submenu rows').toBe(3);
+  expect(viewer).not.toContain('--menu-fill');
+});
+
 it('keeps historical rows continuous and bounds non-motion drift at the measured endpoint', () => {
   const measured = readFileSync('src/export/vendor/openbook-viewer.js').byteLength;
   const assertChain = (rows: readonly {name: string; beforeRawBytes: number; afterRawBytes: number}[]) => {

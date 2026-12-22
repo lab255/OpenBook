@@ -87,7 +87,7 @@ const CommandInput = React.forwardRef<
   }
 >(({ className, trailing, ...props }, ref) => (
   <div className="flex items-center border-b px-3" cmdk-input-wrapper="">
-    <MagnifyingGlassIcon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+    <MagnifyingGlassIcon className={cn("mr-2 h-4 w-4 shrink-0", __OB_SAFE_EXPORT_VIEWER__ ? "opacity-50" : "text-muted-foreground")} />
     <CommandPrimitive.Input
       ref={ref}
       // Verbatim search — never autocorrect/autocapitalize a command or page name.
@@ -219,7 +219,7 @@ const CommandShortcut = ({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement> & { combo?: ShortcutCombo }) => {
   return (
-    <span className={cn("ml-auto flex shrink-0 items-center pl-3 text-xs text-muted-foreground", className)} {...props}>
+    <span className={cn("ml-auto text-xs text-muted-foreground", __OB_SAFE_EXPORT_VIEWER__ ? "tracking-widest" : "flex shrink-0 items-center pl-3", className)} {...props}>
       {!combo ? children : __OB_SAFE_EXPORT_VIEWER__ ? formatShortcut(combo) : <KeyCaps combo={combo} />}
     </span>
   )
