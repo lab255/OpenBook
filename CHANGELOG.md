@@ -23,7 +23,6 @@
 - **ui:** require React 19  ([#473](https://github.com/lab255/OpenBook/pull/473))
   @book.dev/ui 4 requires react and react-dom ^19.0.0. Upgrade both
   together before updating; apps that must stay on React 18 should keep @book.dev/ui 3.
-  Co-authored-by: eliotlim <710625+eliotlim@users.noreply.github.com>
 
 ### ❤️ Thank You
 
