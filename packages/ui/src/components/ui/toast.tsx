@@ -1,7 +1,10 @@
 import {useSyncExternalStore} from 'react';
 import {X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
+import {cn} from '@/lib/utils';
 import {t} from '@/i18n';
+import {TOAST, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
 
 /**
  * A minimal toast layer: a module-singleton queue (the same bridge pattern as
@@ -33,7 +36,12 @@ export interface ToastInput {
 interface ToastItem extends ToastInput {
   id: number;
   durationMs: number;
+  /** Dismissed and fading out; no longer interactive. */
+  leaving?: boolean;
 }
+
+/** How long a dismissed toast stays mounted to fade out. */
+const EXIT_MS = 100;
 
 let items: ToastItem[] = [];
 let seq = 0;
@@ -47,11 +55,21 @@ const notify = (): void => {
 };
 
 export function dismissToast(id: number): void {
+  if (!__OB_SAFE_EXPORT_VIEWER__ && !items.some((item) => item.id === id && !item.leaving)) return;
   const timer = timers.get(id);
   if (timer) clearTimeout(timer);
   timers.delete(id);
-  items = items.filter((item) => item.id !== id);
+  if (__OB_SAFE_EXPORT_VIEWER__) {
+    items = items.filter((item) => item.id !== id);
+    notify();
+    return;
+  }
+  items = items.map((item) => (item.id === id ? {...item, leaving: true} : item));
   notify();
+  setTimeout(() => {
+    items = items.filter((item) => item.id !== id);
+    notify();
+  }, EXIT_MS);
 }
 
 const arm = (item: ToastItem): void => {
@@ -76,7 +94,7 @@ const pauseAll = (): void => {
 const resumeAll = (): void => {
   if (!paused) return;
   paused = false;
-  for (const item of items) arm(item);
+  for (const item of items) if (__OB_SAFE_EXPORT_VIEWER__ || !item.leaving) arm(item);
 };
 
 /** Show a toast. Returns its id (usable with {@link dismissToast}). */
@@ -95,6 +113,33 @@ const subscribe = (cb: () => void): (() => void) => {
 };
 const getVersion = (): number => version;
 
+function Toast({item}: {item: ToastItem}) {
+  return (
+    <div
+      inert={item.leaving}
+      className={cn(TOAST, item.leaving ? TOAST_LEAVE : TOAST_ENTER)}
+    >
+      <span className="min-w-0 flex-1 pr-2">{item.message}</span>
+      {item.actionLabel && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0 px-2 text-sm"
+          onClick={() => {
+            item.onAction?.();
+            dismissToast(item.id);
+          }}
+        >
+          {item.actionLabel}
+        </Button>
+      )}
+      <IconButton aria-label={t('common.close')} onClick={() => dismissToast(item.id)}>
+        <X className="h-4 w-4" />
+      </IconButton>
+    </div>
+  );
+}
+
 /** The toast stack — bottom-centred, above everything. Mount exactly once.
  *  The live region stays mounted even while empty (see the a11y note above). */
 export function ToastHost() {
@@ -109,7 +154,8 @@ export function ToastHost() {
       onFocus={pauseAll}
       onBlur={resumeAll}
     >
-      {items.map((item) => (
+      {/* Exports keep the old toast until the export mirror work rules on it. */}
+      {items.map((item) => __OB_SAFE_EXPORT_VIEWER__ ? (
         <div
           key={item.id}
           className="pointer-events-auto flex items-center gap-2 rounded-md border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-overlay"
@@ -131,7 +177,7 @@ export function ToastHost() {
             <X className="h-4 w-4" />
           </IconButton>
         </div>
-      ))}
+      ) : <Toast key={item.id} item={item} />)}
     </div>
   );
 }

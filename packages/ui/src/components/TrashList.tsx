@@ -71,7 +71,7 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
                   <RotateCcw className="h-4 w-4" />
                 </IconButton>
                 <IconButton
-                  className="text-destructive hover:text-destructive"
+                  className="hover:text-destructive"
                   disabled={disabled}
                   onClick={() => void purge(item)}
                   aria-label={t('trash.purgeItem', {page: displayName(item.name)})}

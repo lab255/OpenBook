@@ -841,6 +841,7 @@ export default function ShareDialog({
                       scopeSelectRef.current = node;
                       if (!canManage) firstControlRef.current = node;
                     }}
+                    inputSize="sm"
                     id="share-scope"
                     aria-label={t('share.scopeLabel')}
                     title={scope === 'inherit' && claimStatus === 'claimed' && defaultVisibility

@@ -55,7 +55,9 @@ const inlineCssPlugin = () => ({
 const APP_ONLY_CLASSES = [
   "components/ui/button-app-classes.ts",
   "components/settings/settings-app-classes.ts",
+  "components/ui/dialog-app-classes.ts",
   "components/ui/menu-app-classes.ts",
+  "components/ui/toast-app-classes.ts",
   "components/ui/key-cap.tsx",
   "components/ui/kbd.tsx",
   "components/CommandMenu.tsx",
@@ -73,6 +75,8 @@ const PINNED_CLASSES = [
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases
   "min-h-[52px]", "pt-5",
+  // Dialogs
+  "sm:text-center",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",

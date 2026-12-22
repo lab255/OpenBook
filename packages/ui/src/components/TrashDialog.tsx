@@ -82,8 +82,9 @@ export default function TrashDialog() {
         {items.length > 0 && (
           <DialogFooter>
             <Button
-              variant="destructive"
-              size="xs"
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
               disabled={busy !== null}
               onClick={() => void emptyTrash()}
             >

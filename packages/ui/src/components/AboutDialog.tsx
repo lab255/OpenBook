@@ -9,6 +9,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {OpenBookLogo} from '@/components/brand';
 import {InformationCircleIcon} from '@heroicons/react/24/outline';
+import {DIALOG_HEADER_CENTERED} from '@/components/ui/dialog-app-classes';
 
 /**
  * Uncontrolled (no props) it renders its own "About" trigger button;
@@ -32,7 +33,7 @@ export default function AboutDialog({open, onOpenChange}: {open?: boolean; onOpe
           {/* Cover follows the user's accent colour and recolours with the scheme. */}
           <OpenBookLogo size={104} />
         </div>
-        <DialogHeader className="items-center text-center sm:text-center">
+        <DialogHeader className={DIALOG_HEADER_CENTERED}>
           <DialogTitle>About OpenBook</DialogTitle>
           <DialogDescription>A second brain for thinking in public and in private.</DialogDescription>
         </DialogHeader>
