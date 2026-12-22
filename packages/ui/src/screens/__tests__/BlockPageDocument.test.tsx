@@ -1138,18 +1138,33 @@ it.each([150,1500])('R10-N1 pristine JSON seed waits for departure when permissi
   let durable:PageSnapshot={...emptySnapshot(),editor:'blocks',blockdoc:{v:1,blocks:[{id:'p',type:'paragraph',text:[{t:'base'}]}]}};
   const save=vi.fn(async(data:PageSnapshot)=>{durable=data;}),load=async()=>durable;
   const element=()=> <BlockPageDocument pageId={`r10-seed-${resolveAt}`} onLoad={load} onSave={save}/>;
-  vi.useFakeTimers();let view:ReturnType<typeof render>;
-  await act(async()=>{view=render(element());});
+  const seed = vi.spyOn(await import('@/blockeditor/jsonSeed'), 'seedJsonPage');
+  vi.useFakeTimers();
+  const view = render(element());
+  try {
+    // The real Web Crypto digest can outlive any number of fake timer ticks.
+    // Let React install the seed before starting the permission clock.
+    await act(async () => {
+      await vi.waitFor(() => expect(seed).toHaveResolvedTimes(1), {interval: 0});
+    });
+  } finally {
+    seed.mockRestore();
+  }
+  expect(saverOptions).not.toBeNull();
   await act(async()=>{await vi.advanceTimersByTimeAsync(resolveAt);});
-  permissionPending=false;await act(async()=>{view!.rerender(element());});
+  permissionPending=false;await act(async()=>{view.rerender(element());});
   await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});expect(save).not.toHaveBeenCalled();
-  await act(async()=>{view!.unmount();});
+  await act(async()=>{view.unmount();});
   // Projection is asynchronous even after React's unmount work has completed.
   await vi.waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
-  await act(async()=>{view=render(element());await vi.advanceTimersByTimeAsync(4000);});
-  await act(async()=>{view!.unmount();});
-  // Projection is asynchronous even after React's unmount work has completed.
-  await vi.waitFor(()=>expect(save).toHaveBeenCalledTimes(1));
+  expect((durable.blockdoc as BlockDocSnapshot).update).toBeTruthy();
+  saverOptions = null;
+  let reopened: ReturnType<typeof render>;
+  await act(async () => { reopened = render(element()); });
+  expect(saverOptions).not.toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(4000);});
+  await act(async()=>{reopened!.unmount();});
+  expect(save).toHaveBeenCalledTimes(1);
 });
 it.each(['binary','legacy','image'].flatMap(kind=>[false,true].map(pending=>({kind,pending}))))('R10-N2 lookup failure: $kind pending=$pending',async({kind,pending})=>{
   realSaver=true;saverDebounceMs=600;permissionPending=true;realEditor=kind==='image';
