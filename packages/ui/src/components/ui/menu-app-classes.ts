@@ -15,6 +15,8 @@ export const APP_COMMAND_ROW = 'aria-selected:[--color-muted-foreground:hsl(var(
 
 /** The travelling fill; it steps back on a parent row while its submenu has focus. */
 export const APP_FILL = 'transition-[background-color] duration-(--motion-fast) bg-(--menu-fill) data-aside:bg-(--menu-fill-aside)';
+/** The palette's fill also fades: while a search is out, no row may be lit. */
+export const APP_PALETTE_FILL = 'transition-[background-color,opacity] duration-(--motion-fast) bg-(--menu-fill)';
 export const APP_BUTTON_ROW = 'relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-(--menu-fill) focus-visible:bg-(--menu-fill)';
 
 // Leading glyphs sit one step back from the label; a destructive row overrides the ink.

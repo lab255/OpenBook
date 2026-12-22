@@ -37,6 +37,7 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
     const parent = ref.current?.parentElement;
     if (!parent) return;
     let target: HTMLElement | null = null;
+    let settle = 0;
     const measure = () => {
       if (!target?.isConnected || !parent.contains(target)) { setRect(null); return; }
       const style = getComputedStyle(target);
@@ -82,7 +83,12 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
         const next = parent.querySelector<HTMLElement>(selected);
         // cmdk may clear selection before assigning the next row. Preserve the
         // traveling object through that intermediate mutation batch.
-        if (!next && parent.querySelector(selector)) return;
+        if (__OB_SAFE_EXPORT_VIEWER__) { if (!next && parent.querySelector(selector)) return; }
+        else {
+          // If no row is lit a frame later either, the fill goes out.
+          cancelAnimationFrame(settle);
+          if (!next) { settle = requestAnimationFrame(leave); return; }
+        }
         target = next; measure();
       }
       else if (target && !target.isConnected) { target = null; setRect(null); }
@@ -90,6 +96,8 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
     };
     const leave = () => {
       target = selected ? parent.querySelector<HTMLElement>(selected) : (parent.contains(document.activeElement) ? rowAt(document.activeElement) : null) ?? openTrigger();
+      // Coming back after no row was lit, the fill appears on its row, not in transit.
+      if (!__OB_SAFE_EXPORT_VIEWER__ && selected && !target) positioned.current = false;
       if (target) measure(); else setRect(null);
     };
     parent.addEventListener('pointermove', move);
@@ -106,6 +114,7 @@ export function FluidHover({surface, selector, selected, className = "bg-hover"}
       target = rowAt(document.activeElement); measure();
     }
     return () => {
+      if (!__OB_SAFE_EXPORT_VIEWER__) cancelAnimationFrame(settle);
       observer.disconnect(); resize.disconnect();
       parent.removeEventListener('pointermove', move);
       parent.removeEventListener('focusin', move);

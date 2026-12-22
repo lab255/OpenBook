@@ -3,3 +3,10 @@
 [data-command-palette-list] [cmdk-item][aria-selected='true'] {
   color: inherit;
 }
+/* Says why nothing is lit, but only once a search is slow enough to notice. */
+[data-command-palette-wait] {
+  animation: command-palette-wait var(--motion-fast) var(--ease-out-soft) 400ms both;
+}
+@keyframes command-palette-wait {
+  from { opacity: 0; visibility: hidden; }
+}

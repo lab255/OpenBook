@@ -281,6 +281,8 @@ export function CommandMenu() {
   const commandsReady = !(keywordsOnly && pending);
   const found = foundPages.items.length + (commandsReady ? foundCommands.items.length : 0) + rows.length + notes.length;
   const nothing = searching && found === 0;
+  // Only leftovers are showing, so no row is lit: say what the list is waiting for.
+  const waiting = pending && !moved && !nothing && found === rows.length + notes.length;
 
   const commandItem = (cmd: AppCommand) => {
     const Icon = cmd.icon;
@@ -323,7 +325,16 @@ export function CommandMenu() {
         placeholder={t('command.placeholder')}
         value={search}
         onValueChange={changeSearch}
-        trailing={<CommandDialogClose label={t('command.close')} />}
+        trailing={
+          <>
+            {waiting && (
+              <span role="status" data-command-palette-wait="" className="ml-2 shrink-0 text-xs text-muted-foreground">
+                {t('command.searching')}
+              </span>
+            )}
+            <CommandDialogClose label={t('command.close')} />
+          </>
+        }
       />
       <CommandList
         ref={listRef}

@@ -29,15 +29,21 @@ test('command palette: Enter leaves results from the previous search alone', {ta
   const input = page.locator('[cmdk-input]');
   const notes = page.locator('[data-search-snippet]');
   const lit = page.locator('[cmdk-item][aria-selected="true"]');
+  const fill = page.locator('[data-fluid-hover="command"]');
+  const fillIsOn = async (row: typeof lit) =>
+    Math.abs((await fill.boundingBox())!.y - (await row.boundingBox())!.y) < 1;
   await input.fill('harbour');
   await expect(notes).toHaveCount(2);
   await expect(lit).toHaveCount(1);
+  await expect(fill).toHaveCSS('opacity', '1');
 
-  // The next search is out: both rows still fit it, neither is lit, Enter waits.
+  // The next search is out: both rows still fit it, neither is lit or filled, Enter waits.
   hold = true;
   await input.pressSequentially(' hall');
   await expect(notes).toHaveCount(2);
   await expect(lit).toHaveCount(0);
+  await expect(fill).toHaveCSS('opacity', '0');
+  await expect(page.getByRole('status').filter({hasText: 'Searching…'})).toBeVisible();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(200);
   await expect(input).toBeVisible();
@@ -46,6 +52,9 @@ test('command palette: Enter leaves results from the previous search alone', {ta
   // The arrow keys still reach a row by choice, and screen readers follow it.
   await page.keyboard.press('ArrowDown');
   await expect(lit).toHaveCount(1);
+  await expect(fill).toHaveCSS('opacity', '1');
+  expect(await fillIsOn(lit), 'the fill comes back on the chosen row').toBe(true);
+  await expect(page.getByText('Searching…')).toHaveCount(0);
   await expect(input).toHaveAttribute('aria-activedescendant', (await lit.getAttribute('id'))!);
 
   // Typing again takes the choice back; the answer lights the first row.
@@ -55,6 +64,7 @@ test('command palette: Enter leaves results from the previous search alone', {ta
   hold = false;
   await expect.poll(async () => { release(); return lit.count(); }).toBe(1);
   await expect(notes.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(fill).toHaveCSS('opacity', '1');
 
   await notes.filter({hasText: 'Catering'}).click();
   await expect(page).toHaveURL(new RegExp(catering));

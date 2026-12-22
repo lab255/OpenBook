@@ -108,6 +108,22 @@ describe('CommandMenu search selection', () => {
     expect(ran.note).toHaveBeenCalledExactlyOnceWith('page of Seating table p', 'b');
   });
 
+  it('draws no fill while no row is lit, and says what it is waiting for', async () => {
+    const filled = () => document.querySelector<HTMLElement>('[data-fluid-hover="command"]')!.style.opacity;
+    await type('table');
+    await land('Seating table p', 'Table plan');
+    expect(filled()).toBe('1');
+    expect(screen.queryByRole('status')).toBeNull();
+    await type('table p');
+    expect(lit()).toBe(-1);
+    expect(filled()).toBe('0');
+    expect(screen.getByRole('status').textContent).toBe('Searching…');
+    await land('Seating table p', 'Table plan');
+    expect(lit()).toBe(0);
+    expect(filled()).toBe('1');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('lets the person pick a leftover row out by hand', async () => {
     await type('table');
     await land('Seating table p', 'Table plan');

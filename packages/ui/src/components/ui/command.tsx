@@ -1,5 +1,5 @@
-import {FluidHover, MENU_FILL} from "./fluid-hover"
-import {APP_COMMAND_ROW, APP_ESC, APP_PALETTE, APP_PINNED} from "./menu-app-classes"
+import {FluidHover} from "./fluid-hover"
+import {APP_COMMAND_ROW, APP_ESC, APP_PALETTE, APP_PALETTE_FILL, APP_PINNED} from "./menu-app-classes"
 import * as React from "react"
 import { DialogProps } from "@radix-ui/react-dialog"
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
@@ -115,7 +115,7 @@ const CommandList = React.forwardRef<
     ref={ref}
     className={cn("relative isolate max-h-[300px] overflow-y-auto overflow-x-hidden", className)}
     {...props}
-  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' className={MENU_FILL} />{children}</CommandPrimitive.List>
+  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' className={__OB_SAFE_EXPORT_VIEWER__ ? undefined : APP_PALETTE_FILL} />{children}</CommandPrimitive.List>
 ))
 
 CommandList.displayName = CommandPrimitive.List.displayName
