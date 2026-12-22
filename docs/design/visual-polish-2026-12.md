@@ -51,3 +51,11 @@ Sizes are width × height in CSS pixels. "Measured" means read from the running 
 | Artifact overlay: close | 32 × 36 | 32 × 36 | 32 × 36 | In the viewer, so unchanged |
 
 Every `Button size="sm"` and small field also grows from 28px to 36px on touch.
+
+## Settings
+
+- The rail has three parts: title and search, a list that scrolls, and a profile chip that stays in view. At 1280 × 860 with a mouse the list fits without scrolling. On touch, with 36px rows, it scrolls.
+- The open tab uses the sidebar's selection wash. Its label keeps the full text colour, because accent text on that wash is only 3.46:1 with Mix off. The icon carries the accent.
+- Colour mode is a segmented control with a raised segment, and the accent swatches use a tint with a stronger border. Both set `aria-pressed`, and both get outlines under increased contrast and forced colours.
+- Below 640px a picker replaces the list, and a search button opens the search field.
+- With the full-accent sidebar, the search field's focus ring uses the rail's text colour. The accent ring can't be seen on an accent fill.

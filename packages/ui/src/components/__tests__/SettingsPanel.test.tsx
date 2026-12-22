@@ -1,4 +1,4 @@
-import {describe, it, expect, afterEach, vi} from 'vitest';
+import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
 import {render, screen, cleanup, fireEvent} from '@testing-library/react';
 import SettingsPanel from '../SettingsPanel';
 import {ConfirmProvider, HudProvider, I18nProvider, PreferencesProvider} from '@/providers';
@@ -75,5 +75,43 @@ describe('SettingsPanel', () => {
     fireEvent.change(search, {target: {value: 'diagnostics'}});
     fireEvent.click(screen.getAllByRole('option')[0]);
     expect(onTabChange).toHaveBeenCalledWith('diagnostics');
+  });
+
+  it('marks the open tab for assistive technology', () => {
+    renderPanel('general');
+    expect(screen.getByRole('button', {name: 'General'}).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', {name: 'Appearance'}).getAttribute('aria-current')).toBeNull();
+  });
+
+  describe('narrow layout', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query.includes('max-width: 639px'), media: query,
+        addEventListener: noop, removeEventListener: noop, addListener: noop, removeListener: noop,
+      }));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('swaps the tab list for a picker and keeps search one tap away', () => {
+      const onTabChange = vi.fn();
+      renderPanel('general', onTabChange);
+      expect(screen.queryByRole('button', {name: 'Appearance'})).toBeNull();
+      expect(screen.getByRole('combobox', {name: 'Settings'}).textContent).toContain('General');
+      fireEvent.click(screen.getByRole('button', {name: 'Search settings…'}));
+      const search = screen.getByRole('combobox', {name: 'Search settings…'});
+      expect(document.activeElement).toBe(search);
+      fireEvent.change(search, {target: {value: 'diagnostics'}});
+      fireEvent.click(screen.getAllByRole('option')[0]);
+      expect(onTabChange).toHaveBeenCalledWith('diagnostics');
+      expect(screen.queryByRole('combobox', {name: 'Search settings…'})).toBeNull();
+    });
+
+    it.each(['Escape', 'Cancel'])('closes search with %s and returns focus to its button', (how) => {
+      renderPanel('general');
+      fireEvent.click(screen.getByRole('button', {name: 'Search settings…'}));
+      if (how === 'Escape') fireEvent.keyDown(screen.getByRole('combobox', {name: 'Search settings…'}), {key: 'Escape'});
+      else fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Search settings…'}));
+    });
   });
 });

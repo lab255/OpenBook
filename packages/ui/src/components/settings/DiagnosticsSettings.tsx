@@ -173,7 +173,7 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
           tone="bad"
           detail={sidecar.state.lastExitCode == null ? undefined : t('sidecar.exitCode', {code: sidecar.state.lastExitCode})}
         />
-        <Button type="button" variant="outline" onClick={copySidecarError}>
+        <Button type="button" size="sm" variant="outline" onClick={copySidecarError}>
           {copied ? t('sidecar.copied') : t('sidecar.copyError')}
         </Button>
         <pre tabIndex={0} aria-label={t('sidecar.copyError')} className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-3 font-mono text-xs text-muted-foreground">{sidecarError || t('sidecar.noError')}</pre>
