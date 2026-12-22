@@ -50,7 +50,10 @@ test('delete page: the toast Undo restores the page', {tag: ['@shell', '@visual'
   const toast = page.locator('[data-toast-host] > div').filter({hasText: 'to trash'});
   await expect(toast).toBeVisible();
   await takeSnapshot(page, testInfo); // visual: trash toast with Undo
-  await toast.getByRole('button', {name: 'Undo'}).click();
+  const undo = toast.getByRole('button', {name: 'Undo'});
+  await expect(undo).toHaveCSS('height', '28px'); // compact with a mouse
+  await undo.click();
+  await expect(toast).toHaveCount(0); // removed once its fade-out ends
 
   // Restored: gone from the trash, and reopened as the current page.
   await expect
