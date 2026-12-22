@@ -1,3 +1,36 @@
+# 4.0.0 (2026-12-22)
+
+### 🚀 Features
+
+- **ui:** add an opt-in Able design kit and token bridge ([#472](https://github.com/lab255/OpenBook/pull/472))
+- ⚠️  **ui:** require React 19 ([#473](https://github.com/lab255/OpenBook/pull/473))
+
+### 🩹 Fixes
+
+- prevent concurrent move cycles and isolate trash batches ([#470](https://github.com/lab255/OpenBook/pull/470))
+- **access:** enforce agent token stream and direct-edit gates ([#466](https://github.com/lab255/OpenBook/pull/466))
+- **blocks:** resolve concurrent move identities across readers ([#464](https://github.com/lab255/OpenBook/pull/464))
+- **collab:** repair stale binary snapshots without delaying local saves ([#465](https://github.com/lab255/OpenBook/pull/465))
+- **collab:** revision and merge durable page writes ([#471](https://github.com/lab255/OpenBook/pull/471))
+- **mirror:** retain writes enqueued during a flush ([#468](https://github.com/lab255/OpenBook/pull/468))
+- **pages:** make trashed pages and hosted databases read-only ([#467](https://github.com/lab255/OpenBook/pull/467))
+- **projection:** align server table and canvas JSON with the editor ([#469](https://github.com/lab255/OpenBook/pull/469))
+- **sdk:** load the published SDK in plain Node ESM ([#475](https://github.com/lab255/OpenBook/pull/475))
+- **ui:** upgrade use-resize-observer to 10 for React 19 ([#474](https://github.com/lab255/OpenBook/pull/474))
+
+### ⚠️  Breaking Changes
+
+- **ui:** require React 19  ([#473](https://github.com/lab255/OpenBook/pull/473))
+  @book.dev/ui 4 requires react and react-dom ^19.0.0. Upgrade both
+  together before updating; apps that must stay on React 18 should keep @book.dev/ui 3.
+  Co-authored-by: eliotlim <710625+eliotlim@users.noreply.github.com>
+
+### ❤️ Thank You
+
+- Claude Fable 5.2
+- Eliot Lim @eliotlim
+- eliotlim @eliotlim
+
 ## 3.31.0 (2026-12-06)
 
 ### 🚀 Features
