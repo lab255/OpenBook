@@ -54,7 +54,9 @@ function contrast(surface: string) {
   }
   switch (surface) {
   case 'fields':
-    for (const id of ['live', 'plugin', 'kit']) probe(id, '#probe-' + id, 'border');
+    for (const el of document.querySelectorAll('#field-probes [id]')) {
+      if (el.id !== 'checkbox') probe(el.id, '#field-probes #' + el.id, 'border');
+    }
     break;
   case 'controls':
     probe('upload', '#settings-profile button.border-input:not(#ob-profile-avatar)');
@@ -138,24 +140,33 @@ async function checkSwitch(control: Locator, editor: boolean, preview: boolean) 
 
 // Exercise the app stylesheet in Chromium. These isolated state probes never
 // appear in a capture and use the editor's actual form and plugin selectors.
-async function checkFields(page: Page) {
+async function checkFields(page: Page, kit: string, today: Map<string, string>) {
+  await page.mouse.move(0, 0);
   await page.evaluate(() => {
     const host = document.createElement('div');
     host.id = 'field-probes';
-    host.style.cssText = 'position:fixed;inset:0;z-index:500;background:hsl(var(--background))';
-    host.innerHTML = `<div class="obe-form-live"><label class="obe-form-field"><input id="probe-live"></label></div>
-      <input class="obe-ui-field" id="probe-plugin"><select class="obe-kit-select" id="probe-kit"></select>`;
+    host.style.cssText = 'position:fixed;inset:20px;z-index:500;background:hsl(var(--background));display:grid;grid-template-columns:repeat(4,1fr);align-items:center';
+    host.innerHTML = `<style>#field-probes * { transition: none !important }</style>
+      <input id="plain-input" class="border border-input">
+      <select id="plain-select" class="border border-input"></select>
+      <textarea id="plain-textarea" class="border border-input"></textarea>
+      <button id="combo" role="combobox" class="border border-input"></button>
+      <input id="kit-name" class="obe-kit-name"><input id="kit-num" class="obe-kit-num">
+      <textarea id="kit-options" class="obe-kit-options"></textarea>
+      <select id="kit-select" class="obe-kit-select"></select>
+      <input id="kit-textinput" class="obe-kit-textinput">
+      <div id="kit-stepper" class="obe-kit-stepper"><input></div>
+      <div id="kit-tags" class="obe-kit-tags"><input></div>
+      <div class="obe-form-live"><div class="obe-form-field">
+        <input id="live-input"><select id="live-select"></select><textarea id="live-textarea"></textarea>
+      </div></div>
+      <input class="obe-ui-field" id="plugin">
+      <input type="checkbox" id="checkbox">
+      <input type="checkbox" class="obe-todo-box" id="todo">`;
     document.body.append(host);
   });
-  await page.mouse.move(700, 700);
-  const rest = await page.evaluate(contrast, 'fields');
-  for (const [id, {ratio}] of Object.entries(rest)) {
-    expect(ratio, id).toBeGreaterThanOrEqual(3);
-    await page.locator('#probe-' + id).hover();
-    await page.waitForTimeout(180);
-    expect((await page.evaluate(contrast, 'fields'))[id].ratio, id + ' hover').toBeGreaterThanOrEqual(ratio);
-  }
-  const field = page.locator('#probe-plugin');
+  const host = page.locator('#field-probes');
+  const field = host.locator('#plugin');
   const role = (name: string) => page.evaluate(name => {
     const swatch = document.createElement('div');
     swatch.style.color = 'hsl(var(--' + name + '))';
@@ -164,6 +175,37 @@ async function checkFields(page: Page) {
     swatch.remove();
     return value;
   }, name);
+  const checkbox = host.locator('#checkbox');
+  const nativeBox = kit === 'today' || kit === 'mix';
+  if (nativeBox) await expect(checkbox).toHaveCSS('outline-style', 'none');
+  const ids = await host.locator('[id]').evaluateAll(els => els.map(el => el.id));
+  const edge = (el: Element) => getComputedStyle(el).borderColor;
+  const rest = await page.evaluate(contrast, 'fields');
+  const hovered: Record<string, number> = {};
+  for (const id of ids) {
+    const probe = host.locator('#' + id);
+    const normal = await probe.evaluate(edge);
+    await probe.hover();
+    const hover = await probe.evaluate(edge);
+    if (id !== 'checkbox') hovered[id] = (await page.evaluate(contrast, 'fields'))[id].ratio;
+    else if (nativeBox) await expect(probe).toHaveCSS('outline-style', 'none');
+    if (kit === 'today') {
+      today.set(id, normal);
+      today.set(id + ':hover', hover);
+    } else if (kit === 'mix') {
+      expect(normal, id).toBe(today.get(id));
+      expect(hover, id + ' hover').toBe(today.get(id + ':hover'));
+    } else if (id !== 'checkbox') {
+      expect(rest[id].ratio, id).toBeGreaterThanOrEqual(3);
+      expect(hovered[id], id + ' hover').toBeGreaterThanOrEqual(rest[id].ratio);
+    }
+    await page.mouse.move(0, 0);
+  }
+  if (kit === 'today') {
+    await host.evaluate(el => el.remove());
+    return;
+  }
+
   await page.keyboard.press('Tab');
   await field.focus();
   await expect(field).toHaveCSS('border-top-color', await role('ring'));
@@ -174,7 +216,31 @@ async function checkFields(page: Page) {
   await expect(field).toHaveCSS('border-top-color', await role('destructive'));
   await field.evaluate(el => el.removeAttribute('aria-invalid'));
   await expect(field).not.toHaveCSS('border-top-color', await role('input'));
-  await page.locator('#field-probes').evaluate(el => el.remove());
+  await field.evaluate(el => el.removeAttribute('disabled'));
+  // Exercise the live media query. The native box gets an inset outline.
+  // Today's currentColor todo already exceeds the kit's edge contrast.
+  const standard = await role('input');
+  await page.emulateMedia({contrast: 'more'});
+  await expect.poll(() => role('input')).not.toBe(standard);
+  const strong = await role('input');
+  await expect(checkbox).toHaveCSS('outline-style', 'solid');
+  await expect(checkbox).toHaveCSS('outline-color', strong);
+  const increased = await page.evaluate(contrast, 'fields');
+  for (const [id, {ratio}] of Object.entries(increased)) {
+    const probe = host.locator('#' + id);
+    await expect(probe).toHaveCSS('border-color', strong);
+    expect(ratio, id).toBeGreaterThanOrEqual(3);
+    if (id !== 'todo') expect(ratio, id).toBeGreaterThan(rest[id].ratio);
+    await probe.hover();
+    // The todo also changes its background. Compare like states across preferences.
+    const hover = (await page.evaluate(contrast, 'fields'))[id].ratio;
+    expect(hover, id + ' hover').toBeGreaterThanOrEqual(3);
+    if (id !== 'todo') expect(hover, id + ' hover').toBeGreaterThan(hovered[id]);
+    await page.mouse.move(0, 0);
+  }
+  await page.emulateMedia({contrast: 'no-preference'});
+  await expect.poll(() => role('input')).toBe(standard);
+  await host.evaluate(el => el.remove());
 }
 
 const dir = process.env.ADS1_DIR;
@@ -224,6 +290,8 @@ test('Able comparison', async ({ownerPage: page, request}) => {
     await page.goto('/?page=' + pageId + '&shell=desktop');
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({colorScheme: scheme, reducedMotion: 'reduce'});
+      const todayFields = new Map<string, string>();
+      const todayEdges = new Map<string, number>();
       // Apply the kit before opening each overlay. FluidHover measures its row's
       // radius on entry, so switching an already open panel would leave stale geometry.
       for (const kit of baseline ? ['before'] : ['today', 'openbook', 'mix', 'house']) {
@@ -291,13 +359,23 @@ test('Able comparison', async ({ownerPage: page, request}) => {
             }).toPass({timeout: 5000});
             if (surface === 'form') {
               await page.mouse.down();
-              await page.waitForTimeout(200);
-              expect(await target.evaluate(el => el.matches(':active'))).toBe(true);
-              ratios.connectPressed = (await page.evaluate(contrast, surface)).connect;
+              // Under load :active can precede the first paint of the pressed fill.
+              await expect(async () => {
+                await page.waitForTimeout(200);
+                expect(await target.evaluate(el => el.matches(':active'))).toBe(true);
+                ratios.connectPressed = (await page.evaluate(contrast, surface)).connect;
+                expect(ratios.connectPressed.bg).not.toEqual(ratios.connectHover.bg);
+              }).toPass({timeout: 5000});
               await page.locator('#ws-name').hover();
               await page.mouse.up();
             }
             await page.mouse.move(0, 0);
+          }
+          const edge = ratios.profileField ?? ratios.selectEdge ?? ratios.inputEdge ?? ratios.numberEdge ?? ratios.uncheckedEdge;
+          if (edge) {
+            if (kit === 'today') todayEdges.set(surface, edge.ratio);
+            else if (kit === 'mix') expect(edge.ratio, surface).toBe(todayEdges.get(surface));
+            else if (preview) expect(edge.ratio, surface).toBeGreaterThanOrEqual(3);
           }
           if (preview) {
             if (surface === 'document' && kit === 'mix' && scheme === 'dark') {
@@ -305,18 +383,15 @@ test('Able comparison', async ({ownerPage: page, request}) => {
               expect(ratios.selected.ratio).toBeGreaterThanOrEqual(4.5);
             }
             if (surface === 'controls') {
-              expect(ratios.profileField.ratio).toBeGreaterThanOrEqual(3);
               expect(ratios.outline.ratio).toBeLessThan(2);
               expect(ratios.picker.ratio).toBeLessThan(2);
             }
             if (surface === 'settings') {
               expect(ratios.off.ratio).toBeGreaterThanOrEqual(3);
-              expect(ratios.selectEdge.ratio).toBeGreaterThanOrEqual(3);
               if (scheme === 'dark') expect(ratios.reset.fg).toEqual([255, 255, 255]);
             }
             if (surface === 'menu') expect(ratios.divider.fg).toEqual(ratios.menuEdge.fg);
             if (surface === 'teal') {
-              expect(ratios.numberEdge.ratio).toBeGreaterThanOrEqual(3);
               expect(ratios.editorOff.ratio).toBeGreaterThanOrEqual(3);
             }
             const radii = await page.evaluate(() => {
@@ -372,7 +447,7 @@ test('Able comparison', async ({ownerPage: page, request}) => {
         await expect(page.locator('#settings-profile')).toBeHidden();
         await open('violet');
         await capture('violet');
-        if (preview) await checkFields(page);
+        if (!baseline) await checkFields(page, kit, todayFields);
       }
     }
   }
