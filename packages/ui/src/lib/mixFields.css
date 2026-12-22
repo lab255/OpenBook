@@ -5,6 +5,7 @@
 }
 
 :root[data-ads='mix'] .obe-kit-select:hover:not(:disabled),
+:root[data-ads='mix'] .obe-kit-searchtrigger:hover:not(:disabled),
 :root[data-ads='mix'] .obe-form-field :is(
   input:not([type='checkbox']):not([type='range']), textarea, select
 ):hover:not(:disabled):not(:focus):not([aria-invalid='true']) {

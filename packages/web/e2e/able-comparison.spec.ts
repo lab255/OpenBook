@@ -154,6 +154,7 @@ async function checkFields(page: Page, kit: string, today: Map<string, string>) 
       <input id="kit-name" class="obe-kit-name"><input id="kit-num" class="obe-kit-num">
       <textarea id="kit-options" class="obe-kit-options"></textarea>
       <select id="kit-select" class="obe-kit-select"></select>
+      <button type="button" class="obe-kit-searchtrigger" aria-haspopup="listbox">Search</button>
       <input id="kit-textinput" class="obe-kit-textinput">
       <div id="kit-stepper" class="obe-kit-stepper"><input></div>
       <div id="kit-tags" class="obe-kit-tags"><input></div>
@@ -203,6 +204,13 @@ async function checkFields(page: Page, kit: string, today: Map<string, string>) 
     await page.mouse.move(0, 0);
   }
   if (compareWithToday) {
+    // The search trigger uses the panel border, outside the kit field rules.
+    const search = host.locator('.obe-kit-searchtrigger');
+    checkEdge('search', await search.evaluate(edge));
+    await search.hover();
+    checkEdge('search:hover', await search.evaluate(edge));
+    await page.mouse.move(0, 0);
+
     const todo = host.locator('#todo');
     await checkbox.press('Tab');
     await expect(todo).toBeFocused();
