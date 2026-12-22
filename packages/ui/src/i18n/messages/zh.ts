@@ -402,7 +402,14 @@ export const zh: PartialMessages = {
     askAssistant: '询问助手',
     openSettings: '打开设置',
     settingsFor: '设置：{name}',
-    current: '当前',
+    current: '当前页面',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {searching: string; noResultsFor: string; createNamed: string; groupCommands: string; close: string} : {
+      searching: '正在搜索…',
+      noResultsFor: '没有与“{query}”匹配的结果',
+      createNamed: '新建页面“{name}”',
+      groupCommands: '命令',
+      close: '关闭',
+    }),
   },
   page: {
     saving: '保存中…',

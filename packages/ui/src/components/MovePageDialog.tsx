@@ -3,6 +3,7 @@ import type {PageMeta} from '@book.dev/sdk';
 import {ArrowUpToLine} from 'lucide-react';
 import {
   CommandDialog,
+  CommandDialogClose,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -89,13 +90,13 @@ export default function MovePageDialog() {
       title={t('move.title')}
       description={t('move.placeholder')}
     >
-      <CommandInput placeholder={t('move.placeholder')} />
+      <CommandInput placeholder={t('move.placeholder')} trailing={<CommandDialogClose label={t('command.close')} />} />
       <CommandList>
         <CommandEmpty>{t('move.noResults')}</CommandEmpty>
         <CommandGroup heading={moving ? t('move.heading', {page: displayName(moving.name)}) : t('move.title')}>
           {moving?.parentId != null && (
             <CommandItem value="__top__" onSelect={() => moveTo(null)}>
-              <ArrowUpToLine className="mr-2 h-4 w-4" />
+              <ArrowUpToLine className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
               {t('move.topLevel')}
             </CommandItem>
           )}
@@ -108,7 +109,7 @@ export default function MovePageDialog() {
               disabled={p.id === moving?.parentId}
               onSelect={() => moveTo(p.id)}
             >
-              <PageIcon value={readPageIcon(p.id)} className="mr-2 text-base leading-none" />
+              <PageIcon value={readPageIcon(p.id)} className="mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center text-center text-sm leading-none" />
               <span className="min-w-0 truncate">{displayName(p.name)}</span>
               {pathLabel(p, byId) && (
                 <span className="ml-2 min-w-0 truncate text-xs text-muted-foreground">{pathLabel(p, byId)}</span>

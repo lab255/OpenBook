@@ -403,7 +403,14 @@ export const ja: PartialMessages = {
     askAssistant: 'アシスタントに質問',
     openSettings: '設定を開く',
     settingsFor: '設定: {name}',
-    current: '現在',
+    current: '現在のページ',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {searching: string; noResultsFor: string; createNamed: string; groupCommands: string; close: string} : {
+      searching: '検索中…',
+      noResultsFor: '「{query}」に一致する結果はありません',
+      createNamed: '新しいページ「{name}」',
+      groupCommands: 'コマンド',
+      close: '閉じる',
+    }),
   },
   page: {
     saving: '保存中…',

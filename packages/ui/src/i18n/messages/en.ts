@@ -564,7 +564,14 @@ export const en = {
     presentPresenter: 'Present: presenter view',
     goBack: 'Go back',
     goForward: 'Go forward',
-    current: 'current',
+    current: 'Current page',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {searching: string; noResultsFor: string; createNamed: string; groupCommands: string; close: string} : {
+      searching: 'Searching…',
+      noResultsFor: 'No results for “{query}”',
+      createNamed: 'New page “{name}”',
+      groupCommands: 'Commands',
+      close: 'Close',
+    }),
   },
   page: {
     saving: 'Saving…',
