@@ -785,6 +785,8 @@ jobs:
           if [ -n "$OPENBOOK_REGISTRY_PRIVATE_KEY" ]; then
             node scripts/check-bundled-signatures.mjs
           fi
+      - name: Load packed SDK in Node
+        run: node scripts/check-sdk-package.mjs
       - name: Publish to npm (OIDC trusted publishing)
         env:
           # Trusted publishing attaches provenance automatically, but make it
