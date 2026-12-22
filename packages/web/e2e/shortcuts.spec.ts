@@ -42,7 +42,9 @@ test('keyboard shortcut: ⌘. toggles the full-width view', {tag: ['@shell']}, a
 
   const trashRow = page.getByRole('button', {name: 'Trash'});
   await trashRow.hover();
-  await expect(page.getByRole('tooltip')).toContainText(/(?:⇧⌘|Ctrl\+Shift\+)Delete/);
+  // One cap per key, for sight only; the row itself names the shortcut.
+  await expect(page.getByRole('tooltip')).toContainText(/⇧⌘⌦|CtrlShiftDel/);
+  await expect(trashRow).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Shift\+Delete$/);
 });
 
 // The sidebar row reveals quick actions on hover: a "+" to add a subpage and a

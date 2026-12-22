@@ -404,7 +404,14 @@ export const de: PartialMessages = {
     askAssistant: 'Assistent fragen',
     openSettings: 'Einstellungen öffnen',
     settingsFor: 'Einstellungen: {name}',
-    current: 'aktuell',
+    current: 'Aktuelle Seite',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {searching: string; noResultsFor: string; createNamed: string; groupCommands: string; close: string} : {
+      searching: 'Suche läuft…',
+      noResultsFor: 'Keine Ergebnisse für „{query}“',
+      createNamed: 'Neue Seite „{name}“',
+      groupCommands: 'Befehle',
+      close: 'Schließen',
+    }),
   },
   page: {
     saving: 'Speichern…',

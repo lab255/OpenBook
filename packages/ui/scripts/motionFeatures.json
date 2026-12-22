@@ -2781,6 +2781,17 @@
       ],
       "ownerRuling": "Superseded 9,413 is superseded-by-re-gate-findings: correct before the design re-gate, followed by better-informed decisions. 9,343 → +111 M1 mirror regression repair → +5 crop repair → +627 fit-and-centre = 10,086 B. Growth past 10,086 is a NEW OWNER RULING.",
       "measurementProvenance": "BUILD-6 camera-input repair on base 05eac93657e076c7ee745e332f8851fd16c7618b"
+    },
+    {
+      "name": "menuRedesignRecovery",
+      "rawCostBytes": -854,
+      "measuredAt": "menu redesign phase 2, 2026-12-22, on base 467346fd",
+      "mechanism": "Signed recovery. The app-only menu, select and palette utilities moved to menu-app-classes.ts, which the viewer's Tailwind scan skips along with five files the viewer never renders. Dead CSS leaves the bundle; the viewer keeps its own menu geometry (ruling 8). No allowance used or requested.",
+      "evidence": "Clean build:viewer before and after: 1942405 -> 1941551 raw IIFE B. Every class dropped from the viewer CSS was checked against the viewer JavaScript; none is referenced. The viewer's right-click menus were compared with the base build on text, image, slider and chart blocks, light and dark: identical DOM, computed style and pixels.",
+      "modules": [
+        "src/components/ui/menu-styles.ts"
+      ],
+      "usesModules": []
     }
   ],
   "endpointAttribution": {

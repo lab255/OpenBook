@@ -1,22 +1,22 @@
 import {
   CommandDialog,
-  CommandEmpty,
+  CommandDialogClose,
   CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
-  CommandSeparator,
   CommandShortcut,
 } from '@/components/ui/command';
 import React from 'react';
+import {flushSync} from 'react-dom';
 import './command-menu.css';
 import './command-palette-polish.css';
 import type {AiSearchResult, PageMeta} from '@book.dev/sdk';
-import {FileText} from 'lucide-react';
+import {FilePlus2, FileText} from 'lucide-react';
+import {EnterCap} from '@/components/ui/key-cap';
 import {useData} from '@/data';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {useAppCommands, type AppCommand, type CommandGroup as CmdGroup} from '@/components/useAppCommands';
-import {formatShortcut} from '@/lib/shortcuts';
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import type {PageLinkResult} from '@/lib/pageLinks';
@@ -24,8 +24,29 @@ import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {readRecents, subscribeRecents} from '@/lib/recents';
 import {pagePathLabel} from '@/lib/pagePath';
 import {featureShown, isAiFeature, readFeatureVisibility} from '@/lib/aiFeatures';
+import {ariaShortcut} from '@/lib/shortcuts';
 import {t} from '@/i18n';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
+
+/**
+ * How well a row answers the query: 0 the title starts with it, 1 a word in the
+ * title does, 2 the title contains it, 3 only the keywords or path do. Every word
+ * typed must appear somewhere, so a row never surfaces on scattered letters.
+ */
+const rank = (tokens: string[], query: string, title: string, extra = ''): number => {
+  const name = title.toLowerCase();
+  const all = `${name} ${extra.toLowerCase()}`;
+  if (!tokens.every((token) => all.includes(token))) return -1;
+  if (name.startsWith(query)) return 0;
+  if (tokens.every((token) => name.split(/[\s,:/&–—-]+/).some((word) => word.startsWith(token)))) return 1;
+  return tokens.every((token) => name.includes(token)) ? 2 : 3;
+};
+
+/** Matching rows, best first; ties keep the order they came in. */
+const ranked = <T,>(items: T[], score: (item: T) => number): {items: T[]; best: number} => {
+  const hits = items.map((item) => ({item, at: score(item)})).filter((hit) => hit.at >= 0).sort((a, b) => a.at - b.at);
+  return {items: hits.map((hit) => hit.item), best: hits[0]?.at ?? 9};
+};
 
 const displayName = (name: string | null): string =>
   name && name.trim().length > 0 ? name : t('common.untitled');
@@ -34,23 +55,28 @@ const displayName = (name: string | null): string =>
 const GROUP_ORDER: CmdGroup[] = ['create', 'view', 'navigation', 'app'];
 
 // The palette is a unified search surface (IA-1): page titles are matched
-// client-side by cmdk, while database ROWS and content SNIPPETS come from async
+// client-side ({@link rank}), while database ROWS and content SNIPPETS come from async
 // searches. Fire those only once the query has some substance, so a single
 // keystroke doesn't list every table or hit the note index.
 const MIN_ASYNC_QUERY = 2;
 
-/** Async search results, tagged with the query they answer so cmdk only surfaces
- *  them while they still match what's typed (stale results self-hide on the next
- *  keystroke until the refetch lands). */
+const ROW_ICON = 'mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center text-center text-sm leading-none';
+
+/** Async search results, tagged with the query they answer so the palette can tell
+ *  a settled answer from one still loading. */
 interface AsyncResults {
   query: string;
   rows: PageLinkResult[];
   notes: AiSearchResult[];
 }
 
+/** Whether the rows and notes on hand still answer an earlier query. */
+const isPending = (query: string, answer: AsyncResults) =>
+  query.length >= MIN_ASYNC_QUERY && answer.query.toLowerCase() !== query;
+
 export function CommandMenu() {
   const {hud, setHud} = useHud();
-  const {pages, currentPageId, selectPage, selectPageAtBlock, searchRows, setPageHint} = useNavigation();
+  const {pages, currentPageId, selectPage, selectPageAtBlock, searchRows, setPageHint, createPage} = useNavigation();
   const {t} = useTranslation();
   const client = useData();
   const commands = useAppCommands();
@@ -61,40 +87,26 @@ export function CommandMenu() {
   const [search, setSearch] = React.useState('');
   const listRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if (!open) setSearch('');
+    if (open) return;
+    setSearch('');
+    setMoved(false);
   }, [open]);
   const searching = search.trim().length > 0;
-  // Every query token must be a substring of a `searchOnly` command's
-  // title/keywords for it to surface. These commands (export-*, settings-*)
-  // carry a large aggregated keyword blob, and cmdk's fuzzy scorer will scatter-
-  // match that blob against arbitrary content queries with a vanishingly small
-  // (but > 0, so "shown") score — e.g. a settings-tab command matching
-  // "migration rollback". A weak match like that then wins the palette's default
-  // selection during the ~180ms gap before the real async note/row results load,
-  // and cmdk keeps that stale selection even once the exact content hit arrives —
-  // so Enter opens Settings instead of the page. Requiring a genuine substring
-  // hit keeps real settings/export search working (agents, mcp, usage, pdf, …)
-  // while never surfacing these commands as noise for a content query.
-  const searchTokens = React.useMemo(
-    () => search.trim().toLowerCase().split(/\s+/).filter(Boolean),
-    [search],
-  );
-  const searchOnlyMatches = React.useCallback(
-    (c: AppCommand): boolean => {
-      if (searchTokens.length === 0) return false;
-      const haystack = `${c.title} ${c.keywords ?? ''}`.toLowerCase();
-      return searchTokens.every((tok) => haystack.includes(tok));
-    },
-    [searchTokens],
-  );
-  const visibleCommands = React.useMemo(
+  const query = search.trim().toLowerCase();
+  const searchTokens = React.useMemo(() => query.split(/\s+/).filter(Boolean), [query]);
+  // The palette ranks its own rows (cmdk's `shouldFilter` is off). cmdk's fuzzy
+  // scorer matches letters scattered across a command's keyword blob, which put
+  // unrelated commands above, and selected before, the note that held the words.
+  const foundCommands = React.useMemo(
     () =>
-      commands.filter(
-        (c) =>
-          (!isAiFeature(c.id) || featureShown(readFeatureVisibility(c.id), searching)) &&
-          (!c.searchOnly || searchOnlyMatches(c)),
+      ranked(
+        commands.filter(
+          (c) =>
+            (!isAiFeature(c.id) || featureShown(readFeatureVisibility(c.id), searching)) && (searching || !c.searchOnly),
+        ),
+        (c) => (searching ? rank(searchTokens, query, c.title, c.keywords) : 0),
       ),
-    [commands, searching, searchOnlyMatches],
+    [commands, searching, searchTokens, query],
   );
 
   // ── Unified search: database rows + content snippets ────────────────────────
@@ -126,6 +138,24 @@ export function CommandMenu() {
     return () => clearTimeout(timer);
   }, [search, open, searchRows, client]);
 
+  // Results land after the query, and can land above the lit row. Until the person
+  // moves it, the fill belongs on the first row: Enter must never act on something
+  // further down than the best match. Home goes through cmdk's own selection, so
+  // `aria-activedescendant` follows.
+  const [moved, setMoved] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    const first = list?.querySelector('[cmdk-item]:not([aria-disabled="true"])');
+    if (moved || !first || first.getAttribute('aria-selected') === 'true') return;
+    list?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+    // Only an answer moves the fill; `moved` is read as it stood when it landed.
+  }, [async_]);
+  const trackMove = (event: React.KeyboardEvent) => {
+    const step = event.ctrlKey ? /^[npjk]$/ : /^(Arrow(Up|Down)|Home|End)$/;
+    // Flushed, so cmdk's own handler finds the held rows selectable on this press.
+    if (event.nativeEvent.isTrusted && step.test(event.key)) flushSync(() => setMoved(true));
+  };
+
   // cmdk can retain a scroll offset while restoring/reordering filtered groups.
   // Reconcile after its layout effects, including async result arrival, so the
   // selected row and its glide return to the visible portion of this list.
@@ -143,6 +173,18 @@ export function CommandMenu() {
   const [version, setVersion] = React.useState(0);
   React.useEffect(() => subscribeFavorites(() => setVersion((v) => v + 1)), []);
   React.useEffect(() => subscribeRecents(() => setVersion((v) => v + 1)), []);
+
+  // The list keeps its height while a search is out, so it moves once per answer
+  // instead of collapsing to the "Searching…" line and growing back.
+  const [held, setHeld] = React.useState<string>();
+  const changeSearch = (next: string) => {
+    if (!isPending(query, async_)) {
+      const rows = listRef.current?.style.getPropertyValue('--cmdk-list-height');
+      setHeld(rows ? `calc(${rows} + 16px)` : undefined);
+    }
+    setMoved(false);
+    setSearch(next);
+  };
 
   const setOpen = React.useCallback(
     (open: boolean) => {
@@ -194,65 +236,143 @@ export function CommandMenu() {
     return (
       <CommandItem
         key={`${scope}:${page.id}`}
+        className="group/row"
         aria-current={page.id === currentPageId ? 'page' : undefined}
         value={`${displayName(page.name)} ${path} ${page.id} ${scope}`}
         onSelect={() => run(() => selectPage(page.id))}
       >
         <PageIcon
           value={readPageIcon(page.id)}
-          className="mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center text-center text-sm leading-none"
+          className={ROW_ICON}
         />
         <span className="truncate">{displayName(page.name)}</span>
         {path && <span className="ml-2 min-w-0 truncate text-xs text-muted-foreground">{path}</span>}
         {page.id === currentPageId && (
-          <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t('command.current')}</span>
+          <span className="ml-3 shrink-0 text-xs font-normal text-muted-foreground">{t('command.current')}</span>
         )}
+        <EnterCap />
       </CommandItem>
     );
   };
 
-  // Async rows/snippets already matched server-side, but cmdk still filters every
-  // item by its `value`. Prefix the value with the query the results answer so
-  // cmdk keeps them (a snippet whose body — not its title — matched would
-  // otherwise be filtered out), and they self-hide the moment the query moves on.
-  const showAsync = async_.query.length >= MIN_ASYNC_QUERY;
+  // The last async answer stays up while the next one loads, narrowed to the
+  // rows that still hold every typed word, so results never blink out and back.
+  const pending = isPending(query, async_);
+  const holds = (text: string) => !pending || searchTokens.every((token) => text.toLowerCase().includes(token));
+  // Those rows answer the previous search, so none is lit and Enter leaves them
+  // alone until this answer lands, or the person picks one out themselves.
+  const heldRow = {disabled: pending && !moved, className: 'group/row data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100'};
+  const showAsync = query.length >= MIN_ASYNC_QUERY;
+  const rows = showAsync ? async_.rows.filter((row) => holds(`${row.label} ${row.path ?? ''}`)) : [];
+  const notes = showAsync ? async_.notes.filter((note) => holds(`${note.title} ${note.snippet}`)) : [];
+
+  // At rest a page appears once: a favorite is not repeated under Recent, and
+  // the full list comes last so the commands stay within reach.
+  const favoriteIds = new Set(favorites.map((page) => page.id));
+  const freshRecents = recents.filter((page) => !favoriteIds.has(page.id));
+  const listed = new Set([...favoriteIds, ...freshRecents.map((page) => page.id)]);
+  const foundPages = ranked(searching ? pages : pages.filter((page) => !listed.has(page.id)), (page) =>
+    searching ? rank(searchTokens, query, displayName(page.name), pagePathLabel(page, byId)) : 0,
+  );
+  const commandsLead = !searching || foundCommands.best < Math.min(foundPages.best, 3);
+  const keywordsOnly = foundCommands.best === 3;
+  // Commands that match on hidden keywords alone wait for the notes that will sit
+  // above them; shown early, one would hold the fill and Enter would run it.
+  const commandsReady = !(keywordsOnly && pending);
+  const found = foundPages.items.length + (commandsReady ? foundCommands.items.length : 0) + rows.length + notes.length;
+  const nothing = searching && found === 0;
+  // Only leftovers are showing, so no row is lit: say what the list is waiting for.
+  const waiting = pending && !moved && !nothing && found === rows.length + notes.length;
+
+  const commandItem = (cmd: AppCommand) => {
+    const Icon = cmd.icon;
+    return (
+      <CommandItem key={cmd.id} className="group/row" value={`command ${cmd.id}`} disabled={cmd.disabled} aria-keyshortcuts={cmd.shortcut && ariaShortcut(cmd.shortcut)} onSelect={() => run(cmd.run)}>
+        <Icon className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">{cmd.title}</span>
+        {cmd.shortcut ? <CommandShortcut combo={cmd.shortcut} /> : <EnterCap />}
+      </CommandItem>
+    );
+  };
+
+  const pageGroup = foundPages.items.length > 0 && (
+    <CommandGroup key="pages" heading={t('command.pages')}>
+      {foundPages.items.map((page) => pageItem(page, 'page'))}
+    </CommandGroup>
+  );
+  const commandGroups = searching
+    ? foundCommands.items.length > 0 && (
+      <CommandGroup key="commands" heading={t('command.groupCommands')}>{foundCommands.items.map(commandItem)}</CommandGroup>
+    )
+    : GROUP_ORDER.map((group) => {
+      const items = foundCommands.items.filter((c) => c.group === group);
+      return items.length > 0 && (
+        <CommandGroup key={group} heading={groupHeading[group]}>{items.map(commandItem)}</CommandGroup>
+      );
+    });
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title={t('command.title')} description={t('command.placeholder')}>
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      title={t('command.title')}
+      description={t('command.placeholder')}
+      commandProps={{shouldFilter: false, onKeyDown: trackMove}}
+    >
       {/* App-owned entry policy; the installed CommandDialog stays untouched. */}
-      <CommandInput data-command-palette-input="" placeholder={t('command.placeholder')} value={search} onValueChange={setSearch} />
+      <CommandInput
+        data-command-palette-input=""
+        placeholder={t('command.placeholder')}
+        value={search}
+        onValueChange={changeSearch}
+        trailing={
+          <>
+            {/* Always mounted, so a screen reader hears its text change. */}
+            <span role="status" className="shrink-0 text-xs text-muted-foreground">
+              {waiting && <span data-command-palette-wait="" className="ml-2">{t('command.searching')}</span>}
+            </span>
+            <CommandDialogClose label={t('command.close')} />
+          </>
+        }
+      />
       <CommandList
         ref={listRef}
         data-command-palette-list=""
-        className="max-h-[min(420px,60vh)] pb-3 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]"
+        style={pending ? {height: held} : undefined}
+        onPointerMove={() => setMoved(true)}
+        onPointerDown={() => setMoved(true)}
         onContextMenu={suppressContextMenu}
       >
-        <CommandEmpty>{t('command.noResults')}</CommandEmpty>
-        {favorites.length > 0 && (
+        {!searching && favorites.length > 0 && (
           <CommandGroup heading={t('command.groupFavorites')}>
             {favorites.map((page) => pageItem(page, 'favorite'))}
           </CommandGroup>
         )}
-        {recents.length > 0 && (
+        {!searching && freshRecents.length > 0 && (
           <CommandGroup heading={t('command.groupRecent')}>
-            {recents.map((page) => pageItem(page, 'recent'))}
+            {freshRecents.map((page) => pageItem(page, 'recent'))}
           </CommandGroup>
         )}
-        <CommandGroup heading={t('command.pages')}>
-          {pages.map((page) => pageItem(page, 'page'))}
-          {pages.length === 0 && (
+        {/* Commands lead at rest, and while searching whenever their titles fit the
+            words better. A match on hidden keywords alone goes below every real hit. */}
+        {commandsLead && commandGroups}
+        {pageGroup}
+        {!commandsLead && !keywordsOnly && commandGroups}
+        {pages.length === 0 && !searching && (
+          <CommandGroup heading={t('command.pages')}>
             <CommandItem disabled value="__no_pages__">
               <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
               <span className="text-muted-foreground">{t('command.noPages')}</span>
             </CommandItem>
-          )}
-        </CommandGroup>
-        {showAsync && async_.rows.length > 0 && (
+          </CommandGroup>
+        )}
+        {rows.length > 0 && (
           <CommandGroup heading={t('command.rows')}>
-            {async_.rows.map((row) => (
+            {rows.map((row) => (
               <CommandItem
                 key={`row:${row.id}`}
-                value={`${async_.query} row ${row.id}`}
+                {...heldRow}
+                value={`row ${row.id}`}
                 data-search-row
                 onSelect={() =>
                   run(() => {
@@ -261,24 +381,23 @@ export function CommandMenu() {
                   })
                 }
               >
-                <PageIcon
-                  value={row.icon || readPageIcon(row.id)}
-                  className="mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center text-center text-sm leading-none"
-                />
+                <PageIcon value={row.icon || readPageIcon(row.id)} className={ROW_ICON} />
                 <span className="truncate">{row.label}</span>
                 {row.path && (
                   <span className="ml-2 min-w-0 truncate text-xs text-muted-foreground">{row.path}</span>
                 )}
+                <EnterCap />
               </CommandItem>
             ))}
           </CommandGroup>
         )}
-        {showAsync && async_.notes.length > 0 && (
+        {notes.length > 0 && (
           <CommandGroup heading={t('command.notes')}>
-            {async_.notes.map((note) => (
+            {notes.map((note) => (
               <CommandItem
                 key={`note:${note.pageId}:${note.blockId ?? note.title}`}
-                value={`${async_.query} note ${note.pageId} ${note.blockId ?? ''}`}
+                {...heldRow}
+                value={`note ${note.pageId} ${note.blockId ?? ''}`}
                 data-search-snippet
                 onSelect={() =>
                   run(() =>
@@ -288,44 +407,31 @@ export function CommandMenu() {
                   )
                 }
               >
-                <PageIcon
-                  value={readPageIcon(note.pageId)}
-                  className="mr-2 mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center text-center text-sm leading-none"
-                />
-                <span className="flex min-w-0 flex-col">
+                <PageIcon value={readPageIcon(note.pageId)} className={ROW_ICON} />
+                <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate">{note.title}</span>
                   <span className="line-clamp-1 text-xs text-muted-foreground">{note.snippet}</span>
                 </span>
+                <EnterCap />
               </CommandItem>
             ))}
           </CommandGroup>
         )}
-        {GROUP_ORDER.map((group) => {
-          const items = visibleCommands.filter((c) => c.group === group);
-          if (items.length === 0) return null;
-          return (
-            <React.Fragment key={group}>
-              <CommandSeparator />
-              <CommandGroup heading={groupHeading[group]}>
-                {items.map((cmd: AppCommand) => {
-                  const Icon = cmd.icon;
-                  return (
-                    <CommandItem
-                      key={cmd.id}
-                      value={`${cmd.title} ${cmd.keywords ?? ''}`}
-                      disabled={cmd.disabled}
-                      onSelect={() => run(cmd.run)}
-                    >
-                      <Icon className="mr-2 h-4 w-4 text-muted-foreground" />
-                      <span className="truncate">{cmd.title}</span>
-                      {cmd.shortcut && <CommandShortcut>{formatShortcut(cmd.shortcut)}</CommandShortcut>}
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-            </React.Fragment>
-          );
-        })}
+        {!commandsLead && keywordsOnly && commandsReady && commandGroups}
+        {nothing && (
+          <>
+            <div role="status" className="px-2 pb-2 pt-1.5 text-sm text-muted-foreground">
+              {pending ? t('command.searching') : t('command.noResultsFor', {query: search.trim()})}
+            </div>
+            {!pending && (
+              <CommandItem className="group/row" value="__create_named__" onSelect={() => run(() => void createPage(search.trim()))}>
+                <FilePlus2 className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="truncate">{t('command.createNamed', {name: search.trim()})}</span>
+                <EnterCap />
+              </CommandItem>
+            )}
+          </>
+        )}
       </CommandList>
     </CommandDialog>
   );

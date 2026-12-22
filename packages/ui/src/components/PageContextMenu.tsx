@@ -1,7 +1,6 @@
 import React, {useCallback, useSyncExternalStore} from 'react';
 import {
   AppWindow,
-  Archive,
   ClipboardCheck,
   Columns2,
   CopyPlus,
@@ -21,10 +20,10 @@ import {
   Pencil,
   Presentation,
   Puzzle,
-  Settings as SettingsIcon,
   Share2,
   Star,
   StarOff,
+  StretchHorizontal,
   Table2,
   Trash2,
 } from 'lucide-react';
@@ -35,7 +34,7 @@ import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
 import {togglePageFullWidth, usePageFullWidth} from '@/lib/pageFullWidth';
-import {formatShortcut, SHORTCUTS} from '@/lib/shortcuts';
+import {ariaShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {
   pageDocActions,
   pageDocActionsVersion,
@@ -75,7 +74,7 @@ export {MENU_COMPONENTS, type MenuComponentSet} from '@/components/ui/menu-compo
  *            (favorite, open, rename, copy link, duplicate, move, new sub-, trash).
  * - `page` — the page you're looking at: the full superset, adding view options
  *            (full width), side panes (flow / customise / review), present,
- *            export, and the app-level settings / trash shortcuts. Used by both
+ *            and export. Used by both
  *            the click "…" dropdown and the right-click page body, so those two
  *            offer an identical action set.
  */
@@ -162,34 +161,71 @@ export function PageMenuItems({
   // Read at render — the menu re-mounts each time it opens, so this is current.
   const fav = pageScoped && isFavorite(id!);
   const isPage = surface === 'page';
+  const canPresent = pageScoped && !isDatabase;
   const C = MENU_COMPONENTS[menu];
 
+  // Order, on both surfaces: the page itself, where to open it, what to add
+  // under it, how to look at it, how to take it out of the app, and last the one
+  // action that removes it. App-level Settings and Trash live in the sidebar and
+  // the palette: beside "Move to trash", a second "Trash" row reads as the same act.
   return (
     <>
-      {isPage && (
-        <>
-          {/* A real menu item (role=menuitemcheckbox), not a Switch inside a
-              Label: Radix only routes activation to its menu items. `onSelect`
-              preventDefault keeps the menu open so the layout change is visible. */}
-          <C.CheckboxItem
-            checked={fullWidth}
-            disabled={!pageScoped}
-            onCheckedChange={() => id && togglePageFullWidth(id, isDatabase)}
-            onSelect={(e: Event) => e.preventDefault()}
-          >
-            {t('menu.fullWidth')}
-            <C.Shortcut>{formatShortcut(SHORTCUTS.toggleFullWidth)}</C.Shortcut>
-          </C.CheckboxItem>
-          <C.Separator />
-        </>
-      )}
-
       <C.Item disabled={!pageScoped} onSelect={() => id && toggleFavorite(id)}>
         {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
         {fav ? t('menu.unfavorite') : t('menu.favorite')}
       </C.Item>
-      <C.Separator />
+      <C.Item disabled={!pageScoped} onSelect={onRename}>
+        <Pencil className="mr-2 h-4 w-4" />
+        {t('menu.rename')}
+      </C.Item>
+      <C.Item disabled={!pageScoped} onSelect={() => id && void duplicatePage(id)}>
+        <CopyPlus className="mr-2 h-4 w-4" />
+        {t('menu.duplicate')}
+      </C.Item>
+      <C.Item disabled={!pageScoped} onSelect={() => id && requestMovePage(id)}>
+        <CornerUpRight className="mr-2 h-4 w-4" />
+        {t('menu.moveTo')}
+      </C.Item>
+      {/* Copy link (COPYLINK-AUDIT): only on the compact `row` surface (sidebar /
+          favorites / tree), the sole way to copy a link to a page you're NOT
+          looking at. The `page` surface always renders alongside the actions
+          cluster, whose dedicated copy-link icon button covers the open page — so
+          repeating it here (and in the cluster's own "…" dropdown) was noise. */}
+      {!isPage && (
+        <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
+          <Link2 className="mr-2 h-4 w-4" />
+          {t('menu.copyLink')}
+        </C.Item>
+      )}
+      {/* Desktop only: an `openbook://page/<id>` link that reopens the page in the
+          app even when it isn't published (where the shareable link is dead). */}
+      {deepLink && (
+        <C.Item
+          disabled={!pageScoped}
+          onSelect={() =>
+            id &&
+            void copyInternalLink(id).then((ok) => ok && showToast({message: t('menu.internalLinkCopied')}))
+          }
+        >
+          <Link2 className="mr-2 h-4 w-4" />
+          {t('menu.copyInternalLink')}
+        </C.Item>
+      )}
+      {/* Share/Publish (PUB-DISC): kept visible even when the server doesn't
+          support sharing — disabled with a hint, rather than the cluster
+          icon's vanish. Opens the modal Share dialog via its imperative store. */}
+      {isPage && (
+        <C.Item
+          disabled={!pageScoped || sharing.supported === false}
+          title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
+          onSelect={() => id && requestShareDialog(id)}
+        >
+          <Share2 className="mr-2 h-4 w-4" />
+          {t('share.open')}
+        </C.Item>
+      )}
 
+      <C.Separator />
       {!omit?.openTab && (
         <C.Item disabled={!id} onSelect={() => id && openInNew(id, 'tab')}>
           <ExternalLink className="mr-2 h-4 w-4" />
@@ -207,13 +243,36 @@ export function PageMenuItems({
         {t('menu.openSplit')}
       </C.Item>
 
+      <C.Separator />
+      <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
+        <FilePlus2 className="mr-2 h-4 w-4" />
+        {t('menu.addSubpage')}
+      </C.Item>
+      <C.Item
+        disabled={!id}
+        onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
+      >
+        <Table2 className="mr-2 h-4 w-4" />
+        {t('menu.addDatabase')}
+      </C.Item>
+
       {isPage && (
         <>
           <C.Separator />
-          <C.Item disabled={!pageScoped} onSelect={() => openInSplit(FLOW_PANE_ID)}>
-            <GitFork className="mr-2 h-4 w-4" />
-            {t('flow.open')}
-          </C.Item>
+          {/* A real menu item (role=menuitemcheckbox), not a Switch inside a
+              Label: Radix only routes activation to its menu items. `onSelect`
+              preventDefault keeps the menu open so the layout change is visible. */}
+          <C.CheckboxItem
+            icon={<StretchHorizontal className="h-4 w-4" />}
+            aria-keyshortcuts={ariaShortcut(SHORTCUTS.toggleFullWidth)}
+            checked={fullWidth}
+            disabled={!pageScoped}
+            onCheckedChange={() => id && togglePageFullWidth(id, isDatabase)}
+            onSelect={(e: Event) => e.preventDefault()}
+          >
+            {t('menu.fullWidth')}
+            <C.Shortcut combo={SHORTCUTS.toggleFullWidth} />
+          </C.CheckboxItem>
           <C.Item
             disabled={!pageScoped}
             onSelect={() => {
@@ -224,6 +283,10 @@ export function PageMenuItems({
           >
             <Palette className="mr-2 h-4 w-4" />
             {t('command.customisePage')}
+          </C.Item>
+          <C.Item disabled={!pageScoped} onSelect={() => openInSplit(FLOW_PANE_ID)}>
+            <GitFork className="mr-2 h-4 w-4" />
+            {t('flow.open')}
           </C.Item>
           <C.Item
             disabled={!pageScoped}
@@ -247,155 +310,58 @@ export function PageMenuItems({
             <History className="mr-2 h-4 w-4" />
             {t('command.versionHistory')}
           </C.Item>
-          {/* Share/Publish (PUB-DISC): kept visible even when the server doesn't
-              support sharing — disabled with a hint, rather than the cluster
-              icon's vanish. Opens the modal Share dialog via its imperative store. */}
-          <C.Item
-            disabled={!pageScoped || sharing.supported === false}
-            title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
-            onSelect={() => id && requestShareDialog(id)}
-          >
-            <Share2 className="mr-2 h-4 w-4" />
-            {t('share.open')}
-          </C.Item>
-        </>
-      )}
 
-      <C.Separator />
-      <C.Item disabled={!pageScoped} onSelect={onRename}>
-        <Pencil className="mr-2 h-4 w-4" />
-        {t('menu.rename')}
-      </C.Item>
-      {/* Copy link (COPYLINK-AUDIT): only on the compact `row` surface (sidebar /
-          favorites / tree), the sole way to copy a link to a page you're NOT
-          looking at. The `page` surface always renders alongside the actions
-          cluster, whose dedicated copy-link icon button covers the open page — so
-          repeating it here (and in the cluster's own "…" dropdown) was noise. */}
-      {!isPage && (
-        <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
-          <Link2 className="mr-2 h-4 w-4" />
-          {t('menu.copyLink')}
-        </C.Item>
-      )}
-      {/* Desktop only: an `openbook://page/<id>` link that reopens the page in the
-          app even when it isn't published (where the shareable link is dead). */}
-      {deepLink && (
-        <C.Item
-          disabled={!pageScoped}
-          onSelect={() =>
-            id &&
-            void copyInternalLink(id).then((ok) => ok && showToast({message: t('menu.internalLinkCopied')}))
-          }
-        >
-          <ExternalLink className="mr-2 h-4 w-4" />
-          {t('menu.copyInternalLink')}
-        </C.Item>
-      )}
-      <C.Item disabled={!pageScoped} onSelect={() => id && void duplicatePage(id)}>
-        <CopyPlus className="mr-2 h-4 w-4" />
-        {t('menu.duplicate')}
-      </C.Item>
-      <C.Item disabled={!pageScoped} onSelect={() => id && requestMovePage(id)}>
-        <CornerUpRight className="mr-2 h-4 w-4" />
-        {t('menu.moveTo')}
-      </C.Item>
-
-      <C.Separator />
-      <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
-        <FilePlus2 className="mr-2 h-4 w-4" />
-        {t('menu.addSubpage')}
-      </C.Item>
-      <C.Item
-        disabled={!id}
-        onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
-      >
-        <Table2 className="mr-2 h-4 w-4" />
-        {t('menu.addDatabase')}
-      </C.Item>
-
-      {isPage && (
-        <>
-          {pageScoped && !isDatabase && (
-            <>
-              <C.Separator />
-              <C.Sub>
-                <C.SubTrigger>
-                  <Presentation className="mr-2 h-4 w-4" />
-                  {t('page.present')}
-                </C.SubTrigger>
-                <C.SubContent>
-                  <C.Item
-                    onSelect={() =>
-                      id &&
-                      setHud((d) => {
-                        d.present = {open: true, mode: 'fullscreen', pageId: id};
-                        return d;
-                      })
-                    }
-                  >
-                    <Maximize2 className="mr-2 h-4 w-4" />
-                    {t('page.presentFull')}
-                  </C.Item>
-                  <C.Item
-                    onSelect={() =>
-                      id &&
-                      setHud((d) => {
-                        d.present = {open: true, mode: 'presenter', pageId: id};
-                        return d;
-                      })
-                    }
-                  >
-                    <Monitor className="mr-2 h-4 w-4" />
-                    {t('page.presentPresenter')}
-                  </C.Item>
-                </C.SubContent>
-              </C.Sub>
-            </>
+          {(canPresent || exportItems.length > 0) && <C.Separator />}
+          {canPresent && (
+            <C.Sub>
+              <C.SubTrigger>
+                <Presentation className="mr-2 h-4 w-4" />
+                {t('page.present')}
+              </C.SubTrigger>
+              <C.SubContent>
+                <C.Item
+                  onSelect={() =>
+                    id &&
+                    setHud((d) => {
+                      d.present = {open: true, mode: 'fullscreen', pageId: id};
+                      return d;
+                    })
+                  }
+                >
+                  <Maximize2 className="mr-2 h-4 w-4" />
+                  {t('page.presentFull')}
+                </C.Item>
+                <C.Item
+                  onSelect={() =>
+                    id &&
+                    setHud((d) => {
+                      d.present = {open: true, mode: 'presenter', pageId: id};
+                      return d;
+                    })
+                  }
+                >
+                  <Monitor className="mr-2 h-4 w-4" />
+                  {t('page.presentPresenter')}
+                </C.Item>
+              </C.SubContent>
+            </C.Sub>
           )}
           {exportItems.length > 0 && (
-            <>
-              <C.Separator />
-              <C.Sub>
-                <C.SubTrigger>
-                  <Download className="mr-2 h-4 w-4" />
-                  {t('page.export')}
-                </C.SubTrigger>
-                <C.SubContent>
-                  {exportItems.map(({kind, labelKey, icon: Icon}) => (
-                    <C.Item key={kind} onSelect={() => void docActions?.runExport(kind)}>
-                      <Icon className="mr-2 h-4 w-4" />
-                      {t(labelKey)}
-                    </C.Item>
-                  ))}
-                </C.SubContent>
-              </C.Sub>
-            </>
+            <C.Sub>
+              <C.SubTrigger>
+                <Download className="mr-2 h-4 w-4" />
+                {t('page.export')}
+              </C.SubTrigger>
+              <C.SubContent>
+                {exportItems.map(({kind, labelKey, icon: Icon}) => (
+                  <C.Item key={kind} onSelect={() => void docActions?.runExport(kind)}>
+                    <Icon className="mr-2 h-4 w-4" />
+                    {t(labelKey)}
+                  </C.Item>
+                ))}
+              </C.SubContent>
+            </C.Sub>
           )}
-          <C.Separator />
-          <C.Item
-            onSelect={() =>
-              setHud((draft) => {
-                draft.settings.open = true;
-                return draft;
-              })
-            }
-          >
-            <SettingsIcon className="mr-2 h-4 w-4" />
-            {t('common.settings')}
-            <C.Shortcut>{formatShortcut(SHORTCUTS.openSettings)}</C.Shortcut>
-          </C.Item>
-          <C.Item
-            onSelect={() =>
-              setHud((draft) => {
-                draft.trash.open = true;
-                return draft;
-              })
-            }
-          >
-            <Archive className="mr-2 h-4 w-4" />
-            {t('nav.trash')}
-            <C.Shortcut>{formatShortcut(SHORTCUTS.openTrash)}</C.Shortcut>
-          </C.Item>
         </>
       )}
 

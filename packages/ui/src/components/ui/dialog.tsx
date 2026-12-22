@@ -9,6 +9,8 @@ const Dialog = DialogPrimitive.Root
 
 const DialogTrigger = DialogPrimitive.Trigger
 
+const DialogClose = DialogPrimitive.Close
+
 const DialogPortal = DialogPrimitive.Portal
 
 // Dialog scale at all viewport widths (not only ≥sm): sm=448px, md=512px, lg=576px.
@@ -138,6 +140,7 @@ DialogDescription.displayName = DialogPrimitive.Description.displayName
 
 export {
   Dialog,
+  DialogClose,
   DialogPortal,
   DialogOverlay,
   DialogTrigger,

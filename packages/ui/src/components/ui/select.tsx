@@ -1,4 +1,5 @@
-import {FluidHover} from "./fluid-hover"
+import {FluidHover, MENU_FILL} from "./fluid-hover"
+import {APP_OPTION} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import {Check, ChevronDown} from "lucide-react"
@@ -205,7 +206,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(function Select(
             OVERLAY_MOTION.menuEnter,
           )}
         >
-          <FluidHover surface="select" selector="[role=option]" />
+          <FluidHover surface="select" selector="[role=option]" className={MENU_FILL} />
           {items.length === 0 && (
             <EmptyState variant="overlay" className="px-2 text-muted-foreground" title={t("common.noOptions")} />
           )}
@@ -232,17 +233,17 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(function Select(
                     // A minimum preserves multi-line descriptions; the viewer stays byte-stable.
                     __OB_SAFE_EXPORT_VIEWER__
                       ? "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden"
-                      : "flex min-h-control-sm w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden",
-                    it.value === current && "bg-hover-strong",
+                      : APP_OPTION,
+                    it.value === current && (__OB_SAFE_EXPORT_VIEWER__ ? "bg-hover-strong" : "font-medium"),
                     it.disabled && "pointer-events-none opacity-50",
                   )}
                 >
-                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                    {it.value === current && <Check className="h-3.5 w-3.5" aria-hidden />}
+                  <span className={cn("flex shrink-0 items-center justify-center", __OB_SAFE_EXPORT_VIEWER__ ? "h-3.5 w-3.5" : "h-4 w-4")}>
+                    {it.value === current && <Check className={__OB_SAFE_EXPORT_VIEWER__ ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />}
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate">{it.node}</span>
-                    {it.description && <span className="block text-xs text-muted-foreground">{it.description}</span>}
+                    {it.description && <span className="block text-xs font-normal text-muted-foreground">{it.description}</span>}
                   </span>
                 </button>
               </React.Fragment>

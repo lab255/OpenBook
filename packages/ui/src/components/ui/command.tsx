@@ -1,11 +1,14 @@
 import {FluidHover} from "./fluid-hover"
+import {APP_COMMAND_ROW, APP_ESC, APP_PALETTE, APP_PALETTE_FILL, APP_PINNED} from "./menu-app-classes"
 import * as React from "react"
 import { DialogProps } from "@radix-ui/react-dialog"
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
 import { Command as CommandPrimitive } from "cmdk"
 
 import { cn } from "@/lib/utils"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { KeyCap, KeyCaps } from "@/components/ui/key-cap"
+import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { EmptyState } from "@/components/ui/empty-state"
 
 const Command = React.forwardRef<
@@ -28,17 +31,40 @@ interface CommandDialogProps extends DialogProps {
   title?: string
   /** Accessible description for the dialog (visually hidden). */
   description?: string
+  /** Props for the cmdk root, e.g. `shouldFilter={false}` when the caller ranks its own rows. */
+  commandProps?: React.ComponentPropsWithoutRef<typeof CommandPrimitive>
 }
 
-const CommandDialog = ({ children, title = "Command palette", description = "Search pages or run a command", ...props }: CommandDialogProps) => {
+/** Flags the list while rows remain below, so the palette can fade its last row.
+ *  Measured against the height the list is heading for, not one mid-transition. */
+const markMoreBelow = (root: HTMLElement | null) => {
+  const list = root?.querySelector<HTMLElement>("[cmdk-list]")
+  const rows = list?.querySelector<HTMLElement>("[cmdk-list-sizer]")
+  if (!list || !rows) return
+  const update = () => {
+    const room = Math.max(list.clientHeight, parseFloat(getComputedStyle(list).maxHeight) || 0)
+    list.toggleAttribute("data-more", rows.offsetHeight + 16 - list.scrollTop - room > 8)
+  }
+  const resize = new ResizeObserver(update)
+  resize.observe(rows)
+  resize.observe(list)
+  list.addEventListener("scroll", update, { passive: true })
+  update()
+  return () => {
+    resize.disconnect()
+    list.removeEventListener("scroll", update)
+  }
+}
+
+const CommandDialog = ({ children, title = "Command palette", description = "Search pages or run a command", commandProps, ...props }: CommandDialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent className="overflow-hidden p-0">
+      <DialogContent size="lg" showClose={false} className={cn("overflow-hidden p-0", APP_PINNED)}>
         {/* Visually hidden, but gives the dialog an accessible name/description
             (Radix warns without a DialogTitle). */}
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
-        <Command className="**:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 **:[[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 **:[[cmdk-input]]:h-12 **:[[cmdk-item]]:px-2 **:[[cmdk-item]]:py-3 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5">
+        <Command ref={markMoreBelow} {...commandProps} className={cn(APP_PALETTE, commandProps?.className)}>
           {children}
         </Command>
       </DialogContent>
@@ -46,12 +72,22 @@ const CommandDialog = ({ children, title = "Command palette", description = "Sea
   )
 }
 
+/** The way out, drawn as the key that does it. Still a button for pointer and touch. */
+const CommandDialogClose = ({ label }: { label: string }) => (
+  <DialogClose aria-label={label} className={APP_ESC}>
+    <KeyCap className="transition-colors duration-(--motion-fast) hover:text-foreground">Esc</KeyCap>
+  </DialogClose>
+)
+
 const CommandInput = React.forwardRef<
   React.ElementRef<typeof CommandPrimitive.Input>,
-  React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
->(({ className, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input> & {
+    /** Sits at the field's trailing edge, e.g. {@link CommandDialogClose}. */
+    trailing?: React.ReactNode
+  }
+>(({ className, trailing, ...props }, ref) => (
   <div className="flex items-center border-b px-3" cmdk-input-wrapper="">
-    <MagnifyingGlassIcon className="mr-2 h-4 w-4 shrink-0 opacity-50" />
+    <MagnifyingGlassIcon className={cn("mr-2 h-4 w-4 shrink-0", __OB_SAFE_EXPORT_VIEWER__ ? "opacity-50" : "text-muted-foreground")} />
     <CommandPrimitive.Input
       ref={ref}
       // Verbatim search — never autocorrect/autocapitalize a command or page name.
@@ -65,6 +101,7 @@ const CommandInput = React.forwardRef<
       )}
       {...props}
     />
+    {trailing}
   </div>
 ))
 
@@ -78,7 +115,7 @@ const CommandList = React.forwardRef<
     ref={ref}
     className={cn("relative isolate max-h-[300px] overflow-y-auto overflow-x-hidden", className)}
     {...props}
-  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' />{children}</CommandPrimitive.List>
+  ><FluidHover surface="command" selector="[cmdk-item]" selected='[cmdk-item][aria-selected="true"]' className={__OB_SAFE_EXPORT_VIEWER__ ? undefined : APP_PALETTE_FILL} />{children}</CommandPrimitive.List>
 ))
 
 CommandList.displayName = CommandPrimitive.List.displayName
@@ -166,7 +203,7 @@ const CommandItem = React.forwardRef<
         // rows use the small ladder step, without clipping multi-line content.
         __OB_SAFE_EXPORT_VIEWER__
           ? "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden aria-[current=page]:bg-hover-strong aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none"
-          : "relative flex min-h-control-sm cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:bg-hover-strong aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none",
+          : APP_COMMAND_ROW,
         className
       )}
     />
@@ -177,16 +214,14 @@ CommandItem.displayName = CommandPrimitive.Item.displayName
 
 const CommandShortcut = ({
   className,
+  combo,
+  children,
   ...props
-}: React.HTMLAttributes<HTMLSpanElement>) => {
+}: React.HTMLAttributes<HTMLSpanElement> & { combo?: ShortcutCombo }) => {
   return (
-    <span
-      className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground",
-        className
-      )}
-      {...props}
-    />
+    <span className={cn("ml-auto text-xs text-muted-foreground", __OB_SAFE_EXPORT_VIEWER__ ? "tracking-widest" : "flex shrink-0 items-center pl-3", className)} {...props}>
+      {!combo ? children : __OB_SAFE_EXPORT_VIEWER__ ? formatShortcut(combo) : <KeyCaps combo={combo} />}
+    </span>
   )
 }
 CommandShortcut.displayName = "CommandShortcut"
@@ -194,6 +229,7 @@ CommandShortcut.displayName = "CommandShortcut"
 export {
   Command,
   CommandDialog,
+  CommandDialogClose,
   CommandInput,
   CommandList,
   CommandEmpty,

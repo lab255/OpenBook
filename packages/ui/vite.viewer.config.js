@@ -49,8 +49,28 @@ const inlineCssPlugin = () => ({
   },
 });
 
+/** Tailwind scans the whole package, so utilities only the app's menus use would
+ *  ship in every exported document as dead CSS. The viewer renders none of these
+ *  files' app branches; skip them in its scan only. */
+const APP_ONLY_CLASSES = [
+  "components/ui/menu-app-classes.ts",
+  "components/ui/key-cap.tsx",
+  "components/ui/kbd.tsx",
+  "components/CommandMenu.tsx",
+  "components/MovePageDialog.tsx",
+  "components/LibrarySelectMenu.tsx",
+];
+const skipAppOnlyClasses = () => ({
+  name: "openbook-viewer-skip-app-classes",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("/src/index.css")) return;
+    return {code: code + APP_ONLY_CLASSES.map((file) => `\n@source not "./${file}";`).join(""), map: null};
+  },
+});
+
 export default defineConfig({
-  plugins: [viewerProjection(), inlineCssPlugin(), motionBoundary("viewer"), motionGraph()],
+  plugins: [skipAppOnlyClasses(), viewerProjection(), inlineCssPlugin(), motionBoundary("viewer"), motionGraph()],
   define: {
     // Inlined React et al. read NODE_ENV; the IIFE must carry a production
     // value itself (lib builds don't substitute it by default).

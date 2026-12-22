@@ -73,13 +73,13 @@ describe('PageMenuItems row surface', () => {
 
     expect(itemLabels()).toEqual([
       'Add to favorites',
+      'Rename',
+      'Duplicate',
+      'Move to…',
+      'Copy link',
       'Open in new tab',
       'Open in new window',
       'Open in split view',
-      'Rename',
-      'Copy link',
-      'Duplicate',
-      'Move to…',
       'Add subpage',
       'Add database',
       'Move to trash',
@@ -91,11 +91,11 @@ describe('PageMenuItems row surface', () => {
 
     expect(itemLabels()).toEqual([
       'Add to favorites',
-      'Open in split view',
       'Rename',
-      'Copy link',
       'Duplicate',
       'Move to…',
+      'Copy link',
+      'Open in split view',
       'Add subpage',
       'Add database',
       'Move to trash',

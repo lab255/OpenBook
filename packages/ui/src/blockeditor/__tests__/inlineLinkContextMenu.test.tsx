@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {BlockEditor} from '../BlockEditor';
 import {createDoc, docToJSON, type TextRun} from '../model';
@@ -38,7 +39,7 @@ describe('inline link context menu', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     await openAnchorMenu(anchor);
-    expect(screen.getByText('Open link').closest('[role="menu"]')?.classList.contains('w-60')).toBe(true);
+    expect(screen.getByText('Open link').closest('[role="menu"]')?.className).toContain(MENU_WIDTH_LG);
     for (const label of ['Open link', 'Open in new window', 'Copy link address', 'Edit link…', 'Remove link']) {
       expect(screen.getByText(label), label).toBeTruthy();
     }

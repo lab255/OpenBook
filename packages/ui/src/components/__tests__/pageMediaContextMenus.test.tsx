@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {PageCoverBanner} from '../PageCover';
 import {PageHeader} from '@/screens/pageChrome';
@@ -29,7 +30,7 @@ describe('page cover context menu', () => {
     fireEvent.contextMenu(container.querySelector('.ob-page-cover')!);
 
     const reposition = await screen.findByRole('menuitem', {name: 'Reposition'});
-    expect(reposition.closest('[role="menu"]')?.classList.contains('w-52')).toBe(true);
+    expect(reposition.closest('[role="menu"]')?.className).toContain(MENU_WIDTH_MD);
     expect(screen.getByRole('menuitem', {name: 'Replace…'})).toBeTruthy();
     const remove = screen.getByRole('menuitem', {name: 'Remove'});
     expect(remove.previousElementSibling?.getAttribute('role')).toBe('separator');
@@ -61,7 +62,7 @@ describe('page icon context menu', () => {
     fireEvent.contextMenu(screen.getByLabelText('Change page icon'));
 
     const changeIcon = await screen.findByRole('menuitem', {name: 'Change icon…'});
-    expect(changeIcon.closest('[role="menu"]')?.classList.contains('w-52')).toBe(true);
+    expect(changeIcon.closest('[role="menu"]')?.className).toContain(MENU_WIDTH_MD);
     fireEvent.click(screen.getByRole('menuitem', {name: 'Remove icon'}));
     expect(onIconChange).toHaveBeenCalledWith('');
   });

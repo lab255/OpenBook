@@ -2,13 +2,11 @@
 // @ts-expect-error -- node:fs is available to Vitest, not the browser package.
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
+import {APP_CHECKED, APP_COMMAND_ROW} from '../menu-app-classes';
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const hover = source('../fluid-hover.tsx').match(/\bbg-(hover(?:-strong)?)\b/)![1];
 const css = source('../../../index.css');
 const pairs = {
-  dropdown: source('../dropdown-menu.tsx').match(/data-\[state=checked\]:bg-([\w-]+)/)![1],
-  select: source('../select.tsx').match(/current && "bg-([\w-]+)"/)![1],
-  command: source('../command.tsx').match(/aria-\[current=page\]:bg-([\w-]+)/)![1],
   settings: source('../../SettingsPanel.tsx').match(/tab === id \? 'hover:bg-([\w-]+)'/)![1],
   form: css.match(/--obe-chrome-active: var\(--([\w-]+)\)/)![1],
 };
@@ -24,6 +22,26 @@ describe('FF-4 pairwise hover ≠ active', () => {
   }
   it('form active binding uses the guarded token', () => {
     expect(css).toContain('.obe-form-palette-item[data-active] { background: var(--obe-chrome-active); }');
+  });
+});
+
+// In menus, selects and the palette the travelling fill is the only fill: it means
+// "Enter acts here". Checked, selected and current rows carry a mark and a weight.
+describe('one fill per list', () => {
+  const fill = /(state=(checked|on)|current=page|aria-checked=true)\]:bg-/;
+  const surfaces: Record<string, [string, RegExp]> = {
+    menu: [APP_CHECKED, /data-\[state=checked\]:font-medium/],
+    command: [APP_COMMAND_ROW, /aria-\[current=page\]:font-medium/],
+    select: [source('../select.tsx'), /__OB_SAFE_EXPORT_VIEWER__ \? "bg-hover-strong" : "font-medium"/],
+  };
+  for (const [surface, [classes, mark]] of Object.entries(surfaces)) {
+    it(`${surface}: state is a mark, not a second fill`, () => {
+      expect(classes).toMatch(mark);
+      expect(classes).not.toMatch(fill);
+    });
+  }
+  it('no app-only menu class fills a row for its state', () => {
+    expect(source('../menu-app-classes.ts')).not.toMatch(fill);
   });
 });
 

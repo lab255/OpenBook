@@ -14,6 +14,7 @@ import {applyAbleRoles, useAbleAppearance, type AbleAppearance} from '@/lib/able
 import ableControls from '@/lib/ableControls.css?raw';
 import mixFields from '@/lib/mixFields.css?raw';
 import ableFields from '@/lib/ableFields.css?raw';
+import menuInk from '@/lib/menuInk.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 
@@ -167,6 +168,15 @@ export function ThemeProvider({
     setThemeId: (id: string) => setAppearance({themeId: id}),
     themes,
   };
+
+  // Into <head>, not rendered: static pages send no app markup, and an element
+  // of ours would be the first thing to differ when the browser hydrates them.
+  React.useInsertionEffect(() => {
+    const sheet = document.createElement('style');
+    sheet.textContent = menuInk;
+    document.head.append(sheet);
+    return () => sheet.remove();
+  }, []);
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>

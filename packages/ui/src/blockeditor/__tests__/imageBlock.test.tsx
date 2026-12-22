@@ -1,4 +1,5 @@
 import {describe, it, expect, afterEach, vi} from 'vitest';
+import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {render, screen, cleanup, fireEvent, waitFor} from '@testing-library/react';
 import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, rootBlocks} from '../model';
 import {BlockEditor} from '../BlockEditor';
@@ -278,7 +279,7 @@ describe('image block — render, resize, alt/caption', () => {
     const {container} = render(<BlockEditor doc={doc} />);
     fireEvent.contextMenu(container.querySelector('img.obe-image-img')!);
 
-    expect(screen.getByText('Copy image').closest('[role="menu"]')?.classList.contains('w-52')).toBe(true);
+    expect(screen.getByText('Copy image').closest('[role="menu"]')?.className).toContain(MENU_WIDTH_MD);
 
     for (const label of [
       'Copy image',
