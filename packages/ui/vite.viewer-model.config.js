@@ -14,5 +14,6 @@ export default mergeConfig(base, {
     'src/blockeditor/__tests__/tablePaste.test.ts',
     'src/blockeditor/__tests__/tableOpParity.test.ts',
     'src/blockeditor/__tests__/meetingSummaryBlocks.test.ts',
+    'src/components/ui/__tests__/viewerMenus.test.tsx',
   ]},
 });
