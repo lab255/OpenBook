@@ -61,6 +61,14 @@ const APP_ONLY_CLASSES = [
   "components/CommandMenu.tsx",
   "components/MovePageDialog.tsx",
   "components/LibrarySelectMenu.tsx",
+  "components/database/databaseEmpty.tsx",
+  "screens/page-app-classes.ts",
+];
+/** Utilities the app has stopped using but the viewer still ships. Exports keep
+ *  their exact bytes until the export mirror work rules on them. */
+const PINNED_CLASSES = [
+  // Databases
+  "min-h-[52px]", "pt-5",
 ];
 /** Utilities the app has stopped using but the viewer still ships. Exports keep
  *  their exact bytes until the export mirror work rules on them. */

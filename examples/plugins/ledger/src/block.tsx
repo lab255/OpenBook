@@ -128,9 +128,8 @@ const buttonStyle: React.CSSProperties = {
 };
 
 const headerStyle: React.CSSProperties = {
-  fontSize: '0.7rem',
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
+  fontSize: '0.75rem',
+  fontWeight: 500,
   color: 'hsl(var(--muted-foreground))',
 };
 

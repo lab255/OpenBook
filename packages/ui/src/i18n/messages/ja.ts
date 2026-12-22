@@ -1515,6 +1515,17 @@ export const ja: PartialMessages = {
   },
   database: {
     empty: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string} : {
+        noRows: '行はまだありません',
+        addRow: '新しい行',
+        noMatches: '一致する行がありません',
+        hiddenBySearch: '検索で非表示の行：{count}',
+        hiddenByFilters: 'フィルターで非表示の行：{count}',
+        hiddenByBoth: '検索とフィルターで非表示の行：{count}',
+        clearSearch: '検索をクリア',
+        clearFilters: 'フィルターをクリア',
+        clearBoth: '検索とフィルターをクリア',
+      }),
       noGroups: 'グループはまだありません。',
       noConditions: '条件はまだありません。',
       noSorts: '並べ替えはまだありません。',

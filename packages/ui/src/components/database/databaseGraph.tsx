@@ -4,16 +4,13 @@ import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import type {UseDatabase} from './useDatabase';
 import {ViewSetupCard} from './ViewSetupCard';
+import {DatabaseEmpty} from './databaseEmpty';
 
 const COL_W = 210;
 const NODE_W = 168;
 const NODE_H = 46;
 const ROW_GAP = 66;
 const PAD = 24;
-
-const Hint: React.FC<{children: React.ReactNode}> = ({children}) => (
-  <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">{children}</div>
-);
 
 /**
  * Dependency graph view: rows as nodes in a left-to-right DAG, laid out by the
@@ -28,7 +25,7 @@ export const GraphView: React.FC<{db: UseDatabase; view: DbView; properties: Dat
     return <ViewSetupCard kind="graph" db={db} view={view} properties={properties} />;
   }
   if (db.visibleRows.length === 0) {
-    return <Hint>No rows yet.</Hint>;
+    return <DatabaseEmpty db={db} view={view} onAdd={() => void db.addRow()} className="rounded-lg border border-dashed border-border" />;
   }
 
   const graph = dependencyGraph(db.visibleRows, depProp.id);

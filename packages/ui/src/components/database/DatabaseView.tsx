@@ -81,6 +81,7 @@ import {MapView} from './databaseMap';
 import {GraphView} from './databaseGraph';
 import {dotStyle} from './databaseColors';
 import {DatabaseForm} from './databaseForm';
+import {DatabaseCanEdit, DatabaseEmpty, GroupedEmpty, TABLE_EMPTY_SCROLLER, TableEmptyRow} from './databaseEmpty';
 
 const exprValueOf = (row: DatabaseRow, property: DatabaseProperty): unknown =>
   row.exports[property.cellName ?? property.name];
@@ -696,10 +697,11 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           </button>
         </div>
       )}
+      {groups && <GroupedEmpty db={db} view={view} />}
       {/* `ob-table-scrolled` makes the frozen Name column cast an edge shadow
           while columns slide beneath it (see index.css). */}
       <div
-        className={cn('overflow-x-auto rounded-md border border-border', hScrolled && 'ob-table-scrolled')}
+        className={cn('overflow-x-auto rounded-md border border-border', hScrolled && 'ob-table-scrolled', db.visibleRows.length === 0 && TABLE_EMPTY_SCROLLER)}
         onScroll={(e) => setHScrolled(e.currentTarget.scrollLeft > 0)}
       >
         <table className="w-full border-collapse text-sm">
@@ -844,18 +846,14 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                 <DataRow key={node.row.id} db={db} columns={columns} schema={schema} row={node.row} drag={drag} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
-                <tr>
-                  <td colSpan={colSpan} className="px-2 py-3 text-center text-sm text-muted-foreground">
-                  No rows{db.rows.length > 0 ? ' match the current view' : ' yet'}.
-                  </td>
-                </tr>
+                <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
               <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />
             </tbody>
           )}
 
-          <tfoot>
+          {db.visibleRows.length > 0 && <tfoot>
             <tr className="border-t border-border text-xs">
               <td className="sticky left-0 z-sticky border-r border-border bg-background align-middle">
                 <SummaryPicker
@@ -875,7 +873,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
               ))}
               <td />
             </tr>
-          </tfoot>
+          </tfoot>}
         </table>
       </div>
     </div>
@@ -923,6 +921,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
     const groups = groupRowsBy(db.visibleRows, view.groupByPropertyId, schema);
     return (
       <div className="space-y-3">
+        <GroupedEmpty db={db} view={view} />
         {groups.map((group) => {
           const isCollapsed = groupCollapsed(group, collapsed, collapseEmpty);
           const glyph = groupGlyph(group, groupProp, groupByParent);
@@ -962,9 +961,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
         <ListRow key={row.id} db={db} columns={columns} row={row} />
       ))}
       {db.visibleRows.length === 0 && (
-        <div className="px-3 py-3 text-center text-sm text-muted-foreground">
-          No rows{db.rows.length > 0 ? ' match the current filters' : ' yet'}.
-        </div>
+        <DatabaseEmpty db={db} view={view} />
       )}
       <button
         onClick={() => void db.addRow()}
@@ -1665,7 +1662,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
       >
         <div
           ref={anchorRootRef}
-          className={cn(inline ? undefined : 'mt-6 border-t border-border pt-5')}
+          className={cn(inline ? undefined : 'mt-1')}
         >
           {inline && (
             <input
@@ -1694,14 +1691,16 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               <MetricsBar db={db} view={view} />
             </>
           )}
-          <ViewBody
-            db={db}
-            view={view}
-            columns={columns}
-            schema={schema}
-            canEdit={canEdit}
-            canManagePublication={canManagePublication}
-          />
+          <DatabaseCanEdit.Provider value={canEdit}>
+            <ViewBody
+              db={db}
+              view={view}
+              columns={columns}
+              schema={schema}
+              canEdit={canEdit}
+              canManagePublication={canManagePublication}
+            />
+          </DatabaseCanEdit.Provider>
         </div>
       </DatabaseContextMenu>
     </>

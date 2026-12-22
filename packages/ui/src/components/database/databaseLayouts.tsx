@@ -48,6 +48,7 @@ import {cellValue, formatCellValue, SelectChip} from './databaseCells';
 import {dotStyle, swatchColor} from './databaseColors';
 import {RowHoverCard} from './DatabaseCard';
 import {ViewSetupCard} from './ViewSetupCard';
+import {DatabaseEmpty, GroupedEmpty} from './databaseEmpty';
 
 // ── Group headings ───────────────────────────────────────────────────────────
 // A group's key is a page id when grouping by **parent item** or by a **relation**
@@ -512,6 +513,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
     const groups = groupRowsBy(db.visibleRows, view.groupByPropertyId, schema);
     return (
       <div className="space-y-5">
+        <GroupedEmpty db={db} view={view} />
         {groups.map((group) => {
           const isCollapsed = groupCollapsed(group, collapsed, collapseEmpty);
           const glyph = groupGlyph(group, groupProp, groupByParent);
@@ -548,9 +550,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
     <div>
       {grid(db.visibleRows)}
       {db.visibleRows.length === 0 && (
-        <div className="rounded-lg border border-dashed border-border px-3 py-10 text-center text-sm text-muted-foreground">
-        No rows{db.rows.length > 0 ? ' match the current filters' : ' yet'}.
-        </div>
+        <DatabaseEmpty db={db} view={view} className="rounded-lg border border-dashed border-border" />
       )}
       <NewRowButton onClick={() => void db.addRow()} label="New row" className="mt-3" />
     </div>
@@ -1048,6 +1048,7 @@ export const BoardView: React.FC<{
   // ── Flat board (single lane): the original layout. ──────────────────────────
   return (
     <div>
+      <GroupedEmpty db={db} view={view} />
       {groups.length > 1 && (
         <div className="mb-2 flex justify-end">
           <button
