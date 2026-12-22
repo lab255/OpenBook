@@ -8,6 +8,7 @@ import {
   CommandShortcut,
 } from '@/components/ui/command';
 import React from 'react';
+import {flushSync} from 'react-dom';
 import './command-menu.css';
 import './command-palette-polish.css';
 import type {AiSearchResult, PageMeta} from '@book.dev/sdk';
@@ -86,7 +87,9 @@ export function CommandMenu() {
   const [search, setSearch] = React.useState('');
   const listRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    if (!open) setSearch('');
+    if (open) return;
+    setSearch('');
+    setMoved(false);
   }, [open]);
   const searching = search.trim().length > 0;
   const query = search.trim().toLowerCase();
@@ -139,19 +142,18 @@ export function CommandMenu() {
   // moves it, the fill belongs on the first row: Enter must never act on something
   // further down than the best match. Home goes through cmdk's own selection, so
   // `aria-activedescendant` follows.
-  const movedRef = React.useRef(false);
-  React.useLayoutEffect(() => {
-    movedRef.current = false;
-  }, [search, open]);
+  const [moved, setMoved] = React.useState(false);
   React.useLayoutEffect(() => {
     const list = listRef.current;
     const first = list?.querySelector('[cmdk-item]:not([aria-disabled="true"])');
-    if (movedRef.current || !first || first.getAttribute('aria-selected') === 'true') return;
+    if (moved || !first || first.getAttribute('aria-selected') === 'true') return;
     list?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+    // Only an answer moves the fill; `moved` is read as it stood when it landed.
   }, [async_]);
   const trackMove = (event: React.KeyboardEvent) => {
     const step = event.ctrlKey ? /^[npjk]$/ : /^(Arrow(Up|Down)|Home|End)$/;
-    if (event.nativeEvent.isTrusted && step.test(event.key)) movedRef.current = true;
+    // Flushed, so cmdk's own handler finds the held rows selectable on this press.
+    if (event.nativeEvent.isTrusted && step.test(event.key)) flushSync(() => setMoved(true));
   };
 
   // cmdk can retain a scroll offset while restoring/reordering filtered groups.
@@ -180,6 +182,7 @@ export function CommandMenu() {
       const rows = listRef.current?.style.getPropertyValue('--cmdk-list-height');
       setHeld(rows ? `calc(${rows} + 16px)` : undefined);
     }
+    setMoved(false);
     setSearch(next);
   };
 
@@ -256,6 +259,9 @@ export function CommandMenu() {
   // rows that still hold every typed word, so results never blink out and back.
   const pending = isPending(query, async_);
   const holds = (text: string) => !pending || searchTokens.every((token) => text.toLowerCase().includes(token));
+  // Those rows answer the previous search, so none is lit and Enter leaves them
+  // alone until this answer lands, or the person picks one out themselves.
+  const heldRow = {disabled: pending && !moved, className: 'group/row data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100'};
   const showAsync = query.length >= MIN_ASYNC_QUERY;
   const rows = showAsync ? async_.rows.filter((row) => holds(`${row.label} ${row.path ?? ''}`)) : [];
   const notes = showAsync ? async_.notes.filter((note) => holds(`${note.title} ${note.snippet}`)) : [];
@@ -323,7 +329,8 @@ export function CommandMenu() {
         ref={listRef}
         data-command-palette-list=""
         style={pending ? {height: held} : undefined}
-        onPointerMove={() => { movedRef.current = true; }}
+        onPointerMove={() => setMoved(true)}
+        onPointerDown={() => setMoved(true)}
         onContextMenu={suppressContextMenu}
       >
         {!searching && favorites.length > 0 && (
@@ -354,7 +361,7 @@ export function CommandMenu() {
             {rows.map((row) => (
               <CommandItem
                 key={`row:${row.id}`}
-                className="group/row"
+                {...heldRow}
                 value={`row ${row.id}`}
                 data-search-row
                 onSelect={() =>
@@ -379,7 +386,7 @@ export function CommandMenu() {
             {notes.map((note) => (
               <CommandItem
                 key={`note:${note.pageId}:${note.blockId ?? note.title}`}
-                className="group/row"
+                {...heldRow}
                 value={`note ${note.pageId} ${note.blockId ?? ''}`}
                 data-search-snippet
                 onSelect={() =>

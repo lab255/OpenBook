@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
  * those used to appear first, hold the selection, and run on Enter while the
  * matching notes landed above them.
  */
-const ran = vi.hoisted(() => ({database: vi.fn(), template: vi.fn(), note: vi.fn()}));
+const ran = vi.hoisted(() => ({page: vi.fn(), database: vi.fn(), template: vi.fn(), note: vi.fn()}));
 const search = vi.hoisted((): {settle: (notes: unknown[]) => void} => ({settle: () => {}}));
 const icon = () => null;
 
@@ -33,7 +33,7 @@ vi.mock('@/providers', async () => {
 });
 vi.mock('@/components/useAppCommands', () => ({
   useAppCommands: () => [
-    {id: 'new-page', group: 'create', title: 'New page', icon, run: () => {}, shortcut: {key: 'n', mod: true}},
+    {id: 'new-page', group: 'create', title: 'New page', icon, run: ran.page, shortcut: {key: 'n', mod: true}},
     {id: 'new-database', group: 'create', title: 'New database', keywords: 'table grid', icon, run: ran.database},
     {id: 'new-template', group: 'create', title: 'New from template', keywords: 'roadmap', icon, run: ran.template},
   ],
@@ -87,10 +87,44 @@ describe('CommandMenu search selection', () => {
     await type('table');
     await land('Table plan');
     await type('table p');
-    expect(lit()).toBe(0);
     await land('Seating table p', 'Table plan');
     expect(rows()[0].textContent).toContain('Seating table p');
     expect(lit()).toBe(0);
+  });
+
+  it('lights no row left over from the previous search, and Enter leaves it alone', async () => {
+    await type('table');
+    await land('Table plan');
+    expect(lit()).toBe(0);
+    await type('table p');
+    expect(rows(), 'the old match stays in view').toHaveLength(1);
+    expect(lit()).toBe(-1);
+    fireEvent.keyDown(input(), {key: 'Enter'});
+    expect(ran.note).not.toHaveBeenCalled();
+
+    await land('Seating table p', 'Table plan');
+    expect(lit()).toBe(0);
+    fireEvent.keyDown(input(), {key: 'Enter'});
+    expect(ran.note).toHaveBeenCalledExactlyOnceWith('page of Seating table p', 'b');
+  });
+
+  it('lets the person pick a leftover row out by hand', async () => {
+    await type('table');
+    await land('Seating table p', 'Table plan');
+    await type('table p');
+    fireEvent.pointerMove(rows()[1]);
+    fireEvent.pointerMove(rows()[1]);
+    expect(lit()).toBe(1);
+    await land('Seating table p', 'Table plan');
+    expect(lit(), 'their choice survives the answer').toBe(1);
+  });
+
+  it('runs a title match at once, without waiting for the notes', async () => {
+    fireEvent.change(input(), {target: {value: 'new p'}});
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(lit()).toBe(0);
+    fireEvent.keyDown(input(), {key: 'Enter'});
+    expect(ran.page).toHaveBeenCalledOnce();
   });
 
   it('runs a keyword match when nothing in the notes answers', async () => {
