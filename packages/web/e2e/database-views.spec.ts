@@ -177,7 +177,8 @@ test('database quick search: filters rows by text', {tag: ['@database']}, async 
 
   // A non-matching query empties the view.
   await page.getByRole('textbox', {name: 'Search rows'}).fill('zzz');
-  await expect(page.getByText('No rows match the current view')).toBeVisible();
+  await expect(page.getByText('No rows match', {exact: true})).toBeVisible();
+  await expect(page.getByText('Rows hidden by search: 1')).toBeVisible();
   await expect(page.getByRole('table').getByPlaceholder('Untitled')).toHaveCount(0);
 
   // A matching query brings the row back.

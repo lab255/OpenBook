@@ -21,8 +21,8 @@ const search = React.createRef<HTMLInputElement>();
 function setup({rows = [row('a'), row('b')], search: query = '', filter, nested, canEdit = true, onAdd}: {
   rows?: DatabaseRow[]; search?: string; filter?: string; nested?: boolean; canEdit?: boolean; onAdd?: () => void;
 } = {}) {
-  const make = (id = 'db') => ({database: {id}, rows, visibleRows: [], search: query, rollupRows: rows, rollupProperties: properties, setSearch: vi.fn(), updateView: vi.fn()});
   const saved = view(filter, nested);
+  const make = (id = 'db', current: DatabaseView = saved) => ({database: {id, schema: {views: [current]}}, rows, visibleRows: [], search: query, rollupRows: rows, rollupProperties: properties, setSearch: vi.fn(), updateView: vi.fn()});
   const ui = (db: ReturnType<typeof make>, empty: boolean) => (
     <I18nProvider>
       <input ref={search} aria-label="Search rows" />
@@ -35,8 +35,8 @@ function setup({rows = [row('a'), row('b')], search: query = '', filter, nested,
   const db = make();
   const {rerender, unmount} = render(ui(db, true));
   /** What the app does next: a new database value, and the notice gone. */
-  const next = (id?: string) => {
-    const latest = make(id);
+  const next = (id?: string, value?: string) => {
+    const latest = make(id, view(value));
     rerender(ui(latest, false));
     return latest;
   };
@@ -105,6 +105,16 @@ describe('DatabaseEmpty', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Clear filters'}));
     db.unmount();
     render(<I18nProvider><ToastHost /></I18nProvider>);
+    await waitFor(() => expect(undo()).toBeNull());
+  });
+
+  it('drops Undo once the view has new filters', async () => {
+    const db = setup({filter: 'closed'});
+    fireEvent.click(screen.getByRole('button', {name: 'Clear filters'}));
+    db.next();
+    db.next(); // an unrelated update
+    expect(undo()).toBeTruthy();
+    db.next('db', 'open');
     await waitFor(() => expect(undo()).toBeNull());
   });
 

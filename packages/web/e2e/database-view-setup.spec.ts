@@ -95,7 +95,7 @@ test('graph setup card: one click creates a Dependency property', {tag: ['@datab
   await addView(page, 'Graph');
 
   await page.getByRole('button', {name: 'Create a Dependency property and use it'}).click();
-  await expect(page.getByText('No rows yet.')).toBeVisible();
+  await expect(page.getByText('No rows yet', {exact: true})).toBeVisible();
 });
 
 // When a compatible property already exists, the card offers an inline picker
@@ -149,7 +149,7 @@ test('view options sentinel: "+ New dependency property" creates and wires depen
   await expect(overlayPoppers(page)).toHaveCount(0);
 
   // The graph view mounts (no rows yet), and the column exists in the table.
-  await expect(page.getByText('No rows yet.')).toBeVisible();
+  await expect(page.getByText('No rows yet', {exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Table', exact: true}).click();
   await expect(page.getByRole('columnheader', {name: /Dependencies/})).toBeVisible();
 });

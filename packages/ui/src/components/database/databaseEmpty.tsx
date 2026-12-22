@@ -32,14 +32,22 @@ export const DatabaseRecovery: React.FC<{
   useEffect(() => {
     latest.current = db;
   }, [db]);
-  const undoToast = useRef<number | null>(null);
+  const undo = useRef<{toast: number; viewId: string; cleared: boolean} | null>(null);
   const dropUndo = useCallback(() => {
-    if (undoToast.current !== null) dismissToast(undoToast.current);
-    undoToast.current = null;
+    if (undo.current) dismissToast(undo.current.toast);
+    undo.current = null;
   }, []);
   // Past this database there is no live schema to restore into.
   const databaseId = db.database?.id;
   useEffect(() => dropUndo, [databaseId, dropUndo]);
+  // Once the view has new filters, or is gone, Undo would overwrite them.
+  const views = db.database?.schema.views;
+  useEffect(() => {
+    if (!undo.current) return;
+    const view = views?.find((v) => v.id === undo.current?.viewId);
+    if (view && !view.filterRoot?.filters.length && !view.filters?.length) undo.current.cleared = true;
+    else if (!view || undo.current.cleared) dropUndo();
+  }, [views, dropUndo]);
 
   const clear = useCallback<Recovery['clear']>((view, what) => {
     // On touch, focusing the field would open the keyboard over the rows.
@@ -51,7 +59,7 @@ export const DatabaseRecovery: React.FC<{
       const {filterRoot, filters} = view;
       void latest.current.updateView(view.id, {filterRoot: undefined, filters: []});
       dropUndo();
-      undoToast.current = showToast({
+      const toast = showToast({
         message: t('database.empty.filtersCleared'),
         actionLabel: t('common.undo'),
         onAction: () => {
@@ -59,6 +67,7 @@ export const DatabaseRecovery: React.FC<{
           focusSearch();
         },
       });
+      undo.current = {toast, viewId: view.id, cleared: false};
     }
     focusSearch();
   }, [dropUndo, searchRef, t]);

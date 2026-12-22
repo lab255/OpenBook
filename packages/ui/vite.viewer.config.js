@@ -67,16 +67,12 @@ const APP_ONLY_CLASSES = [
 /** Utilities the app has stopped using but the viewer still ships. Exports keep
  *  their exact bytes until the export mirror work rules on them. */
 const PINNED_CLASSES = [
-  // Databases
-  "min-h-[52px]", "pt-5",
-];
-/** Utilities the app has stopped using but the viewer still ships. Exports keep
- *  their exact bytes until the export mirror work rules on them. */
-const PINNED_CLASSES = [
   "md:w-8",
   // Settings
   "left-3", "mt-auto", "pl-7", "pt-8", "pr-16", "pb-4", "rounded-t-lg", "hover:bg-secondary", "hover:bg-transparent",
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
+  // Databases
+  "min-h-[52px]", "pt-5",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",
