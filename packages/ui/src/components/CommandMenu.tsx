@@ -457,7 +457,7 @@ export function CommandMenu() {
                 <PageIcon value={readPageIcon(note.pageId)} className={ROW_ICON} />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate">{note.title}</span>
-                  <span className="line-clamp-1 text-xs text-muted-foreground">{note.snippet}</span>
+                  {note.snippet && <span className="line-clamp-1 text-xs text-muted-foreground">{note.snippet}</span>}
                 </span>
                 <EnterCap />
               </CommandItem>

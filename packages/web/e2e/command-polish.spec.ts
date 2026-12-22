@@ -181,7 +181,8 @@ for (const width of [1280, 390]) {
       expect(metrics.cls.clearIncludingRecentInput).toBeLessThan(0.1);
       // The fill alone marks the lit row; weight is kept for the current page.
       expect(full.weight).toBe('400');
-      expect(full.minHeight).toBe('36px');
+      expect(full.minHeight).toBe('28px');
+      expect(full.row.height).toBeCloseTo(28, 1);
       expect(full.hoverFills).toBe(0);
       // The pre-existing global reduced-motion override is 0.01ms; record it,
       // but do not misreport it as an ordinary palette timing regression.
