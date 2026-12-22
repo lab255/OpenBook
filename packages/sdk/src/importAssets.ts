@@ -1,4 +1,4 @@
-import {modifyPage} from './pageRevision';
+import {modifyPage} from './pageRevision.js';
 /**
  * **Import asset rehydration (Assets A4).** Turns the image *placeholders* the
  * importers emit (see `import.ts` {@link imagePlaceholderBlock}) into real,
@@ -31,8 +31,8 @@ import {modifyPage} from './pageRevision';
  */
 
 import {unzipSync} from 'fflate';
-import {IMAGE_PLACEHOLDER_PROP, type ImportedBlock, type ImportedDoc, type ImportedPage, type ImportedRow} from './import';
-import type {PageInput, PageSnapshot, StoredPage} from './types';
+import {IMAGE_PLACEHOLDER_PROP, type ImportedBlock, type ImportedDoc, type ImportedPage, type ImportedRow} from './import.js';
+import type {PageInput, PageSnapshot, StoredPage} from './types.js';
 
 /** The `image` block type — the native picture block the editor ships (A0/A2). */
 export const IMAGE_BLOCK_TYPE = 'image';

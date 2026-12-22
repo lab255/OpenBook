@@ -18,8 +18,8 @@
  *  - output depends only on FIELD VALUES, never on object key order.
  */
 
-import {formatAmount} from './money';
-import type {LedgerAccount, LedgerTransaction} from './ledger';
+import {formatAmount} from './money.js';
+import type {LedgerAccount, LedgerTransaction} from './ledger.js';
 
 /**
  * The canonical column set, in order.

@@ -19,8 +19,8 @@
  *               only provider that sends content off the machine.
  */
 
-import type {StoredSuggestion} from './suggestions';
-import type {TableOpKind} from './tableSnapshot';
+import type {StoredSuggestion} from './suggestions.js';
+import type {TableOpKind} from './tableSnapshot.js';
 
 export type AiProvider = 'off' | 'mock' | 'llama' | 'mlx' | 'openai' | 'claude';
 

@@ -35,10 +35,10 @@
  * blocks render as placeholders, LX-1). Fail-closed: ANY partial read failure
  * drops the whole section rather than embedding an incomplete book.
  */
-import type {DataClient} from './client';
-import type {LibrarySnapshot} from './bookFolder';
-import type {StoredDatabase} from './database';
-import type {StoredPage} from './types';
+import type {DataClient} from './client.js';
+import type {LibrarySnapshot} from './bookFolder.js';
+import type {StoredDatabase} from './database.js';
+import type {StoredPage} from './types.js';
 import {
   LEDGER_ACCOUNT_STATUSES,
   LEDGER_ACCOUNT_TYPES,
@@ -59,8 +59,8 @@ import {
   type LedgerPeriod,
   type LedgerReconciliationStatus,
   type LedgerTransactionState,
-} from './ledger';
-import {isValidCurrencyCode, isValidMinor} from './money';
+} from './ledger.js';
+import {isValidCurrencyCode, isValidMinor} from './money.js';
 
 /** Mirrors the server writer's free-text cap (`MAX_DESCRIPTION_LENGTH`) so a
  *  section that would be refused mid-replay is refused BEFORE the first write. */

@@ -38,12 +38,12 @@
  * `BlockJSON` — intentionally does not hold.
  */
 
-import type {DataClient} from './client';
-import type {ImportRequest, ImportResult} from './backup';
-import type {DatabaseSchema, StoredDatabase} from './database';
-import {emptyPageSnapshot, type PageSnapshot, type StoredPage} from './types';
-import {ICON_PROPERTY_ID} from './pageProperties';
-import {contentHash} from './mtime';
+import type {DataClient} from './client.js';
+import type {ImportRequest, ImportResult} from './backup.js';
+import type {DatabaseSchema, StoredDatabase} from './database.js';
+import {emptyPageSnapshot, type PageSnapshot, type StoredPage} from './types.js';
+import {ICON_PROPERTY_ID} from './pageProperties.js';
+import {contentHash} from './mtime.js';
 
 // ── The import IR (intermediate representation) ──────────────────────────────
 

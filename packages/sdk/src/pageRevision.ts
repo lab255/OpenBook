@@ -1,5 +1,5 @@
-import type {DataClient} from './client';
-import type {PageInput, StoredPage} from './types';
+import type {DataClient} from './client.js';
+import type {PageInput, StoredPage} from './types.js';
 
 /** A stale base or an incompatible binary history. Re-read before reapplying intent. */
 export const PageRevisionConflictError = /* @__PURE__ */ (() => class PageRevisionConflictError extends Error {

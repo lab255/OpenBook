@@ -6,8 +6,8 @@
  * Design: `docs/multi-user-and-backups-2026-06.md`.
  */
 
-import {DEFAULT_ACCOUNT_URL} from './account';
-import type {Jwks, Principal, RevocationSet, VerifiedVia} from './identity';
+import {DEFAULT_ACCOUNT_URL} from './account.js';
+import type {Jwks, Principal, RevocationSet, VerifiedVia} from './identity.js';
 import type {
   AgentEditsMode,
   EffectiveRole,
@@ -15,7 +15,7 @@ import type {
   ExpectedRevInput,
   MemberRole,
   PageVisibility,
-} from './types';
+} from './types.js';
 
 /** What an unauthenticated (guest) caller may do on this instance. */
 export type GuestAccess =

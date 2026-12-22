@@ -1,7 +1,7 @@
-import {blockTypeInfo, CHILD_ONLY_PARENT} from './blockCatalogue';
-import {projectAppendBlocks, type AppendBlock, type ProjectedBlock} from './content';
-import type {PageSnapshot} from './types';
-import {richTextRuns, type RichTextInput} from './richTextInput';
+import {blockTypeInfo, CHILD_ONLY_PARENT} from './blockCatalogue.js';
+import {projectAppendBlocks, type AppendBlock, type ProjectedBlock} from './content.js';
+import type {PageSnapshot} from './types.js';
+import {richTextRuns, type RichTextInput} from './richTextInput.js';
 
 export type SnapshotBlock = ProjectedBlock & {children?: SnapshotBlock[]};
 

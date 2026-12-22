@@ -1,4 +1,4 @@
-import {ASSET_IMAGE_MIMES, DEFAULT_MAX_ASSET_BYTES} from './importAssets';
+import {ASSET_IMAGE_MIMES, DEFAULT_MAX_ASSET_BYTES} from './importAssets.js';
 
 export const AGENT_ASSET_MIMES: ReadonlySet<string> = new Set([
   ...ASSET_IMAGE_MIMES,

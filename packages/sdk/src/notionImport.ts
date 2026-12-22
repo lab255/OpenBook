@@ -46,8 +46,8 @@
  */
 
 import {unzipSync, strFromU8} from 'fflate';
-import {markdownToImportedDoc} from './markdownImport';
-import {parseCsv} from './csv';
+import {markdownToImportedDoc} from './markdownImport.js';
+import {parseCsv} from './csv.js';
 import {
   IMAGE_PLACEHOLDER_PROP,
   type ImportedBlock,
@@ -57,7 +57,7 @@ import {
   type ImportedRow,
   type ImportInlineAttrs,
   type ImportTextRun,
-} from './import';
+} from './import.js';
 import {
   SELECT_COLORS,
   shortId,
@@ -65,7 +65,7 @@ import {
   type DatabasePropertyType,
   type DatabaseSchema,
   type DatabaseSelectOption,
-} from './database';
+} from './database.js';
 
 // ── Path helpers ─────────────────────────────────────────────────────────────
 
@@ -125,7 +125,7 @@ function splitIcon(title: string): {icon?: string; title: string} {
  * `./csv` when the LGR-10 bank-statement importer needed it: two CSV parsers in
  * one product means two sets of quoting bugs.
  */
-export {parseCsv} from './csv';
+export {parseCsv} from './csv.js';
 
 // ── Column type inference ────────────────────────────────────────────────────
 

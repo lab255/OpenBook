@@ -1,5 +1,5 @@
-import {liveBlockIdentities} from './blockIdentityRepair';
-import {snapshotTableGrid} from './tableSnapshot';
+import {liveBlockIdentities} from './blockIdentityRepair.js';
+import {snapshotTableGrid} from './tableSnapshot.js';
 
 type Document = Parameters<typeof liveBlockIdentities>[0];
 type IdentityTypes = Parameters<typeof liveBlockIdentities>[1];

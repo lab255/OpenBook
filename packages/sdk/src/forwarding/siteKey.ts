@@ -8,7 +8,7 @@
 // in Node 20+/22 and modern browsers; the edge never runs these (it only does
 // HMAC — see principal verification in open.book.pub).
 
-import {b64uDecode, b64uEncode, utf8} from './encoding';
+import {b64uDecode, b64uEncode, utf8} from './encoding.js';
 
 const ED25519 = {name: 'Ed25519'} as const;
 

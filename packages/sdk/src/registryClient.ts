@@ -19,8 +19,8 @@ import {
   type PluginManifest,
   type PluginPackage,
   type PluginSignature,
-} from './plugins';
-import type {FetchLike} from './client';
+} from './plugins.js';
+import type {FetchLike} from './client.js';
 
 export type {FetchLike};
 

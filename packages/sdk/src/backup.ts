@@ -9,9 +9,9 @@
  *  - `overwrite`: restore in place by id, replacing existing pages/databases. The
  *    UI double-confirms, quoting how many existing pages will be replaced.
  */
-import type {AclLevel, AgentEditsPolicy, PageVisibility, StoredPage} from './types';
-import type {StoredDatabase} from './database';
-import type {LedgerAuditEvent} from './ledger';
+import type {AclLevel, AgentEditsPolicy, PageVisibility, StoredPage} from './types.js';
+import type {StoredDatabase} from './database.js';
+import type {LedgerAuditEvent} from './ledger.js';
 
 /**
  * Version 3 (OB-699) is the first lossless whole-library contract: every asset

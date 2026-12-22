@@ -1,5 +1,5 @@
-import type {DataClient} from './client';
-import type {PageInput, PageSnapshot, StoredPage} from './types';
+import type {DataClient} from './client.js';
+import type {PageInput, PageSnapshot, StoredPage} from './types.js';
 
 /**
  * A known-good document that exercises the reactive blocks end to end, plus a

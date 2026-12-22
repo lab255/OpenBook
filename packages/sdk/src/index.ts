@@ -59,7 +59,7 @@ export type {
   PageGraph,
   PageGraphNode,
   PageGraphEdge,
-} from './types';
+} from './types.js';
 export {
   emptyPageSnapshot,
   PAGE_VISIBILITIES,
@@ -69,8 +69,8 @@ export {
   AGENT_EDITS_MODES,
   AGENT_EDITS_POLICIES,
   resolveAgentEdits,
-} from './types';
-export {API, type ApiError, type CompactResult} from './routes';
+} from './types.js';
+export {API, type ApiError, type CompactResult} from './routes.js';
 export {
   FormSubmissionError,
   FormUploadError,
@@ -93,9 +93,9 @@ export {
   type FormUploadInput,
   type FormUploadRequest,
   type FormUploadResult,
-} from './forms';
-export type {DataClient, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client';
-export {HttpDataClient, IdentityRejectedError} from './client';
+} from './forms.js';
+export type {DataClient, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client.js';
+export {HttpDataClient, IdentityRejectedError} from './client.js';
 export {
   AGENT_ASSET_MIMES,
   AssetUploadError,
@@ -105,7 +105,7 @@ export {
   type AgentAssetUploadInput,
   type AgentAssetUploadResult,
   type AssetUploadErrorCode,
-} from './assetUpload';
+} from './assetUpload.js';
 export {
   ForwardingApiError,
   ForwardingClient,
@@ -141,7 +141,7 @@ export {
   type SignRosterAssertionInput,
   type VerifyRosterAssertionInput,
   type VerifiedRosterAssertion,
-} from './forwarding';
+} from './forwarding/index.js';
 export {
   DATA_PALETTE,
   DATA_COLOR_TOKENS,
@@ -159,7 +159,7 @@ export {
   type DataColorScheme,
   type DataColor,
   type ChipColors,
-} from './dataColors';
+} from './dataColors.js';
 export type {
   DatabasePropertyType,
   FormWritablePropertyType,
@@ -218,7 +218,7 @@ export type {
   DependencyGraph,
   InverseUpdate,
   RowTreeNode,
-} from './database';
+} from './database.js';
 export {
   DATABASE_TOOL_PROPERTY_TYPES,
   DatabaseToolError,
@@ -235,7 +235,7 @@ export {
   type DatabaseDescription,
   type DatabaseToolErrorCode,
   type DatabaseToolStore,
-} from './databaseTools';
+} from './databaseTools.js';
 export {
   PAGE_THEME_IDS,
   PAGE_BACKGROUND_TOKENS,
@@ -253,7 +253,7 @@ export {
   type PageToolErrorCode,
   type PageToolStore,
   type PageToolMoveInput,
-} from './pageTools';
+} from './pageTools.js';
 export {
   TITLE_PROPERTY_ID,
   FORM_PROPERTY_TYPE_WRITABILITY,
@@ -307,14 +307,14 @@ export {
   isImageUrl,
   firstImageUrl,
   coverImageUrl,
-} from './database';
+} from './database.js';
 export {
   evaluateFormula,
   formulaReferences,
   FormulaError,
   type FormulaValue,
   type FormulaResolver,
-} from './formula';
+} from './formula.js';
 export {
   OWNER_PROPERTY_ID,
   VERIFICATION_PROPERTY_ID,
@@ -335,8 +335,8 @@ export {
   extractPropertyReferenceIds,
   type DatabaseFormSubmissionMarker,
   type VerificationValue,
-} from './pageProperties';
-export {getServerUrlOverride, setServerUrlOverride, getServerTokenOverride, setServerTokenOverride, getIdentityCredential, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection';
+} from './pageProperties.js';
+export {getServerUrlOverride, setServerUrlOverride, getServerTokenOverride, setServerTokenOverride, getIdentityCredential, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
 export {
   AccountClient,
   AccountError,
@@ -346,7 +346,7 @@ export {
   resolveAccountUrl,
   type AccountSettings,
   type IdentityTokenResult,
-} from './account';
+} from './account.js';
 export {
   guestPrincipal,
   localPrincipal,
@@ -379,7 +379,7 @@ export {
   type VerifyOptions,
   type VerifyResult,
   type VerifyFailure,
-} from './identity';
+} from './identity.js';
 export {
   DEFAULT_INSTANCE_CONFIG,
   type GuestAccess,
@@ -392,7 +392,7 @@ export {
   type LibraryBinding,
   type LibraryRoster,
   type LibraryRosterEntry,
-} from './provenance';
+} from './provenance.js';
 export {
   authorize,
   isEmailAuthoritative,
@@ -402,8 +402,8 @@ export {
   type AccessPage,
   type AccessCtx,
   type Decision,
-} from './authorize';
-export {snapshotText, snapshotSegments, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content';
+} from './authorize.js';
+export {snapshotText, snapshotSegments, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content.js';
 export {
   RichTextInputError,
   normalizeRuns,
@@ -413,7 +413,7 @@ export {
   type RichTextInputErrorCode,
   type Run,
   type RunAttrs,
-} from './richTextInput';
+} from './richTextInput.js';
 export {
   BlockSnapshotError,
   deleteBlock,
@@ -426,14 +426,14 @@ export {
   type FoundSnapshotBlock,
   type InsertBlocksInput,
   type MoveBlockInput,
-} from './blockSnapshot';
+} from './blockSnapshot.js';
 export {
   ORDER_KEY_REBALANCE_LENGTH,
   isOrderKey,
   compareOrderKeys,
   keyBetween,
   keysBetween,
-} from './orderKeys';
+} from './orderKeys.js';
 export {
   TABLE_COL_PREFIX,
   TABLE_COLBG_PREFIX,
@@ -461,7 +461,7 @@ export {
   type TableOpKind,
   type TableOpRequest,
   type TableShape,
-} from './tableSnapshot';
+} from './tableSnapshot.js';
 export {
   snapshotBlocks,
   contentHash,
@@ -469,14 +469,14 @@ export {
   stampSnapshotMtimes,
   latestBlockMtime,
   type BlockDigest,
-} from './mtime';
+} from './mtime.js';
 export {
   computeBlockAuthors,
   stampSnapshotAuthors,
   stampSnapshotAuthorsPerBlock,
   latestSnapshotAuthor,
   type BlockAuthorResolver,
-} from './authors';
+} from './authors.js';
 export {
   OPENBOOK_ISLAND_MARKER,
   OPENBOOK_ASSETS_MARKER,
@@ -488,7 +488,7 @@ export {
   readAssetsIsland,
   type ExportAssetEntry,
   type ExportAssetsIsland,
-} from './island';
+} from './island.js';
 export {
   pageToBookHtml,
   bookHtmlToPage,
@@ -503,7 +503,7 @@ export {
   type BookHtmlOptions,
   type BookPageRecord,
   type PageIsland,
-} from './bookfile';
+} from './bookfile.js';
 export {
   libraryToBookFiles,
   parseBookFolder,
@@ -515,7 +515,7 @@ export {
   type LibrarySnapshot,
   type LibraryToBookFilesOptions,
   type LibraryIsland,
-} from './bookFolder';
+} from './bookFolder.js';
 export {
   gatherLedgerExportSection,
   parseLedgerExportSection,
@@ -527,7 +527,7 @@ export {
   type LedgerSectionReconciliation,
   type LedgerSectionRestoreResult,
   type LedgerSectionTransaction,
-} from './ledgerExportSection';
+} from './ledgerExportSection.js';
 export {
   canonicalDigest,
   canonicalJson,
@@ -546,7 +546,7 @@ export {
   type PluginPackage,
   type PluginSignature,
   type StoredPlugin,
-} from './plugins';
+} from './plugins.js';
 export {
   BLOCK_TYPE_CATALOGUE,
   KIT_VALUE_BLOCK_TYPES,
@@ -572,13 +572,13 @@ export {
   type CoreBlockType,
   type UnknownBlockType,
   type PluginBlockSource,
-} from './blockCatalogue';
+} from './blockCatalogue.js';
 export {
   BLOCK_PROP_SCHEMAS,
   BLOCK_PROP_JSON_SCHEMAS,
   type BlockPropsJsonSchema,
   type CataloguedSchemaType,
-} from './blockPropSchemas';
+} from './blockPropSchemas.js';
 export {
   RegistryClient,
   RegistryError,
@@ -600,8 +600,8 @@ export {
   type RegistryPin,
   type RegistryTrust,
   type VerifiedDownload,
-} from './registryClient';
-export {buildSampleDocument, seedSampleDocument, SAMPLE_DOCUMENT_NAME} from './sampleDocument';
+} from './registryClient.js';
+export {buildSampleDocument, seedSampleDocument, SAMPLE_DOCUMENT_NAME} from './sampleDocument.js';
 export type {
   CommentRun,
   AuthoredIdentity,
@@ -614,8 +614,8 @@ export type {
   SuggestionUpdate,
   StoredComment,
   CommentInput,
-} from './suggestions';
-export {PAGE_TEMPLATES, STARTUP_BOOKS_CHART, instantiateTemplate, startupBooksTransactions, type PageTemplate, type TemplateTag} from './templates';
+} from './suggestions.js';
+export {PAGE_TEMPLATES, STARTUP_BOOKS_CHART, instantiateTemplate, startupBooksTransactions, type PageTemplate, type TemplateTag} from './templates.js';
 export {
   imagePlaceholderBlock,
   imagePlaceholderCell,
@@ -643,10 +643,10 @@ export {
   type BundleOptions,
   type ImportWriteResult,
   blocksHaveImagePlaceholder,
-} from './import';
-export {markdownToBlocks, markdownToImportedDoc, type MarkdownImportOptions} from './markdownImport';
-export {notionExportToImportedDoc} from './notionImport';
-export {parseCsv, CsvLimitError, type ParseCsvOptions} from './csv';
+} from './import.js';
+export {markdownToBlocks, markdownToImportedDoc, type MarkdownImportOptions} from './markdownImport.js';
+export {notionExportToImportedDoc} from './notionImport.js';
+export {parseCsv, CsvLimitError, type ParseCsvOptions} from './csv.js';
 export {
   rehydrateImageUrls,
   rehydrateStoredImages,
@@ -668,7 +668,7 @@ export {
   type RehydrateStoredResult,
   type ImportAssetResolver,
   type AssetBytes,
-} from './importAssets';
+} from './importAssets.js';
 export {
   BACKUP_VERSION,
   BACKUP_CADENCES,
@@ -693,7 +693,7 @@ export {
   type BackupConfig,
   type BackupCadenceStatus,
   type BackupStatus,
-} from './backup';
+} from './backup.js';
 export type {
   AgentChatEvent,
   AgentChatMessage,
@@ -723,9 +723,9 @@ export type {
   McpClientConfig,
   McpConfigResponse,
   McpTestResult,
-} from './ai';
-export {providerSettings, isPaidProvider} from './ai';
-export {parseAmount, formatAmount, addAmounts, sumAmounts, negateAmount, compareAmounts, isValidMinor, isValidCurrencyCode, assertUniformCurrency, MoneyError, MoneyParseError, MoneyRangeError, MoneyCurrencyError, MAX_AMOUNT_MINOR, MIN_AMOUNT_MINOR, type MoneyErrorCode, type ParseAmountOptions, type FormatAmountOptions} from './money';
+} from './ai.js';
+export {providerSettings, isPaidProvider} from './ai.js';
+export {parseAmount, formatAmount, addAmounts, sumAmounts, negateAmount, compareAmounts, isValidMinor, isValidCurrencyCode, assertUniformCurrency, MoneyError, MoneyParseError, MoneyRangeError, MoneyCurrencyError, MAX_AMOUNT_MINOR, MIN_AMOUNT_MINOR, type MoneyErrorCode, type ParseAmountOptions, type FormatAmountOptions} from './money.js';
 export {
   LedgerError,
   LEDGER_ERROR_CODES,
@@ -789,8 +789,8 @@ export {
   type LedgerVerifyCode,
   type LedgerVerifyFinding,
   type LedgerVerifyReport,
-} from './ledger';
-export {buildLedgerPostingsCsv, LEDGER_CSV_COLUMNS} from './ledgerCsv';
+} from './ledger.js';
+export {buildLedgerPostingsCsv, LEDGER_CSV_COLUMNS} from './ledgerCsv.js';
 export {
   BEANCOUNT_ROOT_BY_TYPE,
   beancountAccountName,
@@ -799,7 +799,7 @@ export {
   formatBeancountAmount,
   mangleBeancountComponent,
   quoteBeancountString,
-} from './ledgerBeancount';
+} from './ledgerBeancount.js';
 export {
   BEANCOUNT_PARITY_TX_COUNT,
   LEDGER_BENCH_POSTING_COUNT,
@@ -807,13 +807,13 @@ export {
   buildBeancountParityBook,
   buildLedgerBenchBook,
   type LedgerBeancountFixtureBook,
-} from './ledgerBeancountFixture';
-export * from './formSchema';
+} from './ledgerBeancountFixture.js';
+export * from './formSchema.js';
 
-export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair';
-export type {TrashPurgeResult} from './pageTrash';
-export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash';
-export {PageRevisionConflictError, modifyPage} from './pageRevision';
+export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair.js';
+export type {TrashPurgeResult} from './pageTrash.js';
+export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash.js';
+export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
-export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection';
-export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed';
+export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
+export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';

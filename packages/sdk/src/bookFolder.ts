@@ -1,8 +1,8 @@
-import type {StoredPage, PageSnapshot} from './types';
-import type {StoredDatabase} from './database';
-import {pageToBookHtml, bookHtmlToPage, slugify, BOOK_RUNTIME_FILE} from './bookfile';
-import {islandScript, readIsland} from './island';
-import type {LedgerExportSection} from './ledgerExportSection';
+import type {StoredPage, PageSnapshot} from './types.js';
+import type {StoredDatabase} from './database.js';
+import {pageToBookHtml, bookHtmlToPage, slugify, BOOK_RUNTIME_FILE} from './bookfile.js';
+import {islandScript, readIsland} from './island.js';
+import type {LedgerExportSection} from './ledgerExportSection.js';
 
 /**
  * Whole-space → folder-of-files serialisation, shared by every "dump my books

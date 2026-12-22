@@ -13,9 +13,9 @@
  * OB-190 (enforcement) and is intentionally NOT here.
  */
 
-import type {Principal} from './identity';
-import type {InstanceConfig} from './provenance';
-import type {AclLevel, MemberRole, PageVisibility} from './types';
+import type {Principal} from './identity.js';
+import type {InstanceConfig} from './provenance.js';
+import type {AclLevel, MemberRole, PageVisibility} from './types.js';
 
 /**
  * Roster role, in the authorize layer (contract §1.1 calls this union `Role`).

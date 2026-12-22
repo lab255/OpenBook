@@ -5,7 +5,7 @@ import type {
   DatabaseSchema,
   DatabaseSelectOption,
   StoredDatabase,
-} from './database';
+} from './database.js';
 
 export const DATABASE_TOOL_PROPERTY_TYPES = [
   'text', 'number', 'rating', 'select', 'multi_select', 'status', 'checkbox',

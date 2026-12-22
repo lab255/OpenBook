@@ -30,8 +30,8 @@ declare const __OB_SAFE_EXPORT_VIEWER__: boolean;
  * and validators accept them by pattern + an installed-plugin lookup where one
  * is available — see {@link isPluginBlockType} and {@link findUnknownBlockType}.
  */
-import {BLOCK_PROP_JSON_SCHEMAS, BLOCK_PROP_SCHEMAS, type BlockPropsJsonSchema} from './blockPropSchemas';
-export {BLOCK_PROP_JSON_SCHEMAS, BLOCK_PROP_SCHEMAS} from './blockPropSchemas';
+import {BLOCK_PROP_JSON_SCHEMAS, BLOCK_PROP_SCHEMAS, type BlockPropsJsonSchema} from './blockPropSchemas.js';
+export {BLOCK_PROP_JSON_SCHEMAS, BLOCK_PROP_SCHEMAS} from './blockPropSchemas.js';
 
 /** How a block stores content: `container` blocks carry child blocks in
  *  `children`, `text` blocks carry rich text in `text`, `void` blocks carry

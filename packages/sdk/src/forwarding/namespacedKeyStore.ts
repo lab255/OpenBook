@@ -6,7 +6,7 @@
 // whose slot is namespaced by the CURRENT account id, with a one-time adoption
 // of the legacy global slot.
 
-import type {KeyStore, SiteIdentity} from './forwardingClient';
+import type {KeyStore, SiteIdentity} from './forwardingClient.js';
 
 /**
  * A raw string secret store the namespaced KeyStore sits on: the OS keychain

@@ -45,8 +45,8 @@
  * tool that names the damage.
  */
 
-import {MoneyRangeError, isValidMinor, sumAmounts} from './money';
-import {LedgerError, type LedgerAccount, type LedgerAccountType, type LedgerPeriod, type LedgerTransaction} from './ledger';
+import {MoneyRangeError, isValidMinor, sumAmounts} from './money.js';
+import {LedgerError, type LedgerAccount, type LedgerAccountType, type LedgerPeriod, type LedgerTransaction} from './ledger.js';
 
 /**
  * The Beancount ROOT for each ledger account type. Beancount requires every

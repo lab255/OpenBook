@@ -13,9 +13,9 @@
  * mirror can emit and re-read files directly. The readable body mirrors the
  * `export/` look (the `ob-*` class names) without depending on the ui package.
  */
-import type {PageSnapshot} from './types';
-import {latestBlockMtime} from './mtime';
-import {islandScript, readIsland} from './island';
+import type {PageSnapshot} from './types.js';
+import {latestBlockMtime} from './mtime.js';
+import {islandScript, readIsland} from './island.js';
 
 /** A page reduced to what a book file needs to carry. */
 export interface BookPageRecord {

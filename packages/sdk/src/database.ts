@@ -28,8 +28,8 @@
  * record — properties, views, filters — lives in its own `databases` table.
  */
 
-import type {EntityRev, ExpectedRevInput, PageSnapshot} from './types';
-import {evaluateFormula, FormulaError, type FormulaResolver} from './formula';
+import type {EntityRev, ExpectedRevInput, PageSnapshot} from './types.js';
+import {evaluateFormula, FormulaError, type FormulaResolver} from './formula.js';
 
 /**
  * The value kinds a property can hold. The manual kinds

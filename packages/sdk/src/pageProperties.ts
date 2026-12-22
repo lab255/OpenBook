@@ -14,8 +14,8 @@
  * are *computed* from the link graph (which pages mention this one), so they
  * are never stored — see {@link extractMentionIds}.
  */
-import type {PageSnapshot} from './types';
-import type {DatabaseProperty} from './database';
+import type {PageSnapshot} from './types.js';
+import type {DatabaseProperty} from './database.js';
 
 /** Reserved, stable id for the Owner (person) property. */
 export const OWNER_PROPERTY_ID = 'sys_owner';

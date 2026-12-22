@@ -5,7 +5,7 @@ import type {
   DatabaseSchema,
   DatabaseSelectOption,
   RowInput,
-} from './database';
+} from './database.js';
 
 /** Form controls supported by the shared form runtime. */
 export const FORM_FIELD_KINDS = [
