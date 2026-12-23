@@ -339,8 +339,18 @@ it.each(['legacy', 'null', 'binary', 'empty', 'bad-base64', 'bad-update'])('C5 B
   const initial = kind === 'null' ? null : kind === 'legacy' ? {editorjs: {blocks: [{type: 'paragraph', data: {text: 'fallback'}}]}, values: [], names: []} :
     {...binary, blockdoc: {...binary.blockdoc as BlockDocSnapshot, update: kind === 'empty' ? '' : kind === 'bad-base64' ? '%%%' : kind === 'bad-update' ? '/w==' : (binary.blockdoc as BlockDocSnapshot).update}};
   const save = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
-  render(<BlockPageDocument pageId={`load-${kind}`} onLoad={() => Promise.resolve(initial)} onSave={save} />);
-  await waitFor(() => expect(loadedDoc).not.toBeNull());
+  // Corrupt updates need an asynchronous JSON seed after load. Keep that
+  // real work inside act so teardown sees the installed document and saver.
+  const seed = vi.spyOn(await import('@/blockeditor/jsonSeed'), 'seedJsonPage');
+  const load = Promise.resolve(initial);
+  try {
+    render(<BlockPageDocument pageId={`load-${kind}`} onLoad={() => load} onSave={save} />);
+    await act(async () => {
+      await load;
+      await seed.mock.results[0]?.value;
+    });
+  } finally { seed.mockRestore(); }
+  expect(loadedDoc).not.toBeNull();
   if (!['legacy', 'null'].includes(kind)) expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('fallback');
   await act(async () => { cleanup(); });
   expect(save).toHaveBeenCalledTimes(['legacy', 'null', 'binary'].includes(kind) ? 0 : 1);
