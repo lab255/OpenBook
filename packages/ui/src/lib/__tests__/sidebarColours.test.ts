@@ -33,6 +33,7 @@ const read = (selector: string, token: string): number[] => {
 };
 
 const BASE = 'html.ob-app .ob-accent-chrome';
+const DARK = 'html.ob-app.dark .ob-accent-chrome';
 const ACCENT = 'html.ob-app[data-sidebar=\'accent\'] .ob-accent-chrome';
 const ACCENT_DARK = 'html.ob-app.dark[data-sidebar=\'accent\'] .ob-accent-chrome';
 
@@ -45,15 +46,15 @@ describe('sidebar selection and hover', () => {
         }, scheme, mixLook ? resolveAble('mix', scheme) : undefined);
         const [sheet, ink, primary, veil] = [tokens.sheet1, tokens.sheet1Foreground, tokens.primary, tokens.sheetVeil].map(rgb);
         const full = mode === 'accent';
-        const rule = full ? (scheme === 'dark' ? ACCENT_DARK : ACCENT) : BASE;
+        const rule = full ? (scheme === 'dark' ? ACCENT_DARK : ACCENT) : (scheme === 'dark' ? DARK : BASE);
         const [accentShare, inkShare = 0] = read(rule, 'sidebar-selection-wash');
         const wash = full ? mix(veil, sheet, accentShare)
           : sheet.map((c, i) => c * (1 - accentShare - inkShare) + primary[i] * accentShare + ink[i] * inkShare) as Rgb;
-        const hover = mix(full ? veil : ink, sheet, read(rule, 'hover')[0]);
+        const hover = mix(full ? veil : ink, sheet, read(full ? rule : BASE, 'hover')[0]);
         const label = full ? ink : mix(primary, ink, read(BASE, 'sidebar-selection')[0]);
         // Butter's full-accent sidebar is close to white already, so a veil shows less there.
         expect.soft(ratio(wash, sheet), `${theme.id}: selected on the sidebar`).toBeGreaterThanOrEqual(full ? 1.1 : 1.18);
-        expect.soft(ratio(wash, sheet) / ratio(hover, sheet), `${theme.id}: selected over hover`).toBeGreaterThanOrEqual(1.06);
+        expect.soft(ratio(wash, sheet) / ratio(hover, sheet), `${theme.id}: selected over hover`).toBeGreaterThanOrEqual(full ? 1.06 : 1.1);
         expect.soft(ratio(label, wash), `${theme.id}: label`).toBeGreaterThanOrEqual(4.5);
       }
     });

@@ -7,6 +7,10 @@ html.ob-app .ob-accent-chrome {
   --color-hover: hsl(var(--sheet-1-foreground) / 0.06);
   --color-hover-strong: hsl(var(--sheet-1-foreground) / 0.1);
   --color-sidebar-selection: color-mix(in srgb, hsl(var(--primary)) 25%, hsl(var(--sheet-1-foreground)) 75%);
+  --color-sidebar-selection-wash: color-mix(in srgb, hsl(var(--primary)) 18%, hsl(var(--sheet-1-foreground)) 9%);
+  --color-sidebar-selection-wash-strong: color-mix(in srgb, hsl(var(--primary)) 22%, hsl(var(--sheet-1-foreground)) 9%);
+}
+html.ob-app.dark .ob-accent-chrome {
   --color-sidebar-selection-wash: color-mix(in srgb, hsl(var(--primary)) 20%, hsl(var(--sheet-1-foreground)) 6%);
   --color-sidebar-selection-wash-strong: color-mix(in srgb, hsl(var(--primary)) 24%, hsl(var(--sheet-1-foreground)) 6%);
 }
