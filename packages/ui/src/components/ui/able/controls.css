@@ -1,10 +1,39 @@
 /* The Able controls OpenBook uses, in OpenBook's colours. Loaded on demand with
-   controls.tsx: never import it from src/index.css, which exported documents share. */
-@import '@able.online/design/styles/core.css';
+   controls.tsx: never import it from src/index.css, which exported documents share.
+
+   Able's core.css is left out on purpose. Its rules for textured pages start with a bare
+   :has(), and with one of those in the document, every small change anywhere restyles
+   the whole page. The kit supplies the variables, and these are the only other rules
+   the controls need from it. */
 @import '@able.online/design/styles/react/SegmentedControl.css';
 @import '@able.online/design/styles/react/RadioGroup.css';
 @import '@able.online/design/styles/react/Radio.css';
 @import '@able.online/design/styles/react/Checkbox.css';
+
+@layer able.base {
+  .ob-able > * {
+    color: var(--able-color-label);
+    font: var(--able-text-body);
+    letter-spacing: var(--able-text-body-tracking);
+    font-variant-numeric: var(--able-numeric);
+  }
+}
+@layer able.utilities {
+  .ob-able .able-visually-hidden:not(:focus, :active) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Follows the theme's class. The build turns light-dark() into variables, and sets them
+   only where it finds color-scheme. */
+.ob-able { color-scheme: light; }
+.dark .ob-able { color-scheme: dark; }
 
 /* Every colour these controls read, taken from the appearance the app composed for
    the current accent, scheme and Mix. Able would darken a weak accent, and then a

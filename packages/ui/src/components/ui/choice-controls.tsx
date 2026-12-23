@@ -12,6 +12,8 @@ export interface SegmentedProps<T extends string | number> {
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /** Stay with the native control, for a place that can open before Able has loaded. */
+  native?: boolean;
 }
 
 export interface RadioCardsProps<T extends string> {
@@ -77,9 +79,10 @@ const subscribe = (notify: () => void) => {
   return () => { listeners.delete(notify); };
 };
 
-function useControls(): AbleControls | undefined {
-  useEffect(() => { void loadChoiceControls(); }, []);
-  return useSyncExternalStore(subscribe, () => controls, () => undefined);
+function useControls(native = false): AbleControls | undefined {
+  useEffect(() => { if (!native) void loadChoiceControls(); }, [native]);
+  const loaded = useSyncExternalStore(subscribe, () => controls, () => undefined);
+  return native ? undefined : loaded;
 }
 
 /** Holds a control in place while the native one is swapped out, keeping focus in it. */
@@ -105,7 +108,7 @@ function Native({root, focused, children}: {root: RefObject<HTMLDivElement | nul
 
 /** A short row of options where one is always chosen. */
 export function Segmented<T extends string | number>(props: SegmentedProps<T>) {
-  const able = useControls();
+  const able = useControls(props.native);
   const {label, options, value, onChange, className} = props;
   return (
     <Swap

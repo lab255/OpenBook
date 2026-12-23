@@ -126,6 +126,7 @@ function TypefacePicker({label, value, onChange}: {label: string; value: string 
   return (
     <div className="flex flex-col gap-1.5">
       <Segmented
+        native // A command can open this pane at once, and a control must not change under the pointer.
         label={label}
         options={options}
         value={selected}
@@ -338,6 +339,7 @@ export function PageAppearanceControls({pageId, isDatabase = false}: {pageId: st
         <AccentPicker value={eff.themeId} onChange={(themeId) => setTheme({themeId})} scheme={colorScheme} />
         <div className="mt-1.5">
           <LevelPicker
+            native
             label={t('appearance.controlIntensity')}
             value={eff.controlIntensity}
             onChange={(controlIntensity) => setTheme({controlIntensity})}

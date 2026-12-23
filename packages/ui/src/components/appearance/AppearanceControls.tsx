@@ -90,12 +90,14 @@ export function LevelPicker({
   value,
   onChange,
   labels,
+  native,
 }: {
   label: string;
   value: Level;
   onChange: (v: Level) => void;
   labels: [string, string, string, string];
+  native?: boolean;
 }) {
   const opts = labels.map((label, i) => ({value: i as Level, label}));
-  return <Segmented label={label} options={opts} value={value} onChange={onChange} />;
+  return <Segmented label={label} options={opts} value={value} onChange={onChange} native={native} />;
 }

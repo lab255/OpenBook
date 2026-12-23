@@ -6,6 +6,7 @@ import {act, cleanup, fireEvent, render, screen, within} from '@testing-library/
 import {afterEach, expect, it, vi} from 'vitest';
 // Imported here so the hand-over below doesn't wait for a cold module.
 import '../able/controls';
+import {LevelPicker} from '@/components/appearance/AppearanceControls';
 import {Checkbox, loadChoiceControls, RadioCards, Segmented} from '../choice-controls';
 
 afterEach(cleanup);
@@ -51,6 +52,15 @@ it('works before Able loads, then hands over with focus and the choice kept', as
   // The caller's own type comes back, not the string a radio carries.
   expect(onSize).toHaveBeenLastCalledWith(1);
   expect(onSize).toHaveBeenCalledTimes(2);
+});
+
+it('leaves the Customise pane’s controls native, loaded or not', async () => {
+  await act(loadChoiceControls);
+  render(<LevelPicker native label="Strength" value={1} onChange={() => {}} labels={['Soft', 'Medium', 'Strong', 'Vivid']} />);
+  expect(screen.getByRole('button', {name: 'Medium'}).getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('.ob-able')).toBeNull();
+  const pane = readFileSync('src/components/appearance/PageCustomiseBody.tsx', 'utf8');
+  expect(pane.match(/<(?:Segmented|LevelPicker)\b(?!\s+native\b)/g)).toBeNull();
 });
 
 it('takes every colour these controls read from OpenBook', () => {

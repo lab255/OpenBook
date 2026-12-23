@@ -32,6 +32,20 @@ export function assertAbleBoundary(lane, graph, files) {
   }
 }
 
+/** Checks the compiled styles of the Able controls: the build rewrites light-dark(), so
+ *  reading the source shows neither mistake. @param {string} css */
+export function assertControlStyles(css) {
+  const has = (selector, scheme) =>
+    new RegExp(`${selector}\\s*\\{[^}]*--lightningcss-${scheme}:\\s*initial`).test(css);
+  if (css.includes('var(--lightningcss-') && !(has('(?:^|[^\\w ] *)\\.ob-able', 'light') && has('\\.dark \\.ob-able', 'dark'))) {
+    throw new Error('Able colours have no scheme: set color-scheme on .ob-able and .dark .ob-able');
+  }
+  // A bare `:has()` styles whatever holds the match, so the browser watches every element
+  // and any change restyles the page. Before a class, as in `:has(> a) > .tip`, it is cheap.
+  const bare = /(?:^|[{},;`"'])\s*:has\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*[{,]/;
+  if (bare.test(css) || /@scope[^{]*[\s,(]:has\(/.test(css)) throw new Error('Able styles contain a bare :has()');
+}
+
 export function ableBoundary(lane) {
   return {
     name: `openbook-able-boundary-${lane}`,
@@ -43,6 +57,11 @@ export function ableBoundary(lane) {
       // The app's scripts name Able on purpose. Its stylesheet is the one exports share.
       const files = Object.values(bundle).filter((file) => lane === 'viewer' || file.fileName.endsWith('.css'));
       assertAbleBoundary(lane, graph, Object.fromEntries(files.map((file) => [file.fileName, String(file.code ?? file.source)])));
+      if (lane === 'app') {
+        const controls = Object.values(bundle).find((file) => file.type === 'chunk' && file.code.includes('able-Segment-indicator'));
+        if (!controls) throw new Error('The Able controls are missing from the build');
+        assertControlStyles(controls.code);
+      }
       this.info(`${lane} Able boundary passed`);
     },
   };

@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
-import {assertAbleBoundary} from './ableBoundary.mjs';
+import {assertAbleBoundary, assertControlStyles} from './ableBoundary.mjs';
 
 it('keeps Able behind its wrapper, and out of the viewer, exports and their CSS', () => {
   const src = '/repo/packages/ui/src/';
@@ -18,6 +18,20 @@ it('keeps Able behind its wrapper, and out of the viewer, exports and their CSS'
   expect(check('app', app, '.able-Checkbox{}')).toThrow('style.css contains able-C');
   expect(check('viewer', new Map([[`${src}viewer/index.tsx`, []]]))).not.toThrow();
   expect(check('viewer', app)).toThrow('reached the viewer');
+});
+
+it('gives the built controls a colour scheme, and no rule that restyles the whole page', () => {
+  const track = '.able-SegmentedControl{background:var(--lightningcss-light,red)var(--lightningcss-dark,blue)}';
+  const scheme = '.ob-able{--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light}'
+    + '.dark .ob-able{--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark}';
+  const scoped = '.able-Radio:has([data-hovered]):not([data-disabled],:has([data-readonly])){color:red}'
+    + ':where(:has(>:is(a,.able-Link))) .able-HelpTip,:is(.able-Checkbox,.able-Radio):has([data-pressed]){}';
+  expect(() => assertControlStyles(track + scheme + scoped)).not.toThrow();
+  expect(() => assertControlStyles(track)).toThrow('no scheme');
+  expect(() => assertControlStyles(track + scheme.split('.dark')[0])).toThrow('no scheme');
+  for (const bare of [':has(>.able-Texture[data-ground="group"]){}', '@scope([data-a],:has(>.able-Texture)){}']) {
+    expect(() => assertControlStyles(scheme + bare)).toThrow(':has()');
+  }
 });
 
 it('installs one React Aria, so focus and language state are shared', () => {
