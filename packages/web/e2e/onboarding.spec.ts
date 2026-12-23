@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import {EMBEDDED_FIRST_SCREEN_MS, EMBEDDED_TEST_MS} from './first-screen';
 
 // First-run experience: a truly empty workspace lands on Home with the guided
 // start (welcome, starter actions) instead of auto-creating a blank page, and
@@ -8,9 +9,11 @@ import {test, expect} from '@playwright/test';
 // a new embedded store. The shared-server fixture cannot guarantee emptiness
 // after a ledger spec because ledger-managed pages deliberately reject delete.
 
+test.describe.configure({timeout: EMBEDDED_TEST_MS});
+
 test('first run: lands on Home with the guided start', {tag: ['@shell', '@p1']}, async ({page}) => {
   await page.goto('/');
-  await expect(page.locator('[data-home-screen]')).toBeVisible();
+  await expect(page.locator('[data-home-screen]')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 
   // The guided-start card replaces the plain quick-actions widget.
   const getStarted = page.locator('[data-home-widget="get-started"]');
@@ -26,7 +29,7 @@ test('first run: lands on Home with the guided start', {tag: ['@shell', '@p1']},
 test('first run: New page opens an editor that advertises "/"', {tag: ['@shell']}, async ({page}) => {
   await page.goto('/');
   const getStarted = page.locator('[data-home-widget="get-started"]');
-  await expect(getStarted).toBeVisible();
+  await expect(getStarted).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 
   await getStarted.getByRole('button', {name: 'New page'}).click();
 
@@ -38,7 +41,7 @@ test('first run: New page opens an editor that advertises "/"', {tag: ['@shell']
 test('first run: the sample document seeds and opens', {tag: ['@shell']}, async ({page}) => {
   await page.goto('/');
   const getStarted = page.locator('[data-home-widget="get-started"]');
-  await expect(getStarted).toBeVisible();
+  await expect(getStarted).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 
   await getStarted.getByRole('button', {name: 'Explore the sample document'}).click();
 
