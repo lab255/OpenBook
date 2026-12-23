@@ -1,21 +1,30 @@
 // Run from packages/server. Timings from main 51300166076 and access 51300166124.
-// Scale rebalanced from PR runs 51332566848 and 51332566660.
+// Allow for slow runners using both PR samples (51332566848 and 51335481120).
 import {execFileSync} from 'node:child_process';
 import {existsSync, globSync, readFileSync} from 'node:fs';
 
 const normal = {
+  mirror: [
+    'mirror.conformance', 'mirrorReachability.conformance', 'mirrorDrain.conformance',
+    'mirrorBudget.conformance', 'mirrorRetry.conformance', 'mirrorCollab.conformance',
+    'trashSparse', 'trashSmallOperation', 'trashBulk',
+  ],
+  collaboration: [
+    'collabDeadlock.conformance', 'collabPersist.conformance',
+    'trashDominated', 'autoExpiry', 'migrations',
+  ],
   parity: ['projectionParity'], // 228s
   scale: ['trashBatchIdentity'],
   revisions: [
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
-    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'trashDominated', 'autoExpiry', 'migrations',
+    'pageContent', 'pageJsonShapes', 'revisionWatermarks',
   ],
   writes: [
     'collabPersist.review', 'writeLedger.conformance', 'writeTree.conformance', 'moveCycle',
     'writeHttp.conformance', 'writePathHarness.conformance',
     'trashedPageWrites', 'trashedPageRace', 'trashedPageBoundaries', 'trashedAncestors',
-    'trashLifecycle', 'trashImportScale', 'trashContainmentCycle', 'trashBulk', 'trashCleanupLog',
+    'trashLifecycle', 'trashImportScale', 'trashContainmentCycle', 'trashCleanupLog',
     'trashedRouteSweep', 'databaseFormUploads',
   ],
   shapes: [
@@ -23,9 +32,9 @@ const normal = {
     'projectionPersistence', 'projectionRefresh',
   ],
   // Also covers the two access suites previously repeated in VER-1.
-  routes: ['accessReorder.conformance', 'accessRoutes.conformance', 'agentWriteGate',
+  routes: ['accessReorder.conformance', 'accessRoutes.conformance',
     'accessInventory.conformance', 'accessTrash.conformance'],
-  agents: ['trashSparse', 'trashSmallOperation', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
+  agents: ['agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
 };
@@ -60,8 +69,9 @@ if (group === 'scale') {
   const workflows = ['ci', 'access-conformance'].map(name =>
     readFileSync(`../../.github/workflows/${name}.yml`, 'utf8')).join('\n');
   const groups = [...workflows.matchAll(/group: \[([^\]]+)\]/g)].flatMap(m => m[1].split(/,\s*/));
+  for (const match of workflows.matchAll(/server-shard\.mjs (\w+)$/gm)) groups.push(match[1]);
   for (const key of new Set([...Object.keys(normal), ...Object.keys(large), ...Object.keys(postgres)])) {
-    if (!groups.includes(key)) throw new Error(`Missing matrix group: ${key}`);
+    if (!groups.includes(key)) throw new Error(`Missing server group: ${key}`);
   }
   const assigned = new Set(files(Object.values(normal).flat()));
   for (const path of globSync('src/**/*.test.ts')) {
