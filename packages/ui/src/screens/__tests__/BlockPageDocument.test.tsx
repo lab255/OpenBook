@@ -14,6 +14,7 @@ vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<type
 let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
+let trackedSaves: Promise<void>[] | undefined;
 let realEditor = false;
 let saverDebounceMs = 10;
 let beforeSaverBind: ((doc: Y.Doc) => void) | undefined;
@@ -59,6 +60,15 @@ vi.mock('@/blockeditor/saver', async importOriginal => {
       saverOptions = options;
       const editBeforeBinding = beforeSaverBind; beforeSaverBind = undefined;
       editBeforeBinding?.(doc);
+      const saves = trackedSaves;
+      if (saves) {
+        const save = options.save;
+        options.save = input => {
+          const work = Promise.resolve(save(input));
+          saves.push(work);
+          return work;
+        };
+      }
       if (realSaver) return actual.connectPageSaver(doc, null, {...options, debounceMs: saverDebounceMs});
       return {disconnect: vi.fn(), isSaver: () => true, observeServerSnapshot};
     },
@@ -151,6 +161,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 
 beforeEach(() => {
   realSaver = false;
+  trackedSaves = undefined;
   realEditor = false;
   saverDebounceMs = 10;
   beforeSaverBind = undefined;
@@ -951,8 +962,29 @@ it('N4 unresolved permission keeps ordinary optimistic saves instead of silently
   }finally{view.unmount();vi.useRealTimers();}
 });
 
+// Advancing the debounce clock dispatches saves but cannot finish the store's
+// Web Crypto work. Track the whole save (including stale-base recovery), not
+// individual PUTs. Closing PGlite during a write can block its protocol loop.
+function trackPageSaves() {
+  const saves: Promise<void>[] = [];
+  trackedSaves = saves;
+  return {
+    advance: () => act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      await Promise.all(saves);
+    }),
+    async disconnect(unmount: () => void) {
+      // Departure can dispatch another save even on an assertion failure.
+      await act(async () => { unmount(); });
+      vi.useRealTimers();
+      await Promise.allSettled(saves);
+    },
+  };
+}
+
 it('R6 corrupt binary with an unseen rename saves typing with bounded PUTs',async()=>{
   realSaver=true;
+  const saves = trackPageSaves();
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
@@ -965,11 +997,14 @@ it('R6 corrupt binary with an unseen rename saves typing with bounded PUTs',asyn
     await waitFor(()=>expect(loadedDoc).not.toBeNull());vi.useFakeTimers();
     page=(await store.renamePage(page.id,'renamed'))!;
     act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
-    await act(async()=>vi.advanceTimersByTimeAsync(1000));
+    await saves.advance();
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(3);
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TYPING base');
     expect(pageSaveStatus(page.id)).toBe('saved');
-  }finally{view.unmount();vi.useRealTimers();await db.close();}
+  } finally {
+    await saves.disconnect(() => view.unmount());
+    await db.close();
+  }
 },30_000);
 
 it('R6 batched replacement and rename adopts the latest epoch on a saved doc',async()=>{
@@ -1019,6 +1054,7 @@ it('R6 repeated corrupt stale-base responses stop at three attempts and retain t
 
 it('R6 two corrupt-page tabs without relay preserve both writers after stale reseed refusal',async()=>{
   realSaver=true;
+  const saves = trackPageSaves();
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
@@ -1032,16 +1068,19 @@ it('R6 two corrupt-page tabs without relay preserve both writers after stale res
     await waitFor(()=>expect(loadedDoc).not.toBeNull());const first=loadedDoc!;loadedDoc=null;
     b=render(<Connected pageId={page.id}/>);await waitFor(()=>{expect(loadedDoc).not.toBeNull();expect(loadedDoc).not.toBe(first);});const second=loadedDoc!;
     vi.useFakeTimers();act(()=>{blockText(findBlock(first,'p')!.block)!.insert(0,'TAB0 ');blockText(findBlock(second,'p')!.block)!.insert(0,'TAB1 ');});
-    await act(async()=>vi.advanceTimersByTimeAsync(1000));
+    await saves.advance();
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(4);
     const reloaded=JSON.stringify((await new PageStore(db).getPage(page.id))!.data);
     expect(reloaded).toContain('TAB0');expect(reloaded).toContain('TAB1');expect(pageSaveStatus(page.id)).toBe('saved');
     expect(page.contentEpoch).toBe(opened.contentEpoch);
     act(()=>blockText(findBlock(first,'p')!.block)!.insert(0,'FIRST LATER '));
-    await act(async()=>vi.advanceTimersByTimeAsync(1000));
+    await saves.advance();
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('FIRST LATER');
     expect(page.contentEpoch).toBe(opened.contentEpoch);
-  }finally{a.unmount();b?.unmount();vi.useRealTimers();await db.close();}
+  } finally {
+    await saves.disconnect(() => { a.unmount(); b?.unmount(); });
+    await db.close();
+  }
 },30_000);
 
 
