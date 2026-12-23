@@ -5,6 +5,10 @@ access and timing steps, plus the PG config's discovery glob. The exact new
 membership is in `server-shard.mjs`. From `packages/server`, run
 `node ../../.github/workflows/server-shard.mjs writes list` for example.
 For mixed groups the normal list prints first, then the large list.
+For trashScale the listing prints individual cases. The routes group
+takes both 10,000-row fixtures (12 cases). Scale runs the complement
+(14 cases). Each fixture keeps its own setup, six operations and teardown.
+Agents also runs trashSparse and trashSmallOperation.
 
 | Configuration | Old distinct files | New | Membership |
 | --- | ---: | ---: | --- |
@@ -32,7 +36,7 @@ discovers new specs with a default weight.
 ## Timing inputs
 
 Main runs 51300166076 and 51300166124 supplied file durations and Playwright
-blobs. The six server groups sum to 219–248 seconds each before setup.
+blobs. The original six server groups sum to 219–248 seconds each before setup.
 PG groups sum to 143, 167 and 249 seconds. The browser groups total
 333–395 test seconds each across two workers, including retries.
 
@@ -46,7 +50,15 @@ prepare and release jobs took 9 and 12 seconds.
 
 The reference PR combines those main jobs with P1 and Chromatic from PR run
 51296732314. It excludes path-dependent Lean and release. The resulting
-baseline is 95.6 runner-minutes and 16.3 minutes elapsed. Replaying those
-durations with 30–49 seconds setup per test job, a 70-second shared build,
-two browser workers and a 26-second merge gives about 99 runner-minutes and
-6.1 minutes elapsed before queueing. These are estimates pending a hosted run.
+baseline is 95.6 runner-minutes and 16.3 minutes elapsed. PR runs 51332566848 and 51332566660 measured
+92.2 runner-minutes and 433 seconds elapsed. Scale took 425 seconds,
+including 281 for trashScale, 45 for trashSparse, 43 for trashSmallOperation
+and 23 for trashBatchIdentity. Moving 96 seconds of trashScale to routes
+and the two smaller performance suites to agents projects roughly 245,
+252 and 266 seconds for scale, routes and agents respectively, including
+a few seconds for the extra Vitest starts. No new runners are needed.
+
+P1 took 274 seconds. The Playwright reports show all 71 P1 test IDs in the
+full suite. P1 used 402 test-seconds across two workers and finished 30
+seconds after the last full shard. Replaying this schedule puts the last
+test at 366 seconds and the merged report at 383 seconds.

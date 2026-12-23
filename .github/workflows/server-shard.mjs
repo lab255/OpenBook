@@ -1,11 +1,11 @@
 // Run from packages/server. Timings from main 51300166076 and access 51300166124.
-// The matrix selects whole groups. No positional slicing of an evolving file list.
+// Scale rebalanced from PR runs 51332566848 and 51332566660.
 import {execFileSync} from 'node:child_process';
 import {existsSync, globSync, readFileSync} from 'node:fs';
 
 const normal = {
   parity: ['projectionParity'], // 228s
-  scale: ['trashScale', 'trashSparse', 'trashSmallOperation', 'trashBatchIdentity'],
+  scale: ['trashBatchIdentity'],
   revisions: [
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
@@ -25,7 +25,7 @@ const normal = {
   // Also covers the two access suites previously repeated in VER-1.
   routes: ['accessReorder.conformance', 'accessRoutes.conformance', 'agentWriteGate',
     'accessInventory.conformance', 'accessTrash.conformance'],
-  agents: ['accessAgentInventory.conformance', 'accessAgentMutations.conformance',
+  agents: ['trashSparse', 'trashSmallOperation', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
 };
@@ -46,8 +46,9 @@ const files = names => names.map(name => `src/${name}.test.ts`);
 function run(paths, args = [], env = {}) {
   if (!paths.length) throw new Error('Empty shard');
   for (const path of paths) if (!existsSync(path)) throw new Error(`Missing ${path}`);
+  const list = args.includes('-t') ? ['list'] : ['list', '--filesOnly'];
   execFileSync('node_modules/.bin/vitest', [
-    ...(mode === 'list' ? ['list', '--filesOnly'] : ['run']), ...args, ...paths,
+    ...(mode === 'list' ? list : ['run']), ...args, ...paths,
   ], {stdio: 'inherit', env: {...process.env, ...env}});
 }
 // Existing nightly-only suites keep their scope. Require a deliberate assignment
@@ -74,5 +75,12 @@ if (Object.hasOwn(postgres, group)) {
 } else {
   if (!Object.hasOwn(normal, group) && !Object.hasOwn(large, group)) throw new Error(group);
   if (normal[group]) run(files(normal[group]));
+  // Each row count / database mix owns its PGlite fixture. Keep all operations
+  // together. Both 10k suites cost 96s total. New cases fall into the complement.
+  if (group === 'routes' || group === 'scale') {
+    const tenThousand = '10000 rows,';
+    const pattern = group === 'routes' ? `^${tenThousand}` : `^(?!${tenThousand})`;
+    run(files(['trashScale']), ['-t', pattern]);
+  }
   if (large[group]) run(files(large[group]), [], {OPENBOOK_VERIFY_LARGE: '1'});
 }

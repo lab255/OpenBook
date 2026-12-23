@@ -262,10 +262,8 @@ jobs:
       - run: node ../../.github/workflows/server-shard.mjs ${{ matrix.group }}
         working-directory: packages/server
 
-  # Fast P1 core gate — a quick early canary on pull requests (OB-225). Runs only
-  # the @p1 specs minus anything tagged @flaky (`test:e2e:core`): ~15 tests in a
-  # single job (~1.4min), so no shard matrix. It surfaces core breakage fast; the
-  # full sharded suite (`e2e` below) now also runs on PRs for complete coverage.
+  # PR-only repeat of @p1 excluding @flaky. In run 51332566848 all 71 tests
+  # also ran in the full shards, which finished 30s before this job.
   e2e-p1:
     name: Playwright P1 gate
     if: github.event_name == 'pull_request'
