@@ -38,15 +38,36 @@ let controls: AbleControls | undefined;
 let pending: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
+/** Follows the pointer from now on. The result waits for a press to end, click included:
+ *  swapping a control in the middle of one would lose the click. */
+function watchPointer(): () => Promise<void> {
+  let held = false;
+  let onRelease = () => {};
+  const watching = new AbortController();
+  const options = {capture: true, signal: watching.signal};
+  let timer: ReturnType<typeof setTimeout>;
+  const release = () => { timer = setTimeout(() => { held = false; onRelease(); }, 50); };
+  window.addEventListener('pointerdown', () => { clearTimeout(timer); held = true; }, options);
+  window.addEventListener('pointerup', release, options);
+  window.addEventListener('pointercancel', release, options);
+  return async () => {
+    if (held) await new Promise<void>((resolve) => { onRelease = resolve; });
+    watching.abort();
+  };
+}
+
 /** Fetch the controls ahead of the screen that shows them. */
 export function loadChoiceControls(): Promise<void> {
-  pending ??= import('./able/controls').then(
-    (loaded) => {
+  if (pending) return pending;
+  const released = watchPointer();
+  pending = import('./able/controls').then(
+    async (loaded) => {
+      await released();
       controls = loaded;
       listeners.forEach((notify) => notify());
     },
     // Offline, or a new version was deployed. Try again the next time one mounts.
-    () => { pending = undefined; },
+    () => { pending = undefined; void released(); },
   );
   return pending;
 }
@@ -98,6 +119,7 @@ export function Segmented<T extends string | number>(props: SegmentedProps<T>) {
               type="button"
               onClick={() => onChange(v)}
               aria-pressed={v === value}
+              title={text}
               className={cn(SEGMENT, v === value ? SEGMENT_ON : SEGMENT_OFF)}
             >
               {Icon && <Icon className="h-4 w-4 shrink-0" />}

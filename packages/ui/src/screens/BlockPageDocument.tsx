@@ -39,6 +39,7 @@ import {registerDatabaseFormBlock} from '@/components/database/DatabaseFormBlock
 import {FormOriginContext, formOriginUrl, registerFormBlock} from '@/blockeditor/FormBlockView';
 import {PageContextMenu} from '@/components/PageContextMenu';
 import {ExportBooksDialog, type ExportBooksChoice} from '@/components/ExportBooksDialog';
+import {loadChoiceControls} from '@/components/ui/choice-controls';
 import {PageProperties} from '@/components/PageProperties';
 import {PageHeaderControls} from '@/components/PageHeaderControls';
 import {PageCoverBanner} from '@/components/PageCover';
@@ -666,6 +667,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         // so a guest/viewer can never receive records the API wouldn't serve
         // them — their dialog simply reports that the books are excluded.
         if (bundleHasLedgerBlocks(bundle.space) || bundle.ledgerReached) {
+          void loadChoiceControls(); // The dialog's checkbox, while the probes run.
           // Default the toggle ON only for the owner/admin: `ledgerInfo.exists`
           // alone means "root host readable", which a granted reader also has —
           // their toggle starts OFF-but-available. The role is the server-

@@ -58,7 +58,9 @@ export function AbleSegmented<T extends string | number>({label, options, value,
         }}
       >
         {options.map(({value: v, label: text, icon: Icon}) => (
-          <Segment key={String(v)} value={String(v)} icon={Icon && <Icon className="h-4 w-4 shrink-0" />}>{text}</Segment>
+          <Segment key={String(v)} value={String(v)} icon={Icon && <Icon className="h-4 w-4 shrink-0" />}>
+            <span title={text}>{text}</span>
+          </Segment>
         ))}
       </SegmentedControl>
     </Scope>

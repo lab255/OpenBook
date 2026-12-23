@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
 import {assertAbleBoundary} from './ableBoundary.mjs';
 
@@ -17,4 +18,11 @@ it('keeps Able behind its wrapper, and out of the viewer, exports and their CSS'
   expect(check('app', app, '.able-Checkbox{}')).toThrow('style.css contains able-C');
   expect(check('viewer', new Map([[`${src}viewer/index.tsx`, []]]))).not.toThrow();
   expect(check('viewer', app)).toThrow('reached the viewer');
+});
+
+it('installs one React Aria, so focus and language state are shared', () => {
+  // Able asks for a range and React Aria Components for an exact version. Move both together.
+  const lockfile = readFileSync('../../pnpm-lock.yaml', 'utf8');
+  const versions = new Set([...lockfile.matchAll(/^ {2}react-aria@(\d[^(:]*)/gm)].map(([, version]) => version));
+  expect([...versions]).toHaveLength(1);
 });

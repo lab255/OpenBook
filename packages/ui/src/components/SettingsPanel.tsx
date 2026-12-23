@@ -18,6 +18,7 @@ import {SETTINGS_RAIL, SETTINGS_RAIL_CONTROLS, SETTINGS_RAIL_CORNERS, SETTINGS_R
 import AppearanceSettings from '@/components/AppearanceSettings';
 import GeneralSettings from '@/components/GeneralSettings';
 import AiSettings from '@/components/AiSettings';
+import {loadChoiceControls} from '@/components/ui/choice-controls';
 import ExtensionsSettings from '@/components/ExtensionsSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
 import {ProfileAvatar} from '@/components/ProfileAvatar';
@@ -106,6 +107,8 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   const {t} = useTranslation();
   const {hud, setHud} = useHud();
   const Panel = PANELS[tab];
+  // Fetched as Settings opens, so they are ready by the tab or dialog that shows them.
+  useEffect(() => { void loadChoiceControls(); }, []);
   // The "Agents & AI admin" tab is admin-only: hide it from the rail entirely for
   // a confirmed non-admin (the panel still self-gates for a deep-link). Shown only
   // on an explicit `true`, so it never flashes for a viewer while the probe runs.
