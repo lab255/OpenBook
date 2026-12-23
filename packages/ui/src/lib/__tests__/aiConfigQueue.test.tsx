@@ -1,6 +1,6 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import {setIdentityToken, type AiConfig, type AiStatus, type DataClient} from '@book.dev/sdk';
-import {afterEach, expect, it, vi} from 'vitest';
+import {setIdentityToken, type AiConfig, type AiStatus, type DataClient, type InstanceInfo} from '@book.dev/sdk';
+import {afterEach, expect, it, vi, type Mock} from 'vitest';
 import AiSettings from '@/components/AiSettings';
 import {showToast} from '@/components/ui/toast';
 import {DataProvider} from '@/data/DataProvider';
@@ -22,6 +22,8 @@ const stored: AiConfig = {provider: 'claude', providers: {claude: {model: 'old',
 const withClaude = (patch: object, from = stored): AiConfig => ({...from, providers: {claude: {...from.providers?.claude, ...patch}}});
 const lost = {message: 'Couldn’t save your AI settings'};
 
+const waiting = 'Will save when you sign in again';
+
 const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, '');
 /** Another `issue` is the same person with a renewed token. */
 const signIn = (sub: string, issue = 1) =>
@@ -38,13 +40,14 @@ async function setup() {
   const aiSetConfig = vi.fn((config: AiConfig) => new Promise<AiConfig>((resolve, reject) => {
     settle.push((error) => act(async () => { if (error) reject(new Error(error)); else resolve(config); }));
   }));
-  const client = {aiStatus, aiSetConfig, aiSkills: async () => []} as unknown as DataClient;
+  const getInstanceInfo = vi.fn(async () => ({localOwner: false, you: {verifiedVia: 'guest'}}) as unknown as InstanceInfo);
+  const client = {aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
   const queue = aiConfigQueue(client);
   await queue.read();
   const open = () => render(
     <I18nProvider><PreferencesProvider><ConfirmProvider><DataProvider client={client}><AiSettings /></DataProvider></ConfirmProvider></PreferencesProvider></I18nProvider>,
   );
-  return {aiStatus, aiSetConfig, queue, settle, open};
+  return {aiStatus, aiSetConfig, getInstanceInfo, queue, settle, open};
 }
 
 it('says a key is stored when the save worked but could not be read back', async () => {
@@ -92,6 +95,94 @@ it('tries again after a hiccup when the save was refused during it', async () =>
   await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(2));
   expect(aiSetConfig.mock.lastCall?.[0]).toEqual(withClaude({model: 'new'}));
   await settle[1]();
+});
+
+it.each([
+  ['the desktop app', {localOwner: true, you: {verifiedVia: 'local'}}],
+  ['the browser', {you: {verifiedVia: 'local'}}],
+])('saves through a hiccup to a library on this computer, in %s', async (_, info) => {
+  const {aiSetConfig, aiStatus, getInstanceInfo, queue, settle, open} = await setup();
+  getInstanceInfo.mockResolvedValue(info as unknown as InstanceInfo);
+  signIn('ana');
+  lapse();
+  open();
+  await screen.findByDisplayValue('old');
+  aiStatus.mockClear();
+  act(() => queue.save(withClaude({model: 'new'})));
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(waiting)).toBeNull();
+  await settle[0]();
+  expect(aiStatus).toHaveBeenCalledTimes(1);
+  // A refusal is about the settings, not the sign-in: say so, and don't try again.
+  act(() => queue.save(withClaude({model: 'bad'})));
+  await settle[1]('No such model');
+  expect(await screen.findByText('No such model')).toBeTruthy();
+  expect(queue.form).toBeNull();
+  expect(aiSetConfig).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['checks who you are', () => {}],
+  ['can’t be asked', (ask: Mock) => { ask.mockRejectedValue(new Error('offline')); }],
+])('says a save is waiting for your sign-in when the server %s', async (_, arrange) => {
+  const {aiSetConfig, getInstanceInfo, queue, settle, open} = await setup();
+  arrange(getInstanceInfo);
+  signIn('ana');
+  open();
+  await screen.findByDisplayValue('old');
+  lapse();
+  act(() => queue.save(withClaude({model: 'new'})));
+  expect((await screen.findByText(waiting)).getAttribute('role')).toBe('status');
+  expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(aiSetConfig).not.toHaveBeenCalled();
+  signIn('ana', 2);
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(waiting)).toBeNull();
+  await settle[0]();
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+});
+
+it('drops a held save, and its message, when the person signs out', async () => {
+  const {aiSetConfig, queue, open} = await setup();
+  signIn('ana');
+  open();
+  await screen.findByDisplayValue('old');
+  lapse();
+  act(() => queue.save(withClaude({apiKey: 'sk-secret'})));
+  await screen.findByText(waiting);
+  signOut();
+  await waitFor(() => expect(screen.queryByText(waiting)).toBeNull());
+  expect(vi.mocked(showToast).mock.calls).toEqual([[lost]]);
+  signIn('ben');
+  expect(queue.form).toBeNull();
+  expect(aiSetConfig).not.toHaveBeenCalled();
+});
+
+it('says so when a save refused during a hiccup is dropped by a sign-out', async () => {
+  const {queue, settle} = await setup();
+  signIn('ana');
+  queue.save(withClaude({model: 'new'}));
+  lapse();
+  await settle[0]('401');
+  await waitFor(() => expect(queue.held).toBe(true));
+  signOut();
+  expect(vi.mocked(showToast).mock.calls).toEqual([[lost]]);
+});
+
+it('still knows this computer when an earlier question fails late', async () => {
+  const {aiSetConfig, getInstanceInfo, queue, settle} = await setup();
+  let fail: (reason: Error) => void = () => {};
+  getInstanceInfo.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce({localOwner: true, you: {verifiedVia: 'local'}} as unknown as InstanceInfo);
+  signIn('ana');
+  lapse();
+  queue.save(withClaude({model: 'first'}));
+  queue.save(withClaude({model: 'second'}));
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(1));
+  await act(async () => fail(new Error('timeout')));
+  await settle[0]('No such model');
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  expect(queue.form).toBeNull();
 });
 
 it.each([

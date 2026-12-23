@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {ChevronDown, ChevronRight, Trash2} from 'lucide-react';
 import {providerSettings, type AiConfig, type AiEffort, type AiProvider, type AiProviderSettings, type AiSkill, type AiStatus, type AiTranscriptionConfig} from '@book.dev/sdk';
 import {ScopeChip, SettingsField, SettingsScreen, SettingsSection, SettingsToggle, SETTINGS_CONTROL_CLASS} from '@/components/settings/primitives';
@@ -33,6 +33,7 @@ export default function AiSettings() {
   // Reopened during a save: carry on from the form being saved.
   const [draft, setDraft] = useState<AiConfig | null>(queue.form);
   const [busy, setBusy] = useState(queue.form !== null);
+  const held = useSyncExternalStore(queue.onHeld, () => queue.held);
   const [saveError, setSaveError] = useState<string | null>(null);
   const transcriptionPicker = useRef<HTMLButtonElement>(null);
   const [indexing, setIndexing] = useState(false);
@@ -276,7 +277,7 @@ export default function AiSettings() {
 
   return (
     <SettingsScreen title={t('ai.title')} description={t('ai.description')} scope="library">
-      <SettingsSection title={t('ai.transcription.title')} description={t('ai.transcription.description')} aria-busy={busy}>
+      <SettingsSection title={t('ai.transcription.title')} description={t('ai.transcription.description')} aria-busy={busy && !held}>
         <SettingsField label={t('ai.transcription.provider')} htmlFor="ai-transcription-provider">
           <Select
             id="ai-transcription-provider"
@@ -346,6 +347,8 @@ export default function AiSettings() {
         )}
         {audio.provider === 'local' && status?.transcription && <LocalTranscription status={status} refresh={refresh} />}
         {audio.provider !== 'local' && <p className="text-xs text-muted-foreground">{t('ai.transcription.localInactive')}</p>}
+        {/* Always there, so a screen reader announces the text when it arrives. */}
+        <p role="status" className={held ? 'text-xs text-muted-foreground' : 'sr-only'}>{held && t('ai.saveHeld')}</p>
         {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </SettingsSection>
       <SettingsSection title={t('ai.defaultEngine')} description={t('ai.defaultEngineHint')}>
@@ -354,7 +357,7 @@ export default function AiSettings() {
           options={providers.map((p) => ({value: p.id, label: p.label, hint: p.hint}))}
           value={provider}
           onChange={(id) => apply({...draft, provider: id})}
-          busy={busy}
+          busy={busy && !held}
         />
 
         {/* Engine status line */}

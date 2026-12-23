@@ -74,6 +74,13 @@ class AiConfigQueue {
   private running = false;
   private inFlight?: Promise<unknown>;
   private listeners = new Set<(save: SettledSave) => void>();
+  /** A save is waiting for the person to sign in again. */
+  held = false;
+  private heldListeners = new Set<() => void>();
+  /** The server knows this computer as its owner's, so a save needs no sign-in. That
+   *  depends on how we reach it, so it holds for as long as the client does. */
+  private ownComputer = false;
+  private resume = () => {};
 
   constructor(private client: DataClient) {}
 
@@ -85,6 +92,28 @@ class AiConfigQueue {
   onSettled(listener: (save: SettledSave) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  onHeld = (listener: () => void): (() => void) => {
+    this.heldListeners.add(listener);
+    return () => { this.heldListeners.delete(listener); };
+  };
+
+  private setHeld(held: boolean): void {
+    if (held === this.held) return;
+    this.held = held;
+    this.heldListeners.forEach((listener) => listener());
+  }
+
+  /** Only the server can tell: an address can't, since a forwarded library shares it. This
+   *  is the same fact it checks before it accepts a save. */
+  private async askOwnComputer(): Promise<void> {
+    const info = await this.client.getInstanceInfo().catch(() => null);
+    if (info?.localOwner === true || info?.you.verifiedVia === 'local') this.ownComputer = true;
+  }
+
+  private get needsSignIn(): boolean {
+    return isAway() && !this.ownComputer;
   }
 
   /** Waits for a save in flight, and reads again if another began meanwhile: the answer
@@ -101,14 +130,14 @@ class AiConfigQueue {
   /** Saves the whole form now, or after the save in progress. The latest form wins. */
   save(form: AiConfig): void {
     this.form = form;
-    if (!this.running) void this.run();
+    if (this.running) this.resume();
+    else void this.run();
   }
 
   private async run(): Promise<void> {
     this.running = true;
     let sent: AiConfig | null = null;
     let left = false;
-    let resume = () => {};
     // What is waiting belongs to the person who left. It must not go out as someone else.
     const stopWatching = watchPerson((changed) => {
       if (changed) {
@@ -116,13 +145,19 @@ class AiConfigQueue {
         this.form = null;
         left = true;
       }
-      resume();
+      this.resume();
     });
     while (this.form) {
-      if (isAway()) {
-        await new Promise<void>((resolve) => { resume = resolve; });
+      if (this.needsSignIn) {
+        const back = new Promise<void>((resolve) => { this.resume = resolve; });
+        await Promise.race([this.askOwnComputer(), back]);
+        if (this.needsSignIn && this.form) {
+          this.setHeld(true);
+          await back;
+        }
         continue;
       }
+      this.setHeld(false);
       sent = this.form;
       left = false;
       let accepted = false;
@@ -135,7 +170,7 @@ class AiConfigQueue {
         accepted = true;
         // Re-read the redacted config: neither new keys nor explicit-clear nulls
         // should be replayed by a later save.
-        if (!left && !isAway()) status = await this.client.aiStatus();
+        if (!left && !this.needsSignIn) status = await this.client.aiStatus();
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
         // The server can quote what it refused, and a key must never be on screen.
@@ -147,7 +182,10 @@ class AiConfigQueue {
         if (!accepted) reportLost();
         continue; // Any form here is the new person's.
       }
-      if (!accepted && isAway()) continue; // Refused for want of a sign-in: try again after it.
+      if (!accepted && this.needsSignIn) {
+        sent = null; // Refused for want of a sign-in, so it is waiting again.
+        continue;
+      }
       if (accepted) this.saved = status ? normalize(status.config) : redact(sent);
       const truth: AiConfig = this.saved!;
       const form: AiConfig = this.form;
@@ -162,6 +200,7 @@ class AiConfigQueue {
       sent = null;
       this.listeners.forEach((listener) => listener(settled));
     }
+    this.setHeld(false);
     stopWatching();
     this.running = false;
   }
