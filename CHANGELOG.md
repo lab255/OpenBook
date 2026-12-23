@@ -1,3 +1,23 @@
+## 4.2.0 (2026-12-23)
+
+### 🚀 Features
+
+- **ui:** line up the sidebar and even out the page header ([#484](https://github.com/lab255/OpenBook/pull/484))
+- **ui:** database empty states that explain and clear exactly what hides rows ([#487](https://github.com/lab255/OpenBook/pull/487))
+- **ui:** clearer toasts, trash and dialog headers ([#489](https://github.com/lab255/OpenBook/pull/489))
+
+### 🩹 Fixes
+
+- **ui:** size compact controls by pointer type ([#481](https://github.com/lab255/OpenBook/pull/481), [#437](https://github.com/lab255/OpenBook/issues/437))
+- **ui:** clearer hover, focus and small text across themes ([#482](https://github.com/lab255/OpenBook/pull/482))
+- **ui:** calmer Settings that fits, with colour-only selection ([#483](https://github.com/lab255/OpenBook/pull/483))
+
+### ❤️ Thank You
+
+- Claude Opus 5.5
+- Eliot Lim @eliotlim
+- eliotlim @eliotlim
+
 ## 4.1.0 (2026-12-23)
 
 ### 🚀 Features
