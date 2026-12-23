@@ -199,9 +199,8 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     trashCleanupIntervalMs: numeric(process.env.OPENBOOK_TRASH_CLEANUP_INTERVAL_MS),
   });
 
-  // Idempotent: SIGINT/SIGTERM and the parent-death watches (stdin EOF + ppid
-  // poll) can all fire — and race — for the same exit. The guard runs the
-  // checkpoint + mirror drain + lock release exactly once.
+  // Parent-death notifications can race each other and explicit signals.
+  // Only an explicit second signal should interrupt the shared drain.
   let shuttingDown = false;
   const shutdown = (): void => {
     if (shuttingDown) return;
@@ -213,12 +212,20 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
         // event loop is live, subject to the desktop host's hard stop.
         console.error('OpenBook: error during shutdown:', err);
         if (!(err instanceof BackgroundDrainTimeout)) process.exit(1);
-        process.exitCode = 1;
+        // PGlite teardown can reset exitCode to zero after this handler.
+        // Restore the failure once the remaining work has drained.
+        process.once('beforeExit', () => { process.exitCode = 1; });
         process.stdin.pause();
       });
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  let signalled = false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (signalled) process.exit(signal === 'SIGINT' ? 130 : 143);
+    signalled = true;
+    shutdown();
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 
   // Desktop sidecar only: also self-terminate if the host that spawned us dies
   // non-gracefully (Force Quit / crash / kill -9 / logout SIGKILL). Otherwise the
