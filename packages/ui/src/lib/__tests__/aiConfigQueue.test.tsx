@@ -1,12 +1,12 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
-import {setIdentityToken, type AiConfig, type AiStatus, type DataClient, type InstanceInfo} from '@book.dev/sdk';
+import {setIdentityToken, setServerTokenOverride, type AiConfig, type AiStatus, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {afterEach, expect, it, vi, type Mock} from 'vitest';
 import AiSettings from '@/components/AiSettings';
 import {showToast} from '@/components/ui/toast';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PreferencesProvider} from '@/providers';
 import {aiConfigQueue} from '../aiConfigQueue';
-import {personLeft} from '../person';
+import {identityUnavailable, personLeft} from '../person';
 
 // Runs without the Able packages: the real controls have their own tests.
 vi.mock('@/components/ui/choice-controls', () => ({RadioCards: () => null}));
@@ -15,6 +15,7 @@ vi.mock('@/components/ui/toast', async (original) => ({...await original<typeof 
 afterEach(() => {
   cleanup();
   signOut();
+  setServerTokenOverride(null);
   vi.mocked(showToast).mockClear();
 });
 
@@ -41,7 +42,7 @@ async function setup() {
     settle.push((error) => act(async () => { if (error) reject(new Error(error)); else resolve(config); }));
   }));
   const getInstanceInfo = vi.fn(async () => ({localOwner: false, you: {verifiedVia: 'guest'}}) as unknown as InstanceInfo);
-  const client = {aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
+  const client = {connectionBaseUrl: 'https://library.example', aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
   const queue = aiConfigQueue(client);
   await queue.read();
   const open = () => render(
@@ -139,6 +140,74 @@ it.each([
   await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(1));
   expect(screen.queryByText(waiting)).toBeNull();
   await settle[0]();
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+});
+
+it('stops waiting when the account service can’t sign anyone in', async () => {
+  const {aiSetConfig, queue, settle, open} = await setup();
+  signIn('ana');
+  open();
+  await screen.findByDisplayValue('old');
+  lapse();
+  act(() => queue.save(withClaude({model: 'new'})));
+  await screen.findByText(waiting);
+  act(() => identityUnavailable());
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(1));
+  await settle[0]('Only the owner can change this');
+  expect(await screen.findByText('Only the owner can change this')).toBeTruthy();
+  expect(screen.queryByText(waiting)).toBeNull();
+  // What Ana typed is still hers alone, and signing in counts again.
+  act(() => queue.save(withClaude({model: 'ana'})));
+  act(() => queue.save(withClaude({model: 'ana 2'})));
+  signIn('ben');
+  expect(queue.form).toBeNull();
+  await settle[1]();
+  expect(aiSetConfig).toHaveBeenCalledTimes(2);
+  lapse();
+  act(() => queue.save(withClaude({model: 'ben'})));
+  expect(await screen.findByText(waiting)).toBeTruthy();
+});
+
+it('saves at once with a server token, and waits only if that isn’t enough', async () => {
+  setServerTokenOverride('lan-secret');
+  const {aiSetConfig, aiStatus, getInstanceInfo, queue, settle, open} = await setup();
+  signIn('ana');
+  open();
+  await screen.findByDisplayValue('old');
+  lapse();
+  act(() => queue.save(withClaude({model: 'first'})));
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  expect(getInstanceInfo).not.toHaveBeenCalled();
+  // The server wants its owner: keep the change, and say why it waits.
+  await settle[0]('403');
+  expect(await screen.findByText(waiting)).toBeTruthy();
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  signIn('ana', 2);
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(2));
+  await settle[1]();
+  // Accepted while signed out: from now on the server's answers are about the settings.
+  lapse();
+  aiStatus.mockClear();
+  act(() => queue.save(withClaude({model: 'second'})));
+  await settle[2]();
+  expect(aiStatus).toHaveBeenCalledTimes(1);
+  act(() => queue.save(withClaude({model: 'bad'})));
+  await settle[3]('No such model');
+  expect(await screen.findByText('No such model')).toBeTruthy();
+  expect(screen.queryByText(waiting)).toBeNull();
+});
+
+it('never waits for a sign-in with an agent token, which replaces it', async () => {
+  setServerTokenOverride('obat_abc');
+  const {aiSetConfig, queue, settle, open} = await setup();
+  signIn('ana');
+  open();
+  await screen.findByDisplayValue('old');
+  lapse();
+  act(() => queue.save(withClaude({model: 'new'})));
+  await settle[0]('Agent tokens can’t change this');
+  expect(await screen.findByText('Agent tokens can’t change this')).toBeTruthy();
+  expect(screen.queryByText(waiting)).toBeNull();
   expect(aiSetConfig).toHaveBeenCalledTimes(1);
 });
 

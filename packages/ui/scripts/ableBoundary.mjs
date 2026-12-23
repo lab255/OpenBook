@@ -32,6 +32,38 @@ export function assertAbleBoundary(lane, graph, files) {
   }
 }
 
+/** Cuts `text` at each separator that is outside brackets and quotes. */
+function split(text, separators) {
+  const parts = [''];
+  let depth = 0;
+  let quote = '';
+  for (const char of text) {
+    if (quote) quote = char === quote ? '' : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if ('(['.includes(char)) depth++;
+    else if (')]'.includes(char)) depth--;
+    if (!depth && !quote && separators.includes(char)) parts.push('');
+    else parts[parts.length - 1] += char;
+  }
+  return parts;
+}
+
+/** Each outermost `:name(…)` or `@scope (…)`, as [name, what is inside]. */
+const groups = (text) => split(text.replace(/(:[\w-]+)?\(/g, (open) => `\0${open}`), '\0')
+  .map((part) => /^(:[\w-]+)?\(([^]*)\)[^)]*$/.exec(part)).filter(Boolean)
+  .map(([, name, inner]) => [name, inner.replaceAll('\0', '')]);
+
+/** Whether the element a selector styles is held to a class, id, attribute or tag. A bare
+ *  `:has()` holds it to nothing, so the browser watches every element, and any change
+ *  restyles the page. Earlier in a selector, as in `:has(> a) > .tip`, it is cheap. */
+function named(selector) {
+  const subject = split(selector.trim().replace(/\s*([>+~])\s*/g, '$1'), ' >+~').at(-1);
+  const inside = groups(subject);
+  const outside = inside.reduce((rest, [name, inner]) => rest.replace(`${name}(${inner})`, ''), subject);
+  return /[.#[&]|^[a-z]/i.test(outside)
+    || inside.some(([name, inner]) => /^:(?:is|where)$/.test(name) && split(inner, ',').every(named));
+}
+
 /** Checks the compiled styles of the Able controls: the build rewrites light-dark(), so
  *  reading the source shows neither mistake. @param {string} css */
 export function assertControlStyles(css) {
@@ -40,10 +72,13 @@ export function assertControlStyles(css) {
   if (css.includes('var(--lightningcss-') && !(has('(?:^|[^\\w ] *)\\.ob-able', 'light') && has('\\.dark \\.ob-able', 'dark'))) {
     throw new Error('Able colours have no scheme: set color-scheme on .ob-able and .dark .ob-able');
   }
-  // A bare `:has()` styles whatever holds the match, so the browser watches every element
-  // and any change restyles the page. Before a class, as in `:has(> a) > .tip`, it is cheap.
-  const bare = /(?:^|[{},;`"'])\s*:has\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*[{,]/;
-  if (bare.test(css) || /@scope[^{]*[\s,(]:has\(/.test(css)) throw new Error('Able styles contain a bare :has()');
+  for (const [, text] of css.matchAll(/([^{};]*:has\([^{};]*)\{/g)) {
+    const prelude = text.slice(text.lastIndexOf('`') + 1).trim();
+    if (prelude.startsWith('@') && !prelude.startsWith('@scope')) continue;
+    const selectors = prelude.startsWith('@') ? groups(prelude).flatMap(([, inner]) => split(inner, ',')) : split(prelude, ',');
+    const bare = selectors.find((selector) => selector.includes(':has(') && !named(selector));
+    if (bare) throw new Error(`Able styles contain a bare :has(): ${bare.trim()}`);
+  }
 }
 
 export function ableBoundary(lane) {

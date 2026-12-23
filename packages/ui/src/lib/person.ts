@@ -9,6 +9,8 @@ const present = (): string | null => {
 
 let known: string | null = null;
 let tracking = false;
+/** Off once the account service says it issues no identities: signing in won't bring one. */
+let expected = true;
 const listeners = new Set<(changed: boolean) => void>();
 const notify = (changed: boolean) => [...listeners].forEach((listener) => listener(changed));
 
@@ -20,6 +22,7 @@ export function trackPerson(): void {
   known = present();
   onIdentityChange(() => {
     const now = present();
+    if (now) expected = true;
     const changed = known !== null && now !== null && now !== known;
     known = now ?? known;
     notify(changed);
@@ -29,7 +32,14 @@ export function trackPerson(): void {
 /** Signed in a moment ago, and expected back. Someone who never signed in is not away. */
 export function isAway(): boolean {
   trackPerson();
-  return known !== null && present() === null;
+  return known !== null && expected && present() === null;
+}
+
+/** The account service issues no identities. The person is the same, but carries on as a guest. */
+export function identityUnavailable(): void {
+  trackPerson();
+  expected = false;
+  notify(false);
 }
 
 /** A deliberate sign-out or account switch. */

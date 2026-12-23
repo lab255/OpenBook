@@ -1,6 +1,6 @@
 /** Saves AI settings one at a time. The queue belongs to the library's client, not to the
  *  Settings screen, so closing and reopening Settings mid-save can't reorder two saves. */
-import type {AiConfig, AiProvider, AiProviderSettings, AiStatus, DataClient} from '@book.dev/sdk';
+import {getServerTokenOverride, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {isAway, watchPerson} from '@/lib/person';
@@ -77,9 +77,10 @@ class AiConfigQueue {
   /** A save is waiting for the person to sign in again. */
   held = false;
   private heldListeners = new Set<() => void>();
-  /** The server knows this computer as its owner's, so a save needs no sign-in. That
-   *  depends on how we reach it, so it holds for as long as the client does. */
-  private ownComputer = false;
+  /** The server takes saves from here without a sign-in: it knows this computer as its
+   *  owner's, or has accepted one. That depends on how we reach it, so it holds for as
+   *  long as the client does. */
+  private trusted = false;
   private resume = () => {};
 
   constructor(private client: DataClient) {}
@@ -109,11 +110,17 @@ class AiConfigQueue {
    *  is the same fact it checks before it accepts a save. */
   private async askOwnComputer(): Promise<void> {
     const info = await this.client.getInstanceInfo().catch(() => null);
-    if (info?.localOwner === true || info?.you.verifiedVia === 'local') this.ownComputer = true;
+    if (info?.localOwner === true || info?.you.verifiedVia === 'local') this.trusted = true;
   }
 
+  /** The token for a library on another computer. */
+  private get token(): string | null {
+    return this.client.connectionBaseUrl ? getServerTokenOverride() : null;
+  }
+
+  /** An agent token (`obat_`) replaces the sign-in, so signing in changes nothing. */
   private get needsSignIn(): boolean {
-    return isAway() && !this.ownComputer;
+    return isAway() && !this.trusted && !this.token?.startsWith('obat_');
   }
 
   /** Waits for a save in flight, and reads again if another began meanwhile: the answer
@@ -138,6 +145,7 @@ class AiConfigQueue {
     this.running = true;
     let sent: AiConfig | null = null;
     let left = false;
+    let refused: AiConfig | null = null;
     // What is waiting belongs to the person who left. It must not go out as someone else.
     const stopWatching = watchPerson((changed) => {
       if (changed) {
@@ -148,7 +156,8 @@ class AiConfigQueue {
       this.resume();
     });
     while (this.form) {
-      if (this.needsSignIn) {
+      // A server token may be enough, and only a save can tell. If it isn't, wait.
+      if (this.needsSignIn && (!this.token || this.form === refused)) {
         const back = new Promise<void>((resolve) => { this.resume = resolve; });
         await Promise.race([this.askOwnComputer(), back]);
         if (this.needsSignIn && this.form) {
@@ -160,6 +169,7 @@ class AiConfigQueue {
       this.setHeld(false);
       sent = this.form;
       left = false;
+      const signedOut = isAway();
       let accepted = false;
       let status: AiStatus | undefined;
       let error: string | undefined;
@@ -168,6 +178,7 @@ class AiConfigQueue {
         this.inFlight = this.client.aiSetConfig(sent);
         await this.inFlight;
         accepted = true;
+        this.trusted ||= signedOut;
         // Re-read the redacted config: neither new keys nor explicit-clear nulls
         // should be replayed by a later save.
         if (!left && !this.needsSignIn) status = await this.client.aiStatus();
@@ -183,6 +194,7 @@ class AiConfigQueue {
         continue; // Any form here is the new person's.
       }
       if (!accepted && this.needsSignIn) {
+        refused = sent;
         sent = null; // Refused for want of a sign-in, so it is waiting again.
         continue;
       }

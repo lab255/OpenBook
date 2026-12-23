@@ -2,6 +2,8 @@
 import {readFileSync} from 'node:fs';
 // @ts-expect-error -- Vitest runs in Node; the browser package omits Node ambient types.
 import {createRequire} from 'node:module';
+// @ts-expect-error -- Vitest runs in Node; the browser package omits Node ambient types.
+import {createHash} from 'node:crypto';
 import {act, cleanup, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 // Imported here so the hand-over below doesn't wait for a cold module.
@@ -71,4 +73,13 @@ it('takes every colour these controls read from OpenBook', () => {
   expect(colours.length).toBeGreaterThan(0);
   const missing = new Set(colours.filter((name) => !ours.includes(`${name}:`)));
   expect([...missing]).toEqual([]);
+});
+
+it('notices when Able changes the stylesheet we leave out', () => {
+  const able = createRequire(import.meta.url).resolve('@able.online/design/package.json').replace('package.json', '');
+  const core = createHash('sha256').update(readFileSync(`${able}dist/styles/core.css`)).digest('hex');
+  // Changed? Read Able's diff of core.css, copy any rule these controls need into
+  // ui/able/controls.css, then update both values together.
+  expect([JSON.parse(readFileSync(`${able}package.json`, 'utf8')).version, core])
+    .toEqual(['0.4.0', 'c139d308b5b68af8e4ddefac0122fce267d95cd12287821cabe9c6e889ba3920']);
 });

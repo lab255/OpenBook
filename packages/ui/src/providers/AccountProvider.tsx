@@ -13,7 +13,7 @@ import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabi
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
-import {personLeft, trackPerson} from '@/lib/person';
+import {identityUnavailable, personLeft, trackPerson} from '@/lib/person';
 
 /**
  * Signs the app in to account.book.pub via the deep-link flow and keeps the
@@ -728,6 +728,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           // can't recover here → surface re-auth.
           setIdentityIssuance(res.status === 'unconfigured' ? 'unconfigured' : 'unknown');
           setIdentityToken(null);
+          if (!__OB_SAFE_EXPORT_VIEWER__ && res.status === 'unconfigured') identityUnavailable();
           identityExpiryRef.current = null;
           setIdentityExpired(res.status !== 'unconfigured');
           return null;

@@ -3,8 +3,8 @@
 
    Able's core.css is left out on purpose. Its rules for textured pages start with a bare
    :has(), and with one of those in the document, every small change anywhere restyles
-   the whole page. The kit supplies the variables, and these are the only other rules
-   the controls need from it. */
+   the whole page. The kit supplies the variables, and the able.base and able.utilities
+   rules below are all the controls need from it. A test fails when Able changes core.css. */
 @import '@able.online/design/styles/react/SegmentedControl.css';
 @import '@able.online/design/styles/react/RadioGroup.css';
 @import '@able.online/design/styles/react/Radio.css';
@@ -16,6 +16,10 @@
     font: var(--able-text-body);
     letter-spacing: var(--able-text-body-tracking);
     font-variant-numeric: var(--able-numeric);
+  }
+  /* The box drawn beside the input is taller than the input, so Tab scrolls further. */
+  .ob-able input:focus-visible:not(label:hover input) {
+    scroll-margin-block: calc(var(--able-hit-target) + var(--able-space-md));
   }
 }
 @layer able.utilities {
