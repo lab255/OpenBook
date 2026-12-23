@@ -586,25 +586,25 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       }
       return;
     }
-    // Resolve database-bound kit charts to their series live, via this in-app
-    // client, and thread them through the projection. Nothing is written to the
-    // doc — a DB chart persists no snapshot, so viewing/presenting is write-free.
-    const encoded = encodeSnapshot(doc);
-    const dbSeries = await resolveDbChartSeries(client, encoded.blocks ?? []);
-    const computed = await computeExportCells(doc, dbSeries);
-    const snapshot = projectSnapshotForExport({
-      editorjs: {blocks: []},
-      values: [],
-      names: [],
-      editor: 'blocks',
-      blockdoc: encoded,
-    }, dbSeries, computed);
-    const base = safeFilename(title);
-    // Identity stamped into a single-page/deck export's source island (so a saved
-    // page re-imports onto its own id). Unsaved pages leave it blank — the island
-    // still round-trips the content losslessly.
-    const meta = {id: pageId};
     try {
+      // Resolve database-bound kit charts to their series live, via this in-app
+      // client, and thread them through the projection. Nothing is written to the
+      // doc — a DB chart persists no snapshot, so viewing/presenting is write-free.
+      const encoded = encodeSnapshot(doc);
+      const dbSeries = await resolveDbChartSeries(client, encoded.blocks ?? []);
+      const computed = await computeExportCells(doc, dbSeries);
+      const snapshot = projectSnapshotForExport({
+        editorjs: {blocks: []},
+        values: [],
+        names: [],
+        editor: 'blocks',
+        blockdoc: encoded,
+      }, dbSeries, computed);
+      const base = safeFilename(title);
+      // Identity stamped into a single-page/deck export's source island (so a saved
+      // page re-imports onto its own id). Unsaved pages leave it blank — the island
+      // still round-trips the content losslessly.
+      const meta = {id: pageId};
       if (kind === 'md') {
         // Resolve image assets (assetId → data-URI) up front so every renderer
         // embeds the picture rather than a dangling reference. Markdown has no
@@ -702,6 +702,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       }
     } catch (e) {
       console.error('BlockPageDocument: export failed:', e);
+      showToast({message: t('backup.exportFailed', {error: e instanceof Error ? e.message : String(e)})});
     }
   };
 
@@ -732,8 +733,12 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   recoveryRef.current = {
     exportLocal: async () => {
       if (!doc) return;
-      const snapshot = await projectBlockPageSnapshot(doc, lastSnapshot.current ?? {editorjs: {blocks: []}, values: [], names: []});
-      downloadText(`${safeFilename(title)}-local-copy.json`, JSON.stringify(snapshot, null, 2), 'application/json');
+      try {
+        const snapshot = await projectBlockPageSnapshot(doc, lastSnapshot.current ?? {editorjs: {blocks: []}, values: [], names: []}, 'export');
+        downloadText(`${safeFilename(title)}-local-copy.json`, JSON.stringify(snapshot, null, 2), 'application/json');
+      } catch (error) {
+        showToast({message: t('backup.exportFailed', {error: error instanceof Error ? error.message : String(error)})});
+      }
     },
     reload: async () => {
       if (!pageId || !doc) return;
