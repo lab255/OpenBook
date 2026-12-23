@@ -218,10 +218,15 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
         process.stdin.pause();
       });
   };
-  let signalled = false;
+  let firstSignalAt: number | undefined;
   const onSignal = (signal: NodeJS.Signals): void => {
-    if (signalled) process.exit(signal === 'SIGINT' ? 130 : 143);
-    signalled = true;
+    const now = performance.now();
+    if (firstSignalAt !== undefined) {
+      // npm can forward the same Ctrl-C that the terminal already delivered.
+      if (now - firstSignalAt < 500) return;
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    }
+    firstSignalAt = now;
     shutdown();
   };
   process.on('SIGINT', onSignal);
