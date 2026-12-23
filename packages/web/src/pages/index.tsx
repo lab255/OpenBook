@@ -1,3 +1,4 @@
+import AppShell from '@/components/AppShell';
 import {useEffect, useMemo, useState} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
@@ -388,3 +389,5 @@ export default function Home(props: Partial<HomeProps> = {}) {
   }
   return <WorkspaceHome {...props} />;
 }
+
+Home.Shell = AppShell;
