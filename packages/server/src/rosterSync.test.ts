@@ -10,9 +10,6 @@
  * {@link RosterFetcher}.
  */
 
-import {rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import type {LibraryRoster, Member} from '@book.dev/sdk';
 import {PgliteDb} from './db';
@@ -43,8 +40,6 @@ const ISS = 'https://account.book.pub'; // the default emailAuthority
 const sub = (s: string): string => `${ISS}#${s}`;
 
 let store: PageStore;
-let dir: string;
-let seq = 0;
 
 /** A controllable mock of `GET /api/libraries/:id/roster`. */
 let next: LibraryRoster | Error;
@@ -66,10 +61,7 @@ const byEmail = (rows: Member[], email: string) => rows.find((m) => m.email === 
 const bySubject = (rows: Member[], s: string) => rows.find((m) => m.subject === s);
 
 beforeEach(async () => {
-  seq += 1;
-  dir = join(tmpdir(), `ob-roster-sync-${process.pid}-${seq}`);
-  rmSync(dir, {recursive: true, force: true});
-  store = new PageStore(await PgliteDb.create(dir));
+  store = new PageStore(await PgliteDb.create('memory://'));
   await store.migrate();
   next = {libraryId: 'ws1', members: []};
   fetchCalls = 0;
@@ -77,7 +69,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await store.close();
-  rmSync(dir, {recursive: true, force: true});
 });
 
 describe('syncNow — binding + upsert/update/remove', () => {
