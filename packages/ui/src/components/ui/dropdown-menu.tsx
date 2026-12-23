@@ -1,4 +1,4 @@
-import { withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
+import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import {APP_BUTTON_ROW} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
@@ -15,7 +15,7 @@ import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
 
-const DropdownMenu = DropdownMenuPrimitive.Root
+const DropdownMenu = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Root : withMenuRoot(DropdownMenuPrimitive.Root)
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 

@@ -63,12 +63,13 @@ describe('meeting management', () => {
   it('requires destructive confirmation and supports cancellation', async () => {
     const {block} = harness(); openMenu();
     await act(async () => fireEvent.click(screen.getByRole('menuitem', {name: 'Delete transcript'})));
-    expect(screen.getByRole('dialog').textContent).toContain('Audio, summary and notes are kept');
+    expect((await screen.findByRole('dialog')).textContent).toContain('Audio, summary and notes are kept');
     await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Cancel'})));
     expect(blockProp(block, 'transcript')).toEqual(transcript);
     openMenu();
     await act(async () => fireEvent.click(screen.getByRole('menuitem', {name: 'Delete transcript'})));
-    await act(async () => fireEvent.click(screen.getByRole('button', {name: 'Delete transcript'})));
+    const confirm = await screen.findByRole('button', {name: 'Delete transcript'});
+    await act(async () => fireEvent.click(confirm));
     expect(blockProp(block, 'transcript')).toEqual([]);
   });
   it('shows only export and copy in read-only mode', () => {
@@ -104,7 +105,7 @@ describe('meeting management', () => {
     harness(false, false, pending ? [{id: 'pending', phase: 'transcribing', busy: true, audio}] : []);
     openMenu();
     await act(async () => fireEvent.click(screen.getByRole('menuitem', {name: 'Delete transcript'})));
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Delete transcript?');
     expect(dialog.textContent?.includes('Transcription still in progress may add new text.')).toBe(pending);
   });

@@ -1,4 +1,3 @@
-import {focusPanelOnTouch, touchPointer} from '@/components/ui/dialog-focus';
 import {inputVariants} from '@/components/ui/input';
 import {chipBgVar, chipFgVar} from '@/lib/dataColorVars';
 import React, {useEffect, useState} from 'react';
@@ -290,7 +289,7 @@ const NewFieldDialog: React.FC<{
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent size="sm" data-form-new-field-dialog {...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {onOpenAutoFocus: focusPanelOnTouch})}>
+      <DialogContent size="sm" data-form-new-field-dialog>
         <DialogHeader>
           <DialogTitle>{t('database.formView.newFieldTitle')}</DialogTitle>
           <DialogDescription>{t('database.formView.newFieldDescription')}</DialogDescription>
@@ -298,7 +297,7 @@ const NewFieldDialog: React.FC<{
         <label>
           <span className="mb-1 block text-sm font-medium">{t('database.formView.name')}</span>
           <input
-            autoFocus={__OB_SAFE_EXPORT_VIEWER__ || !touchPointer()}
+            autoFocus
             value={name}
             onChange={(event) => {
               setName(event.target.value);

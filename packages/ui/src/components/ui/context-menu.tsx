@@ -1,4 +1,4 @@
-import { withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
+import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
@@ -16,7 +16,7 @@ const PANEL = VIEWER ? "" : "relative isolate"
 const EDGE = VIEWER ? undefined : 10
 const GLIDE = VIEWER ? null : <FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />
 
-const ContextMenu = ContextMenuPrimitive.Root
+const ContextMenu = __OB_SAFE_EXPORT_VIEWER__ ? ContextMenuPrimitive.Root : withMenuRoot(ContextMenuPrimitive.Root)
 
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 

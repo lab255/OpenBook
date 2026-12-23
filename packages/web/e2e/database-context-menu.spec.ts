@@ -257,6 +257,10 @@ test('context menu focus handoff to rename, icon picker and block settings', {ta
     await page.getByRole('menuitem', {name, exact: true}).click();
     await expect(page.getByRole('menu')).toHaveCount(0);
   };
+  await newPage(request, 'Focus handoff', {
+    editor: 'blocks', blockdoc: {blocks: [{id: 'toggle', type: 'toggle', props: {label: 'Toggle'}}]},
+    editorjs: {blocks: []}, values: [], names: [],
+  });
   await page.goto(`/?page=${await seed(request)}`);
   const column = page.getByRole('button', {name: 'Add column'});
   await column.focus();
@@ -265,11 +269,8 @@ test('context menu focus handoff to rename, icon picker and block settings', {ta
   await expect(page.getByRole('textbox', {name: 'Rename view'})).toBeFocused();
   await page.keyboard.press('Escape');
 
-  const id = await newPage(request, 'Focus handoff', {
-    editor: 'blocks', blockdoc: {blocks: [{id: 'toggle', type: 'toggle', props: {label: 'Toggle'}}]},
-    editorjs: {blocks: []}, values: [], names: [],
-  });
-  await page.goto(`/?page=${id}`);
+  await page.getByRole('treeitem').filter({hasText: 'Focus handoff'}).click();
+  await expect(page.getByRole('region', {name: 'Focus handoff'})).toBeVisible();
   await page.getByRole('button', {name: 'Change page icon'}).click({button: 'right'});
   await choose('Change icon…');
   await expect(page.getByRole('textbox', {name: 'Search emoji'})).toBeFocused();
