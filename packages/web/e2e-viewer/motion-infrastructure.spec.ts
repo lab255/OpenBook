@@ -12,7 +12,11 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
   // can still be parsing that script when a fixed server delay runs out.
   let finishEntrance!: () => void;
   const entrance = new Promise<void>(resolve => { finishEntrance = resolve; });
-  await page.exposeFunction('ff6Entered', finishEntrance);
+  let entered = false;
+  await page.exposeFunction('ff6Entered', () => {
+    entered = true;
+    finishEntrance();
+  });
   const server = createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.write(html.slice(0, split));
@@ -66,7 +70,9 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
       }
       requestAnimationFrame(frame);
     });
-    await page.goto(`http://127.0.0.1:${address.port}`);
+    await page.goto(`http://127.0.0.1:${address.port}`, {waitUntil: 'commit'});
+    await expect.poll(() => entered, 'Missing ob-entrance animationend on the static FF-6 block').toBe(true);
+    await page.waitForLoadState('load');
     const button = page.getByRole('button', {name: 'Move fixture'});
     await expect(button).toBeVisible();
     await page.waitForTimeout(100);
