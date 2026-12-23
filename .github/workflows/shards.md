@@ -8,7 +8,8 @@ For mixed groups the normal list prints first, then the large list.
 For trashScale the listing prints individual cases. The routes group
 takes both 10,000-row fixtures (12 cases). Scale runs the complement
 (14 cases). Each fixture keeps its own setup, six operations and teardown.
-Agents also runs trashSparse and trashSmallOperation.
+Mirror also runs trashSparse, trashSmallOperation and trashBulk.
+Collaboration durability takes trashDominated, autoExpiry and migrations.
 
 | Configuration | Old distinct files | New | Membership |
 | --- | ---: | ---: | --- |
@@ -27,7 +28,10 @@ and normal pageJsonShapes) still gate. Only pageRevisionCost,
 pageRevisionDecodeCost and revisionScale on PGlite are left to nightly
 verify, whose recursive server test already includes them.
 
-Verify, SDK, app and MCP keep their package commands. The other server
+Verify, SDK, app and MCP keep their package commands. Run
+`node .github/workflows/package-tests.mjs --check` to check pnpm workspace
+membership against those filters and the three separately sharded packages.
+New packages with test scripts or conventional test files need a PR job. The other server
 gates, P1, Chromatic and Lean retain their selectors. New normal server
 files must be assigned explicitly (checked against the original tree in
 the scale job). Vitest discovers new UI and PG files and the browser split
@@ -50,15 +54,29 @@ prepare and release jobs took 9 and 12 seconds.
 
 The reference PR combines those main jobs with P1 and Chromatic from PR run
 51296732314. It excludes path-dependent Lean and release. The resulting
-baseline is 95.6 runner-minutes and 16.3 minutes elapsed. PR runs 51332566848 and 51332566660 measured
-92.2 runner-minutes and 433 seconds elapsed. Scale took 425 seconds,
-including 281 for trashScale, 45 for trashSparse, 43 for trashSmallOperation
-and 23 for trashBatchIdentity. Moving 96 seconds of trashScale to routes
-and the two smaller performance suites to agents projects roughly 245,
-252 and 266 seconds for scale, routes and agents respectively, including
-a few seconds for the extra Vitest starts. No new runners are needed.
+baseline is 95.6 runner-minutes and 16.3 minutes elapsed.
 
-P1 took 274 seconds. The Playwright reports show all 71 P1 test IDs in the
-full suite. P1 used 402 test-seconds across two workers and finished 30
-seconds after the last full shard. Replaying this schedule puts the last
-test at 366 seconds and the merged report at 383 seconds.
+## Server timing after review
+
+PR runs 51332566848 and 51335481120 and their access runs 51332566660
+and 51335481105 supplied the following job seconds. The first run predates
+the trashScale split. Estimates transfer the measured file costs between
+jobs, allowing for the slower of the two samples.
+
+| Job | First | Second | Estimated slow run |
+| --- | ---: | ---: | ---: |
+| Revisions | 231 | 431 | 261 |
+| Collaboration durability | 62 | 58 | 232 |
+| Mirror | 99 | 115 | 221 |
+| Writes | 237 | 289 | 276 |
+| Scale | 425 | 146 | 245 |
+| Access agents | 178 | 323 | 255 |
+| Access routes | 151 | 289 | 264 |
+
+The server matrix allows 13 minutes for the 431-second maximum and access
+allows 10 minutes for 323 seconds. Mirror and collaboration each allow
+8 minutes for the extra files. All limits cover at least 1.8 times the
+observed job durations in these runs. No runner was added.
+
+P1 took 274 and 368 seconds. In the first run all 71 P1 test IDs also ran
+in the full suite, which finished 30 seconds before P1.
