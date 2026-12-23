@@ -10,12 +10,6 @@ on:
 permissions:
   contents: read # for checkout
 
-# Hold the group through approval AND both publish jobs. A push replaces
-# only the pending workflow. Reject a stale approval to let its successor plan.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   # Ungated dry run: would the commits on main cut a release at all?
   # Reviewers are only asked to approve when the answer is yes, so routine
@@ -71,9 +65,8 @@ jobs:
   # publish are irreversible — so a secrets-less run must die HERE, not in
   # publish-tauri after `release` has tagged vX.Y.Z and `publish-npm` has
   # shipped the libraries (which would leave a GitHub release with ZERO desktop
-  # artifacts). The secret lives in the `publish` environment (alongside the
-  # APPLE_* secrets), which the `release` job's own `release` environment cannot
-  # read — hence a separate job that opts into `publish`, mirroring how
+  # artifacts). The signing key lives in the `publish` environment, which
+  # the tagging job cannot read. This preflight uses `publish`, mirroring how
   # publish-tauri/publish-npm read it. Friction check (2026-07-04): `publish`
   # has NO required reviewers and NO wait timer — only a deployment branch
   # policy (`main` + `v*` tags) that this main-triggered run already satisfies
@@ -118,10 +111,19 @@ jobs:
   # public libraries (@book.dev/sdk + @book.dev/ui); the rest stay private.
   release:
     name: Release v${{ needs.plan.outputs.version }} (on approval)
-    # `preflight` gates the tag: nothing irreversible happens on a run whose
-    # desktop legs are doomed by a missing signing secret.
+    # DEPLOY_KEY lives in the protected release environment. Keep its reviewer
+    # check on the job that consumes it. A separate approval job alone cannot
+    # authorize this job to read the key.
     needs: [plan, preflight]
-    if: needs.plan.outputs.new_release == 'true'
+    if: success() && needs.plan.outputs.new_release == 'true' && needs.preflight.result == 'success'
+    # New pushes can plan and preflight while approval is outstanding. Only
+    # the pending slot is replaceable. An approval already holding this group
+    # may need rejection. Never cancel a job that could be pushing a tag.
+    # Closely spaced approvals serialize and recheck main before tagging.
+    # Both publishers (including reruns) use the original tag outside the group.
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -135,7 +137,7 @@ jobs:
         with:
           # Push the version-bump commit + tag over SSH as a write-enabled deploy
           # key (public half: Settings → Deploy keys, "Allow write access"; private
-          # half: the DEPLOY_KEY repo secret) instead of the ephemeral GITHUB_TOKEN.
+          # half: the DEPLOY_KEY release environment secret) instead of the ephemeral GITHUB_TOKEN.
           # persist-credentials keeps the key wired up for nx release's `git push`.
           # Pattern: opengovsg/FormSG#9661 + #9662.
           ssh-key: ${{ secrets.DEPLOY_KEY }}
