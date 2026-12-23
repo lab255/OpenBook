@@ -70,6 +70,7 @@ export const PageHeader: React.FC<{
 }> = ({title, icon, pageId, readOnly = false, onTitleChange, onIconChange, onTitleActiveChange, onLeaveToEditor, focusRef}) => {
   const {t} = useTranslation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const iconButtonId = React.useId();
   const iconPickerWrapRef = useRef<HTMLSpanElement>(null);
 
   const openIconPicker = useCallback(() => {
@@ -135,6 +136,7 @@ export const PageHeader: React.FC<{
           <ContextMenuTrigger asChild onContextMenu={(event) => event.stopPropagation()}>
             <span ref={iconPickerWrapRef} className="contents">
               <IconPicker
+                id={iconButtonId}
                 value={icon}
                 onPick={(emoji) => onIconChange?.(emoji)}
                 ariaLabel={t('page.changeIcon')}

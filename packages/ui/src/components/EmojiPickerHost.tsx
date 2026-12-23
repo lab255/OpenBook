@@ -1,4 +1,4 @@
-import {Suspense, lazy, useSyncExternalStore} from 'react';
+import {Suspense, lazy, useMemo, useSyncExternalStore} from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import {DismissableLayerBranch} from '@radix-ui/react-dismissable-layer';
 import {emojiPicker} from '@/lib/emojiPicker';
@@ -15,12 +15,14 @@ const LazyGrid = lazy(loadEmojiGrid);
  * loaded on demand once the user approaches an icon button.
  */
 export default function EmojiPickerHost() {
-  const EmojiGrid = readyGrid ?? LazyGrid;
   const {open, anchor, value, onPick} = useSyncExternalStore(
     emojiPicker.subscribe,
     emojiPicker.getState,
     emojiPicker.getState,
   );
+
+  // Choose once per open. Finishing a preload must not replace a live search.
+  const EmojiGrid = useMemo(() => (open && readyGrid) || LazyGrid, [open]);
 
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={(o) => !o && emojiPicker.close()}>
@@ -50,7 +52,9 @@ export default function EmojiPickerHost() {
                 // restore. Leave focus alone if the user moved to another control.
                 event.preventDefault();
                 if (document.activeElement === document.body && !emojiPicker.getState().open) {
-                  anchor?.trigger?.focus({preventScroll: true});
+                  const trigger = anchor?.trigger;
+                  const target = trigger?.isConnected ? trigger : trigger?.id && document.getElementById(trigger.id);
+                  if (target) target.focus({preventScroll: true});
                 }
               }}
               align="start"

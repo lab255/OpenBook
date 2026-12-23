@@ -50,17 +50,24 @@ const APPEARANCE_KEY = 'openbook.appearance';
 // Legacy: the palette id used to live alone under this key (pre-parametric).
 const LEGACY_THEME_ID_KEY = 'openbook.theme';
 
+function readSetting(key: string): string | null {
+  try {
+    return typeof window === 'undefined' ? null : localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** Read the persisted appearance, merged over defaults, migrating the legacy
  *  single-theme key when the new shape hasn't been written yet. */
 function readStoredAppearance(): AppearanceOptions {
-  if (typeof window === 'undefined') return DEFAULT_APPEARANCE;
   try {
-    const raw = localStorage.getItem(APPEARANCE_KEY);
+    const raw = readSetting(APPEARANCE_KEY);
     if (raw) return {...DEFAULT_APPEARANCE, ...normalizeAppearance(JSON.parse(raw) as Record<string, unknown>)};
   } catch {
     // fall through to the legacy/default path
   }
-  const legacy = localStorage.getItem(LEGACY_THEME_ID_KEY);
+  const legacy = readSetting(LEGACY_THEME_ID_KEY);
   return legacy ? {...DEFAULT_APPEARANCE, themeId: legacy} : DEFAULT_APPEARANCE;
 }
 
@@ -85,12 +92,14 @@ export function ThemeProvider({
 }: ThemeProviderProps) {
   useAppStates();
   const [mode, setMode] = React.useState<ColorMode>(() => {
-    return ((typeof window !== 'undefined' && localStorage.getItem(storageKey)) || defaultColorMode) as ColorScheme;
+    const saved = readSetting(storageKey);
+    if (saved === null) return defaultColorMode;
+    return saved === 'dark' || saved === 'light' ? saved : 'system';
   });
   const [colorScheme, setColorScheme] = React.useState<ColorScheme>(getSystemColorScheme);
   const [appearance, setAppearanceState] = React.useState<AppearanceOptions>(readStoredAppearance);
 
-  const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : (mode as ColorScheme);
+  const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : mode;
 
   const able = useAbleAppearance(resolvedScheme);
   const theme = getTheme(appearance.themeId);
@@ -163,7 +172,11 @@ export function ThemeProvider({
     mode,
     colorScheme: resolvedScheme,
     setMode: (theme: ColorMode) => {
-      localStorage.setItem(storageKey, theme);
+      try {
+        localStorage.setItem(storageKey, theme);
+      } catch {
+        // The choice still applies for this session when storage is blocked.
+      }
       setMode(theme);
     },
     appearance,
