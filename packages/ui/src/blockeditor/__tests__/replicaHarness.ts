@@ -60,6 +60,12 @@ export function assertStructure(blocks: BlockJSON[], expectedDuplicates: Record<
   walk(blocks);
 }
 
+// Millions of successful primitive checks in the move corpus. Construct
+// the matcher and its diagnostics only on a mismatch.
+function checkValue(actual: unknown, expected: unknown, message?: string): void {
+  if (!Object.is(actual, expected)) expect(actual, message).toBe(expected);
+}
+
 /** A projection may resolve a move identity, but must retain every raw live ID. */
 export function assertNoHiddenLiveIds(doc: Y.Doc): void {
   const visible = new Map<string, BlockJSON>();
@@ -69,10 +75,11 @@ export function assertNoHiddenLiveIds(doc: Y.Doc): void {
   const view = resolvedBlocks(doc);
   const visitRaw = (list: Y.Array<unknown>): void => {
     for (const b of list) if (b instanceof Y.Map) {
-      expect(visible.has(String(b.get('id'))), `live family ${b.get('id')} has no original-ID holder`).toBe(true);
-      expect(view.id(view.node(String(b.get('id')))!), 'original lookup addresses its canonical holder').toBe(String(b.get('id')));
+      const id = String(b.get('id'));
+      if (!visible.has(id)) throw new Error(`live family ${id} has no original-ID holder`);
+      checkValue(view.id(view.node(id)!), id, 'original lookup addresses its canonical holder');
       const projected = visible.get(view.id(b));
-      expect(projected, `live raw block ${b.get('id')} disappeared`).toBeDefined();
+      if (!projected) throw new Error(`live raw block ${id} disappeared`);
       // TBL-8 deterministic concurrent creation (including legacy IDs) is one logical cell.
       // No ordinary block or moved cell is exempt from content preservation.
       const equivalentCreation = b.get('_c') !== false && (b.get('_c') === true || /.+:(?:split|row|col):.+:.+/.test(String(b.get('id')))) && b.get('type') === 'cell' && list.toArray().some(other =>
@@ -80,9 +87,9 @@ export function assertNoHiddenLiveIds(doc: Y.Doc): void {
       if (rawIds.has(view.id(b))) expect(equivalentCreation, 'only deliberate constituent creation can share a projected ID').toBe(true);
       rawIds.add(view.id(b));
       if (!equivalentCreation) {
-        expect(projected!.type).toBe(b.get('type'));
+        checkValue(projected.type, b.get('type'));
         const text = b.get('text');
-        if (text instanceof Y.Text) expect(projected!.text?.map(run => run.t).join('') ?? '').toBe(text.toString());
+        if (text instanceof Y.Text) checkValue(projected.text?.map(run => run.t).join('') ?? '', text.toString());
       }
       const children = b.get('children'); if (children instanceof Y.Array) visitRaw(children);
     }

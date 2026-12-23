@@ -1,4 +1,4 @@
-import {beforeAll, describe, it, expect} from 'vitest';
+import {beforeAll, describe, it, expect, vi} from 'vitest';
 import type {PageSnapshot} from '@book.dev/sdk';
 import {createDoc, decodeSnapshot, encodeSnapshot, type NewBlock} from '../../blockeditor/model';
 import {projectSnapshotForExport} from '../../blockeditor/exportBlocks';
@@ -33,19 +33,27 @@ const DOC: NewBlock[] = [
   {type: 'callout', text: [{t: 'Tip'}], props: {variant: 'success'}},
 ];
 
+// These finite fixture expressions test values. Host scheduling must not
+// consume the sandbox's Date.now() evaluation budget between cells.
+async function resolveCells(doc: ReturnType<typeof createDoc>) {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try { return await computeExportCells(doc); }
+  finally { clock.mockRestore(); doc.destroy(); }
+}
+
 let preparedBlockSnapshot: PageSnapshot;
 
 beforeAll(async () => {
   const doc = createDoc(DOC);
   const raw = {editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)} as never;
-  preparedBlockSnapshot = projectSnapshotForExport(raw, undefined, await computeExportCells(doc));
+  preparedBlockSnapshot = projectSnapshotForExport(raw, undefined, await resolveCells(doc));
 });
 
 const blockSnapshot = (): PageSnapshot => preparedBlockSnapshot;
 
 const authoritativeSnapshot = async (raw: PageSnapshot): Promise<PageSnapshot> => {
   const doc = decodeSnapshot(raw.blockdoc as never);
-  return projectSnapshotForExport(raw, undefined, await computeExportCells(doc));
+  return projectSnapshotForExport(raw, undefined, await resolveCells(doc));
 };
 
 describe('reactive export from a block document', () => {
