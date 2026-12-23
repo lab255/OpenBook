@@ -93,7 +93,7 @@ jobs:
       # Full suite INCLUDING @flaky (no --grep-invert) — this is the whole point
       # of the nightly run: monitor the quarantined specs.
       - name: Run Playwright e2e (shard ${{ matrix.shard }}/4)
-        run: pnpm --filter @book.dev/web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=blob
+        run: pnpm --dir packages/web exec playwright test --shard=${{ matrix.shard }}/4 --reporter=blob,list,github
 
       # Blob reports are merge-able; sharding names each file uniquely
       # (report-<shard>.zip), so merge-multiple in `nightly-report` won't collide.

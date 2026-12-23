@@ -12,7 +12,7 @@ const manual = new Set([
 const ci = readFileSync(new URL('./ci.yml', import.meta.url), 'utf8');
 const covered = new Set();
 for (const line of ci.split('\n')) {
-  const run = line.match(/^\s*(?:run: )?pnpm --filter @book\.dev\/web exec playwright test (.*)$/);
+  const run = line.match(/^\s*(?:run: )?pnpm --dir packages\/web exec playwright test (.*)$/);
   if (!run) continue;
   const config = run[1].match(/(?:^|\s)(?:-c|--config)[ =](\S+)/);
   covered.add('packages/web/' + (config?.[1] ?? 'playwright.config.ts'));

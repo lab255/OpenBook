@@ -368,12 +368,14 @@ jobs:
       # Exclude @flaky from the gating full-suite: a demonstrated flake (T1
       # contract) must never red `main`. Those quarantined specs are still
       # monitored nightly (nightly-e2e.yml runs the full suite INCLUDING @flaky).
+      # Explicit list keeps failures in the log alongside GitHub annotations.
+      # The custom summary reporter suppresses Playwright's automatic console reporter.
       - name: Run Playwright e2e (shard ${{ matrix.shard }}/5)
         env:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
         run: |
           node .github/workflows/browser-shard.mjs ${{ matrix.shard }} "$RUNNER_TEMP/specs.txt"
-          pnpm --filter @book.dev/web exec playwright test --grep-invert @flaky --test-list="$RUNNER_TEMP/specs.txt" --reporter=blob,../../.github/workflows/first-screen.mjs
+          pnpm --dir packages/web exec playwright test --grep-invert @flaky --test-list="$RUNNER_TEMP/specs.txt" --reporter=blob,list,github,../../.github/workflows/first-screen.mjs
 
       - name: Upload blob report
         if: always()
@@ -454,7 +456,7 @@ jobs:
           CHROMATIC_PROJECT_TOKEN: ''
         run: |
           pnpm --filter @book.dev/ui exec vitest run scripts/exportParityFixtures.test.ts scripts/motionFixture.test.ts scripts/controlPolishFixture.test.tsx
-          pnpm --filter @book.dev/web exec playwright test -c playwright.viewer.config.ts --retries=0 --reporter=github
+          pnpm --dir packages/web exec playwright test -c playwright.viewer.config.ts --retries=0 --reporter=github
       # Skipped automatically when the token secret isn't set.
       - name: Chromatic visual diffs
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
