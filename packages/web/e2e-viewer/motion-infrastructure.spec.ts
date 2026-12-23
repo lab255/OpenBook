@@ -8,10 +8,15 @@ import {resolve} from 'node:path';
 test('FF-6 single entrance and state spring in the same exported file', async ({page}) => {
   const html = readFileSync(resolve('e2e-viewer/generated/motion.html'), 'utf8');
   const split = html.lastIndexOf('<script>');
+  // The stylesheet arrives with the viewer. On a loaded machine the browser
+  // can still be parsing that script when a fixed server delay runs out.
+  let finishEntrance!: () => void;
+  const entrance = new Promise<void>(resolve => { finishEntrance = resolve; });
+  await page.exposeFunction('ff6Entered', finishEntrance);
   const server = createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.write(html.slice(0, split));
-    setTimeout(() => res.end(html.slice(split)), 650);
+    void entrance.then(() => res.end(html.slice(split)));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -30,6 +35,11 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
       document.addEventListener('animationstart', event => {
         if ((event.target as Element).matches(':is(.ob-plugin-block, button)[data-block-type="ff6/fixture"]')) entrances.push(event.animationName);
       });
+      document.addEventListener('animationend', event => {
+        if (event.animationName === 'ob-entrance' && (event.target as Element).matches('.ob-plugin-block[data-block-type="ff6/fixture"]')) {
+          void (window as unknown as {ff6Entered(): Promise<void>}).ff6Entered();
+        }
+      });
       let previous: {node: Element; sample: Sample} | undefined;
       function frame(t: number) {
         const node = document.querySelector(':is(.ob-plugin-block, button)[data-block-type="ff6/fixture"]');
@@ -37,10 +47,17 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
           const rect = node.getBoundingClientRect();
           const style = getComputedStyle(node);
           const sample = {t: Math.round(t * 10) / 10, phase: document.documentElement.hasAttribute('data-ob-hydrated') ? 'hydrated' : 'static', x: rect.x, y: rect.y, opacity: Number(style.opacity), transform: style.transform};
-          // Fail loudly on the Tailwind translate-property hazard. Never infer
-          // stationary geometry from transform:none; use the rect samples.
-          if (previous?.node === node && previous.sample.phase === sample.phase && (Math.abs(previous.sample.x - sample.x) > .1 || Math.abs(previous.sample.y - sample.y) > .1) && ['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(style.transform)) {
-            violations.push('rect moved while transform is none/identity');
+          // A final frame can legitimately move back to identity. Check that
+          // the transform delta explains the entire movement, including then.
+          // An independent Tailwind translate would change only the rect.
+          if (previous?.node === node && previous.sample.phase === sample.phase) {
+            const matrix = (value: string) => new DOMMatrixReadOnly(value === 'none' ? undefined : value);
+            const from = matrix(previous.sample.transform);
+            const to = matrix(sample.transform);
+            if (Math.abs(sample.x - previous.sample.x - (to.e - from.e)) > .1 ||
+                Math.abs(sample.y - previous.sample.y - (to.f - from.f)) > .1) {
+              violations.push('rect movement differs from transform change');
+            }
           }
           trace.push(sample);
           previous = {node, sample};
@@ -61,7 +78,7 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
       const win = window as unknown as {ff6Trace: {t: number; phase: string; x: number; y: number; opacity: number; transform: string}[]; ff6Entrances: string[]; ff6Violations: string[]};
       return {trace: win.ff6Trace, entrances: win.ff6Entrances, violations: win.ff6Violations};
     });
-    console.log('METHOD: per-rAF getBoundingClientRect + computed opacity/transform; identity-transform/rect-motion self-check enabled.\n' + JSON.stringify(evidence));
+    console.log('METHOD: per-rAF getBoundingClientRect + computed opacity/transform; transform/rect delta self-check enabled.\n' + JSON.stringify(evidence));
     expect(errors).toEqual([]);
     expect(evidence.violations).toEqual([]);
     expect(evidence.entrances).toEqual(['ob-entrance']);
@@ -74,6 +91,7 @@ test('FF-6 single entrance and state spring in the same exported file', async ({
     expect(spring.every(s => s.opacity === 1)).toBe(true);
     expect(spring.some(s => s.x > before!.x + 1 && s.x < after!.x - 1)).toBe(true);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });

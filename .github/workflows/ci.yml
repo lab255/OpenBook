@@ -21,6 +21,7 @@ jobs:
       - name: Guard — no committed private-key material
         run: bash scripts/check-no-private-keys.sh
       - uses: ./.github/workflows/setup
+      - run: node .github/workflows/check-playwright.mjs
       # UI build already builds the viewer. Tar preserves executable modes.
       - run: pnpm run build:libs
       - run: >-
@@ -369,12 +370,14 @@ jobs:
       # Exclude @flaky from the gating full-suite: a demonstrated flake (T1
       # contract) must never red `main`. Those quarantined specs are still
       # monitored nightly (nightly-e2e.yml runs the full suite INCLUDING @flaky).
+      # Explicit list keeps failures in the log alongside GitHub annotations.
+      # The custom summary reporter suppresses Playwright's automatic console reporter.
       - name: Run Playwright e2e (shard ${{ matrix.shard }}/5)
         env:
           PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.shard }}.zip
         run: |
           node .github/workflows/browser-shard.mjs ${{ matrix.shard }} "$RUNNER_TEMP/specs.txt"
-          pnpm --filter @book.dev/web exec playwright test --grep-invert @flaky --test-list="$RUNNER_TEMP/specs.txt" --reporter=blob,../../.github/workflows/first-screen.mjs
+          pnpm --dir packages/web exec playwright test --grep-invert @flaky --test-list="$RUNNER_TEMP/specs.txt" --reporter=blob,list,github,../../.github/workflows/first-screen.mjs
 
       - name: Upload blob report
         if: always()
@@ -448,8 +451,14 @@ jobs:
       - name: Install Playwright OS deps
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @book.dev/web exec playwright install-deps chromium
-      - name: Verify offline folder and standalone exports
-        run: pnpm --filter @book.dev/web exec playwright test -c playwright.viewer.config.ts bookfolder-runtime.spec.ts viewer-bundle.spec.ts --retries=0 --reporter=github
+      # File-based tests share Chromium here, outside the web server shards.
+      - name: Verify offline exports and viewer interactions
+        env:
+          FF7C_CAPTURE_PHASE: after
+          CHROMATIC_PROJECT_TOKEN: ''
+        run: |
+          pnpm --filter @book.dev/ui exec vitest run scripts/exportParityFixtures.test.ts scripts/motionFixture.test.ts scripts/controlPolishFixture.test.tsx
+          pnpm --dir packages/web exec playwright test -c playwright.viewer.config.ts --retries=0 --reporter=github
       # Skipped automatically when the token secret isn't set.
       - name: Chromatic visual diffs
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
