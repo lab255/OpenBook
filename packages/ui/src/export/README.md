@@ -33,15 +33,26 @@ documents). Those ride a fourth layer:
    contract island-first import uses. See the module doc in sdk `island.ts`.
 
 HTML artifacts render through `SandboxedHtml` (opaque-origin `<iframe srcdoc>`,
-canonical `SANDBOX_FLAGS`, never `allow-same-origin`). In a standalone export
-the viewer additionally provides `EXPORT_ARTIFACT_CSP` (via `SandboxCspContext`),
-which closes every passive/scripted **sub-resource load** (fetch/XHR/beacon,
-images, media, fonts, CSS `url()`) plus form posts. Honest residual (see the
-constant's doc): CSP fetch directives don't govern navigation, so with
-`allow-scripts` an artifact can still navigate its *own* frame to a remote URL
-— a visible act, not a silent beacon; best-effort `navigate-to 'none'` is
-included for engines that support it. Static first paint is a captioned
-placeholder figure (never a live iframe without JS).
+canonical `SANDBOX_FLAGS`, never `allow-same-origin`). Exports that carry HTML
+artifacts specialize the viewer's frame policy. The original asset stays
+inert for re-import. The boot script checks its SHA-256 against the manifest
+before adding the per-frame policy and the guard around one classic script.
+The page and frame authorize only the guarded text. The guard checks for
+an isolated `about:srcdoc` document before it creates the function containing
+the artifact. Multiple scripts, modules, inline handlers, blocked dependencies
+and invalid syntax get an unavailable label. CSP remains the enforcement
+boundary for dynamically generated requests.
+
+The digest detects changes to the asset while the export and its policy are
+trusted. It cannot authenticate a replacement file. A folder's shared viewer
+is part of that trusted distribution. Its fixed reference precedes the page
+policy because file URLs cannot load a sibling script with Subresource
+Integrity in Chromium. Never distribute a viewer from an untrusted source.
+
+The sandbox still permits popups and navigation of its own frame. The
+best-effort `navigate-to` directive has limited browser support. Subresource
+loads and form posts stay restricted. The static first paint is a captioned
+placeholder until hydration.
 
 Runtime selection (`document_` in `toHtml.ts`):
 

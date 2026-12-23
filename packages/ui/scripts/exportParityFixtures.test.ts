@@ -1,13 +1,15 @@
 import {describe, it, expect} from 'vitest';
-import {mkdirSync, writeFileSync} from 'fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'fs';
 import {dirname, resolve} from 'path';
 import {fileURLToPath} from 'url';
+import {exportBookFiles} from '../src/export/exportBookFiles';
+import {folderRuntime} from '../src/export/viewerRuntime';
 import {toHtml, toHtmlSite} from '../src/export/toHtml';
 import {
+  PARITY_ARTIFACT_DOC, PARITY_ARTIFACT_ID,
   parityExportSnapshot,
   parityExportAssets,
   paritySiteBundle,
-  PARITY_BLOCKS,
   PARITY_PLUGIN_BLOCKS,
   LEDGER_BLOCK_TYPES,
   parityLedgerSiteBundle,
@@ -37,9 +39,6 @@ import {
 
 const OUT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../web/e2e-viewer/generated');
 
-// Keep the CSP-blocked counter isolated from the other parity checks (FU-12b).
-const pageBlocks = PARITY_BLOCKS.filter(block => block.type !== 'htmlArtifact');
-
 describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.ts)', () => {
   it('writes a deterministic single-page export', async () => {
     const snap = await parityExportSnapshot();
@@ -48,9 +47,7 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     const html = toHtml(snap, 'Parity fixture', '🧪', assets, meta);
     expect(toHtml(snap, 'Parity fixture', '🧪', parityExportAssets(), meta)).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
-    writeFileSync(resolve(OUT_DIR, 'export-artifact.html'), html);
-    const page = await parityExportSnapshot(pageBlocks);
-    writeFileSync(resolve(OUT_DIR, 'export-page.html'), toHtml(page, 'Parity fixture', '🧪', assets, meta));
+    writeFileSync(resolve(OUT_DIR, 'export-page.html'), html);
   });
 
   // LX-1: the plugin-block page. Exported HTML must show every plugin block as a
@@ -105,7 +102,19 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     const html = toHtmlSite(bundle, parityExportAssets());
     expect(toHtmlSite(bundle, parityExportAssets())).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
-    const site = await paritySiteBundle(pageBlocks);
-    writeFileSync(resolve(OUT_DIR, 'export-site.html'), toHtmlSite(site, parityExportAssets()));
+    writeFileSync(resolve(OUT_DIR, 'export-site.html'), html);
+
+    const bytes = Buffer.from(PARITY_ARTIFACT_DOC);
+    const runtime = folderRuntime(bundle.space, readFileSync('src/export/vendor/openbook-viewer.js', 'utf8'),
+      readFileSync('src/export/safeExpressionRuntime.js', 'utf8'));
+    const files = exportBookFiles({...bundle.space, version: 3, exportedAt: '', assets: [{
+      id: PARITY_ARTIFACT_ID, mime: 'application/octet-stream', size: bytes.length,
+      bytesBase64: bytes.toString('base64'), refs: ['fx-root'],
+    }]}, runtime);
+    for (const file of files) {
+      const path = resolve(OUT_DIR, 'folder', file.path);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, file.contents);
+    }
   });
 });

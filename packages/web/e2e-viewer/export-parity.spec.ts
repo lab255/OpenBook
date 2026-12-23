@@ -43,7 +43,7 @@ function watch(page: Page): {network: string[]; errors: string[]} {
 }
 
 test.beforeAll(() => {
-  for (const f of ['export-artifact.html', 'export-page.html', 'export-site.html', 'export-ledger-reports.html', 'export-ledger-norecords.html']) {
+  for (const f of ['export-page.html', 'export-site.html', 'export-ledger-reports.html', 'export-ledger-norecords.html']) {
     if (!existsSync(path.join(GENERATED, f))) {
       throw new Error(
         `Missing generated fixture ${f} — run: pnpm --filter @book.dev/ui exec vitest run scripts/exportParityFixtures.test.ts`,
@@ -136,10 +136,9 @@ test.describe('page export, hydrated', () => {
     expect(errors).toEqual([]);
   });
 
-  // FU-12b: srcdoc inherits the page CSP and cannot execute the inline counter.
-  test.skip('FU-12b: embedded counter runs only in its sandbox', async ({page}) => {
+  test('embedded counter runs only in its sandbox', async ({page}) => {
     const {network, errors} = watch(page);
-    await page.goto(fileUrl('export-artifact.html'));
+    await page.goto(fileUrl('export-page.html'));
     const viewer = page.locator('.ob-viewer');
     // ── HTML artifact: hydrated into a sandboxed, interactive iframe ────────
     const frameEl = viewer.locator('iframe[data-testid="sandboxed-html-frame"]');

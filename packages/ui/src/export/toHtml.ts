@@ -1,3 +1,4 @@
+import {artifactPageCsp, artifactPolicy, artifactViewer, extractStaticStyles} from './artifactPolicy';
 import {normalizeColumnSpans} from '../blockeditor/model';
 import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
 /**
@@ -802,8 +803,8 @@ function loadSnapshot(snapshot: PageSnapshot, values: Map<string, unknown>, name
  */
 // Apply the same marker paragraphs to the viewer's parsed root only. The
 // source island, linked pages and vendored viewer stay untouched.
-const viewerBoot = (markers: ReturnType<typeof viewerMarkers>): string => `
-(function(){
+const viewerBoot = (markers: ReturnType<typeof viewerMarkers>, prepare = ''): string => `
+(${prepare ? 'async ' : ''}function(){
   if (window.__OB_NO_HYDRATE) return; // static consumers (the PDF pipeline) opt out
   var tag = document.querySelector('script[type="application/openbook+json"]');
   if (!tag || !window.OpenBookViewer) return;
@@ -839,7 +840,7 @@ ${markers ? `  var root = bundle ? bundle.pages.find(function(page){ return page
       if (carried && carried.version === 1 && carried.assets && typeof carried.assets === 'object') assets = carried.assets;
     } catch (e) { /* corrupt assets island — artifacts degrade to placeholders */ }
   }
-  // …plus image bytes harvested from the static body's data-URIs.
+${prepare}  // …plus image bytes harvested from the static body's data-URIs.
   main.querySelectorAll('img[data-asset-id]').forEach(function(img){
     var id = img.getAttribute('data-asset-id');
     var m = /^data:([^;,]*);base64,(.*)$/.exec(img.getAttribute('src') || '');
@@ -943,21 +944,30 @@ function document_(
   // the order is island → viewer bundle → boot, at the end of <body>. The scheme
   // global is set FIRST so the viewer (provider-less) recolours its data surfaces
   // to the exporting user's scheme rather than the pastel default (OB-379).
+  const plan = hydrate ? artifactPolicy(assetsIsland) : undefined;
+  const bundle = plan ? artifactViewer(viewerJs, [plan]) : viewerJs;
+  const boot = viewerBoot(opts.markers, plan?.boot);
   const viewer = hydrate
-    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(viewerJs)}\n${inlineScript(viewerBoot(opts.markers))}`
+    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(bundle)}\n${inlineScript(boot)}`
     : '';
   const extraScript = extra?.script ? `\n${inlineScript(extra.script)}` : '';
   const legacyHeader = !hydrate && rootId ? '<header class="ob-nav"><button id="ob-back" hidden>← Back</button></header>\n' : '';
-  const csp = pageCsp(scriptHashes);
+  let css = `${entranceCss()}${stylesFor(ctx.scheme)}${bodyHtml.includes('<figure data-canvas-export=')?CANVAS_EXPORT_CSS:''}${hydrate ? SCHEME_LIGHT : schemeDual(ctx.scheme)}`;
+  if (plan) {
+    const extracted = extractStaticStyles(bodyHtml);
+    bodyHtml = extracted.body;
+    css += extracted.css;
+  }
+  const csp = plan ? artifactPageCsp(plan, scriptHashes, bundle, css, ctx.scheme) : pageCsp(scriptHashes);
 
   return `<!doctype html>
 <html lang="en"${bodyHtml.includes('<figure data-canvas-export=')?` data-ob-canvas-export=""${hydrate?' data-ob-canvas-hydrate=""':''}`:''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta http-equiv="Content-Security-Policy" content="${csp}"${plan ? ' data-ob-export' : ''}>
 <title>${escapeHtml(headTitle)}</title>
-<style>${entranceCss()}${stylesFor(ctx.scheme)}${bodyHtml.includes('<figure data-canvas-export=')?CANVAS_EXPORT_CSS:''}${hydrate ? SCHEME_LIGHT : schemeDual(ctx.scheme)}</style>${extra?.styles ? `\n<style>${extra.styles}</style>` : ''}
+<style>${css}</style>${extra?.styles ? `\n<style>${extra.styles}</style>` : ''}
 </head>
 <body${!hydrate && rootId ? ` data-root="${escapeHtml(rootId)}"` : ''}>
 ${legacyHeader}${bodyHtml}
