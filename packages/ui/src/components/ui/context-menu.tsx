@@ -1,3 +1,4 @@
+import { withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
@@ -70,7 +71,7 @@ const ContextMenuSubContent = React.forwardRef<
 })
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName
 
-const ContextMenuContent = React.forwardRef<
+const ContextMenuContent = withMenuFocus<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
 >(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
@@ -96,9 +97,9 @@ const ContextMenuContent = React.forwardRef<
 })
 ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName
 
-const ContextMenuItem = React.forwardRef<
+const ContextMenuItem = withMenuSelect<
   React.ElementRef<typeof ContextMenuPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item> & {
+  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item> & MenuSelection & {
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {

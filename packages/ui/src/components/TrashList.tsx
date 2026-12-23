@@ -90,7 +90,7 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
               <ContextMenuSeparator />
               <ContextMenuItem
                 disabled={disabled}
-                onSelect={() => void purge(item)}
+                onSelectAfterClose={() => void purge(item)}
                 className={MENU_DESTRUCTIVE_CLASS}
               >
                 <Trash2 className="mr-2 h-4 w-4" />

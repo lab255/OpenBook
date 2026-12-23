@@ -39,7 +39,7 @@ export function MeetingManagementMenu({block, editor, session, readOnly, saved, 
       }}><Copy className="mr-2 h-3.5 w-3.5" />{t('meetingBlock.copyTranscript')}</DropdownMenuItem>
       {!readOnly && <>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className={MENU_DESTRUCTIVE_CLASS} disabled={!transcript.length} onSelect={async () => {
+        <DropdownMenuItem className={MENU_DESTRUCTIVE_CLASS} disabled={!transcript.length} onSelectAfterClose={async () => {
           if (await confirm({title: t('meetingBlock.deleteTranscriptTitle'), description: t('meetingBlock.deleteTranscriptBody') + (session.chunks.some((chunk) => chunk.busy || chunk.phase === 'uploading' || chunk.phase === 'transcribing') ? ' ' + t('meetingBlock.deleteTranscriptPending') : ''), confirmText: t('meetingBlock.deleteTranscript'), destructive: true}) && !currentReadOnly.current) {
             deleteMeetingTranscript(editor.doc, block);
           }

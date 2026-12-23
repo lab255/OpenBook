@@ -72,9 +72,7 @@ export const PageHeader: React.FC<{
   const iconPickerWrapRef = useRef<HTMLSpanElement>(null);
 
   const openIconPicker = useCallback(() => {
-    // Keep IconPicker as the only bridge to the shared emoji picker. Waiting a
-    // frame lets the context menu close before its existing trigger is clicked.
-    requestAnimationFrame(() => iconPickerWrapRef.current?.querySelector('button')?.click());
+    iconPickerWrapRef.current?.querySelector('button')?.click();
   }, []);
   const removeIcon = useCallback(() => onIconChange?.(''), [onIconChange]);
 
@@ -144,7 +142,7 @@ export const PageHeader: React.FC<{
             </span>
           </ContextMenuTrigger>
           <ContextMenuContent className={MENU_WIDTH_MD}>
-            <ContextMenuItem onSelect={openIconPicker}>
+            <ContextMenuItem onSelectAfterClose={openIconPicker}>
               <SmilePlus className="mr-2 h-3.5 w-3.5" /> {t('page.changeIconMenu')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={removeIcon}>

@@ -155,7 +155,7 @@ export function PageMenuItems({
   const onRename = useCallback(() => {
     if (!id) return;
     selectPage(id);
-    setTimeout(() => requestRenamePage(id), 50);
+    requestRenamePage(id);
   }, [id, selectPage]);
 
   // Read at render — the menu re-mounts each time it opens, so this is current.
@@ -174,7 +174,7 @@ export function PageMenuItems({
         {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
         {fav ? t('menu.unfavorite') : t('menu.favorite')}
       </C.Item>
-      <C.Item disabled={!pageScoped} onSelect={onRename}>
+      <C.Item disabled={!pageScoped} onSelectAfterClose={onRename}>
         <Pencil className="mr-2 h-4 w-4" />
         {t('menu.rename')}
       </C.Item>
@@ -182,7 +182,7 @@ export function PageMenuItems({
         <CopyPlus className="mr-2 h-4 w-4" />
         {t('menu.duplicate')}
       </C.Item>
-      <C.Item disabled={!pageScoped} onSelect={() => id && requestMovePage(id)}>
+      <C.Item disabled={!pageScoped} onSelectAfterClose={() => id && requestMovePage(id)}>
         <CornerUpRight className="mr-2 h-4 w-4" />
         {t('menu.moveTo')}
       </C.Item>
@@ -218,7 +218,7 @@ export function PageMenuItems({
         <C.Item
           disabled={!pageScoped || sharing.supported === false}
           title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
-          onSelect={() => id && requestShareDialog(id)}
+          onSelectAfterClose={() => id && requestShareDialog(id)}
         >
           <Share2 className="mr-2 h-4 w-4" />
           {t('share.open')}
@@ -368,7 +368,7 @@ export function PageMenuItems({
       <C.Separator />
       <C.Item
         disabled={!pageScoped}
-        onSelect={() => void onDelete()}
+        {...(preferences.general.confirmOnTrash ? {onSelectAfterClose: onDelete} : {onSelect: onDelete})}
         className={MENU_DESTRUCTIVE_CLASS}
       >
         <Trash2 className="mr-2 h-4 w-4" />

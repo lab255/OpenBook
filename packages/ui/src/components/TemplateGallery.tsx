@@ -1,3 +1,4 @@
+import {templatesFocus} from '@/components/ui/dialog-focus';
 import React from 'react';
 import {PAGE_TEMPLATES, instantiateTemplate, type PageTemplate} from '@book.dev/sdk';
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog';
@@ -66,7 +67,7 @@ export function TemplateGallery() {
 
   return (
     <Dialog open={hud.templates.open} onOpenChange={setOpen}>
-      <DialogContent size="lg">
+      <DialogContent size="lg" onCloseAutoFocus={templatesFocus.restore}>
         <DialogHeader>
           <DialogTitle>{t('templates.title')}</DialogTitle>
           <DialogDescription>{t('templates.description')}</DialogDescription>

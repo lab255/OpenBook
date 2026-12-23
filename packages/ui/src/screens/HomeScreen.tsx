@@ -1,3 +1,4 @@
+import {templatesFocus} from '@/components/ui/dialog-focus';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {seedSampleDocument, type PageMeta} from '@book.dev/sdk';
 import {Clock, Database, FilePlus, LayoutTemplate, Pencil, Search, SlidersHorizontal, Sparkles, Star, Trash2, Upload} from 'lucide-react';
@@ -174,11 +175,13 @@ export default function HomeScreen() {
     {
       icon: LayoutTemplate,
       label: t('home.browseTemplates'),
-      run: () =>
+      run: (event: React.MouseEvent<HTMLButtonElement>) => {
+        templatesFocus.remember(event.currentTarget);
         setHud((draft) => {
           draft.templates.open = true;
           return draft;
-        }),
+        });
+      },
     },
     {
       icon: Sparkles,

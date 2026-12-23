@@ -1,3 +1,4 @@
+import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
 import {
@@ -311,37 +312,23 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
-  const editing = useRef(false);
   return (
     <ContextMenu>
       <ContextMenuTrigger
         asChild
         onContextMenu={(e) => {
-          editing.current = false;
           pointer.current = {clientX: e.clientX, clientY: e.clientY};
         }}
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent
-        className={MENU_WIDTH_MD}
-        // Until the menu has gone it pulls focus back to itself, and the editor
-        // would take that for a click outside and close. So wait for it.
-        onCloseAutoFocus={(e) => {
-          if (!editing.current) return;
-          editing.current = false;
-          e.preventDefault();
-          onEditProperty(pointer.current);
-        }}
-      >
+      <ContextMenuContent className={MENU_WIDTH_MD}>
         <ColumnMenuItems
           db={db}
           view={view}
           property={property}
           menu="context"
-          onEditProperty={() => {
-            editing.current = true;
-          }}
+          onEditProperty={() => onEditProperty(pointer.current)}
         />
       </ContextMenuContent>
     </ContextMenu>
@@ -1166,7 +1153,7 @@ export const ViewTabContextMenu: React.FC<{
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
         <ContextMenuLabel className="text-xs font-medium text-muted-foreground">{view.name}</ContextMenuLabel>
-        <ContextMenuItem onSelect={onRename}>
+        <ContextMenuItem onSelectAfterClose={onRename}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.viewMenu.rename')}
         </ContextMenuItem>
@@ -1368,7 +1355,7 @@ const DatabaseContextMenu: React.FC<{
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
         <ContextMenuLabel className="text-xs font-medium text-muted-foreground">{view.name}</ContextMenuLabel>
-        <ContextMenuItem onSelect={onRenameView}>
+        <ContextMenuItem onSelectAfterClose={onRenameView}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.viewMenu.rename')}
         </ContextMenuItem>
@@ -1427,7 +1414,7 @@ const DatabaseContextMenu: React.FC<{
           </>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={onConfigureExpiry}>
+        <ContextMenuItem onSelectAfterClose={onConfigureExpiry}>
           <CalendarClock className="mr-2 h-4 w-4" />
           Auto-expiry…
         </ContextMenuItem>
@@ -1543,7 +1530,7 @@ const AutoExpiryDialog: React.FC<{db: UseDatabase; open: boolean; onOpenChange: 
   onOpenChange,
 }) => (
   <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="sm">
+    <DialogContent size="sm" onOpenAutoFocus={focusPanelOnTouch}>
       {/* Keyed so the form re-seeds from the persisted schema every time it opens. */}
       {open && <AutoExpiryForm key={db.database?.id ?? 'db'} db={db} onClose={() => onOpenChange(false)} />}
     </DialogContent>

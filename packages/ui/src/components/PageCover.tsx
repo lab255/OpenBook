@@ -31,9 +31,7 @@ export function PageCoverBanner({pageId}: {pageId: string}) {
   const startRepositioning = useCallback(() => setRepositioning(true), []);
   const removeCover = useCallback(() => writePageCover(pageId, null), [pageId]);
   const openPicker = useCallback(() => {
-    // The hover button remains the single CoverPicker trigger. Let the context
-    // menu close, then click that same trigger so both surfaces share the flow.
-    requestAnimationFrame(() => pickerTriggerRef.current?.click());
+    pickerTriggerRef.current?.click();
   }, []);
 
   const onPointerDown = useCallback(
@@ -132,7 +130,7 @@ export function PageCoverBanner({pageId}: {pageId: string}) {
         <ContextMenuItem disabled={cover.kind !== 'image'} onSelect={startRepositioning}>
           <MoveVertical className="mr-2 h-3.5 w-3.5" /> {t('page.coverReposition')}
         </ContextMenuItem>
-        <ContextMenuItem onSelect={openPicker}>
+        <ContextMenuItem onSelectAfterClose={openPicker}>
           <ImageIcon className="mr-2 h-3.5 w-3.5" /> {t('page.coverReplace')}
         </ContextMenuItem>
         <ContextMenuSeparator />

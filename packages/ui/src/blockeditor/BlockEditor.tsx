@@ -1921,7 +1921,7 @@ const BlockMenuItems: React.FC<{
       {/* Interactive blocks expose their settings popover right from the menu. */}
       {hasKitConfig(id) && (
         <>
-          <C.Item onSelect={() => openKitConfig(id)}>{t('pane.config')}…</C.Item>
+          <C.Item onSelectAfterClose={() => openKitConfig(id)}>{t('pane.config')}…</C.Item>
           <C.Separator />
         </>
       )}
@@ -1931,8 +1931,8 @@ const BlockMenuItems: React.FC<{
           (single surface, single place). Keep new review items here, not scattered. */}
       {reviewable && (
         <>
-          {isText && <C.Item onSelect={suggestEdit}>{t('menu.block.suggestEdit')}</C.Item>}
-          <C.Item onSelect={comment}>{t('menu.block.comment')}</C.Item>
+          {isText && <C.Item onSelectAfterClose={suggestEdit}>{t('menu.block.suggestEdit')}</C.Item>}
+          <C.Item onSelectAfterClose={comment}>{t('menu.block.comment')}</C.Item>
           <C.Separator />
         </>
       )}
