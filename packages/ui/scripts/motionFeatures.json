@@ -2801,6 +2801,16 @@
       "usesModules": [
         "src/components/ui/menu-styles.ts"
       ]
+    },
+    {
+      "name": "standaloneExpressions",
+      "rawCostBytes": 0,
+      "standaloneExtraBytes": 25265,
+      "measuredAt": "FU-12a, 2026-12-23, on base 3ae4c63a",
+      "mechanism": "Folder exports with expressions and the standalone calculation runtime prepend the shared SBX-3 reader outside the viewer IIFE.",
+      "evidence": "The 1940307 B viewer is byte-identical. Including the reader gives 1965572 B, 119059 B above the pre-adoption baseline.",
+      "modules": [],
+      "usesModules": []
     }
   ],
   "endpointAttribution": {
