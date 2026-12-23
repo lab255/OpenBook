@@ -189,7 +189,7 @@ export const VerificationEditor: React.FC<{value?: VerificationValue; onChange: 
           <button
             type="button"
             className={cn(
-              'inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium transition-colors',
+              'inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-xs font-medium transition-colors',
               DATA_CHIP_CLASS[expired ? 'yellow' : 'green'],
               expired
                 ? 'hover:bg-[color-mix(in_srgb,var(--data-yellow-chip-bg),var(--press-ink)_6%)]'

@@ -76,6 +76,8 @@ const PINNED_CLASSES = [
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases
   "min-h-[52px]", "pt-5",
+  // Navigation arrow
+  "rounded-tl-sm",
   // Dialogs
   "sm:text-center",
 ];
@@ -86,6 +88,8 @@ const skipAppOnlyClasses = () => ({
     if (!id.endsWith("/src/index.css")) return;
     return {
       code: code
+        // Explicit small corners are app-only. Keep the viewer's existing utilities.
+        + '\n@source not inline("rounded-[4px] rounded-tl-[4px]");'
         + APP_ONLY_CLASSES.map((file) => `\n@source not "./${file}";`).join("")
         + PINNED_CLASSES.map((name) => `\n@source inline("${name}");`).join(""),
       map: null,

@@ -93,7 +93,7 @@ function BlockNode({id, data}: NodeProps<FlowNodeType>) {
         <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-border !bg-muted-foreground/40" />
       )}
       <div className="flex items-center gap-2">
-        <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded', chip)}>
+        <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px]', chip)}>
           <Icon className="h-3 w-3" />
         </span>
         <span className="min-w-0 truncate text-xs font-semibold">{flow.label}</span>
@@ -102,7 +102,7 @@ function BlockNode({id, data}: NodeProps<FlowNodeType>) {
           // so you can SEE which values moved when an input changes.
           <span
             key={flow.value}
-            className="ob-flow-pulse ml-auto shrink-0 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] text-foreground/80"
+            className="ob-flow-pulse ml-auto shrink-0 rounded-[4px] bg-accent px-1.5 py-0.5 font-mono text-[10px] text-foreground/80"
             data-flow-value
           >
             {flow.value}
