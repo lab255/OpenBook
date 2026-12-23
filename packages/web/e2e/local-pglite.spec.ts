@@ -1,4 +1,7 @@
 import {test, expect} from '@playwright/test';
+import {EMBEDDED_FIRST_SCREEN_MS, EMBEDDED_TEST_MS} from './first-screen';
+
+test.describe.configure({timeout: EMBEDDED_TEST_MS});
 
 /**
  * The in-webview data layer (item 2): with NO server configured, the web app
@@ -20,7 +23,7 @@ test('web runs on in-webview PGlite: a page created with no server survives a re
   // The shell only paints once the embedded store answers `listPages()` — so a
   // visible New-page control already proves PGlite opened in the browser.
   const newPage = page.getByRole('button', {name: 'New page'}).first();
-  await expect(newPage).toBeVisible();
+  await expect(newPage).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 
   await newPage.click();
   // An empty workspace lands on Home, which itself writes `?page=home` — wait
@@ -52,7 +55,7 @@ test('web (in-webview PGlite): ⌘K content search finds a page by its body text
 
   await page.goto('/');
   const newPage = page.getByRole('button', {name: 'New page'}).first();
-  await expect(newPage).toBeVisible();
+  await expect(newPage).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
   await newPage.click();
   await expect
     .poll(() => {

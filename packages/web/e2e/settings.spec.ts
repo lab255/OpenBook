@@ -35,6 +35,8 @@ test('settings: profile edits persist across reload', {tag: ['@shell', '@p1']}, 
   await expect(page.locator('#ob-profile-name')).toHaveValue('Ada Lovelace');
 
   // The tab lives in the URL, so a reload reopens Profile; the value is restored.
+  // The router writes it a moment after the click, so wait before reloading.
+  await expect(page).toHaveURL(/[?&]settings=profile(&|$)/);
   await page.reload();
   await expect(page.locator('#ob-profile-name')).toHaveValue('Ada Lovelace');
 });
