@@ -2,3 +2,8 @@
 // `import './index.css'` in index.ts). Vite handles the actual bundling; this
 // is purely to satisfy type-checking under `moduleResolution: bundler` + TS 6.
 declare module '*.css';
+
+declare module '*.css?inline' {
+  const css: string;
+  export default css;
+}

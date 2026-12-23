@@ -1,5 +1,6 @@
 //vite.config.js
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
+import {ableBoundary} from "./scripts/ableBoundary.mjs";
 import { realpathSync } from "fs";
 import { resolve, isAbsolute } from "path";
 import { fileURLToPath, URL } from "url";
@@ -15,7 +16,7 @@ const isWatch = process.argv.includes("--watch");
 const quickJSPackageRoot = realpathSync(resolve(__dirname, "node_modules/@jitl/quickjs-wasmfile-release-sync"));
 
 export default defineConfig ({
-  plugins: [motionBoundary("app")],
+  plugins: [motionBoundary("app"), ableBoundary("app")],
   define: {
     __OB_SAFE_EXPORT_VIEWER__: 'false',
   },

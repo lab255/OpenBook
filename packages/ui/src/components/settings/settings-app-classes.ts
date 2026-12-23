@@ -1,11 +1,11 @@
 /** Class strings the export viewer never renders. vite.viewer.config.js keeps this
  *  file out of its Tailwind scan so exported documents don't carry them. */
 
-/** The quiet segmented control: a raised segment on a recessed track. */
-export const SEGMENT_TRACK = 'flex gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
-export const SEGMENT = 'flex h-control-sm min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+/** The segmented control until the Able one loads: the same track, height and colours. */
+export const SEGMENT_TRACK = 'flex h-control-sm gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
+export const SEGMENT = 'flex h-full min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
 /** Forced colours drop fills and shadows, so the segment gets a system outline there. */
-export const SEGMENT_ON = 'bg-background font-medium text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+export const SEGMENT_ON = 'bg-background text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
 export const SEGMENT_OFF = 'text-muted-foreground hover:text-foreground';
 
 export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';

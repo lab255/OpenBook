@@ -15,7 +15,8 @@ import {PAGE_THEME_PRESETS, type PageThemePreset} from '@/lib/pageThemePresets';
 import {getPageCustomiseTarget, subscribePageCustomise} from '@/lib/pageCustomise';
 import {usePageCover, writePageCover} from '@/lib/pageCover';
 import {CoverPicker} from '@/components/PageCover';
-import {AccentPicker, Field, LevelPicker, Segmented} from './AppearanceControls';
+import {AccentPicker, Field, LevelPicker} from './AppearanceControls';
+import {Segmented} from '@/components/ui/choice-controls';
 
 /**
  * Compose this page's effective appearance (the app's appearance with the
@@ -114,7 +115,7 @@ function CoverField({pageId}: {pageId: string}) {
 }
 
 /** A typeface picker: the built-in presets plus a free-text custom family. */
-function TypefacePicker({value, onChange}: {value: string | undefined; onChange: (v: string | undefined) => void}) {
+function TypefacePicker({label, value, onChange}: {label: string; value: string | undefined; onChange: (v: string | undefined) => void}) {
   const {t} = useTranslation();
   const isCustom = !!value && !FONT_PRESETS.some((p) => p.id === value);
   const selected = isCustom ? CUSTOM : value ?? 'sans';
@@ -125,6 +126,7 @@ function TypefacePicker({value, onChange}: {value: string | undefined; onChange:
   return (
     <div className="flex flex-col gap-1.5">
       <Segmented
+        label={label}
         options={options}
         value={selected}
         onChange={(v) => (v === CUSTOM ? onChange(isCustom ? value : '') : onChange(v))}
@@ -336,6 +338,7 @@ export function PageAppearanceControls({pageId, isDatabase = false}: {pageId: st
         <AccentPicker value={eff.themeId} onChange={(themeId) => setTheme({themeId})} scheme={colorScheme} />
         <div className="mt-1.5">
           <LevelPicker
+            label={t('appearance.controlIntensity')}
             value={eff.controlIntensity}
             onChange={(controlIntensity) => setTheme({controlIntensity})}
             labels={[
@@ -353,11 +356,11 @@ export function PageAppearanceControls({pageId, isDatabase = false}: {pageId: st
       </Field>
 
       <Field label={t('appearance.fontBody')} hint={t('appearance.fontBodyHint')}>
-        <TypefacePicker value={fonts?.body} onChange={(body) => setFont({body})} />
+        <TypefacePicker label={t('appearance.fontBody')} value={fonts?.body} onChange={(body) => setFont({body})} />
       </Field>
 
       <Field label={t('appearance.fontHeading')} hint={t('appearance.fontHeadingHint')}>
-        <TypefacePicker value={fonts?.heading} onChange={(heading) => setFont({heading})} />
+        <TypefacePicker label={t('appearance.fontHeading')} value={fonts?.heading} onChange={(heading) => setFont({heading})} />
       </Field>
 
       <Field label={t('appearance.cover')} hint={t('appearance.coverHint')}>

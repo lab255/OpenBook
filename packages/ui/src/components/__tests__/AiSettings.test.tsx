@@ -1,10 +1,12 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import type {AiConfig, AiStatus, DataClient} from '@book.dev/sdk';
 import AiSettings from '../AiSettings';
+import {loadChoiceControls} from '@/components/ui/choice-controls';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PreferencesProvider} from '@/providers';
 
+beforeAll(loadChoiceControls);
 afterEach(cleanup);
 
 const chat: AiConfig = {provider: 'claude', providers: {claude: {model: 'chat-model', apiKeySet: true}}, effort: 'high', thinking: false};
@@ -121,7 +123,7 @@ describe('AI transcription settings', () => {
     await waitFor(() => expect(picker.closest('section')?.getAttribute('aria-busy')).toBe('false'));
     updated.model = 'new-model';
     expect(aiSetConfig.mock.lastCall?.[0]).toEqual({...chat, transcription: updated});
-    fireEvent.click(screen.getByRole('radio', {name: /Off No model/}));
+    fireEvent.click(screen.getByRole('radio', {name: 'Off', description: /^No model/}));
     await waitFor(() => expect(picker.closest('section')?.getAttribute('aria-busy')).toBe('false'));
     expect(aiSetConfig.mock.lastCall?.[0]).toEqual({...chat, provider: 'off', transcription: updated});
     view.unmount();

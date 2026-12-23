@@ -3,6 +3,7 @@ import {ChevronDown, ChevronRight, Trash2} from 'lucide-react';
 import {providerSettings, type AiConfig, type AiEffort, type AiProvider, type AiProviderSettings, type AiSkill, type AiStatus, type AiTranscriptionConfig} from '@book.dev/sdk';
 import {ScopeChip, SettingsField, SettingsScreen, SettingsSection, SettingsToggle, SETTINGS_CONTROL_CLASS} from '@/components/settings/primitives';
 import {LocalTranscription} from './LocalTranscription';
+import {RadioCards} from '@/components/ui/choice-controls';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
@@ -358,30 +359,13 @@ export default function AiSettings() {
         {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </SettingsSection>
       <SettingsSection title={t('ai.defaultEngine')} description={t('ai.defaultEngineHint')}>
-        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={t('ai.providerLabel')}>
-          {providers.map((p) => (
-            <label
-              key={p.id}
-              className={cn(
-                'flex cursor-pointer items-center justify-between gap-6 rounded-md border px-3.5 py-3',
-                provider === p.id ? 'border-ring bg-accent/40' : 'border-border hover:bg-hover',
-              )}
-            >
-              <span className="flex min-w-0 flex-col">
-                <span className="text-sm font-medium">{p.label}</span>
-                <span className="text-xs text-muted-foreground">{p.hint}</span>
-              </span>
-              <input
-                type="radio"
-                name="ai-provider"
-                className="h-4 w-4 accent-primary"
-                checked={provider === p.id}
-                onChange={() => void apply({...draft, provider: p.id})}
-                disabled={busy}
-              />
-            </label>
-          ))}
-        </div>
+        <RadioCards
+          label={t('ai.providerLabel')}
+          options={providers.map((p) => ({value: p.id, label: p.label, hint: p.hint}))}
+          value={provider}
+          onChange={(id) => void apply({...draft, provider: id})}
+          busy={busy}
+        />
 
         {/* Engine status line */}
         {provider !== 'off' && status && (

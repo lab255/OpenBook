@@ -1,0 +1,113 @@
+/* The Able controls OpenBook uses, in OpenBook's colours. Loaded on demand with
+   controls.tsx: never import it from src/index.css, which exported documents share. */
+@import '@able.online/design/styles/core.css';
+@import '@able.online/design/styles/react/SegmentedControl.css';
+@import '@able.online/design/styles/react/RadioGroup.css';
+@import '@able.online/design/styles/react/Radio.css';
+@import '@able.online/design/styles/react/Checkbox.css';
+
+/* Every colour these controls read, taken from the appearance the app composed for
+   the current accent, scheme and Mix. Able would darken a weak accent, and then a
+   checkbox would not match the switch beside it. Map a new colour here before using
+   it: one left to Able keeps its house palette (choiceControls.test.tsx checks). */
+.ob-able[data-able-tokens] {
+  --ob-able-edge: hsl(var(--switch-off, 0 0% 55%));
+  --able-color-label: hsl(var(--foreground));
+  --able-color-secondary-label: hsl(var(--muted-foreground));
+  --able-color-tertiary-label: color-mix(in srgb, hsl(var(--muted-foreground)) 65%, transparent);
+  --able-color-accent-indicator: hsl(var(--primary));
+  --able-color-accent-indicator-hover: var(--primary-hover);
+  --able-color-accent-indicator-pressed: var(--primary-press);
+  --able-color-on-accent-indicator: hsl(var(--primary-foreground));
+  --able-color-focus-ring: hsl(var(--ring));
+  --able-color-danger: hsl(var(--destructive));
+  --able-color-on-danger: hsl(var(--destructive-foreground));
+  --able-color-control-background: hsl(var(--background));
+  --able-color-control-raised: hsl(var(--background));
+  --able-color-fill-track: hsl(var(--muted));
+  --able-color-fill-disabled: hsl(var(--muted));
+  --able-color-fill-hover: color-mix(in srgb, hsl(var(--foreground)) 6%, transparent);
+  --able-color-fill-pressed: color-mix(in srgb, hsl(var(--foreground)) 11%, transparent);
+  --able-color-border: transparent;
+  --able-color-outline-border: hsl(var(--border));
+  --able-color-strong-border: hsl(var(--border));
+  --able-color-hover-edge: transparent;
+  --able-color-track-border: var(--ob-able-edge);
+  --able-color-control-border: var(--ob-able-edge);
+  --able-color-disabled-border: color-mix(in srgb, var(--ob-able-edge) 45%, transparent);
+  --able-color-agent-text: hsl(var(--primary));
+
+  /* The compact height carries the touch rule: 28px with a mouse, 36px with a finger. */
+  --able-control-height-small: var(--height-control-sm);
+  --able-hit-target: var(--height-control-sm);
+  --able-font-sans: var(--font-sans);
+  --able-text-body-tracking: normal;
+  --able-text-footnote-tracking: normal;
+  --able-control-weight: 400;
+  --able-duration-short: var(--motion-fast);
+  --able-duration-medium: var(--motion-base);
+  --able-ease: var(--ease-out-soft);
+  --able-ease-out: var(--ease-out-soft);
+  --able-ease-emphasis: var(--ease-out-soft);
+}
+.dark .ob-able[data-able-tokens] {
+  --ob-able-edge: hsl(var(--switch-off, 0 0% 48%));
+  --able-color-control-raised: color-mix(in srgb, hsl(var(--foreground)) 15%, hsl(var(--muted)));
+}
+
+/* The sliding piece looks like the raised segment it replaces. */
+.ob-able .able-Segment-indicator {
+  --able-_edge: color-mix(in srgb, hsl(var(--foreground)) 15%, transparent);
+  --able-_cast: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+.ob-able .able-Segment-button:not([data-selected]) { color: hsl(var(--muted-foreground)); }
+.ob-able .able-Segment-button[data-hovered]:not([data-selected]) {
+  color: hsl(var(--foreground));
+  background-color: transparent;
+}
+.ob-able .able-Segment-button[data-focus-visible] { outline-color: hsl(var(--ring)); }
+.ob-able :is(.able-Segment-button, .able-Checkbox-button, .able-Radio-button):not([data-disabled]) { cursor: pointer; }
+
+/* Cards fill on hover like every other row, and a chosen card keeps a quiet fill. */
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-Radio { padding: 12px 14px; }
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-ChoiceGroup-items { gap: 6px; }
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-Radio-label { font-weight: 500; }
+.ob-able .able-Field-description {
+  --able-space-xxs: 0px;
+  line-height: 16px;
+}
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-Radio > .able-Field-description { margin: 0; }
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-Radio:has([data-hovered]) { --able-_fill: var(--color-hover); }
+.ob-able .able-ChoiceGroup[data-variant='card'] .able-Radio[data-selected] {
+  --able-_fill: hsl(var(--accent) / 0.4);
+  --able-_ring: 0 0 0 0 transparent;
+}
+
+/* A checkbox that is a whole list row. */
+.ob-able .ob-check-row > .able-Checkbox-button {
+  align-self: stretch;
+  padding-inline: 12px;
+  &[data-hovered] { background-color: var(--color-hover); }
+  &[data-focus-visible] {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+  }
+}
+.ob-able .ob-check-row .able-Checkbox-box { outline-width: 0; }
+.ob-able .ob-check-row .able-Checkbox-label { flex: 1; }
+
+@media (prefers-contrast: more) {
+  .ob-able[data-able-tokens] {
+    --ob-able-edge: hsl(var(--foreground));
+    --able-color-border: hsl(var(--foreground));
+    --able-color-outline-border: hsl(var(--foreground) / 0.6);
+  }
+  .ob-able .able-Segment-indicator { --able-_edge: hsl(var(--foreground)); }
+}
+
+/* Able opts segments out of forced colours, so our greys need the system's instead. */
+@media (forced-colors: active) {
+  .ob-able .able-Segment-button:not([data-selected]),
+  .ob-able .able-Segment-button[data-hovered]:not([data-selected]) { color: CanvasText; }
+  .ob-able .able-Segment-button[data-focus-visible] { outline-color: Highlight; }
+}
