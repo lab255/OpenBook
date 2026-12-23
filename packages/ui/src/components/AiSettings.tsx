@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {ChevronDown, ChevronRight, Trash2} from 'lucide-react';
 import {providerSettings, type AiConfig, type AiEffort, type AiProvider, type AiProviderSettings, type AiSkill, type AiStatus, type AiTranscriptionConfig} from '@book.dev/sdk';
 import {ScopeChip, SettingsField, SettingsScreen, SettingsSection, SettingsToggle, SETTINGS_CONTROL_CLASS} from '@/components/settings/primitives';
@@ -8,30 +8,13 @@ import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
+import {aiConfigQueue, rebase} from '@/lib/aiConfigQueue';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {AI_FEATURES, type FeatureVisibility} from '@/lib/aiFeatures';
 import {cn} from '@/lib/utils';
 
 /** Providers that carry connection settings (everything except off/mock). */
 const CONFIGURABLE: AiProvider[] = ['llama', 'mlx', 'openai', 'claude'];
-
-/**
- * Migrate a legacy single-provider config (flat model/baseUrl/apiKey, which
- * belonged to the then-active provider) into the per-provider `providers` map,
- * so the UI always edits the new shape and switching the default can't lose a
- * provider's settings.
- */
-function normalize(c: AiConfig): AiConfig {
-  const providers: Partial<Record<AiProvider, AiProviderSettings>> = {...(c.providers ?? {})};
-  const hasLegacy =
-    c.model !== undefined || c.baseUrl !== undefined || c.apiKey != null || c.apiKeySet !== undefined || c.autoStart !== undefined;
-  if (hasLegacy && !providers[c.provider]) {
-    // The status config is redacted, so `apiKey` is never a real value here; carry
-    // the `apiKeySet` signal so the form knows a key is stored without holding it.
-    providers[c.provider] = {model: c.model, baseUrl: c.baseUrl, apiKeySet: c.apiKeySet, autoStart: c.autoStart};
-  }
-  return {provider: c.provider, providers, effort: c.effort, thinking: c.thinking, transcription: c.transcription};
-}
 
 /**
  * Settings → AI: the optional local model engine. Everything here talks to
@@ -41,18 +24,15 @@ function normalize(c: AiConfig): AiConfig {
  */
 export default function AiSettings() {
   const client = useData();
+  const queue = aiConfigQueue(client);
   const {t} = useTranslation();
   const confirm = useConfirm();
   const {preferences, update: updatePreferences} = usePreferences();
   const [status, setStatus] = useState<AiStatus | null>(null);
-  const [draft, setDraft] = useState<AiConfig | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Reopened during a save: carry on from the form being saved.
+  const [draft, setDraft] = useState<AiConfig | null>(queue.form);
+  const [busy, setBusy] = useState(queue.form !== null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const saving = useRef(false);
-  // The engine picked but not saved yet. The ref is for the save loop, the state is shown.
-  const chosenEngine = useRef<AiProvider | null>(null);
-  const [shownEngine, setShownEngine] = useState<AiProvider | null>(null);
-  const lastGoodConfig = useRef<AiConfig | null>(null);
   const transcriptionPicker = useRef<HTMLButtonElement>(null);
   const [indexing, setIndexing] = useState(false);
   const [skills, setSkills] = useState<AiSkill[]>([]);
@@ -62,14 +42,13 @@ export default function AiSettings() {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await client.aiStatus();
-      lastGoodConfig.current = normalize(next.config);
-      setStatus(next);
-      setDraft((d) => d ?? normalize(next.config));
+      const next = await queue.read();
+      setStatus(next.status);
+      setDraft((d) => d ?? next.config);
     } catch {
       setStatus(null);
     }
-  }, [client]);
+  }, [queue]);
 
   const refreshSkills = useCallback(async () => {
     try {
@@ -100,56 +79,20 @@ export default function AiSettings() {
     return () => clearTimeout(timer);
   }, [status, refresh]);
 
-  const apply = async (config: AiConfig): Promise<void> => {
-    if (saving.current) return;
-    saving.current = true;
+  // Keep whatever changed after the save began, and reset the rest. That also clears
+  // a typed key once it is sent.
+  useLayoutEffect(() => queue.onSettled(({sent, truth, status: next, error, saving}) => {
+    setDraft((d) => (d ? rebase(sent, d, truth) : truth));
+    if (next) setStatus(next);
+    if (error) setSaveError(error);
+    setBusy(saving);
+  }), [queue]);
+
+  const apply = (form: AiConfig) => {
+    setDraft(form);
     setBusy(true);
     setSaveError(null);
-    let next: AiConfig | null = config;
-    while (next) {
-      const saved: AiConfig = next;
-      const engine = chosenEngine.current;
-      let accepted = false;
-      let confirmed = false;
-      let failure: string | null = null;
-      try {
-        await client.aiSetConfig(saved);
-        accepted = true;
-        // Re-read the redacted config: neither new keys nor explicit-clear nulls
-        // should be replayed by a later save in the other settings section.
-        const latest = await client.aiStatus();
-        confirmed = true;
-        lastGoodConfig.current = normalize(latest.config);
-        setStatus(latest);
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
-        // The save went through but couldn't be read back: the engine is the one part
-        // we know, and it carries no key.
-        if (accepted && lastGoodConfig.current) lastGoodConfig.current = {...lastGoodConfig.current, provider: saved.provider};
-      }
-      // Roll back rejected edits and scrub typed keys even when the post-save
-      // status read fails. Only server-redacted, last-known-good state survives.
-      const truth: AiConfig | null = lastGoodConfig.current;
-      setDraft(truth);
-      // An engine chosen during this save goes next, on top of what the server now has.
-      // Without that (saved but not read back), sending it could undo the save.
-      const newer = chosenEngine.current === engine ? null : chosenEngine.current;
-      next = newer && truth && newer !== truth.provider && (confirmed || !accepted) ? {...truth, provider: newer} : null;
-      // A rejected engine that has since been replaced is no longer worth reporting.
-      if (failure && !(engine && newer && !accepted)) setSaveError(failure);
-    }
-    chosenEngine.current = null;
-    setShownEngine(null);
-    saving.current = false;
-    setBusy(false);
-  };
-
-  /** Shown at once and saved now, or after the save in progress. The last choice wins. */
-  const chooseEngine = (engine: AiProvider) => {
-    if (!draft) return;
-    chosenEngine.current = engine;
-    setShownEngine(engine);
-    void apply({...draft, provider: engine});
+    queue.save(form);
   };
 
   if (!draft) {
@@ -192,7 +135,7 @@ export default function AiSettings() {
         value={providerSettings(draft, p).model ?? ''}
         placeholder={placeholder}
         onChange={(e) => setDraft(set(p, {model: e.target.value}))}
-        onBlur={() => void apply(draft)}
+        onBlur={() => apply(draft)}
       />
     </SettingsField>
   );
@@ -217,7 +160,7 @@ export default function AiSettings() {
                 value={s.model ?? ''}
                 placeholder="qwen2.5-1.5b-instruct-q4_k_m.gguf"
                 onChange={(e) => setDraft(set(p, {model: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <div className="flex items-center gap-3">
@@ -241,7 +184,7 @@ export default function AiSettings() {
                 value={s.baseUrl ?? ''}
                 placeholder="http://127.0.0.1:8080"
                 onChange={(e) => setDraft(set(p, {baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             {modelInput(p, 'mlx-community/Qwen2.5-1.5B-Instruct-4bit', t('ai.mlxModelHint'))}
@@ -255,7 +198,7 @@ export default function AiSettings() {
                 value={s.baseUrl ?? ''}
                 placeholder="http://127.0.0.1:11434"
                 onChange={(e) => setDraft(set(p, {baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             {modelInput(p, 'qwen2.5:1.5b', t('ai.openaiModelHint'))}
@@ -284,15 +227,14 @@ export default function AiSettings() {
                     value={typed}
                     placeholder={showKeySet ? t('ai.apiKeySet') : 'sk-ant-…'}
                     onChange={(e) => setDraft(set(p, {apiKey: e.target.value}))}
-                    onBlur={() => void apply(draft)}
+                    onBlur={() => apply(draft)}
                   />
                   {showKeySet && (
                     <Button
                       size="xs"
                       variant="outline"
                       className="shrink-0"
-                      disabled={busy}
-                      onClick={() => void apply(set(p, {apiKey: null, apiKeySet: false}))}
+                      onClick={() => apply(set(p, {apiKey: null, apiKeySet: false}))}
                     >
                       {t('ai.apiKeyClear')}
                     </Button>
@@ -325,7 +267,7 @@ export default function AiSettings() {
             value={audio.provider}
             onChange={(e) => {
               transcriptionPicker.current?.focus();
-              void apply(setAudio({provider: e.target.value as AiTranscriptionConfig['provider']}));
+              apply(setAudio({provider: e.target.value as AiTranscriptionConfig['provider']}));
             }}
           >
             <option value="local">{t('ai.transcription.local')}</option>
@@ -343,7 +285,7 @@ export default function AiSettings() {
                 value={audio.baseUrl ?? ''}
                 placeholder="https://api.openai.com"
                 onChange={(e) => setDraft(setAudio({baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <SettingsField label={t('ai.modelName')} htmlFor="ai-transcription-model">
@@ -353,7 +295,7 @@ export default function AiSettings() {
                 value={audio.model ?? ''}
                 placeholder="whisper-1"
                 onChange={(e) => setDraft(setAudio({model: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <SettingsField label={t('ai.apiKey')} hint={t('ai.apiKeyHint')} htmlFor="ai-transcription-apikey">
@@ -368,11 +310,11 @@ export default function AiSettings() {
                   value={typeof audio.apiKey === 'string' ? audio.apiKey : ''}
                   placeholder={showAudioKeySet ? t('ai.apiKeySet') : 'sk-…'}
                   onChange={(e) => setDraft(setAudio({apiKey: e.target.value}))}
-                  onBlur={() => void apply(draft)}
+                  onBlur={() => apply(draft)}
                 />
                 {showAudioKeySet && (
-                  <Button size="xs" variant="outline" className="shrink-0" disabled={busy}
-                    onClick={() => void apply(setAudio({apiKey: null, apiKeySet: false}))}>
+                  <Button size="xs" variant="outline" className="shrink-0"
+                    onClick={() => apply(setAudio({apiKey: null, apiKeySet: false}))}>
                     {t('ai.apiKeyClear')}
                   </Button>
                 )}
@@ -393,13 +335,13 @@ export default function AiSettings() {
         <RadioCards
           label={t('ai.providerLabel')}
           options={providers.map((p) => ({value: p.id, label: p.label, hint: p.hint}))}
-          value={shownEngine ?? provider}
-          onChange={chooseEngine}
+          value={provider}
+          onChange={(id) => apply({...draft, provider: id})}
           busy={busy}
         />
 
         {/* Engine status line */}
-        {provider !== 'off' && status && (
+        {provider !== 'off' && status?.config.provider === provider && (
           <p className={cn('text-xs', status.ready ? 'text-muted-foreground' : 'text-destructive')} data-ai-status>
             {status.ready
               ? t('ai.ready', {embeddings: status.embeddings ? t('ai.semantic') : t('ai.lexicalOnly')})
@@ -418,8 +360,7 @@ export default function AiSettings() {
               value={draft.effort ?? 'med'}
               wrapperClassName="w-[180px]"
               data-ai-effort
-              onChange={(e) => void apply({...draft, effort: e.target.value as AiEffort})}
-              disabled={busy}
+              onChange={(e) => apply({...draft, effort: e.target.value as AiEffort})}
             >
               <option value="low">{t('ai.effortLow')}</option>
               <option value="med">{t('ai.effortMed')}</option>
@@ -430,8 +371,7 @@ export default function AiSettings() {
             label={t('ai.thinking')}
             hint={t('ai.thinkingHint')}
             checked={draft.thinking ?? true}
-            disabled={busy}
-            onCheckedChange={(checked) => void apply({...draft, thinking: checked})}
+            onCheckedChange={(checked) => apply({...draft, thinking: checked})}
           />
         </SettingsSection>
       )}

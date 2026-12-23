@@ -3,6 +3,7 @@ import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-libr
 import type {AiConfig, AiStatus, DataClient} from '@book.dev/sdk';
 import AiSettings from '../AiSettings';
 import {loadChoiceControls} from '@/components/ui/choice-controls';
+import {aiConfigQueue} from '@/lib/aiConfigQueue';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PreferencesProvider} from '@/providers';
 
@@ -41,7 +42,7 @@ function setup(initial: AiConfig = chat, state: Partial<AiStatus> = {}) {
     </DataProvider></ConfirmProvider></PreferencesProvider></I18nProvider>,
   );
   const view = mount();
-  return {aiStatus, aiSetConfig, aiDownloadModel, view, mount};
+  return {client, aiStatus, aiSetConfig, aiDownloadModel, view, mount};
 }
 
 async function section() {
@@ -180,7 +181,7 @@ describe('AI transcription settings', () => {
     expect(aiSetConfig.mock.lastCall?.[0].providers?.claude?.apiKey).toBeUndefined();
   });
 
-  it('retains picker focus while saving and ignores re-entrant selections', async () => {
+  it('retains picker focus while saving, then saves the later selection', async () => {
     const {aiSetConfig} = setup({...chat, transcription: cloud});
     const {picker} = await section();
     const persist = aiSetConfig.getMockImplementation()!;
@@ -203,13 +204,14 @@ describe('AI transcription settings', () => {
 
     release();
     await waitFor(() => expect(picker.closest('section')?.getAttribute('aria-busy')).toBe('false'));
-    expect(picker.dataset.value).toBe('off');
+    expect(aiSetConfig.mock.calls.map(([sent]) => sent.transcription?.provider)).toEqual(['off', 'local']);
+    expect(picker.dataset.value).toBe('local');
     expect(document.activeElement).toBe(picker);
   });
 
 });
 
-describe('default engine', () => {
+describe('saving while a save is running', () => {
   const engine = (name: string) => screen.getByRole('radio', {name}) as HTMLInputElement;
   /** Holds each save until the test settles it. */
   const hold = ({aiSetConfig}: ReturnType<typeof setup>) => {
@@ -220,6 +222,8 @@ describe('default engine', () => {
     }));
     return settle;
   };
+  const idle = () => waitFor(() => expect(screen.getByRole('radiogroup').getAttribute('aria-busy')).not.toBe('true'));
+  const key = () => within(document.getElementById('ai-section-claude')!).getByLabelText('API key') as HTMLInputElement;
 
   it('saves the last engine chosen during a save, and shows it all along', async () => {
     const view = setup();
@@ -237,7 +241,7 @@ describe('default engine', () => {
     expect(engine('Built-in (llama.cpp)').checked).toBe(true);
     expect(view.aiSetConfig.mock.lastCall?.[0].provider).toBe('llama');
     settle[1]();
-    await waitFor(() => expect(screen.getByRole('radiogroup').getAttribute('aria-busy')).not.toBe('true'));
+    await idle();
     expect(engine('Built-in (llama.cpp)').checked).toBe(true);
     expect(view.aiSetConfig).toHaveBeenCalledTimes(2);
   });
@@ -270,9 +274,102 @@ describe('default engine', () => {
     // Built on what the server has, not on the rejected edit.
     expect(view.aiSetConfig.mock.lastCall?.[0]).toEqual({...chat, provider: 'off', transcription: cloud});
     settle[1]();
-    await waitFor(() => expect(screen.getByRole('radiogroup').getAttribute('aria-busy')).not.toBe('true'));
+    await idle();
     expect(engine('Off').checked).toBe(true);
     expect(screen.getByRole('alert').textContent).toBe('Bad URL');
+  });
+
+  it('reports nothing when the engine that was refused has been replaced', async () => {
+    const view = setup();
+    const settle = hold(view);
+    await section();
+    fireEvent.click(engine('Off'));
+    fireEvent.click(engine('Built-in (llama.cpp)'));
+    settle[0]('Rejected');
+    await waitFor(() => expect(settle).toHaveLength(2));
+    settle[1]();
+    await idle();
+    expect(engine('Built-in (llama.cpp)').checked).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('saves in order when Settings is closed and reopened', async () => {
+    const view = setup();
+    const settle = hold(view);
+    await section();
+    fireEvent.click(engine('Off'));
+    fireEvent.click(engine('MLX (Apple Silicon)'));
+    view.view.unmount();
+    view.mount();
+    await section();
+    // The new screen shows what is on its way, not what the server still has.
+    expect(engine('MLX (Apple Silicon)').checked).toBe(true);
+    fireEvent.click(engine('Built-in (llama.cpp)'));
+    settle[0]();
+    await waitFor(() => expect(settle).toHaveLength(2));
+    settle[1]();
+    await idle();
+    expect(view.aiSetConfig.mock.calls.map(([sent]) => sent.provider)).toEqual(['off', 'llama']);
+    expect(engine('Built-in (llama.cpp)').checked).toBe(true);
+  });
+
+  it('keeps and saves text entered during a save, and leaves unfinished text alone', async () => {
+    const view = setup({...chat, transcription: cloud});
+    const settle = hold(view);
+    const {audio} = await section();
+    fireEvent.click(engine('Off'));
+    const model = screen.getByDisplayValue('chat-model') as HTMLInputElement;
+    fireEvent.change(model, {target: {value: 'new-model'}});
+    fireEvent.blur(model);
+    fireEvent.change(audio.getByLabelText('Model'), {target: {value: 'half-ty'}});
+    settle[0]();
+    await waitFor(() => expect(settle).toHaveLength(2));
+    expect(view.aiSetConfig.mock.lastCall?.[0]).toEqual({
+      ...chat, provider: 'off', providers: {claude: {model: 'new-model', apiKeySet: true}}, transcription: cloud,
+    });
+    settle[1]();
+    await idle();
+    expect(model.value).toBe('new-model');
+    expect((audio.getByLabelText('Model') as HTMLInputElement).value).toBe('half-ty');
+    expect(view.aiSetConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, 'Rejected'])('sends a typed key once and then forgets it (%s)', async (failure) => {
+    const view = setup();
+    const settle = hold(view);
+    await section();
+    fireEvent.change(key(), {target: {value: 'new-secret'}});
+    fireEvent.blur(key());
+    fireEvent.click(engine('Off'));
+    settle[0](failure);
+    await waitFor(() => expect(settle).toHaveLength(2));
+    expect(JSON.stringify(view.aiSetConfig.mock.calls[0])).toContain('new-secret');
+    expect(JSON.stringify(view.aiSetConfig.mock.calls[1])).not.toContain('new-secret');
+    expect(JSON.stringify({...aiConfigQueue(view.client), client: null})).not.toContain('new-secret');
+    settle[1]();
+    await idle();
+    expect(aiConfigQueue(view.client).form).toBeNull();
+    expect(key().value).toBe('');
+    // A lost key is worth saying, even though the engine was saved.
+    expect(screen.queryByRole('alert')?.textContent).toBe(failure);
+  });
+
+  it('builds on a save that went through but could not be read back', async () => {
+    const view = setup({...chat, transcription: cloud});
+    const settle = hold(view);
+    const {audio} = await section();
+    const url = audio.getByLabelText('Server URL') as HTMLInputElement;
+    fireEvent.change(url, {target: {value: 'https://new.example'}});
+    fireEvent.blur(url);
+    fireEvent.click(engine('Off'));
+    view.aiStatus.mockRejectedValueOnce(new Error('Status unavailable'));
+    settle[0]();
+    await waitFor(() => expect(settle).toHaveLength(2));
+    expect(view.aiSetConfig.mock.lastCall?.[0]).toEqual({...chat, provider: 'off', transcription: {...cloud, baseUrl: 'https://new.example'}});
+    settle[1]();
+    await idle();
+    expect(url.value).toBe('https://new.example');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows the saved engine when it cannot be read back', async () => {
