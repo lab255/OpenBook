@@ -223,9 +223,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HUSKY: "0"
-          # Duplicate approvals of the same SHA in one second must produce
-          # distinct commits or Git can report success for an identical push.
-          GIT_COMMITTER_NAME: "github-actions[bot] (run ${{ github.run_id }}.${{ github.run_attempt }})"
         run: npx nx release --skip-publish
 
   # Build the desktop bundles per-OS and attach them to the release nx just
