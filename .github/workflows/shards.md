@@ -1,0 +1,82 @@
+# PR coverage at 0ea63c07
+
+The server comparison uses the file arguments in the old VER-1, convergence,
+access and timing steps, plus the PG config's discovery glob. The exact new
+membership is in `server-shard.mjs`. From `packages/server`, run
+`node ../../.github/workflows/server-shard.mjs writes list` for example.
+For mixed groups the normal list prints first, then the large list.
+For trashScale the listing prints individual cases. The routes group
+takes both 10,000-row fixtures (12 cases). Scale runs the complement
+(14 cases). Each fixture keeps its own setup, six operations and teardown.
+Mirror also runs trashSparse, trashSmallOperation and trashBulk.
+Collaboration durability takes trashDominated, autoExpiry and migrations.
+
+| Configuration | Old distinct files | New | Membership |
+| --- | ---: | ---: | --- |
+| Server PGlite, normal | 57 | 54 | VER-1 ∪ access ∪ projection ∪ timing, less the three measurements below |
+| Server PGlite, larger bounds | 7 | 7 | pageRevision, its review, rounds 3 and 7, pageRestoreLineage, pageContent, pageJsonShapes |
+| Real Postgres | 10 | 10 | All src/**/*.pg.ts including pageRevisionCost |
+| UI default | 366 | 366 | 182 + 182 + BlockPageDocument + blockMoveFuzz (R5 and its complement) |
+| UI larger bounds | 12 | 12 | Same ten block/canvas and two saver files |
+| UI viewer model | 10 | 10 | Same separate config |
+| Playwright excluding @flaky | 437 tests | 437 tests | Same sorted Chromium test list, five whole-file partitions |
+
+Round 4 and revisionBaseline do not read OPENBOOK_VERIFY_LARGE, even through
+helpers. Both run once. Access owns accessInventory and accessTrash. The
+former timing step's unique correctness cases (round 2, revisionWatermarks
+and normal pageJsonShapes) still gate. Only pageRevisionCost,
+pageRevisionDecodeCost and revisionScale on PGlite are left to nightly
+verify, whose recursive server test already includes them.
+
+Verify, SDK, app and MCP keep their package commands. Run
+`node .github/workflows/package-tests.mjs --check` to check pnpm workspace
+membership against those filters and the three separately sharded packages.
+New packages with test scripts or conventional test files need a PR job. The other server
+gates, P1, Chromatic and Lean retain their selectors. New normal server
+files must be assigned explicitly (checked against the original tree in
+the scale job). Vitest discovers new UI and PG files and the browser split
+discovers new specs with a default weight.
+
+## Timing inputs
+
+Main runs 51300166076 and 51300166124 supplied file durations and Playwright
+blobs. The original six server groups sum to 219–248 seconds each before setup.
+PG groups sum to 143, 167 and 249 seconds. The browser groups total
+333–395 test seconds each across two workers, including retries.
+
+Timeouts use four successful runs per workflow where available. Access
+took 320–411 seconds before splitting. Nightly browser shards peaked at
+460 seconds and merge at 34 seconds. Recent nightly verify failures ran
+72–85 minutes, with one cancellation at six hours. Successful release
+plans took up to 35 seconds, preflight 5 seconds, tagging 34 seconds,
+npm 66 seconds and desktop builds 12.5 minutes. The available runtime
+prepare and release jobs took 9 and 12 seconds.
+
+The reference PR combines those main jobs with P1 and Chromatic from PR run
+51296732314. It excludes path-dependent Lean and release. The resulting
+baseline is 95.6 runner-minutes and 16.3 minutes elapsed.
+
+## Server timing after review
+
+PR runs 51332566848 and 51335481120 and their access runs 51332566660
+and 51335481105 supplied the following job seconds. The first run predates
+the trashScale split. Estimates transfer the measured file costs between
+jobs, allowing for the slower of the two samples.
+
+| Job | First | Second | Estimated slow run |
+| --- | ---: | ---: | ---: |
+| Revisions | 231 | 431 | 261 |
+| Collaboration durability | 62 | 58 | 232 |
+| Mirror | 99 | 115 | 221 |
+| Writes | 237 | 289 | 276 |
+| Scale | 425 | 146 | 245 |
+| Access agents | 178 | 323 | 255 |
+| Access routes | 151 | 289 | 264 |
+
+The server matrix allows 13 minutes for the 431-second maximum and access
+allows 10 minutes for 323 seconds. Mirror and collaboration each allow
+8 minutes for the extra files. All limits cover at least 1.8 times the
+observed job durations in these runs. No runner was added.
+
+P1 took 274 and 368 seconds. In the first run all 71 P1 test IDs also ran
+in the full suite, which finished 30 seconds before P1.

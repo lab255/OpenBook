@@ -1,3 +1,14 @@
+## 4.2.1 (2026-12-23)
+
+### 🩹 Fixes
+
+- **database:** keep the last hidden column hidden in views and HTML exports ([#492](https://github.com/lab255/OpenBook/pull/492))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.2.0 (2026-12-23)
 
 ### 🚀 Features

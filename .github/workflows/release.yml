@@ -10,17 +10,6 @@ on:
 permissions:
   contents: read # for checkout
 
-# Only ever process the latest push. A newer run supersedes (cancels) an older
-# one that's still queued or parked at the approval gate, so an un-actioned
-# approval can't hold the lock and silently cancel every push stacked behind it
-# (which is exactly what stalled releases before). The gate therefore always
-# reflects the tip of main. Trade-off: a push that lands while an *approved*
-# release is actively publishing will cancel it — just re-run that release from
-# the Actions tab on the rare occasion it happens.
-concurrency:
-  group: release
-  cancel-in-progress: true
-
 jobs:
   # Ungated dry run: would the commits on main cut a release at all?
   # Reviewers are only asked to approve when the answer is yes, so routine
@@ -29,6 +18,7 @@ jobs:
   plan:
     name: Plan (dry run)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       new_release: ${{ steps.plan.outputs.new_release }}
       version: ${{ steps.plan.outputs.version }}
@@ -75,9 +65,8 @@ jobs:
   # publish are irreversible — so a secrets-less run must die HERE, not in
   # publish-tauri after `release` has tagged vX.Y.Z and `publish-npm` has
   # shipped the libraries (which would leave a GitHub release with ZERO desktop
-  # artifacts). The secret lives in the `publish` environment (alongside the
-  # APPLE_* secrets), which the `release` job's own `release` environment cannot
-  # read — hence a separate job that opts into `publish`, mirroring how
+  # artifacts). The signing key lives in the `publish` environment, which
+  # the tagging job cannot read. This preflight uses `publish`, mirroring how
   # publish-tauri/publish-npm read it. Friction check (2026-07-04): `publish`
   # has NO required reviewers and NO wait timer — only a deployment branch
   # policy (`main` + `v*` tags) that this main-triggered run already satisfies
@@ -90,6 +79,7 @@ jobs:
     if: needs.plan.outputs.new_release == 'true'
     environment: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Assert TAURI_SIGNING_PRIVATE_KEY is configured
         env:
@@ -121,11 +111,19 @@ jobs:
   # public libraries (@book.dev/sdk + @book.dev/ui); the rest stay private.
   release:
     name: Release v${{ needs.plan.outputs.version }} (on approval)
-    # `preflight` gates the tag: nothing irreversible happens on a run whose
-    # desktop legs are doomed by a missing signing secret.
+    # DEPLOY_KEY lives in the protected release environment. Keep its reviewer
+    # check on the job that consumes it. A separate approval job alone cannot
+    # authorize this job to read the key.
     needs: [plan, preflight]
-    if: needs.plan.outputs.new_release == 'true'
+    if: success() && needs.plan.outputs.new_release == 'true' && needs.preflight.result == 'success'
+    # No concurrency group. Reviewers can reject old requests or let them
+    # expire without blocking newer ones. Pushes cannot cancel either publisher.
+    # If main advances after checkout or another approval wins the race, Nx
+    # pushes the commit and annotated tag together with --atomic --follow-tags.
+    # A rejected push stops Nx before GitHub release creation and skips both
+    # dependent publishers. Rerunning a publisher uses the original tag.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: release
     permissions:
       contents: write # push the version bump + tag, create the GitHub release
@@ -137,13 +135,23 @@ jobs:
         with:
           # Push the version-bump commit + tag over SSH as a write-enabled deploy
           # key (public half: Settings → Deploy keys, "Allow write access"; private
-          # half: the DEPLOY_KEY repo secret) instead of the ephemeral GITHUB_TOKEN.
+          # half: the DEPLOY_KEY release environment secret) instead of the ephemeral GITHUB_TOKEN.
           # persist-credentials keeps the key wired up for nx release's `git push`.
           # Pattern: opengovsg/FormSG#9661 + #9662.
           ssh-key: ${{ secrets.DEPLOY_KEY }}
           persist-credentials: true
           fetch-depth: 0
           ref: main # commit/tag land on the branch, not a detached HEAD
+      # Approval can outlive its plan. Never tag a different checkout under
+      # the old version (the downstream publish jobs consume the plan output).
+      - name: Verify approved revision before tagging
+        run: |
+          tip=$(git rev-parse HEAD)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            runs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml?query=branch%3Amain"
+            echo "::error::Main has moved. Approve the Release run for main at $tip if a release is due. Find it at $runs"
+            exit 1
+          fi
       # Refuse to cut a release whose desktop build would ship a non-production
       # updater pubkey (security review MED, 2026-07-04). The pubkey compiled
       # into the app is the updater's trust anchor: installed apps only ever
@@ -259,6 +267,7 @@ jobs:
             target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -723,6 +732,7 @@ jobs:
     # from it anymore — auth is OIDC (below).
     environment: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # OIDC trusted publishing: id-token mints the short-lived registry token AND
     # signs the build-provenance attestation. contents: read is the floor for
     # actions/checkout (the default `contents: read` is otherwise dropped once a
