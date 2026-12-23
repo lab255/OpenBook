@@ -7,7 +7,7 @@ import {SETTINGS_SECTION_CUST_BLOCKS, SETTINGS_SECTION_CUST_SHORTCUTS} from '@/l
 /** A keystroke rendered as a <kbd> chip. */
 function Keys({label}: {label: string}) {
   return (
-    <kbd className="inline-flex h-5 min-w-[20px] items-center justify-center rounded border border-border bg-muted px-1.5 font-sans text-xs font-medium text-muted-foreground">
+    <kbd className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-[4px] border border-border bg-muted px-1.5 font-sans text-xs font-medium text-muted-foreground">
       {label}
     </kbd>
   );

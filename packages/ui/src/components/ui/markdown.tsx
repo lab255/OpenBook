@@ -169,7 +169,7 @@ function renderInline(text: string): ReactNode[] {
     if (m.index > 0) out.push(<Fragment key={key++}>{rest.slice(0, m.index)}</Fragment>);
     if (m[1] !== undefined) {
       out.push(
-        <code key={key++} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">
+        <code key={key++} className="rounded-[4px] bg-muted px-1 py-0.5 font-mono text-[0.85em]">
           {m[1]}
         </code>,
       );

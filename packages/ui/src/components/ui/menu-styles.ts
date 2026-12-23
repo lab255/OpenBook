@@ -30,7 +30,7 @@ const VIEWER_ROWS = {
 
 // cursor-pointer: WKWebView only dispatches clicks to elements it treats as
 // clickable, so a div menu item without it is dead on the desktop.
-const ROW = 'relative flex cursor-pointer select-none items-center rounded-sm outline-hidden focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50';
+const ROW = 'relative flex cursor-pointer select-none items-center rounded-md outline-hidden focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50';
 const APP_ROWS = VIEWER ? null : {
   item: `${ROW} px-2 ${APP_ICON} ${APP_LIT}`,
   check: `${ROW} pl-8 pr-2 ${APP_CHECKED} ${APP_LIT}`,
