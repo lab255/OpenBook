@@ -788,8 +788,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // (it tracks the right pane's page when the split view is open).
   useEffect(() => {
     setPageSaveStatus(pageId, status);
-    return () => setPageSaveStatus(pageId, null);
   }, [pageId, status]);
+  useEffect(() => () => setPageSaveStatus(pageId, null), [pageId]);
 
   // Full width is a per-page choice (see lib/pageFullWidth); database-hosting
   // pages default to full-width when the user hasn't set an explicit override.

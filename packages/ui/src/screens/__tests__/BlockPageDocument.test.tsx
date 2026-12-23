@@ -121,7 +121,11 @@ vi.mock('@/components/presence/PresenceAvatars', () => ({PresenceAvatars: () => 
 vi.mock('@/components/presence/RemoteCursors', () => ({RemoteCursors: () => null}));
 vi.mock('@/components/review/SuggestHost', () => ({SuggestHost: () => null}));
 vi.mock('@/components/review/BlockReviewMarkers', () => ({BlockReviewMarkers: () => null}));
-vi.mock('@/screens/pageChrome', () => ({PageHeader: () => null}));
+let header: React.ComponentProps<typeof import('../pageChrome').PageHeader>;
+vi.mock('@/screens/pageChrome', () => ({PageHeader: (props: typeof header) => {
+  header = props;
+  return null;
+}}));
 
 vi.mock('@/components/appearance/PageCustomiseBody', () => ({
   usePageHasBackground: () => false,
@@ -225,6 +229,36 @@ describe('BlockPageDocument save checkpoint', () => {
       await retry;
     });
     expect(pageSaveStatus('retry-page')).toBe('saved');
+  });
+
+  it('keeps a failed body save visible across a successful rename until the body persists', async () => {
+    const {ConnectedPageDocument} = await import('../ConnectedPageDocument');
+    const id = 'rename-after-failure';
+    const page = {id, name: 'Before', data: await snapshotWithParagraph('base'), properties: {},
+      updatedAt: '2026-01-01', createdAt: '2026-01-01', hostedDatabaseId: null,
+      databaseId: null, parentId: null, deletedAt: null};
+    client.getPage = async () => page;
+    client.subscribePage = () => () => {};
+    client.renamePage = vi.fn(async () => ({...page, name: 'After'}));
+    client.savePage = vi.fn<DataClient['savePage']>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(async input => ({...page, name: 'After', data: input.data}));
+    await act(async () => { render(<ConnectedPageDocument pageId={id} />); });
+    act(() => blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(0, 'local '));
+    await act(async () => { await expect(saverOptions!.save()).rejects.toThrow('offline'); });
+    expect(pageSaveStatus(id)).toBe('save failed');
+
+    await act(async () => {
+      header.onTitleChange!('After');
+      header.onTitleActiveChange!(false);
+    });
+    expect(client.renamePage).toHaveBeenCalledWith(id, 'After');
+    expect(pageSaveStatus(id)).toBe('save failed');
+    expect(anyPageSavePending()).toBe(true);
+
+    await act(async () => { await saverOptions!.save(); });
+    expect(client.savePage).toHaveBeenCalledTimes(2);
+    expect(pageSaveStatus(id)).toBe('saved');
   });
 
   it('keeps the genuine identical-snapshot no-op skip', async () => {
