@@ -413,12 +413,12 @@ export function PeopleSection() {
                                 {name}
                               </span>
                               {isOwnerRow && (
-                                <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                <span className="rounded-[4px] bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                   {t('members.owner')}
                                 </span>
                               )}
                               {self && !isOwnerRow && (
-                                <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                <span className="rounded-[4px] bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                                   {t('members.you')}
                                 </span>
                               )}

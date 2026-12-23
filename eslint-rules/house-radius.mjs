@@ -1,7 +1,7 @@
 // Tailwind's bare rounded and rounded-sm both resolve to 4px here.
 // Full rounding covers pills and avatars. Joined edges can be square and
 // focus rings can inherit the control's contour.
-const allowed = new Set(['md', 'lg', 'xl', 'none', 'full', '[inherit]', '[6px]', '[8px]', '[12px]', '[50%]']);
+const allowed = new Set(['[4px]', 'md', 'lg', 'xl', 'none', 'full', '[inherit]', '[6px]', '[8px]', '[12px]', '[50%]']);
 const rounded = /(?:^|:)!?rounded(?:-(?:[tblrse]|[tb][lr]|[se][se]))?(?:-([^!\s]+))?!?$/;
 const inline = /^(?:0|6|8|12|999|9999)(?:px)?$|^(?:50%|inherit|var\(--radius-(?:md|lg|xl)\))$/;
 
@@ -18,7 +18,7 @@ function viewerOnly(node) {
 export const houseRadius = {
   meta: {
     type: 'suggestion', schema: [],
-    messages: {radius: '{{value}} is off scale. Use rounded-md for controls, rounded-lg for menus and toasts, rounded-xl for dialogs.'},
+    messages: {radius: 'Replace {{value}} with rounded-[4px] for small or nested marks, rounded-md for controls 24px and taller, rounded-lg for menus and toasts, rounded-xl for dialogs.'},
   },
   create(context) {
     function report(node, value) {

@@ -68,14 +68,14 @@ function WordRuns({runs}: {runs: WordRun[]}) {
           return (
             <ins
               key={i}
-              className={cn('rounded-sm px-0.5 no-underline', DATA_CHIP_CLASS.green)}
+              className={cn('rounded-[4px] px-0.5 no-underline', DATA_CHIP_CLASS.green)}
             >
               {run.value}
             </ins>
           );
         if (run.status === 'removed')
           return (
-            <del key={i} className={cn('rounded-sm px-0.5', DATA_CHIP_CLASS.red)}>
+            <del key={i} className={cn('rounded-[4px] px-0.5', DATA_CHIP_CLASS.red)}>
               {run.value}
             </del>
           );
@@ -126,7 +126,7 @@ function DiffRow({entry}: {entry: BlockDiffEntry}) {
   } else if (entry.status === 'changed' && entry.opaque) {
     body = (
       <span className="inline-flex items-center gap-1.5">
-        <span className="rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+        <span className="rounded-[4px] border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium">
           {t('history.diffOpaqueChanged', {type: blockTypeLabel(type)})}
         </span>
       </span>
@@ -139,7 +139,7 @@ function DiffRow({entry}: {entry: BlockDiffEntry}) {
         <em className="text-muted-foreground">{t('history.diffEmptyBlock')}</em>
       )
     ) : (
-      <span className="rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-[var(--data-red-chip-fg)]">
+      <span className="rounded-[4px] border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-[var(--data-red-chip-fg)]">
         {blockTypeLabel(type)}
       </span>
     );
@@ -151,7 +151,7 @@ function DiffRow({entry}: {entry: BlockDiffEntry}) {
         <em className="text-muted-foreground">{t('history.diffEmptyBlock')}</em>
       )
     ) : (
-      <span className="rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-[var(--data-green-chip-fg)]">
+      <span className="rounded-[4px] border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-[var(--data-green-chip-fg)]">
         {blockTypeLabel(type)}
       </span>
     );
@@ -160,7 +160,7 @@ function DiffRow({entry}: {entry: BlockDiffEntry}) {
     body = isTextType(type) ? (
       <span className="text-muted-foreground">{text || <em>{t('history.diffEmptyBlock')}</em>}</span>
     ) : (
-      <span className="rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+      <span className="rounded-[4px] border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
         {blockTypeLabel(type)}
       </span>
     );

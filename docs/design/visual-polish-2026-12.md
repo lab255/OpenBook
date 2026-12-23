@@ -8,6 +8,12 @@
 4. **Compact controls.** 28px with a mouse and 36px on touch. The pointer type decides (`pointer: coarse`), not the window width.
 5. **Mix off.** The changes apply with Mix off too, except the two that only exist in Mix: the off switch edge under a focus ring, and editor field focus under increased contrast.
 
+## App corner radii
+
+- Controls 24px and taller use 6px (`rounded-md`). Menus and toasts use 8px (`rounded-lg`), and dialogs use 12px (`rounded-xl`).
+- Marks 20px and smaller and shapes nested inside a 6px container use an explicit `rounded-[4px]`. The 16px tab close button and the Settings segment inside its 2px track inset both use this rule. For a single corner, keep the direction, as in `rounded-tl-[4px]` on the menu arrow.
+- Pills, avatars and focus rings around circular icons use `rounded-full`. The chrome lint warns on bare `rounded` and `rounded-sm` so each 4px choice stays explicit.
+
 ## Sidebar and page header
 
 - Everything in the sidebar starts 12px in: a 4px gutter, then 8px inside the row. That covers navigation, section headings, Favorites, Suggested, the first-run actions, the library switcher and the profile. Pages in the tree start further in, to leave room for the arrow, and line up whether or not they have subpages.

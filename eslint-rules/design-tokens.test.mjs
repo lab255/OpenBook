@@ -29,8 +29,8 @@ tester.run('no-raw-z', noRawZ, {
 });
 
 tester.run('house-radius', houseRadius, {
-  valid: [jsx('rounded-md sm:rounded-t-lg rounded-xl rounded-full focus-visible:rounded-[inherit]'),
+  valid: [jsx('rounded-[4px] rounded-tl-[4px]'), jsx('rounded-md sm:rounded-t-lg rounded-xl rounded-full focus-visible:rounded-[inherit]'),
     '<div style={{borderRadius: "50%"}} />', 'const cls = __OB_SAFE_EXPORT_VIEWER__ ? "rounded-sm" : "rounded-md";'],
-  invalid: [jsx('rounded'), jsx('hover:rounded-sm'), 'const ROW = "rounded-[9px]";',
+  invalid: [jsx('rounded'), jsx('rounded-sm'), jsx('hover:rounded-sm'), 'const ROW = "rounded-[9px]";',
     '<div style={{borderRadius: 7}} />'].map(code => ({code, errors: [{messageId: 'radius'}]})),
 });
