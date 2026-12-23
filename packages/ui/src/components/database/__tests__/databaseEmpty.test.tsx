@@ -46,9 +46,13 @@ const undo = () => screen.queryByRole('button', {name: 'Undo'});
 const cleared = ['view', {filterRoot: undefined, filters: []}];
 
 describe('DatabaseEmpty', () => {
-  afterEach(() => {
+  afterEach(async () => {
     cleanup(); // unmounting also drops any Undo toast
     vi.unstubAllGlobals();
+    // The queue outlives the render, so let that toast finish fading out.
+    const {container} = render(<ToastHost />);
+    await waitFor(() => expect(container.querySelector('[data-toast-host]')!.childElementCount).toBe(0));
+    cleanup();
   });
 
   it('clears filters, nested groups included', () => {
