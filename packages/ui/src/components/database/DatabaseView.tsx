@@ -15,6 +15,8 @@ import {
   type DatabaseViewType,
   type FilterOperator,
   type SummaryType,
+  visibleProperties,
+  explicitPropertyIds,
 } from '@book.dev/sdk';
 import {
   DropdownMenu,
@@ -1019,7 +1021,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
   // The dense date layouts only show property chips once the user opts in (picks
   // properties); the card layouts show the visible set by default.
-  const explicitCols = view.visiblePropertyIds && view.visiblePropertyIds.length > 0 ? columns : [];
+  const explicitCols = explicitPropertyIds(view) ? columns : [];
   switch (view.type) {
   case 'list':
     return <ListView db={db} columns={columns} schema={schema} view={view} />;
@@ -1655,12 +1657,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const schema = db.database.schema.properties;
   const view = db.activeView;
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
-  // Table/list honour the view's chosen+ordered columns; other layouts show all.
-  const visibleIds = view.visiblePropertyIds;
-  const columns =
-    visibleIds && visibleIds.length > 0
-      ? (visibleIds.map((id) => schema.find((p) => p.id === id)).filter(Boolean) as DatabaseProperty[])
-      : schema;
+  const columns = visibleProperties(schema, view);
 
   return (
     <>

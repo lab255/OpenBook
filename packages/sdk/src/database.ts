@@ -566,8 +566,8 @@ export interface DatabaseView {
   filterRoot?: DatabaseFilterGroup;
   sorts: DatabaseSort[];
   /**
-   * Property ids to show, in order. Empty/undefined shows every property. The
-   * title is always shown and is not listed here for ordinary views. A `form`
+   * Property ids to show, in order. Use {@link encodeVisiblePropertyIds} for
+   * ordinary views. Missing and legacy empty lists show all properties. A `form`
    * view is deliberately stricter: only explicitly listed ids are fields, in
    * this exact order, and the reserved `title` id maps the row name.
    */
@@ -829,6 +829,28 @@ export interface RowUpdate extends ExpectedRevInput {
 
 /** Reserved property id addressing the row's page title in filters/sorts/views. */
 export const TITLE_PROPERTY_ID = 'title';
+
+/**
+ * Persist an explicit selection of non-title columns. Older readers treat []
+ * as all, but already render the reserved title separately and ignore its id
+ * when looking up ordinary properties. Never encode form field allowlists.
+ */
+export function encodeVisiblePropertyIds(ids: string[]): string[] {
+  return ids.length ? ids : [TITLE_PROPERTY_ID];
+}
+
+/** Decode ordinary columns: undefined inherits the schema, [] means title only.
+ * Raw [] predates this distinction and may have been saved to mean all.
+ */
+export function explicitPropertyIds(view: DatabaseView | undefined): string[] | undefined {
+  const ids = view?.visiblePropertyIds;
+  return ids?.length ? ids.filter((id) => id !== TITLE_PROPERTY_ID) : undefined;
+}
+
+/** Ordered columns for display, excluding the separately rendered row name. */
+export function visibleProperties(properties: DatabaseProperty[], view?: DatabaseView): DatabaseProperty[] {
+  return explicitPropertyIds(view)?.flatMap((id) => properties.find((p) => p.id === id) ?? []) ?? properties;
+}
 
 /** Swatch tokens for `select` options; resolved to colors by the UI. */
 export const SELECT_COLORS = [
@@ -1564,7 +1586,9 @@ export function removeProperty(schema: DatabaseSchema, propertyId: string): Data
         filters: (v.filters ?? []).filter((f) => f.propertyId !== propertyId),
         filterRoot: v.filterRoot ? (pruneNode(v.filterRoot) as DatabaseFilterGroup) : undefined,
         sorts: (v.sorts ?? []).filter((s) => s.propertyId !== propertyId),
-        visiblePropertyIds: v.visiblePropertyIds?.filter((id) => id !== propertyId),
+        visiblePropertyIds: v.type !== 'form' && v.visiblePropertyIds?.length
+          ? encodeVisiblePropertyIds(v.visiblePropertyIds.filter((id) => id !== propertyId))
+          : v.visiblePropertyIds?.filter((id) => id !== propertyId),
         formFields,
         summaries,
         groupByPropertyId: v.groupByPropertyId === propertyId ? undefined : v.groupByPropertyId,
