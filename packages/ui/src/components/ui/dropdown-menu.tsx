@@ -10,7 +10,6 @@ import {
 } from "@radix-ui/react-icons"
 
 import { cn } from "@/lib/utils"
-import { useMenuDensity } from "@/components/ui/menu-density"
 import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
@@ -33,12 +32,11 @@ const DropdownMenuSubTrigger = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.SubTrigger
       ref={ref}
       className={cn(
-        menuSubTriggerRow(density, "dropdown"),
+        menuSubTriggerRow("dropdown"),
         inset && "pl-8",
         className
       )}
@@ -56,7 +54,6 @@ const DropdownMenuSubContent = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>
 >(({ className, collisionPadding = 10, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.SubContent
       ref={ref}
@@ -65,7 +62,7 @@ const DropdownMenuSubContent = React.forwardRef<
       className={cn(
         "relative isolate z-50 min-w-32 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
-        density === "compact" ? "p-0.5" : "p-1",
+        "p-1",
         className
       )}
       {...props}
@@ -79,7 +76,6 @@ const DropdownMenuContent = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
 >(({ className, sideOffset = 4, collisionPadding = 10, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
@@ -93,7 +89,7 @@ const DropdownMenuContent = React.forwardRef<
           // "Move to trash") off-screen and unclickable.
           "relative isolate z-50 max-h-[min(var(--radix-dropdown-menu-content-available-height),calc(100vh-20px))] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
-          density === "compact" ? "p-0.5" : "p-1",
+          "p-1",
           className
         )}
         {...props}
@@ -113,12 +109,11 @@ const DropdownMenuItem = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        menuItemRow(density, "dropdown"),
+        menuItemRow("dropdown"),
         inset && "pl-8",
         className
       )}
@@ -135,12 +130,11 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
-        menuCheckRow(density, "dropdown"),
+        menuCheckRow("dropdown"),
         className
       )}
       checked={checked}
@@ -163,12 +157,11 @@ const DropdownMenuRadioItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
 >(({ className, children, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
-        menuCheckRow(density, "dropdown"),
+        menuCheckRow("dropdown"),
         className
       )}
       {...props}
@@ -190,12 +183,11 @@ const DropdownMenuLabel = React.forwardRef<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  const density = useMenuDensity()
   return (
     <DropdownMenuPrimitive.Label
       ref={ref}
       className={cn(
-        menuLabel(density, "dropdown"),
+        menuLabel("dropdown"),
         inset && "pl-8",
         className
       )}

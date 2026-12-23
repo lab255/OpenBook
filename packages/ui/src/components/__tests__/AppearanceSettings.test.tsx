@@ -43,12 +43,6 @@ describe('AppearanceSettings', () => {
     expect(JSON.parse(localStorage.getItem('openbook.appearance')!).themeId).toBe('forest');
   });
 
-  it('persists the selected menu density', () => {
-    renderWithProviders(<AppearanceSettings />);
-    fireEvent.click(screen.getByText('Compact'));
-    expect(JSON.parse(localStorage.getItem('openbook.preferences')!).general.menuDensity).toBe('compact');
-  });
-
   it('picking the Slate gray accent retints the surfaces cool', () => {
     renderWithProviders(<AppearanceSettings />);
     fireEvent.click(screen.getByText('Slate'));

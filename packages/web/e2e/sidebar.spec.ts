@@ -5,34 +5,33 @@ import {newPage, SERVER} from './seed';
 //  - rows mirror the page icon (default 📄), matching the page header;
 //  - right-clicking a row opens the page context menu (not the browser default),
 //    which requires the tree row to forward the ContextMenuTrigger's handlers.
-// Both persisted menu densities get their own Chromatic baseline: the density
-// lives in openbook.preferences, exactly as it does after changing Appearance.
-test.describe('sidebar context menu densities', () => {
+test.describe('sidebar context menu', () => {
   test.use({freshWorkspace: true});
 
-  for (const menuDensity of ['comfortable', 'compact'] as const) {
-    test(`sidebar context menu: ${menuDensity} density`, {tag: ['@shell', '@visual']}, async ({page, request}, testInfo) => {
-      await page.addInitScript((density) => {
-        localStorage.setItem('openbook.preferences', JSON.stringify({general: {menuDensity: density}}));
-      }, menuDensity);
-      // freshWorkspace wipes the tree (a deliberately empty library, for a
-      // clean single-row baseline), so seed the one page the test right-clicks.
-      // No icon is set, so the row still mirrors the default 📄 page icon.
-      await newPage(request, `Sidebar Density ${menuDensity}`);
-      await page.goto('/');
-
-      const row = page.getByRole('treeitem').first();
-      await expect(row).toBeVisible();
-      await expect(row).toContainText('📄'); // default page icon, mirrored from the page
-
-      await row.click({button: 'right'});
-      const addSubpage = page.getByRole('menuitem', {name: 'Add subpage'});
-      await expect(addSubpage).toBeVisible();
-      await expect(addSubpage).toHaveClass(menuDensity === 'compact' ? /\btext-xs\b/ : /\btext-sm\b/);
-      await expect(page.getByRole('menuitem', {name: 'Move to trash'})).toBeVisible();
-      await takeSnapshot(page, testInfo); // visual: sidebar context menu at the persisted density
+  test('sidebar context menu: one row height, whatever density was once saved', {tag: ['@shell', '@visual']}, async ({page, request}, testInfo) => {
+    // The density setting is gone (owner ruling 2026-12-22); a saved value is ignored.
+    await page.addInitScript(() => {
+      localStorage.setItem('openbook.preferences', JSON.stringify({general: {menuDensity: 'compact'}}));
     });
-  }
+    // freshWorkspace wipes the tree (a deliberately empty library, for a
+    // clean single-row baseline), so seed the one page the test right-clicks.
+    // No icon is set, so the row still mirrors the default 📄 page icon.
+    await newPage(request, 'Sidebar menu');
+    await page.goto('/');
+
+    const row = page.getByRole('treeitem').first();
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('📄'); // default page icon, mirrored from the page
+
+    await row.click({button: 'right'});
+    const addSubpage = page.getByRole('menuitem', {name: 'Add subpage'});
+    await expect(addSubpage).toBeVisible();
+    await expect(addSubpage).toHaveCSS('font-size', '14px');
+    // The entrance scale settles first.
+    await expect.poll(async () => (await addSubpage.boundingBox())?.height).toBeCloseTo(28, 1);
+    await expect(page.getByRole('menuitem', {name: 'Move to trash'})).toBeVisible();
+    await takeSnapshot(page, testInfo); // visual: sidebar context menu
+  });
 });
 
 // The restructured sidebar chrome: trash is a nav row under Settings, the

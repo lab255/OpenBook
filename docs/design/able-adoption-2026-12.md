@@ -196,7 +196,7 @@ The left column covers [components/ui](../../packages/ui/src/components/ui). The
 | dropdown-menu | MenuTrigger, Popover, Menu, MenuItem and SubmenuTrigger add typed collections, description and danger tone | Translate checked/radio selection keys, keep-open actions, shortcuts, trigger refs, hover and nested motion. |
 | context-menu | Menu can share action rows | No equivalent context trigger here. Preserve pointer anchoring, keyboard invocation, long press and return focus. |
 | menu-components | MenuItem and MenuSeparator can share a typed action model | Keep one item list for context and dropdown, width constants and destructive treatment. Adapt onSelect and checked props. |
-| menu-density | Space and row tokens offer common insets | No equivalent per-tree compact/comfortable context. Retain provider across nested portals. |
+| menu-density | Space and row tokens offer common insets | Removed 2026-12-22 by owner ruling: every menu row is 28px with one text size, and there is no density setting. |
 | dialog | Dialog, AlertDialog and Sheet offer safe initial cancel focus and action roles | Actions stay open on false or rejected promises. Check first-field and Cancel focus, validation and async errors. Preserve controlled state, sizing, blur and return focus. |
 | command | CommandPalette adds cancellable async search and recents | Shortcut listening is now opt-in. Leave it off. Keep one shortcut owner, cmdk ranking, rich results, current marker and groups until parity. |
 | overlay-motion | Duration and ease can express basic transitions | No matching lifecycle helper. Keep anchor-relative entry, bounded properties, quicker exits and select dismissal exceptions. |

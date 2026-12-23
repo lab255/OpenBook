@@ -2079,7 +2079,6 @@
     "src/components/ui/icon-button.tsx",
     "src/components/ui/input.tsx",
     "src/components/ui/menu-components.tsx",
-    "src/components/ui/menu-density.tsx",
     "src/components/ui/overlay-motion.ts",
     "src/components/ui/popover.tsx",
     "src/components/ui/select.tsx",
@@ -2607,7 +2606,6 @@
         "src/components/ui/icon-button.tsx",
         "src/components/ui/input.tsx",
         "src/components/ui/menu-components.tsx",
-        "src/components/ui/menu-density.tsx",
         "src/components/ui/overlay-motion.ts",
         "src/components/ui/popover.tsx",
         "src/components/ui/select.tsx",
@@ -2792,6 +2790,17 @@
         "src/components/ui/menu-styles.ts"
       ],
       "usesModules": []
+    },
+    {
+      "name": "menuDensityRemoval",
+      "rawCostBytes": -1244,
+      "measuredAt": "menu density removal, 2026-12-22, on base 4b63e2b4",
+      "mechanism": "Signed recovery. The menu density setting is gone by owner ruling 2026-12-22: its context, the compact class branches and the setting's strings in four languages leave the bundle. The viewer always drew the comfortable classes, and still does.",
+      "evidence": "Clean build:viewer before and after: 1941551 -> 1940307 raw IIFE B. The utility CSS layer has the same 1191 rules, and viewerMenus.test.tsx still finds main's classes on every menu part.",
+      "modules": [],
+      "usesModules": [
+        "src/components/ui/menu-styles.ts"
+      ]
     }
   ],
   "endpointAttribution": {

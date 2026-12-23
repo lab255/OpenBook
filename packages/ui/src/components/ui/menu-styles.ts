@@ -1,4 +1,3 @@
-import type {MenuDensity} from './menu-density';
 import {APP_CHECKED, APP_ICON, APP_LABEL, APP_LIT, APP_SHORTCUT} from './menu-app-classes';
 
 /**
@@ -39,11 +38,10 @@ const APP_ROWS = VIEWER ? null : {
   label: APP_LABEL,
 };
 
-const row = (part: keyof typeof VIEWER_ROWS.dropdown) => (density: MenuDensity, family: MenuFamily): string => {
-  const compact = density === 'compact';
-  if (!APP_ROWS) return `${VIEWER_ROWS[family][part]} ${compact ? 'py-1 text-xs' : 'py-1.5 text-sm'}`;
-  if (part === 'label') return `${APP_ROWS.label} ${compact ? 'text-[11px]' : 'text-xs'}`;
-  return `${APP_ROWS[part]} ${compact ? 'py-1 text-xs' : 'min-h-control-sm py-1.5 text-sm leading-4'}`;
+// Every menu row is 28px with 14px text; there is no density setting (owner ruling 2026-12-22).
+const row = (part: keyof typeof VIEWER_ROWS.dropdown) => (family: MenuFamily): string => {
+  if (!APP_ROWS) return `${VIEWER_ROWS[family][part]} py-1.5 text-sm`;
+  return `${APP_ROWS[part]} ${part === 'label' ? 'text-xs' : 'min-h-control-sm py-1.5 text-sm leading-4'}`;
 };
 
 export const menuItemRow = row('item');

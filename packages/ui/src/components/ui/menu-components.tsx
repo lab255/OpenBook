@@ -19,8 +19,6 @@ import {
   DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
 
-export {MenuDensityProvider, useMenuDensity, type MenuDensity} from '@/components/ui/menu-density';
-
 /**
  * Shared styling for destructive actions in either Radix menu family. The row
  * rebinds the ink to the danger-text role (solid buttons keep `--destructive`),

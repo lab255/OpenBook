@@ -1,7 +1,6 @@
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {setGuestName} from '@book.dev/sdk';
 import type {FeatureVisibility} from '@/lib/aiFeatures';
-import {MenuDensityProvider, type MenuDensity} from '@/components/ui/menu-density';
 
 /** A user's identity within the app. Cosmetic today (local-first, no accounts). */
 export interface ProfilePreferences {
@@ -20,8 +19,6 @@ export interface GeneralPreferences {
   confirmOnTrash: boolean;
   /** Spellcheck the editor while typing. */
   spellcheck: boolean;
-  /** Spacing and type size used by context and dropdown menus. */
-  menuDensity: MenuDensity;
 }
 
 export interface Preferences {
@@ -34,7 +31,7 @@ export interface Preferences {
 
 export const DEFAULT_PREFERENCES: Preferences = {
   profile: {name: '', displayName: '', avatar: '', avatarImage: '', bio: ''},
-  general: {confirmOnTrash: true, spellcheck: true, menuDensity: 'comfortable'},
+  general: {confirmOnTrash: true, spellcheck: true},
   features: {},
 };
 
@@ -45,12 +42,16 @@ export type DeepPartial<T> = {[K in keyof T]?: T[K] extends object ? DeepPartial
  * Shallow-merge a `patch` per section (one level of nesting) over `base`. The single
  * normalization `update` applies — exported so the account-sync layer can predict the
  * exact post-merge {profile,general,features} shape it will produce, and record that
- * (not the raw server blob) as its no-op baseline (ER-9).
+ * (not the raw server blob) as its no-op baseline (ER-9). Stored preferences merge over
+ * the defaults the same way, so a toggle added since they were saved comes back defaulted.
  */
 export function mergePreferences(base: Preferences, patch: DeepPartial<Preferences>): Preferences {
+  // The menu density setting is gone; a value saved before then is dropped here.
+  const general: GeneralPreferences & {menuDensity?: unknown} = {...base.general, ...patch.general};
+  delete general.menuDensity;
   return {
     profile: {...base.profile, ...patch.profile},
-    general: {...base.general, ...patch.general},
+    general,
     features: {...base.features, ...patch.features} as Record<string, FeatureVisibility>,
   };
 }
@@ -65,21 +66,11 @@ const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 export const PREFERENCES_STORAGE_KEY = 'openbook.preferences';
 
-/** Merge stored prefs over the defaults so a shape grown after a value was
- *  persisted (a new toggle) comes back defaulted rather than undefined. */
-function mergeStored(stored: DeepPartial<Preferences> | null): Preferences {
-  return {
-    profile: {...DEFAULT_PREFERENCES.profile, ...stored?.profile},
-    general: {...DEFAULT_PREFERENCES.general, ...stored?.general},
-    features: {...DEFAULT_PREFERENCES.features, ...stored?.features} as Record<string, FeatureVisibility>,
-  };
-}
-
 function readStored(): Preferences {
   if (typeof window === 'undefined') return DEFAULT_PREFERENCES;
   try {
     const raw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
-    return raw ? mergeStored(JSON.parse(raw) as DeepPartial<Preferences>) : DEFAULT_PREFERENCES;
+    return raw ? mergePreferences(DEFAULT_PREFERENCES, (JSON.parse(raw) ?? {}) as DeepPartial<Preferences>) : DEFAULT_PREFERENCES;
   } catch {
     return DEFAULT_PREFERENCES;
   }
@@ -126,9 +117,7 @@ export const PreferencesProvider: React.FC<React.PropsWithChildren<unknown>> = (
   const value = useMemo<PreferencesContextValue>(() => ({preferences, update}), [preferences, update]);
 
   return (
-    <MenuDensityProvider density={preferences.general.menuDensity}>
-      <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
-    </MenuDensityProvider>
+    <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
   );
 };
 

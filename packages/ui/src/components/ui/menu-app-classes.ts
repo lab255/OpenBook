@@ -31,10 +31,11 @@ export const APP_WIDTH = {sm: 'w-max min-w-40 max-w-80', md: 'w-max min-w-52 max
 export const APP_MENU_OWNER = 'data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]';
 
 /* The palette field is pinned to a fixed top edge and the list grows and shrinks
-   below it, so the input never moves while you type. Rows sit on the 36px step.
+   below it, so the input never moves while you type. Rows are 28px, as in every
+   menu; the 18px key caps must not stretch them.
    A fade marks rows still below; the scroll padding keeps the lit row clear of it. */
 export const APP_PINNED = 'self-start mt-[max(6vh,calc(50vh-236px))]';
 export const APP_PALETTE = '**:[[cmdk-list]]:max-h-[min(420px,60vh)] **:[[cmdk-list]]:h-[calc(var(--cmdk-list-height,420px)+16px)] **:[[cmdk-list]]:scroll-pt-2 **:[[cmdk-list]]:scroll-pb-8 **:[[cmdk-list]]:p-2 **:[[cmdk-list]]:transition-[height] **:[[cmdk-list]]:duration-(--motion-base) **:[[cmdk-list]]:ease-out-soft **:[[cmdk-list-sizer]]:relative [&_[data-more]]:[mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)] '
-  + '**:[[cmdk-group]]:p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-3 [&_[data-fluid-hover]+[cmdk-group]_[cmdk-group-heading]]:pt-1 **:[[cmdk-item]]:min-h-control-lg **:[[cmdk-item]]:px-2 '
+  + '**:[[cmdk-group]]:p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-3 [&_[data-fluid-hover]+[cmdk-group]_[cmdk-group-heading]]:pt-1 **:[[cmdk-item]]:px-2 [&_[cmdk-item]_kbd]:-my-1 '
   + '**:[[cmdk-input-wrapper]]:px-4 **:[[cmdk-input]]:h-12';
 export const APP_ESC = '-mr-1 ml-2 flex h-control-sm shrink-0 cursor-pointer items-center rounded-sm px-1 outline-hidden focus-visible:shadow-[var(--ring-control)]';

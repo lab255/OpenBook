@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
  * those used to appear first, hold the selection, and run on Enter while the
  * matching notes landed above them.
  */
-const ran = vi.hoisted(() => ({page: vi.fn(), database: vi.fn(), template: vi.fn(), note: vi.fn()}));
+const ran = vi.hoisted(() => ({page: vi.fn(), database: vi.fn(), template: vi.fn(), note: vi.fn(), create: vi.fn()}));
 const search = vi.hoisted((): {settle: (notes: unknown[]) => void} => ({settle: () => {}}));
 const icon = () => null;
 
@@ -24,7 +24,7 @@ const navigation = {
   selectPageAtBlock: ran.note,
   searchRows: async () => [],
   setPageHint: () => {},
-  createPage: async () => {},
+  createPage: ran.create,
 };
 const hud = {hud: {commandPalette: {open: true}}, setHud: () => {}};
 vi.mock('@/providers', async () => {
@@ -34,8 +34,9 @@ vi.mock('@/providers', async () => {
 vi.mock('@/components/useAppCommands', () => ({
   useAppCommands: () => [
     {id: 'new-page', group: 'create', title: 'New page', icon, run: ran.page, shortcut: {key: 'n', mod: true}},
+    {id: 'favorite', group: 'view', title: 'Add to favorites', keywords: 'pin star unpin', icon, run: ran.page},
     {id: 'new-database', group: 'create', title: 'New database', keywords: 'table grid', icon, run: ran.database},
-    {id: 'new-template', group: 'create', title: 'New from template', keywords: 'roadmap', icon, run: ran.template},
+    {id: 'new-template', group: 'create', title: 'New from template', keywords: 'roadmap map', icon, run: ran.template},
   ],
 }));
 
@@ -44,6 +45,12 @@ import {CommandMenu} from '../CommandMenu';
 const input = () => screen.getByRole('combobox');
 const rows = () => screen.queryAllByRole('option');
 const lit = () => rows().findIndex((row) => row.getAttribute('aria-selected') === 'true');
+const pointerAt = (target: Element, screenX: number) =>
+  fireEvent(target, new MouseEvent('pointermove', {bubbles: true, screenX}));
+const movePointer = (row: Element) => {
+  pointerAt(document.body, 1);
+  pointerAt(row, 5);
+};
 const type = async (value: string) => {
   fireEvent.change(input(), {target: {value}});
   await act(() => vi.advanceTimersByTimeAsync(200));
@@ -129,8 +136,7 @@ describe('CommandMenu search selection', () => {
     await type('table');
     await land('Seating table p', 'Table plan');
     await type('table p');
-    fireEvent.pointerMove(rows()[1]);
-    fireEvent.pointerMove(rows()[1]);
+    movePointer(rows()[1]);
     expect(lit()).toBe(1);
     await land('Seating table p', 'Table plan');
     expect(lit(), 'their choice survives the answer').toBe(1);
@@ -149,6 +155,98 @@ describe('CommandMenu search selection', () => {
     await land();
     fireEvent.keyDown(input(), {key: 'Enter'});
     expect(ran.database).toHaveBeenCalledOnce();
+  });
+
+  describe('when nothing matches', () => {
+    const enter = () => fireEvent.keyDown(input(), {key: 'Enter'});
+    const offer = async () => { await type('zzqx'); await land(); };
+    const expectUnlit = () => {
+      expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining('New page “zzqx”')]);
+      expect(lit()).toBe(-1);
+      expect(input().getAttribute('aria-activedescendant')).toBeNull();
+      enter();
+      expect(ran.create).not.toHaveBeenCalled();
+    };
+
+    it('offers a new page without lighting it, and Enter alone does nothing', async () => {
+      await offer();
+      expectUnlit();
+      expect(document.querySelector<HTMLElement>('[data-fluid-hover="command"]')!.style.opacity).toBe('0');
+    });
+
+    it('creates the page once an arrow key has lit the row', async () => {
+      await offer();
+      fireEvent.keyDown(input(), {key: 'ArrowDown'});
+      expect(lit()).toBe(0);
+      enter();
+      expect(ran.create).toHaveBeenCalledExactlyOnceWith('zzqx');
+    });
+
+    it('creates the page once one pointer move has lit the row', async () => {
+      await offer();
+      movePointer(rows()[0]);
+      expect(lit()).toBe(0);
+      enter();
+      expect(ran.create).toHaveBeenCalledExactlyOnceWith('zzqx');
+    });
+
+    it('creates the page on a tap', async () => {
+      await offer();
+      fireEvent.pointerDown(rows()[0]);
+      fireEvent.pointerUp(rows()[0]);
+      expect(ran.create).toHaveBeenCalledExactlyOnceWith('zzqx');
+    });
+
+    it('stays unlit when the row arrives under a resting pointer', async () => {
+      await offer();
+      pointerAt(document.body, 5);
+      pointerAt(rows()[0], 5);
+      expectUnlit();
+    });
+
+    it('ignores an arrow pressed before the empty answer arrived', async () => {
+      await type('zzqx');
+      enter();
+      fireEvent.keyDown(input(), {key: 'ArrowDown'});
+      await land();
+      expectUnlit();
+    });
+
+    it('does not pass the choice of a leftover row on to the offer', async () => {
+      await type('zzq');
+      await land('A zzqx plan');
+      await type('zzqx');
+      fireEvent.keyDown(input(), {key: 'ArrowDown'});
+      expect(lit()).toBe(0);
+      await land();
+      expectUnlit();
+    });
+
+    it('goes unlit again when the words change', async () => {
+      await offer();
+      fireEvent.keyDown(input(), {key: 'ArrowDown'});
+      await type('zzq');
+      await land();
+      await offer();
+      expectUnlit();
+    });
+
+    it('goes unlit again for a one-letter search, which has no answer to wait for', async () => {
+      await type('q');
+      fireEvent.keyDown(input(), {key: 'ArrowDown'});
+      expect(lit()).toBe(0);
+      await type('z');
+      expect(rows()).toHaveLength(1);
+      expect(lit()).toBe(-1);
+      enter();
+      expect(ran.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([['np', false], ['pin', true], ['unp', true], ['fav pin', true], ['fav npin', false]])('matches hidden keywords from the start of a word: "%s"', async (query, finds) => {
+    await type(query);
+    await land();
+    expect(rows().some((row) => row.textContent?.includes('Add to favorites'))).toBe(finds);
   });
 
   it('keeps key caps out of the accessible name and names the shortcut on the row', async () => {

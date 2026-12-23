@@ -28,17 +28,30 @@ import {ariaShortcut} from '@/lib/shortcuts';
 import {t} from '@/i18n';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
+const WORD_BREAK = /[\s,:/&–—-]/;
+
+/** Whether some word in the text starts with the token. */
+const startsWord = (text: string, token: string): boolean => {
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
+    if (at === 0 || WORD_BREAK.test(text[at - 1])) return true;
+  }
+  return false;
+};
+
 /**
  * How well a row answers the query: 0 the title starts with it, 1 a word in the
  * title does, 2 the title contains it, 3 only the keywords or path do. Every word
  * typed must appear somewhere, so a row never surfaces on scattered letters.
+ * Keywords are never shown, so they count only from the start of a word: "np" must
+ * not find Add to favorites through "unpin". A path is on screen, so any part will do.
  */
-const rank = (tokens: string[], query: string, title: string, extra = ''): number => {
+const rank = (tokens: string[], query: string, title: string, {keywords = '', path = ''}: {keywords?: string; path?: string}): number => {
   const name = title.toLowerCase();
-  const all = `${name} ${extra.toLowerCase()}`;
-  if (!tokens.every((token) => all.includes(token))) return -1;
+  const shown = `${name} ${path.toLowerCase()}`;
+  const hidden = keywords.toLowerCase();
+  if (!tokens.every((token) => shown.includes(token) || startsWord(hidden, token))) return -1;
   if (name.startsWith(query)) return 0;
-  if (tokens.every((token) => name.split(/[\s,:/&–—-]+/).some((word) => word.startsWith(token)))) return 1;
+  if (tokens.every((token) => startsWord(name, token))) return 1;
   return tokens.every((token) => name.includes(token)) ? 2 : 3;
 };
 
@@ -104,7 +117,7 @@ export function CommandMenu() {
           (c) =>
             (!isAiFeature(c.id) || featureShown(readFeatureVisibility(c.id), searching)) && (searching || !c.searchOnly),
         ),
-        (c) => (searching ? rank(searchTokens, query, c.title, c.keywords) : 0),
+        (c) => (searching ? rank(searchTokens, query, c.title, {keywords: c.keywords}) : 0),
       ),
     [commands, searching, searchTokens, query],
   );
@@ -143,17 +156,42 @@ export function CommandMenu() {
   // further down than the best match. Home goes through cmdk's own selection, so
   // `aria-activedescendant` follows.
   const [moved, setMoved] = React.useState(false);
+  const homing = React.useRef(false);
   React.useLayoutEffect(() => {
     const list = listRef.current;
     const first = list?.querySelector('[cmdk-item]:not([aria-disabled="true"])');
     if (moved || !first || first.getAttribute('aria-selected') === 'true') return;
+    homing.current = true;
     list?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+    homing.current = false;
     // Only an answer moves the fill; `moved` is read as it stood when it landed.
   }, [async_]);
   const trackMove = (event: React.KeyboardEvent) => {
     const step = event.ctrlKey ? /^[npjk]$/ : /^(Arrow(Up|Down)|Home|End)$/;
     // Flushed, so cmdk's own handler finds the held rows selectable on this press.
-    if (event.nativeEvent.isTrusted && step.test(event.key)) flushSync(() => setMoved(true));
+    if (!homing.current && step.test(event.key)) flushSync(() => setMoved(true));
+  };
+  // Browsers can report a move when a row arrives under a resting pointer. That is
+  // not a choice, so compare positions (`movementX` differs between engines).
+  const travelled = React.useRef(false);
+  React.useEffect(() => {
+    if (!open) return;
+    let last = '';
+    travelled.current = false;
+    const track = (event: PointerEvent) => {
+      const at = `${event.screenX},${event.screenY}`;
+      travelled.current = last !== '' && at !== last;
+      last = at;
+    };
+    window.addEventListener('pointermove', track, true);
+    return () => window.removeEventListener('pointermove', track, true);
+  }, [open]);
+  const trackPointer = (event: React.PointerEvent) => {
+    if (moved || !travelled.current) return;
+    flushSync(() => setMoved(true));
+    // The row under the pointer was not selectable when this move reached it.
+    (event.target as Element).closest('[cmdk-item]')
+      ?.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, screenX: event.screenX, screenY: event.screenY}));
   };
 
   // cmdk can retain a scroll offset while restoring/reordering filtered groups.
@@ -261,7 +299,8 @@ export function CommandMenu() {
   const holds = (text: string) => !pending || searchTokens.every((token) => text.toLowerCase().includes(token));
   // Those rows answer the previous search, so none is lit and Enter leaves them
   // alone until this answer lands, or the person picks one out themselves.
-  const heldRow = {disabled: pending && !moved, className: 'group/row data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100'};
+  const unlit = 'group/row data-[disabled=true]:pointer-events-auto data-[disabled=true]:opacity-100';
+  const heldRow = {disabled: pending && !moved, className: unlit};
   const showAsync = query.length >= MIN_ASYNC_QUERY;
   const rows = showAsync ? async_.rows.filter((row) => holds(`${row.label} ${row.path ?? ''}`)) : [];
   const notes = showAsync ? async_.notes.filter((note) => holds(`${note.title} ${note.snippet}`)) : [];
@@ -272,7 +311,7 @@ export function CommandMenu() {
   const freshRecents = recents.filter((page) => !favoriteIds.has(page.id));
   const listed = new Set([...favoriteIds, ...freshRecents.map((page) => page.id)]);
   const foundPages = ranked(searching ? pages : pages.filter((page) => !listed.has(page.id)), (page) =>
-    searching ? rank(searchTokens, query, displayName(page.name), pagePathLabel(page, byId)) : 0,
+    searching ? rank(searchTokens, query, displayName(page.name), {path: pagePathLabel(page, byId)}) : 0,
   );
   const commandsLead = !searching || foundCommands.best < Math.min(foundPages.best, 3);
   const keywordsOnly = foundCommands.best === 3;
@@ -281,6 +320,14 @@ export function CommandMenu() {
   const commandsReady = !(keywordsOnly && pending);
   const found = foundPages.items.length + (commandsReady ? foundCommands.items.length : 0) + rows.length + notes.length;
   const nothing = searching && found === 0;
+  // The offer to create a page is shown but not lit: a typo and Enter must not make
+  // one. Only a move made while it is showing lights it, so earlier moves are dropped.
+  const offering = nothing && !pending;
+  const [offered, setOffered] = React.useState(offering);
+  if (offering !== offered) {
+    setOffered(offering);
+    if (offering) setMoved(false);
+  }
   // Only leftovers are showing, so no row is lit: say what the list is waiting for.
   const waiting = pending && !moved && !nothing && found === rows.length + notes.length;
 
@@ -339,7 +386,7 @@ export function CommandMenu() {
         ref={listRef}
         data-command-palette-list=""
         style={pending ? {height: held} : undefined}
-        onPointerMove={() => setMoved(true)}
+        onPointerMove={trackPointer}
         onPointerDown={() => setMoved(true)}
         onContextMenu={suppressContextMenu}
       >
@@ -410,7 +457,7 @@ export function CommandMenu() {
                 <PageIcon value={readPageIcon(note.pageId)} className={ROW_ICON} />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate">{note.title}</span>
-                  <span className="line-clamp-1 text-xs text-muted-foreground">{note.snippet}</span>
+                  {note.snippet && <span className="line-clamp-1 text-xs text-muted-foreground">{note.snippet}</span>}
                 </span>
                 <EnterCap />
               </CommandItem>
@@ -423,8 +470,8 @@ export function CommandMenu() {
             <div role="status" className="px-2 pb-2 pt-1.5 text-sm text-muted-foreground">
               {pending ? t('command.searching') : t('command.noResultsFor', {query: search.trim()})}
             </div>
-            {!pending && (
-              <CommandItem className="group/row" value="__create_named__" onSelect={() => run(() => void createPage(search.trim()))}>
+            {offering && (
+              <CommandItem disabled={!moved} className={unlit} value="__create_named__" onSelect={() => run(() => void createPage(search.trim()))}>
                 <FilePlus2 className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
                 <span className="truncate">{t('command.createNamed', {name: search.trim()})}</span>
                 <EnterCap />
