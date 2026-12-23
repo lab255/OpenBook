@@ -26,6 +26,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {BOOK_RUNTIME_DIR, BOOK_RUNTIME_FILE, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
+import {materializePageSeed} from './pageSeed';
 import {BookMirror, WriteBudgetError} from './mirror';
 
 const RT1 = 'var OpenBookViewer = {mount: function () {}}; /* bundle v1 */';
@@ -73,6 +74,37 @@ async function htmlFiles(): Promise<string[]> {
 }
 
 describe('BookMirror runtime bundle — write economy', () => {
+  it('tracks the first and last expression across saves, reopen and deletion', async () => {
+    const options = {store, dir: bookDir, watch: false, runtimeBundle: RT1};
+    const first = await store.upsertPage({name: 'One', data: snap('plain')});
+    const second = await store.upsertPage({name: 'Two', data: snap('plain')});
+    let mirror = await BookMirror.create(options);
+    try {
+      expect(await readFile(bundlePath(), 'utf8')).toBe(RT1);
+      const data = await materializePageSeed(first.id, {...snap(''), editor: 'blocks', blockdoc: {
+        v: 1, blocks: [{id: 'f', type: 'formula', props: {source: '1 + 2'}}],
+      }});
+      for (const page of [first, second]) {
+        await store.upsertPage({id: page.id, name: page.name, data});
+        mirror.enqueueWrite(page.id);
+        await mirror.flush();
+        expect(await readFile(bundlePath(), 'utf8')).toContain('globalThis.__OB_SAFE_EXPRESSION__');
+      }
+      await mirror.close();
+      const before = await stat(bundlePath());
+      mirror = await BookMirror.create(options);
+      await store.upsertPage({id: first.id, name: 'One', data: snap('plain')});
+      mirror.enqueueWrite(first.id);
+      await mirror.flush();
+      expect((await stat(bundlePath())).mtimeMs).toBe(before.mtimeMs);
+      mirror.enqueueDelete(second.id);
+      await mirror.flush();
+      expect(await readFile(bundlePath(), 'utf8')).toBe(RT1);
+    } finally {
+      await mirror.close();
+    }
+  });
+
   it('writes the bundle once at open; page-save churn NEVER rewrites it', async () => {
     const page = await store.upsertPage({name: 'Churny', data: snap('v0')});
     const mirror = await BookMirror.create({store, dir: bookDir, watch: false, runtimeBundle: RT1});

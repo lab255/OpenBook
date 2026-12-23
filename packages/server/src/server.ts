@@ -139,6 +139,7 @@ export interface StartOptions {
    * writes the plain static files (no reference — graceful degradation).
    */
   viewerRuntime?: string;
+  viewerReader?: string;
   /**
    * When set, require this access token on every `/api/*` request (header or
    * `?token=`). Used when the desktop publishes its server on the LAN so the
@@ -657,6 +658,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         // Folder-level viewer runtime (`_openbook/viewer.js`): explicit override
         // (the sidecar's embedded copy) or the best-effort disk lookup; absent →
         // the mirror writes plain static files, exactly as before.
+        viewerReader: opts.viewerReader,
         runtimeBundle: opts.viewerRuntime ?? resolveViewerRuntime() ?? undefined,
         // A re-imported page must reach open clients, so publish it on the hub.
         onImported: async (page) => {

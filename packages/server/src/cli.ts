@@ -52,6 +52,7 @@ export interface CliOverrides {
    * server falls back to its own disk lookup (see `resolveViewerRuntime`).
    */
   viewerRuntime?: string;
+  viewerReader?: string;
 }
 
 function flag(name: string): string | undefined {
@@ -189,6 +190,7 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     socketPath: socketPath ? resolve(socketPath) : undefined,
     pgliteAssets: overrides.pgliteAssets,
     viewerRuntime: overrides.viewerRuntime,
+    viewerReader: overrides.viewerReader,
     // Headless defaults to all interfaces; embedded desktop to loopback.
     host: wantTcp ? host ?? (databaseUrl ? '0.0.0.0' : '127.0.0.1') : undefined,
     port: wantTcp ? port ?? 4319 : undefined,
