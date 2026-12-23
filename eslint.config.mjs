@@ -7,6 +7,7 @@ import react from 'eslint-plugin-react';
 import nextPlugin from '@next/eslint-plugin-next';
 import globals from 'globals';
 import e2eIsolation from './eslint-rules/e2e-workspace-isolation.mjs';
+import {houseRadius} from './eslint-rules/house-radius.mjs';
 import noArbitrarySpacing from './eslint-rules/no-arbitrary-spacing.mjs';
 import noArbitraryMotion from './eslint-rules/no-arbitrary-motion.mjs';
 import noPaletteColor from './eslint-rules/no-palette-color.mjs';
@@ -72,6 +73,14 @@ export default tseslint.config(
     // for padding, margin, and gaps would silently introduce one-off geometry.
     plugins: {tailwind: {rules: {...noArbitrarySpacing.rules, ...noArbitraryMotion.rules, ...noPaletteColor.rules, ...noRawZ.rules}}},
     rules: {'tailwind/no-arbitrary-spacing': 'error'},
+  },
+  {
+    // App chrome only. The block editor, database content and standalone
+    // viewer keep their document geometry pending the export mirror work.
+    files: ['packages/ui/src/{components,layouts,providers,screens}/**/*.{ts,tsx}', 'packages/{app,web}/src/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**', '**/*.test.*', '**/components/database/**'],
+    plugins: {chrome: {rules: {'house-radius': houseRadius}}},
+    rules: {'chrome/house-radius': 'warn'},
   },
   {
     // DSX-8: palette baseline is zero with two described exceptions; enforce

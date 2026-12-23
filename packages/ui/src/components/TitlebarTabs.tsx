@@ -115,7 +115,7 @@ export default function TitlebarTabs() {
                       }}
                       aria-label={t('tabs.close')}
                       className={cn(
-                        'ml-0.5 shrink-0 rounded p-0.5 text-muted-foreground/70 transition',
+                        'ml-0.5 shrink-0 rounded-md p-0.5 text-muted-foreground/70 transition',
                         'opacity-0 hover:bg-hover hover:text-foreground group-hover:opacity-100',
                         active && 'opacity-100',
                       )}
@@ -173,7 +173,7 @@ export default function TitlebarTabs() {
           onClick={() => openInNew(HOME_PAGE_ID, 'tab')}
           aria-label={t('tabs.new')}
           title={t('tabs.new')}
-          className="mb-1 flex h-control-xs shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground"
+          className="mb-1 flex h-control-xs shrink-0 items-center rounded-md p-1 text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground"
         >
           <Plus className="h-4 w-4" />
         </button>

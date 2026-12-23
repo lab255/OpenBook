@@ -12,7 +12,7 @@ export default function WindowActionsCluster() {
   const {splitOpen, openInSplit, closeSplit, currentPageId} = useNavigation();
 
   const buttonClass =
-    'ob-compact flex h-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:text-muted-foreground/35';
+    'ob-compact flex h-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:text-muted-foreground/35';
 
   return (
     <div className="flex items-center gap-0.5" onContextMenu={suppressContextMenu}>
