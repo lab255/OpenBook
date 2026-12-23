@@ -14,6 +14,7 @@
 - Section headings are 12px, medium weight and muted.
 - Page header buttons are `IconButton`s at 28px, or 36px on touch.
 - The Customise and Review glyphs line up with the title's left edge.
+- Header actions arrive together with the page. Share holds its place, disabled, until the server says whether it can share, so nothing moves on load.
 - The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
 - On a phone the header shows a save status only when saving fails. "Saved" pushed the page title and Back out of the bar. Screen readers still hear it.
 - A menu closes before the dialog it opens.
@@ -55,6 +56,13 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - The message is centred in the visible part of the table. Grouped layouts keep their groups below it.
 - Below 640px, a database page uses the full width.
 - Toolbar icon buttons follow the ladder: 28px with a mouse and 36px on touch. Add view is one of them.
+- In a narrow split the toolbar gives way by its own width, in this order. Phones scroll it sideways instead.
+  1. Below 672px the row count goes.
+  2. Below 576px the other views show only their icon.
+  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…".
+  4. Below 448px the search field shortens.
+  5. Below 384px the open view shows only its icon.
+  6. If that still isn't enough, the tools move to their own line together.
 
 ## Toasts, trash and dialogs
 
