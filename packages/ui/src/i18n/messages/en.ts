@@ -2337,6 +2337,18 @@ export const en = {
   },
   database: {
     empty: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
+        noRows: 'No rows yet',
+        addRow: 'New row',
+        noMatches: 'No rows match',
+        hiddenBySearch: 'Rows hidden by search: {count}',
+        hiddenByFilters: 'Rows hidden by filters: {count}',
+        hiddenByBoth: 'Rows hidden by search and filters: {count}',
+        clearSearch: 'Clear search',
+        clearFilters: 'Clear filters',
+        clearBoth: 'Clear search and filters',
+        filtersCleared: 'Filters cleared',
+      }),
       noGroups: 'No groups yet.',
       noConditions: 'No conditions yet.',
       noSorts: 'No sorts yet.',

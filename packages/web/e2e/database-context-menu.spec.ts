@@ -206,6 +206,9 @@ test('column header context menu: edit and delete property', {tag: ['@database']
   await page.getByRole('menuitem', {name: 'Edit property…'}).click();
   const name = page.getByLabel('Property name');
   await expect(name).toHaveValue('Status');
+  // It has to outlive the menu, which used to take focus back and close it.
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(name).toBeFocused();
   await name.fill('Stage');
   await name.blur();
   await page.keyboard.press('Escape');

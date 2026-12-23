@@ -1522,6 +1522,18 @@ export const de: PartialMessages = {
   },
   database: {
     empty: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
+        noRows: 'Noch keine Zeilen',
+        addRow: 'Neue Zeile',
+        noMatches: 'Keine passenden Zeilen',
+        hiddenBySearch: 'Durch die Suche ausgeblendete Zeilen: {count}',
+        hiddenByFilters: 'Durch Filter ausgeblendete Zeilen: {count}',
+        hiddenByBoth: 'Durch Suche und Filter ausgeblendete Zeilen: {count}',
+        clearSearch: 'Suche löschen',
+        clearFilters: 'Filter löschen',
+        clearBoth: 'Suche und Filter löschen',
+        filtersCleared: 'Filter gelöscht',
+      }),
       noGroups: 'Noch keine Gruppen.',
       noConditions: 'Noch keine Bedingungen.',
       noSorts: 'Noch keine Sortierungen.',

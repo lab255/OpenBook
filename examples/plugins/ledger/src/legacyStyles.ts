@@ -108,9 +108,7 @@ export const tableStyle: React.CSSProperties = {
 };
 
 export const thStyle: React.CSSProperties = {
-  fontSize: '0.7rem',
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
+  fontSize: '0.75rem',
   color: SECONDARY_TEXT,
   fontWeight: 500,
   textAlign: 'left',

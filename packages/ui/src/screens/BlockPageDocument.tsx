@@ -55,6 +55,7 @@ import {SuggestHost} from '@/components/review/SuggestHost';
 import {BlockReviewMarkers} from '@/components/review/BlockReviewMarkers';
 import {useConfirm, useNavigation, usePreferences, useTheme, useTranslation} from '@/providers';
 import {downloadText, safeFilename} from '@/lib/download';
+import {DATABASE_PAGE_COLUMN} from './page-app-classes';
 import {cn} from '@/lib/utils';
 import {PageHeader, type PageDocumentProps, type PageTitleHandle} from './pageChrome';
 
@@ -784,7 +785,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const columnClass = cn(
     'mx-auto w-full',
     // eslint-disable-next-line tailwind/no-arbitrary-spacing -- BB-6: the gutter reserve is a pane-scoped CSS variable zeroed for read-only and coarse-pointer surfaces.
-    fullWidth ? 'max-w-none px-[var(--obe-gutter-room)]' : 'max-w-content',
+    fullWidth ? (hasDatabase ? DATABASE_PAGE_COLUMN : 'max-w-none px-[var(--obe-gutter-room)]') : 'max-w-content',
   );
 
   // Per-page overrides recolor (theme) and restyle (fonts) just this page.
@@ -844,7 +845,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         <div className={columnClass}>
           <div
             ref={editorWrapRef}
-            className={cn(hasDatabase ? 'min-h-[52px]' : 'min-h-[40vh]', 'obe-editor-wrap relative pt-2')}
+            className={cn(hasDatabase ? undefined : 'min-h-[40vh] pt-2', 'obe-editor-wrap relative')}
           >
             {doc && (
               <FormOriginContext.Provider value={formOriginUrl(pageId)}>

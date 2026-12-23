@@ -81,6 +81,7 @@ import {MapView} from './databaseMap';
 import {GraphView} from './databaseGraph';
 import {dotStyle} from './databaseColors';
 import {DatabaseForm} from './databaseForm';
+import {DatabaseEmpty, DatabaseRecovery, GroupedEmpty, TABLE_EMPTY_SCROLLER, TableEmptyRow} from './databaseEmpty';
 
 const exprValueOf = (row: DatabaseRow, property: DatabaseProperty): unknown =>
   row.exports[property.cellName ?? property.name];
@@ -310,27 +311,36 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
+  const editing = useRef(false);
   return (
     <ContextMenu>
       <ContextMenuTrigger
         asChild
         onContextMenu={(e) => {
+          editing.current = false;
           pointer.current = {clientX: e.clientX, clientY: e.clientY};
         }}
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent className={MENU_WIDTH_MD}>
+      <ContextMenuContent
+        className={MENU_WIDTH_MD}
+        // Until the menu has gone it pulls focus back to itself, and the editor
+        // would take that for a click outside and close. So wait for it.
+        onCloseAutoFocus={(e) => {
+          if (!editing.current) return;
+          editing.current = false;
+          e.preventDefault();
+          onEditProperty(pointer.current);
+        }}
+      >
         <ColumnMenuItems
           db={db}
           view={view}
           property={property}
           menu="context"
           onEditProperty={() => {
-            // Defer a tick so the ContextMenu's dismiss doesn't race the
-            // PropertyMenu Popover open (both react to the same interaction).
-            const pt = pointer.current;
-            setTimeout(() => onEditProperty(pt), 0);
+            editing.current = true;
           }}
         />
       </ContextMenuContent>
@@ -696,10 +706,11 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           </button>
         </div>
       )}
+      {groups && <GroupedEmpty db={db} view={view} />}
       {/* `ob-table-scrolled` makes the frozen Name column cast an edge shadow
           while columns slide beneath it (see index.css). */}
       <div
-        className={cn('overflow-x-auto rounded-md border border-border', hScrolled && 'ob-table-scrolled')}
+        className={cn('overflow-x-auto rounded-md border border-border', hScrolled && 'ob-table-scrolled', db.visibleRows.length === 0 && TABLE_EMPTY_SCROLLER)}
         onScroll={(e) => setHScrolled(e.currentTarget.scrollLeft > 0)}
       >
         <table className="w-full border-collapse text-sm">
@@ -844,18 +855,14 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                 <DataRow key={node.row.id} db={db} columns={columns} schema={schema} row={node.row} drag={drag} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
-                <tr>
-                  <td colSpan={colSpan} className="px-2 py-3 text-center text-sm text-muted-foreground">
-                  No rows{db.rows.length > 0 ? ' match the current view' : ' yet'}.
-                  </td>
-                </tr>
+                <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
               <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />
             </tbody>
           )}
 
-          <tfoot>
+          {db.visibleRows.length > 0 && <tfoot>
             <tr className="border-t border-border text-xs">
               <td className="sticky left-0 z-sticky border-r border-border bg-background align-middle">
                 <SummaryPicker
@@ -875,7 +882,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
               ))}
               <td />
             </tr>
-          </tfoot>
+          </tfoot>}
         </table>
       </div>
     </div>
@@ -923,6 +930,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
     const groups = groupRowsBy(db.visibleRows, view.groupByPropertyId, schema);
     return (
       <div className="space-y-3">
+        <GroupedEmpty db={db} view={view} />
         {groups.map((group) => {
           const isCollapsed = groupCollapsed(group, collapsed, collapseEmpty);
           const glyph = groupGlyph(group, groupProp, groupByParent);
@@ -962,9 +970,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
         <ListRow key={row.id} db={db} columns={columns} row={row} />
       ))}
       {db.visibleRows.length === 0 && (
-        <div className="px-3 py-3 text-center text-sm text-muted-foreground">
-          No rows{db.rows.length > 0 ? ' match the current filters' : ' yet'}.
-        </div>
+        <DatabaseEmpty db={db} view={view} />
       )}
       <button
         onClick={() => void db.addRow()}
@@ -1060,10 +1066,11 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 };
 
 /** Quick-search box: filters the active view's rows across every column. */
-const SearchBox: React.FC<{db: UseDatabase}> = ({db}) => (
+const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
   <div className="flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
+      ref={inputRef}
       value={db.search}
       onChange={(e) => db.setSearch(e.target.value)}
       onKeyDown={(e) => {
@@ -1206,6 +1213,7 @@ export const Toolbar: React.FC<{
   onAddView: (type: DatabaseViewType) => void;
   chipEditor?: 'filter' | 'sort' | 'group' | null;
   onChipEditorChange?: (editor: 'filter' | 'sort' | 'group' | null) => void;
+  searchRef?: React.Ref<HTMLInputElement>;
 }> = ({
   db,
   view,
@@ -1214,6 +1222,7 @@ export const Toolbar: React.FC<{
   onAddView,
   chipEditor,
   onChipEditorChange,
+  searchRef,
 }) => {
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
@@ -1273,7 +1282,7 @@ export const Toolbar: React.FC<{
                 }}
                 onClick={() => db.setActiveViewId(v.id)}
                 className={cn(
-                  'flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
+                  'ob-compact flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
                   active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover hover:text-foreground',
                   dragView === v.id && 'opacity-40',
                   overView === v.id && dragView !== v.id && 'ring-1 ring-brand/50',
@@ -1291,7 +1300,7 @@ export const Toolbar: React.FC<{
         {rowAware && (
           <>
             <NewRowMenu db={db} />
-            <SearchBox db={db} />
+            <SearchBox db={db} inputRef={searchRef} />
             <FilterMenu
               database={db.database!}
               view={view}
@@ -1630,6 +1639,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   // the primary pane, so a split-pane database never fights for the param.
   const db = useDatabase(pageId, databaseIdHint, {syncViewToUrl: !inline});
   const anchorRootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   useDatabaseAnchor(pageId, inline, db.loading, anchorRootRef);
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null);
   const [chipEditor, setChipEditor] = useState<'filter' | 'sort' | 'group' | null>(null);
@@ -1665,7 +1675,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
       >
         <div
           ref={anchorRootRef}
-          className={cn(inline ? undefined : 'mt-6 border-t border-border pt-5')}
+          className={cn(inline ? undefined : 'mt-1')}
         >
           {inline && (
             <input
@@ -1683,6 +1693,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
             onAddView={addView}
             chipEditor={chipEditor}
             onChipEditorChange={setChipEditor}
+            searchRef={searchRef}
           />
           {rowAware && (
             <>
@@ -1694,14 +1705,16 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               <MetricsBar db={db} view={view} />
             </>
           )}
-          <ViewBody
-            db={db}
-            view={view}
-            columns={columns}
-            schema={schema}
-            canEdit={canEdit}
-            canManagePublication={canManagePublication}
-          />
+          <DatabaseRecovery db={db} canEdit={canEdit} searchRef={searchRef}>
+            <ViewBody
+              db={db}
+              view={view}
+              columns={columns}
+              schema={schema}
+              canEdit={canEdit}
+              canManagePublication={canManagePublication}
+            />
+          </DatabaseRecovery>
         </div>
       </DatabaseContextMenu>
     </>

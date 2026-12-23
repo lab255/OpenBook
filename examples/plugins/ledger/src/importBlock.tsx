@@ -142,9 +142,8 @@ const buttonStyle: React.CSSProperties = {
 const SECONDARY_TEXT = 'hsl(var(--foreground) / 0.72)';
 
 const headerStyle: React.CSSProperties = {
-  fontSize: '0.7rem',
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
+  fontSize: '0.75rem',
+  fontWeight: 500,
   color: SECONDARY_TEXT,
 };
 

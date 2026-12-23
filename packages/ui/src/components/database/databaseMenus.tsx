@@ -90,6 +90,7 @@ import {inputVariants} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipProvider, TooltipTrigger} from '@/components/ui/tooltip';
 import {IconButton, iconButtonVariants} from '@/components/ui/icon-button';
 import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
+import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {cn} from '@/lib/utils';
 import {DEFAULT_SWATCH, swatchColor} from './databaseColors';
@@ -431,12 +432,9 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
           placeholder="Description (optional)"
           className={cn(fieldClass, 'w-full')}
         />
-        <button
-          onClick={submit}
-          className="w-full rounded bg-primary px-2 py-1.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-        >
+        <Button size="sm" className="w-full" onClick={submit}>
           Add property
-        </button>
+        </Button>
       </PopoverContent>
     </Popover>
   );

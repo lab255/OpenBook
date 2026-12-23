@@ -1507,6 +1507,18 @@ export const zh: PartialMessages = {
   },
   database: {
     empty: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
+        noRows: '还没有行',
+        addRow: '新建行',
+        noMatches: '没有匹配的行',
+        hiddenBySearch: '被搜索隐藏的行：{count}',
+        hiddenByFilters: '被筛选隐藏的行：{count}',
+        hiddenByBoth: '被搜索和筛选隐藏的行：{count}',
+        clearSearch: '清除搜索',
+        clearFilters: '清除筛选',
+        clearBoth: '清除搜索和筛选',
+        filtersCleared: '已清除筛选',
+      }),
       noGroups: '还没有分组。',
       noConditions: '还没有筛选条件。',
       noSorts: '还没有排序。',
