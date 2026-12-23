@@ -70,4 +70,15 @@ describe('touch sizes', () => {
     expect(height("html.ob-app :is(.obe-insert-menu, [role='menu'], [role='listbox'])")).toBe('36');
     expect(css.indexOf('.obe-insert-menu')).toBeGreaterThan(css.indexOf('.obe-root'));
   });
+
+  it('give the small icon buttons in headers and toolbars a 36px target', () => {
+    const read = (path: string): string => readFileSync(`src/components/${path}`, 'utf8');
+    expect(read('SplitPane.tsx')).not.toContain('size="sm"');
+    expect(read('PageHeaderControls.tsx')).not.toContain('size="sm"');
+    expect(read('database/databaseMenus.tsx')).not.toContain("iconButtonVariants({size: 'sm'})");
+    expect(read('BreadcrumbCluster.tsx')).toContain("last ? 'ob-hit'");
+    expect(read('TitlebarTabs.tsx')).toContain('ob-tab-add');
+    expect(css).toMatch(/\.ob-hit::before \{[^}]*width: 36px;\s*height: 36px;/);
+    expect(css).toMatch(/\.ob-tab-add \{\s*min-width: 36px;\s*height: 36px;/);
+  });
 });

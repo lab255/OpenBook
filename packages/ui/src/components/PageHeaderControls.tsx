@@ -37,7 +37,7 @@ function HeaderOverflowMenu({
     <span data-page-header-item="overflow" className={className}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton size="sm" aria-label={t('nav.more')} title={t('nav.more')}>
+          <IconButton aria-label={t('nav.more')} title={t('nav.more')}>
             <MoreHorizontal className="h-4 w-4" aria-hidden />
           </IconButton>
         </DropdownMenuTrigger>
@@ -109,7 +109,6 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         )}
       >
         <IconButton
-          size="sm"
           aria-label={t('command.customisePage')}
           title={t('command.customisePage')}
           onClick={openCustomise}
@@ -118,7 +117,6 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
           <Palette className="h-4 w-4" />
         </IconButton>
         <IconButton
-          size="sm"
           aria-label={t('command.reviewSuggestions')}
           title={t('command.reviewSuggestions')}
           onClick={openReview}

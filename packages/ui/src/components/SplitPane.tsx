@@ -133,17 +133,16 @@ export function SplitPane() {
           framed toolbar. */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-1 px-2">
         <div className="flex items-center gap-0.5">
-          <IconButton size="sm" onClick={() => closeSplit()} aria-label={t('pane.hide')} title={t('pane.hide')}>
-            <PanelRightClose className="h-3.5 w-3.5" />
+          <IconButton onClick={() => closeSplit()} aria-label={t('pane.hide')} title={t('pane.hide')}>
+            <PanelRightClose className="h-4 w-4" />
           </IconButton>
           {isPage && (
             <IconButton
-              size="sm"
               onClick={() => closePane('primary')}
               aria-label={t('pane.makeMain')}
               title={t('pane.makeMain')}
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-4 w-4" />
             </IconButton>
           )}
         </div>

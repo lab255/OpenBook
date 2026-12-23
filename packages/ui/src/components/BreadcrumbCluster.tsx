@@ -235,5 +235,5 @@ const cnCrumb = (last: boolean): string =>
 // standing "explore from here" affordance and the touch entry point.
 const cnChevron = (last: boolean): string =>
   `text-muted-foreground/70 transition-[opacity,background-color,color] focus-visible:opacity-100 data-[state=open]:bg-hover data-[state=open]:text-foreground data-[state=open]:opacity-100 ${
-    last ? '' : 'opacity-0 group-hover/crumb:opacity-100 group-focus-within/crumb:opacity-100'
+    last ? 'ob-hit' : 'opacity-0 group-hover/crumb:opacity-100 group-focus-within/crumb:opacity-100'
   }`;

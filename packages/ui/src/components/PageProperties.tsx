@@ -119,7 +119,7 @@ export const OwnerEditor: React.FC<{owner: string; onChange: (value: string | nu
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button className="flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm transition-colors hover:bg-hover">
+        <button className="ob-compact flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm transition-colors hover:bg-hover">
           {owner ? <PersonChip name={owner} /> : <span className="text-muted-foreground/50">{t('properties.setOwner')}</span>}
         </button>
       </DropdownMenuTrigger>
@@ -239,7 +239,7 @@ export const VerificationEditor: React.FC<{value?: VerificationValue; onChange: 
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+          className="ob-compact inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           {t('properties.verify')}

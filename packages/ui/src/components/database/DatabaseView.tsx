@@ -1067,7 +1067,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
 /** Quick-search box: filters the active view's rows across every column. */
 const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
-  <div className="flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
+  <div className="ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
       ref={inputRef}
@@ -1099,14 +1099,14 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
     <div className="flex items-center overflow-hidden rounded-md border border-border">
       <button
         onClick={() => void db.addRow()}
-        className="flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        className="ob-compact flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
         <Plus className="h-3.5 w-3.5" /> New
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
-            className="border-l border-border px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="ob-compact flex items-center justify-center border-l border-border px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             aria-label="New from template"
           >
             <ChevronDown className="h-3.5 w-3.5" />

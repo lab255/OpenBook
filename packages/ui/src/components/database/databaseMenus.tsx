@@ -1093,7 +1093,7 @@ export const FilterMenu: React.FC<MenuProps> = ({database, view, onChange, open,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Filter${count > 0 ? ` (${count})` : ''}`}>
+              <button className={cn(iconButtonVariants(), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Filter${count > 0 ? ` (${count})` : ''}`}>
                 <Filter className="h-4 w-4" />
                 {count > 0 && <span className="text-xs tabular-nums">{count}</span>}
               </button>
@@ -1132,7 +1132,7 @@ export const SortMenu: React.FC<MenuProps> = ({database, view, onChange, open, o
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Sort${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
+              <button className={cn(iconButtonVariants(), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Sort${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
                 <ArrowUpDown className="h-4 w-4" />
                 {sorts.length > 0 && <span className="text-xs tabular-nums">{sorts.length}</span>}
               </button>
@@ -1656,8 +1656,8 @@ export const AddViewMenu: React.FC<{onAdd: (type: DatabaseViewType) => void}> = 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="flex items-center gap-1 rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground" aria-label="Add view">
-          <Plus className="h-3.5 w-3.5" />
+        <button className={iconButtonVariants()} aria-label="Add view">
+          <Plus className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -1759,7 +1759,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
+              <button className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
                 <Layers className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1829,7 +1829,7 @@ export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), customized && 'text-foreground')} aria-label="Fields">
+              <button className={cn(iconButtonVariants(), customized && 'text-foreground')} aria-label="Fields">
                 <Eye className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1939,7 +1939,7 @@ export const ViewOptionsMenu: React.FC<{
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}))} aria-label="View options">
+              <button className={cn(iconButtonVariants())} aria-label="View options">
                 <Settings2 className="h-4 w-4" />
               </button>
             </PopoverTrigger>

@@ -173,7 +173,7 @@ export default function TitlebarTabs() {
           onClick={() => openInNew(HOME_PAGE_ID, 'tab')}
           aria-label={t('tabs.new')}
           title={t('tabs.new')}
-          className="mb-1 flex h-control-xs shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground"
+          className="ob-tab-add mb-1 flex h-control-xs shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:bg-background/50 hover:text-foreground"
         >
           <Plus className="h-4 w-4" />
         </button>
