@@ -324,7 +324,7 @@ export function HistoryPaneBody() {
                       {isCurrent ? t('history.currentVersion') : item.when}
                     </span>
                     {isCurrent && (
-                      <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      <span className="rounded-[4px] bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                         {t('history.current')}
                       </span>
                     )}
@@ -351,7 +351,7 @@ export function HistoryPaneBody() {
                     <ContextMenuSeparator />
                     <ContextMenuItem
                       disabled={restoringId !== null}
-                      onSelect={() => void restore(item.version)}
+                      onSelectAfterClose={() => void restore(item.version)}
                     >
                       <RotateCcw className="mr-2 h-4 w-4" />
                       {t('history.restore')}

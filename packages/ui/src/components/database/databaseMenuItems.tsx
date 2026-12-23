@@ -23,6 +23,8 @@ import {
   type DatabaseProperty,
   type DatabaseView as DbView,
   type FilterOperator,
+  encodeVisiblePropertyIds,
+  explicitPropertyIds,
 } from '@book.dev/sdk';
 import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, type MenuComponentSet} from '@/components/ui/menu-components';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
@@ -186,8 +188,8 @@ export const ColumnMenuItems: React.FC<{
   const C = components ?? MENU_COMPONENTS[menu];
   const hide = (): void => {
     const all = (db.database?.schema.properties ?? []).map((p) => p.id);
-    const current = view.visiblePropertyIds?.length ? view.visiblePropertyIds : all;
-    void db.updateView(view.id, {visiblePropertyIds: current.filter((id) => id !== property.id)});
+    const current = explicitPropertyIds(view) ?? all;
+    void db.updateView(view.id, {visiblePropertyIds: encodeVisiblePropertyIds(current.filter((id) => id !== property.id))});
   };
   return (
     <>
@@ -224,7 +226,7 @@ export const ColumnMenuItems: React.FC<{
       </C.Item>
       <C.Separator />
       {onEditProperty && (
-        <C.Item onSelect={onEditProperty}>
+        <C.Item onSelectAfterClose={onEditProperty}>
           <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.edit')}
         </C.Item>
       )}

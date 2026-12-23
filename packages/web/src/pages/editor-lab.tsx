@@ -1,3 +1,4 @@
+import AppShell from '@/components/AppShell';
 import dynamic from 'next/dynamic';
 
 /**
@@ -11,3 +12,5 @@ const EditorLab = dynamic(() => import('../components/EditorLab'), {ssr: false})
 export default function EditorLabPage() {
   return <EditorLab />;
 }
+
+EditorLabPage.Shell = AppShell;

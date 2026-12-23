@@ -1,12 +1,27 @@
 import {expect, it} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {folderRuntime} from '../src/export/viewerRuntime';
 import ledger from './motionFeatures.json';
 import baseline from './viewerMotionBaseline.json';
 import {assertFeatureLedger, assertBlockOwnBytes, assertViewerCeiling, assertLedgerEndpoint, assertEndpointConsumers, assertEndpointOwnership, motionModule} from './motionGraph.mjs';
 
 const readGraph = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 const productionGraph = readGraph('src/export/vendor/motion-graph.json');
+it('charges only expression folders for the standalone interpreter', () => {
+  const viewer = readFileSync('src/export/vendor/openbook-viewer.js', 'utf8');
+  const reader = readFileSync('src/export/safeExpressionRuntime.js', 'utf8');
+  const standalone = readFileSync('src/export/vendor/openbook-standalone.js', 'utf8');
+  const row = ledger.endpointConsumers.find(r => r.name === 'standaloneExpressions')!;
+  expect(Buffer.byteLength(standalone) - Buffer.byteLength(viewer)).toBe(row.standaloneExtraBytes);
+  assertViewerCeiling(Buffer.byteLength(standalone), ledger);
+  const folder = (children: unknown[]) => ({
+    pages: [{data: {blockdoc: {blocks: [{type: 'group', children}]}}}],
+  } as Parameters<typeof folderRuntime>[0]);
+  expect(folderRuntime(folder([{type: 'code'}]), viewer, reader)).toBe(viewer);
+  expect(folderRuntime(folder([{type: 'formula'}]), viewer, reader)).toBe(standalone);
+});
+
 it('itemizes the measured non-Motion coordinate with zero tolerance without moving the anchor', () => {
   const bytes = readFileSync('src/export/vendor/openbook-viewer.js').byteLength;
   expect(ledger.features.at(-1)!.afterRawBytes).toBe(1932375);

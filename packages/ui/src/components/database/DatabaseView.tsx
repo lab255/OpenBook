@@ -1,3 +1,4 @@
+import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
 import {
@@ -15,6 +16,8 @@ import {
   type DatabaseViewType,
   type FilterOperator,
   type SummaryType,
+  visibleProperties,
+  explicitPropertyIds,
 } from '@book.dev/sdk';
 import {
   DropdownMenu,
@@ -312,37 +315,23 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
-  const editing = useRef(false);
   return (
     <ContextMenu>
       <ContextMenuTrigger
         asChild
         onContextMenu={(e) => {
-          editing.current = false;
           pointer.current = {clientX: e.clientX, clientY: e.clientY};
         }}
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent
-        className={MENU_WIDTH_MD}
-        // Until the menu has gone it pulls focus back to itself, and the editor
-        // would take that for a click outside and close. So wait for it.
-        onCloseAutoFocus={(e) => {
-          if (!editing.current) return;
-          editing.current = false;
-          e.preventDefault();
-          onEditProperty(pointer.current);
-        }}
-      >
+      <ContextMenuContent className={MENU_WIDTH_MD}>
         <ColumnMenuItems
           db={db}
           view={view}
           property={property}
           menu="context"
-          onEditProperty={() => {
-            editing.current = true;
-          }}
+          onEditProperty={() => onEditProperty(pointer.current)}
         />
       </ContextMenuContent>
     </ContextMenu>
@@ -1020,7 +1009,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
   // The dense date layouts only show property chips once the user opts in (picks
   // properties); the card layouts show the visible set by default.
-  const explicitCols = view.visiblePropertyIds && view.visiblePropertyIds.length > 0 ? columns : [];
+  const explicitCols = explicitPropertyIds(view) ? columns : [];
   switch (view.type) {
   case 'list':
     return <ListView db={db} columns={columns} schema={schema} view={view} />;
@@ -1167,7 +1156,7 @@ export const ViewTabContextMenu: React.FC<{
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
         <ContextMenuLabel className="text-xs font-medium text-muted-foreground">{view.name}</ContextMenuLabel>
-        <ContextMenuItem onSelect={onRename}>
+        <ContextMenuItem onSelectAfterClose={onRename}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.viewMenu.rename')}
         </ContextMenuItem>
@@ -1376,7 +1365,7 @@ const DatabaseContextMenu: React.FC<{
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
         <ContextMenuLabel className="text-xs font-medium text-muted-foreground">{view.name}</ContextMenuLabel>
-        <ContextMenuItem onSelect={onRenameView}>
+        <ContextMenuItem onSelectAfterClose={onRenameView}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.viewMenu.rename')}
         </ContextMenuItem>
@@ -1435,7 +1424,7 @@ const DatabaseContextMenu: React.FC<{
           </>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={onConfigureExpiry}>
+        <ContextMenuItem onSelectAfterClose={onConfigureExpiry}>
           <CalendarClock className="mr-2 h-4 w-4" />
           Auto-expiry…
         </ContextMenuItem>
@@ -1551,7 +1540,7 @@ const AutoExpiryDialog: React.FC<{db: UseDatabase; open: boolean; onOpenChange: 
   onOpenChange,
 }) => (
   <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent size="sm">
+    <DialogContent size="sm" onOpenAutoFocus={focusPanelOnTouch}>
       {/* Keyed so the form re-seeds from the persisted schema every time it opens. */}
       {open && <AutoExpiryForm key={db.database?.id ?? 'db'} db={db} onClose={() => onOpenChange(false)} />}
     </DialogContent>
@@ -1663,12 +1652,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const schema = db.database.schema.properties;
   const view = db.activeView;
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
-  // Table/list honour the view's chosen+ordered columns; other layouts show all.
-  const visibleIds = view.visiblePropertyIds;
-  const columns =
-    visibleIds && visibleIds.length > 0
-      ? (visibleIds.map((id) => schema.find((p) => p.id === id)).filter(Boolean) as DatabaseProperty[])
-      : schema;
+  const columns = visibleProperties(schema, view);
 
   return (
     <>

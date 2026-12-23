@@ -1,3 +1,4 @@
+import {touchPointer} from '@/components/ui/dialog-focus';
 import {useMemo, useRef, useState} from 'react';
 import {useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
@@ -47,7 +48,7 @@ export default function EmojiGrid({
       </div>
       <div className="px-2 pb-2">
         <input
-          autoFocus
+          autoFocus={!touchPointer()}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t(source === 'emoji' ? 'emoji.searchEmoji' : 'emoji.searchIcons')}

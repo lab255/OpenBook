@@ -1,3 +1,4 @@
+import {templatesFocus} from '@/components/ui/dialog-focus';
 import {useEffect, useMemo, useState} from 'react';
 import type {PageMeta} from '@book.dev/sdk';
 import {Tree, TreeDataItem} from '@/components/ui/tree';
@@ -51,6 +52,10 @@ export default function LibraryNavigationTree() {
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
   const {setHud} = useHud();
+  const showTemplates = (event: React.MouseEvent<HTMLButtonElement>) => {
+    templatesFocus.remember(event.currentTarget);
+    setHud((draft) => {draft.templates.open = true; return draft;});
+  };
   const {t} = useTranslation();
 
   // Icons live in localStorage; re-render the tree when one changes so a freshly
@@ -73,7 +78,7 @@ export default function LibraryNavigationTree() {
           <IconButton
             size="sm"
             className="ob-compact"
-            onClick={() => setHud((draft) => {draft.templates.open = true; return draft;})}
+            onClick={showTemplates}
             aria-label={t('nav.templates')}
             title={t('nav.templates')}
           >
@@ -116,7 +121,7 @@ export default function LibraryNavigationTree() {
                 variant="ghost"
                 size="sm"
                 className="justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={() => setHud((draft) => {draft.templates.open = true; return draft;})}
+                onClick={showTemplates}
               >
                 <LayoutTemplate className="h-4 w-4 shrink-0" />
                 {t('nav.templates')}

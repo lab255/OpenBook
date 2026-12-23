@@ -1,3 +1,4 @@
+import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import {sectionLabel} from './databaseRecipes';
 import React, {useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {Select} from '@/components/ui/select';
@@ -66,6 +67,8 @@ import {
   type StatusGroup,
   type StoredDatabase,
   type SummaryType,
+  encodeVisiblePropertyIds,
+  explicitPropertyIds,
 } from '@book.dev/sdk';
 import {useNavigation, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
@@ -696,7 +699,7 @@ export const PropertyMenu = React.forwardRef<
           <div style={{position: 'fixed', left: pointer.x, top: pointer.y}} aria-hidden />
         </PopoverAnchor>
       )}
-      <PopoverContent align="start" className="w-64 space-y-1.5 p-2">
+      <PopoverContent align="start" onOpenAutoFocus={focusPanelOnTouch} className="w-64 space-y-1.5 p-2">
         <input
           defaultValue={property.name}
           onBlur={(e) => e.target.value.trim() !== property.name && db.updateProperty(property.id, {name: e.target.value})}
@@ -1103,7 +1106,7 @@ export const FilterMenu: React.FC<MenuProps> = ({database, view, onChange, open,
           <TooltipContent>Filter</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" className="w-[24rem] p-3">
+      <PopoverContent align="end" onOpenAutoFocus={focusPanelOnTouch} className="w-[24rem] p-3">
         <GroupEditor
           database={database}
           group={root}
@@ -1484,13 +1487,7 @@ const ChipContextMenu: React.FC<{
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_SM}>
-        <ContextMenuItem
-          onSelect={() => {
-            // Let the ContextMenu dismiss before opening the toolbar Popover;
-            // opening both primitives in the same event races their focus traps.
-            setTimeout(onEdit, 0);
-          }}
-        >
+        <ContextMenuItem onSelectAfterClose={onEdit}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.chipMenu.edit')}
         </ContextMenuItem>
@@ -1806,12 +1803,12 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
  */
 export const PropertyVisibilityList: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db, view}) => {
   const properties = db.database!.schema.properties;
-  const visible = view.visiblePropertyIds && view.visiblePropertyIds.length > 0 ? view.visiblePropertyIds : null;
+  const visible = explicitPropertyIds(view);
   const isVisible = (id: string): boolean => (visible ? visible.includes(id) : true);
   const toggleVisible = (id: string): void => {
-    const shown = properties.filter((p) => (visible ? visible.includes(p.id) : true)).map((p) => p.id);
+    const shown = visible ?? properties.map((p) => p.id);
     const next = shown.includes(id) ? shown.filter((x) => x !== id) : [...shown, id];
-    db.updateView(view.id, {visiblePropertyIds: next});
+    db.updateView(view.id, {visiblePropertyIds: encodeVisiblePropertyIds(next)});
   };
   return (
     <div className="max-h-40 space-y-0.5 overflow-y-auto">
@@ -1832,7 +1829,7 @@ export const PropertyVisibilityList: React.FC<{db: UseDatabase; view: DatabaseVi
 export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db, view}) => {
   const {t} = useTranslation();
   if (!FIELDABLE_VIEW_TYPES.has(view.type) || db.database!.schema.properties.length === 0) return null;
-  const customized = Boolean(view.visiblePropertyIds && view.visiblePropertyIds.length > 0);
+  const customized = explicitPropertyIds(view) !== undefined;
   return (
     <Popover>
       <TooltipProvider>

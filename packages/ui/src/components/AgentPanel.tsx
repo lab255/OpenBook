@@ -463,7 +463,7 @@ export function AgentPanel() {
                       name, with an "external" badge so its provenance is obvious. */}
                   {item.name.startsWith('mcp__') ? (
                     <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      <span className={cn('rounded-sm px-1 py-px text-[10px] font-medium', DATA_CHIP_CLASS.yellow)} data-agent-tool-external>
+                      <span className={cn('rounded-[4px] px-1 py-px text-[10px] font-medium', DATA_CHIP_CLASS.yellow)} data-agent-tool-external>
                         {t('agent.externalBadge')}
                       </span>
                       <span className="truncate">
@@ -865,7 +865,7 @@ function InterviewCard({
                 <span
                   className={cn(
                     'flex size-3.5 shrink-0 items-center justify-center border',
-                    step.multiple ? 'rounded' : 'rounded-full',
+                    step.multiple ? 'rounded-[4px]' : 'rounded-full',
                     picked ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/40',
                   )}
                 >

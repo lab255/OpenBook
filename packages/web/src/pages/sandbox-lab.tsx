@@ -1,3 +1,4 @@
+import AppShell from '@/components/AppShell';
 import dynamic from 'next/dynamic';
 
 /**
@@ -14,3 +15,5 @@ const SandboxLab = dynamic(() => import('../components/SandboxLab'), {ssr: false
 export default function SandboxLabPage() {
   return <SandboxLab />;
 }
+
+SandboxLabPage.Shell = AppShell;

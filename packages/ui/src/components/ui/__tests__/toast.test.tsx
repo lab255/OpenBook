@@ -26,6 +26,24 @@ describe('toast', () => {
     expect(screen.queryByText('Moved to trash')).toBeNull();
   });
 
+  it('returns focus before Undo becomes inert and resumes other toasts', () => {
+    render(<><button>Previous</button><ToastHost /></>);
+    act(() => {
+      showToast({message: 'Saved', durationMs: 1000});
+      showToast({message: 'Moved', actionLabel: 'Undo'});
+    });
+    const previous = screen.getByText('Previous');
+    previous.focus();
+    const undo = screen.getByText('Undo');
+    undo.focus();
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(screen.getByText('Saved')).toBeTruthy();
+    fireEvent.click(undo);
+    expect(document.activeElement).toBe(previous);
+    act(() => void vi.runAllTimers());
+    expect(screen.queryByText('Saved')).toBeNull();
+  });
+
   it('does not restart a leaving toast when the pointer leaves the stack', () => {
     const {container} = render(<ToastHost />);
     let id = 0;

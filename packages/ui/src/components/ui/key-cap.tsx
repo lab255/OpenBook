@@ -17,7 +17,7 @@ export function useIsMac(): boolean {
   return mac;
 }
 
-const CAP = 'inline-flex h-[18px] min-w-[18px] select-none items-center justify-center rounded-sm bg-foreground/[0.08] px-1 font-sans text-[11px] font-medium leading-none text-muted-foreground-strong';
+const CAP = 'inline-flex h-[18px] min-w-[18px] select-none items-center justify-center rounded-[4px] bg-foreground/[0.08] px-1 font-sans text-[11px] font-medium leading-none text-muted-foreground-strong';
 
 /** One filled 18px cap, no outline: the only way a key is ever drawn. */
 export function KeyCap({children, className}: {children: React.ReactNode; className?: string}) {

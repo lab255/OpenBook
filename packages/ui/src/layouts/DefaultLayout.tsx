@@ -174,7 +174,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
                 <NavBar/>
                 {/* The document area owns scrolling, one ScrollArea per pane, so the
                   split panes can scroll independently. */}
-                <main className="min-h-0 flex-1 overflow-hidden">
+                <main tabIndex={-1} className="min-h-0 flex-1 overflow-hidden">
                   {props.children}
                 </main>
               </div>

@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {settingsFocus} from '@/components/ui/dialog-focus';
+import {useRef, useState} from 'react';
 import {Info, Moon, Sun, SunMoon, UserPen} from 'lucide-react';
 import {
   DropdownMenu,
@@ -29,6 +30,7 @@ export default function ProfileMenu() {
   const {mode, setMode} = useTheme();
   const {name, profile} = useSelfIdentity();
   const {servedSameOrigin} = usePlatformCapabilities();
+  const trigger = useRef<HTMLButtonElement>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const ModeIcon = mode === 'light' ? Sun : mode === 'dark' ? Moon : SunMoon;
 
@@ -43,7 +45,7 @@ export default function ProfileMenu() {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="flex min-w-0 grow items-center justify-start gap-2 px-2" data-profile-menu>
+          <Button ref={trigger} variant="ghost" className="flex min-w-0 grow items-center justify-start gap-2 px-2" data-profile-menu>
             <ProfileAvatar profile={profile} className="h-6 w-6 text-[10px] [&[data-avatar-kind=emoji]]:text-sm" />
             <span className="truncate text-sm font-medium">{name}</span>
           </Button>
@@ -58,13 +60,14 @@ export default function ProfileMenu() {
           </div>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onClick={() =>
+            onSelectAfterClose={() => {
+              settingsFocus.remember(trigger.current);
               setHud((draft) => {
                 draft.settings.open = true;
                 draft.settings.tab = 'profile';
                 return draft;
-              })
-            }
+              });
+            }}
           >
             <UserPen className="mr-2 h-4 w-4" />
             {t('profile.editProfile')}
@@ -82,13 +85,13 @@ export default function ProfileMenu() {
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          <DropdownMenuItem onClick={() => setAboutOpen(true)}>
+          <DropdownMenuItem onSelectAfterClose={() => setAboutOpen(true)}>
             <Info className="mr-2 h-4 w-4" />
             {t('profile.aboutApp')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+      <AboutDialog opener={trigger} open={aboutOpen} onOpenChange={setAboutOpen} />
     </>
   );
 }

@@ -84,7 +84,7 @@ describe('view-tab context menu', () => {
     expect(screen.getByText('Outer database menu')).toBeTruthy();
   });
 
-  it('renames the inactive tab rather than the active view and stops the outer database menu', () => {
+  it('renames the inactive tab rather than the active view and stops the outer database menu', async () => {
     const db = makeDb();
     render(<Harness db={db} />);
 
@@ -92,7 +92,8 @@ describe('view-tab context menu', () => {
     expect(screen.queryByText('Outer database menu')).toBeNull();
     fireEvent.click(screen.getByText('Rename view'));
 
-    const input = screen.getByLabelText('Rename view') as HTMLInputElement;
+    const input = await screen.findByLabelText('Rename view');
+    expect(document.activeElement).toBe(input);
     fireEvent.change(input, {target: {value: 'Renamed inactive'}});
     fireEvent.blur(input);
 

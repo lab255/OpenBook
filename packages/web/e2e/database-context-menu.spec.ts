@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures';
 import type {APIRequestContext} from '@playwright/test';
-import {SERVER} from './seed';
+import {newPage, SERVER} from './seed';
 
 
 const schema = {
@@ -90,8 +90,21 @@ test('column header context menu: hide column', {tag: ['@database']}, async ({pa
 
   // Right-click the Status header → Hide in view → the column disappears.
   await header.click({button: 'right'});
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && /\/api\/databases\/[^/]+$/.test(response.url()),
+  );
   await page.getByRole('menuitem', {name: 'Hide in view'}).click();
-  await expect(page.getByRole('table').getByText('Status', {exact: true})).toHaveCount(0);
+  expect((await saved).ok()).toBe(true);
+  await expect(header).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('table').getByPlaceholder('Untitled')).toHaveCount(3);
+  await expect(header).toHaveCount(0);
+
+  await page.getByRole('button', {name: 'Fields', exact: true}).click();
+  const status = page.getByRole('checkbox', {name: 'Status'});
+  await expect(status).not.toBeChecked();
+  await status.check();
+  await expect(header).toBeVisible();
 });
 
 // ── TBL-9: row/column context menus at parity with block tables ─────────────
@@ -250,4 +263,34 @@ test('header property editor: unregressed and shares the column action list', {t
   // An action from the editor works end-to-end (sort marks the header).
   await page.getByText('Sort ascending').click();
   await expect(page.locator('th[data-sort="asc"]')).toHaveCount(1);
+});
+
+test('context menu focus handoff to rename, icon picker and block settings', {tag: ['@database']}, async ({page, request}) => {
+  const choose = async (name: string) => {
+    await page.getByRole('menuitem', {name, exact: true}).click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  };
+  await newPage(request, 'Focus handoff', {
+    editor: 'blocks', blockdoc: {blocks: [{id: 'toggle', type: 'toggle', props: {label: 'Toggle'}}]},
+    editorjs: {blocks: []}, values: [], names: [],
+  });
+  await page.goto(`/?page=${await seed(request)}`);
+  const column = page.getByRole('button', {name: 'Add column'});
+  await column.focus();
+  await column.click({button: 'right'});
+  await choose('Rename view');
+  await expect(page.getByRole('textbox', {name: 'Rename view'})).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('treeitem').filter({hasText: 'Focus handoff'}).click();
+  await expect(page.getByRole('region', {name: 'Focus handoff'})).toBeVisible();
+  await page.getByRole('button', {name: 'Change page icon'}).click({button: 'right'});
+  await choose('Change icon…');
+  await expect(page.getByRole('textbox', {name: 'Search emoji'})).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.obe-kit-toggle').hover();
+  await page.locator('.obe-handle').first().click({button: 'right'});
+  await choose('Block settings…');
+  await expect(page.getByRole('button', {name: 'Expand to side panel'})).toBeFocused();
 });

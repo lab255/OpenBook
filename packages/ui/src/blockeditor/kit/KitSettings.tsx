@@ -35,9 +35,7 @@ export const KitSettings: React.FC<{
   const [host, setHost] = useState<HTMLElement | null>(getKitPanelHost());
   const [expanded, setExpanded] = useState(() => getKitPanel()?.blockId === blockId);
 
-  // Gutter "Block settings" opens this popover (deferred a tick so the closing
-  // context menu doesn't immediately steal focus back).
-  useEffect(() => registerKitConfig(blockId, () => setTimeout(() => setOpen(true), 0)), [blockId]);
+  useEffect(() => registerKitConfig(blockId, () => __OB_SAFE_EXPORT_VIEWER__ ? setTimeout(() => setOpen(true), 0) : setOpen(true)), [blockId]);
 
   // Track the side-pane host + whether THIS block owns the expanded panel.
   useEffect(() => subscribeKitPanelHost(() => setHost(getKitPanelHost())), []);

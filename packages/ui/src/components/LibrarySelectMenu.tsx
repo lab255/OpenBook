@@ -1,3 +1,4 @@
+import {settingsFocus} from '@/components/ui/dialog-focus';
 import {useRef, useState} from 'react';
 import {getServerUrlOverride, setServerUrlOverride, isMixedContentBlocked} from '@book.dev/sdk';
 import {
@@ -76,8 +77,6 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  // A dialog opens once the menu has closed, so two modal layers never overlap.
-  const afterMenu = useRef<(() => void) | null>(null);
   const [name, setName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [icon, setIcon] = useState('');
@@ -233,7 +232,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               type="button"
               aria-label={t('library.removeLibrary', {name: ws.name})}
               title={t('common.remove')}
-              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded border border-transparent text-muted-foreground opacity-0 transition-[color,background-color,border-color,opacity] hover:bg-hover hover:text-destructive focus-visible:border-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border border-transparent text-muted-foreground opacity-0 transition-[color,background-color,border-color,opacity] hover:bg-hover hover:text-destructive focus-visible:border-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.preventDefault();
@@ -284,14 +283,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             </Button>
           )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          className="w-72"
-          onCloseAutoFocus={() => {
-            afterMenu.current?.();
-            afterMenu.current = null;
-          }}
-        >
+        <DropdownMenuContent align="start" className="w-72">
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>
@@ -308,19 +300,18 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelect={() => {
-              afterMenu.current = () => {
-                resetForm();
-                setAddOpen(true);
-              };
+            onSelectAfterClose={() => {
+              resetForm();
+              setAddOpen(true);
             }}
           >
             <PlusIcon className="ml-1 mr-3 h-4 w-4" />
             {t('library.connectAction')}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => {
-              afterMenu.current = () => setHud((draft) => {
+            onSelectAfterClose={() => {
+              settingsFocus.remember(trigger.current);
+              setHud((draft) => {
                 draft.settings.open = true;
                 draft.settings.tab = 'libraries';
                 return draft;

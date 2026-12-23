@@ -165,7 +165,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
             data-page-header-item="add-cover"
             type="button"
             onClick={openCustomise}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground @max-[40rem]:hidden"
+            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground @max-[40rem]:hidden"
           >
             <ImageIcon className="h-3.5 w-3.5" />
             {t('page.addCover')}
