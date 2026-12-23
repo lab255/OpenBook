@@ -25,7 +25,7 @@ import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
  *   navigable via the viewer's hash nav (or the legacy router on fallback).
  */
 import type {DatabaseProperty, DatabaseRow, DatabaseSchema, PageSnapshot} from '@book.dev/sdk';
-import {assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
+import {visibleProperties, assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
 import {DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
 import {formToStaticHtml, projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {AUDIO_DATA_URI_RE} from '../blockeditor/meetingAudio';
@@ -283,10 +283,7 @@ function subpageLink(pageId: string, ctx: RenderCtx): string {
 
 /** The properties a database shows, honouring its first view's chosen columns. */
 function visibleProps(schema: DatabaseSchema): DatabaseProperty[] {
-  const ids = schema.views[0]?.visiblePropertyIds;
-  const chosen = ids && ids.length > 0
-    ? (ids.map((id) => schema.properties.find((p) => p.id === id)).filter(Boolean) as DatabaseProperty[])
-    : schema.properties;
+  const chosen = visibleProperties(schema.properties, schema.views[0]);
   // Drop columns that don't render as text (files, backlinks are chip-only).
   return chosen.filter((p) => p.type !== 'files' && p.type !== 'backlinks');
 }

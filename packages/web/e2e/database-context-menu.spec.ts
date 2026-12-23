@@ -90,8 +90,21 @@ test('column header context menu: hide column', {tag: ['@database']}, async ({pa
 
   // Right-click the Status header → Hide in view → the column disappears.
   await header.click({button: 'right'});
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && /\/api\/databases\/[^/]+$/.test(response.url()),
+  );
   await page.getByRole('menuitem', {name: 'Hide in view'}).click();
-  await expect(page.getByRole('table').getByText('Status', {exact: true})).toHaveCount(0);
+  expect((await saved).ok()).toBe(true);
+  await expect(header).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('table').getByPlaceholder('Untitled')).toHaveCount(3);
+  await expect(header).toHaveCount(0);
+
+  await page.getByRole('button', {name: 'Fields', exact: true}).click();
+  const status = page.getByRole('checkbox', {name: 'Status'});
+  await expect(status).not.toBeChecked();
+  await status.check();
+  await expect(header).toBeVisible();
 });
 
 // ── TBL-9: row/column context menus at parity with block tables ─────────────

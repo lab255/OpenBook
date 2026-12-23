@@ -1,0 +1,24 @@
+name: Install workspace
+description: Install locked dependencies and optionally reuse this run's library build
+inputs:
+  libs:
+    description: Download built libraries
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+    - uses: actions/download-artifact@v4
+      if: inputs.libs == 'true'
+      with:
+        name: workspace-libs
+        path: ${{ runner.temp }}
+    - run: tar -xf "$RUNNER_TEMP/libs.tar"
+      shell: bash
+      if: inputs.libs == 'true'

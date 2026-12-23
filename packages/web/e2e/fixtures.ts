@@ -69,6 +69,7 @@ const LOCAL_OWNER_SECRET = 'openbook-web-e2e-local-owner';
 type WorkerFixtures = {
   /** This worker's data-server URL; starting it is the fixture's job. */
   dataServer: string;
+  workspace: {restart?: () => Promise<void>};
   /** API context authenticated as the machine owner for host-sensitive setup. */
   ownerRequest: APIRequestContext;
 };
@@ -97,22 +98,46 @@ type TestFixtures = {
   _ownerGateAuth: void;
 };
 
-/**
- * Trash every live page on the worker's data server, freeing all
- * workspace-unique names before the test runs. Rows are pages too, so a single
- * whole-space export → delete pass clears row titles as well (mirrors
- * seed.ts#reclaimNames, but for the whole workspace and over plain `fetch` so
- * it needs no APIRequestContext fixture).
- */
-async function resetWorkspace(serverUrl: string): Promise<void> {
-  const res = await fetch(`${serverUrl}/api/export`);
-  if (!res.ok) return; // a brand-new worker server is already empty
-  const bundle = (await res.json()) as {pages?: {id: string}[]};
-  await Promise.all(
-    (bundle.pages ?? []).map((p) =>
-      fetch(`${serverUrl}/api/pages/${p.id}`, {method: 'DELETE', headers: {'X-OpenBook-Client': '1'}}).catch(() => undefined),
-    ),
-  );
+// Export includes database rows as well as ordinary pages. A host deletion
+// can cascade to children. Verify missing/trashed responses before recycling.
+async function resetWorkspace(serverUrl: string, workspace: WorkerFixtures['workspace']): Promise<void> {
+  const livePages = async () => {
+    const response = await fetch(`${serverUrl}/api/export`, {
+      headers: {'X-OpenBook-Local': LOCAL_OWNER_SECRET},
+    });
+    if (!response.ok) throw new Error(`Workspace export failed (${response.status})`);
+    const {pages} = await response.json() as {pages: {id: string}[]};
+    if (!Array.isArray(pages)) throw new Error('Workspace export missing pages');
+    return pages;
+  };
+  const pages = await livePages();
+  if (!pages.length) return;
+  const results = await Promise.all(pages.map(async ({id}) => {
+    const response = await fetch(`${serverUrl}/api/pages/${id}`, {
+      method: 'DELETE', headers: {'X-OpenBook-Client': '1'},
+    });
+    if (response.ok) return;
+    if (response.status === 404) return {missing: id};
+    const body = await response.json().catch(() => ({})) as {error?: string; code?: string};
+    if (response.status === 409 && body.code === 'page-trashed') return {missing: id};
+    if (response.status === 403 && (body.code === 'managed' ||
+        body.error === 'this page is server-managed and cannot be edited via the API')) return {managed: true};
+    throw new Error(`Workspace DELETE ${id} failed (${response.status}): ${body.error ?? response.statusText}`);
+  }));
+  // AI usage and ledger pages are deliberately immutable, even for owners.
+  // Replace only this worker's disposable store, without a privileged delete.
+  if (results.some(result => result?.managed)) {
+    if (results.some(result => result?.missing)) {
+      const live = new Set((await livePages()).map(page => page.id));
+      for (const result of results) {
+        if (result?.missing && live.has(result.missing)) throw new Error(`Workspace DELETE refused for live page ${result.missing}`);
+      }
+    }
+    if (!workspace.restart) throw new Error('Cannot reset managed pages on an external server');
+    await workspace.restart();
+  }
+  const remaining = await livePages();
+  if (remaining.length) throw new Error(`Workspace reset left live pages: ${remaining.map(p => p.id).join(', ')}`);
 }
 
 /**
@@ -139,7 +164,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   freshWorkspace: [false, {option: true}],
   mockAi: [false, {option: true}],
   _mockAiConfig: [
-    async ({mockAi, ownerRequest}, use) => {
+    async ({mockAi, ownerRequest, _workspaceReset}, use) => {
+      void _workspaceReset; // Configure the new store after any managed-page reset.
       if (!mockAi) { await use(); return; }
       // The owner admin API writes settings key 'ai'. MockEngine keeps real
       // upload/transcribe and streamed generation routes deterministic without
@@ -207,17 +233,18 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   // Runs before the test body (and its first navigation), so the app loads the
   // prepared workspace.
   _workspaceReset: [
-    async ({freshWorkspace, dataServer}, use) => {
-      if (freshWorkspace) await resetWorkspace(dataServer);
+    async ({freshWorkspace, dataServer, workspace}, use) => {
+      if (freshWorkspace) await resetWorkspace(dataServer, workspace);
       else await ensureAnyPage(dataServer);
       await use();
     },
     {auto: true},
   ],
 
+  workspace: [{}, {scope: 'worker'}],
+
   dataServer: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright fixtures take a destructured first arg
-    async ({}, use, workerInfo) => {
+    async ({workspace}, use, workerInfo) => {
       // workerIndex (not parallelIndex): when a test fails, Playwright replaces
       // the worker process but keeps its parallel slot — a slot-keyed port
       // would race the just-killed server for the bind and strand the
@@ -244,11 +271,11 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       const serverPkg = join(__dirname, '..', '..', 'server');
       const child = spawn(
         process.execPath,
-        ['--import', 'tsx', 'src/bin.ts', '--data-dir', dataDir, '--port', String(port)],
+        ['--import', 'tsx', 'src/testUtils/e2eWorker.ts', dataDir, String(port)],
         {
           cwd: serverPkg,
           env: {...process.env, OPENBOOK_LOCAL_OWNER_SECRET: LOCAL_OWNER_SECRET},
-          stdio: ['ignore', 'ignore', 'pipe'],
+          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
         },
       );
 
@@ -289,10 +316,29 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         await new Promise((r) => setTimeout(r, 250));
       }
 
-      await use(url);
-
-      child.kill('SIGKILL');
-      rmSync(dataDir, {recursive: true, force: true});
+      workspace.restart = () => new Promise<void>((resolve, reject) => {
+        const failed = () => {
+          child.off('message', ready);
+          reject(new Error(`Workspace restart failed: ${stderrTail}`));
+        };
+        const ready = () => {
+          child.off('exit', failed);
+          resolve();
+        };
+        child.once('exit', failed);
+        child.once('message', ready);
+        child.send('reset');
+      });
+      try {
+        await use(url);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+          child.kill('SIGKILL');
+          await exited;
+        }
+        rmSync(dataDir, {recursive: true, force: true});
+      }
     },
     {scope: 'worker', auto: true, timeout: 120_000},
   ],
