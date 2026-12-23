@@ -24,11 +24,12 @@ export default function SideNav() {
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
       <div className="flex h-full flex-col">
         {!inWindowTabs && (
-          <div className="px-3 pt-2" onContextMenu={suppressContextMenu}>
+          <div className="px-1 pt-2" onContextMenu={suppressContextMenu}>
             <LibrarySelectMenu />
           </div>
         )}
-        <div className="flex flex-col gap-0.5 px-3 pb-1.5 pt-1" onContextMenu={suppressContextMenu}>
+        {/* Every row and heading starts 12px in: a 4px gutter, then the row's own 8px. */}
+        <div className="flex flex-col px-1 pb-1.5 pt-1" onContextMenu={suppressContextMenu}>
           <HomeButton />
           <CommandToggle />
           <SettingsButton />
@@ -38,7 +39,7 @@ export default function SideNav() {
         <div className="mx-3 border-t border-border/60" />
         {/* Favourites + recent — scrollable, so a long list never crowds out the
             page tree (which keeps the remaining space). */}
-        <div className="min-h-0 max-h-[42%] shrink-0 overflow-y-auto py-1">
+        <div className="min-h-0 max-h-[42%] shrink-0 overflow-y-auto pb-1">
           <FavoritesNav />
           <SuggestedNav />
         </div>
@@ -47,7 +48,7 @@ export default function SideNav() {
         </div>
         <OnboardingNudge />
         {!servedSameOrigin && (
-          <div className="flex items-center border-t border-border/60 px-3 py-1.5" onContextMenu={suppressContextMenu}>
+          <div className="flex items-center border-t border-border/60 px-1 py-1.5" onContextMenu={suppressContextMenu}>
             <ProfileMenu />
           </div>
         )}

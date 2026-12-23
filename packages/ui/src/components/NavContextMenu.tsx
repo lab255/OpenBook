@@ -4,7 +4,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
 import {DotsVerticalIcon} from '@radix-ui/react-icons';
 import {useNavigation, useTranslation} from '@/providers';
@@ -35,13 +35,9 @@ export default function NavContextMenu({pageId}: {pageId?: string | null} = {}) 
             assistive tech and tests alike) that the page is ready to act on.
             Registration happens in post-mount effects, so the first client
             render still matches the server HTML. */}
-        <Button
-          variant="ghost"
-          className="px-3 py-1"
-          aria-label={docActions ? t('page.actions') : t('menu.options')}
-        >
+        <IconButton aria-label={docActions ? t('page.actions') : t('menu.options')}>
           <DotsVerticalIcon className="h-4 w-4"/>
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent className={MENU_WIDTH_LG}>
         <PageMenuItems pageId={currentPageId} surface="page" menu="dropdown" />

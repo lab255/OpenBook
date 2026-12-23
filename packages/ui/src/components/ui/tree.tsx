@@ -368,7 +368,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
             />
           </button>
         ) : (
-          <span className="mr-1 h-4 w-4 shrink-0 p-0.5" aria-hidden="true" />
+          <span className="mr-1 h-5 w-5 shrink-0" aria-hidden="true" />
         )}
         <RowIcon icon={item.icon} Fallback={Icon} />
         <span className="grow truncate text-sm">{item.name}</span>

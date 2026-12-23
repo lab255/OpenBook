@@ -43,7 +43,7 @@ export default function ProfileMenu() {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="flex min-w-0 grow items-center justify-start gap-2 px-1.5" data-profile-menu>
+          <Button variant="ghost" className="flex min-w-0 grow items-center justify-start gap-2 px-2" data-profile-menu>
             <ProfileAvatar profile={profile} className="h-6 w-6 text-[10px] [&[data-avatar-kind=emoji]]:text-sm" />
             <span className="truncate text-sm font-medium">{name}</span>
           </Button>

@@ -83,7 +83,6 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
           submenu. Hidden (not disabled) on database hosts, like the submenu. */}
       {canPresent && (
         <IconButton
-          size="sm"
           onClick={() =>
             setHud((d) => {
               d.present = {open: true, mode: 'fullscreen', pageId: targetPageId!};
@@ -103,7 +102,6 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
       {actionable && sharing.supported && <PagePublishIndicator pageId={targetPageId!} />}
       {actionable && sharing.supported && (
         <IconButton
-          size="sm"
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
           title={t('share.open')}
@@ -112,7 +110,6 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
         </IconButton>
       )}
       <IconButton
-        size="sm"
         disabled={!actionable}
         onClick={() => targetPageId && copyLink(targetPageId)}
         aria-label={t('menu.copyLink')}
@@ -121,7 +118,6 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
         <Link2 className="h-4 w-4" />
       </IconButton>
       <IconButton
-        size="sm"
         disabled={!actionable}
         onClick={() => targetPageId && toggleFavorite(targetPageId)}
         aria-label={fav ? t('menu.unfavorite') : t('menu.favorite')}
@@ -174,7 +170,6 @@ function PagePublishIndicator({pageId}: {pageId: string}) {
   const label = t('page.publishedAt', {host: publishedHost});
   return (
     <IconButton
-      size="sm"
       onClick={() => requestShareDialog(pageId)}
       aria-label={label}
       title={label}

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import {getServerUrlOverride, setServerUrlOverride, isMixedContentBlocked} from '@book.dev/sdk';
 import {
   DropdownMenu,
@@ -75,6 +75,9 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
 
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // A dialog opens once the menu has closed, so two modal layers never overlap.
+  const afterMenu = useRef<(() => void) | null>(null);
   const [name, setName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [icon, setIcon] = useState('');
@@ -252,6 +255,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
         <DropdownMenuTrigger asChild>
           {variant === 'titlebar' ? (
             <Button
+              ref={trigger}
               variant="ghost"
               size="sm"
               className="flex max-w-[200px] items-center gap-1.5 px-2"
@@ -269,7 +273,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               <ChevronUpDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </Button>
           ) : (
-            <Button variant="ghost" className="flex w-full justify-start gap-1 px-2">
+            <Button ref={trigger} variant="ghost" className="flex w-full justify-start gap-1 px-2">
               <LibraryInfo
                 icon={library.icon}
                 name={nameFor(library)}
@@ -280,7 +284,14 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
             </Button>
           )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuContent
+          align="start"
+          className="w-72"
+          onCloseAutoFocus={() => {
+            afterMenu.current?.();
+            afterMenu.current = null;
+          }}
+        >
           {hasAccountGroup ? (
             <>
               <DropdownMenuLabel>{t('library.onThisDevice')}</DropdownMenuLabel>
@@ -297,19 +308,19 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault();
-              resetForm();
-              setAddOpen(true);
+            onSelect={() => {
+              afterMenu.current = () => {
+                resetForm();
+                setAddOpen(true);
+              };
             }}
           >
             <PlusIcon className="ml-1 mr-3 h-4 w-4" />
             {t('library.connectAction')}
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault();
-              setHud((draft) => {
+            onSelect={() => {
+              afterMenu.current = () => setHud((draft) => {
                 draft.settings.open = true;
                 draft.settings.tab = 'libraries';
                 return draft;
@@ -323,7 +334,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
       </DropdownMenu>
 
       <Dialog open={addOpen} onOpenChange={(open) => (open ? setAddOpen(true) : closeAdd())}>
-        <DialogContent size="sm">
+        <DialogContent size="sm" onCloseAutoFocus={() => trigger.current?.focus()}>
           <DialogHeader>
             <DialogTitle>{t('library.connectTitle')}</DialogTitle>
             <DialogDescription>{t('library.connectDescription')}</DialogDescription>
@@ -338,7 +349,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
                   onPick={setIcon}
                   fallback="📓"
                   ariaLabel={t('library.icon')}
-                  className="flex h-control-md items-center justify-center rounded-md border border-input bg-transparent text-lg transition-colors hover:bg-hover"
+                  className="flex h-control-lg items-center justify-center rounded-md border border-input bg-transparent text-lg transition-colors hover:bg-hover"
                 />
               </div>
               <div className="flex flex-1 flex-col gap-1.5">

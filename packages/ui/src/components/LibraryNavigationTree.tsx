@@ -67,8 +67,8 @@ export default function LibraryNavigationTree() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-3 pb-1 pt-1">
-        <span className="text-xs font-semibold text-muted-foreground">{t('nav.pages')}</span>
+      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+        <span className="text-xs font-medium text-muted-foreground">{t('nav.pages')}</span>
         <div className="flex items-center gap-0.5">
           <IconButton
             size="sm"
@@ -97,11 +97,11 @@ export default function LibraryNavigationTree() {
         // page and the template gallery — right where pages will appear.
         <EmptyState
           variant="overlay"
-          className="px-3 py-2 items-stretch text-left"
+          className="px-1 py-2 items-stretch text-left"
           data-pages-empty
-          title={t('nav.emptyPagesHint')}
+          title={<span className="block px-2">{t('nav.emptyPagesHint')}</span>}
           action={
-            <div className="flex w-full flex-col gap-1">
+            <div className="flex w-full flex-col">
               <Button
                 variant="ghost"
                 size="sm"
