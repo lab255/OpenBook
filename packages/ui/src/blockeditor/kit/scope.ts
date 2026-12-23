@@ -488,21 +488,41 @@ export async function computeExportCells(
   // Own a separate worker so a slow native operation can be stopped even
   // between QuickJS interrupt polls, without disturbing the live editor.
   const stoppedNames = new Set<string>();
-  let stopped = false;
   let remaining = 10_000;
-  const timer = setTimeout(() => {
-    stopped = true;
-    worker.terminate();
-  }, 5_000);
+  let deadline = performance.now() + 5_000;
+  // Give cold starts (including replacements) a separate shared allowance.
+  // Neither a stalled WASM load nor repeated restarts can extend it.
+  const outerDeadline = deadline + 5_000;
   try {
     return await computeCells(doc, dbSeries, {
       async evaluate(request) {
-        if (stopped || --remaining < 0) return {stopped: true};
-        return worker.evaluate({...request, stoppedNames: [...stoppedNames]});
+        const start = performance.now();
+        if (--remaining < 0 || start >= deadline) return {stopped: true};
+        const warmup = worker.warmup();
+        if (warmup) {
+          const timer = setTimeout(() => worker.terminate(), outerDeadline - deadline);
+          try {
+            const ready = await warmup;
+            if (ready.stopped || ready.error) {
+              remaining = 0;
+              return {stopped: true};
+            }
+          } finally {
+            clearTimeout(timer);
+            deadline = Math.min(outerDeadline, deadline + performance.now() - start);
+          }
+        }
+        // QuickJS may not poll during native operations. Terminating settles
+        // the pending request, and only the next cell starts a fresh worker.
+        const timer = setTimeout(() => worker.terminate(), Math.min(500, deadline - performance.now()));
+        try {
+          return await worker.evaluate({...request, stoppedNames: [...stoppedNames]});
+        } finally {
+          clearTimeout(timer);
+        }
       },
     }, Number.POSITIVE_INFINITY, stoppedNames);
   } finally {
-    clearTimeout(timer);
     worker.terminate();
   }
 }

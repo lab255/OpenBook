@@ -30,6 +30,12 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
     this.useHeadlessTestBackend = TEST_MODE && workerFactory === undefined;
   }
 
+  /** An empty request resolves only after the worker has loaded its WASM VM. */
+  warmup(): Promise<EvalResult> | undefined {
+    if (this.worker || this.localTestBackend) return;
+    return this.evaluate({kind: 'expression', source: '', scope: {}});
+  }
+
   evaluate(rawRequest: EvalRequest): Promise<EvalResult> {
     const request = prepareEvalRequest(rawRequest);
     if (isEvalResult(request)) return Promise.resolve(request);
@@ -70,6 +76,7 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
       resolve(event.data.result);
     };
     worker.onerror = (event): void => {
+      if (this.worker !== worker) return;
       this.failWorker(event.message || 'QuickJS evaluation Worker failed');
     };
     this.worker = worker;

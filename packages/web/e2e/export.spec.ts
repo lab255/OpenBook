@@ -40,6 +40,28 @@ test('page export: Markdown, HTML and vector PDFs download', {tag: ['@export', '
   await exportFromMenu(page, 'PDF — continuous');
 });
 
+test('Markdown keeps earlier values after a runaway JSON.stringify', {tag: ['@export']}, async ({page, request}) => {
+  // Native calls can keep QuickJS from polling its interrupt handler.
+  const runaway = 'const a=[]; for(let i=0;i<2000;i++) a.push({i,s:"x"+i}); for(;;) JSON.stringify(a);';
+  const blocks = [
+    {id: 'input', type: 'slider', props: {name: 'n', value: 3, min: 0, max: 10}},
+    {id: 'before', type: 'code', text: [{t: 'return n * 2;'}], props: {live: true, name: 'base'}},
+    {id: 'factor', type: 'formula', props: {name: 'factor', source: 'n + 1'}},
+    {id: 'loop', type: 'code', text: [{t: runaway}], props: {live: true, name: 'loop'}},
+    {id: 'reader', type: 'formula', props: {name: 'reader', source: 'loop ?? 42'}},
+    {id: 'after', type: 'formula', props: {name: 'after', source: 'base * (n + factor)'}},
+  ];
+  const id = await seedPage(request, 'Worker restart', {
+    editor: 'blocks', blockdoc: {blocks}, editorjs: {blocks: []}, values: [], names: [],
+  });
+  await page.goto(`/?page=${id}`);
+  const md = await exportFromMenu(page, 'Markdown (.md)');
+  const output = await readFile(await md.path(), 'utf8');
+  expect(output).toContain('loop — Not calculated');
+  expect(output).toContain('reader — Not calculated');
+  expect(output).toContain('**after** = 42');
+});
+
 // The classic-reactive interactive-HTML export (legacy `__C__{cell}__` slider /
 // expr / chart format) retired with the EditorJS editor. The block editor's
 // interactive HTML export — inputs, live code, charts and status lights staying
