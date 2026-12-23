@@ -38,12 +38,17 @@ test('rendered fidelity: random walks, integer sine and the all-original termina
     const curves=strokeCurves(points);
     expect(JSON.stringify(strokeCurves(JSON.parse(JSON.stringify(points))))).toEqual(JSON.stringify(curves));
     const raw=Array.from({length:original.length/2},(_,i)=>({x:original[2*i],y:original[2*i+1]}));
-    let worst=0;
+    // A single chord inside tolerance proves the bound. Start near the
+    // previous hit, but still search every segment before reporting a miss.
+    let segment=0;
     for(const curve of curves)for(let i=0;i<=32;i++){
       const point=curvePoint(curve,i/32);
-      worst=Math.max(worst,Math.min(...raw.slice(1).map((end,j)=>chordDistance(point,raw[j],end))));
+      let checked=0;
+      while(!(chordDistance(point,raw[segment],raw[segment+1])<=.500000001)){
+        if(++checked===raw.length-1) throw new Error(`Off-stroke sample at ${JSON.stringify(point)}`);
+        segment=(segment+1)%(raw.length-1);
+      }
     }
-    expect(worst).toBeLessThanOrEqual(.500000001);
   }
   // Meter control: the former uncapped curve from the terminal counterexample.
   expect(chordDistance(curvePoint({a:{x:100,y:100},b:{x:400/3,y:125},c:{x:550/3,y:425/3},d:{x:200,y:150}},1/3),{x:100,y:100},{x:200,y:150})).toBeGreaterThan(.5);
