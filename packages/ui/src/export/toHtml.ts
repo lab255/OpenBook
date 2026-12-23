@@ -67,6 +67,7 @@ import {inlineScriptHash, pageCsp} from './exportCsp';
 import {pageIconToText} from '@/lib/iconValue';
 import {cellValue, formatCellValue} from '@/components/database/databaseCells';
 import type {SiteBundle, SiteDatabase} from './exportSite';
+import {exportSource} from './calculationMarkers';
 import {sanitizeSnapshotForExport} from './sanitizeSnapshot';
 
 const SAFE_EXPRESSION_CLASSIC = classicInterpreter(SAFE_EXPRESSION_JS);
@@ -1043,7 +1044,8 @@ export function toHtml(
   return document_(body, title, ctx, {
     island: pageIsland(rawSnapshot, title, icon, meta),
     assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : '',
-    hydrate,
+    // Hydrating the original source would overwrite the static markers.
+    hydrate: hydrate && exportSource(rawSnapshot) === rawSnapshot,
   });
 }
 
@@ -1057,7 +1059,7 @@ function pageIsland(rawSnapshot: PageSnapshot, title: string, icon: string, meta
     name: title,
     icon: icon || null,
     updatedAt: meta.updatedAt ?? '',
-    data: sanitizeSnapshotForExport(rawSnapshot),
+    data: sanitizeSnapshotForExport(exportSource(rawSnapshot)),
   });
 }
 
@@ -1268,7 +1270,7 @@ export function toHtmlSite(
     rootId: bundle.rootId,
     island,
     assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : '',
-    hydrate,
+    hydrate: hydrate && !bundle.pages.some((page) => page.calculationWarning),
   });
 }
 

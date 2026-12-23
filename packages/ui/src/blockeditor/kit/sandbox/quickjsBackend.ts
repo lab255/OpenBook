@@ -76,6 +76,11 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
     return worker;
   }
 
+  /** Only for an owned, short-lived worker. Settle any pending evaluation too. */
+  terminate(): void {
+    this.failWorker('Evaluation deadline exceeded');
+  }
+
   private failWorker(message: string): void {
     this.worker?.terminate();
     this.worker = undefined;

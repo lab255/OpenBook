@@ -101,17 +101,25 @@ function fixtureClient({
 }
 
 describe('gatherSite — unlisted export leak fence (UP-4)', () => {
-  it('recovers a linked page whose saved evaluation stopped before its formula', async () => {
+  it('marks missing linked calculations and later stale results without running linked code', async () => {
     const client = fixtureClient();
     const child = await client.getPage(ids.visibleChild);
     child!.data = {
       ...snapshot(), editor: 'blocks',
-      blockdoc: {blocks: [{id: 'total', type: 'formula', props: {source: '6 * 7'}}]},
-      values: [['total', null]],
+      blockdoc: {blocks: [
+        {id: 'loop', type: 'code', text: [{t: 'while (true) {}'}], props: {live: true, name: 'loop'}},
+        {id: 'total', type: 'formula', props: {source: '6 * 7', name: 'total'}},
+      ]},
+      values: [['loop', null], ['total', 42]],
     };
     const bundle = await gatherSite(client, ids.root, {snapshot: rootSnapshot, title: 'Root', icon: ''});
-    expect(bundle.pages.find((page) => page.id === ids.visibleChild)?.snapshot.values).toContainEqual(['total', 42]);
-    expect(child!.data.values).toEqual([['total', null]]);
+    const page = bundle.pages.find((entry) => entry.id === ids.visibleChild)!;
+    expect(page.calculationWarning).toContain('UP4 Visible Child — loop');
+    const body = toHtmlSite(bundle).split('</main>')[0];
+    expect(body).toContain('loop — Not calculated');
+    expect(body).toContain('total — Not calculated');
+    expect(page.snapshot.values).not.toContainEqual(['total', 42]);
+    expect(child!.data.values).toContainEqual(['total', 42]);
   });
 
   it('hard-skips hidden subpages, mentions, and database rows with no id/title left in the bundle', async () => {

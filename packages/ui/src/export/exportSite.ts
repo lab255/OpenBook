@@ -16,8 +16,7 @@ import {
   type StoredDatabase,
   type StoredPage,
 } from '@book.dev/sdk';
-import {decodeSnapshot, type BlockDocSnapshot, type BlockJSON} from '../blockeditor/model';
-import {computeExportCells, type ExportCell} from '../blockeditor/kit/scope';
+import {calculationWarning, markMissingCalculations} from './calculationMarkers';
 import {projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {resolveDbChartSeries, snapshotBlocks} from '../blockeditor/kit/chartData';
 import {DEFAULT_PAGE_ICON, readPageIcon} from '@/lib/pageIcon';
@@ -37,6 +36,7 @@ export interface SitePage {
   title: string;
   icon: string;
   snapshot: PageSnapshot;
+  calculationWarning?: string;
   /** Canonical app/web URL used by frozen forms in the standalone site. */
   originUrl?: string;
   /** Present when this page hosts a database (its rows are also pages in the bundle). */
@@ -212,19 +212,6 @@ async function resolveLedgerIds(client: DataClient): Promise<{hostPageId: string
   }
 }
 
-// An interrupted autosave can leave missing entries (or null after JSON
-// serialization). Keep complete stored pages byte-for-byte, including values
-// from nondeterministic formulas. Re-evaluate an incomplete graph as a unit.
-function missingCalculations(blocks: BlockJSON[], values: Map<string, unknown>): string[] {
-  return blocks.flatMap(({id, type, props, children}) => {
-    const calculated = type === 'formula' || (type === 'code' && props?.live) ||
-      type === 'progressbar' || type === 'statuslight' ||
-      (type === 'kitchart' && props?.sourceMode !== 'database');
-    const missing = calculated && values.get(id) == null ? [id] : [];
-    return children ? missing.concat(missingCalculations(children, values)) : missing;
-  });
-}
-
 /**
  * Crawl from `rootId` and return every reachable page. The root's live content is
  * supplied via `root` (so unsaved edits export faithfully); every other page is
@@ -308,19 +295,11 @@ export async function gatherSite(
     // via the same client, and thread them into the projection — the doc holds no
     // persisted snapshot (viewing never writes; export resolves fresh).
     const rawSnapshot = isRoot ? root.snapshot : stored!.data;
-    const blocks = snapshotBlocks(rawSnapshot);
-    const dbSeries = await resolveDbChartSeries(client, blocks);
-    let computed: Map<string, ExportCell> | undefined;
-    if (!isRoot && blocks.length) {
-      const missing = missingCalculations(blocks, new Map(rawSnapshot.values));
-      if (missing.length) {
-        const fresh = await computeExportCells(decodeSnapshot(rawSnapshot.blockdoc as BlockDocSnapshot), dbSeries);
-        // A legitimate null result alone must not refresh unrelated values.
-        if (missing.some((id) => fresh.get(id)?.value != null)) computed = fresh;
-      }
-    }
+    const dbSeries = await resolveDbChartSeries(client, snapshotBlocks(rawSnapshot));
     const originUrl = formOriginUrl(id);
-    const snapshot = projectSnapshotForExport(rawSnapshot, dbSeries, computed, {originPageUrl: originUrl});
+    // Project only saved results on linked pages. Keep the raw island untouched.
+    const render = markMissingCalculations(rawSnapshot, !isRoot);
+    const snapshot = projectSnapshotForExport(render, dbSeries, undefined, {originPageUrl: originUrl});
     const title = (isRoot ? root.title : stored!.name ?? '').trim() || 'Untitled';
     // Prefer the icon stored on the page record (it travels in properties now);
     // fall back to the in-memory cache / default for the unsaved root.
@@ -332,6 +311,8 @@ export async function gatherSite(
       snapshot,
       ...(originUrl ? {originUrl} : {}),
     };
+    const warning = calculationWarning(render, title);
+    if (warning) page.calculationWarning = warning;
     pages.set(id, page);
 
     // The island carries the raw record. For the root, override `data` with the

@@ -1,4 +1,6 @@
-import {describe, expect, it} from 'vitest';
+import {createDoc} from '../../../model';
+import {computeExportCells} from '../../scope';
+import {describe, expect, it, vi} from 'vitest';
 import {QuickJSWorkerEvalBackend} from '../quickjsBackend';
 import type {EvalWorkerRequest, EvalWorkerResponse} from '../protocol';
 
@@ -18,6 +20,25 @@ class FakeWorker {
 }
 
 describe('QuickJS Worker transport', () => {
+  it('terminates a stalled export worker and settles the remaining cells', async () => {
+    const worker = new FakeWorker();
+    const backend = new QuickJSWorkerEvalBackend(() => worker);
+    const doc = createDoc([
+      {id: 'first', type: 'formula', props: {source: '1'}},
+      {id: 'second', type: 'formula', props: {source: '2'}},
+    ]);
+    vi.useFakeTimers();
+    try {
+      const pending = computeExportCells(doc, undefined, backend);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(worker.terminated).toBe(true);
+      expect(worker.sent).toHaveLength(1);
+      expect([...(await pending).values()]).toEqual([{value: undefined}, {value: undefined}]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('posts a sanitized request and resolves the matching asynchronous response', async () => {
     const worker = new FakeWorker();
     const backend = new QuickJSWorkerEvalBackend(() => worker);

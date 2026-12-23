@@ -6,7 +6,6 @@ const MAX_SCOPE_DEPTH = 12;
 const MAX_SCOPE_ENTRIES = 20_000;
 
 export const UNSUPPORTED_SCOPE_ERROR = 'Sandbox scope contains an unsupported value';
-const SCOPE_LIMIT_ERROR = `${UNSUPPORTED_SCOPE_ERROR}: value is too large`;
 
 /**
  * Extract free-looking identifier tokens without evaluating the source. This is
@@ -83,7 +82,7 @@ interface CloneState {
 
 function cloneScopeValue(value: unknown, state: CloneState, depth: number): unknown {
   if (depth > MAX_SCOPE_DEPTH || ++state.entries > MAX_SCOPE_ENTRIES) {
-    throw new Error(SCOPE_LIMIT_ERROR);
+    throw new Error(`${UNSUPPORTED_SCOPE_ERROR}: value is too large`);
   }
   if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return value;
@@ -127,9 +126,7 @@ export function prepareEvalRequest(request: EvalRequest): EvalRequest | EvalResu
     }
     return {...request, scope};
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (request.exportBudget && message === SCOPE_LIMIT_ERROR) request.exportBudget.failure = message;
-    return {error: message};
+    return {error: error instanceof Error ? error.message : String(error)};
   }
 }
 

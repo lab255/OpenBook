@@ -75,6 +75,7 @@ const loadQuickJSModule = (): Promise<QuickJSWASMModule> => {
 /** A resident QuickJS runtime. The Worker owns one instance for its lifetime. */
 export class QuickJSEvaluator {
   private state: VmState;
+  private deadline = Number.POSITIVE_INFINITY;
   private compileTotal = 0;
 
   private constructor(
@@ -125,19 +126,15 @@ export class QuickJSEvaluator {
 
   private evaluatePreparedSync(prepared: EvalRequest): EvalResult {
     if (!prepared.source.trim()) return {value: undefined};
+    if (prepared.deadlineMs !== undefined && Date.now() >= prepared.deadlineMs) {
+      return {error: 'Evaluation deadline exceeded'};
+    }
     const {context, runtime} = this.state;
-    const {exportBudget, deadlineMs} = prepared;
-    if (deadlineMs !== undefined && Date.now() >= deadlineMs) return {error: 'Evaluation deadline exceeded'};
-    const deadline = Math.min(
-      exportBudget ? Number.POSITIVE_INFINITY : Date.now() + this.options.timeoutMs,
-      deadlineMs ?? Number.POSITIVE_INFINITY,
+    this.deadline = Math.min(
+      Date.now() + this.options.timeoutMs,
+      prepared.deadlineMs ?? Number.POSITIVE_INFINITY,
     );
-    runtime.setInterruptHandler(() => {
-      if (!exportBudget) return Date.now() >= deadline;
-      if (--exportBudget.polls < 0) exportBudget.failure = 'interrupted';
-      else if (Date.now() >= deadline) exportBudget.failure = 'Evaluation deadline exceeded';
-      return Boolean(exportBudget.failure);
-    });
+    runtime.setInterruptHandler(() => Date.now() >= this.deadline);
     let capacityFailure = false;
     try {
       const compiled = this.compiledFunction(prepared.kind, prepared.source);
@@ -172,11 +169,9 @@ export class QuickJSEvaluator {
       capacityFailure = isCapacityError(message);
       return {error: this.normaliseError(message)};
     } finally {
+      this.deadline = Number.POSITIVE_INFINITY;
       runtime.removeInterruptHandler();
-      if (capacityFailure) {
-        if (exportBudget) exportBudget.failure = 'interrupted';
-        this.reset();
-      }
+      if (capacityFailure) this.reset();
     }
   }
 
