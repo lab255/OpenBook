@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {chooseLabel, test, expect} from './fixtures';
 import {SERVER, emptySnapshot} from './seed';
 import {writeFileSync} from 'node:fs';
 
@@ -56,18 +56,24 @@ for (const width of [1280, 390]) {
       await capture('sidebar');
     }
     await page.getByRole('button',{name:'Settings', exact:true}).first().click();
-    await page.getByRole('button',{name:'General',exact:true}).click();
+    // Below 640px a section picker replaces the Settings tab list.
+    const openSection = async (name: string) => {
+      const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
+      if (width < 640) await chooseLabel(page, settings.getByRole('combobox', {name: 'Settings', exact: true}), name);
+      else await settings.getByRole('button', {name, exact: true}).click();
+    };
+    await openSection('General');
     await expect(page.getByText('Danger zone',{exact:true})).toBeVisible();
     await capture('settings-general');
-    await page.getByRole('button',{name:'Backups & data',exact:true}).click();
+    await openSection('Backups & data');
     await expect(page.getByText('Backup & restore',{exact:true})).toBeVisible();
     await capture('settings-backups');
-    await page.getByRole('button',{name:'Sharing & publishing',exact:true}).click();
+    await openSection('Sharing & publishing');
     await page.getByRole('heading',{name:'Invite a member',exact:true}).scrollIntoViewIfNeeded();
     await capture('settings-members-invite');
     await page.getByRole('heading',{name:'Current members',exact:true}).scrollIntoViewIfNeeded();
     await capture('settings-members-roster');
-    await page.getByRole('button',{name:'Profile',exact:true}).click();
+    await openSection('Profile');
     await page.locator('#ob-profile-avatar').click();
     await expect(page.getByPlaceholder('Search emoji…')).toBeVisible();
     await capture('emoji');

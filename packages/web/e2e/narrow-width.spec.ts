@@ -1,4 +1,4 @@
-import {expect, test} from './fixtures';
+import {chooseLabel, expect, test} from './fixtures';
 import type {APIRequestContext} from '@playwright/test';
 import {SERVER, emptySnapshot} from './seed';
 
@@ -48,7 +48,8 @@ test('narrow settings: Appearance color modes remain visible and clickable', {ta
   await expect(drawer).toBeInViewport();
   await drawer.getByRole('button', {name: 'Settings'}).click();
   await expect(drawer).not.toBeInViewport();
-  await page.getByRole('button', {name: 'Appearance', exact: true}).click();
+  const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
+  await chooseLabel(page, settings.getByRole('combobox', {name: 'Settings', exact: true}), 'Appearance');
 
   for (const [label, value] of [
     ['Light', 'light'],
