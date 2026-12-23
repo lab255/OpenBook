@@ -79,6 +79,7 @@ Every `Button size="sm"` and small field also grows from 28px to 36px on touch.
 - The rail has three parts: title and search, a list that scrolls, and a profile chip that stays in view. At 1280 × 860 with a mouse the list fits without scrolling. On touch, with 36px rows, it scrolls.
 - The open tab is marked by colour only: a quiet fill and an accent icon, with no change of weight (owner ruling, 2026-12-23). Its label keeps the full text colour, because accent text on the fill is below 4.5:1 with Mix off.
 - In light, that fill is the sidebar's stronger selection wash. The plain wash is 1.13:1 against the rail in Mix, fainter than hover (1.14:1); the stronger one is 1.20:1. Dark keeps the plain wash (1.28:1 or more), because with Mix off the stronger one is the same colour as hover.
-- Colour mode is a segmented control with a raised segment, and the accent swatches use a tint with a stronger border. Both set `aria-pressed`, and both get outlines under increased contrast and forced colours.
+- Colour mode is a segmented control with a raised segment that slides in 160ms. It is 28px high (it was 32px), and the chosen label changes colour, not weight. Screen readers hear one radio group. See [First Able controls](./able-adoption-2026-12.md#first-able-controls).
+- The accent swatches use a tint with a stronger border and set `aria-pressed`. Swatches and segments get outlines under increased contrast and forced colours.
 - Below 640px a picker replaces the list, and a search button opens the search field.
 - With the full-accent sidebar, the search field's focus ring uses the rail's text colour. The accent ring can't be seen on an accent fill.

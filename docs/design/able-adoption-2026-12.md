@@ -208,7 +208,17 @@ The left column covers [components/ui](../../packages/ui/src/components/ui). The
 | toast | Toast and ToastQueue offer focus navigation, status and announcements | React Aria APIs here are unstable. Actions persist indefinitely. Preserve singleton calls, permanent region, pause on hover/focus and seven-second Undo policy pending a decision. |
 | tree | Tree adds lazy children and keyboard reorder | Only before/after drops. Preserve nesting, expanded ancestors, page icons, badges, context actions and trailing controls. |
 
-Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup would add group validation. Editor todos still need native check state, undo and the export mirror. Keep that boundary.
+Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup would add group validation. Editor todos still need native check state, undo and the export mirror. Keep that boundary. Settings and the export dialog now use Able's Checkbox: see [First Able controls](#first-able-controls).
+
+## First Able controls
+
+Able 0.4.0 draws three controls, behind [ui/choice-controls.tsx](../../packages/ui/src/components/ui/choice-controls.tsx): `Segmented` (Settings › Appearance and the page's Customise panel), `RadioCards` (Settings › AI, default engine) and `Checkbox` (the restore dialog in Settings › Backup, and Export books). Database rows, forms and editor to-dos keep native boxes.
+
+- **They load on demand.** The provider, three controls and CSS are about 66 KB gzip, over the 45 KB budget, so the first screen that needs one fetches them. First load grows by 0.5 KB on desktop and not at all on web. Until they arrive, or if they can't be fetched, a native control with the same size and colours does the job. Focus moves across when they swap.
+- **The colours are OpenBook's, for every accent.** `ui/able/controls.css` maps every colour the three controls read to the variables the app composes for the accent, scheme and Mix. A kit generated per accent would darken 10 of the 17 light accents (Amber `#eb980a` becomes `#a56700`), against the ruling on named accents, and a checkbox would stop matching the switch beside it. A test fails if Able starts reading a colour that isn't mapped.
+- **The kit carries shape, type and motion:** 14px InterVariable, 28px with a mouse and 36px with a finger, 160ms for the sliding segment, none with Reduce Motion.
+- **They stay out of documents.** `scripts/ableBoundary.mjs` runs in the app and viewer builds. It fails if Able or React Aria reaches the viewer, the export code or the stylesheet exports share, or if anything outside `ui/able/` imports Able.
+- **In tests, load them first:** `beforeAll(loadChoiceControls)`. Otherwise a query can meet the native control or the Able one, depending on timing.
 
 ## Migration order
 
