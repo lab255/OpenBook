@@ -9,7 +9,8 @@ vi.mock('@/providers', () => ({
 }));
 vi.mock('@/data', () => ({useData: () => ({})}));
 vi.mock('@/components/NavContextMenu', () => ({default: () => null}));
-vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => false}));
+const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
+vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => sharing}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
 import PageActionsCluster from './PageActionsCluster';
 afterEach(() => {cleanup(); setPageSaveStatus('trash-status', null);});
@@ -18,4 +19,16 @@ test('R4 existing save status announces trash and unsaved changes', () => {
   render(<PageActionsCluster pageId="trash-status" />);
   const message = screen.getByText('Page or containing page is in trash — latest changes are not saved');
   expect(message.getAttribute('aria-live')).toBe('polite');
+});
+test('Share holds its place until the server says whether it can share', () => {
+  sharing.supported = null;
+  const view = render(<PageActionsCluster pageId="page" />);
+  const share = () => screen.queryByRole<HTMLButtonElement>('button', {name: 'share.open'});
+  expect(share()?.disabled).toBe(true);
+  sharing.supported = true;
+  view.rerender(<PageActionsCluster pageId="page" />);
+  expect(share()?.disabled).toBe(false);
+  sharing.supported = false;
+  view.rerender(<PageActionsCluster pageId="page" />);
+  expect(share()).toBeNull();
 });

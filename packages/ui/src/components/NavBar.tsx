@@ -4,6 +4,8 @@ import BreadcrumbCluster from '@/components/BreadcrumbCluster';
 import PageActionsCluster from '@/components/PageActionsCluster';
 import WindowActionsCluster from '@/components/WindowActionsCluster';
 import {useNavigation} from '@/providers';
+import {HEADER_ACTIONS_WAITING} from '@/screens/page-app-classes';
+import {cn} from '@/lib/utils';
 
 export default function NavBar() {
   // On desktop the sidebar toggle and back/forward live in the titlebar instead.
@@ -19,7 +21,7 @@ export default function NavBar() {
         {!inWindowTabs && <BackForwardCluster />}
         <BreadcrumbCluster />
       </div>
-      <div className="flex items-center gap-1">
+      <div className={cn('flex items-center gap-1', primaryPageId === null && HEADER_ACTIONS_WAITING)}>
         <WindowActionsCluster />
         <PageActionsCluster pageId={primaryPageId} />
       </div>

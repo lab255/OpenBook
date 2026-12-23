@@ -101,8 +101,11 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
           click opens the Share dialog, where the page can be unpublished or its
           audience changed. */}
       {actionable && sharing.supported && <PagePublishIndicator pageId={targetPageId!} />}
-      {actionable && sharing.supported && (
+      {/* The server's answer arrives after the page. The button holds its place
+          until then, so the others don't move. */}
+      {actionable && sharing.supported !== false && (
         <IconButton
+          disabled={!sharing.supported}
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
           title={t('share.open')}
