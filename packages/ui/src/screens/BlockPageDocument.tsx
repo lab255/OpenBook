@@ -19,6 +19,7 @@ import {projectSnapshotForExport} from '@/blockeditor/exportBlocks';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {resolveDbChartSeries} from '@/blockeditor/kit/chartData';
 import {computeExportCells} from '@/blockeditor/kit/scope';
+import {calculationWarning, markMissingCalculations} from '@/export/calculationMarkers';
 import {buildDocumentModel} from '@/export/documentModel';
 import {toMarkdown} from '@/export/toMarkdown';
 import {resolveExportAssets} from '@/export/exportAssets';
@@ -591,14 +592,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // doc — a DB chart persists no snapshot, so viewing/presenting is write-free.
     const encoded = encodeSnapshot(doc);
     const dbSeries = await resolveDbChartSeries(client, encoded.blocks ?? []);
-    const computed = await computeExportCells(doc, dbSeries);
-    const snapshot = projectSnapshotForExport({
+    // Worker requests yield to edits. Evaluate exactly the source being exported.
+    const computed = await computeExportCells(decodeSnapshot(encoded), dbSeries);
+    const source = projectSnapshotForExport({
       editorjs: {blocks: []},
       values: [],
       names: [],
       editor: 'blocks',
       blockdoc: encoded,
     }, dbSeries, computed);
+    const snapshot = markMissingCalculations(source, computed);
     const base = safeFilename(title);
     // Identity stamped into a single-page/deck export's source island (so a saved
     // page re-imports onto its own id). Unsaved pages leave it blank — the island
@@ -634,7 +637,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       } else {
         const [{toHtmlSite}, {gatherSite, bundleHasLedgerBlocks}] = await Promise.all([import('@/export/toHtml'), import('@/export/exportSite')]);
         const bundle: import('@/export/exportSite').SiteBundle = pageId
-          ? await gatherSite(client, pageId, {snapshot, title, icon})
+          ? await gatherSite(client, pageId, {snapshot: source, title, icon})
           : {
             rootId: '',
             pages: [{id: '', title, icon, snapshot}],
@@ -644,7 +647,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
                 {
                   id: '',
                   name: title,
-                  data: snapshot,
+                  data: source,
                   hostedDatabaseId: null,
                   databaseId: null,
                   parentId: null,
@@ -657,6 +660,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
               databases: [],
             },
           };
+        // Keep the source island intact and mark only the scrubbed root render.
+        const root = bundle.pages.find((page) => page.id === bundle.rootId);
+        if (pageId && root && snapshot !== source) root.snapshot = markMissingCalculations(root.snapshot, computed);
         // LX-2: the export set shows ledger blocks — OR the crawl reached
         // ledger content (a subpage/mention to a host page; always pruned from
         // the generic bundle, see gatherSite) → ask about embedding the
@@ -700,6 +706,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           showToast({message: t('page.exportHiddenPagesSkipped', {count: bundle.hiddenPagesSkipped})});
         }
       }
+      const message = calculationWarning(snapshot, title);
+      if (message) showToast({message});
     } catch (e) {
       console.error('BlockPageDocument: export failed:', e);
     }
@@ -732,7 +740,11 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   recoveryRef.current = {
     exportLocal: async () => {
       if (!doc) return;
-      const snapshot = await projectBlockPageSnapshot(doc, lastSnapshot.current ?? {editorjs: {blocks: []}, values: [], names: []});
+      const base = lastSnapshot.current ?? {editorjs: {blocks: []}, values: [], names: []};
+      // Recovery must still download the source if sandbox initialization fails.
+      const snapshot = await projectBlockPageSnapshot(doc, base).catch(() => ({
+        ...base, editor: 'blocks', blockdoc: encodeSnapshot(doc), values: [], names: [],
+      }));
       downloadText(`${safeFilename(title)}-local-copy.json`, JSON.stringify(snapshot, null, 2), 'application/json');
     },
     reload: async () => {

@@ -14,7 +14,7 @@ workerScope.onmessage = (event): void => {
     (result) => workerScope.postMessage({id: event.data.id, result}),
     (error: unknown) => workerScope.postMessage({
       id: event.data.id,
-      result: {error: error instanceof Error ? error.message : String(error)},
+      result: {stopped: true, error: error instanceof Error ? error.message : String(error)},
     }),
   );
 };

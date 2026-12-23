@@ -1214,6 +1214,7 @@ export const Toolbar: React.FC<{
   onChipEditorChange,
   searchRef,
 }) => {
+  const focusAfterRename = useRef<string | null>(null);
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
@@ -1243,8 +1244,10 @@ export const Toolbar: React.FC<{
                   setRenamingId(null);
                 }}
                 onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                  focusAfterRename.current = v.id;
                   if (e.key === 'Enter') e.currentTarget.blur();
-                  else if (e.key === 'Escape') setRenamingId(null);
+                  else setRenamingId(null);
                 }}
                 className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
                 aria-label="Rename view"
@@ -1255,6 +1258,12 @@ export const Toolbar: React.FC<{
             <ViewTabContextMenu key={v.id} db={db} view={v} onRename={() => setRenamingId(v.id)}>
               <button
                 data-view-tab={v.id}
+                ref={(tab) => {
+                  if (tab && focusAfterRename.current === v.id) {
+                    focusAfterRename.current = null;
+                    tab.focus({preventScroll: true});
+                  }
+                }}
                 title={v.name}
                 draggable
                 onDoubleClick={() => setRenamingId(v.id)}

@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useImperativeHandle, useRef} from 'react'
 import type {PageSnapshot} from '@book.dev/sdk';
 import {SmilePlus, Trash2} from 'lucide-react';
 import {useTranslation} from '@/providers';
+import {preloadEmojiGrid} from '@/components/emojiGridLoader';
 import {IconPicker} from '@/components/IconPicker';
 import {PageIcon} from '@/components/PageIcon';
 import {
@@ -69,6 +70,7 @@ export const PageHeader: React.FC<{
 }> = ({title, icon, pageId, readOnly = false, onTitleChange, onIconChange, onTitleActiveChange, onLeaveToEditor, focusRef}) => {
   const {t} = useTranslation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const iconButtonId = React.useId();
   const iconPickerWrapRef = useRef<HTMLSpanElement>(null);
 
   const openIconPicker = useCallback(() => {
@@ -130,10 +132,11 @@ export const PageHeader: React.FC<{
           <PageIcon value={icon} fallback="📄" />
         </span>
       ) : (
-        <ContextMenu>
+        <ContextMenu onOpenChange={(open) => { if (open) preloadEmojiGrid(); }}>
           <ContextMenuTrigger asChild onContextMenu={(event) => event.stopPropagation()}>
             <span ref={iconPickerWrapRef} className="contents">
               <IconPicker
+                id={iconButtonId}
                 value={icon}
                 onPick={(emoji) => onIconChange?.(emoji)}
                 ariaLabel={t('page.changeIcon')}

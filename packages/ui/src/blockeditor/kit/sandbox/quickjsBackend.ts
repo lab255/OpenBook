@@ -30,6 +30,12 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
     this.useHeadlessTestBackend = TEST_MODE && workerFactory === undefined;
   }
 
+  /** An empty request resolves only after the worker has loaded its WASM VM. */
+  warmup(): Promise<EvalResult> | undefined {
+    if (this.worker || this.localTestBackend) return;
+    return this.evaluate({kind: 'expression', source: '', scope: {}});
+  }
+
   evaluate(rawRequest: EvalRequest): Promise<EvalResult> {
     const request = prepareEvalRequest(rawRequest);
     if (isEvalResult(request)) return Promise.resolve(request);
@@ -52,11 +58,11 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
           worker.postMessage({id, request});
         } catch (error) {
           this.pending.delete(id);
-          resolve({error: error instanceof Error ? error.message : String(error)});
+          resolve({stopped: true, error: error instanceof Error ? error.message : String(error)});
         }
       });
     } catch (error) {
-      return Promise.resolve({error: error instanceof Error ? error.message : String(error)});
+      return Promise.resolve({stopped: true, error: error instanceof Error ? error.message : String(error)});
     }
   }
 
@@ -70,16 +76,22 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
       resolve(event.data.result);
     };
     worker.onerror = (event): void => {
+      if (this.worker !== worker) return;
       this.failWorker(event.message || 'QuickJS evaluation Worker failed');
     };
     this.worker = worker;
     return worker;
   }
 
+  /** Only for an owned, short-lived worker. Settle any pending evaluation too. */
+  terminate(): void {
+    this.failWorker('Evaluation deadline exceeded');
+  }
+
   private failWorker(message: string): void {
     this.worker?.terminate();
     this.worker = undefined;
-    for (const resolve of this.pending.values()) resolve({error: message});
+    for (const resolve of this.pending.values()) resolve({stopped: true, error: message});
     this.pending.clear();
   }
 }

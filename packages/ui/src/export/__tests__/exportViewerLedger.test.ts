@@ -5,7 +5,8 @@ import {toHtmlSite} from '../toHtml';
 import {mount} from '../../viewer/index'; // the real viewer bundle entry
 import {buildTrialBalance, formatWithSide, type ReportAccount, type ReportTransaction} from '../ledgerFolds.gen/reports';
 import {buildBalanceSheet, buildIncomeStatement} from '../ledgerFolds.gen/statements';
-import {PARITY_LEDGER_BLOCKS, parityLedgerSiteBundle} from './parityFixtureDoc';
+import {markMissingCalculations} from '../calculationMarkers';
+import {PARITY_LEDGER_BLOCKS, parityLedgerSiteBundle, parityRawSnapshot} from './parityFixtureDoc';
 import {STARTUP_BOOKS_CHART, startupBooksTransactions} from '@book.dev/sdk';
 
 /**
@@ -94,6 +95,20 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as {OpenBookViewer?: unknown}).OpenBookViewer;
   document.body.innerHTML = '';
+});
+
+it('hydrates a marker alongside a live input without replacing the original formula in the island', () => {
+  const bundle = parityLedgerSiteBundle(false);
+  const raw = parityRawSnapshot([
+    {id: 'slider', type: 'slider', props: {name: 'months', value: 2, min: 1, max: 10}},
+    {id: 'failed', type: 'formula', props: {name: 'total', source: 'months * 17'}},
+  ]);
+  bundle.space.pages[0].data = raw;
+  bundle.pages[0].snapshot = markMissingCalculations(raw, new Map([['failed', {value: undefined, stopped: true}]]));
+  hydrate(toHtmlSite(bundle));
+  expect(text()).toContain('total — Not calculated');
+  expect(viewer().querySelector('input[type="range"]')).toBeTruthy();
+  expect(document.querySelector('script[type="application/openbook+json"]')?.textContent).toContain('months * 17');
 });
 
 describe('LX-5 — records ON: the hydrated viewer keeps every report table', () => {

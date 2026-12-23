@@ -1,3 +1,4 @@
+import {preloadEmojiGrid} from './emojiGridLoader';
 import React from 'react';
 import {emojiPicker} from '@/lib/emojiPicker';
 import {PageIcon} from '@/components/PageIcon';
@@ -32,9 +33,13 @@ export function IconPicker({
       id={id}
       aria-label={ariaLabel}
       className={className}
+      {...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {onPointerEnter: preloadEmojiGrid, onFocus: preloadEmojiGrid})}
       onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
-        emojiPicker.open({left: r.left, top: r.top, width: r.width, height: r.height}, value, onPick);
+        emojiPicker.open({
+          left: r.left, top: r.top, width: r.width, height: r.height,
+          ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {trigger: e.currentTarget}),
+        }, value, onPick);
       }}
     >
       {children ?? <PageIcon value={value} fallback={fallback} />}

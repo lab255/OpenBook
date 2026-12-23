@@ -7,6 +7,7 @@ import {
   parityExportSnapshot,
   parityExportAssets,
   paritySiteBundle,
+  PARITY_BLOCKS,
   PARITY_PLUGIN_BLOCKS,
   LEDGER_BLOCK_TYPES,
   parityLedgerSiteBundle,
@@ -36,6 +37,9 @@ import {
 
 const OUT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../web/e2e-viewer/generated');
 
+// Keep the CSP-blocked counter isolated from the other parity checks (FU-12b).
+const pageBlocks = PARITY_BLOCKS.filter(block => block.type !== 'htmlArtifact');
+
 describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.ts)', () => {
   it('writes a deterministic single-page export', async () => {
     const snap = await parityExportSnapshot();
@@ -44,7 +48,9 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     const html = toHtml(snap, 'Parity fixture', '🧪', assets, meta);
     expect(toHtml(snap, 'Parity fixture', '🧪', parityExportAssets(), meta)).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
-    writeFileSync(resolve(OUT_DIR, 'export-page.html'), html);
+    writeFileSync(resolve(OUT_DIR, 'export-artifact.html'), html);
+    const page = await parityExportSnapshot(pageBlocks);
+    writeFileSync(resolve(OUT_DIR, 'export-page.html'), toHtml(page, 'Parity fixture', '🧪', assets, meta));
   });
 
   // LX-1: the plugin-block page. Exported HTML must show every plugin block as a
@@ -99,6 +105,7 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     const html = toHtmlSite(bundle, parityExportAssets());
     expect(toHtmlSite(bundle, parityExportAssets())).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
-    writeFileSync(resolve(OUT_DIR, 'export-site.html'), html);
+    const site = await paritySiteBundle(pageBlocks);
+    writeFileSync(resolve(OUT_DIR, 'export-site.html'), toHtmlSite(site, parityExportAssets()));
   });
 });
