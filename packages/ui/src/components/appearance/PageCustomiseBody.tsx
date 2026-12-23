@@ -170,7 +170,7 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
             onClick={() => apply(preset)}
             className="flex cursor-pointer flex-col gap-1.5 rounded-md border border-border p-1.5 text-xs transition-colors hover:bg-hover"
           >
-            <span className="h-8 w-full rounded" style={{background: wash}} aria-hidden />
+            <span className="h-8 w-full rounded-[4px]" style={{background: wash}} aria-hidden />
             <span className="flex items-center gap-1.5">
               <span className="h-3 w-3 shrink-0 rounded-full border border-border" style={{backgroundColor: `hsl(${swatch})`}} aria-hidden />
               <span className="truncate">{t(preset.labelKey as Parameters<typeof t>[0])}</span>

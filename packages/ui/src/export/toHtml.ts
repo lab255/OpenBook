@@ -25,7 +25,7 @@ import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
  *   navigable via the viewer's hash nav (or the legacy router on fallback).
  */
 import type {DatabaseProperty, DatabaseRow, DatabaseSchema, PageSnapshot} from '@book.dev/sdk';
-import {assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
+import {visibleProperties, assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
 import {DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
 import {formToStaticHtml, projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {AUDIO_DATA_URI_RE} from '../blockeditor/meetingAudio';
@@ -40,6 +40,7 @@ import {collectExportAssetIds, emptyExportAssets, type AssetMap, type ExportAsse
 // module doc) — viewer-hydrated exports carry their own chart renderer.
 import d3Umd from './vendor/d3.min.js?raw';
 import plotUmd from './vendor/plot.umd.min.js?raw';
+import {classicInterpreter} from './viewerRuntime';
 import SAFE_EXPRESSION_JS from './safeExpressionRuntime.js?raw';
 // The self-contained viewer bundle (IIFE exposing `OpenBookViewer`), generated
 // into vendor/ by `pnpm --filter @book.dev/ui run build:viewer` (which runs
@@ -68,12 +69,7 @@ import {cellValue, formatCellValue} from '@/components/database/databaseCells';
 import type {SiteBundle, SiteDatabase} from './exportSite';
 import {sanitizeSnapshotForExport} from './sanitizeSnapshot';
 
-// The legacy runtime is an inline module and can consume the raw file's named
-// export directly. The hydrated viewer remains a classic IIFE, so its preceding
-// interpreter copy drops that one module keyword and publishes a private hook.
-const SAFE_EXPRESSION_CLASSIC =
-  SAFE_EXPRESSION_JS.replace('export function readSafeExpression', 'function readSafeExpression') +
-  '\nglobalThis.__OB_SAFE_EXPRESSION__=readSafeExpression;';
+const SAFE_EXPRESSION_CLASSIC = classicInterpreter(SAFE_EXPRESSION_JS);
 
 // D3's DSV helper generates a record-mapper with the Function constructor.
 // Plot charts do not need code generation, but the helper still ships in the
@@ -283,10 +279,7 @@ function subpageLink(pageId: string, ctx: RenderCtx): string {
 
 /** The properties a database shows, honouring its first view's chosen columns. */
 function visibleProps(schema: DatabaseSchema): DatabaseProperty[] {
-  const ids = schema.views[0]?.visiblePropertyIds;
-  const chosen = ids && ids.length > 0
-    ? (ids.map((id) => schema.properties.find((p) => p.id === id)).filter(Boolean) as DatabaseProperty[])
-    : schema.properties;
+  const chosen = visibleProperties(schema.properties, schema.views[0]);
   // Drop columns that don't render as text (files, backlinks are chip-only).
   return chosen.filter((p) => p.type !== 'files' && p.type !== 'backlinks');
 }

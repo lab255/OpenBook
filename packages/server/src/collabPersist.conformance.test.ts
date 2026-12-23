@@ -75,7 +75,6 @@ function captureDebounce() {
 
 async function cleanup(context: ReturnType<typeof harness>) {
   context.hooks.pause = noPause;
-  // Test resource cleanup only. Production shutdown calls flushAll(), not close().
   await context.persister.close();
 }
 
@@ -121,7 +120,7 @@ test('C3 policy characterisation: failed flushAll followed by shutdown loses ing
     context.hooks.fail = true;
     // server.ts explicitly permits shutdown to proceed after a logged failure.
     await expect(context.persister.flushAll()).resolves.toBeUndefined();
-    expect(context.persister.size()).toBe(1); // Still retained until process exit.
+    expect(context.persister.size()).toBe(1); // Retained until close() destroys the cache.
     expect(errors).toHaveBeenCalledWith(expect.stringContaining('still has un-checkpointed edits'));
     // Simulated process exit/restart: reload ONLY durable state, with no live cache.
     expect(reload(context.durable.get('p')!)).toEqual([]);

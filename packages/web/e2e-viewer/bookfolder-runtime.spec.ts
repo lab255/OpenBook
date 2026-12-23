@@ -1,3 +1,4 @@
+import {folderRuntime} from '../../ui/src/export/viewerRuntime';
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'fs';
 import {tmpdir} from 'os';
 import * as path from 'path';
@@ -90,7 +91,8 @@ test.beforeAll(() => {
   if (!existsSync(BUNDLE)) {
     throw new Error(`Viewer bundle missing at ${BUNDLE} — run: pnpm --filter @book.dev/ui run build:viewer`);
   }
-  const runtime = readFileSync(BUNDLE, 'utf8');
+  const reader = readFileSync(path.resolve(__dirname, '../../ui/src/export/safeExpressionRuntime.js'), 'utf8');
+  const runtime = folderRuntime(space, readFileSync(BUNDLE, 'utf8'), reader);
   const files = libraryToBookFiles(space, {runtime});
 
   // The advertised folder shape: one .book.html per page + ONE runtime copy.

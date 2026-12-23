@@ -37,7 +37,7 @@ function DiagnosticRow({label, value, tone = 'muted', detail}: {label: string; v
         <span className={cn('text-right text-sm font-medium', TONE_CLASS[tone])}>{value}</span>
       </div>
       {detail && (
-        <code className="self-end truncate rounded bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground" title={detail}>
+        <code className="self-end truncate rounded-[4px] bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground" title={detail}>
           {detail}
         </code>
       )}

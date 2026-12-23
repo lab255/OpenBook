@@ -157,7 +157,7 @@ describe('ColumnMenuItems (shared column list, TBL-9)', () => {
     const db = makeDb();
     renderColumnMenu(db);
     fireEvent.click(screen.getByText('Hide in view'));
-    expect(db.updateView).toHaveBeenCalledWith('v1', {visiblePropertyIds: []});
+    expect(db.updateView).toHaveBeenCalledWith('v1', {visiblePropertyIds: ['title']});
   });
 
   it('inserts a property left/right of the anchor, scoped to the view', () => {

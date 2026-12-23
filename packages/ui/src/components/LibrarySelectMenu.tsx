@@ -232,7 +232,7 @@ export default function LibrarySelectMenu({variant = 'sidebar'}: {variant?: 'sid
               type="button"
               aria-label={t('library.removeLibrary', {name: ws.name})}
               title={t('common.remove')}
-              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded border border-transparent text-muted-foreground opacity-0 transition-[color,background-color,border-color,opacity] hover:bg-hover hover:text-destructive focus-visible:border-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border border-transparent text-muted-foreground opacity-0 transition-[color,background-color,border-color,opacity] hover:bg-hover hover:text-destructive focus-visible:border-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.preventDefault();

@@ -191,7 +191,7 @@ export default function BreadcrumbCluster() {
             type="button"
             aria-label={t('nav.crumbCollapsed')}
             title={t('nav.crumbCollapsed')}
-            className="rounded px-1 py-1 text-muted-foreground/70 transition-colors hover:bg-hover hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground"
+            className="rounded-md px-1 py-1 text-muted-foreground/70 transition-colors hover:bg-hover hover:text-foreground data-[state=open]:bg-hover data-[state=open]:text-foreground"
           >
             <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
           </button>
@@ -208,7 +208,7 @@ export default function BreadcrumbCluster() {
     // a server URL) and ancestors don't fit, and an unshrinkable crumb row
     // collided with the save-status cluster on the right.
     <nav className="flex min-w-0 items-center text-sm" aria-label="Breadcrumb">
-      <span className="hidden min-w-0 max-w-[180px] items-center gap-1.5 rounded px-1.5 py-0.5 text-foreground/75 sm:flex">
+      <span className="hidden min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 text-foreground/75 sm:flex">
         <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>
         <span className="truncate">{library?.name ?? 'Library'}</span>
       </span>
@@ -226,7 +226,7 @@ export default function BreadcrumbCluster() {
 }
 
 const cnCrumb = (last: boolean): string =>
-  `flex min-w-0 max-w-[200px] items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-hover ${
+  `flex min-w-0 max-w-[200px] items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover ${
     last ? 'text-foreground' : 'text-foreground/60'
   }`;
 

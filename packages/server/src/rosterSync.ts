@@ -110,6 +110,8 @@ const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 15 * 1000;
 
 export class RosterSyncer implements RosterController {
+  private closed = false;
+  private fetchController?: AbortController;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastSyncAt: string | null = null;
   private lastResult: RosterSyncResult | null = null;
@@ -132,7 +134,7 @@ export class RosterSyncer implements RosterController {
 
   /** Start the periodic sync (runs once immediately to converge after downtime). */
   start(): void {
-    if (this.timer) return;
+    if (this.closed || this.timer) return;
     void this.tick();
     const interval = this.opts.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.timer = setInterval(() => void this.tick(), interval);
@@ -144,6 +146,14 @@ export class RosterSyncer implements RosterController {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  /** Unlike stop(), shutdown also fences on-demand sync and drains a running tick. */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.stop();
+    this.fetchController?.abort();
+    await this.inFlight?.catch(() => undefined);
   }
 
   /** A periodic tick — never throws (errors are logged + recorded). */
@@ -174,6 +184,7 @@ export class RosterSyncer implements RosterController {
    */
   async syncNow(): Promise<RosterSyncResult | null> {
     // Coalesce concurrent calls (periodic tick + an on-demand POST) onto one run.
+    if (this.closed) return null;
     if (this.inFlight) return this.inFlight;
     this.inFlight = this.run();
     try {
@@ -186,18 +197,20 @@ export class RosterSyncer implements RosterController {
   private async run(): Promise<RosterSyncResult | null> {
     const config = await this.store.getInstanceConfig();
     const binding = resolveBinding(config);
-    if (!binding) return null; // not a managed instance — inert
+    if (this.closed || !binding) return null;
 
     let roster: LibraryRoster;
     // Bound the fetch (Quinn #1): a hung endpoint must abort, not block the run for
     // the whole interval. `unref` so the timer never holds the process open.
     const controller = new AbortController();
+    this.fetchController = controller;
     const timeoutMs = this.opts.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();
     try {
       roster = await this.opts.fetchRoster(binding, controller.signal);
     } catch (err) {
+      if (this.closed) return null;
       // FAIL-SAFE: keep the last-good roster, never widen access. Record + log. A
       // timeout aborts into this same path (a normal fetch failure).
       this.lastError = err instanceof Error ? err.message : String(err);
@@ -205,8 +218,10 @@ export class RosterSyncer implements RosterController {
       throw err;
     } finally {
       clearTimeout(timeout);
+      this.fetchController = undefined;
     }
 
+    if (this.closed) return null;
     const desired = resolveDesiredRoster(roster, config);
     let result: RosterSyncResult;
     try {

@@ -21,6 +21,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -294,6 +295,7 @@ jobs:
   release:
     needs: [prepare, build]
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     permissions:
       contents: write
     env:

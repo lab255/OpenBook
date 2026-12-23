@@ -1,3 +1,4 @@
+import {houseRadius} from './house-radius.mjs';
 import {RuleTester} from 'eslint';
 import {noArbitraryMotion} from './no-arbitrary-motion.mjs';
 import {noPaletteColor} from './no-palette-color.mjs';
@@ -25,4 +26,11 @@ tester.run('no-raw-z', noRawZ, {
   valid: [jsx('z-0 hover:z-0!'), jsx('z-menu hover:z-sticky'), 'const label = "z-50";'],
   invalid: [...invalid(['z-50', '-z-10', 'hover:z-[1]', 'z-[var(--x)]']),
     {code: 'const menuStyles = "z-10";', errors: [{messageId: 'token'}]}],
+});
+
+tester.run('house-radius', houseRadius, {
+  valid: [jsx('rounded-[4px] rounded-tl-[4px]'), jsx('rounded-md sm:rounded-t-lg rounded-xl rounded-full focus-visible:rounded-[inherit]'),
+    '<div style={{borderRadius: "50%"}} />', 'const cls = __OB_SAFE_EXPORT_VIEWER__ ? "rounded-sm" : "rounded-md";'],
+  invalid: [jsx('rounded'), jsx('rounded-sm'), jsx('hover:rounded-sm'), 'const ROW = "rounded-[9px]";',
+    '<div style={{borderRadius: 7}} />'].map(code => ({code, errors: [{messageId: 'radius'}]})),
 });
