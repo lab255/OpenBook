@@ -8,7 +8,10 @@ export const SEGMENT = 'flex h-control-sm min-w-0 flex-auto basis-auto cursor-po
 export const SEGMENT_ON = 'bg-background font-medium text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
 export const SEGMENT_OFF = 'text-muted-foreground hover:text-foreground';
 
-export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+// Size the palette from its pane. Leave room for the longest translated
+// name beside the colour dot even in a compact two-column row.
+export const SWATCH_GRID = 'grid gap-2 @min-[324px]:grid-cols-2 @min-[490px]:grid-cols-3';
+export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-1 rounded-md border pl-2 pr-1 @min-[532px]:gap-2 @min-[532px]:px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
 export const SWATCH_ON = 'border-foreground/50 bg-hover font-medium contrast-more:border-foreground forced-colors:outline-2 forced-colors:outline-[Highlight]';
 export const SWATCH_OFF = 'border-border hover:bg-hover';
 

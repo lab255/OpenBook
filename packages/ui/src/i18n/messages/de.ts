@@ -159,7 +159,7 @@ export const de: PartialMessages = {
       appearance: 'Darstellung',
       customisation: 'Tastenkürzel',
       signin: 'Konto & Sync',
-      sharing: 'Teilen & Veröffentlichen',
+      sharing: __OB_SAFE_EXPORT_VIEWER__ ? 'Teilen & Veröffentlichen' : 'Teilen & Publizieren',
       extensions: 'Erweiterungen',
 
       ai: 'KI',
@@ -1751,7 +1751,7 @@ export const de: PartialMessages = {
     },
   },
   sharingScreen: {
-    title: 'Teilen & Veröffentlichen',
+    title: __OB_SAFE_EXPORT_VIEWER__ ? 'Teilen & Veröffentlichen' : 'Teilen & Publizieren',
     description: 'Wer diese Bibliothek erreichen kann: im Web veröffentlichen, den Standard-Gastzugriff festlegen oder im lokalen Netzwerk freigeben.',
     webDescription:
       'Wer diese Bibliothek erreichen kann. Sie existiert nur in diesem Browser — das Veröffentlichen im Web oder im lokalen Netzwerk geschieht über die OpenBook-Desktop-App.',
