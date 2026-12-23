@@ -21,6 +21,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./viewer-runtime": {
+      "types": "./dist/viewerRuntime.d.ts",
+      "import": "./dist/viewerRuntime.js"
     }
   },
   "scripts": {

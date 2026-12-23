@@ -1,4 +1,5 @@
-import {pageUsesExpressions, standaloneRuntime, type LibrarySnapshot} from '@book.dev/sdk';
+import type {LibrarySnapshot} from '@book.dev/sdk';
+import {pageUsesExpressions, standaloneRuntime} from '@book.dev/sdk/viewer-runtime';
 import {decodeSnapshot, docToJSON, type BlockDocSnapshot} from '../blockeditor/model';
 
 function folderUsesExpressions({pages}: LibrarySnapshot): boolean {

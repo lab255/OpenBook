@@ -820,5 +820,3 @@ export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
 export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';
-
-export {classicInterpreter, standaloneRuntime, pageUsesExpressions} from './viewerRuntime.js';

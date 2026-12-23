@@ -14,8 +14,6 @@ import {
   bookHtmlToPage,
   contentHash,
   pageToBookHtml,
-  pageUsesExpressions,
-  standaloneRuntime,
   readBookHtmlMeta,
   slugify,
   BOOK_RUNTIME_DIR,
@@ -23,6 +21,7 @@ import {
   type StoredDatabase,
   type StoredPage,
 } from '@book.dev/sdk';
+import {pageUsesExpressions, standaloneRuntime} from '@book.dev/sdk/viewer-runtime';
 import {DirLock, DirLockedError, type DirLockInfo} from './dirLock';
 import type {PageStore} from './store';
 import * as Y from 'yjs';
