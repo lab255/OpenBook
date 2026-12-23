@@ -1,6 +1,6 @@
 import {parse, type DefaultTreeAdapterMap} from 'parse5';
 import {dataColorCss} from '../lib/dataColorVars';
-import {DEFAULT_DATA_COLOR_SCHEME, type DataColorScheme, readAssetsIsland} from '@book.dev/sdk';
+import {DEFAULT_DATA_COLOR_SCHEME, type DataColorScheme, type ExportAssetEntry} from '@book.dev/sdk';
 import {getLocale} from '../i18n';
 import {EXPORT_ARTIFACT_CSP, escapeSrcdocAttribute} from '../lib/srcdoc';
 import {inlineScriptHash, pageCsp} from './exportCsp';
@@ -76,11 +76,15 @@ function prepare(raw: string): Recipe | null {
   return {digest: inlineScriptHash(raw).slice(8, -1), start, end, script, styles, policy};
 }
 
-export function artifactPolicy(island: string | undefined) {
-  if (!island) return;
-  const entries = Object.entries(readAssetsIsland(island)?.assets ?? {}).filter(([, e]) => e.mime === 'text/html');
-  if (!entries.length) return;
-  const recipes = entries.map(([id, e]) => [id, prepare(e.data)] as const);
+// Plan by block reference, never by the stored MIME. Other consumers
+// (notably meeting audio) can reference the very same content-addressed id.
+export function artifactPolicy(entries: Record<string, ExportAssetEntry>, ids: ReadonlySet<string>) {
+  if (!ids.size) return;
+  const recipes = [...ids].map(id => {
+    const entry = entries[id];
+    const recipe = entry?.mime === 'text/html' && entry.encoding === 'utf8' ? prepare(entry.data) : null;
+    return [id, recipe] as const;
+  });
   const scripts = recipes.flatMap(([, r]) => r?.script ? [r.script] : []);
   const styles = recipes.flatMap(([, r]) => r?.styles ?? []);
   const label = messages[getLocale()];
@@ -91,12 +95,13 @@ export function artifactPolicy(island: string | undefined) {
     '<meta data-ob-artifact="' + escapeSrcdocAttribute(label) +
       '" http-equiv="Content-Security-Policy" content="' + escapeSrcdocAttribute(r.policy) + '">']]);
   const boot = `
+  assets = Object.assign(Object.create(null), assets);
   for (const [id, plan] of ${JSON.stringify(plans).replace(/</g, '\\u003c')}) {
-    const entry = assets[id];
-    if (!Object.prototype.hasOwnProperty.call(assets, id) || !entry || typeof entry !== 'object') continue;
-    const raw = entry.data;
-    entry.data = ${JSON.stringify(fallback)};
-    if (!plan || typeof raw !== 'string' || !window.crypto.subtle) continue;
+    const original = assets[id];
+    const entry = assets[id] = {mime: 'text/html', encoding: 'utf8', data: ${JSON.stringify(fallback)}};
+    if (!plan || !original || original.mime !== entry.mime || original.encoding !== entry.encoding ||
+        typeof original.data !== 'string' || !window.crypto.subtle) continue;
+    const raw = original.data;
     const [digest, start, end, meta] = plan;
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
     if (btoa(String.fromCharCode(...new Uint8Array(bytes))) !== digest) continue;

@@ -3,7 +3,7 @@ import {parse, type Token} from 'acorn';
 // Keep the guard outside the artifact's lexical scope. In particular, even
 // function declarations must never be instantiated in the outer document.
 export const SCRIPT_PREFIX = `(() => {
-  if (!this || this.location.href !== 'about:srcdoc' || this.parent === this) return;
+  if (!this || this.location.href !== 'about:srcdoc' || this.origin !== 'null' || this.parent === this) return;
   try { void this.parent.document; return; }
   catch (error) { if (error.name !== 'SecurityError') return; }
   const note = this.document.querySelector('meta[data-ob-artifact]');

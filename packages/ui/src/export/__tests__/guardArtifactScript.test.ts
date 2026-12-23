@@ -11,12 +11,11 @@ it('rejects incomplete scripts, markup boundaries and module syntax before embed
 });
 
 it('allows only the exact wrapped text and rejects an entire incompatible document', async () => {
-  const {assetsIslandScript} = await import('@book.dev/sdk');
   const {inlineScriptHash} = await import('../exportCsp');
   const {artifactPolicy} = await import('../artifactPolicy');
-  const plan = (data: string) => artifactPolicy(assetsIslandScript({
+  const plan = (data: string) => artifactPolicy({
     counter: {mime: 'text/html', encoding: 'utf8', data},
-  }))!;
+  }, new Set(['counter']))!;
   const source = 'document.title = "📓";\r\n// end';
   const valid = '<script>' + source + '</script>';
   const result = plan(valid);

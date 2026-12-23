@@ -20,7 +20,7 @@
  * resolution — the renderers use it directly; only `assetId`s are fetched here.
  */
 import type {DataClient, PageSnapshot} from '@book.dev/sdk';
-import type {BlockJSON} from '../blockeditor/model';
+import {decodeSnapshot, docToJSON, type BlockDocSnapshot, type BlockJSON} from '../blockeditor/model';
 import {projectSnapshotForExport} from '../blockeditor/exportBlocks';
 
 /** Resolved image assets for one export: `assetId` → a base64 `data:` URI. */
@@ -95,17 +95,38 @@ export function collectExportAssetIds(rawSnapshot: PageSnapshot): CollectedIds {
   const blocks = (snapshot.editorjs as {blocks?: ExportBlock[]} | undefined)?.blocks ?? [];
   const out: CollectedIds = {images: new Set(), artifacts: new Set(), audio: new Set()};
   collectFromBlocks(blocks, out);
-  const visit = (list: BlockJSON[]): void => {
+  const visit = (list: BlockJSON[], artifactsOnly = false): void => {
     for (const block of list) {
-      if (block.type === 'meeting' && Array.isArray(block.props?.audioChunks)) {
+      if (block.type === 'htmlArtifact' && typeof block.props?.assetId === 'string' && block.props.assetId) {
+        out.artifacts.add(block.props.assetId);
+      }
+      if (!artifactsOnly && block.type === 'meeting' && Array.isArray(block.props?.audioChunks)) {
         for (const chunk of block.props.audioChunks) {
           if (chunk && typeof chunk.assetId === 'string' && chunk.assetId) out.audio.add(chunk.assetId);
         }
       }
-      if (block.children) visit(block.children);
+      if (block.children) visit(block.children, artifactsOnly);
     }
   };
-  visit((rawSnapshot.blockdoc as {blocks?: Parameters<typeof visit>[0]} | undefined)?.blocks ?? []);
+  const blockdoc = rawSnapshot.blockdoc as BlockDocSnapshot | undefined;
+  visit(blockdoc?.blocks ?? []);
+  // The viewer prefers the replicated tree. An outdated JSON projection
+  // must not let a shared id reach an artifact as unchecked audio or image.
+  if (blockdoc?.update) {
+    // Yjs stores the type verbatim. Avoid rebuilding every ordinary page
+    // in a folder just to discover that it has no artifact blocks.
+    try {
+      if (!atob(blockdoc.update).includes('htmlArtifact')) return out;
+    } catch {
+      return out; // decodeSnapshot also falls back to the JSON visited above
+    }
+    const doc = decodeSnapshot(blockdoc);
+    try {
+      visit(docToJSON(doc), true);
+    } finally {
+      doc.destroy();
+    }
+  }
   return out;
 }
 

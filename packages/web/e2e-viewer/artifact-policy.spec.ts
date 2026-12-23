@@ -57,10 +57,12 @@ test('offline and hosted exports keep the counter sandboxed and reject edited as
   const folder = resolve(dir, 'folder/parity-fixture--fx-root/parity-fixture--fx-root.html');
   const single = resolve(dir, 'export-page.html');
   const contents = readFileSync(single, 'utf8');
+  const broken = readFileSync(folder, 'utf8').replace('data-openbook-snapshot>', 'data-openbook-snapshot>{');
   const changed = contents.replace('var n=0;', 'var n=8;');
   expect(changed !== contents).toBe(true);
   await page.route('https://export.test/**', route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === '/folder/broken') return route.fulfill({contentType: 'text/html', body: broken});
     if (path === '/changed') return route.fulfill({contentType: 'text/html', body: changed});
     const file = new Map([
       ['/page', single], ['/folder/page', folder],
@@ -72,10 +74,36 @@ test('offline and hosted exports keep the counter sandboxed and reject edited as
   for (const url of [pathToFileURL(folder).href, 'https://export.test/folder/page', 'https://export.test/page']) {
     await page.goto(url);
     await expect(widget.locator('#leak'), url).toHaveText('host: blocked');
+    if (url.includes('/folder/')) await expect(page.locator('body > article')).toBeHidden();
     await widget.getByRole('button').click();
     await expect(widget.locator('#n')).toHaveText('1');
   }
   await page.goto('https://export.test/changed');
   await expect(widget.getByRole('status')).toContainText('HTML artifact unavailable');
   await expect(widget.getByRole('button')).toHaveCount(0);
+
+  await page.goto(pathToFileURL(resolve(dir, 'shared-ids.html')).href);
+  await expect(widget.nth(0).locator('#leak')).toHaveText('host: blocked');
+  for (const i of [1, 2]) {
+    await expect(widget.nth(i).getByRole('status')).toContainText('HTML artifact unavailable');
+    await expect(widget.nth(i).getByText('unapproved')).toHaveCount(0);
+  }
+
+  const errors: Error[] = [];
+  page.on('pageerror', error => errors.push(error));
+  await page.goto('https://export.test/folder/broken');
+  await expect(page.locator('body > article')).toBeVisible();
+  await page.route('https://export.test/_openbook/viewer.js', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.OpenBookViewer = {mount(host) {
+      document.title = 'mount attempted';
+      host.textContent = 'partial render';
+      throw new Error('mount failed');
+    }};`,
+  }));
+  await page.goto('https://export.test/folder/page');
+  await expect(page).toHaveTitle('mount attempted');
+  await expect(page.locator('body > article')).toBeVisible();
+  await expect(page.getByText('partial render')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

@@ -13,7 +13,7 @@ Every standalone HTML export is three layers in one file:
 3. **Vendored viewer** — `vendor/openbook-viewer.js` (the real OpenBook block
    renderer, self-contained IIFE built by `vite.viewer.config.js`) plus a boot
    script that parses the island and mounts `OpenBookViewer` over the static
-   body: locked-but-interactive, zero network, works from `file://`.
+   body. The viewer works offline from `file://`.
 
 For a bare script tag, use the generated `vendor/openbook-standalone.js`
 when a document evaluates expressions. It prepends the same SBX-3 interpreter
@@ -49,10 +49,18 @@ is part of that trusted distribution. Its fixed reference precedes the page
 policy because file URLs cannot load a sibling script with Subresource
 Integrity in Chromium. Never distribute a viewer from an untrusted source.
 
-The sandbox still permits popups and navigation of its own frame. The
-best-effort `navigate-to` directive has limited browser support. Subresource
-loads and form posts stay restricted. The static first paint is a captioned
-placeholder until hydration.
+Use a separate destination for a one-time folder export. Live-synced
+folders show the unavailable message for embedded artifacts. A mirror
+writing to the same folder replaces the export's shared `_openbook/viewer.js`
+with the live-sync viewer.
+
+Open interactive artifacts over HTTPS or from `file://`. On ordinary HTTP
+origins the browser cannot verify the digest and shows the unavailable
+message. A click inside an artifact can open a popup. The popup inherits
+the sandbox but can reach the network, exposing the reader's IP address
+and any data the artifact puts in the URL. Subresource loads and form posts
+stay restricted. The static first paint is a captioned placeholder until
+hydration.
 
 Runtime selection (`document_` in `toHtml.ts`):
 

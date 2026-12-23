@@ -26,8 +26,7 @@ export const OPENBOOK_ISLAND_MARKER = 'application/openbook+json';
  * Serialise a value to an island JSON body, escaping `</` so a literal
  * `</script>` — or any `</…>` — anywhere in the content can't close the tag
  * early. `<\/` is still valid JSON and parses back to `</`, so the round-trip is
- * lossless. This is the *only* escaping the island needs (it is inert data, not
- * executed), and it is what makes the island immune to hostile page content.
+ * lossless. Asset payloads additionally escape opening tags below.
  */
 export function encodeIsland(value: unknown): string {
   return JSON.stringify(value).replace(/<\//g, '<\\/');
@@ -46,7 +45,12 @@ export function islandScript(value: unknown, opts: {attrs?: string; indent?: str
 /** The generic inert-tag wrapper behind every island flavour. */
 function taggedIslandScript(marker: string, value: unknown, opts: {attrs?: string; indent?: string} = {}): string {
   const {attrs = '', indent = ''} = opts;
-  return `${indent}<script type="${marker}"${attrs ? ` ${attrs}` : ''}>\n${encodeIsland(value)}\n${indent}</script>`;
+  // Raw HTML assets can contain <!--<script>, which puts the parser in
+  // double-escaped script data and swallows the closing tag and page boot.
+  const json = marker === OPENBOOK_ASSETS_MARKER
+    ? JSON.stringify(value).replace(/</g, '\\u003c')
+    : encodeIsland(value);
+  return `${indent}<script type="${marker}"${attrs ? ` ${attrs}` : ''}>\n${json}\n${indent}</script>`;
 }
 
 const islandRe = (marker: string): RegExp =>
@@ -105,7 +109,7 @@ export interface ExportAssetsIsland {
 }
 
 /**
- * Wrap an assets map as its island `<script>` (versioned, `</`-escaped).
+ * Wrap an assets map as its island `<script>` (versioned, `<`-escaped).
  *
  * ORDERING CONTRACT: emitters must place this AFTER the source island. String
  * readers accept the first plausible `<script type=…>` sequence, and hostile

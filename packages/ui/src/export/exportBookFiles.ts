@@ -18,7 +18,8 @@ export function exportBookFiles(snapshot: LibraryBackup, runtime?: string): Book
     const page = readIsland<BookPageRecord>(file.contents);
     if (!page) continue;
     const entries: Record<string, ExportAssetEntry> = Object.create(null);
-    for (const id of collectExportAssetIds(page.data).artifacts) {
+    const ids = collectExportAssetIds(page.data).artifacts;
+    for (const id of ids) {
       const asset = assets.get(id);
       if (!asset) continue;
       const bytes = Uint8Array.from(atob(asset.bytesBase64), c => c.charCodeAt(0));
@@ -26,19 +27,31 @@ export function exportBookFiles(snapshot: LibraryBackup, runtime?: string): Book
     }
     if (!Object.keys(entries).length) continue;
     const island = assetsIslandScript(entries);
-    const plan = artifactPolicy(island)!;
+    const plan = artifactPolicy(entries, ids)!;
     policies.push(plan);
     const boot = `
 document.addEventListener('DOMContentLoaded', async function () {
-  if (!window.OpenBookViewer || window.__OB_NO_HYDRATE) return;
-  const source = JSON.parse(document.querySelector('script[data-openbook-snapshot]').textContent);
-  const assets = JSON.parse(document.querySelector('script[data-openbook-assets]').textContent).assets;
-  ${plan.boot}
   const article = document.querySelector('article');
+  if (!article || !window.OpenBookViewer || window.__OB_NO_HYDRATE) return;
   const host = document.createElement('div');
-  article.before(host);
-  OpenBookViewer.mount(host, source, {assets});
-  article.style.display = 'none';
+  // React renders after mount returns. Keep the article until the viewer
+  // commits, and restore it if React clears the root after a render error.
+  const rendered = new MutationObserver(() => {
+    article.style.display = host.querySelector('.ob-viewer') ? 'none' : '';
+  });
+  try {
+    const source = JSON.parse(document.querySelector('script[data-openbook-snapshot]').textContent);
+    let assets = JSON.parse(document.querySelector('script[data-openbook-assets]').textContent).assets;
+    if (!source?.data || typeof source.data !== 'object' || !assets || typeof assets !== 'object') return;
+    ${plan.boot}
+    article.before(host);
+    rendered.observe(host, {childList: true});
+    OpenBookViewer.mount(host, source, {assets});
+  } catch {
+    rendered.disconnect();
+    host.remove();
+    article.style.display = '';
+  }
 });`;
     const csp = artifactPageCsp(plan, [inlineScriptHash(boot)], runtime);
     // file:// cannot load an SRI-protected sibling script. Keep the SDK's

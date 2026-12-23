@@ -898,12 +898,13 @@ function document_(
     island?: string;
     /** The assets island (artifact bytes) — MUST follow the source island (sdk
      *  ordering contract: string readers trust the first plausible tag). */
-    assetsIsland?: string;
+    assetsIsland?: ReturnType<typeof resolvedAssetsIsland>;
     hydrate?: boolean;
     markers?: ReturnType<typeof viewerMarkers>;
   } = {},
 ): string {
-  const {rootId, extra, island, assetsIsland, hydrate} = opts;
+  const {rootId, extra, island, hydrate} = opts;
+  const assetsIsland = opts.assetsIsland?.html;
   const live =
     ctx.sliders.length > 0 ||
     ctx.exprs.length > 0 ||
@@ -944,7 +945,7 @@ function document_(
   // the order is island → viewer bundle → boot, at the end of <body>. The scheme
   // global is set FIRST so the viewer (provider-less) recolours its data surfaces
   // to the exporting user's scheme rather than the pastel default (OB-379).
-  const plan = hydrate ? artifactPolicy(assetsIsland) : undefined;
+  const plan = opts.assetsIsland?.plan;
   const bundle = plan ? artifactViewer(viewerJs, [plan]) : viewerJs;
   const boot = viewerBoot(opts.markers, plan?.boot);
   const viewer = hydrate
@@ -991,23 +992,28 @@ function normalizeAssets(assets: ExportAssetsLike | undefined): ExportAssets {
 
 /** Build the assets island for the artifact documents and meeting audio these snapshots actually
  *  reference (filtered so an unrelated resolution entry never leaks into the
- *  file), or '' when there is nothing to carry. Hydrate-path only: the island
+ *  file). Hydrate-path only: the island
  *  feeds the viewer's asset bridge; placeholder-only surfaces (decks,
  *  the legacy runtime) have no consumer for the bytes. */
-function resolvedAssetsIsland(snapshots: PageSnapshot[], artifactText: Map<string, string>, audio = new Map<string, string>()): string {
-  if (artifactText.size === 0 && audio.size === 0) return '';
-  const entries: Record<string, ExportAssetEntry> = {};
-  for (const snapshot of snapshots) {
-    for (const id of collectExportAssetIds(snapshot).audio) {
+function resolvedAssetsIsland(snapshots: PageSnapshot[], artifactText: Map<string, string>, audio = new Map<string, string>()) {
+  const entries: Record<string, ExportAssetEntry> = Object.create(null);
+  const ids = snapshots.map(collectExportAssetIds);
+  const artifacts = new Set(ids.flatMap(page => [...page.artifacts]));
+  for (const id of artifacts) {
+    const text = artifactText.get(id);
+    if (text !== undefined) entries[id] = {mime: 'text/html', encoding: 'utf8', data: text};
+  }
+  for (const page of ids) {
+    for (const id of page.audio) {
+      if (artifacts.has(id)) continue;
       const match = audio.get(id)?.match(/^data:([^,]+);base64,(.*)$/);
       if (match) entries[id] = {mime: match[1], encoding: 'base64', data: match[2]};
     }
-    for (const id of collectExportAssetIds(snapshot).artifacts) {
-      const text = artifactText.get(id);
-      if (text !== undefined && !(id in entries)) entries[id] = {mime: 'text/html', encoding: 'utf8', data: text};
-    }
   }
-  return Object.keys(entries).length > 0 ? assetsIslandScript(entries) : '';
+  return {
+    html: Object.keys(entries).length ? assetsIslandScript(entries) : '',
+    plan: artifactPolicy(entries, artifacts),
+  };
 }
 
 /** Identity carried into a single-page export's source island (all optional —
@@ -1067,7 +1073,7 @@ export function toHtml(
   const hydrate = hasBlockdoc(rawSnapshot);
   return document_(body, title, ctx, {
     island: pageIsland(rawSnapshot, title, icon, meta),
-    assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : '',
+    assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : undefined,
     hydrate,
     markers: viewerMarkers(rawSnapshot),
   });
@@ -1293,7 +1299,7 @@ export function toHtmlSite(
   return document_(`<main>\n${sections}\n</main>`, rootTitle, ctx, {
     rootId: bundle.rootId,
     island,
-    assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : '',
+    assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : undefined,
     hydrate,
     markers: viewerMarkers(byId.get(bundle.rootId)?.snapshot),
   });

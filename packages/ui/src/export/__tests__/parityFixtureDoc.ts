@@ -53,6 +53,7 @@ export const PARITY_ARTIFACT_DOC = [
   'try{document.getElementById("leak").textContent="host:"+parent.document.title;}',
   'catch(e){document.getElementById("leak").textContent="host: blocked";}',
   '</scr' + 'ipt>',
+  '<!--<script>', // must not swallow the closing assets island or the viewer boot
 ].join('\n');
 
 const GROWTH_SOURCE =

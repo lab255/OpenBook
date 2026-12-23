@@ -172,6 +172,12 @@ test.describe('page export, hydrated', () => {
     await expect(page.locator('main .expr', {hasText: 'doubled'}).locator('[data-val]')).toHaveText('240');
     await expect(page.locator('main .kitlight')).toHaveAttribute('data-status', 'ok');
     await expect(page.locator('main figure.chart svg').first()).toBeVisible();
+    // Artifact exports move inline widths into a hashed stylesheet. Check
+    // the rendered result so a later rule cannot silently override it.
+    const track = page.locator('main .kit-prog-track');
+    const fraction = await track.evaluate(el =>
+      el.querySelector('.kit-prog-fill')!.getBoundingClientRect().width / el.getBoundingClientRect().width);
+    expect(fraction).toBeCloseTo(0.33, 3);
     await expect(page.locator('main img[alt="grey square"]')).toBeVisible();
 
     expect(network).toEqual([]);
