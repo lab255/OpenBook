@@ -1,5 +1,7 @@
 import {useEffect} from 'react';
 import {Trash2} from 'lucide-react';
+import {cn} from '@/lib/utils';
+import {DANGER_OUTLINE} from '@/components/ui/danger-app-classes';
 import {Button} from '@/components/ui/button';
 import {useNavigation, useTranslation} from '@/providers';
 import {useTrash} from '@/lib/useTrash';
@@ -36,7 +38,7 @@ export default function TrashScreen() {
             <p className="mt-1 text-sm text-muted-foreground">{t('trash.description')}</p>
           </div>
           {items.length > 0 && (
-            <Button variant="destructive" disabled={busy !== null} onClick={() => void emptyTrash()}>
+            <Button variant="outline" size="sm" className={cn('shrink-0', DANGER_OUTLINE)} disabled={busy !== null} onClick={() => void emptyTrash()}>
               {t('trash.emptyTrash')}
             </Button>
           )}

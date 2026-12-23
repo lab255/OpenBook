@@ -1,5 +1,6 @@
 import type {PageMeta} from '@book.dev/sdk';
 import {Database, FileText, RotateCcw, Trash2} from 'lucide-react';
+import {DANGER_HOVER} from '@/components/ui/danger-app-classes';
 import {IconButton} from '@/components/ui/icon-button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {useTranslation} from '@/providers';
@@ -71,7 +72,7 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
                   <RotateCcw className="h-4 w-4" />
                 </IconButton>
                 <IconButton
-                  className="text-destructive hover:text-destructive"
+                  className={DANGER_HOVER}
                   disabled={disabled}
                   onClick={() => void purge(item)}
                   aria-label={t('trash.purgeItem', {page: displayName(item.name)})}

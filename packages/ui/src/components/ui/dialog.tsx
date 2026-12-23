@@ -4,6 +4,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { Cross2Icon } from "@radix-ui/react-icons"
 
 import { cn } from "@/lib/utils"
+import { DIALOG_HEADER } from "./dialog-app-classes"
 
 const Dialog = DialogPrimitive.Root
 
@@ -89,7 +90,8 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col space-y-1.5 text-center sm:text-left",
+      // Exports keep the old header until the export mirror work rules on it.
+      __OB_SAFE_EXPORT_VIEWER__ ? "flex flex-col space-y-1.5 text-center sm:text-left" : DIALOG_HEADER,
       className
     )}
     {...props}

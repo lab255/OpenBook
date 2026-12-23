@@ -15,6 +15,28 @@
 - Page header buttons are `IconButton`s at 28px, or 36px on touch.
 - A menu closes before the dialog it opens.
 
+## Hover, focus and text
+
+- A filled button gets darker or lighter on hover and press, always away from its label. Each step is at least 1.10:1, and label contrast rises. `lib/fillStates.ts` works the colours out for every accent.
+- With Mix, the off switch keeps its edge under a focus ring, and a focused editor field keeps a full ring under increased contrast.
+- Under Reduce Motion, colour changes are immediate.
+- Small text uses the plain muted colour. Fainter tints of it fall below 4.5:1.
+
+## Databases
+
+- An empty view says whether search, filters or both hide its rows, and how many. Filters are named only if they leave no rows on their own. If they let rows through, only the search is named and only those rows are counted.
+- The button clears exactly what the message names. Filters are saved on the view, so clearing them shows a toast with Undo, and people who can't edit are only offered search.
+- After a clear, focus moves to the search field. On touch it doesn't, because the keyboard would cover the rows.
+- The message is centred in the visible part of the table. Grouped layouts keep their groups below it.
+- Below 640px, a database page uses the full width.
+
+## Toasts, trash and dialogs
+
+- Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.
+- Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover or keyboard focus.
+- Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
+- Dialog headers align left at every width. About stays centred.
+
 ## Control sizes
 
 Set a control's height with its `size` prop. A height class at the call site does not work: `tailwind-merge` does not know `h-control-lg`, so it keeps both classes and the 36px one wins. That is how #437 made compact controls grow. `controlSizes.test.ts` fails when a `Button` or `IconButton` gets a height class.
