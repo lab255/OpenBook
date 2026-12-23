@@ -113,19 +113,33 @@ const report = message => {
   process.exitCode = 1;
 };
 const labelProps = new Set(['label', 'title', 'aria-label', 'description', 'hint']);
-function isLabel(node) {
+// Inspect only literal text. Constants, alt text, other component props
+// and toast messages still need manual review.
+function literalText(node) {
+  if (ts.isJsxText(node) || ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) {
+    return [node.head.text, ...node.templateSpans.map(span => span.literal.text)].join(' ');
+  }
+  return '';
+}
+function isLabel(node, text) {
   if (ts.isJsxText(node)) return true;
-  if (!ts.isStringLiteralLike(node)) return false;
   let parent = node.parent;
-  if (ts.isConditionalExpression(parent) && parent.condition !== node) parent = parent.parent;
+  while (ts.isParenthesizedExpression(parent)
+    || (ts.isConditionalExpression(parent) && parent.condition !== node)
+    || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      && parent.right === node)) {
+    node = parent;
+    parent = node.parent;
+  }
   if (ts.isJsxExpression(parent)) {
     if (ts.isJsxElement(parent.parent) || ts.isJsxFragment(parent.parent)) return true;
     parent = parent.parent;
   }
   // Segmented controls and select options also carry labels in object literals.
-  if (ts.isPropertyAssignment(parent) && parent.name.getText() === 'label') return node.text !== 'Esc';
+  if (ts.isPropertyAssignment(parent) && parent.name.getText() === 'label') return text !== 'Esc';
   if (!ts.isJsxAttribute(parent)) return false;
-  if (parent.name.getText() === 'placeholder') return /\s/.test(node.text);
+  if (parent.name.getText() === 'placeholder') return /\s/.test(text);
   return labelProps.has(parent.name.getText());
 }
 for (const path of globSync([
@@ -136,9 +150,10 @@ for (const path of globSync([
   const visit = node => {
     if (ts.isStringLiteralLike(node) && englishKeys.has(node.text)) settingsKeys.add(node.text);
     // Ignore punctuation, version prefixes and technical placeholders such as URLs.
-    if (isLabel(node) && /[A-Za-z]{2}/.test(node.text) && node.text.trim() !== 'https://') {
+    const text = literalText(node);
+    if (/[A-Za-z]{2}/.test(text) && text.trim() !== 'https://' && isLabel(node, text)) {
       const {line} = file.getLineAndCharacterOfPosition(node.getStart(file));
-      report(`${path}:${line + 1}: translate Settings label "${node.text.trim()}"`);
+      report(`${path}:${line + 1}: translate Settings label "${text.trim()}"`);
     }
     ts.forEachChild(node, visit);
   };
