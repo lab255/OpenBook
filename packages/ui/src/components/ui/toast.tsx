@@ -124,7 +124,7 @@ function Toast({item}: {item: ToastItem}) {
         <Button
           variant="outline"
           size="sm"
-          className="shrink-0 px-2 text-sm"
+          className="shrink-0"
           onClick={() => {
             item.onAction?.();
             dismissToast(item.id);
