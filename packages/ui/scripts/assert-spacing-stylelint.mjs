@@ -79,6 +79,9 @@ const parityControls = [
   [true, '@theme { --custom-theme: 1; } .obe-text { opacity: var(--custom-theme); }'],
   [true, ':root { --alias: var(--color-red-500); } .obe-text { color: var(--alias); }'],
   [true, '.obe-text { color: var(--foreground, var(--color-red-500)); }'],
+  [false, ':root { --radius-md: 6px; } @theme { --radius-md: 6px; } .obe-card { --edge: var(--radius-md); }'],
+  [true, ':root { --radius-card: 6px; } @theme { --radius-card: 6px; } .obe-card { --edge: var(--radius-card); }'],
+  [true, ':root { --edge: --theme(--radius-card); } .obe-card { border-radius: var(--edge); }'],
   [true, '.obe-text { @apply text-red-500; }'],
 ];
 for (const [reject, code] of parityControls) {
@@ -87,4 +90,4 @@ for (const [reject, code] of parityControls) {
     throw new Error(`FF-1 export parity control failed: ${code}`);
   }
 }
-console.log('FF-1 export parity controls passed (3 positive, 8 negative)');
+console.log('FF-1 export parity controls passed (4 positive, 10 negative)');
