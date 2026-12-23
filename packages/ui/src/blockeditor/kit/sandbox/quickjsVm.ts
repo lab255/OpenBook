@@ -110,7 +110,11 @@ export class QuickJSEvaluator {
 
   /** Worker entry point: its transport already prepared the request once. */
   evaluatePrepared(request: EvalRequest): Promise<EvalResult> {
-    return Promise.resolve(this.evaluatePreparedSync(request));
+    // A fresh tracker per request distinguishes an actual interrupt or read
+    // from a formula that merely throws an error with the same message.
+    const tracker = request.stoppedNames ? {stopped: false} : undefined;
+    const result = this.evaluatePreparedSync(request, tracker);
+    return Promise.resolve(tracker?.stopped ? {stopped: true} : result);
   }
 
   /**
@@ -124,17 +128,21 @@ export class QuickJSEvaluator {
     return this.evaluatePreparedSync(prepared);
   }
 
-  private evaluatePreparedSync(prepared: EvalRequest): EvalResult {
+  private evaluatePreparedSync(prepared: EvalRequest, tracker?: {stopped: boolean}): EvalResult {
     if (!prepared.source.trim()) return {value: undefined};
     if (prepared.deadlineMs !== undefined && Date.now() >= prepared.deadlineMs) {
       return {error: 'Evaluation deadline exceeded'};
     }
     const {context, runtime} = this.state;
     this.deadline = Math.min(
-      Date.now() + this.options.timeoutMs,
+      Date.now() + (tracker ? 500 : this.options.timeoutMs),
       prepared.deadlineMs ?? Number.POSITIVE_INFINITY,
     );
-    runtime.setInterruptHandler(() => Date.now() >= this.deadline);
+    runtime.setInterruptHandler(() => {
+      if (Date.now() < this.deadline) return false;
+      if (tracker) tracker.stopped = true;
+      return true;
+    });
     let capacityFailure = false;
     try {
       const compiled = this.compiledFunction(prepared.kind, prepared.source);
@@ -144,6 +152,14 @@ export class QuickJSEvaluator {
       }
       const scope = this.toQuickJS(prepared.scope);
       try {
+        // Only an actual read propagates a stop. Local variables and
+        // short-circuited branches never invoke these scope accessors.
+        if (tracker) for (const name of prepared.stoppedNames ?? []) {
+          context.defineProp(scope, name, {get: () => {
+            tracker.stopped = true;
+            return context.undefined;
+          }});
+        }
         const call = context.callFunction(compiled, context.undefined, scope);
         if (call.error) {
           const message = errorMessage(context, call.error);
