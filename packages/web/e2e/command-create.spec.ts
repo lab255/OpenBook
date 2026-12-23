@@ -10,6 +10,10 @@ test('command palette: Enter alone never creates a page', {tag: ['@shell', '@p1'
   await page.goto('/');
   await expect(page.getByRole('button', {name: 'Page actions', exact: true})).toBeVisible();
   const names = async () => ((await (await request.get(`${SERVER}/api/pages`)).json()) as {name: string | null}[]).map((p) => p.name).sort();
+  // Compare against this list, not a fixed one: an earlier AI test on the same worker leaves
+  // the server-managed “AI usage” page behind, and the workspace reset can't delete it.
+  const before = await names();
+  expect(before).toContain('Start here');
 
   let release = () => {};
   let hold = false;
@@ -45,7 +49,7 @@ test('command palette: Enter alone never creates a page', {tag: ['@shell', '@p1'
   await page.keyboard.press('Enter');
   await page.waitForTimeout(200);
   await expect(input).toBeVisible();
-  expect(await names()).toEqual(['Start here']);
+  expect(await names()).toEqual(before);
 
   // The pointer lights it, and typing puts it out again.
   await page.mouse.move(5, 5);
@@ -62,5 +66,5 @@ test('command palette: Enter alone never creates a page', {tag: ['@shell', '@p1'
   await expect(input).toHaveAttribute('aria-activedescendant', (await lit.getAttribute('id'))!);
   await page.keyboard.press('Enter');
   await expect(input).toHaveCount(0);
-  await expect.poll(names).toEqual(['Start here', 'zzqxk']);
+  await expect.poll(names).toEqual([...before, 'zzqxk'].sort());
 });
