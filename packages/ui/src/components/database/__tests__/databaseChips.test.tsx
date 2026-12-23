@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {DatabaseFilter, DatabaseProperty, DatabaseView, StoredDatabase} from '@book.dev/sdk';
-import {FilterChips, FilterMenu, GroupChips, SortChips} from '../databaseMenus';
+import {FilterChips, FilterMenu, GroupChips, GroupMenu, SortChips} from '../databaseMenus';
 import type {UseDatabase} from '../useDatabase';
 
 vi.mock('@/providers', async () => {
@@ -155,5 +155,19 @@ describe('database filter/sort/group chip context menus', () => {
       groupByPropertyId: undefined,
       subGroupByPropertyId: undefined,
     });
+  });
+
+  it('returns focus to View options when the Group button is folded away', async () => {
+    const db = {database: {schema: {properties}}, updateView: vi.fn()} as unknown as UseDatabase;
+    const toolbar = (open: boolean) => (
+      <div data-database-toolbar>
+        <span style={{visibility: 'hidden'}}><GroupMenu db={db} view={filterView} open={open} /></span>
+        <button data-view-options>View options</button>
+      </div>
+    );
+    const {rerender} = render(toolbar(true));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    rerender(toolbar(false));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('View options')));
   });
 });

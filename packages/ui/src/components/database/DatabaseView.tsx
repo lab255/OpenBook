@@ -1241,6 +1241,8 @@ export const Toolbar: React.FC<{
         {db.database!.schema.views.map((v) => {
           const Icon = viewIcon(v.type);
           const active = v.id === view.id;
+          // Icons alone can't tell two views of one type apart, so those keep a name.
+          const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
           if (renamingId === v.id) {
             return (
               <input
@@ -1292,7 +1294,7 @@ export const Toolbar: React.FC<{
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
-                <span className={active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
+                <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
               </button>
             </ViewTabContextMenu>
           );

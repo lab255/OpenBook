@@ -1,5 +1,5 @@
 import {sectionLabel} from './databaseRecipes';
-import React, {useImperativeHandle, useMemo, useState} from 'react';
+import React, {useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {Select} from '@/components/ui/select';
 import {
   ArrowDown,
@@ -1747,6 +1747,15 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
     setInternalOpen(next);
     onOpenChange?.(next);
   };
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // In a narrow toolbar this button is folded into View options and can't take focus,
+  // but the Group chip still opens the menu here.
+  const returnFocus = (event: Event): void => {
+    const trigger = triggerRef.current;
+    if (!trigger || getComputedStyle(trigger).visibility !== 'hidden') return;
+    event.preventDefault();
+    trigger.closest('[data-database-toolbar]')?.querySelector<HTMLElement>('[data-view-options]')?.focus();
+  };
   if (!GROUPABLE_VIEW_TYPES.has(view.type)) return null;
   const properties = db.database!.schema.properties;
   const createFor = (field: 'groupByPropertyId' | 'subGroupByPropertyId'): void => {
@@ -1760,7 +1769,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
+              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
                 <Layers className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1768,7 +1777,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
           <TooltipContent>{t('database.toolbar.group')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" className="w-72 space-y-2.5 p-3">
+      <PopoverContent align="end" className="w-72 space-y-2.5 p-3" onCloseAutoFocus={returnFocus}>
         <GroupByPicker
           label="Group by"
           value={view.groupByPropertyId}
@@ -1940,7 +1949,7 @@ export const ViewOptionsMenu: React.FC<{
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants())} aria-label="View options">
+              <button className={cn(iconButtonVariants())} data-view-options aria-label="View options">
                 <Settings2 className={cn('h-4 w-4', TOOLBAR.optionsIcon)} />
                 <MoreHorizontal className={cn('h-4 w-4', TOOLBAR.moreIcon)} aria-hidden />
               </button>
