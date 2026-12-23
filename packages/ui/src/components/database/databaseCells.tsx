@@ -388,13 +388,13 @@ export const PropertyValueCell: React.FC<PropertyValueCellProps> = ({
   case 'created_time':
   case 'last_edited_time':
     return (
-      <div className="px-2 py-1 text-sm text-muted-foreground/80" title="Set automatically">
+      <div className={__OB_SAFE_EXPORT_VIEWER__ ? 'px-2 py-1 text-sm text-muted-foreground/80' : 'px-2 py-1 text-sm text-muted-foreground'} title="Set automatically">
         {formatCellValue(property, value)}
       </div>
     );
   case 'unique_id':
     return (
-      <div className="px-2 py-1 font-mono text-xs text-muted-foreground/80 tabular-nums" title="Assigned automatically">
+      <div className={__OB_SAFE_EXPORT_VIEWER__ ? 'px-2 py-1 font-mono text-xs text-muted-foreground/80 tabular-nums' : 'px-2 py-1 font-mono text-xs text-muted-foreground tabular-nums'} title="Assigned automatically">
         {formatUniqueId(value, property.idPrefix) || <span className="text-muted-foreground/40">—</span>}
       </div>
     );

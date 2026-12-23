@@ -28,7 +28,7 @@ const FieldRow: React.FC<{
     <div className={cn('group flex min-h-[28px] items-start gap-2', dim && 'opacity-50')}>
       <span className="flex w-28 shrink-0 select-none flex-col pt-1.5 text-sm text-muted-foreground" title={property.description}>
         <span className="truncate">{property.name}</span>
-        {property.description && <span className="truncate text-[10px] text-muted-foreground/60">{property.description}</span>}
+        {property.description && <span className="truncate text-[10px] text-muted-foreground">{property.description}</span>}
       </span>
       <div className="min-w-0 flex-1">
         <PropertyValueCell
@@ -219,7 +219,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
       {hiddenCount > 0 && (
         <button
           onClick={() => setShowHidden((v) => !v)}
-          className="mt-1 inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground/70 transition-colors hover:bg-hover hover:text-foreground"
+          className="mt-1 inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
           {showHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
           {showHidden ? 'Hide' : `${hiddenCount} hidden`}

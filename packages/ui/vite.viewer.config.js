@@ -53,6 +53,7 @@ const inlineCssPlugin = () => ({
  *  ship in every exported document as dead CSS. The viewer renders none of these
  *  files' app branches; skip them in its scan only. */
 const APP_ONLY_CLASSES = [
+  "components/ui/button-app-classes.ts",
   "components/ui/menu-app-classes.ts",
   "components/ui/key-cap.tsx",
   "components/ui/kbd.tsx",

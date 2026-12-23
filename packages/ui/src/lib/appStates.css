@@ -1,0 +1,14 @@
+/* App-only, with or without the Mix preview. Exports keep index.css's rules. */
+
+/* index.css shortens every transition to 0.01ms under Reduce Motion. On inherited
+   colours that still costs a frame per nesting level, so a theme change crawled
+   down the page. No transition at all lands everything at once. Animations keep
+   0.01ms: Radix waits for their end event. */
+@media (prefers-reduced-motion: reduce) {
+  html.ob-app *,
+  html.ob-app ::before,
+  html.ob-app ::after { transition-duration: 0s !important; }
+}
+
+/* Native boxes draw white unless told the page is dark. */
+html.ob-app.dark :is(input[type='checkbox'], input[type='radio']) { color-scheme: dark; }

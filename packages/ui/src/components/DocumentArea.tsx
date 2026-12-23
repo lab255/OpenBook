@@ -38,7 +38,7 @@ export default function DocumentArea() {
                   ? 'navigation.loadError.siteOffline'
                   : 'navigation.loadError.unreachable')}
             </p>
-            {libraryLabel && <p className="text-xs text-muted-foreground/70">{libraryLabel}</p>}
+            {libraryLabel && <p className="text-xs text-muted-foreground">{libraryLabel}</p>}
           </div>
           <Button onClick={retryInitialLoad}>{t('navigation.loadError.retry')}</Button>
         </div>

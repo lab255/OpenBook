@@ -110,7 +110,7 @@ function BlockNode({id, data}: NodeProps<FlowNodeType>) {
         )}
       </div>
       {flow.source && (
-        <p className="mt-1.5 truncate font-mono text-[10px] leading-snug text-muted-foreground/80">{flow.source}</p>
+        <p className="mt-1.5 truncate font-mono text-[10px] leading-snug text-muted-foreground">{flow.source}</p>
       )}
       {flow.sub && (
         <p className="mt-1 truncate text-[10px] text-muted-foreground" data-flow-outlet-page>

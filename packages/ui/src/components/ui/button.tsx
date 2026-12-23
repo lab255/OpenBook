@@ -3,11 +3,13 @@ import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
+import { APP_DESTRUCTIVE, APP_PRIMARY } from "./button-app-classes"
 
 const buttonVariants = cva(
   // Motion: transition colour + shadow only — the press treatment is colour-only
-  // (no geometry shift), on the global ease-out tempo. Two-rule press model: opaque
-  // fills (default/destructive/secondary) darken on :active via --press-ink; the
+  // (no geometry shift), on the global ease-out tempo. Two-rule press model: the
+  // primary and red fills move away from their label on hover and again on :active
+  // (secondary darkens on :active via --press-ink); the
   // transparent controls (outline/ghost) deepen to --hover-strong (link stays text-
   // only). Focus: a crisp 2px-offset keyboard ring (--ring-control) that only shows
   // for keyboard nav — the native-app focus look.
@@ -16,9 +18,13 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:bg-[color-mix(in_srgb,hsl(var(--primary)),var(--press-ink)_8%)]",
+          __OB_SAFE_EXPORT_VIEWER__
+            ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:bg-[color-mix(in_srgb,hsl(var(--primary)),var(--press-ink)_8%)]"
+            : APP_PRIMARY,
         destructive:
-          "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90 active:bg-[color-mix(in_srgb,hsl(var(--destructive)),var(--press-ink)_8%)]",
+          __OB_SAFE_EXPORT_VIEWER__
+            ? "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90 active:bg-[color-mix(in_srgb,hsl(var(--destructive)),var(--press-ink)_8%)]"
+            : APP_DESTRUCTIVE,
         outline:
           "border border-input bg-transparent shadow-xs hover:bg-hover hover:text-accent-foreground active:bg-hover-strong",
         secondary:

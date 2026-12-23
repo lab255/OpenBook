@@ -1212,7 +1212,7 @@ export const SummaryPicker: React.FC<{current: SummaryType; display: string; onC
           </span>
         ) : (
           <span className="flex items-center gap-1 tabular-nums">
-            <span className="text-muted-foreground/80">{SUMMARY_TYPES.find((s) => s.value === current)?.label}</span>
+            <span className="text-muted-foreground">{SUMMARY_TYPES.find((s) => s.value === current)?.label}</span>
             <span className="font-medium text-foreground/80">{display}</span>
             <ChevronDown className="h-3 w-3 opacity-0 transition-opacity group-hover/sum:opacity-100" />
           </span>

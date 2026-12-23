@@ -347,7 +347,7 @@ export default function HomeScreen() {
                       >
                         <PageIcon value={readPageIcon(page.id)} className="text-base leading-none" />
                         <span className="min-w-0 grow truncate text-sm">{displayName(page.name)}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground/70">{timeAgo(page.updatedAt)}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(page.updatedAt)}</span>
                       </button>
                     </ContextMenuTrigger>
                     <ContextMenuContent className={MENU_WIDTH_MD}>
