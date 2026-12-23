@@ -78,6 +78,8 @@ const PINNED_CLASSES = [
   "min-h-[52px]", "pt-5",
   // Dialogs
   "sm:text-center",
+  // Page header
+  "sm:flex", "sm:inline",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",

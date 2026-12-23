@@ -16,6 +16,7 @@ import {
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
+import {CRUMB_BAR, CRUMB_WIDE} from '@/screens/page-app-classes';
 
 /**
  * Past this many crumbs the middle of the chain collapses to a "…" menu
@@ -126,7 +127,7 @@ export default function BreadcrumbCluster() {
       // A crumb is a hover group: the navigate button plus (when the page has
       // siblings or subpages) a chevron that opens the jump menu. The chevron
       // always reserves its width so hover-reveal never shifts the row.
-      <span className={`group/crumb min-w-0 items-center ${last ? 'flex' : 'hidden sm:flex'}`}>
+      <span className={`group/crumb min-w-0 items-center ${last ? 'flex' : CRUMB_WIDE}`}>
         <button
           type="button"
           onClick={() => goToCrumb(id)}
@@ -184,7 +185,7 @@ export default function BreadcrumbCluster() {
   };
 
   const renderEllipsis = (ids: string[]): React.ReactElement => (
-    <span className="hidden shrink-0 items-center sm:flex">
+    <span className={`shrink-0 items-center ${CRUMB_WIDE}`}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -204,23 +205,25 @@ export default function BreadcrumbCluster() {
   );
 
   return (
-    // Phone widths show only the current-page crumb: the library name (often
+    // Narrow bars show only the current-page crumb: the library name (often
     // a server URL) and ancestors don't fit, and an unshrinkable crumb row
     // collided with the save-status cluster on the right.
-    <nav className="flex min-w-0 items-center text-sm" aria-label="Breadcrumb">
-      <span className="hidden min-w-0 max-w-[180px] items-center gap-1.5 rounded px-1.5 py-0.5 text-foreground/75 sm:flex">
-        <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>
-        <span className="truncate">{library?.name ?? 'Library'}</span>
-      </span>
-      {slots.map((slot, index) => {
-        const last = index === slots.length - 1;
-        return (
-          <React.Fragment key={slot.kind === 'crumb' ? slot.id : 'ellipsis'}>
-            <span className="mx-0.5 hidden shrink-0 text-muted-foreground/40 sm:inline">/</span>
-            {slot.kind === 'crumb' ? renderCrumb(slot.id, last) : renderEllipsis(slot.ids)}
-          </React.Fragment>
-        );
-      })}
+    <nav className={CRUMB_BAR} aria-label="Breadcrumb">
+      <div className="flex min-w-0 items-center text-sm">
+        <span className={`min-w-0 max-w-[180px] items-center gap-1.5 rounded px-1.5 py-0.5 text-foreground/75 ${CRUMB_WIDE}`}>
+          <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>
+          <span className="truncate">{library?.name ?? 'Library'}</span>
+        </span>
+        {slots.map((slot, index) => {
+          const last = index === slots.length - 1;
+          return (
+            <React.Fragment key={slot.kind === 'crumb' ? slot.id : 'ellipsis'}>
+              <span className={`mx-0.5 shrink-0 text-muted-foreground/40 ${CRUMB_WIDE}`}>/</span>
+              {slot.kind === 'crumb' ? renderCrumb(slot.id, last) : renderEllipsis(slot.ids)}
+            </React.Fragment>
+          );
+        })}
+      </div>
     </nav>
   );
 }

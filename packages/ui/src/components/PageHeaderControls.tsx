@@ -16,6 +16,7 @@ import {CUSTOMISE_PANE_ID, LINKS_PANE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {setReviewTarget} from '@/lib/reviewPane';
 import {setLinksTarget} from '@/lib/linksPane';
 import {hasPageCustomisation} from '@/components/appearance/PageCustomiseBody';
+import {HEADER_TOOLS} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
 
 function HeaderOverflowMenu({
@@ -103,6 +104,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
       <span
         data-page-header-item="page-tools"
         className={cn(
+          HEADER_TOOLS,
           'flex items-center gap-1 opacity-50 transition-opacity duration-(--motion-fast)',
           'group-hover/pagehead:opacity-100 focus-within:opacity-100',
           '[&:has([data-state=open])]:opacity-100',

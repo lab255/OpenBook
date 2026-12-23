@@ -11,6 +11,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
+import {SAVE_PROGRESS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
 import {FLOW_PANE_ID, HOME_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
@@ -67,7 +68,7 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
     <div className="flex items-center gap-0.5">
       {statusKey && (
         <span
-          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed' || status === 'conflict') && 'text-destructive')}
+          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed' || status === 'conflict') ? 'text-destructive' : SAVE_PROGRESS)}
           aria-live="polite"
         >
           {t(statusKey)}
