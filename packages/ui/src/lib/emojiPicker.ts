@@ -6,6 +6,7 @@
  * shell renders the actual picker over this state.
  */
 export interface EmojiPickerAnchor {
+  trigger?: HTMLElement;
   left: number;
   top: number;
   width: number;
