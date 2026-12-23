@@ -20,11 +20,11 @@ test('R4 existing save status announces trash and unsaved changes', () => {
   const message = screen.getByText('Page or containing page is in trash — latest changes are not saved');
   expect(message.getAttribute('aria-live')).toBe('polite');
 });
-test('Share holds its place until the server says whether it can share', () => {
+test('Share is there before the server answers, and goes only if it says no', () => {
   sharing.supported = null;
   const view = render(<PageActionsCluster pageId="page" />);
   const share = () => screen.queryByRole<HTMLButtonElement>('button', {name: 'share.open'});
-  expect(share()?.disabled).toBe(true);
+  expect(share()?.disabled).toBe(false);
   sharing.supported = true;
   view.rerender(<PageActionsCluster pageId="page" />);
   expect(share()?.disabled).toBe(false);

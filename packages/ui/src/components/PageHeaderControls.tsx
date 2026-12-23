@@ -96,7 +96,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
   return (
     <div
       data-page-header-controls
-      className="@container flex h-8 flex-nowrap items-center gap-1 text-sm text-muted-foreground supports-[not(container-type:inline-size)]:flex-wrap print:hidden"
+      className={cn('@container flex h-8 flex-nowrap items-center gap-1 text-sm text-muted-foreground supports-[not(container-type:inline-size)]:flex-wrap print:hidden', HEADER_TOOLS)}
     >
       {/* The two pane entry points stay quietly visible at rest — an invisible
           cluster was the only way into Customise/Review for a long time, and
@@ -104,7 +104,6 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
       <span
         data-page-header-item="page-tools"
         className={cn(
-          HEADER_TOOLS,
           'flex items-center gap-1 opacity-50 transition-opacity duration-(--motion-fast)',
           'group-hover/pagehead:opacity-100 focus-within:opacity-100',
           '[&:has([data-state=open])]:opacity-100',

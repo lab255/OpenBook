@@ -14,6 +14,7 @@ import {HistoryPaneBody} from '@/components/history/HistoryPaneBody';
 import {AgentPanel} from '@/components/AgentPanel';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
+import {HEADER_BAR} from '@/screens/page-app-classes';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
 /**
@@ -131,7 +132,7 @@ export function SplitPane() {
           It matches the primary nav bar's height (h-12) and carries no bottom
           border, so the secondary pane reads as a calm peek rather than a second
           framed toolbar. */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-1 px-2">
+      <div className={cn('relative flex h-12 shrink-0 items-center justify-between gap-1 px-2', HEADER_BAR)}>
         <div className="flex items-center gap-0.5">
           <IconButton onClick={() => closeSplit()} aria-label={t('pane.hide')} title={t('pane.hide')}>
             <PanelRightClose className="h-4 w-4" />

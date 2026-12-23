@@ -11,7 +11,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
-import {SAVE_PROGRESS} from '@/screens/page-app-classes';
+import {SAVE_PROBLEM, SAVE_PROGRESS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
 import {FLOW_PANE_ID, HOME_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
@@ -51,6 +51,7 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = pageSaveStatus(targetPageId);
   const statusKey = STATUS_LABEL[status];
+  const problem = status === 'save failed' || status === 'trashed' || status === 'conflict';
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
 
@@ -69,18 +70,20 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
 
   return (
     <div className="flex items-center gap-0.5">
-      {statusKey && (
-        <span
-          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed' || status === 'conflict') ? 'text-destructive' : SAVE_PROGRESS)}
-          aria-live="polite"
-        >
-          {t(statusKey)}
-        </span>
-      )}
-      {recovery && <>
-        <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
-        <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
-      </>}
+      <div className={problem ? SAVE_PROBLEM : 'contents'}>
+        {statusKey && (
+          <span
+            className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', problem ? 'text-destructive' : SAVE_PROGRESS)}
+            aria-live="polite"
+          >
+            {t(statusKey)}
+          </span>
+        )}
+        {recovery && <>
+          <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
+        </>}
+      </div>
       {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
           renders (and only fetches) while the library is actually published; a
           click opens the Share dialog, where the page can be unpublished or its
@@ -105,11 +108,10 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
           <Presentation className="h-4 w-4" />
         </IconButton>
       )}
-      {/* The server's answer arrives after the page. The button holds its place
-          until then, so the others don't move. */}
+      {/* The server's answer arrives after the page. Until then the button is
+          there and works, like Share in the "…" menu, so the others don't move. */}
       {actionable && sharing.supported !== false && (
         <IconButton
-          disabled={!sharing.supported}
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
           title={t('share.open')}
