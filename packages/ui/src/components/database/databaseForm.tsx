@@ -571,7 +571,7 @@ const DatabaseFormBuilder: React.FC<DatabaseFormProps> = ({view, properties, onU
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setNewFieldOpen(true)}>
+              <DropdownMenuItem onSelectAfterClose={() => setNewFieldOpen(true)}>
                 <Plus className="mr-2 h-4 w-4" />{t('database.formView.newField')}
               </DropdownMenuItem>
             </DropdownMenuContent>

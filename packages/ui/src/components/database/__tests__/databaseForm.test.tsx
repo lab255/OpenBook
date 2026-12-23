@@ -352,14 +352,17 @@ describe('database form builder', () => {
     expect(props.onPublish).not.toHaveBeenCalled();
   });
 
-  it('explains failed new-field creation when the target is no longer a form', async () => {
+  it('explains failed new-field creation when the target is no longer a form', async ({onTestFinished}) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({matches: query === '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn()}));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const props = {...actions(), onCreateProperty: vi.fn().mockResolvedValue(undefined)};
     render(<DatabaseForm view={formView} properties={[email]} canEdit {...props} />);
 
     fireEvent.pointerDown(screen.getByRole('button', {name: 'Add field'}), {button: 0, ctrlKey: false});
     fireEvent.click(await screen.findByRole('menuitem', {name: 'New field'}));
-    expect(screen.getByText('Creates a new column in this database and adds it to this form.')).toBeTruthy();
+    expect(await screen.findByText('Creates a new column in this database and adds it to this form.')).toBeTruthy();
     const nameInput = screen.getByLabelText('Field name');
+    expect(document.activeElement).toBe(nameInput);
     expect(nameInput.className).toContain('shadow-[var(--ring-field)]');
     fireEvent.change(nameInput, {target: {value: 'Follow-up'}});
     fireEvent.click(screen.getByRole('button', {name: 'Create field'}));

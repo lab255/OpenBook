@@ -10,7 +10,16 @@ export function viewerProjection() {
     name: 'openbook-viewer-projection',
     enforce: 'pre',
     transform(code, id) {
-      if (!/\/blockeditor\/(model\.ts|listMarkers\.ts|TextBlockView\.tsx|BlockEditor\.tsx)$/.test(id)) return;
+      // Author menus share JSX with the read-only viewer. Keep the latter's
+      // plain Radix handlers and forwardRefs, without the app focus scope.
+      const original = code;
+      if (/\/components\/ui\/(context|dropdown)-menu\.tsx$/.test(id)) {
+        code = code.replace(/\bwithMenu(Focus|Select)</g, 'React.forwardRef<');
+      }
+      if (id.endsWith('.tsx')) code = code.replaceAll('onSelectAfterClose=', 'onSelect=');
+      if (!/\/blockeditor\/(model\.ts|listMarkers\.ts|TextBlockView\.tsx|BlockEditor\.tsx)$/.test(id)) {
+        return original === code ? undefined : {code, map: null};
+      }
       const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true, id.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
       const edits = [];
       for (const node of source.statements) {
@@ -20,7 +29,7 @@ export function viewerProjection() {
         edits.push({start: node.body.getStart(source), end: node.body.end, body: branch.thenStatement.getText(source)});
       }
       for (const edit of edits.reverse()) code = code.slice(0, edit.start) + edit.body + code.slice(edit.end);
-      return edits.length ? {code, map: null} : undefined;
+      return original === code ? undefined : {code, map: null};
     },
   };
 }

@@ -27,6 +27,7 @@ const Command = React.forwardRef<
 Command.displayName = CommandPrimitive.displayName
 
 interface CommandDialogProps extends DialogProps {
+  onOpenAutoFocus?: (event: Event) => void
   /** Accessible name for the dialog (visually hidden). */
   title?: string
   /** Accessible description for the dialog (visually hidden). */
@@ -56,10 +57,10 @@ const markMoreBelow = (root: HTMLElement | null) => {
   }
 }
 
-const CommandDialog = ({ children, title = "Command palette", description = "Search pages or run a command", commandProps, ...props }: CommandDialogProps) => {
+const CommandDialog = ({ children, title = "Command palette", description = "Search pages or run a command", commandProps, onOpenAutoFocus, ...props }: CommandDialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent size="lg" showClose={false} className={cn("overflow-hidden p-0", APP_PINNED)}>
+      <DialogContent size="lg" showClose={false} onOpenAutoFocus={onOpenAutoFocus} className={cn("overflow-hidden p-0", APP_PINNED)}>
         {/* Visually hidden, but gives the dialog an accessible name/description
             (Radix warns without a DialogTitle). */}
         <DialogTitle className="sr-only">{title}</DialogTitle>

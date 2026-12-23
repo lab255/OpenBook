@@ -226,7 +226,7 @@ export const ColumnMenuItems: React.FC<{
       </C.Item>
       <C.Separator />
       {onEditProperty && (
-        <C.Item onSelect={onEditProperty}>
+        <C.Item onSelectAfterClose={onEditProperty}>
           <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.edit')}
         </C.Item>
       )}

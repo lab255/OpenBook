@@ -1,3 +1,4 @@
+import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import {sectionLabel} from './databaseRecipes';
 import React, {useImperativeHandle, useMemo, useState} from 'react';
 import {Select} from '@/components/ui/select';
@@ -697,7 +698,7 @@ export const PropertyMenu = React.forwardRef<
           <div style={{position: 'fixed', left: pointer.x, top: pointer.y}} aria-hidden />
         </PopoverAnchor>
       )}
-      <PopoverContent align="start" className="w-64 space-y-1.5 p-2">
+      <PopoverContent align="start" onOpenAutoFocus={focusPanelOnTouch} className="w-64 space-y-1.5 p-2">
         <input
           defaultValue={property.name}
           onBlur={(e) => e.target.value.trim() !== property.name && db.updateProperty(property.id, {name: e.target.value})}
@@ -1104,7 +1105,7 @@ export const FilterMenu: React.FC<MenuProps> = ({database, view, onChange, open,
           <TooltipContent>Filter</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" className="w-[24rem] p-3">
+      <PopoverContent align="end" onOpenAutoFocus={focusPanelOnTouch} className="w-[24rem] p-3">
         <GroupEditor
           database={database}
           group={root}
@@ -1485,13 +1486,7 @@ const ChipContextMenu: React.FC<{
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_SM}>
-        <ContextMenuItem
-          onSelect={() => {
-            // Let the ContextMenu dismiss before opening the toolbar Popover;
-            // opening both primitives in the same event races their focus traps.
-            setTimeout(onEdit, 0);
-          }}
-        >
+        <ContextMenuItem onSelectAfterClose={onEdit}>
           <Pencil className="mr-2 h-4 w-4" />
           {t('database.chipMenu.edit')}
         </ContextMenuItem>

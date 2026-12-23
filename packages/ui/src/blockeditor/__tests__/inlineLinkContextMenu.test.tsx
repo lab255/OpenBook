@@ -95,7 +95,7 @@ describe('inline link context menu', () => {
 
     await openAnchorMenu(anchors[1]);
     fireEvent.click(screen.getByText('Edit link…'));
-    const input = screen.getByLabelText('Link URL');
+    const input = await screen.findByLabelText('Link URL');
     fireEvent.change(input, {target: {value: updated}});
     fireEvent.submit(input.closest('form')!);
 
@@ -112,14 +112,14 @@ describe('inline link context menu', () => {
     await openAnchorMenu(container.querySelector('a.obe-link') as HTMLAnchorElement);
 
     fireEvent.click(screen.getByText('Edit link…'));
-    expect(screen.getByLabelText('Link URL')).toHaveProperty('value', 'https://example.test');
+    expect(await screen.findByLabelText('Link URL')).toHaveProperty('value', 'https://example.test');
   });
 
   it('prepends https:// when the edited URL has no scheme', async () => {
     const {doc, container} = renderText([{t: 'Example', a: {a: 'https://example.test'}}]);
     await openAnchorMenu(container.querySelector('a.obe-link') as HTMLAnchorElement);
     fireEvent.click(screen.getByText('Edit link…'));
-    const input = screen.getByLabelText('Link URL');
+    const input = await screen.findByLabelText('Link URL');
 
     fireEvent.change(input, {target: {value: 'updated.test/path'}});
     fireEvent.submit(input.closest('form')!);
@@ -132,7 +132,7 @@ describe('inline link context menu', () => {
     const {doc, container} = renderText([{t: 'Example', a: {a: original}}]);
     await openAnchorMenu(container.querySelector('a.obe-link') as HTMLAnchorElement);
     fireEvent.click(screen.getByText('Edit link…'));
-    const input = screen.getByLabelText('Link URL');
+    const input = await screen.findByLabelText('Link URL');
 
     fireEvent.change(input, {target: {value: 'javascript:alert(1)'}});
     expect(screen.getByText('Save').closest('button')).toHaveProperty('disabled', true);
@@ -156,7 +156,7 @@ describe('inline link context menu', () => {
     await openAnchorMenu(container.querySelector('a.obe-mention') as HTMLAnchorElement);
 
     fireEvent.click(screen.getByText('Edit link…'));
-    expect(document.querySelector('[role="combobox"][aria-label="Link to page"]')).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[role="combobox"][aria-label="Link to page"]')).toBeTruthy());
   });
 
   it('ignores non-anchor targets', () => {

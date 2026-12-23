@@ -1,3 +1,4 @@
+import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import {APP_BUTTON_ROW} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
@@ -14,7 +15,7 @@ import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
 
-const DropdownMenu = DropdownMenuPrimitive.Root
+const DropdownMenu = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Root : withMenuRoot(DropdownMenuPrimitive.Root)
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 
@@ -72,7 +73,7 @@ const DropdownMenuSubContent = React.forwardRef<
 DropdownMenuSubContent.displayName =
   DropdownMenuPrimitive.SubContent.displayName
 
-const DropdownMenuContent = React.forwardRef<
+const DropdownMenuContent = withMenuFocus<
   React.ElementRef<typeof DropdownMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
 >(({ className, sideOffset = 4, collisionPadding = 10, children, ...props }, ref) => {
@@ -103,9 +104,9 @@ export const menuItemClass = __OB_SAFE_EXPORT_VIEWER__
   ? "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-colors hover:bg-hover focus-visible:bg-hover"
   : APP_BUTTON_ROW
 
-const DropdownMenuItem = React.forwardRef<
+const DropdownMenuItem = withMenuSelect<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & {
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & MenuSelection & {
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {

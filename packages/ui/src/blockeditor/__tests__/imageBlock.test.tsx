@@ -205,7 +205,7 @@ describe('image block — render, resize, alt/caption', () => {
     expect(screen.getByLabelText('Resize image from left')).toBeTruthy();
     fireEvent.keyDown(screen.getByLabelText('Image actions'), {key: 'Enter'});
     fireEvent.click(await screen.findByText('Set alt text…'));
-    expect(screen.getByLabelText('Alt text')).toBeTruthy();
+    expect(await screen.findByLabelText('Alt text')).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Alt text')));
     fireEvent.blur(screen.getByLabelText('Alt text'));
     expect(screen.queryByLabelText('Alt text')).toBeNull();

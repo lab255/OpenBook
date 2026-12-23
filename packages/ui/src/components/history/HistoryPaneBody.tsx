@@ -351,7 +351,7 @@ export function HistoryPaneBody() {
                     <ContextMenuSeparator />
                     <ContextMenuItem
                       disabled={restoringId !== null}
-                      onSelect={() => void restore(item.version)}
+                      onSelectAfterClose={() => void restore(item.version)}
                     >
                       <RotateCcw className="mr-2 h-4 w-4" />
                       {t('history.restore')}
