@@ -1,13 +1,16 @@
-import {render, screen, cleanup} from '@testing-library/react';
+import {render, screen, cleanup, act, fireEvent, within} from '@testing-library/react';
 import {afterEach, expect, test, vi} from 'vitest';
+import {registerPageDocActions} from '@/lib/pageDocActions';
 import {setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {en} from '@/i18n/messages/en';
+const forwarding = vi.hoisted(() => ({}) as {publishedHost?: string; siteVisibility?: string});
 vi.mock('@/providers', () => ({
   useNavigation: () => ({pages: []}), useHud: () => ({setHud: vi.fn()}),
-  useForwarding: () => ({}),
+  useForwarding: () => forwarding,
   useTranslation: () => ({t: (key: string) => key === 'page.saveTrashed' ? en.page.saveTrashed : key}),
 }));
-vi.mock('@/data', () => ({useData: () => ({})}));
+const client = vi.hoisted(() => ({getPageVisibility: async () => ({visibility: 'public'})}));
+vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/components/NavContextMenu', () => ({default: () => null}));
 const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => sharing}));
@@ -39,4 +42,35 @@ test('the save status sits left of every button, so none moves when it appears',
   for (const button of screen.getAllByRole('button')) {
     expect(status.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
+});
+test('a save problem has an icon whose menu gives the message and the recovery actions', async () => {
+  const exportLocal = vi.fn(async () => {});
+  const unregister = registerPageDocActions('trash-status', {exportKinds: [], runExport: () => {}, conflict: {exportLocal, reload: async () => {}, confirmLeave: async () => true}});
+  setPageSaveStatus('trash-status', 'conflict');
+  render(<PageActionsCluster pageId="trash-status" />);
+  fireEvent.keyDown(screen.getByRole('button', {name: 'page.saveConflict'}), {key: 'Enter'});
+  expect(within(await screen.findByRole('menu')).getByText('page.saveConflict')).toBeTruthy();
+  fireEvent.click(screen.getByRole('menuitem', {name: 'page.conflictExport'}));
+  expect(exportLocal).toHaveBeenCalledOnce();
+  unregister();
+});
+test('Share says a page is published, for headers too narrow for the globe button', async () => {
+  Object.assign(forwarding, {publishedHost: 'example.test', siteVisibility: 'public'});
+  sharing.supported = true;
+  render(<PageActionsCluster pageId="page" />);
+  expect(await screen.findByRole('button', {name: 'page.publishedAt'})).toBeTruthy();
+  const share = screen.getByRole('button', {name: 'share.open'});
+  expect(share.getAttribute('aria-description')).toBe('page.publishedAt');
+  expect(share.querySelector('.lucide-globe, .lucide-earth')).toBeTruthy();
+  forwarding.publishedHost = undefined;
+});
+test('a failed save stays up while it retries, and goes when a save succeeds', () => {
+  setPageSaveStatus('trash-status', 'save failed');
+  render(<PageActionsCluster pageId="trash-status" />);
+  act(() => setPageSaveStatus('trash-status', 'saving'));
+  expect(screen.getByText('page.saveFailed')).toBeTruthy();
+  act(() => setPageSaveStatus('trash-status', 'saved'));
+  expect(screen.queryByText('page.saveFailed')).toBeNull();
+  act(() => setPageSaveStatus('trash-status', 'saving'));
+  expect(screen.getByText('page.saving')).toBeTruthy();
 });

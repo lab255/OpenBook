@@ -12,11 +12,24 @@ export const HEADER_TOOLS = '-ml-1.5 pointer-coarse:-ml-2.5';
 export const CRUMB_BAR = '@container min-w-20 flex-1';
 export const CRUMB_WIDE = 'hidden @md:flex';
 
-/** On a phone, or beside a split, the title and Back need the room, so progress is only
- *  spoken. A problem has to be read, so it gets a line of its own under the header. */
+/** On a phone, or beside a split, the title and Back need the room, so the save status
+ *  is only spoken there, and a problem shows as an icon. The messages for a trashed
+ *  page and a conflict are long, so they need a wider header than the rest. */
 export const HEADER_BAR = '@container/header';
-export const SAVE_PROGRESS = '@max-lg/header:sr-only';
-export const SAVE_PROBLEM = 'contents @max-4xl/header:absolute @max-4xl/header:inset-x-0 @max-4xl/header:top-full @max-4xl/header:flex @max-4xl/header:flex-wrap @max-4xl/header:items-center @max-4xl/header:border-b @max-4xl/header:border-border @max-4xl/header:bg-background @max-4xl/header:px-2.5 @max-4xl/header:py-1.5';
+export const SAVE_STATUS = {
+  short: '@max-lg/header:sr-only',
+  shortIcon: 'hidden @max-lg/header:inline-flex',
+  long: '@max-4xl/header:sr-only',
+  longIcon: 'hidden @max-4xl/header:inline-flex',
+  actions: 'contents @max-4xl/header:hidden',
+  icon: 'text-destructive hover:text-destructive',
+  menu: 'max-w-64',
+  message: 'whitespace-normal text-sm font-normal text-foreground',
+};
+/** In a narrow header a problem takes Present's place and the globe takes Share's, so
+ *  neither pushes the title or moves a button. */
+export const HEADER_GIVES_WAY = '@max-lg/header:hidden';
+export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
 /** Which actions a page has isn't known until it is, so they all arrive with it. */
 export const HEADER_ACTIONS_WAITING = 'invisible';
