@@ -17,6 +17,8 @@ import mixFields from '@/lib/mixFields.css?raw';
 import ableFields from '@/lib/ableFields.css?raw';
 import menuInk from '@/lib/menuInk.css?raw';
 import touchControls from '@/lib/touchControls.css?raw';
+import sidebarColours from '@/lib/sidebarColours.css?raw';
+import steppers from '@/lib/steppers.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 import {useAppStates} from '@/lib/useAppStates';
@@ -106,7 +108,7 @@ export function ThemeProvider({
   React.useEffect(() => {
     if (able) {
       const original = composeAppearance(appearance, resolvedScheme);
-      return applyAbleRoles(document.documentElement, able, original, theme.id === DEFAULT_THEME_ID);
+      return applyAbleRoles(document.documentElement, able, original);
     }
     return undefined;
   }, [able, appearance, theme, resolvedScheme]);
@@ -190,7 +192,7 @@ export function ThemeProvider({
   // of ours would be the first thing to differ when the browser hydrates them.
   React.useInsertionEffect(() => {
     const sheet = document.createElement('style');
-    sheet.textContent = menuInk + touchControls;
+    sheet.textContent = menuInk + touchControls + sidebarColours + steppers;
     document.head.append(sheet);
     return () => sheet.remove();
   }, []);

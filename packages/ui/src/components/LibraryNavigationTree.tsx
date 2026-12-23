@@ -77,16 +77,17 @@ export default function LibraryNavigationTree() {
         <div className="flex items-center gap-0.5">
           <IconButton
             size="sm"
+            className="ob-compact"
             onClick={showTemplates}
             aria-label={t('nav.templates')}
             title={t('nav.templates')}
           >
             <LayoutTemplate className="h-4 w-4" />
           </IconButton>
-          <IconButton size="sm" onClick={() => void createDatabasePage()} aria-label={t('nav.newDatabase')} title={t('nav.newDatabase')}>
+          <IconButton size="sm" className="ob-compact" onClick={() => void createDatabasePage()} aria-label={t('nav.newDatabase')} title={t('nav.newDatabase')}>
             <Table2 className="h-4 w-4" />
           </IconButton>
-          <IconButton size="sm" onClick={() => void createPage()} aria-label={t('nav.newPage')} title={t('nav.newPage')}>
+          <IconButton size="sm" className="ob-compact" onClick={() => void createPage()} aria-label={t('nav.newPage')} title={t('nav.newPage')}>
             <Plus className="h-4 w-4" />
           </IconButton>
         </div>

@@ -31,7 +31,6 @@ describe('Able preview', () => {
     expect(read('--radius-xl')).toBe('0.75rem');
     expect(read('--background')).toMatch(/ 100%$/);
     expect(read('--desk')).toBe(composeAppearance(DEFAULT_APPEARANCE, 'light').desk);
-    expect(read('--color-sidebar-selection')).toBe(`hsl(${ableTokens.openbook.light.onAccentSubtle})`);
     act(() => result.current.setMode('dark'));
     expect(root.classList.contains('dark')).toBe(true);
     expect(read('--primary')).toBe(ableTokens.openbook.dark.accent);
@@ -39,7 +38,6 @@ describe('Able preview', () => {
     const originalDark = composeAppearance(DEFAULT_APPEARANCE, 'dark');
     await waitFor(() => expect(read('--primary')).toBe(originalDark.primary));
     expect(read('--placeholder-foreground')).toBe('');
-    expect(read('--color-sidebar-selection-wash')).toContain(ableTokens.openbook.dark.onAccentSubtle);
     expect(read('--danger-button')).toBe(originalDark.destructive);
     expect(read('--destructive')).toBe(ableTokens.openbook.dark.dangerText);
     expect(read('--input')).toBe(originalDark.input);

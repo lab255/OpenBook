@@ -191,10 +191,40 @@ const Tree = React.forwardRef<
     },
   };
 
-  const { ref: refRoot, width, height } = useResizeObserver();
+  const { ref: observeRoot, width, height } = useResizeObserver();
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const refRoot = React.useCallback((el: HTMLDivElement | null) => {
+    rootRef.current = el;
+    observeRoot(el);
+  }, [observeRoot]);
+
+  // Opening a page from search, Suggested or a link can select a row that is out of
+  // view. Keep it in view while the list is still taking its size, and stop as soon as
+  // the person touches the list. Only the list scrolls: scrollIntoView would also move
+  // the clipped boxes around a closed sidebar.
+  const revealRef = React.useRef(true);
+  const stopRevealing = (): void => { revealRef.current = false; };
+  React.useLayoutEffect(() => { revealRef.current = true; }, [selectedItemId]);
+  React.useLayoutEffect(() => {
+    const viewport = rootRef.current?.querySelector("[data-radix-scroll-area-viewport]");
+    const row = viewport?.querySelector("[data-tree-current]");
+    if (!revealRef.current || !height || !viewport || !row) return;
+    const view = viewport.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    if (box.top < view.top) viewport.scrollTop += box.top - view.top;
+    else if (box.bottom > view.bottom) viewport.scrollTop += box.bottom - view.bottom;
+  }, [selected, height, expandedIds, data]);
 
   return (
-    <div ref={refRoot} className={cn("overflow-hidden", className)} {...props}>
+    <div
+      ref={refRoot}
+      className={cn("overflow-hidden", className)}
+      onWheelCapture={stopRevealing}
+      onTouchMoveCapture={stopRevealing}
+      onPointerDownCapture={stopRevealing}
+      onKeyDownCapture={stopRevealing}
+      {...props}
+    >
       {/* Keep collapsed axes auto-sized until the observer measures the reopened sidebar. */}
       <ScrollArea style={{ width: width || undefined, height: height || undefined }}>
         <div className="relative" ref={ref}>
@@ -327,6 +357,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
       <div
         ref={setRefs}
         role="treeitem"
+        data-tree-current={isSelected || undefined}
         // `rest` carries the handlers a wrapping ContextMenuTrigger injects via
         // `asChild` (notably `onContextMenu`) — spread them so right-clicking a
         // row opens its page menu instead of the browser default.

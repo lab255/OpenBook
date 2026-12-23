@@ -19,7 +19,34 @@
 - Everything in the sidebar starts 12px in: a 4px gutter, then 8px inside the row. That covers navigation, section headings, Favorites, Suggested, the first-run actions, the library switcher and the profile. Pages in the tree start further in, to leave room for the arrow, and line up whether or not they have subpages.
 - Section headings are 12px, medium weight and muted.
 - Page header buttons are `IconButton`s at 28px, or 36px on touch.
+- The Customise and Review glyphs line up with the title's left edge.
+- Header actions arrive together with the page. Share is there before the server says whether it can share, and works like Share in the "…" menu, so nothing moves on load.
+- The save status and the published-page globe sit left of every header button, so no button moves when they appear.
+- The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
+- When the header is narrower than 32rem, on a phone or beside a split, "Saving" and "Saved" are only spoken by screen readers. A failed save shows as a red icon in place of Present, which is also in "…". Its menu gives the message and any actions, and both stay until a save succeeds, not blinking with each retry. The longer trash and conflict messages do this below 56rem. The published globe takes the place of the Share icon, because both open Share.
 - A menu closes before the dialog it opens.
+- Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.
+
+### The current page
+
+`lib/sidebarColours.css` sets these colours for the sidebar, the Settings list and window tabs. It is app-only.
+
+- Selected is the accent. Hover is neutral: 6% of the sheet's text colour. They used to be two strengths of the same blue, and in dark mode hover was the stronger one.
+- The selected fill is 18% accent plus 9% text colour in light, and 20% plus 6% in dark. The text colour is there for pale accents such as Butter and Mint, which disappear on a light sheet on their own.
+- The label is text colour with a quarter of the accent mixed in, so it stays readable. The 2px rail uses the same colour. Weight never changes.
+- On the full-accent sidebar the accent can't mark anything, so both states are veils. Selected is at least twice as strong as hover.
+- Home gets the same rail as a page row. Under forced colours the current row gets an outline.
+
+Measured with the default accent. "Before → after", as contrast ratios. The Mix values after the change are within 0.02, except in light, where they are 1.53, 1.12, 1.36 and 7.87.
+
+| Sidebar | Selected on sheet | Hover on sheet | Selected on hover | Label on selected |
+| --- | --- | --- | --- | --- |
+| Tinted, light | 1.21 → 1.50 | 1.14 → 1.11 | 1.06 → 1.35 | 3.46 → 6.24 |
+| Tinted, dark | 1.28 → 1.63 | 1.39 → 1.13 | 1.09 → 1.44 | 4.44 → 5.17 |
+| Full accent, light | 1.33 → 1.65 | 1.20 → 1.15 | 1.11 → 1.43 | 6.12 → 7.56 |
+| Full accent, dark | 1.45 → 1.49 | 1.24 → 1.15 | 1.17 → 1.30 | 6.29 → 6.09 |
+
+The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks every accent in every mode.
 
 ## Hover, focus and text
 
@@ -35,25 +62,41 @@
 - After a clear, focus moves to the search field. On touch it doesn't, because the keyboard would cover the rows.
 - The message is centred in the visible part of the table. Grouped layouts keep their groups below it.
 - Below 640px, a database page uses the full width.
+- Toolbar icon buttons follow the ladder: 28px with a mouse and 36px on touch. Add view is one of them.
+- In a narrow split the toolbar gives way by its own width, in this order. Phones scroll it sideways instead.
+  1. Below 672px the row count goes.
+  2. Below 576px the other views show only their icon. Views of the same type keep their names, because their icons are the same.
+  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…". Focus returns there when the Group chip's menu closes.
+  4. Below 448px the search field shortens.
+  5. Below 384px the open view shows only its icon.
+  6. If that still isn't enough, the tools move to their own line together.
 
 ## Toasts, trash and dialogs
 
 - Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.
 - Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover or keyboard focus.
 - Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
+- Small outlined buttons use 12px text, including Undo in a toast.
 - Dialog headers align left at every width. About stays centred.
 
 ## Control sizes
 
 Set a control's height with its `size` prop. A height class at the call site does not work: `tailwind-merge` does not know `h-control-lg`, so it keeps both classes and the 36px one wins. That is how #437 made compact controls grow. `controlSizes.test.ts` fails when a `Button` or `IconButton` gets a height class.
 
-`lib/touchControls.css` holds the touch rule. It raises `--height-control-sm` to 36px in the app, and `ob-compact` gives the same floor to compact controls that are sized another way. Three places keep 28px on touch:
+`lib/touchControls.css` holds the touch rule. It raises `--height-control-sm` to 36px in the app, and `ob-compact` gives the same floor to compact controls that are sized another way. Two places keep 28px on touch:
 
 - the document, because it has to match its export
-- menus and lists, which set their own row height
 - window tabs, which have to fit a 38px titlebar
 
-The 24px and 20px icon buttons inside rows, table cells and toolbars don't grow either.
+Rows in menus, selects, the command palette, the slash menu and Move to… are 36px on touch, also when the menu opens inside the document. Rows with an excerpt keep their taller height. Menus stop at the edge of the screen and scroll.
+
+Two helpers cover controls where a bigger box would look clumsy. `ob-hit` gives a small glyph a 36px tap area without moving it. `ob-tab-add` makes New tab fill the 36px tab strip, which clips anything larger.
+
+The 24px and 20px icon buttons inside rows and table cells don't grow.
+
+### Number steppers
+
+`lib/steppers.css` is app-only, so exports keep their look. The signs use the full text colour and the dividers are visible. Under increased contrast the edges reach 70% of the text colour, with a 2px focus outline.
 
 ### Sites changed
 
@@ -76,6 +119,14 @@ Sizes are width × height in CSS pixels. "Measured" means read from the running 
 | Agent panel: new chat, stop, send | 28 × 36 | 28 × 28 | 36 × 36 | |
 | Version history: Preview, Compare, unchanged lines | 28 high | 28 | 36 | Lost `h-6` class removed |
 | Library switcher in the sidebar (no titlebar) | 36 high | 36 | 36 | Lost `h-12` class removed |
+| Menu, select, palette, slash menu and Move to… rows | 28 high | 28 | 36 | Measured |
+| Split pane header | 24 high | 28 × 28 | 36 × 36 | Measured |
+| Page header: Customise, Review | 24 × 24 | 28 × 28 | 36 × 36 | Measured |
+| Page header: Set owner, Verify | 28 high | 28 | 36 | |
+| Database toolbar icons | 24 × 24 | 28 × 28 | 36 × 36 | Measured |
+| Database: Add view | 26 × 22 | 28 × 28 | 36 × 36 | Measured |
+| Breadcrumb arrow | 20 × 20 | 20 × 20 | 20 × 20, taps 36 × 36 | |
+| Tab bar: New tab | 24 high | 24 | 36 × 36 | |
 | Artifact overlay: close | 32 × 36 | 32 × 36 | 32 × 36 | In the viewer, so unchanged |
 
 Every `Button size="sm"` and small field also grows from 28px to 36px on touch.
@@ -83,8 +134,8 @@ Every `Button size="sm"` and small field also grows from 28px to 36px on touch.
 ## Settings
 
 - The rail has three parts: title and search, a list that scrolls, and a profile chip that stays in view. At 1280 × 860 with a mouse the list fits without scrolling. On touch, with 36px rows, it scrolls.
-- The open tab is marked by colour only: a quiet fill and an accent icon, with no change of weight (owner ruling, 2026-12-23). Its label keeps the full text colour, because accent text on the fill is below 4.5:1 with Mix off.
-- In light, that fill is the sidebar's stronger selection wash. The plain wash is 1.13:1 against the rail in Mix, fainter than hover (1.14:1); the stronger one is 1.20:1. Dark keeps the plain wash (1.28:1 or more), because with Mix off the stronger one is the same colour as hover.
+- The open tab is marked by colour only: a quiet fill and a tinted icon, with no change of weight (owner ruling, 2026-12-23). Its label keeps the full text colour, because accent text on the fill is below 4.5:1 with Mix off.
+- The fill is the sidebar's selection colour in light and dark, and hover is neutral. See [The current page](#the-current-page).
 - Colour mode is a segmented control with a raised segment, and the accent swatches use a tint with a stronger border. Both set `aria-pressed`, and both get outlines under increased contrast and forced colours.
 - Below 640px a picker replaces the list, and a search button opens the search field.
 - With the full-accent sidebar, the search field's focus ring uses the rail's text colour. The accent ring can't be seen on an accent fill.

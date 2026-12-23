@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {useResizeObserver} from 'use-resize-observer';
 import type {PageMeta} from '@book.dev/sdk';
 import FavoritesNav from '@/components/FavoritesNav';
@@ -102,6 +102,36 @@ describe('selected sidebar page rows', () => {
     render(<SidebarPageRow page={page('selected', 'Suggested page')} />);
 
     expectPersistentSelection(screen.getByText('Suggested page').parentElement!);
+  });
+
+  it('brings the current page into view once the tree has its height, until the person scrolls', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const rect = (top: number, bottom: number) => ({top, bottom}) as DOMRect;
+    // The list shows 0–100; the current row sits at 480–508 of its content.
+    const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const scrolled = this.closest('[data-radix-scroll-area-viewport]')?.scrollTop ?? 0;
+      return this.hasAttribute('data-tree-current') ? rect(480 - scrolled, 508 - scrolled) : rect(0, 100);
+    });
+    const size = (height?: number) => vi.mocked(useResizeObserver).mockReturnValueOnce({ref: () => {}, width: 320, height});
+    const data = [{id: 'first', name: 'First page'}, {id: 'last', name: 'Last page'}];
+
+    size(undefined);
+    const {rerender} = render(<Tree data={data} selectedItemId="last" />);
+    const viewport = screen.getByText('Last page').closest('[data-radix-scroll-area-viewport]')!;
+    expect(viewport.scrollTop).toBe(0);
+    size(100);
+    rerender(<Tree data={data} selectedItemId="last" />);
+    expect(viewport.scrollTop).toBe(408);
+
+    fireEvent.wheel(viewport);
+    viewport.scrollTop = 0;
+    size(90);
+    rerender(<Tree data={data} selectedItemId="last" />);
+    expect(viewport.scrollTop).toBe(0);
+    // Scrolling the row itself would also move the boxes around a closed sidebar.
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    measure.mockRestore();
   });
 
   it('keeps the tree row strong on hover and adds a metric-free rail', () => {
