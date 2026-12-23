@@ -42,3 +42,20 @@ test('language: switching translates the chrome and persists', {tag: ['@shell', 
   await expect(page.getByRole('treeitem').first()).toBeVisible(); // settle
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe('de'); // persisted
 });
+
+test('page and 404 paint the chosen theme before hydration', {tag: ['@shell']}, async ({page}) => {
+  await page.route('**/_next/static/chunks/**', route =>
+    route.request().resourceType() === 'script' ? route.abort() : route.continue());
+  await page.addInitScript(() => {
+    if (location.pathname === '/') localStorage.setItem('theme', 'dark');
+    else localStorage.removeItem('theme');
+  });
+  await page.emulateMedia({colorScheme: 'light'});
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(33, 33, 33)');
+
+  await page.emulateMedia({colorScheme: 'dark'});
+  const missing = await page.goto('/missing-theme-test');
+  expect(missing?.status()).toBe(404);
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(33, 33, 33)');
+});

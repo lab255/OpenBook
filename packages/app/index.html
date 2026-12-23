@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Keep in sync with the pre-paint script in web/src/pages/_document.tsx. -->
+    <script>
+      (function () {
+        var mode;
+        try { mode = localStorage.getItem('theme'); } catch {}
+        var dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.add(dark ? 'dark' : 'light');
+      })();
+    </script>
+    <style>html.dark { background-color: hsl(var(--background, 0 0% 13%)); }</style>
     <title>OpenBook</title>
   </head>
 

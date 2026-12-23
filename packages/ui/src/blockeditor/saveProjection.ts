@@ -2,7 +2,7 @@ import type {PageSnapshot} from '@book.dev/sdk';
 import type * as Y from 'yjs';
 import {projectSnapshotForExport} from './exportBlocks';
 import {encodeSnapshot} from './model';
-import {computeExportCells} from './kit/scope';
+import {computeSaveCells} from './kit/scope';
 
 /**
  * Build the durable block-page snapshot from one exact Y.Doc state.
@@ -12,7 +12,7 @@ import {computeExportCells} from './kit/scope';
  * the sandbox, never from a potentially stale UI snapshot.
  */
 export async function projectBlockPageSnapshot(doc: Y.Doc, base: PageSnapshot): Promise<PageSnapshot> {
-  const computed = await computeExportCells(doc);
+  const computed = await computeSaveCells(doc);
   const projected = projectSnapshotForExport(
     {...base, editor: 'blocks', blockdoc: encodeSnapshot(doc)},
     undefined,
