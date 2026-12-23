@@ -27,7 +27,9 @@ export const SETTINGS_SEARCH_FIELD = `${SETTINGS_RAIL_FIELD} pl-7`;
  *  outline too, because menuInk.css clears outlines on listbox options there. */
 export const SETTINGS_RESULT_FILL = 'bg-sidebar-selection-wash forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
 export const SETTINGS_RAIL_LIST = 'relative isolate -mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 max-sm:max-h-64';
-/** Same wash as the sidebar's current page. The label keeps full ink, because the
- *  accent ink is only 3.46:1 on the wash without Mix. The icon carries the accent. */
+/** Selection is colour only: a fill and an accent icon, never a weight. The label
+ *  keeps full ink, because accent ink is too weak on the fill without Mix. Light
+ *  needs the stronger wash to show more than hover does; in dark that one can equal
+ *  the hover fill, so dark keeps the plain wash. */
 export const SETTINGS_TAB = 'flex shrink-0 justify-start gap-2 px-2 text-sm font-normal hover:bg-transparent';
-export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash font-medium text-sheet-1-foreground hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash-strong text-sheet-1-foreground hover:bg-sidebar-selection-wash-strong dark:bg-sidebar-selection-wash dark:hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';

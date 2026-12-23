@@ -84,6 +84,13 @@ describe('SettingsPanel', () => {
     expect(screen.getByRole('button', {name: 'Appearance'}).getAttribute('aria-current')).toBeNull();
   });
 
+  it('marks the open tab by colour, not weight', () => {
+    renderPanel('general');
+    const weights = (name: string) => screen.getByRole('button', {name}).className.split(' ').filter((c) => /^font-/.test(c));
+    expect(weights('General')).toEqual(['font-normal']);
+    expect(weights('Appearance')).toEqual(['font-normal']);
+  });
+
   describe('narrow layout', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', (query: string) => ({
