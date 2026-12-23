@@ -158,7 +158,7 @@ describe('AI transcription settings', () => {
     ['transcription', 'status'],
     ['chat', 'save'],
     ['chat', 'status'],
-  ])('scrubs the %s key when the %s request rejects without inventing key-set state', async (target, failure) => {
+  ])('scrubs the %s key when the %s request rejects, and says a key is set only if it was accepted', async (target, failure) => {
     const {aiSetConfig, aiStatus} = setup({
       ...chat, providers: {claude: {model: 'chat-model', apiKeySet: false}},
       transcription: {...cloud!, apiKeySet: false},
@@ -172,7 +172,7 @@ describe('AI transcription settings', () => {
     fireEvent.blur(input);
     expect((await audio.findByRole('alert')).textContent).toBe(failure === 'save' ? 'Save rejected' : 'Status unavailable');
     expect(input.value).toBe('');
-    expect(keySection.queryByRole('button', {name: 'Clear key'})).toBeNull();
+    expect(Boolean(keySection.queryByRole('button', {name: 'Clear key'}))).toBe(failure === 'status');
     expect(picker.closest('section')?.getAttribute('aria-busy')).toBe('false');
 
     fireEvent.blur(audio.getByLabelText('Server URL'));

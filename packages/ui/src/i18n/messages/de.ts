@@ -592,6 +592,7 @@ export const de: PartialMessages = {
     ready: 'Engine bereit · {embeddings}',
     semantic: 'semantische Suche aktiv',
     lexicalOnly: 'nur Stichwortsuche',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string} : {saveLost: 'KI-Einstellungen konnten nicht gespeichert werden'}),
     notReady: 'Engine nicht bereit.',
     model: 'Modell',
     modelFile: 'Modelldatei (GGUF)',

@@ -586,6 +586,7 @@ export const zh: PartialMessages = {
     ready: '引擎就绪 · {embeddings}',
     semantic: '已启用语义搜索',
     lexicalOnly: '仅关键词搜索',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string} : {saveLost: '无法保存 AI 设置'}),
     notReady: '引擎未就绪。',
     model: '模型',
     modelFile: '模型文件 (GGUF)',

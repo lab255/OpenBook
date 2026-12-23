@@ -8,7 +8,7 @@ import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
-import {aiConfigQueue, rebase} from '@/lib/aiConfigQueue';
+import {aiConfigQueue, onAccountChange, rebase} from '@/lib/aiConfigQueue';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {AI_FEATURES, type FeatureVisibility} from '@/lib/aiFeatures';
 import {cn} from '@/lib/utils';
@@ -81,12 +81,27 @@ export default function AiSettings() {
 
   // Keep whatever changed after the save began, and reset the rest. That also clears
   // a typed key once it is sent.
-  useLayoutEffect(() => queue.onSettled(({sent, truth, status: next, error, saving}) => {
-    setDraft((d) => (d ? rebase(sent, d, truth) : truth));
-    if (next) setStatus(next);
-    if (error) setSaveError(error);
-    setBusy(saving);
-  }), [queue]);
+  useLayoutEffect(() => {
+    const unsubscribe = queue.onSettled(({sent, truth, status: next, error, saving}) => {
+      setDraft((d) => (d ? rebase(sent, d, truth) : truth));
+      if (next) setStatus(next);
+      if (error) setSaveError(error);
+      setBusy(saving);
+    });
+    // The save may have ended between the first render and now.
+    setDraft((d) => d && queue.current);
+    setBusy(queue.form !== null);
+    return unsubscribe;
+  }, [queue]);
+
+  // Someone else's form, and any key typed in it, must not be saved as the new person.
+  useEffect(() => onAccountChange(() => {
+    setDraft(null);
+    setStatus(null);
+    setBusy(false);
+    setSaveError(null);
+    void refresh();
+  }), [refresh]);
 
   const apply = (form: AiConfig) => {
     setDraft(form);

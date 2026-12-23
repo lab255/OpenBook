@@ -1,6 +1,8 @@
 /** Saves AI settings one at a time. The queue belongs to the library's client, not to the
  *  Settings screen, so closing and reopening Settings mid-save can't reorder two saves. */
-import type {AiConfig, AiProvider, AiProviderSettings, AiStatus, DataClient} from '@book.dev/sdk';
+import {decodeIdentity, getIdentityCredential, onIdentityChange, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
+import {showToast} from '@/components/ui/toast';
+import {t} from '@/i18n';
 
 /**
  * Migrate a legacy single-provider config (flat model/baseUrl/apiKey, which
@@ -39,8 +41,30 @@ export function rebase<T>(from: T, mine: T, onto: T): T {
 
 const same = (a: AiConfig, b: AiConfig) => rebase(a, b, a) === a;
 
-const withoutKeys = (config: AiConfig): AiConfig =>
-  JSON.parse(JSON.stringify(config, (key, value) => (key === 'apiKey' ? undefined : value)));
+/** What the server holds once it accepts `config`: "a key is set" in place of the key. */
+const redact = (config: AiConfig): AiConfig => JSON.parse(JSON.stringify(config, (_, value) => {
+  if (!isObject(value) || !('apiKey' in value)) return value;
+  const {apiKey, ...rest} = value;
+  return typeof apiKey === 'string' && apiKey.trim() ? {...rest, apiKeySet: true} : rest;
+}));
+
+const person = (): string | null => {
+  const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
+  return claims ? `${claims.iss}#${claims.sub}` : null;
+};
+
+/** Signing in, out or switching account on the same client. A renewed token isn't a change. */
+export function onAccountChange(listener: () => void): () => void {
+  let who = person();
+  return onIdentityChange(() => {
+    if (person() === who) return;
+    who = person();
+    listener();
+  });
+}
+
+/** Never the server's message: it can quote what was typed. */
+const reportLost = () => showToast({message: t('ai.saveLost')});
 
 export interface SettledSave {
   sent: AiConfig;
@@ -62,6 +86,11 @@ class AiConfigQueue {
   private listeners = new Set<(save: SettledSave) => void>();
 
   constructor(private client: DataClient) {}
+
+  /** What a screen should show: the form on its way, or what the server has. */
+  get current(): AiConfig | null {
+    return this.form ?? this.saved;
+  }
 
   onSettled(listener: (save: SettledSave) => void): () => void {
     this.listeners.add(listener);
@@ -85,9 +114,17 @@ class AiConfigQueue {
   }
 
   private async run(first: AiConfig): Promise<void> {
-    let next: AiConfig | null = first;
-    while (next) {
-      const sent: AiConfig = next;
+    let sent = first;
+    let dropped = false;
+    // What is waiting belongs to the person who left. It must not go out as someone else.
+    const stopWatching = onAccountChange(() => {
+      if (dropped) return;
+      dropped = true;
+      if (this.form !== sent) reportLost();
+      this.form = null;
+    });
+    for (let next: AiConfig | null = first; next;) {
+      sent = next;
       let accepted = false;
       let status: AiStatus | undefined;
       let error: string | undefined;
@@ -97,13 +134,16 @@ class AiConfigQueue {
         accepted = true;
         // Re-read the redacted config: neither new keys nor explicit-clear nulls
         // should be replayed by a later save.
-        status = await this.client.aiStatus();
-        this.saved = normalize(status.config);
+        if (!dropped) status = await this.client.aiStatus();
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
-        if (accepted) this.saved = withoutKeys(sent);
       }
       this.version++;
+      if (dropped) {
+        if (!accepted) reportLost();
+        break;
+      }
+      if (accepted) this.saved = status ? normalize(status.config) : redact(sent);
       const truth = this.saved!;
       const form = this.form!;
       const merged = rebase(sent, form, truth);
@@ -112,8 +152,10 @@ class AiConfigQueue {
       // next save will read the config back anyway.
       if (form !== sent && (accepted ? next : same(merged, form))) error = undefined;
       this.form = next;
+      if (error && !accepted && !this.listeners.size) reportLost();
       this.listeners.forEach((listener) => listener({sent, truth, status, error, saving: next !== null}));
     }
+    stopWatching();
   }
 }
 
