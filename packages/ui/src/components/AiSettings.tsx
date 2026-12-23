@@ -8,7 +8,8 @@ import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
-import {aiConfigQueue, onAccountChange, rebase} from '@/lib/aiConfigQueue';
+import {aiConfigQueue, rebase} from '@/lib/aiConfigQueue';
+import {watchPerson} from '@/lib/person';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {AI_FEATURES, type FeatureVisibility} from '@/lib/aiFeatures';
 import {cn} from '@/lib/utils';
@@ -95,7 +96,8 @@ export default function AiSettings() {
   }, [queue]);
 
   // Someone else's form, and any key typed in it, must not be saved as the new person.
-  useEffect(() => onAccountChange(() => {
+  useEffect(() => watchPerson((changed) => {
+    if (!changed) return;
     setDraft(null);
     setStatus(null);
     setBusy(false);

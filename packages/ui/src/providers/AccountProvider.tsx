@@ -13,6 +13,7 @@ import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabi
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
+import {personLeft, trackPerson} from '@/lib/person';
 
 /**
  * Signs the app in to account.book.pub via the deep-link flow and keeps the
@@ -786,10 +787,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
 
+  useEffect(() => { if (!__OB_SAFE_EXPORT_VIEWER__) trackPerson(); }, []);
+
   const clearIdentity = useCallback((): void => {
     if (identityTimer.current) clearTimeout(identityTimer.current);
     identityTimer.current = null;
     setIdentityToken(null);
+    if (!__OB_SAFE_EXPORT_VIEWER__) personLeft();
     identityExpiryRef.current = null;
     // A deliberate sign-out/switch is not a lapse — drop any re-auth prompt.
     setIdentityExpired(false);

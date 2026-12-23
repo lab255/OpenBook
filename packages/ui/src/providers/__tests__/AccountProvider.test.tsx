@@ -6,6 +6,7 @@ import {AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
+import {isAway, watchPerson} from '@/lib/person';
 
 // ── A fake account.book.pub, keyed by device token. Each token resolves to a
 //    distinct identity (issuer#sub + persona email), so the provider can label
@@ -651,8 +652,15 @@ describe('AccountProvider — identity mint resilience', () => {
       await result.current.remintIdentity();
     });
     await waitFor(() => expect(result.current.identityExpired).toBe(true));
+    // A lapse holds unsaved work for this person. Signing out lets it go.
+    expect(isAway()).toBe(true);
+    const watch = vi.fn();
+    const stop = watchPerson(watch);
 
     act(() => result.current.signOut());
+    expect(watch.mock.calls).toEqual([[true]]);
+    expect(isAway()).toBe(false);
+    stop();
     await waitFor(() => expect(result.current.status).toBe('disconnected'));
     expect(result.current.identityExpired).toBe(false);
   });

@@ -170,7 +170,7 @@ describe('AI transcription settings', () => {
     else aiStatus.mockRejectedValueOnce(new Error('Status unavailable'));
     fireEvent.change(input, {target: {value: 'new-secret'}});
     fireEvent.blur(input);
-    expect((await audio.findByRole('alert')).textContent).toBe(failure === 'save' ? 'Save rejected' : 'Status unavailable');
+    expect((await audio.findByRole('alert')).textContent).toBe(failure === 'save' ? 'Couldn’t save your AI settings' : 'Status unavailable');
     expect(input.value).toBe('');
     expect(Boolean(keySection.queryByRole('button', {name: 'Clear key'}))).toBe(failure === 'status');
     expect(picker.closest('section')?.getAttribute('aria-busy')).toBe('false');
@@ -351,7 +351,7 @@ describe('saving while a save is running', () => {
     expect(aiConfigQueue(view.client).form).toBeNull();
     expect(key().value).toBe('');
     // A lost key is worth saying, even though the engine was saved.
-    expect(screen.queryByRole('alert')?.textContent).toBe(failure);
+    expect(screen.queryByRole('alert')?.textContent).toBe(failure && 'Couldn’t save your AI settings');
   });
 
   it('builds on a save that went through but could not be read back', async () => {

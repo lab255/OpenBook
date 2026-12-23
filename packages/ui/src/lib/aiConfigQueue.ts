@@ -1,8 +1,9 @@
 /** Saves AI settings one at a time. The queue belongs to the library's client, not to the
  *  Settings screen, so closing and reopening Settings mid-save can't reorder two saves. */
-import {decodeIdentity, getIdentityCredential, onIdentityChange, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
+import type {AiConfig, AiProvider, AiProviderSettings, AiStatus, DataClient} from '@book.dev/sdk';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
+import {isAway, watchPerson} from '@/lib/person';
 
 /**
  * Migrate a legacy single-provider config (flat model/baseUrl/apiKey, which
@@ -48,22 +49,9 @@ const redact = (config: AiConfig): AiConfig => JSON.parse(JSON.stringify(config,
   return typeof apiKey === 'string' && apiKey.trim() ? {...rest, apiKeySet: true} : rest;
 }));
 
-const person = (): string | null => {
-  const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
-  return claims ? `${claims.iss}#${claims.sub}` : null;
-};
+const carriesKey = (config: AiConfig): boolean =>
+  [config.transcription, ...Object.values(config.providers ?? {})].some((part) => part?.apiKey?.trim());
 
-/** Signing in, out or switching account on the same client. A renewed token isn't a change. */
-export function onAccountChange(listener: () => void): () => void {
-  let who = person();
-  return onIdentityChange(() => {
-    if (person() === who) return;
-    who = person();
-    listener();
-  });
-}
-
-/** Never the server's message: it can quote what was typed. */
 const reportLost = () => showToast({message: t('ai.saveLost')});
 
 export interface SettledSave {
@@ -83,6 +71,8 @@ class AiConfigQueue {
   /** The last config the server gave us. It never holds a key. */
   private saved: AiConfig | null = null;
   private version = 0;
+  private running = false;
+  private inFlight?: Promise<unknown>;
   private listeners = new Set<(save: SettledSave) => void>();
 
   constructor(private client: DataClient) {}
@@ -97,9 +87,11 @@ class AiConfigQueue {
     return () => { this.listeners.delete(listener); };
   }
 
-  /** Reads the status again if a save began or ended meanwhile: the answer may predate it. */
+  /** Waits for a save in flight, and reads again if another began meanwhile: the answer
+   *  may predate it. */
   async read(): Promise<{status: AiStatus; config: AiConfig}> {
     for (;;) {
+      await this.inFlight?.catch(() => {});
       const version = this.version;
       const status = await this.client.aiStatus();
       if (version === this.version) return {status, config: (this.saved = normalize(status.config))};
@@ -108,54 +100,70 @@ class AiConfigQueue {
 
   /** Saves the whole form now, or after the save in progress. The latest form wins. */
   save(form: AiConfig): void {
-    const idle = !this.form;
     this.form = form;
-    if (idle) void this.run(form);
+    if (!this.running) void this.run();
   }
 
-  private async run(first: AiConfig): Promise<void> {
-    let sent = first;
-    let dropped = false;
+  private async run(): Promise<void> {
+    this.running = true;
+    let sent: AiConfig | null = null;
+    let left = false;
+    let resume = () => {};
     // What is waiting belongs to the person who left. It must not go out as someone else.
-    const stopWatching = onAccountChange(() => {
-      if (dropped) return;
-      dropped = true;
-      if (this.form !== sent) reportLost();
-      this.form = null;
+    const stopWatching = watchPerson((changed) => {
+      if (changed) {
+        if (this.form && this.form !== sent) reportLost();
+        this.form = null;
+        left = true;
+      }
+      resume();
     });
-    for (let next: AiConfig | null = first; next;) {
-      sent = next;
+    while (this.form) {
+      if (isAway()) {
+        await new Promise<void>((resolve) => { resume = resolve; });
+        continue;
+      }
+      sent = this.form;
+      left = false;
       let accepted = false;
       let status: AiStatus | undefined;
       let error: string | undefined;
       this.version++;
       try {
-        await this.client.aiSetConfig(sent);
+        this.inFlight = this.client.aiSetConfig(sent);
+        await this.inFlight;
         accepted = true;
         // Re-read the redacted config: neither new keys nor explicit-clear nulls
         // should be replayed by a later save.
-        if (!dropped) status = await this.client.aiStatus();
+        if (!left && !isAway()) status = await this.client.aiStatus();
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
+        // The server can quote what it refused, and a key must never be on screen.
+        if (!accepted && carriesKey(sent)) error = t('ai.saveLost');
       }
+      this.inFlight = undefined;
       this.version++;
-      if (dropped) {
+      if (left) {
         if (!accepted) reportLost();
-        break;
+        continue; // Any form here is the new person's.
       }
+      if (!accepted && isAway()) continue; // Refused for want of a sign-in: try again after it.
       if (accepted) this.saved = status ? normalize(status.config) : redact(sent);
-      const truth = this.saved!;
-      const form = this.form!;
+      const truth: AiConfig = this.saved!;
+      const form: AiConfig = this.form;
       const merged = rebase(sent, form, truth);
-      next = merged === truth ? null : merged;
+      const next = merged === truth ? null : merged;
       // Nothing to report if every refused change has been replaced since, or if the
       // next save will read the config back anyway.
       if (form !== sent && (accepted ? next : same(merged, form))) error = undefined;
       this.form = next;
       if (error && !accepted && !this.listeners.size) reportLost();
-      this.listeners.forEach((listener) => listener({sent, truth, status, error, saving: next !== null}));
+      const settled = {sent, truth, status, error, saving: next !== null};
+      sent = null;
+      this.listeners.forEach((listener) => listener(settled));
     }
     stopWatching();
+    this.running = false;
   }
 }
 

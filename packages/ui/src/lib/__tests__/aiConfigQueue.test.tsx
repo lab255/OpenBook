@@ -6,6 +6,7 @@ import {showToast} from '@/components/ui/toast';
 import {DataProvider} from '@/data/DataProvider';
 import {ConfirmProvider, I18nProvider, PreferencesProvider} from '@/providers';
 import {aiConfigQueue} from '../aiConfigQueue';
+import {personLeft} from '../person';
 
 // Runs without the Able packages: the real controls have their own tests.
 vi.mock('@/components/ui/choice-controls', () => ({RadioCards: () => null}));
@@ -13,7 +14,7 @@ vi.mock('@/components/ui/toast', async (original) => ({...await original<typeof 
 
 afterEach(() => {
   cleanup();
-  act(() => setIdentityToken(null));
+  signOut();
   vi.mocked(showToast).mockClear();
 });
 
@@ -25,6 +26,11 @@ const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, '')
 /** Another `issue` is the same person with a renewed token. */
 const signIn = (sub: string, issue = 1) =>
   act(() => setIdentityToken(`${encode({alg: 'EdDSA', typ: 'JWT'})}.${encode({iss: 'https://id.example', sub, iat: issue, exp: 9e9})}.sig`));
+
+/** The token lapses, as after a laptop wakes. Nobody signed out. */
+const lapse = () => act(() => setIdentityToken(null));
+/** What AccountProvider does on a sign-out or a switch. */
+const signOut = () => act(() => { setIdentityToken(null); personLeft(); });
 
 async function setup() {
   const settle: Array<(error?: string) => Promise<void>> = [];
@@ -59,37 +65,91 @@ it('reports a save refused after Settings closes, without quoting it', async () 
   expect(queue.current).toEqual(stored);
 });
 
-it('drops a waiting save when the account changes, but not when a token is renewed', async () => {
+it('holds a waiting save through a sign-in hiccup, then sends it once', async () => {
   const {aiSetConfig, queue, settle} = await setup();
   signIn('ana');
   queue.save(withClaude({model: 'first'}));
   queue.save(withClaude({model: 'second'}));
-  signIn('ana', 2);
+  lapse();
   await settle[0]();
-  expect(aiSetConfig).toHaveBeenCalledTimes(2);
-
-  queue.save(withClaude({model: 'third', apiKey: 'sk-secret'}));
-  signIn('ben');
-  expect(JSON.stringify(queue.current)).not.toContain('sk-secret');
-  expect(vi.mocked(showToast).mock.calls).toEqual([[lost]]);
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  signIn('ana', 2);
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(2));
   await settle[1]();
-  expect(aiSetConfig).toHaveBeenCalledTimes(2);
-
-  // The next person can save straight away.
-  queue.save(withClaude({model: 'ben'}));
-  expect(aiSetConfig.mock.lastCall?.[0]).toEqual(withClaude({model: 'ben'}));
+  expect(aiSetConfig.mock.calls.map(([sent]) => sent.providers?.claude?.model)).toEqual(['first', 'second']);
+  expect(queue.form).toBeNull();
+  expect(showToast).not.toHaveBeenCalled();
 });
 
-it('clears what was typed when the account changes with Settings open', async () => {
+it('tries again after a hiccup when the save was refused during it', async () => {
+  const {aiSetConfig, queue, settle} = await setup();
+  signIn('ana');
+  queue.save(withClaude({model: 'new'}));
+  lapse();
+  await settle[0]('401');
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  signIn('ana', 2);
+  await waitFor(() => expect(aiSetConfig).toHaveBeenCalledTimes(2));
+  expect(aiSetConfig.mock.lastCall?.[0]).toEqual(withClaude({model: 'new'}));
+  await settle[1]();
+});
+
+it.each([
+  ['someone else signs in after a hiccup', () => { lapse(); signIn('ben'); }],
+  ['the account is switched', () => { signOut(); signIn('ben'); }],
+  ['the person signs out', () => signOut()],
+  ['the person signs out after a hiccup', () => { lapse(); signOut(); }],
+])('drops a waiting save when %s', async (_, leave) => {
+  const {aiSetConfig, queue, settle} = await setup();
+  signIn('ana');
+  queue.save(withClaude({model: 'first'}));
+  queue.save(withClaude({model: 'second', apiKey: 'sk-secret'}));
+  leave();
+  expect(queue.form).toBeNull();
+  expect(vi.mocked(showToast).mock.calls).toEqual([[lost]]);
+  await settle[0]();
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+});
+
+it('sends the next person’s save only after the one in flight', async () => {
+  const {aiSetConfig, queue, settle} = await setup();
+  signIn('ana');
+  queue.save(withClaude({model: 'ana'}));
+  signOut();
+  signIn('ben');
+  queue.save(withClaude({model: 'ben'}));
+  expect(aiSetConfig).toHaveBeenCalledTimes(1);
+  await settle[0]();
+  expect(aiSetConfig).toHaveBeenCalledTimes(2);
+  expect(aiSetConfig.mock.lastCall?.[0]).toEqual(withClaude({model: 'ben'}));
+  await settle[1]();
+});
+
+it('keeps what is typed through a hiccup, and clears it for the next person', async () => {
   const {aiSetConfig, open} = await setup();
   signIn('ana');
   open();
-  fireEvent.change(await screen.findByLabelText('API key'), {target: {value: 'sk-secret'}});
+  const key = () => screen.findByLabelText('API key') as Promise<HTMLInputElement>;
+  fireEvent.change(await key(), {target: {value: 'sk-secret'}});
+  lapse();
+  signIn('ana', 2);
+  expect((await key()).value).toBe('sk-secret');
+  lapse();
   signIn('ben');
-  const key = await screen.findByLabelText('API key') as HTMLInputElement;
-  expect(key.value).toBe('');
-  fireEvent.blur(key);
+  expect((await key()).value).toBe('');
+  fireEvent.blur(await key());
   expect(JSON.stringify(aiSetConfig.mock.calls)).not.toContain('sk-secret');
+});
+
+it('shows the server’s reason for a refusal, unless a key was sent', async () => {
+  const {queue, settle} = await setup();
+  const errors: Array<string | undefined> = [];
+  queue.onSettled(({error}) => errors.push(error));
+  queue.save(withClaude({model: 'bad'}));
+  await settle[0]('No such model');
+  queue.save(withClaude({apiKey: 'sk-secret'}));
+  await settle[1]('Bad key sk-secret');
+  expect(errors).toEqual(['No such model', lost.message]);
 });
 
 it('catches up when a save ends while Settings is opening', async () => {
