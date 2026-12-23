@@ -25,7 +25,7 @@ jobs:
       - run: pnpm run build:libs
       - run: >-
           tar -cf "$RUNNER_TEMP/libs.tar" packages/{sdk,ui,mcp,server}/dist
-          packages/ui/src/export/vendor/{openbook-viewer.js,motion-graph.json}
+          packages/ui/src/export/vendor/{openbook-viewer.js,openbook-standalone.js,motion-graph.json}
       - uses: actions/upload-artifact@v4
         with:
           name: workspace-libs
@@ -446,6 +446,8 @@ jobs:
       - name: Install Playwright OS deps
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @book.dev/web exec playwright install-deps chromium
+      - name: Verify offline folder and standalone exports
+        run: pnpm --filter @book.dev/web exec playwright test -c playwright.viewer.config.ts bookfolder-runtime.spec.ts viewer-bundle.spec.ts --retries=0 --reporter=github
       # Skipped automatically when the token secret isn't set.
       - name: Chromatic visual diffs
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}

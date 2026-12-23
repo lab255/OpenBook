@@ -15,6 +15,11 @@ Every standalone HTML export is three layers in one file:
    script that parses the island and mounts `OpenBookViewer` over the static
    body: locked-but-interactive, zero network, works from `file://`.
 
+For a bare script tag, use the generated `vendor/openbook-standalone.js`
+when a document evaluates expressions. It prepends the same SBX-3 interpreter
+that single-file HTML loads before the viewer. Folder exports choose between
+this composition and the plain viewer once per snapshot in `viewerRuntime.ts`.
+
 Some blocks reference bytes the visible body can't carry (HTML artifact
 documents). Those ride a fourth layer:
 

@@ -11,6 +11,8 @@
 // the vendored d3/plot UMDs beside it. It builds BEFORE the main lib build in
 // the package's `build` script, so a future `?raw` consumer inside src always
 // sees a fresh bundle.
+import {readFileSync} from "node:fs";
+import {standaloneRuntime} from "./src/export/viewerRuntime.ts";
 import {viewerProjection} from "./scripts/viewerProjection.mjs";
 import {motionGraph} from "./scripts/motionGraph.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
@@ -46,6 +48,10 @@ const inlineCssPlugin = () => ({
       'if (window.OpenBookViewer) { console.warn("OpenBookViewer: already loaded; keeping the first instance."); } else {\n' +
       entry.code +
       "\n}";
+    if (entry.fileName === "openbook-viewer.js") {
+      const reader = readFileSync(new URL("./src/export/safeExpressionRuntime.js", import.meta.url), "utf8");
+      this.emitFile({type: "asset", fileName: "openbook-standalone.js", source: standaloneRuntime(entry.code, reader)});
+    }
   },
 });
 
