@@ -116,14 +116,12 @@ jobs:
     # authorize this job to read the key.
     needs: [plan, preflight]
     if: success() && needs.plan.outputs.new_release == 'true' && needs.preflight.result == 'success'
-    # New pushes can plan and preflight while approval is outstanding. Only
-    # the pending slot is replaceable. An approval already holding this group
-    # may need rejection. Never cancel a job that could be pushing a tag.
-    # Closely spaced approvals serialize and recheck main before tagging.
-    # Both publishers (including reruns) use the original tag outside the group.
-    concurrency:
-      group: release-tag
-      cancel-in-progress: false
+    # No concurrency group. Reviewers can reject old requests or let them
+    # expire without blocking newer ones. Pushes cannot cancel either publisher.
+    # If main advances after checkout or another approval wins the race, Nx
+    # pushes the commit and annotated tag together with --atomic --follow-tags.
+    # A rejected push stops Nx before GitHub release creation and skips both
+    # dependent publishers. Rerunning a publisher uses the original tag.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -148,8 +146,10 @@ jobs:
       # the old version (the downstream publish jobs consume the plan output).
       - name: Verify approved revision before tagging
         run: |
-          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
-            echo "::error::Main has moved since planning. Approve a fresh plan."
+          tip=$(git rev-parse HEAD)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            runs="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml?query=branch%3Amain"
+            echo "::error::Main has moved. Approve the Release run for main at $tip if a release is due. Find it at $runs"
             exit 1
           fi
       # Refuse to cut a release whose desktop build would ship a non-production
@@ -223,6 +223,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HUSKY: "0"
+          # Duplicate approvals of the same SHA in one second must produce
+          # distinct commits or Git can report success for an identical push.
+          GIT_COMMITTER_NAME: "github-actions[bot] (run ${{ github.run_id }}.${{ github.run_attempt }})"
         run: npx nx release --skip-publish
 
   # Build the desktop bundles per-OS and attach them to the release nx just
