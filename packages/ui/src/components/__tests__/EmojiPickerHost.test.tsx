@@ -44,6 +44,8 @@ describe('EmojiPickerHost in a parent popover', () => {
 
     fireEvent.pointerDown(search);
     fireEvent.click(search);
+    fireEvent.keyDown(search, {key: 'Escape'});
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Change icon'})));
     await waitFor(() => expect(screen.getByText('Page settings')).toBeTruthy());
   });
 });

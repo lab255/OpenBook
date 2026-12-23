@@ -3,6 +3,7 @@ import {
   applyAppearance,
   composeAppearance,
   getTheme,
+  getSystemColorScheme,
   normalizeAppearance,
   themes,
   DEFAULT_THEME_ID,
@@ -86,7 +87,7 @@ export function ThemeProvider({
   const [mode, setMode] = React.useState<ColorMode>(() => {
     return ((typeof window !== 'undefined' && localStorage.getItem(storageKey)) || defaultColorMode) as ColorScheme;
   });
-  const [colorScheme, setColorScheme] = React.useState<ColorScheme>('light');
+  const [colorScheme, setColorScheme] = React.useState<ColorScheme>(getSystemColorScheme);
   const [appearance, setAppearanceState] = React.useState<AppearanceOptions>(readStoredAppearance);
 
   const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : (mode as ColorScheme);

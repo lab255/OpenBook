@@ -2,17 +2,20 @@ import {Suspense, lazy, useSyncExternalStore} from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import {DismissableLayerBranch} from '@radix-ui/react-dismissable-layer';
 import {emojiPicker} from '@/lib/emojiPicker';
+import {focusPanelOnTouch} from './ui/dialog-focus';
+import {loadEmojiGrid, readyGrid} from './emojiGridLoader';
 
-const EmojiGrid = lazy(() => import('@/components/EmojiGrid'));
+const LazyGrid = lazy(loadEmojiGrid);
 
 /**
  * The single app-wide emoji grid picker. Mounted once at the app shell; it
  * renders over the {@link emojiPicker} bridge's state, anchored at the rect the
  * caller passed (a 0-area Radix anchor positioned there), so it reuses Radix's
  * collision handling, outside-click and Escape dismissal. The picker itself is
- * lazy so its bundle loads only on first open.
+ * loaded on demand once the user approaches an icon button.
  */
 export default function EmojiPickerHost() {
+  const EmojiGrid = readyGrid ?? LazyGrid;
   const {open, anchor, value, onPick} = useSyncExternalStore(
     emojiPicker.subscribe,
     emojiPicker.getState,
@@ -41,6 +44,15 @@ export default function EmojiPickerHost() {
               Radix popover does not dismiss when focus/click moves into here. */}
           <DismissableLayerBranch asChild>
             <PopoverPrimitive.Content
+              onOpenAutoFocus={focusPanelOnTouch}
+              onCloseAutoFocus={(event) => {
+                // The portal has a virtual anchor, so Radix has no trigger to
+                // restore. Leave focus alone if the user moved to another control.
+                event.preventDefault();
+                if (document.activeElement === document.body && !emojiPicker.getState().open) {
+                  anchor?.trigger?.focus({preventScroll: true});
+                }
+              }}
               align="start"
               sideOffset={6}
               collisionPadding={8}

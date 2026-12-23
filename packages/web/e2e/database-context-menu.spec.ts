@@ -268,6 +268,7 @@ test('context menu focus handoff to rename, icon picker and block settings', {ta
   await choose('Rename view');
   await expect(page.getByRole('textbox', {name: 'Rename view'})).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(page.locator('[data-view-tab="v_tbl"]')).toBeFocused();
 
   await page.getByRole('treeitem').filter({hasText: 'Focus handoff'}).click();
   await expect(page.getByRole('region', {name: 'Focus handoff'})).toBeVisible();
@@ -275,6 +276,7 @@ test('context menu focus handoff to rename, icon picker and block settings', {ta
   await choose('Change icon…');
   await expect(page.getByRole('textbox', {name: 'Search emoji'})).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', {name: 'Change page icon'})).toBeFocused();
 
   await page.locator('.obe-kit-toggle').hover();
   await page.locator('.obe-handle').first().click({button: 'right'});
