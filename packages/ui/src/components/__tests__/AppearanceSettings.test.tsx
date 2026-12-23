@@ -43,6 +43,14 @@ describe('AppearanceSettings', () => {
     expect(JSON.parse(localStorage.getItem('openbook.appearance')!).themeId).toBe('forest');
   });
 
+  it('says which segment and swatch are chosen', () => {
+    renderWithProviders(<AppearanceSettings />);
+    const pressed = (name: string) => screen.getByRole('button', {name}).getAttribute('aria-pressed');
+    expect([pressed('Light'), pressed('Dark')]).toEqual(['true', 'false']);
+    fireEvent.click(screen.getByText('Forest'));
+    expect([pressed('Forest'), pressed('Ocean')]).toEqual(['true', 'false']);
+  });
+
   it('picking the Slate gray accent retints the surfaces cool', () => {
     renderWithProviders(<AppearanceSettings />);
     fireEvent.click(screen.getByText('Slate'));

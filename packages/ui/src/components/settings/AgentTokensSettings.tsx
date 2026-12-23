@@ -355,7 +355,7 @@ export default function AgentTokensSettings() {
               {!remote && expiry === 'never' && <p className="text-xs text-muted-foreground">{t('agents.expiryNeverWarn')}</p>}
               {remote && <p className="text-xs text-muted-foreground">{t('agents.remoteExpiryNote')}</p>}
               <div>
-                <Button onClick={() => void create()} disabled={creating || !name.trim()}>
+                <Button size="sm" onClick={() => void create()} disabled={creating || !name.trim()}>
                   {creating ? t('agents.creating') : t('agents.createButton')}
                 </Button>
               </div>

@@ -293,7 +293,7 @@ function AddLibraryRow() {
         {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
       </SettingsField>
       <div>
-        <Button onClick={submit} disabled={!url.trim()}>
+        <Button size="sm" onClick={submit} disabled={!url.trim()}>
           <PlusIcon className="h-4 w-4" />
           {t('library.addButton')}
         </Button>

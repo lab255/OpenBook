@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import {
   Cross2Icon,
   EnterFullScreenIcon,
@@ -13,6 +13,8 @@ import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
+import {Select} from '@/components/ui/select';
+import {SETTINGS_RAIL, SETTINGS_RAIL_CONTROLS, SETTINGS_RAIL_CORNERS, SETTINGS_RAIL_FIELD, SETTINGS_RAIL_ICON, SETTINGS_RAIL_LIST, SETTINGS_RESULT_FILL, SETTINGS_SEARCH_FIELD, SETTINGS_SEARCH_ICON, SETTINGS_TAB, SETTINGS_TAB_ON} from '@/components/settings/settings-app-classes';
 import AppearanceSettings from '@/components/AppearanceSettings';
 import GeneralSettings from '@/components/GeneralSettings';
 import AiSettings from '@/components/AiSettings';
@@ -28,6 +30,7 @@ import AgentTokensSettings from '@/components/settings/AgentTokensSettings';
 import DiagnosticsSettings from '@/components/settings/DiagnosticsSettings';
 import {useIsSettingsAdmin} from '@/components/settings/adminGate';
 import {cn} from '@/lib/utils';
+import {useMediaQuery} from '@/lib/useMediaQuery';
 import {useHud, useSelfIdentity, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
 import {SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
@@ -85,7 +88,7 @@ function ProfileChip({onClick}: {onClick: () => void}) {
     <button
       type="button"
       onClick={onClick}
-      className="mt-2 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-(--motion-fast) hover:bg-hover"
+      className="flex w-full shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-(--motion-fast) hover:bg-hover"
     >
       <ProfileAvatar profile={profile} className="h-7 w-7 text-[11px] [&[data-avatar-kind=emoji]]:text-base" />
       <span className="truncate text-sm font-medium">{name}</span>
@@ -108,6 +111,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   // on an explicit `true`, so it never flashes for a viewer while the probe runs.
   const isAdmin = useIsSettingsAdmin();
   const canSeeAgents = isAdmin === true;
+  const tabVisible = (id: SettingsTab) => id !== 'agents' || canSeeAgents;
 
   // Generic in-tab landing (SET2-3): a search result (or any deep-link) sets the
   // transient `hud.settings.section` anchor; once the target tab's panel has
@@ -152,6 +156,23 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const searching = query.trim().length > 0;
+  // Below 640px the rail sits on top of the panel, so a picker stands in for the
+  // list and search waits behind its icon.
+  const narrow = useMediaQuery('(max-width: 639px)');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const closeSearch = () => {
+    setQuery('');
+    setSearchOpen(false);
+    returnFocus.current = searchOpen;
+  };
+  // The field unmounts with the search, so focus goes back to the button that opened it.
+  useEffect(() => {
+    if (searchOpen || !returnFocus.current) return;
+    returnFocus.current = false;
+    searchButton.current?.focus({preventScroll: true});
+  }, [searchOpen]);
   const results = useMemo(
     () => (searching ? filterSettingsIndex(query, (key) => t(key), {includeAgents: canSeeAgents}) : []),
     [query, searching, canSeeAgents, t],
@@ -165,7 +186,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
       draft.settings.section = entry.sectionId;
       return draft;
     });
-    setQuery('');
+    closeSearch();
   };
 
   const onSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -182,106 +203,141 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
         e.preventDefault();
         openResult(entry);
       }
-    } else if (e.key === 'Escape') {
-      // Clear the search first (don't let it bubble up and close the dialog).
-      e.preventDefault();
-      e.stopPropagation();
-      setQuery('');
     }
+  };
+  // Escape leaves the search before it leaves Settings. The dialog hears the key
+  // first, so it looks for this marker (see Settings.tsx) and lets the nav have it.
+  const searchActive = searching || (narrow && searchOpen);
+  const onNavKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Escape' || !searchActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSearch();
   };
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col sm:flex-row">
       <nav
-        className={cn(
-          'ob-accent-chrome relative isolate flex max-h-64 w-full shrink-0 flex-col gap-1 overflow-y-auto bg-sheet-1 px-3 pb-4 pr-16 pt-8 text-sheet-1-foreground sm:max-h-none sm:w-[210px] sm:pr-3',
-          !fullscreen && 'rounded-t-lg sm:rounded-l-lg sm:rounded-tr-none',
-        )}
+        aria-label={t('settings.title')}
+        data-settings-search={searchActive || undefined}
+        onKeyDown={onNavKeyDown}
+        className={cn(SETTINGS_RAIL, !fullscreen && SETTINGS_RAIL_CORNERS)}
       >
-        <FluidHover surface="settings" selector="[data-settings-tab]"
-          selected={searching ? '#settings-search-listbox [aria-selected="true"]' : undefined} />
-        <h4 className="px-2 pb-1 text-sm font-semibold">{t('settings.title')}</h4>
-        <div className="relative px-1 pb-1 pt-1">
-          <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            inputSize="sm"
-            role="combobox"
-            aria-label={t('settings.searchPlaceholder')}
-            aria-expanded={searching}
-            aria-controls="settings-search-listbox"
-            aria-activedescendant={searching && results[activeIndex] ? `settings-search-opt-${activeIndex}` : undefined}
-            placeholder={t('settings.searchPlaceholder')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKeyDown}
-            className="bg-background pl-7"
-          />
+        {/* The window controls float over this row when the rail is on top. */}
+        <h4 className="flex h-control-sm shrink-0 items-center px-2 text-sm font-semibold">{t('settings.title')}</h4>
+        <div className="flex shrink-0 items-center gap-1 px-1">
+          {narrow && !searchOpen ? (
+            <>
+              <Select
+                inputSize="sm"
+                value={tab}
+                onChange={(e) => onTabChange(e.target.value as SettingsTab)}
+                aria-label={t('settings.title')}
+                wrapperClassName="min-w-0 flex-1"
+                className={SETTINGS_RAIL_FIELD}
+              >
+                {SETTINGS_SECTIONS.map((section) => (
+                  <optgroup key={section.id} label={t(SECTION_LABEL[section.id])}>
+                    {section.tabs.filter(tabVisible).map((id) => (
+                      <option key={id} value={id}>{t(TAB_META[id].labelKey)}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </Select>
+              <IconButton ref={searchButton} className={SETTINGS_RAIL_ICON} aria-label={t('settings.searchPlaceholder')} title={t('settings.searchPlaceholder')} onClick={() => setSearchOpen(true)}>
+                <MagnifyingGlassIcon className="h-4 w-4" />
+              </IconButton>
+            </>
+          ) : (
+            <>
+              <div className="relative min-w-0 flex-1">
+                <MagnifyingGlassIcon className={SETTINGS_SEARCH_ICON} />
+                <Input
+                  type="search"
+                  inputSize="sm"
+                  role="combobox"
+                  autoFocus={narrow}
+                  aria-label={t('settings.searchPlaceholder')}
+                  aria-expanded={searching}
+                  aria-controls="settings-search-listbox"
+                  aria-activedescendant={searching && results[activeIndex] ? `settings-search-opt-${activeIndex}` : undefined}
+                  placeholder={t('settings.searchPlaceholder')}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={onSearchKeyDown}
+                  className={SETTINGS_SEARCH_FIELD}
+                />
+              </div>
+              {narrow && (
+                <Button variant="ghost" size="sm" className="shrink-0 px-2" onClick={closeSearch}>{t('common.cancel')}</Button>
+              )}
+            </>
+          )}
         </div>
 
-        {searching ? (
-          <div id="settings-search-listbox" className="flex flex-col gap-0.5" role="listbox" aria-label={t('settings.searchPlaceholder')}>
-            {results.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-muted-foreground">{t('settings.searchNoResults')}</p>
-            ) : (
-              results.map((entry, i) => {
-                const {icon: Icon} = TAB_META[entry.tab];
-                return (
-                  <button
-                    key={`${entry.tab}:${entry.sectionId}`}
-                    id={`settings-search-opt-${i}`}
-                    data-settings-tab={entry.tab}
-                    type="button"
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    onMouseEnter={() => setActiveIndex(i)}
-                    onClick={() => openResult(entry)}
-                    className={cn(
-                      'flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors',
-                      i === activeIndex ? 'bg-secondary' : 'hover:bg-hover',
-                    )}
-                  >
-                    <span className="flex w-full items-center gap-2">
-                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate text-sm">{t(entry.labelKey)}</span>
-                    </span>
-                    <span className="truncate pl-6 text-[11px] text-muted-foreground">{t(TAB_META[entry.tab].labelKey)}</span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        ) : (
-          SETTINGS_SECTIONS.map((section) => (
-            <div key={section.id} className="flex flex-col gap-0.5">
-              <span className="px-2 pb-0.5 pt-3 text-xs font-medium text-muted-foreground">
-                {t(SECTION_LABEL[section.id])}
-              </span>
-              {section.tabs
-                .filter((id) => id !== 'agents' || canSeeAgents)
-                .map((id) => {
-                  const {labelKey, icon: Icon} = TAB_META[id];
+        {(searching || !narrow) && <div className={SETTINGS_RAIL_LIST}>
+          <FluidHover surface="settings" selector="[data-settings-tab]" className={searching ? SETTINGS_RESULT_FILL : undefined}
+            selected={searching ? '#settings-search-listbox [aria-selected="true"]' : undefined} />
+          {searching ? (
+            <div id="settings-search-listbox" className="flex flex-col gap-0.5" role="listbox" aria-label={t('settings.searchPlaceholder')}>
+              {results.length === 0 ? (
+                <p className="px-2 py-3 text-xs text-muted-foreground">{t('settings.searchNoResults')}</p>
+              ) : (
+                results.map((entry, i) => {
+                  const {icon: Icon} = TAB_META[entry.tab];
                   return (
-                    <Button
-                      key={id}
-                      data-settings-tab={id}
-                      data-active={tab === id || undefined}
-                      size="sm"
-                      variant={tab === id ? 'secondary' : 'ghost'}
-                      className={cn('flex justify-start gap-2 px-2 text-sm font-normal', tab === id ? 'hover:bg-secondary' : 'hover:bg-transparent')}
-                      onClick={() => onTabChange(id)}
+                    <button
+                      key={`${entry.tab}:${entry.sectionId}`}
+                      id={`settings-search-opt-${i}`}
+                      data-settings-tab={entry.tab}
+                      type="button"
+                      role="option"
+                      aria-selected={i === activeIndex}
+                      onMouseEnter={() => setActiveIndex(i)}
+                      onClick={() => openResult(entry)}
+                      className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors"
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{t(labelKey)}</span>
-                    </Button>
+                      <span className="flex w-full items-center gap-2">
+                        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate text-sm">{t(entry.labelKey)}</span>
+                      </span>
+                      <span className="truncate pl-6 text-[11px] text-muted-foreground">{t(TAB_META[entry.tab].labelKey)}</span>
+                    </button>
                   );
-                })}
+                })
+              )}
             </div>
-          ))
-        )}
-        <div className="mt-auto">
-          <ProfileChip onClick={() => onTabChange('profile')} />
-        </div>
+          ) : (
+            SETTINGS_SECTIONS.map((section) => (
+              <div key={section.id} className="flex shrink-0 flex-col gap-0.5">
+                <span className="px-2 pb-0.5 pt-2 text-xs font-medium text-muted-foreground">
+                  {t(SECTION_LABEL[section.id])}
+                </span>
+                {section.tabs
+                  .filter(tabVisible)
+                  .map((id) => {
+                    const {labelKey, icon: Icon} = TAB_META[id];
+                    return (
+                      <Button
+                        key={id}
+                        data-settings-tab={id}
+                        data-active={tab === id || undefined}
+                        size="sm"
+                        aria-current={tab === id ? 'page' : undefined}
+                        variant="ghost"
+                        className={cn(SETTINGS_TAB, tab === id && SETTINGS_TAB_ON)}
+                        onClick={() => onTabChange(id)}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{t(labelKey)}</span>
+                      </Button>
+                    );
+                  })}
+              </div>
+            ))
+          )}
+        </div>}
+        {!narrow && <ProfileChip onClick={() => onTabChange('profile')} />}
       </nav>
 
       {/* The panel wrapper carries the tab's screen-level anchor (`settings-<tab>`),
@@ -294,7 +350,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
         <Panel />
       </div>
 
-      <div className="absolute right-3 top-3 flex items-center gap-1">
+      <div className={cn('absolute right-3 top-3 flex items-center gap-1', narrow && SETTINGS_RAIL_CONTROLS)}>
         <IconButton
           aria-label={fullscreen ? t('settings.exitFullscreen') : t('settings.enterFullscreen')}
           title={fullscreen ? t('settings.exitFullscreen') : t('settings.fullscreen')}

@@ -1,6 +1,7 @@
 import React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {DialogOverlay, DialogPortal} from '@/components/ui/dialog';
+import {OVERLAY_MOTION} from '@/components/ui/overlay-motion';
 import {useHud} from '@/providers';
 import {cn} from '@/lib/utils';
 import {type SettingsMode, type SettingsTab} from '@/lib/hud';
@@ -9,8 +10,7 @@ import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
 // Centered, fixed-size card.
 const MODAL_CLS =
-  'left-1/2 top-1/2 h-[600px] max-h-[85vh] w-[calc(100vw-2rem)] max-w-[860px] -translate-x-1/2 -translate-y-1/2 rounded-lg border ' +
-  'data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95';
+  'left-1/2 top-1/2 h-[600px] max-h-[85vh] w-[calc(100vw-2rem)] max-w-[860px] -translate-x-1/2 -translate-y-1/2 rounded-xl border';
 // Edge-to-edge over the whole viewport.
 const FULLSCREEN_CLS = 'inset-0 h-screen w-screen rounded-none';
 
@@ -43,10 +43,14 @@ export default function Settings() {
         <DialogOverlay />
         <DialogPrimitive.Content
           onContextMenu={suppressContextMenu}
+          // An open search takes the first Escape.
+          onEscapeKeyDown={(e) => {
+            if ((e.target as Element | null)?.closest?.('[data-settings-search]')) e.preventDefault();
+          }}
           // Keyframes own entry/exit; transitions only cover opacity/transform between modes.
           className={cn(
-            'fixed z-50 flex overflow-hidden bg-background p-0 shadow-overlay transition-[opacity,transform] duration-(--motion-slow)',
-            'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+            'fixed z-50 flex overflow-hidden bg-background p-0 shadow-overlay duration-(--motion-slow)',
+            OVERLAY_MOTION.dialog,
             mode === 'fullscreen' ? FULLSCREEN_CLS : MODAL_CLS,
           )}
         >

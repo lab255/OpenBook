@@ -80,7 +80,7 @@ export default function GeneralSettings() {
             <span className="text-sm font-medium">{t('general.resetPrefs')}</span>
             <span className="text-xs text-muted-foreground">{t('general.resetPrefsHint')}</span>
           </span>
-          <Button variant="destructive" onClick={() => void resetPreferences()} className="shrink-0">
+          <Button variant="destructive" size="sm" onClick={() => void resetPreferences()} className="shrink-0">
             {t('general.resetPrefsButton')}
           </Button>
         </div>

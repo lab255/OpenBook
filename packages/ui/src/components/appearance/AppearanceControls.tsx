@@ -4,9 +4,8 @@ import {cn} from '@/lib/utils';
 import {useTheme, useTranslation} from '@/providers';
 import {DEFAULT_THEME_ID, themes, type AccentGroup, type Level} from '@/lib/themes';
 import type {TKey} from '@/i18n';
+import {SEGMENT, SEGMENT_OFF, SEGMENT_ON, SEGMENT_TRACK, SWATCH, SWATCH_OFF, SWATCH_ON} from '@/components/settings/settings-app-classes';
 
-const SELECTED_OPTION = 'border-primary bg-primary text-primary-foreground';
-const UNSELECTED_OPTION = 'border-border hover:bg-hover';
 
 /** A compact segmented button row — the shared shape for every appearance knob. */
 export function Segmented<T extends string | number>({
@@ -21,18 +20,17 @@ export function Segmented<T extends string | number>({
   className?: string;
 }) {
   return (
-    <div className={cn('grid grid-cols-[repeat(auto-fit,minmax(0,1fr))] gap-1.5', className)}>
+    <div className={cn(SEGMENT_TRACK, className)}>
       {options.map(({value: v, label, icon: Icon}) => (
         <button
           key={String(v)}
           type="button"
           onClick={() => onChange(v)}
-          className={cn(
-            'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-2 text-sm transition-colors',
-            v === value ? SELECTED_OPTION : UNSELECTED_OPTION,
-          )}
+          aria-pressed={v === value}
+          title={label}
+          className={cn(SEGMENT, v === value ? SEGMENT_ON : SEGMENT_OFF)}
         >
-          {Icon && <Icon className="h-4 w-4" />}
+          {Icon && <Icon className="h-4 w-4 shrink-0" />}
           <span className="truncate">{label}</span>
         </button>
       ))}
@@ -91,10 +89,8 @@ export function AccentPicker({
                     key={theme.id}
                     type="button"
                     onClick={() => onChange(theme.id)}
-                    className={cn(
-                      'flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-sm transition-colors',
-                      active ? SELECTED_OPTION : UNSELECTED_OPTION,
-                    )}
+                    aria-pressed={active}
+                    className={cn(SWATCH, active ? SWATCH_ON : SWATCH_OFF)}
                   >
                     <span
                       className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border"

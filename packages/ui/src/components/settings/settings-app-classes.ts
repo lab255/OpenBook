@@ -1,0 +1,35 @@
+/** Class strings the export viewer never renders. vite.viewer.config.js keeps this
+ *  file out of its Tailwind scan so exported documents don't carry them. */
+
+/** The quiet segmented control: a raised segment on a recessed track. */
+export const SEGMENT_TRACK = 'flex gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
+export const SEGMENT = 'flex h-control-sm min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+/** Forced colours drop fills and shadows, so the segment gets a system outline there. */
+export const SEGMENT_ON = 'bg-background font-medium text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+export const SEGMENT_OFF = 'text-muted-foreground hover:text-foreground';
+
+export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+export const SWATCH_ON = 'border-foreground/50 bg-hover font-medium contrast-more:border-foreground forced-colors:outline-2 forced-colors:outline-[Highlight]';
+export const SWATCH_OFF = 'border-border hover:bg-hover';
+
+export const SETTINGS_RAIL = 'ob-accent-chrome flex w-full shrink-0 flex-col gap-1 bg-sheet-1 px-3 pb-3 pt-3 text-sheet-1-foreground sm:w-[210px]';
+/** Icon buttons on the rail keep its ink on hover, not the page's. */
+export const SETTINGS_RAIL_ICON = 'in-data-[sidebar=accent]:hover:text-sheet-1-foreground';
+/** In the narrow layout the window controls sit on the rail. */
+export const SETTINGS_RAIL_CONTROLS = 'ob-accent-chrome in-data-[sidebar=accent]:[&>button]:hover:text-sheet-1-foreground';
+export const SETTINGS_RAIL_CORNERS = 'rounded-t-xl sm:rounded-l-xl sm:rounded-tr-none';
+/** On the field, not the rail: its ink must not follow a full-accent rail. */
+export const SETTINGS_SEARCH_ICON = 'pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-placeholder-foreground';
+/** The accent ring can't show on a full-accent rail, so fields take the rail's own ink there. */
+export const SETTINGS_RAIL_FIELD = 'bg-background text-foreground in-data-[sidebar=accent]:focus-visible:shadow-[0_0_0_2px_hsl(var(--sheet-1-foreground))]';
+export const SETTINGS_SEARCH_FIELD = `${SETTINGS_RAIL_FIELD} pl-7`;
+/** The travelling fill alone marks the active result. It carries the forced-colours
+ *  outline too, because menuInk.css clears outlines on listbox options there. */
+export const SETTINGS_RESULT_FILL = 'bg-sidebar-selection-wash forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+export const SETTINGS_RAIL_LIST = 'relative isolate -mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 max-sm:max-h-64';
+/** Selection is colour only: a fill and an accent icon, never a weight. The label
+ *  keeps full ink, because accent ink is too weak on the fill without Mix. Light
+ *  needs the stronger wash to show more than hover does; in dark that one can equal
+ *  the hover fill, so dark keeps the plain wash. */
+export const SETTINGS_TAB = 'flex shrink-0 justify-start gap-2 px-2 text-sm font-normal hover:bg-transparent';
+export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash-strong text-sheet-1-foreground hover:bg-sidebar-selection-wash-strong dark:bg-sidebar-selection-wash dark:hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
