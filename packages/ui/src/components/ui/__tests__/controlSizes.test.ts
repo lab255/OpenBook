@@ -63,4 +63,11 @@ describe('touch sizes', () => {
     expect(selectors.length).toBeGreaterThan(0);
     for (const selector of selectors) expect(selector).toMatch(/^html\.ob-app\b/);
   });
+
+  it('grow menu rows, even in a menu opened inside the document', () => {
+    const height = (selector: string) => css.split(`${selector} {`)[1]?.match(/--height-control-sm: (\d+)px/)?.[1];
+    expect(height('html.ob-app :is(.obe-root, .ob-fixed-controls)')).toBe('28');
+    expect(height("html.ob-app :is(.obe-insert-menu, [role='menu'], [role='listbox'])")).toBe('36');
+    expect(css.indexOf('.obe-insert-menu')).toBeGreaterThan(css.indexOf('.obe-root'));
+  });
 });
