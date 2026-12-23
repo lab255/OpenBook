@@ -1,3 +1,21 @@
+## 4.1.0 (2026-12-23)
+
+### 🚀 Features
+
+- **ui:** redesign the command palette, menus and select ([#479](https://github.com/lab255/OpenBook/pull/479))
+- **ui:** unlit create row, word-start keywords and one menu row height ([#480](https://github.com/lab255/OpenBook/pull/480))
+
+### 🩹 Fixes
+
+- **ui:** keep today's field borders in the Mix look ([#478](https://github.com/lab255/OpenBook/pull/478))
+
+### ❤️ Thank You
+
+- Claude Opus 5.5
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+- eliotlim @eliotlim
+
 # 4.0.0 (2026-12-22)
 
 ### 🚀 Features
