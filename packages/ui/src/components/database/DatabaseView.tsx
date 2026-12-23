@@ -58,6 +58,7 @@ import type {TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
+import {TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
@@ -1056,7 +1057,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
 /** Quick-search box: filters the active view's rows across every column. */
 const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
-  <div className="flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
+  <div className={cn('ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border', TOOLBAR.search)}>
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
       ref={inputRef}
@@ -1066,7 +1067,7 @@ const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElemen
         if (e.key === 'Escape') db.setSearch('');
       }}
       placeholder="Search"
-      className="w-36 bg-transparent py-1 text-xs outline-hidden placeholder:text-placeholder-foreground"
+      className={cn('w-36 bg-transparent py-1 text-xs outline-hidden placeholder:text-placeholder-foreground', TOOLBAR.searchInput)}
       aria-label="Search rows"
     />
     {db.search && (
@@ -1088,14 +1089,14 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
     <div className="flex items-center overflow-hidden rounded-md border border-border">
       <button
         onClick={() => void db.addRow()}
-        className="flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        className="ob-compact flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
         <Plus className="h-3.5 w-3.5" /> New
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
-            className="border-l border-border px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="ob-compact flex items-center justify-center border-l border-border px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             aria-label="New from template"
           >
             <ChevronDown className="h-3.5 w-3.5" />
@@ -1219,16 +1220,19 @@ export const Toolbar: React.FC<{
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
   return (
     <div
-      className="mb-2 flex items-center gap-2 overflow-x-auto max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible"
+      className={cn('mb-2 flex items-center gap-2 overflow-x-auto max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
       data-database-toolbar
     >
       {/* Below `sm`, both clusters stay on one horizontally scrollable line so
           the toolbar stays compact instead of wrapping into three rows (62px).
-          Wider layouts retain the existing wrapping. */}
+          Wider windows measure the toolbar itself and give way in steps: see
+          TOOLBAR. */}
       <div className="flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap">
         {db.database!.schema.views.map((v) => {
           const Icon = viewIcon(v.type);
           const active = v.id === view.id;
+          // Icons alone can't tell two views of one type apart, so those keep a name.
+          const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
           if (renamingId === v.id) {
             return (
               <input
@@ -1260,6 +1264,7 @@ export const Toolbar: React.FC<{
                     tab.focus({preventScroll: true});
                   }
                 }}
+                title={v.name}
                 draggable
                 onDoubleClick={() => setRenamingId(v.id)}
                 onDragStart={() => setDragView(v.id)}
@@ -1287,14 +1292,14 @@ export const Toolbar: React.FC<{
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
-                {v.name}
+                <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
               </button>
             </ViewTabContextMenu>
           );
         })}
         <AddViewMenu onAdd={onAddView} />
       </div>
-      <div className="flex shrink-0 items-center gap-1 sm:ml-auto sm:shrink sm:flex-wrap">
+      <div className={cn('flex shrink-0 items-center gap-1 sm:ml-auto', TOOLBAR.tools)}>
         {rowAware && (
           <>
             <NewRowMenu db={db} />
@@ -1313,18 +1318,21 @@ export const Toolbar: React.FC<{
               open={chipEditor === undefined ? undefined : chipEditor === 'sort'}
               onOpenChange={onChipEditorChange ? (open) => onChipEditorChange(open ? 'sort' : null) : undefined}
             />
-            <GroupMenu
-              db={db}
-              view={view}
-              open={chipEditor === undefined ? undefined : chipEditor === 'group'}
-              onOpenChange={onChipEditorChange ? (open) => onChipEditorChange(open ? 'group' : null) : undefined}
-            />
-            <FieldsMenu db={db} view={view} />
+            {/* View options has both of these, so they can fold away. */}
+            <span className={TOOLBAR.fold}>
+              <GroupMenu
+                db={db}
+                view={view}
+                open={chipEditor === undefined ? undefined : chipEditor === 'group'}
+                onOpenChange={onChipEditorChange ? (open) => onChipEditorChange(open ? 'group' : null) : undefined}
+              />
+              <FieldsMenu db={db} view={view} />
+            </span>
           </>
         )}
         <ViewOptionsMenu db={db} view={view} />
         {rowAware && (
-          <span className="px-1 text-xs text-muted-foreground">
+          <span className={cn('px-1 text-xs text-muted-foreground', TOOLBAR.count)}>
             {db.visibleRows.length === db.rows.length
               ? `${db.visibleRows.length} row${db.visibleRows.length === 1 ? '' : 's'}`
               : `${db.visibleRows.length} of ${db.rows.length}`}

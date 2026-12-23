@@ -1,6 +1,6 @@
 import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import {sectionLabel} from './databaseRecipes';
-import React, {useImperativeHandle, useMemo, useState} from 'react';
+import React, {useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {Select} from '@/components/ui/select';
 import {
   ArrowDown,
@@ -96,6 +96,7 @@ import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {cn} from '@/lib/utils';
+import {TOOLBAR} from '@/screens/page-app-classes';
 import {DEFAULT_SWATCH, swatchColor} from './databaseColors';
 import {NEW_PROPERTY_VALUE, setupPropertyInput} from './ViewSetupCard';
 import {canDeleteDatabaseView, type NewPropertyInput, type UseDatabase} from './useDatabase';
@@ -1096,7 +1097,7 @@ export const FilterMenu: React.FC<MenuProps> = ({database, view, onChange, open,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Filter${count > 0 ? ` (${count})` : ''}`}>
+              <button className={cn(iconButtonVariants(), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Filter${count > 0 ? ` (${count})` : ''}`}>
                 <Filter className="h-4 w-4" />
                 {count > 0 && <span className="text-xs tabular-nums">{count}</span>}
               </button>
@@ -1135,7 +1136,7 @@ export const SortMenu: React.FC<MenuProps> = ({database, view, onChange, open, o
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Sort${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
+              <button className={cn(iconButtonVariants(), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Sort${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
                 <ArrowUpDown className="h-4 w-4" />
                 {sorts.length > 0 && <span className="text-xs tabular-nums">{sorts.length}</span>}
               </button>
@@ -1653,8 +1654,8 @@ export const AddViewMenu: React.FC<{onAdd: (type: DatabaseViewType) => void}> = 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="flex items-center gap-1 rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground" aria-label="Add view">
-          <Plus className="h-3.5 w-3.5" />
+        <button className={iconButtonVariants()} aria-label="Add view">
+          <Plus className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -1743,6 +1744,15 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
     setInternalOpen(next);
     onOpenChange?.(next);
   };
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // In a narrow toolbar this button is folded into View options and can't take focus,
+  // but the Group chip still opens the menu here.
+  const returnFocus = (event: Event): void => {
+    const trigger = triggerRef.current;
+    if (!trigger || getComputedStyle(trigger).visibility !== 'hidden') return;
+    event.preventDefault();
+    trigger.closest('[data-database-toolbar]')?.querySelector<HTMLElement>('[data-view-options]')?.focus();
+  };
   if (!GROUPABLE_VIEW_TYPES.has(view.type)) return null;
   const properties = db.database!.schema.properties;
   const createFor = (field: 'groupByPropertyId' | 'subGroupByPropertyId'): void => {
@@ -1756,7 +1766,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
+              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
                 <Layers className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1764,7 +1774,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
           <TooltipContent>{t('database.toolbar.group')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <PopoverContent align="end" className="w-72 space-y-2.5 p-3">
+      <PopoverContent align="end" className="w-72 space-y-2.5 p-3" onCloseAutoFocus={returnFocus}>
         <GroupByPicker
           label="Group by"
           value={view.groupByPropertyId}
@@ -1826,7 +1836,7 @@ export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}), customized && 'text-foreground')} aria-label="Fields">
+              <button className={cn(iconButtonVariants(), customized && 'text-foreground')} aria-label="Fields">
                 <Eye className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1936,8 +1946,9 @@ export const ViewOptionsMenu: React.FC<{
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants({size: 'sm'}))} aria-label="View options">
-                <Settings2 className="h-4 w-4" />
+              <button className={cn(iconButtonVariants())} data-view-options aria-label="View options">
+                <Settings2 className={cn('h-4 w-4', TOOLBAR.optionsIcon)} />
+                <MoreHorizontal className={cn('h-4 w-4', TOOLBAR.moreIcon)} aria-hidden />
               </button>
             </PopoverTrigger>
           </TooltipTrigger>

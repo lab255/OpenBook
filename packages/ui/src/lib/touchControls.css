@@ -5,9 +5,36 @@
   html.ob-app :is(.ob-compact, [data-sidebar-page-row]) { min-height: var(--height-control-sm); }
   html.ob-app .ob-compact { min-width: var(--height-control-sm); }
 
-  /* These keep 28px: the document must match its export, menus set their own row
-     height, and window tabs have to fit a 38px titlebar. */
-  html.ob-app :is(.obe-root, .obe-insert-menu, [role='menu'], [role='listbox'], .ob-fixed-controls) {
-    --height-control-sm: 28px;
+  /* These keep 28px: the document must match its export, and window tabs have to
+     fit a 38px titlebar. */
+  html.ob-app :is(.obe-root, .ob-fixed-controls) { --height-control-sm: 28px; }
+
+  /* Menus and pickers float over the document and are never exported, so they grow
+     even when they open inside it. */
+  html.ob-app :is(.obe-insert-menu, [role='menu'], [role='listbox']) { --height-control-sm: 36px; }
+
+  /* A glyph that has to stay small, such as an arrow in a line of text, takes taps
+     from the 36px around it. */
+  html.ob-app .ob-hit { position: relative; }
+  html.ob-app .ob-hit::before {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 18px) auto auto calc(50% - 18px);
+    width: 36px;
+    height: 36px;
   }
+
+  /* The tab strip clips what leaves it, so New tab fills the strip instead. */
+  html.ob-app .ob-tab-add {
+    min-width: 36px;
+    height: 36px;
+    margin-bottom: 0;
+    justify-content: center;
+  }
+}
+
+/* Taller rows can make a submenu longer than a phone screen. */
+html.ob-app [data-radix-popper-content-wrapper] > [role='menu'] {
+  max-height: var(--radix-popper-available-height);
+  overflow-y: auto;
 }

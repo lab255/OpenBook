@@ -2,7 +2,7 @@ import {House} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {useNavigation, useTranslation} from '@/providers';
 import {HOME_PAGE_ID} from '@/lib/homePage';
-import {SIDEBAR_ACTIVE, SIDEBAR_HOVER} from '@/lib/sidebarStyles';
+import {SIDEBAR_HOVER, SIDEBAR_SELECTED_ROW} from '@/lib/sidebarStyles';
 import {cn} from '@/lib/utils';
 
 /** Sidebar launcher for the Home view — the library's new-tab page. */
@@ -15,9 +15,9 @@ export default function HomeButton() {
       variant="ghost"
       size="sm"
       className={cn(
-        'flex grow justify-start gap-2 px-2 text-sm text-muted-foreground',
+        'relative flex grow justify-start gap-2 px-2 text-sm text-muted-foreground',
         SIDEBAR_HOVER,
-        selected && SIDEBAR_ACTIVE,
+        selected && SIDEBAR_SELECTED_ROW,
       )}
       onClick={() => selectPageInPane(HOME_PAGE_ID, 'primary')}
     >
