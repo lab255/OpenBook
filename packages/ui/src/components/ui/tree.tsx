@@ -312,6 +312,11 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
     },
     [ref],
   );
+  // Opening a page from search, Suggested or a link can select a row that is
+  // scrolled away. Move the list only as far as it takes to show it.
+  React.useEffect(() => {
+    if (isSelected) rowRef.current?.scrollIntoView?.({block: "nearest"});
+  }, [isSelected]);
   const openMenu = React.useCallback(() => {
     const el = rowRef.current;
     if (!el) return;

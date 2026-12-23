@@ -104,6 +104,17 @@ describe('selected sidebar page rows', () => {
     expectPersistentSelection(screen.getByText('Suggested page').parentElement!);
   });
 
+  it('brings the current page into view in the tree', () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const data = [{id: 'first', name: 'First page'}, {id: 'last', name: 'Last page'}];
+    const {rerender} = render(<Tree data={data} selectedItemId="first" />);
+    scrollIntoView.mockClear();
+    rerender(<Tree data={data} selectedItemId="last" />);
+    expect(scrollIntoView.mock.contexts).toEqual([screen.getByText('Last page').closest('[role=treeitem]')]);
+    expect(scrollIntoView).toHaveBeenCalledWith({block: 'nearest'});
+  });
+
   it('keeps the tree row strong on hover and adds a metric-free rail', () => {
     render(<Tree data={[{id: 'selected', name: 'Tree page'}]} selectedItemId="selected" />);
 
