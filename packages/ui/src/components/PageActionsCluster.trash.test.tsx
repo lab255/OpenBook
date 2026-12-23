@@ -32,3 +32,11 @@ test('Share holds its place until the server says whether it can share', () => {
   view.rerender(<PageActionsCluster pageId="page" />);
   expect(share()).toBeNull();
 });
+test('the save status sits left of every button, so none moves when it appears', () => {
+  setPageSaveStatus('trash-status', 'saved');
+  render(<PageActionsCluster pageId="trash-status"><button>Split view</button></PageActionsCluster>);
+  const status = screen.getByText('page.saved');
+  for (const button of screen.getAllByRole('button')) {
+    expect(status.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});

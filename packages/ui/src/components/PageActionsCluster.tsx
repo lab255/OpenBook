@@ -1,7 +1,7 @@
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
 import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {Globe, Link2, Presentation, Share2, Star} from 'lucide-react';
 import {useForwarding, useHud, useNavigation, useTranslation} from '@/providers';
 import {useData} from '@/data';
@@ -31,8 +31,11 @@ const STATUS_LABEL: Record<string, TKey | ''> = {
  * a favourite star, then the "…" actions menu. It acts on the given
  * {@link pageId}, so the nav bar mounts one for the primary page and the split
  * pane mounts its own for the right pane — each owns its page's actions.
+ *
+ * The save status and the published globe come and go, so they sit left of every
+ * button, including the ones passed as `children`; nothing moves when they appear.
  */
-export default function PageActionsCluster({pageId}: {pageId: string | null}) {
+export default function PageActionsCluster({pageId, children}: {pageId: string | null; children?: ReactNode}) {
   const {t} = useTranslation();
   const {pages} = useNavigation();
   const {setHud} = useHud();
@@ -78,6 +81,12 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
         <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
         <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
       </>}
+      {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
+          renders (and only fetches) while the library is actually published; a
+          click opens the Share dialog, where the page can be unpublished or its
+          audience changed. */}
+      {actionable && sharing.supported && <PagePublishIndicator pageId={targetPageId!} />}
+      {children}
       {/* Present (IA-8): a visible one-click way into the slide deck — it was
           buried in the "…" submenu + palette. Click = full-screen deck (the
           primary action); the presenter console stays in the "…" ▸ Present
@@ -96,11 +105,6 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
           <Presentation className="h-4 w-4" />
         </IconButton>
       )}
-      {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
-          renders (and only fetches) while the library is actually published; a
-          click opens the Share dialog, where the page can be unpublished or its
-          audience changed. */}
-      {actionable && sharing.supported && <PagePublishIndicator pageId={targetPageId!} />}
       {/* The server's answer arrives after the page. The button holds its place
           until then, so the others don't move. */}
       {actionable && sharing.supported !== false && (

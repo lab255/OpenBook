@@ -15,8 +15,9 @@
 - Page header buttons are `IconButton`s at 28px, or 36px on touch.
 - The Customise and Review glyphs line up with the title's left edge.
 - Header actions arrive together with the page. Share holds its place, disabled, until the server says whether it can share, so nothing moves on load.
+- The save status and the published-page globe sit left of every header button, so no button moves when they appear.
 - The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
-- On a phone the header shows a save status only when saving fails. "Saved" pushed the page title and Back out of the bar. Screen readers still hear it.
+- On a phone, or when the header is narrower than 32rem beside a split, it shows a save status only when saving fails. "Saved" pushed the page title and Back out of the bar. Screen readers still hear it.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row.
 

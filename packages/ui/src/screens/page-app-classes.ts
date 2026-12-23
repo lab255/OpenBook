@@ -11,9 +11,10 @@ export const HEADER_TOOLS = '-ml-1.5 pointer-coarse:-ml-2.5';
 export const CRUMB_BAR = '@container min-w-20 flex-1';
 export const CRUMB_WIDE = 'hidden @md:flex';
 
-/** On a phone the title and Back need this room, so only a failed save is written out.
- *  Screen readers still hear the rest. */
-export const SAVE_PROGRESS = 'max-sm:sr-only';
+/** On a phone, or beside a split, the title and Back need this room, so only a failed
+ *  save is written out. Screen readers still hear the rest. */
+export const HEADER_BAR = '@container/header';
+export const SAVE_PROGRESS = 'max-sm:sr-only @max-lg/header:sr-only';
 
 /** Which actions a page has isn't known until it is, so they all arrive with it. */
 export const HEADER_ACTIONS_WAITING = 'invisible';

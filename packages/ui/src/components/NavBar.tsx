@@ -4,7 +4,7 @@ import BreadcrumbCluster from '@/components/BreadcrumbCluster';
 import PageActionsCluster from '@/components/PageActionsCluster';
 import WindowActionsCluster from '@/components/WindowActionsCluster';
 import {useNavigation} from '@/providers';
-import {HEADER_ACTIONS_WAITING} from '@/screens/page-app-classes';
+import {HEADER_ACTIONS_WAITING, HEADER_BAR} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
 
 export default function NavBar() {
@@ -15,15 +15,16 @@ export default function NavBar() {
   const {inWindowTabs, panes, currentPageId} = useNavigation();
   const primaryPageId = panes[0]?.pageId ?? currentPageId;
   return (
-    <nav className="sticky top-0 z-overlay flex h-12 items-center justify-between gap-2 border-b border-border bg-background/80 px-2 backdrop-blur-md print:hidden">
+    <nav className={cn('sticky top-0 z-overlay flex h-12 items-center justify-between gap-2 border-b border-border bg-background/80 px-2 backdrop-blur-md print:hidden', HEADER_BAR)}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {!inWindowTabs && <SideNavToggle />}
         {!inWindowTabs && <BackForwardCluster />}
         <BreadcrumbCluster />
       </div>
       <div className={cn('flex items-center gap-1', primaryPageId === null && HEADER_ACTIONS_WAITING)}>
-        <WindowActionsCluster />
-        <PageActionsCluster pageId={primaryPageId} />
+        <PageActionsCluster pageId={primaryPageId}>
+          <WindowActionsCluster />
+        </PageActionsCluster>
       </div>
     </nav>
   );
