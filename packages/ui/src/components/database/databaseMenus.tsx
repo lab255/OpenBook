@@ -93,6 +93,7 @@ import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {cn} from '@/lib/utils';
+import {TOOLBAR} from '@/screens/page-app-classes';
 import {DEFAULT_SWATCH, swatchColor} from './databaseColors';
 import {NEW_PROPERTY_VALUE, setupPropertyInput} from './ViewSetupCard';
 import {canDeleteDatabaseView, type NewPropertyInput, type UseDatabase} from './useDatabase';
@@ -1940,7 +1941,8 @@ export const ViewOptionsMenu: React.FC<{
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
               <button className={cn(iconButtonVariants())} aria-label="View options">
-                <Settings2 className="h-4 w-4" />
+                <Settings2 className={cn('h-4 w-4', TOOLBAR.optionsIcon)} />
+                <MoreHorizontal className={cn('h-4 w-4', TOOLBAR.moreIcon)} aria-hidden />
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
