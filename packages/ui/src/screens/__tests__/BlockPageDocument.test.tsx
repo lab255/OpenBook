@@ -692,28 +692,45 @@ it.each([false,true])('H2 EditorJS replacement cannot be erased by a delayed res
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
-  let event!:(p:typeof page)=>void,release!:(p:typeof page)=>void,committed:typeof page|undefined;
+  let event!:(p:typeof page)=>void;
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  let committed = false;
   client.getPage=vi.fn(async()=>page);client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
-  const save=vi.fn(async input=>{const result=await store.upsertPage(input);page=result;committed=result;return new Promise<typeof page>(resolve=>{release=resolve;});});client.savePage=save;
+  // Delay only the first response. The replacement edit and any departure
+  // save must finish normally so disconnect can drain them.
+  const persist: DataClient['savePage'] = async input => {
+    page = await store.upsertPage(input);
+    return page;
+  };
+  const save = vi.fn(persist).mockImplementationOnce(async input => {
+    const result = await persist(input);
+    committed = true;
+    await response;
+    return result;
+  });
+  client.savePage = save;
   const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
   try{
     await waitFor(()=>expect(loadedDoc).not.toBeNull());const original=loadedDoc!;
     act(()=>blockText(findBlock(original,'p')!.block)!.insert(4,' TYPING'));
-    await waitFor(()=>expect(committed).toBeDefined());
-    if(!eventFirst){await act(async()=>release(committed!));await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));}
+    await waitFor(()=>expect(committed).toBe(true));
+    if(!eventFirst){await act(async()=>release());await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));}
     page=await store.upsertPage({id:page.id,data:{...emptySnapshot(),editorjs:{blocks:[{id:'tool',type:'paragraph',data:{text:'TOOL WRITE'}}]}}});
     act(()=>event(page));
-    if(eventFirst){await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));await act(async()=>release(committed!));}
+    if(eventFirst){await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));await act(async()=>release());}
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
     expect(loadedDoc).not.toBe(original);expect(registeredActions?.conflict).toBeUndefined();
     act(()=>{
       const blocks=loadedDoc!.getArray<import('yjs').Map<unknown>>('blocks');
       (blocks.get(0).get('text') as import('yjs').Text).insert(0,'KEY ');
     });
-    await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));expect(client.getPage).toHaveBeenCalledTimes(2);
+    await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
+    expect(client.getPage).toHaveBeenCalledTimes(2);
     const current=(await new PageStore(db).getPage(page.id))!;
-    expect(JSON.stringify(current.data)).toContain('TOOL WRITE');
-  }finally{if(committed&&release)release(committed);await disconnectSaves(() => view.unmount());await db.close();}
+    expect(JSON.stringify(current.data)).toContain('KEY TOOL WRITE');
+  }finally{release();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each(['not base64!',btoa('not a Yjs update')])('H2 a successful corrupt-binary reseed does not conflict with its own response: %s',async corrupt=>{
