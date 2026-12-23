@@ -1,6 +1,3 @@
-import {rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   FORM_SUBMISSION_PROPERTY_ID,
@@ -35,7 +32,6 @@ const ISS = 'https://account.book.pub';
 
 let store: PageStore;
 let db: PgliteDb;
-let dir: string;
 let seq = 0;
 let kp: IdentityKeypair;
 let jwks: Jwks;
@@ -69,9 +65,7 @@ const identityFor = (sub: string, over: Partial<IdentityClaims> = {}): Promise<s
 
 beforeEach(async () => {
   seq += 1;
-  dir = join(tmpdir(), `ob-form-submit-${process.pid}-${seq}`);
-  rmSync(dir, {recursive: true, force: true});
-  db = await PgliteDb.create(dir);
+  db = await PgliteDb.create('memory://');
   store = new PageStore(db);
   await store.migrate();
   kp = await mintIdentityKeypair('form-k1');
@@ -86,7 +80,6 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await store.close();
-  rmSync(dir, {recursive: true, force: true});
 });
 
 const app = (options: AppOptions = {}) => createApp(store, undefined, new PageHub(), {

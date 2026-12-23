@@ -1,9 +1,9 @@
 import {expect, test} from 'vitest';
 import {runMoveFuzz, runOnlineIdentityFuzz} from '@book.dev/ui/verification';
 import {docToBlocksJSON} from './collabPersist';
-test('Q5 client and server projections agree across 3000 move fuzz seeds including tables and reloads', async () => {
-  await runMoveFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json));
-}, 120_000);
+test.each(Array.from({length: 30}, (_, i) => 1 + i * 100))(
+  'Q5 client and server projections agree including tables and reloads, 100 seeds from %i',
+  start => runMoveFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json), 100, true, start), 120_000);
 
 test('Q5 legacy duplicate tables retain both grids with the same client/server identities', async () => {
   const {createSeededDoc, rootBlocks, docToJSON, blockChildren} = await import('@book.dev/ui/verification');
@@ -20,4 +20,6 @@ test('Q5 legacy duplicate tables retain both grids with the same client/server i
   } finally { doc.destroy(); }
 });
 
-test('R5 online identity lifecycle across all client orderings projects equally on server, every replica and reload', () => runOnlineIdentityFuzz((doc,json)=>expect(docToBlocksJSON(doc)).toEqual(json)),300_000);
+test.each(Array.from({length: 30}, (_, i) => 1 + i * 10))(
+  'R5 online identity projects equally on server, every replica and reload, 10 seeds from %i',
+  start => runOnlineIdentityFuzz((doc, json) => expect(docToBlocksJSON(doc)).toEqual(json), 10, start), 300_000);

@@ -1,15 +1,26 @@
 import {expect, test} from 'vitest';
-import {blockText, findBlock} from '../model';
-import {create, operations, type Op} from './blockFixtures';
+import {blockText, createSeededDoc, findBlock} from '../model';
+import {operations, type Op} from './blockFixtures';
 import {replay, schedules} from './replicaHarness';
 
-test('C1/C2 three replicas, two writers insert at the same character offset: all 80 schedules', () => {
-  const all = schedules<Op>([['text'], ['text'], []]);
-  expect(all).toHaveLength(80);
-  for (const schedule of all) {
-    replay({schedule, replicas: 3, create,
-      local: (doc, op, r) => { operations[op](doc, r); },
-      check: docs => docs.forEach(doc => expect(blockText(findBlock(doc, 'a')!.block)!.toString()).toBe('a!!bc')),
-    });
-  }
-});
+const all = schedules<Op>([['text'], ['text'], []]);
+
+test.each(Array.from({length: 8}, (_, i) => i * 10))(
+  'C1/C2 three replicas, two writers insert at the same character offset: ten schedules starting at %i',
+  start => {
+    expect(all).toHaveLength(80);
+    for (const schedule of all.slice(start, start + 10)) {
+      replay({schedule, replicas: 3,
+        // Only the paragraph participates in this text schedule. The full
+        // table/toggle fixture is exercised by the structural schedules.
+        create: replica => {
+          const doc = createSeededDoc([{id: 'a', type: 'paragraph', text: 'abc'}]);
+          doc.clientID = replica + 10;
+          return doc;
+        },
+        local: (doc, op, r) => { operations[op](doc, r); },
+        check: docs => docs.forEach(doc => expect(blockText(findBlock(doc, 'a')!.block)!.toString()).toBe('a!!bc')),
+      });
+    }
+  },
+);
