@@ -209,6 +209,82 @@ describe('AI transcription settings', () => {
 
 });
 
+describe('default engine', () => {
+  const engine = (name: string) => screen.getByRole('radio', {name}) as HTMLInputElement;
+  /** Holds each save until the test settles it. */
+  const hold = ({aiSetConfig}: ReturnType<typeof setup>) => {
+    const persist = aiSetConfig.getMockImplementation()!;
+    const settle: Array<(error?: string) => void> = [];
+    aiSetConfig.mockImplementation((next) => new Promise((resolve, reject) => {
+      settle.push((error) => (error ? reject(new Error(error)) : resolve(persist(next))));
+    }));
+    return settle;
+  };
+
+  it('saves the last engine chosen during a save, and shows it all along', async () => {
+    const view = setup();
+    const settle = hold(view);
+    await section();
+    fireEvent.click(engine('Off'));
+    expect(engine('Off').checked).toBe(true);
+    fireEvent.click(engine('MLX (Apple Silicon)'));
+    fireEvent.click(engine('Built-in (llama.cpp)'));
+    expect(engine('Built-in (llama.cpp)').checked).toBe(true);
+    expect(view.aiSetConfig).toHaveBeenCalledTimes(1);
+
+    settle[0]();
+    await waitFor(() => expect(view.aiSetConfig).toHaveBeenCalledTimes(2));
+    expect(engine('Built-in (llama.cpp)').checked).toBe(true);
+    expect(view.aiSetConfig.mock.lastCall?.[0].provider).toBe('llama');
+    settle[1]();
+    await waitFor(() => expect(screen.getByRole('radiogroup').getAttribute('aria-busy')).not.toBe('true'));
+    expect(engine('Built-in (llama.cpp)').checked).toBe(true);
+    expect(view.aiSetConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes back to the engine in use when the last choice fails', async () => {
+    const view = setup();
+    const settle = hold(view);
+    await section();
+    fireEvent.click(engine('Off'));
+    fireEvent.click(engine('Built-in (llama.cpp)'));
+    settle[0]();
+    await waitFor(() => expect(settle).toHaveLength(2));
+    settle[1]('Rejected');
+    expect((await screen.findByRole('alert')).textContent).toBe('Rejected');
+    // The first save went through.
+    expect(engine('Off').checked).toBe(true);
+    expect(view.aiSetConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an engine chosen while a field saves, even if that save fails', async () => {
+    const view = setup({...chat, transcription: cloud});
+    const settle = hold(view);
+    const {audio} = await section();
+    const url = audio.getByLabelText('Server URL');
+    fireEvent.change(url, {target: {value: 'ftp://bad.example'}});
+    fireEvent.blur(url);
+    fireEvent.click(engine('Off'));
+    settle[0]('Bad URL');
+    await waitFor(() => expect(settle).toHaveLength(2));
+    // Built on what the server has, not on the rejected edit.
+    expect(view.aiSetConfig.mock.lastCall?.[0]).toEqual({...chat, provider: 'off', transcription: cloud});
+    settle[1]();
+    await waitFor(() => expect(screen.getByRole('radiogroup').getAttribute('aria-busy')).not.toBe('true'));
+    expect(engine('Off').checked).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe('Bad URL');
+  });
+
+  it('shows the saved engine when it cannot be read back', async () => {
+    const view = setup();
+    await section();
+    view.aiStatus.mockRejectedValueOnce(new Error('Status unavailable'));
+    fireEvent.click(engine('Off'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Status unavailable');
+    expect(engine('Off').checked).toBe(true);
+  });
+});
+
 const fresh: NonNullable<AiStatus['transcription']> = {
   model: 'base', modelPresent: false, runtimeAvailable: false, ready: false, downloadUrl: 'https://example.com/base.bin',
   runtime: {target: 'fixture', tools: {'whisper-cli': {status: 'missing'}, ffmpeg: {status: 'missing'}}},

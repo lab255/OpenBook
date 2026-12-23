@@ -49,6 +49,9 @@ export default function AiSettings() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const saving = useRef(false);
+  // The engine picked but not saved yet. The ref is for the save loop, the state is shown.
+  const chosenEngine = useRef<AiProvider | null>(null);
+  const [shownEngine, setShownEngine] = useState<AiProvider | null>(null);
   const lastGoodConfig = useRef<AiConfig | null>(null);
   const transcriptionPicker = useRef<HTMLButtonElement>(null);
   const [indexing, setIndexing] = useState(false);
@@ -102,23 +105,51 @@ export default function AiSettings() {
     saving.current = true;
     setBusy(true);
     setSaveError(null);
-    try {
-      await client.aiSetConfig(config);
-      // Re-read the redacted config: neither new keys nor explicit-clear nulls
-      // should be replayed by a later save in the other settings section.
-      const next = await client.aiStatus();
-      lastGoodConfig.current = normalize(next.config);
-      setStatus(next);
-      setDraft(lastGoodConfig.current);
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
+    let next: AiConfig | null = config;
+    while (next) {
+      const saved: AiConfig = next;
+      const engine = chosenEngine.current;
+      let accepted = false;
+      let confirmed = false;
+      let failure: string | null = null;
+      try {
+        await client.aiSetConfig(saved);
+        accepted = true;
+        // Re-read the redacted config: neither new keys nor explicit-clear nulls
+        // should be replayed by a later save in the other settings section.
+        const latest = await client.aiStatus();
+        confirmed = true;
+        lastGoodConfig.current = normalize(latest.config);
+        setStatus(latest);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error);
+        // The save went through but couldn't be read back: the engine is the one part
+        // we know, and it carries no key.
+        if (accepted && lastGoodConfig.current) lastGoodConfig.current = {...lastGoodConfig.current, provider: saved.provider};
+      }
       // Roll back rejected edits and scrub typed keys even when the post-save
       // status read fails. Only server-redacted, last-known-good state survives.
-      setDraft(lastGoodConfig.current);
-    } finally {
-      saving.current = false;
-      setBusy(false);
+      const truth: AiConfig | null = lastGoodConfig.current;
+      setDraft(truth);
+      // An engine chosen during this save goes next, on top of what the server now has.
+      // Without that (saved but not read back), sending it could undo the save.
+      const newer = chosenEngine.current === engine ? null : chosenEngine.current;
+      next = newer && truth && newer !== truth.provider && (confirmed || !accepted) ? {...truth, provider: newer} : null;
+      // A rejected engine that has since been replaced is no longer worth reporting.
+      if (failure && !(engine && newer && !accepted)) setSaveError(failure);
     }
+    chosenEngine.current = null;
+    setShownEngine(null);
+    saving.current = false;
+    setBusy(false);
+  };
+
+  /** Shown at once and saved now, or after the save in progress. The last choice wins. */
+  const chooseEngine = (engine: AiProvider) => {
+    if (!draft) return;
+    chosenEngine.current = engine;
+    setShownEngine(engine);
+    void apply({...draft, provider: engine});
   };
 
   if (!draft) {
@@ -362,8 +393,8 @@ export default function AiSettings() {
         <RadioCards
           label={t('ai.providerLabel')}
           options={providers.map((p) => ({value: p.id, label: p.label, hint: p.hint}))}
-          value={provider}
-          onChange={(id) => void apply({...draft, provider: id})}
+          value={shownEngine ?? provider}
+          onChange={chooseEngine}
           busy={busy}
         />
 
