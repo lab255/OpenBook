@@ -11,6 +11,7 @@ import {
 import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
 import AppearanceSettings from '@/components/AppearanceSettings';
 import GeneralSettings from '@/components/GeneralSettings';
@@ -265,8 +266,9 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
                       key={id}
                       data-settings-tab={id}
                       data-active={tab === id || undefined}
+                      size="sm"
                       variant={tab === id ? 'secondary' : 'ghost'}
-                      className={cn('flex h-7 justify-start px-2 font-normal', tab === id ? 'hover:bg-secondary' : 'hover:bg-transparent')}
+                      className={cn('flex justify-start gap-2 px-2 text-sm font-normal', tab === id ? 'hover:bg-secondary' : 'hover:bg-transparent')}
                       onClick={() => onTabChange(id)}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
@@ -293,26 +295,20 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
       </div>
 
       <div className="absolute right-3 top-3 flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
+        <IconButton
           aria-label={fullscreen ? t('settings.exitFullscreen') : t('settings.enterFullscreen')}
           title={fullscreen ? t('settings.exitFullscreen') : t('settings.fullscreen')}
           onClick={() => onModeChange(fullscreen ? 'modal' : 'fullscreen')}
         >
           {fullscreen ? <ExitFullScreenIcon className="h-4 w-4" /> : <EnterFullScreenIcon className="h-4 w-4" />}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
+        </IconButton>
+        <IconButton
           aria-label={t('settings.closeSettings')}
           title={t('common.close')}
           onClick={onClose}
         >
           <Cross2Icon className="h-4 w-4" />
-        </Button>
+        </IconButton>
       </div>
     </div>
   );

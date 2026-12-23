@@ -60,12 +60,20 @@ const APP_ONLY_CLASSES = [
   "components/MovePageDialog.tsx",
   "components/LibrarySelectMenu.tsx",
 ];
+/** Utilities the app has stopped using but the viewer still ships. Exports keep
+ *  their exact bytes until the export mirror work rules on them. */
+const PINNED_CLASSES = ["md:w-8"];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",
   enforce: "pre",
   transform(code, id) {
     if (!id.endsWith("/src/index.css")) return;
-    return {code: code + APP_ONLY_CLASSES.map((file) => `\n@source not "./${file}";`).join(""), map: null};
+    return {
+      code: code
+        + APP_ONLY_CLASSES.map((file) => `\n@source not "./${file}";`).join("")
+        + PINNED_CLASSES.map((name) => `\n@source inline("${name}");`).join(""),
+      map: null,
+    };
   },
 });
 

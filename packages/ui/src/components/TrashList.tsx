@@ -1,6 +1,6 @@
 import type {PageMeta} from '@book.dev/sdk';
 import {Database, FileText, RotateCcw, Trash2} from 'lucide-react';
-import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {useTranslation} from '@/providers';
 import {t as bareT} from '@/i18n';
@@ -62,28 +62,23 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
                 <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{displayName(item.name)}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(item.deletedAt, locale)}</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 shrink-0"
+                <IconButton
                   disabled={disabled}
                   onClick={() => void restore(item.id)}
                   aria-label={t('trash.restoreItem', {page: displayName(item.name)})}
                   title={t('trash.restore')}
                 >
                   <RotateCcw className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 shrink-0 text-destructive hover:text-destructive"
+                </IconButton>
+                <IconButton
+                  className="text-destructive hover:text-destructive"
                   disabled={disabled}
                   onClick={() => void purge(item)}
                   aria-label={t('trash.purgeItem', {page: displayName(item.name)})}
                   title={t('trash.deleteForever')}
                 >
                   <Trash2 className="h-4 w-4" />
-                </Button>
+                </IconButton>
               </li>
             </ContextMenuTrigger>
             <ContextMenuContent className={MENU_WIDTH_SM}>

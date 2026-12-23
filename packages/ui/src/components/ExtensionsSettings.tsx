@@ -12,6 +12,7 @@ import {
 } from '@book.dev/sdk';
 import {SettingsScreen, SettingsSection} from '@/components/settings/primitives';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {EmptyState} from '@/components/ui/empty-state';
 import {Input} from '@/components/ui/input';
@@ -327,15 +328,13 @@ const StoreSection: React.FC<{
                   </p>
                 )}
               </div>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+              <IconButton
+                className="text-muted-foreground hover:text-destructive"
                 aria-label={t('extensions.storeRemove', {name: store.name})}
                 onClick={() => removeStore(store.baseUrl)}
               >
                 <X className="h-4 w-4" />
-              </Button>
+              </IconButton>
             </div>
           ))}
         </div>
@@ -633,15 +632,13 @@ const TrustedRegistries: React.FC = () => {
                 <p className="truncate font-mono text-[11px] text-muted-foreground/70">{registry.publicKey}</p>
               </div>
               {!builtIn && (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                <IconButton
+                  className="text-muted-foreground hover:text-destructive"
                   aria-label={t('extensions.removeRegistry', {name: registry.name})}
                   onClick={() => remove(registry.publicKey)}
                 >
                   <X className="h-4 w-4" />
-                </Button>
+                </IconButton>
               )}
             </div>
           );
@@ -779,15 +776,13 @@ const ExtensionCard: React.FC<{
           aria-label={t('extensions.enable', {name: m.name})}
           onCheckedChange={(v) => onEnabled(m.id, v)}
         />
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+        <IconButton
+          className="text-muted-foreground hover:text-destructive"
           aria-label={t('extensions.remove', {name: m.name})}
           onClick={() => onRemove(m.id)}
         >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
+          <Trash2 className="h-4 w-4" />
+        </IconButton>
       </div>
     </div>
   );

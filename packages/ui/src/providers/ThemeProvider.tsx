@@ -15,6 +15,7 @@ import ableControls from '@/lib/ableControls.css?raw';
 import mixFields from '@/lib/mixFields.css?raw';
 import ableFields from '@/lib/ableFields.css?raw';
 import menuInk from '@/lib/menuInk.css?raw';
+import touchControls from '@/lib/touchControls.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 
@@ -173,7 +174,7 @@ export function ThemeProvider({
   // of ours would be the first thing to differ when the browser hydrates them.
   React.useInsertionEffect(() => {
     const sheet = document.createElement('style');
-    sheet.textContent = menuInk;
+    sheet.textContent = menuInk + touchControls;
     document.head.append(sheet);
     return () => sheet.remove();
   }, []);

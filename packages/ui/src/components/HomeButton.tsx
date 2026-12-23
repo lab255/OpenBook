@@ -13,8 +13,9 @@ export default function HomeButton() {
   return (
     <Button
       variant="ghost"
+      size="sm"
       className={cn(
-        'flex h-7 grow justify-start px-2 text-muted-foreground',
+        'flex grow justify-start gap-2 px-2 text-sm text-muted-foreground',
         SIDEBAR_HOVER,
         selected && SIDEBAR_ACTIVE,
       )}

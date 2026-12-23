@@ -22,7 +22,9 @@ const iconButtonVariants = cva(
         // height cannot absorb the canonical 24px control without growing.
         inline: "h-5 w-5 p-0.5", // 20px
         sm: "p-1",     // ~24px — sidebar / inline toolbars
-        md: "p-1.5",   // ~28px — page actions / headers
+        // ~28px — page actions / headers. `ob-compact` lets touchControls.css grow it
+        // in the app; the viewer keeps its own string.
+        md: __OB_SAFE_EXPORT_VIEWER__ ? "p-1.5" : "p-1.5 ob-compact",
       },
     },
     defaultVariants: {size: "md"},
