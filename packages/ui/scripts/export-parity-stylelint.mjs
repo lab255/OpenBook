@@ -9,9 +9,9 @@ const mirrored = new Set(['--motion-fast', '--motion-base', '--motion-slow', '--
 const tokens = postcss.parse(readFileSync(new URL('../src/export/exportTokens.css', import.meta.url), 'utf8'));
 tokens.walkDecls(/^--/, decl => mirrored.add(decl.prop));
 
-// Tailwind resolves theme() and --theme() at build time, including in
+// Tailwind resolves theme(), --theme() and --spacing() at build time, including in
 // @media parameters. Keep the dependency visible through plain aliases.
-const themeLookup = /\btheme\s*\(/;
+const themeLookup = /(?:\btheme|--spacing)\s*\(/;
 const variables = value => [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map(match => match[1]);
 const tailwindNamespace = /^--(?:tw-|color-|font-|text-|tracking-|leading-|breakpoint-|container-|spacing(?:-|$)|radius-|shadow-|inset-shadow-|drop-shadow-|blur-|perspective-|aspect-|ease-|animate-|default-)/;
 function inside(node, predicate) {

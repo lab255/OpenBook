@@ -144,6 +144,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ['packages/web/src/pages/_app.tsx'],
+    rules: {
+      'no-restricted-imports': ['error', {paths: [{
+        name: '@book.dev/ui',
+        message: 'Import UI in the page or its AppShell. Turbopack duplicates the bundle across _app and page entries.',
+      }]}],
+    },
+  },
+  {
     // Structural workspace isolation for the Playwright e2e suite (OB-223):
     // forbid the manual name-collision workarounds and require specs that seed
     // hardcoded page/row names to opt into the per-test `freshWorkspace` reset.
