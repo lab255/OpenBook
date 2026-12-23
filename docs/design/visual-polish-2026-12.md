@@ -23,7 +23,7 @@
 - Header actions arrive together with the page. Share is there before the server says whether it can share, and works like Share in the "…" menu, so nothing moves on load.
 - The save status and the published-page globe sit left of every header button, so no button moves when they appear.
 - The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
-- When the header is narrower than 32rem, on a phone or beside a split, "Saving" and "Saved" are only spoken by screen readers. A failed save, a page in the trash or a conflict has to be read, so below 56rem it gets its own line under the header.
+- When the header is narrower than 32rem, on a phone or beside a split, "Saving" and "Saved" are only spoken by screen readers. A failed save shows as a red icon in place of Present, which is also in "…". Its menu gives the message and any actions, and both stay until a save succeeds, not blinking with each retry. The longer trash and conflict messages do this below 56rem. The published globe takes the place of the Share icon, because both open Share.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.
 
@@ -32,16 +32,16 @@
 `lib/sidebarColours.css` sets these colours for the sidebar, the Settings list and window tabs. It is app-only.
 
 - Selected is the accent. Hover is neutral: 6% of the sheet's text colour. They used to be two strengths of the same blue, and in dark mode hover was the stronger one.
-- The selected fill is 20% accent plus 6% text colour. The text colour is there for pale accents such as Butter and Mint, which disappear on a light sheet on their own.
+- The selected fill is 18% accent plus 9% text colour in light, and 20% plus 6% in dark. The text colour is there for pale accents such as Butter and Mint, which disappear on a light sheet on their own.
 - The label is text colour with a quarter of the accent mixed in, so it stays readable. The 2px rail uses the same colour. Weight never changes.
 - On the full-accent sidebar the accent can't mark anything, so both states are veils. Selected is at least twice as strong as hover.
 - Home gets the same rail as a page row. Under forced colours the current row gets an outline.
 
-Measured with the default accent. "Before → after", as contrast ratios. The Mix values after the change are within 0.02, except the light label, which is 8.2.
+Measured with the default accent. "Before → after", as contrast ratios. The Mix values after the change are within 0.02, except in light, where they are 1.53, 1.12, 1.36 and 7.87.
 
 | Sidebar | Selected on sheet | Hover on sheet | Selected on hover | Label on selected |
 | --- | --- | --- | --- | --- |
-| Tinted, light | 1.21 → 1.45 | 1.14 → 1.11 | 1.06 → 1.30 | 3.46 → 6.47 |
+| Tinted, light | 1.21 → 1.50 | 1.14 → 1.11 | 1.06 → 1.35 | 3.46 → 6.24 |
 | Tinted, dark | 1.28 → 1.63 | 1.39 → 1.13 | 1.09 → 1.44 | 4.44 → 5.17 |
 | Full accent, light | 1.33 → 1.65 | 1.20 → 1.15 | 1.11 → 1.43 | 6.12 → 7.56 |
 | Full accent, dark | 1.45 → 1.49 | 1.24 → 1.15 | 1.17 → 1.30 | 6.29 → 6.09 |
