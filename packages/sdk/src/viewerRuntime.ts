@@ -19,21 +19,39 @@ interface Block {
   children?: Block[];
 }
 
-function usesExpressions({type, props, children}: Block): boolean {
-  if (type === 'formula' || (type === 'code' && props?.live)) return true;
-  if ((type === 'searchselect' || type === 'tagfield') && props?.dynamic) return true;
-  if (props?.source && (type === 'statuslight' || type === 'progressbar' ||
-    (type === 'kitchart' && props.sourceMode !== 'database'))) return true;
+const expressionRules = new Map<string, (props: Block['props']) => boolean>([
+  ['formula', () => true],
+  ['code', props => !!props?.live],
+  ['searchselect', props => !!props?.dynamic],
+  ['tagfield', props => !!props?.dynamic],
+  ['statuslight', props => !!props?.source],
+  ['progressbar', props => !!props?.source],
+  ['kitchart', props => !!props?.source && props.sourceMode !== 'database'],
+]);
+const expressionTypes = Object.freeze([...expressionRules.keys()]);
+
+function usesExpressions(block: Block): boolean {
+  if (!block) return false;
+  const {type, props, children} = block;
+  if (type && expressionRules.get(type)?.(props)) return true;
   return Array.isArray(children) && children.some(usesExpressions);
 }
 
 /** Prefer the replicated state that the viewer renders. Each host supplies
- * its own Yjs projection, keeping a second Yjs instance out of the SDK. */
-export function pageUsesExpressions(data: PageSnapshot, project: (update: string) => Block[]): boolean {
+ * its own Yjs projection, keeping a second Yjs instance out of the SDK.
+ * When candidateTypes is supplied the host may return an empty projection
+ * if it can rule out every type without decoding the document. */
+export function pageUsesExpressions(
+  data: PageSnapshot,
+  project: (update: string, candidateTypes?: readonly string[]) => Block[],
+): boolean {
   const doc = data.blockdoc as {update?: string; blocks?: Block[]} | undefined;
   if (typeof doc?.update === 'string' && doc.update) {
     try {
-      return project(doc.update).some(usesExpressions);
+      // An unreadable update falls back to the JSON blocks. If those need
+      // the reader we must still try the update, even on a byte miss.
+      const fallbackNeedsReader = Array.isArray(doc.blocks) && doc.blocks.some(usesExpressions);
+      return project(doc.update, fallbackNeedsReader ? undefined : expressionTypes).some(usesExpressions);
     } catch {
       // Match decodeSnapshot's fallback for unreadable updates.
     }

@@ -30,11 +30,15 @@ import {docToBlocksJSON} from './collabPersist';
 
 declare const __OB_VIEWER_READER__: string;
 
-function needsReader(page: StoredPage): boolean {
-  return pageUsesExpressions(page.data, update => {
+export function mirrorNeedsReader(data: StoredPage['data']): boolean {
+  return pageUsesExpressions(data, (update, candidateTypes) => {
+    // encodeStateAsUpdate stores each map's type as a literal UTF-8 string.
+    // Matches in text or deleted blocks still need the full Yjs projection.
+    const bytes = Buffer.from(atob(update), 'latin1');
+    if (candidateTypes && !candidateTypes.some(type => bytes.includes(type))) return [];
     const doc = new Y.Doc();
     try {
-      Y.applyUpdate(doc, Uint8Array.from(atob(update), c => c.charCodeAt(0)));
+      Y.applyUpdate(doc, bytes);
       return docToBlocksJSON(doc);
     } finally {
       doc.destroy();
@@ -345,7 +349,7 @@ export class BookMirror {
       // the bundle its reference points at.
       const snapshot = await mirror.store.exportAll();
       if (mirror.runtimeBundle) {
-        for (const page of snapshot.pages) if (needsReader(page)) mirror.expressionPages.add(page.id);
+        for (const page of snapshot.pages) if (mirrorNeedsReader(page.data)) mirror.expressionPages.add(page.id);
       }
       await mirror.ensureRuntime();
       // reconcile re-enqueues anything stale; flush drains both the reconciled set
@@ -411,8 +415,8 @@ export class BookMirror {
   // ── Folder-level viewer runtime (`_openbook/viewer.js`) ─────────────────────
 
   /**
-   * Bring the shared viewer runtime up to date at open (create() only — the
-   * page-save write path never touches it, by design):
+   * Bring the shared viewer runtime up to date at open and when the first
+   * expression appears or the last one goes away:
    *
    *  - bundle provided + content hash changed since we last wrote it (an app
    *    upgrade) → rewrite `_openbook/viewer.js`. Page files are untouched: the
@@ -738,7 +742,7 @@ export class BookMirror {
     }
     // Install before exposing a formula, retire only after its last page
     // has been replaced. A failed bundle write is retried by the page journal.
-    const needs = !!this.runtimeBundle && needsReader(page);
+    const needs = !!this.runtimeBundle && mirrorNeedsReader(page.data);
     if (needs) await this.trackExpressions(pageId, true);
     await this.writePageHtml(page);
     if (!needs) await this.trackExpressions(pageId, false);
