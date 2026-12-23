@@ -4,6 +4,7 @@ import {
   applyView,
   defaultStatusOptions,
   defaultView,
+  explicitPropertyIds,
   FORM_SUBMISSION_PROPERTY_ID,
   FormulaError,
   isDatabaseViewType,
@@ -850,9 +851,15 @@ export function useDatabase(
     async (input: NewPropertyInput): Promise<void> => {
       if (!database) return;
       const property = buildProperty(input, database.schema.properties);
-      await saveSchema({...database.schema, properties: [...database.schema.properties, property]});
+      // Add column must also reveal the new property in the active pinned view.
+      const ids = activeView && activeView.type !== 'form' ? explicitPropertyIds(activeView) : undefined;
+      const views = ids
+        ? database.schema.views.map((view) =>
+          view.id === activeView?.id ? {...view, visiblePropertyIds: [...ids, property.id]} : view)
+        : database.schema.views;
+      await saveSchema({...database.schema, properties: [...database.schema.properties, property], views});
     },
-    [database, saveSchema],
+    [database, activeView, saveSchema],
   );
 
   const addPropertyForView = useCallback(

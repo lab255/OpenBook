@@ -66,6 +66,8 @@ import {
   type StatusGroup,
   type StoredDatabase,
   type SummaryType,
+  encodeVisiblePropertyIds,
+  explicitPropertyIds,
 } from '@book.dev/sdk';
 import {useNavigation, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
@@ -1796,12 +1798,12 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
  */
 export const PropertyVisibilityList: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db, view}) => {
   const properties = db.database!.schema.properties;
-  const visible = view.visiblePropertyIds && view.visiblePropertyIds.length > 0 ? view.visiblePropertyIds : null;
+  const visible = explicitPropertyIds(view);
   const isVisible = (id: string): boolean => (visible ? visible.includes(id) : true);
   const toggleVisible = (id: string): void => {
-    const shown = properties.filter((p) => (visible ? visible.includes(p.id) : true)).map((p) => p.id);
+    const shown = visible ?? properties.map((p) => p.id);
     const next = shown.includes(id) ? shown.filter((x) => x !== id) : [...shown, id];
-    db.updateView(view.id, {visiblePropertyIds: next});
+    db.updateView(view.id, {visiblePropertyIds: encodeVisiblePropertyIds(next)});
   };
   return (
     <div className="max-h-40 space-y-0.5 overflow-y-auto">
@@ -1822,7 +1824,7 @@ export const PropertyVisibilityList: React.FC<{db: UseDatabase; view: DatabaseVi
 export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db, view}) => {
   const {t} = useTranslation();
   if (!FIELDABLE_VIEW_TYPES.has(view.type) || db.database!.schema.properties.length === 0) return null;
-  const customized = Boolean(view.visiblePropertyIds && view.visiblePropertyIds.length > 0);
+  const customized = explicitPropertyIds(view) !== undefined;
   return (
     <Popover>
       <TooltipProvider>
