@@ -1,3 +1,4 @@
+import {DATABASE_PAGE_COLUMN} from '@/screens/page-app-classes';
 import {describe, expect, it} from 'vitest';
 // Test-only filesystem read; the published UI build intentionally omits Node
 // ambient types, while Vitest itself runs this file in Node.
@@ -37,7 +38,7 @@ describe('block gutter pane geometry', () => {
     expect(ruleBody('.obe-editor-pane')).toMatch(/container-type:\s*inline-size/);
     expect(CSS).not.toMatch(/\.obe-editor-wrap\s*{[^}]*container-type/);
     expect(DOCUMENT).toContain('\'obe-editor-pane w-full pb-40\'');
-    expect(DOCUMENT).toContain('\'obe-editor-wrap relative pt-2\'');
+    expect(DOCUMENT).toContain('cn(hasDatabase ? undefined : \'min-h-[40vh] pt-2\', \'obe-editor-wrap relative\')');
     expect(EDITOR_LAB).toContain('className="obe-editor-pane"');
   });
 
@@ -53,8 +54,12 @@ describe('block gutter pane geometry', () => {
   it('reserves the complete gutter on every shared full-width document column', () => {
     expect(CSS).toContain('--obe-gutter-room: calc(var(--obe-gutter-btn) + var(--obe-gutter-gap) + var(--obe-handle-w) + var(--obe-gutter-clear))');
     expect(DOCUMENT).toContain(
-      'fullWidth ? \'max-w-none px-[var(--obe-gutter-room)]\' : \'max-w-content\'',
+      'fullWidth ? (hasDatabase ? DATABASE_PAGE_COLUMN : \'max-w-none px-[var(--obe-gutter-room)]\') : \'max-w-content\'',
     );
+    // A database page fills a narrow window, so its reserve starts at `sm`. (Tailwind
+    // scans this file for the viewer too, so the full class can't be written out.)
+    expect(DATABASE_PAGE_COLUMN).toContain(' sm:');
+    expect(DATABASE_PAGE_COLUMN.replace('sm:', '')).toBe('max-w-none px-[var(--obe-gutter-room)]');
     const fullWidth = ruleBody('.obe-root.obe-full');
     expect(fullWidth).toMatch(/max-width:\s*none/);
     expect(fullWidth).not.toMatch(/padding-left/);

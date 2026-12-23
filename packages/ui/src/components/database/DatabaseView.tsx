@@ -311,27 +311,36 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
+  const editing = useRef(false);
   return (
     <ContextMenu>
       <ContextMenuTrigger
         asChild
         onContextMenu={(e) => {
+          editing.current = false;
           pointer.current = {clientX: e.clientX, clientY: e.clientY};
         }}
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent className={MENU_WIDTH_MD}>
+      <ContextMenuContent
+        className={MENU_WIDTH_MD}
+        // Until the menu has gone it pulls focus back to itself, and the editor
+        // would take that for a click outside and close. So wait for it.
+        onCloseAutoFocus={(e) => {
+          if (!editing.current) return;
+          editing.current = false;
+          e.preventDefault();
+          onEditProperty(pointer.current);
+        }}
+      >
         <ColumnMenuItems
           db={db}
           view={view}
           property={property}
           menu="context"
           onEditProperty={() => {
-            // Defer a tick so the ContextMenu's dismiss doesn't race the
-            // PropertyMenu Popover open (both react to the same interaction).
-            const pt = pointer.current;
-            setTimeout(() => onEditProperty(pt), 0);
+            editing.current = true;
           }}
         />
       </ContextMenuContent>
