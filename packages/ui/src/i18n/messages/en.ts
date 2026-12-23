@@ -39,6 +39,9 @@ export const en = {
     },
   },
   settings: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {description: string} : {
+      description: 'Application settings',
+    }),
     title: 'Settings',
     fullscreen: 'Full screen',
     exitFullscreen: 'Exit full screen',
@@ -74,6 +77,30 @@ export const en = {
     },
   },
   appearance: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {
+      defaultBackground: string;
+      backgroundColor: string;
+      changeCover: string;
+      gradient: Record<(typeof import('@book.dev/sdk').COVER_GRADIENTS)[number]['id'], string>;
+    } : {
+      defaultBackground: 'Default background',
+      backgroundColor: 'Background {color}',
+      changeCover: 'Change',
+      gradient: {
+        dawn: 'Dawn',
+        ocean: 'Ocean',
+        dusk: 'Dusk',
+        forest: 'Forest',
+        ember: 'Ember',
+        slate: 'Slate',
+        citrus: 'Citrus',
+        mint: 'Mint',
+        grape: 'Grape',
+        sand: 'Sand',
+        rose: 'Rose',
+        night: 'Night',
+      },
+    }),
     title: 'Appearance',
     colorMode: 'Color mode',
     light: 'Light',

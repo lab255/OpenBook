@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import {readFileSync} from 'node:fs';
+import {globSync, readFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
@@ -27,6 +27,15 @@ const propertyName = (name, sourceFile) => {
 
 const flattenObject = (object, sourceFile, prefix = '', messages = new Map()) => {
   for (const property of object.properties) {
+    // App-only messages are omitted from the standalone viewer.
+    if (ts.isSpreadAssignment(property)) {
+      const branch = unwrap(property.expression);
+      if (ts.isConditionalExpression(branch) && branch.condition.getText(sourceFile) === '__OB_SAFE_EXPORT_VIEWER__'
+        && ts.isObjectLiteralExpression(branch.whenFalse)) {
+        flattenObject(branch.whenFalse, sourceFile, prefix, messages);
+        continue;
+      }
+    }
     if (!ts.isPropertyAssignment(property)) {
       throw new Error(`${sourceFile.fileName}: unsupported catalog property ${property.getText(sourceFile)}`);
     }
@@ -93,3 +102,54 @@ for (const locale of LOCALES) {
   console.log(`${locale}: missing ${missing.length}, extra ${extra.length}, placeholder mismatches ${placeholderMismatches.length}`);
   console.log(`  top missing namespaces: ${topMissing || 'none'}`);
 }
+
+// Settings and Customise are fully translated. Catch new English fallbacks
+// here without turning the rest of the app's partial catalogs into errors.
+const src = resolve(MESSAGES_DIR, '../..');
+const settingsKeys = new Set([...englishKeys].filter(key =>
+  /^(settings|appearance|theme|emoji|menu\.colour|ai\.providerShort|ai\.feature|account\.signin)\./.test(key)));
+const report = message => {
+  console.error(message);
+  process.exitCode = 1;
+};
+const labelProps = new Set(['label', 'title', 'aria-label', 'description', 'hint']);
+function isLabel(node) {
+  if (ts.isJsxText(node)) return true;
+  if (!ts.isStringLiteralLike(node)) return false;
+  let parent = node.parent;
+  if (ts.isConditionalExpression(parent) && parent.condition !== node) parent = parent.parent;
+  if (ts.isJsxExpression(parent)) {
+    if (ts.isJsxElement(parent.parent) || ts.isJsxFragment(parent.parent)) return true;
+    parent = parent.parent;
+  }
+  // Segmented controls and select options also carry labels in object literals.
+  if (ts.isPropertyAssignment(parent) && parent.name.getText() === 'label') return node.text !== 'Esc';
+  if (!ts.isJsxAttribute(parent)) return false;
+  if (parent.name.getText() === 'placeholder') return /\s/.test(node.text);
+  return labelProps.has(parent.name.getText());
+}
+for (const path of globSync([
+  'components/*Settings*.tsx', 'components/settings/*.tsx', 'components/appearance/*.tsx',
+  'components/PageCover.tsx', 'components/LibraryStatusDot.tsx', 'components/EmojiGrid.tsx', 'lib/settingsIndex.ts', 'lib/aiFeatures.ts',
+], {cwd: src})) {
+  const file = ts.createSourceFile(path, readFileSync(resolve(src, path), 'utf8'), ts.ScriptTarget.Latest, true);
+  const visit = node => {
+    if (ts.isStringLiteralLike(node) && englishKeys.has(node.text)) settingsKeys.add(node.text);
+    // Ignore punctuation, version prefixes and technical placeholders such as URLs.
+    if (isLabel(node) && /[A-Za-z]{2}/.test(node.text) && node.text.trim() !== 'https://') {
+      const {line} = file.getLineAndCharacterOfPosition(node.getStart(file));
+      report(`${path}:${line + 1}: translate Settings label "${node.text.trim()}"`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+}
+for (const key of settingsKeys) {
+  for (const locale of LOCALES.slice(1)) {
+    const message = catalogsByLocale[locale].get(key);
+    if (!message || !sameSet(variables(message), variables(catalogsByLocale.en.get(key)))) {
+      report(`${locale}: missing Settings translation or mismatched placeholders for ${key}`);
+    }
+  }
+}
+console.log(`Settings and Customise: ${settingsKeys.size} keys checked`);

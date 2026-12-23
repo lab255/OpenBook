@@ -33,3 +33,7 @@ export const SETTINGS_RAIL_LIST = 'relative isolate -mx-1 flex min-h-0 flex-1 fl
  *  the hover fill, so dark keeps the plain wash. */
 export const SETTINGS_TAB = 'flex shrink-0 justify-start gap-2 px-2 text-sm font-normal hover:bg-transparent';
 export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash-strong text-sheet-1-foreground hover:bg-sidebar-selection-wash-strong dark:bg-sidebar-selection-wash dark:hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+
+// On narrow screens the controls sit in the rail. Otherwise start the scroll
+// viewport below them (12px inset + 28/36px button + 8px clearance).
+export const SETTINGS_PANEL_INSET = 'max-sm:pt-6 sm:mt-12 sm:pointer-coarse:mt-14';
