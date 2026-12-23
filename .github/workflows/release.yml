@@ -10,16 +10,11 @@ on:
 permissions:
   contents: read # for checkout
 
-# Only ever process the latest push. A newer run supersedes (cancels) an older
-# one that's still queued or parked at the approval gate, so an un-actioned
-# approval can't hold the lock and silently cancel every push stacked behind it
-# (which is exactly what stalled releases before). The gate therefore always
-# reflects the tip of main. Trade-off: a push that lands while an *approved*
-# release is actively publishing will cancel it — just re-run that release from
-# the Actions tab on the rare occasion it happens.
+# Hold the group through approval AND both publish jobs. A push replaces
+# only the pending workflow. Reject a stale approval to let its successor plan.
 concurrency:
   group: release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Ungated dry run: would the commits on main cut a release at all?
@@ -29,6 +24,7 @@ jobs:
   plan:
     name: Plan (dry run)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       new_release: ${{ steps.plan.outputs.new_release }}
       version: ${{ steps.plan.outputs.version }}
@@ -90,6 +86,7 @@ jobs:
     if: needs.plan.outputs.new_release == 'true'
     environment: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
       - name: Assert TAURI_SIGNING_PRIVATE_KEY is configured
         env:
@@ -126,6 +123,7 @@ jobs:
     needs: [plan, preflight]
     if: needs.plan.outputs.new_release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: release
     permissions:
       contents: write # push the version bump + tag, create the GitHub release
@@ -144,6 +142,14 @@ jobs:
           persist-credentials: true
           fetch-depth: 0
           ref: main # commit/tag land on the branch, not a detached HEAD
+      # Approval can outlive its plan. Never tag a different checkout under
+      # the old version (the downstream publish jobs consume the plan output).
+      - name: Verify approved revision before tagging
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Main has moved since planning. Approve a fresh plan."
+            exit 1
+          fi
       # Refuse to cut a release whose desktop build would ship a non-production
       # updater pubkey (security review MED, 2026-07-04). The pubkey compiled
       # into the app is the updater's trust anchor: installed apps only ever
@@ -259,6 +265,7 @@ jobs:
             target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -723,6 +730,7 @@ jobs:
     # from it anymore — auth is OIDC (below).
     environment: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # OIDC trusted publishing: id-token mints the short-lived registry token AND
     # signs the build-provenance attestation. contents: read is the floor for
     # actions/checkout (the default `contents: read` is otherwise dropped once a

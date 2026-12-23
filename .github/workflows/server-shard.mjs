@@ -1,0 +1,78 @@
+// Run from packages/server. Timings from main 51300166076 and access 51300166124.
+// The matrix selects whole groups. No positional slicing of an evolving file list.
+import {execFileSync} from 'node:child_process';
+import {existsSync, globSync, readFileSync} from 'node:fs';
+
+const normal = {
+  parity: ['projectionParity'], // 228s
+  scale: ['trashScale', 'trashSparse', 'trashSmallOperation', 'trashBatchIdentity'],
+  revisions: [
+    'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
+    'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
+    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'trashDominated', 'autoExpiry', 'migrations',
+  ],
+  writes: [
+    'collabPersist.review', 'writeLedger.conformance', 'writeTree.conformance', 'moveCycle',
+    'writeHttp.conformance', 'writePathHarness.conformance',
+    'trashedPageWrites', 'trashedPageRace', 'trashedPageBoundaries', 'trashedAncestors',
+    'trashLifecycle', 'trashImportScale', 'trashContainmentCycle', 'trashBulk', 'trashCleanupLog',
+    'trashedRouteSweep', 'databaseFormUploads',
+  ],
+  shapes: [
+    'blockProjection.conformance', 'blockIdentity.conformance', 'blockSequences.conformance',
+    'projectionPersistence', 'projectionRefresh',
+  ],
+  // Also covers the two access suites previously repeated in VER-1.
+  routes: ['accessReorder.conformance', 'accessRoutes.conformance', 'agentWriteGate',
+    'accessInventory.conformance', 'accessTrash.conformance'],
+  agents: ['accessAgentInventory.conformance', 'accessAgentMutations.conformance',
+    'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
+    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
+};
+// Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
+// revisionBaseline never read it and are already covered by revisions.
+const large = {
+  flood: ['pageRevision.round7'], // 237s
+  shapes: ['pageJsonShapes'], // 204s
+  writes: ['pageRevision', 'pageRevision.review', 'pageContent', 'pageRevision.round3', 'pageRestoreLineage'],
+};
+const pg = globSync('src/**/*.pg.ts').sort();
+const races = ['src/trashedPageRace.pg.ts']; // 249s
+const revision = ['src/pageRevision.pg.ts']; // 143s
+const postgres = {races, revision, other: pg.filter(file => ![...races, ...revision].includes(file))};
+
+const [group, mode = 'run'] = process.argv.slice(2);
+const files = names => names.map(name => `src/${name}.test.ts`);
+function run(paths, args = [], env = {}) {
+  if (!paths.length) throw new Error('Empty shard');
+  for (const path of paths) if (!existsSync(path)) throw new Error(`Missing ${path}`);
+  execFileSync('node_modules/.bin/vitest', [
+    ...(mode === 'list' ? ['list', '--filesOnly'] : ['run']), ...args, ...paths,
+  ], {stdio: 'inherit', env: {...process.env, ...env}});
+}
+// Existing nightly-only suites keep their scope. Require a deliberate assignment
+// for every new server test, including a split of an existing slow file.
+if (group === 'scale') {
+  const baseline = '0ea63c074b5b9ba3b10e88ee52b7a41d898ecd67';
+  const known = new Set(execFileSync('git', ['ls-tree', '-r', '--name-only', baseline, 'src'],
+    {encoding: 'utf8'}).split('\n'));
+  const workflows = ['ci', 'access-conformance'].map(name =>
+    readFileSync(`../../.github/workflows/${name}.yml`, 'utf8')).join('\n');
+  const groups = [...workflows.matchAll(/group: \[([^\]]+)\]/g)].flatMap(m => m[1].split(/,\s*/));
+  for (const key of new Set([...Object.keys(normal), ...Object.keys(large), ...Object.keys(postgres)])) {
+    if (!groups.includes(key)) throw new Error(`Missing matrix group: ${key}`);
+  }
+  const assigned = new Set(files(Object.values(normal).flat()));
+  for (const path of globSync('src/**/*.test.ts')) {
+    if (!known.has(path) && !assigned.has(path) && !workflows.includes(path)) {
+      throw new Error(`Assign new server suite ${path} in server-shard.mjs or a gating workflow`);
+    }
+  }
+}
+if (Object.hasOwn(postgres, group)) {
+  run(postgres[group], ['--config', 'vitest.pg.config.ts']);
+} else {
+  if (!Object.hasOwn(normal, group) && !Object.hasOwn(large, group)) throw new Error(group);
+  if (normal[group]) run(files(normal[group]));
+  if (large[group]) run(files(large[group]), [], {OPENBOOK_VERIFY_LARGE: '1'});
+}
