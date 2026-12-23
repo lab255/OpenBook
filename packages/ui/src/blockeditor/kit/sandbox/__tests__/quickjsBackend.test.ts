@@ -33,7 +33,7 @@ describe('QuickJS Worker transport', () => {
       await vi.advanceTimersByTimeAsync(5000);
       expect(worker.terminated).toBe(true);
       expect(worker.sent).toHaveLength(1);
-      expect([...(await pending).values()]).toEqual([{value: undefined}, {value: undefined}]);
+      expect([...(await pending).values()]).toEqual([{value: undefined, stopped: true}, {value: undefined, stopped: true}]);
     } finally {
       vi.useRealTimers();
     }

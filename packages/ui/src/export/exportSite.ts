@@ -16,7 +16,6 @@ import {
   type StoredDatabase,
   type StoredPage,
 } from '@book.dev/sdk';
-import {calculationWarning, markMissingCalculations} from './calculationMarkers';
 import {projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {resolveDbChartSeries, snapshotBlocks} from '../blockeditor/kit/chartData';
 import {DEFAULT_PAGE_ICON, readPageIcon} from '@/lib/pageIcon';
@@ -36,7 +35,6 @@ export interface SitePage {
   title: string;
   icon: string;
   snapshot: PageSnapshot;
-  calculationWarning?: string;
   /** Canonical app/web URL used by frozen forms in the standalone site. */
   originUrl?: string;
   /** Present when this page hosts a database (its rows are also pages in the bundle). */
@@ -297,9 +295,7 @@ export async function gatherSite(
     const rawSnapshot = isRoot ? root.snapshot : stored!.data;
     const dbSeries = await resolveDbChartSeries(client, snapshotBlocks(rawSnapshot));
     const originUrl = formOriginUrl(id);
-    // Project only saved results on linked pages. Keep the raw island untouched.
-    const render = markMissingCalculations(rawSnapshot, !isRoot);
-    const snapshot = projectSnapshotForExport(render, dbSeries, undefined, {originPageUrl: originUrl});
+    const snapshot = projectSnapshotForExport(rawSnapshot, dbSeries, undefined, {originPageUrl: originUrl});
     const title = (isRoot ? root.title : stored!.name ?? '').trim() || 'Untitled';
     // Prefer the icon stored on the page record (it travels in properties now);
     // fall back to the in-memory cache / default for the unsaved root.
@@ -311,8 +307,6 @@ export async function gatherSite(
       snapshot,
       ...(originUrl ? {originUrl} : {}),
     };
-    const warning = calculationWarning(render, title);
-    if (warning) page.calculationWarning = warning;
     pages.set(id, page);
 
     // The island carries the raw record. For the root, override `data` with the

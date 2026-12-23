@@ -52,11 +52,11 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
           worker.postMessage({id, request});
         } catch (error) {
           this.pending.delete(id);
-          resolve({error: error instanceof Error ? error.message : String(error)});
+          resolve({stopped: true, error: error instanceof Error ? error.message : String(error)});
         }
       });
     } catch (error) {
-      return Promise.resolve({error: error instanceof Error ? error.message : String(error)});
+      return Promise.resolve({stopped: true, error: error instanceof Error ? error.message : String(error)});
     }
   }
 
@@ -84,7 +84,7 @@ export class QuickJSWorkerEvalBackend implements EvalBackend {
   private failWorker(message: string): void {
     this.worker?.terminate();
     this.worker = undefined;
-    for (const resolve of this.pending.values()) resolve({error: message});
+    for (const resolve of this.pending.values()) resolve({stopped: true, error: message});
     this.pending.clear();
   }
 }

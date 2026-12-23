@@ -67,7 +67,7 @@ import {inlineScriptHash, pageCsp} from './exportCsp';
 import {pageIconToText} from '@/lib/iconValue';
 import {cellValue, formatCellValue} from '@/components/database/databaseCells';
 import type {SiteBundle, SiteDatabase} from './exportSite';
-import {exportSource} from './calculationMarkers';
+import {exportSource, viewerMarkers} from './calculationMarkers';
 import {sanitizeSnapshotForExport} from './sanitizeSnapshot';
 
 const SAFE_EXPRESSION_CLASSIC = classicInterpreter(SAFE_EXPRESSION_JS);
@@ -800,7 +800,9 @@ function loadSnapshot(snapshot: PageSnapshot, values: Map<string, unknown>, name
  * `window.__OB_NO_HYDRATE` short-circuits the boot entirely — the PDF pipeline
  * sets it so `toPdf` snapshots the static projection (see toPdf `layout`).
  */
-const VIEWER_BOOT = `
+// Apply the same marker paragraphs to the viewer's parsed root only. The
+// source island, linked pages and vendored viewer stay untouched.
+const viewerBoot = (markers: ReturnType<typeof viewerMarkers>): string => `
 (function(){
   if (window.__OB_NO_HYDRATE) return; // static consumers (the PDF pipeline) opt out
   var tag = document.querySelector('script[type="application/openbook+json"]');
@@ -815,7 +817,18 @@ const VIEWER_BOOT = `
   if (bundle && bundle.pages) { source = bundle; pageRef = island.rootId || undefined; }
   else if (island.data && island.data.blockdoc) { source = island; }
   if (!source) return; // legacy snapshot: the static body IS the render
-  var main = document.querySelector('main');
+${markers ? `  var root = bundle ? bundle.pages.find(function(page){ return page.id === island.rootId; }) : source;
+  var doc = root && root.data && root.data.blockdoc;
+  if (doc && doc.blocks) {
+    var replacements = new Map(${escapeScript(JSON.stringify(markers))}.map(function(b){ return [b.id, b]; }));
+    function replace(block) {
+      if (block.children) block.children = block.children.map(replace);
+      return replacements.get(block.id) || block;
+    }
+    doc.blocks = doc.blocks.map(replace);
+    delete doc.update;
+  }
+` : ''}  var main = document.querySelector('main');
   if (!main || !main.parentNode) return;
   // The asset payload: artifact text from the assets island…
   var assets = {};
@@ -886,6 +899,7 @@ function document_(
      *  ordering contract: string readers trust the first plausible tag). */
     assetsIsland?: string;
     hydrate?: boolean;
+    markers?: ReturnType<typeof viewerMarkers>;
   } = {},
 ): string {
   const {rootId, extra, island, assetsIsland, hydrate} = opts;
@@ -930,7 +944,7 @@ function document_(
   // global is set FIRST so the viewer (provider-less) recolours its data surfaces
   // to the exporting user's scheme rather than the pastel default (OB-379).
   const viewer = hydrate
-    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(viewerJs)}\n${inlineScript(VIEWER_BOOT)}`
+    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(viewerJs)}\n${inlineScript(viewerBoot(opts.markers))}`
     : '';
   const extraScript = extra?.script ? `\n${inlineScript(extra.script)}` : '';
   const legacyHeader = !hydrate && rootId ? '<header class="ob-nav"><button id="ob-back" hidden>← Back</button></header>\n' : '';
@@ -1044,8 +1058,8 @@ export function toHtml(
   return document_(body, title, ctx, {
     island: pageIsland(rawSnapshot, title, icon, meta),
     assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : '',
-    // Hydrating the original source would overwrite the static markers.
-    hydrate: hydrate && exportSource(rawSnapshot) === rawSnapshot,
+    hydrate,
+    markers: viewerMarkers(rawSnapshot),
   });
 }
 
@@ -1270,7 +1284,8 @@ export function toHtmlSite(
     rootId: bundle.rootId,
     island,
     assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : '',
-    hydrate: hydrate && !bundle.pages.some((page) => page.calculationWarning),
+    hydrate,
+    markers: viewerMarkers(byId.get(bundle.rootId)?.snapshot),
   });
 }
 

@@ -601,8 +601,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       editor: 'blocks',
       blockdoc: encoded,
     }, dbSeries, computed);
-    const snapshot = kind === 'html' && pageId ? source : markMissingCalculations(source);
-    const warnings = [calculationWarning(snapshot, title)];
+    const snapshot = markMissingCalculations(source, computed);
     const base = safeFilename(title);
     // Identity stamped into a single-page/deck export's source island (so a saved
     // page re-imports onto its own id). Unsaved pages leave it blank — the island
@@ -638,10 +637,10 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       } else {
         const [{toHtmlSite}, {gatherSite, bundleHasLedgerBlocks}] = await Promise.all([import('@/export/toHtml'), import('@/export/exportSite')]);
         const bundle: import('@/export/exportSite').SiteBundle = pageId
-          ? await gatherSite(client, pageId, {snapshot, title, icon})
+          ? await gatherSite(client, pageId, {snapshot: source, title, icon})
           : {
             rootId: '',
-            pages: [{id: '', title, icon, snapshot, calculationWarning: warnings[0]}],
+            pages: [{id: '', title, icon, snapshot}],
             // Unsaved single page: the island still carries the lossless source.
             space: {
               pages: [
@@ -661,9 +660,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
               databases: [],
             },
           };
-        if (pageId) {
-          for (const page of bundle.pages) warnings.push(page.calculationWarning);
-        }
+        // Keep the source island intact and mark only the scrubbed root render.
+        const root = bundle.pages.find((page) => page.id === bundle.rootId);
+        if (pageId && root && snapshot !== source) root.snapshot = markMissingCalculations(root.snapshot, computed);
         // LX-2: the export set shows ledger blocks — OR the crawl reached
         // ledger content (a subpage/mention to a host page; always pruned from
         // the generic bundle, see gatherSite) → ask about embedding the
@@ -707,7 +706,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           showToast({message: t('page.exportHiddenPagesSkipped', {count: bundle.hiddenPagesSkipped})});
         }
       }
-      const message = warnings.filter(Boolean).join('\n');
+      const message = calculationWarning(snapshot, title);
       if (message) showToast({message});
     } catch (e) {
       console.error('BlockPageDocument: export failed:', e);
