@@ -197,12 +197,16 @@ export interface StartOptions {
   uiDir?: string;
 }
 
+/** The caller's shutdown budget expired. The store still has an active owner. */
+export class BackgroundDrainTimeout extends Error {}
+
 export interface RunningServer {
   /** Base URL clients connect to. */
   url: string;
   /** Bound `host:port`. */
   address: string;
-  /** Stop the HTTP server and release the database. */
+  /** Stop the HTTP server and release the database. Concurrent callers share
+   * one shutdown. A background drain timeout rejects while cleanup continues. */
   close: () => Promise<void>;
 }
 
@@ -360,6 +364,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const idempotencyRetentionMs = opts.idempotencyRetentionMs ?? DEFAULT_IDEMPOTENCY_RETENTION_MS;
   const pageVersionKeep = opts.pageVersionKeep ?? PAGE_VERSION_KEEP;
   const pageVersionMaxAgeMs = opts.pageVersionMaxAgeMs ?? PAGE_VERSION_MAX_AGE_MS;
+  const shutdown = new AbortController();
+  const {signal} = shutdown;
+  const background = new Set<Promise<void>>();
+  // Register each timer flight synchronously. A queued callback can still
+  // arrive after clearInterval, and a slow sweep can span several ticks.
+  const run = (job: () => Promise<void>) => {
+    if (signal.aborted) return;
+    const flight = job().finally(() => background.delete(flight));
+    background.add(flight);
+  };
   let cleanupTimer: ReturnType<typeof setInterval> | null = null;
   let blockedTrashSignature = '';
   const sweepTrash = async (): Promise<void> => {
@@ -371,21 +385,25 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (purged > 0) console.log(`OpenBook trash cleanup: purged ${purged} expired page(s)`);
       // Prune the change-provenance log in the same sweep (OB-165) so it can't
       // grow unbounded on the autovacuum-less embedded store.
+      if (signal.aborted) return;
       const prunedEdits = await store.purgeOldEdits(editLogRetentionMs);
       if (prunedEdits > 0) console.log(`OpenBook edit-log cleanup: pruned ${prunedEdits} old entries`);
       // Prune all three idempotency ledgers in the same sweep — the retention
       // doubles as the replay-dedup window.
-      const prunedKeys = await store.purgeOldIdempotencyKeys(idempotencyRetentionMs);
+      if (signal.aborted) return;
+      const prunedKeys = await store.purgeOldIdempotencyKeys(idempotencyRetentionMs, signal);
       if (prunedKeys > 0) console.log(`OpenBook idempotency cleanup: pruned ${prunedKeys} old key(s)`);
       // Bound per-page version history (PVH-2) in the same sweep: keep-N + max-age,
       // off the hot save path (a per-save delete would only add write-amp on the
       // autovacuum-less embedded store, OB-164).
+      if (signal.aborted) return;
       const prunedVersions = await store.prunePageVersions(pageVersionKeep, pageVersionMaxAgeMs);
       if (prunedVersions > 0) console.log(`OpenBook page-version cleanup: pruned ${prunedVersions} old version(s)`);
       // Feature B: auto-expiry (TTL) — soft-delete rows older than each database's
       // configured window to the trash (restorable, not hard-deleted), where the
       // purge above eventually reaps them. No-op for databases without autoExpiry.
-      const expiredRows = await store.sweepExpiredRows();
+      if (signal.aborted) return;
+      const expiredRows = await store.sweepExpiredRows({signal});
       if (expiredRows > 0) console.log(`OpenBook auto-expiry: trashed ${expiredRows} expired row(s)`);
     } catch (err) {
       console.error('OpenBook cleanup failed:', err);
@@ -393,7 +411,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   if (cleanupIntervalMs > 0) {
     await sweepTrash();
-    cleanupTimer = setInterval(() => void sweepTrash(), cleanupIntervalMs);
+    cleanupTimer = setInterval(() => run(sweepTrash), cleanupIntervalMs);
     cleanupTimer.unref?.();
   }
 
@@ -419,12 +437,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
   const runMaintenance = async (): Promise<void> => {
     try {
-      await store.maintain();
+      await store.maintain(signal);
       // Assets A6: reap assets that NO page document references (past the grace
       // period), alongside the WAL checkpoint + vacuum. Safe against the
       // stale-`asset_refs` hazard because eligibility is confirmed by scanning page
       // documents (live AND trashed, so a restore within trash retention can't
       // surface a broken image), not the ref table — see PageStore.gcUnreferencedAssets.
+      if (signal.aborted) return;
       const gc = await store.gcUnreferencedAssets({graceMs: assetGcGraceMs});
       if (gc.reaped > 0) {
         console.log(`OpenBook asset GC: reaped ${gc.reaped} unreferenced asset(s), ${gc.bytes} byte(s) reclaimed`);
@@ -434,7 +453,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }
   };
   if (!opts.databaseUrl && maintenanceIntervalMs > 0) {
-    maintenanceTimer = setInterval(() => void runMaintenance(), maintenanceIntervalMs);
+    maintenanceTimer = setInterval(() => run(runMaintenance), maintenanceIntervalMs);
     maintenanceTimer.unref?.();
   }
 
@@ -667,10 +686,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   if (mirror) {
     const m = mirror;
     const scheduleReconcile = (): void => {
-      if (reconcileTimer) return;
+      if (signal.aborted || reconcileTimer) return;
       reconcileTimer = setTimeout(() => {
         reconcileTimer = null;
-        void m.reconcileAll();
+        run(() => m.reconcileAll().catch(err => console.error('OpenBook mirror reconcile failed:', err)));
       }, 2000);
       reconcileTimer.unref?.();
     };
@@ -686,56 +705,70 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     });
   }
 
-  return {
-    url,
-    address,
-    close: async () => {
-      await ai.dispose();
-      await mcp.dispose();
-      backups.stop();
-      // Detach the ledger auto-export and let an in-flight write finish before
-      // the store closes (a debounced-but-unfired export is dropped — the next
-      // boot's first mutation re-exports). Never throws (errors are contained).
-      ledgerAutoExport.stop();
-      await ledgerAutoExport.flush();
-      roster.stop();
-      if (cleanupTimer) clearInterval(cleanupTimer);
-      if (maintenanceTimer) clearInterval(maintenanceTimer);
-      if (reconcileTimer) clearTimeout(reconcileTimer);
-      // Stop accepting requests on every listener first, so no new writes arrive
-      // mid-shutdown.
-      for (const closeListener of closers) await closeListener();
-      // Timer cancellation does not stop an in-flight backup. Drain it while
-      // its database is still open, before shutdown returns to directory cleanup.
-      await backups.flush();
-      // Collab T9: checkpoint every dirty canonical doc before the store closes, so a
-      // shutdown never strands an edit the server was the persistence authority for
-      // (no-lost-edit-on-shutdown). Runs BEFORE the mirror unsubscribe/close below so
-      // each checkpoint's publishPage still enqueues into the mirror journal. Off (and
-      // a no-op) when server-persist is disabled. Best-effort — a flush failure must
-      // not block the rest of shutdown.
+  const finishClose = async (drained: Promise<unknown>) => {
+    await ai.dispose();
+    await mcp.dispose();
+    // Let an in-flight ledger auto-export finish before
+    // the store closes (a debounced-but-unfired export is dropped — the next
+    // boot's first mutation re-exports). Never throws (errors are contained).
+    await ledgerAutoExport.flush();
+    // Stop accepting requests on every listener first, so no new writes arrive
+    // mid-shutdown.
+    for (const closeListener of closers) await closeListener();
+    // Timer cancellation does not stop an in-flight backup. Drain it while
+    // its database is still open, before shutdown returns to directory cleanup.
+    await backups.flush();
+    // Collab T9: checkpoint every dirty canonical doc before the store closes, so a
+    // shutdown never strands an edit the server was the persistence authority for
+    // (no-lost-edit-on-shutdown). Runs BEFORE the mirror unsubscribe/close below so
+    // each checkpoint's publishPage still enqueues into the mirror journal. Off (and
+    // a no-op) when server-persist is disabled. Best-effort — a flush failure must
+    // not block the rest of shutdown.
+    try {
+      await (app as AppWithCollab).collabPersist?.close();
+    } catch (err) {
+      console.error('OpenBook server-persist shutdown flush failed:', err);
+    }
+    await drained;
+    // Flush-on-exit (OB-132): drain the mirror journal before the store closes,
+    // so no committed write is lost. The mirror still needs the store to render.
+    mirrorUnsub?.();
+    if (mirror) await mirror.close();
+    // Final WAL checkpoint before releasing the store (embedded mode only), so a
+    // hard kill right after exit always finds a recent valid checkpoint to
+    // recover from — the crash this guards (OB-164). External Postgres
+    // checkpoints itself. Best-effort: a checkpoint failure must not block close.
+    if (!opts.databaseUrl) {
       try {
-        await (app as AppWithCollab).collabPersist?.flushAll();
+        await store.checkpoint();
       } catch (err) {
-        console.error('OpenBook server-persist shutdown flush failed:', err);
+        console.error('OpenBook shutdown checkpoint failed:', err);
       }
-      // Flush-on-exit (OB-132): drain the mirror journal before the store closes,
-      // so no committed write is lost. The mirror still needs the store to render.
-      mirrorUnsub?.();
-      if (mirror) await mirror.close();
-      // Final WAL checkpoint before releasing the store (embedded mode only), so a
-      // hard kill right after exit always finds a recent valid checkpoint to
-      // recover from — the crash this guards (OB-164). External Postgres
-      // checkpoints itself. Best-effort: a checkpoint failure must not block close.
-      if (!opts.databaseUrl) {
-        try {
-          await store.checkpoint();
-        } catch (err) {
-          console.error('OpenBook shutdown checkpoint failed:', err);
-        }
-      }
-      await store.close();
-      if (infoFile) rmSync(infoFile, {force: true});
-    },
+    }
+    await store.close();
+    if (infoFile) rmSync(infoFile, {force: true});
   };
+
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    if (closing) return closing;
+    shutdown.abort();
+    if (cleanupTimer) clearInterval(cleanupTimer);
+    if (maintenanceTimer) clearInterval(maintenanceTimer);
+    if (reconcileTimer) clearTimeout(reconcileTimer);
+    backups.stop();
+    ledgerAutoExport.stop();
+    const drained = Promise.all([...background, roster.close(), mirror?.stopImports()]);
+
+    // An issued SQL statement cannot be cancelled safely. Bound the caller's
+    // wait for background jobs, never close the store under one. The actual
+    // teardown keeps its drain barrier even if the caller sees a timeout.
+    const deadline = new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new BackgroundDrainTimeout('OpenBook background jobs still running after 2s')), 2000);
+      void drained.then(() => clearTimeout(timer), () => clearTimeout(timer));
+    });
+    closing = Promise.race([finishClose(drained), deadline]);
+    return closing;
+  };
+  return {url, address, close};
 }

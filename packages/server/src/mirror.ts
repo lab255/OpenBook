@@ -267,6 +267,8 @@ export class BookMirror {
   private flushAt = 0;
   private statePersist: Promise<void> = Promise.resolve();
   private watchers: FSWatcher[] = [];
+  private importsStopped = false;
+  private imports = new Set<Promise<void>>();
   private importTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
   /** True only during {@link close}'s authorized final drain (lets it bypass the closed-guard). */
@@ -884,15 +886,27 @@ export class BookMirror {
     }
   }
 
+  /** Stop watcher input while still allowing completed imports to enqueue writes. */
+  async stopImports(): Promise<void> {
+    this.importsStopped = true;
+    for (const t of this.importTimers.values()) clearTimeout(t);
+    this.importTimers.clear();
+    await Promise.all(this.imports);
+  }
+
   private scheduleImport(absPath: string): void {
-    if (this.closed) return;
+    if (this.closed || this.importsStopped) return;
     const existing = this.importTimers.get(absPath);
     if (existing) clearTimeout(existing);
     this.importTimers.set(
       absPath,
       setTimeout(() => {
         this.importTimers.delete(absPath);
-        void this.importFile(absPath).catch((err) => this.log(`book mirror: import ${absPath} failed: ${String(err)}`));
+        if (this.closed || this.importsStopped) return;
+        const flight = this.importFile(absPath)
+          .then(() => undefined, err => this.log(`book mirror: import ${absPath} failed: ${String(err)}`))
+          .finally(() => this.imports.delete(flight));
+        this.imports.add(flight);
       }, this.importDebounceMs),
     );
   }
@@ -983,6 +997,7 @@ export class BookMirror {
    * permanent-disk-failure durability acknowledgement. Call on shutdown.
    */
   async close(): Promise<void> {
+    if (this.imports.size) await this.stopImports();
     // Flush-on-exit (OB-132): the final drain must run, so authorize it past the
     // closed-guard via `closing` BEFORE teardown marks us closed. Always release the
     // single-owner lock afterwards, even if that drain trips the write budget

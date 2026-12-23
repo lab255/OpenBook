@@ -1,7 +1,7 @@
 import {existsSync} from 'node:fs';
 import {delimiter, join, resolve} from 'node:path';
 import type {PGliteOptions} from '@electric-sql/pglite';
-import {startServer} from './server';
+import {BackgroundDrainTimeout, startServer} from './server';
 import {installSidecarParentDeath} from './parentDeath';
 import {createPgliteDb, PostgresDb, type Db} from './db';
 import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
@@ -177,7 +177,7 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   // (the desktop default); the LAN bind is added later by passing `--host`/`--port`.
   const wantTcp = host !== undefined || port !== undefined || !socketPath;
 
-  const running = await startServer({
+  const starting = startServer({
     ableOauthClientId,
     ableOauthClientSecret,
     ableOauthIssuer: process.env.ABLE_OAUTH_ISSUER || undefined,
@@ -199,10 +199,6 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     trashCleanupIntervalMs: numeric(process.env.OPENBOOK_TRASH_CLEANUP_INTERVAL_MS),
   });
 
-  console.log(`OpenBook server listening on ${running.url}`);
-  // Machine-readable readiness line the desktop host parses from stdout.
-  console.log(`OPENBOOK_READY ${running.url}`);
-
   // Idempotent: SIGINT/SIGTERM and the parent-death watches (stdin EOF + ppid
   // poll) can all fire — and race — for the same exit. The guard runs the
   // checkpoint + mirror drain + lock release exactly once.
@@ -210,10 +206,16 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
-    void running
-      .close()
-      .catch((err) => console.error('OpenBook: error during shutdown:', err))
-      .finally(() => process.exit(0));
+    void starting
+      .then(running => running.close())
+      .then(() => process.exit(0), err => {
+        // A timed-out drain still owns the database. Let it finish if the
+        // event loop is live, subject to the desktop host's hard stop.
+        console.error('OpenBook: error during shutdown:', err);
+        if (!(err instanceof BackgroundDrainTimeout)) process.exit(1);
+        process.exitCode = 1;
+        process.stdin.pause();
+      });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
@@ -224,4 +226,12 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   // over (the lock correctly declines against a live owner). No-op for the
   // headless CLI and tests — see isSidecarMode().
   installSidecarParentDeath(shutdown);
+
+  // A signal during migrations must close the fully initialized server once,
+  // without advertising a sidecar that has already been asked to quit.
+  const running = await starting;
+  if (shuttingDown) return;
+  console.log(`OpenBook server listening on ${running.url}`);
+  // Machine-readable readiness line the desktop host parses from stdout.
+  console.log(`OPENBOOK_READY ${running.url}`);
 }

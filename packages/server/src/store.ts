@@ -1341,8 +1341,9 @@ export class PageStore {
    * — so they go through plain `query`; the PGlite mutex still serializes them
    * against concurrent writers.
    */
-  async maintain(): Promise<void> {
+  async maintain(signal?: AbortSignal): Promise<void> {
     await this.db.query('CHECKPOINT');
+    if (signal?.aborted) return;
     await this.db.query('VACUUM (ANALYZE)');
   }
 
@@ -3808,19 +3809,21 @@ export class PageStore {
    *    on/before the cutoff day. (A `created_time` property basis collapses to
    *    `created` in {@link resolveAutoExpiry}, so it never reaches the scan.)
    */
-  async sweepExpiredRows(opts: {now?: Date} = {}): Promise<number> {
+  async sweepExpiredRows(opts: {now?: Date; signal?: AbortSignal} = {}): Promise<number> {
     const now = opts.now ?? new Date();
     const dbRows = await this.db.query<DatabaseRowRecord>(
       'SELECT id, page_id, name, schema, created_at, updated_at FROM databases',
     );
     let trashed = 0;
     for (const raw of dbRows) {
+      if (opts.signal?.aborted) break;
       // LGR-3 (defence in depth): never TTL-sweep ledger rows. Transitively safe
       // today — the seeded schemas set no `autoExpiry`, and `updateDatabase`
       // refuses to add one — but a retention rule reaching posted history would
       // be silent, unaudited data loss, so the sweep refuses it structurally
       // rather than relying on two other guards staying correct.
       if (await this.isLedgerDatabase(raw.id)) continue;
+      if (opts.signal?.aborted) break;
       const schema = parseJson<DatabaseSchema>(raw.schema, EMPTY_SCHEMA);
       const rule = resolveAutoExpiry(schema);
       if (!rule) continue;
@@ -4526,7 +4529,7 @@ export class PageStore {
    * starts at completion and replay never extends it. `<= 0` keeps every ledger
    * forever. Returns the number of rows pruned across all three tables.
    */
-  async purgeOldIdempotencyKeys(retentionMs: number): Promise<number> {
+  async purgeOldIdempotencyKeys(retentionMs: number, signal?: AbortSignal): Promise<number> {
     if (!(retentionMs > 0)) return 0;
     const ms = Math.trunc(retentionMs);
     const imports = await this.db.query<{key: string}>(
@@ -4534,11 +4537,13 @@ export class PageStore {
        WHERE created_at <= now() - ($1::bigint * interval '1 millisecond') RETURNING key`,
       [ms],
     );
+    if (signal?.aborted) return imports.length;
     const writes = await this.db.query<{page_id: string}>(
       `DELETE FROM write_keys
        WHERE created_at <= now() - ($1::bigint * interval '1 millisecond') RETURNING page_id`,
       [ms],
     );
+    if (signal?.aborted) return imports.length + writes.length;
     const responses = await this.db.query<{idempotency_key: string}>(
       `DELETE FROM idempotency_responses
        WHERE completed_at <= now() - ($1::bigint * interval '1 millisecond')
