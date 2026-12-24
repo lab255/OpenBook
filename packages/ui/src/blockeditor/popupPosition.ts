@@ -1,3 +1,5 @@
+import {flushSync} from 'react-dom';
+
 /** A fixed-position popup's measured viewport coordinates. */
 export interface PopupPosition {
   left: number;
@@ -14,6 +16,8 @@ interface PopupSize {
 export interface PopupPositionOptions {
   /** Which side to use while the measured box fits there. */
   preferredPlacement?: PopupPosition['placement'];
+  /** Insertion menus follow a live caret or command block until it leaves view. */
+  follow?: {anchorEl: HTMLElement | null; onClose: () => void};
   /** Align the popup's leading edge or centre to the anchor. */
   align?: 'start' | 'center';
   /** Space reserved when deciding whether a side has enough room. */
@@ -104,7 +108,7 @@ export function observePopupPosition({
   onPosition,
   options = {},
 }: ObservePopupPositionArgs): () => void {
-  const preferredPlacement = options.preferredPlacement ?? 'below';
+  let preferredPlacement = options.preferredPlacement ?? 'below';
   const align = options.align ?? 'start';
   const availableSpaceInset = options.availableSpaceInset ?? POPUP_POSITION_DEFAULTS.availableSpaceInset;
   const anchorGap = options.anchorGap ?? POPUP_POSITION_DEFAULTS.anchorGap;
@@ -115,9 +119,27 @@ export function observePopupPosition({
   const retryFrames = options.retryFrames ?? POPUP_POSITION_DEFAULTS.retryFrames;
   let raf = 0;
   let attempts = 0;
+  let lastAnchor: DOMRect | undefined;
+  let scrollTarget: EventTarget | null = null;
+  let lastMaxHeight: number | undefined;
 
   const measure = (): void => {
     const rect = anchor();
+    if (!__OB_SAFE_EXPORT_VIEWER__ && scrollTarget) {
+      const {onClose} = options.follow!;
+      if (!rect) return onClose();
+      const clip = scrollTarget instanceof Element ? scrollTarget.getBoundingClientRect() : null;
+      const top = Math.max(0, clip?.top ?? 0);
+      const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+      // A new line may start outside the viewport. Keep following it through
+      // the intermediate scroll events while it moves towards the visible area.
+      if (
+        (rect.bottom <= top && (!lastAnchor || rect.bottom <= lastAnchor.bottom)) ||
+        (rect.top >= bottom && (!lastAnchor || rect.top >= lastAnchor.top)) ||
+        rect.right < Math.max(0, clip?.left ?? 0) ||
+        rect.left > Math.min(window.innerWidth, clip?.right ?? window.innerWidth)
+      ) return onClose();
+    }
     if (isZeroRect(rect)) {
       if (attempts++ < retryFrames) raf = requestAnimationFrame(measure);
       return;
@@ -169,19 +191,54 @@ export function observePopupPosition({
       Math.min(anchorLeft, boundaryRight - width - viewportMargin),
     );
 
+    if (!__OB_SAFE_EXPORT_VIEWER__ && options.follow) {
+      // React owns visibility, side and height only. Write coordinates before
+      // paint so neither a scroll nor a later render can leave the menu behind.
+      if (element) {
+        element.style.left = `${left}px`;
+        element.style.top = `${top}px`;
+      }
+      const layoutChanged = !lastAnchor || placement !== preferredPlacement || maxHeight !== lastMaxHeight;
+      preferredPlacement = placement;
+      lastMaxHeight = maxHeight;
+      lastAnchor = rect!;
+      if (!layoutChanged) return;
+      if (scrollTarget) {
+        flushSync(() => onPosition({left, top, maxHeight, placement}));
+        return;
+      }
+    }
     onPosition({left, top, maxHeight, placement});
   };
 
-  const onResize = (): void => {
+  const remeasure = (): void => {
     cancelAnimationFrame(raf);
     attempts = 0;
     measure();
   };
 
+  // Enter can scroll a new paragraph into view *after* the menu opens.
+  // Track scrolls of the document and the anchor's ancestors only, never
+  // scrolling within the results or in an unrelated pane.
+  const onScroll = (event: Event): void => {
+    const {anchorEl, onClose} = options.follow!;
+    const target = event.target;
+    if (target instanceof Node && popup()?.contains(target)) return;
+    if (!anchorEl?.isConnected) return onClose();
+    if (target instanceof Element && !target.contains(anchorEl)) return;
+
+    // A frame callback queued by the scroller can precede one queued here.
+    scrollTarget = target;
+    remeasure();
+    scrollTarget = null;
+  };
+
   measure();
-  window.addEventListener('resize', onResize);
+  window.addEventListener('resize', remeasure);
+  if (!__OB_SAFE_EXPORT_VIEWER__ && options.follow) window.addEventListener('scroll', onScroll, true);
   return () => {
     cancelAnimationFrame(raf);
-    window.removeEventListener('resize', onResize);
+    window.removeEventListener('resize', remeasure);
+    if (!__OB_SAFE_EXPORT_VIEWER__ && options.follow) window.removeEventListener('scroll', onScroll, true);
   };
 }

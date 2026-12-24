@@ -127,6 +127,27 @@ test('slash menu scrolls internally without closing', {tag: ['@editor']}, async 
   const menu = page.locator('.obe-slash');
   await expect(menu).toBeVisible();
 
+  // Give this short lab document room to scroll without moving the caret.
+  await page.addStyleTag({content: `
+    .obe-editor-pane { height: 100vh; overflow: auto; }
+    .obe-editor-pane::after { content: ''; display: block; height: 100vh; }
+  `});
+  const offsets = await menu.evaluate(async (el) => {
+    const pane = el.closest<HTMLElement>('.obe-editor-pane')!;
+    // offsetTop ignores the opening animation's transform.
+    const offset = () => (el as HTMLElement).offsetTop - getSelection()!.getRangeAt(0).getBoundingClientRect().top;
+    const initial = offset();
+    const samples = [];
+    for (const step of [4, 20, 60]) {
+      const before = pane.scrollTop;
+      pane.scrollTop += step;
+      await new Promise(requestAnimationFrame);
+      samples.push([pane.scrollTop - before, offset() - initial]);
+    }
+    return samples;
+  });
+  expect(offsets).toEqual([[4, 0], [20, 0], [60, 0]]);
+
   // The full item list overflows the menu's max height.
   const overflowing = await menu.evaluate((el) => el.scrollHeight > el.clientHeight);
   expect(overflowing).toBe(true);
