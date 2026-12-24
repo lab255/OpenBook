@@ -32,7 +32,7 @@ Verify, SDK, app and MCP keep their package commands. Run
 `node .github/workflows/package-tests.mjs --check` to check pnpm workspace
 membership against those filters and the three separately sharded packages.
 New packages with test scripts or conventional test files need a PR job. The other server
-gates, P1, Chromatic and Lean retain their selectors. New normal server
+gates, Chromatic and Lean retain their selectors. New normal server
 files must be assigned explicitly (checked against the original tree in
 the scale job). Vitest discovers new UI and PG files and the browser split
 discovers new specs with a default weight.
@@ -52,7 +52,7 @@ plans took up to 35 seconds, preflight 5 seconds, tagging 34 seconds,
 npm 66 seconds and desktop builds 12.5 minutes. The available runtime
 prepare and release jobs took 9 and 12 seconds.
 
-The reference PR combines those main jobs with P1 and Chromatic from PR run
+The reference PR combines those main jobs with the PR-only jobs from run
 51296732314. It excludes path-dependent Lean and release. The resulting
 baseline is 95.6 runner-minutes and 16.3 minutes elapsed.
 
@@ -78,5 +78,14 @@ allows 10 minutes for 323 seconds. Mirror and collaboration each allow
 8 minutes for the extra files. All limits cover at least 1.8 times the
 observed job durations in these runs. No runner was added.
 
-P1 took 274 and 368 seconds. In the first run all 71 P1 test IDs also ran
-in the full suite, which finished 30 seconds before P1.
+## Browser coverage
+
+At `911193db`, Playwright listed 71 tests with `--grep @p1` before filtering.
+None matched `@flaky`. The five shard lists contained 18, 15, 17, 7 and 14
+of those IDs respectively. Their union covered all 440 non-flaky IDs exactly once.
+
+`browser-shard.mjs` discovers the default Playwright config's spec and test
+files recursively under `packages/web/e2e`. It assigns each file to one shard,
+including new files without recorded timings. Every test in a selected file
+runs unless it matches `@flaky`, regardless of priority. For a local subset,
+run `pnpm --dir packages/web run test:e2e:core`.

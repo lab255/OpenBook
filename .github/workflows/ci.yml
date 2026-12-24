@@ -265,54 +265,6 @@ jobs:
       - run: node ../../.github/workflows/server-shard.mjs ${{ matrix.group }}
         working-directory: packages/server
 
-  # PR-only repeat of @p1 excluding @flaky. In run 51332566848 all 71 tests
-  # also ran in the full shards, which finished 30s before this job.
-  e2e-p1:
-    name: Playwright P1 gate
-    if: github.event_name == 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/workflows/setup
-        with:
-          libs: "true"
-      - name: Resolve Playwright version
-        id: pw
-        run: echo "version=$(pnpm --filter @book.dev/web exec playwright --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-      - name: Install Playwright browsers
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @book.dev/web exec playwright install --with-deps chromium
-      - name: Install Playwright OS deps
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @book.dev/web exec playwright install-deps chromium
-
-      - name: Cache Next.js dev cache
-        uses: actions/cache@v4
-        with:
-          path: packages/web/.next/cache
-          key: ${{ runner.os }}-next-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('packages/web/**/*.[jt]s', 'packages/web/**/*.[jt]sx') }}
-          restore-keys: |
-            ${{ runner.os }}-next-${{ hashFiles('pnpm-lock.yaml') }}-
-
-      - name: Run Playwright P1 core gate
-        run: pnpm --filter @book.dev/web run test:e2e:core
-
-      - name: Upload HTML report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-p1
-          path: packages/web/playwright-report
-          retention-days: 7
-
   # Full browser e2e against the web shell, sharded across 5 runners. Runs on
   # both `push` to main and pull requests — the workflow only triggers on those
   # two events (see the `on:` block), so no event guard is needed. Running the
