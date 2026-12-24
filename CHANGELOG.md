@@ -1,3 +1,31 @@
+## 4.3.0 (2026-12-24)
+
+### 🚀 Features
+
+- **export:** run embedded artifacts in exports, allowed by content hash ([#502](https://github.com/lab255/OpenBook/pull/502))
+- **ui:** comfortable touch targets, clearer selection and steadier headers ([#497](https://github.com/lab255/OpenBook/pull/497))
+
+### 🩹 Fixes
+
+- **export:** keep formulas working in offline exports ([#499](https://github.com/lab255/OpenBook/pull/499))
+- **export:** never leave out calculated values silently ([#498](https://github.com/lab255/OpenBook/pull/498))
+- **export:** keep formulas working in live-synced folders ([#503](https://github.com/lab255/OpenBook/pull/503))
+- **export:** keep pages interactive when their text contains HTML comments ([#507](https://github.com/lab255/OpenBook/pull/507))
+- **server:** finish background work safely when quitting ([#496](https://github.com/lab255/OpenBook/pull/496))
+- **ui:** keep focus where you expect after menus, dialogs and toasts ([#491](https://github.com/lab255/OpenBook/pull/491))
+- **ui:** no white flash in dark mode, and focus returns where it was ([#501](https://github.com/lab255/OpenBook/pull/501))
+- **ui:** never show a page as saved while its content is not ([#506](https://github.com/lab255/OpenBook/pull/506))
+- **ui:** translate every Settings label and keep content clear of the dialog buttons ([#505](https://github.com/lab255/OpenBook/pull/505))
+
+### 🔥 Performance
+
+- **web:** send the UI once, a third less JavaScript on first load ([#494](https://github.com/lab255/OpenBook/pull/494))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.2.1 (2026-12-23)
 
 ### 🩹 Fixes
