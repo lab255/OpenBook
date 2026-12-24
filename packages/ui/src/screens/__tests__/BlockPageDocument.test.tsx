@@ -1018,19 +1018,27 @@ it('R6 corrupt binary with an unseen rename saves typing with bounded PUTs',asyn
   client.getPage=async()=>page;client.subscribePage=()=>()=>{};
   client.savePage=vi.fn(async input=>{page=await store.upsertPage(input);return page;});
   const {default:Connected}=await import('../ConnectedPageDocument');
+  const seed = vi.spyOn(await import('@/blockeditor/jsonSeed'), 'seedJsonPage');
   // Mount and edit under the same clock so the debounce has a single time base.
   vi.useFakeTimers();
   let view!: ReturnType<typeof render>;
   await act(async () => { view=render(<Connected pageId={page.id}/>); });
   try{
+    // Mount starts corrupt-page recovery, but act cannot flush its Web Crypto
+    // digest. Wait for the real seed and let React install it before editing.
+    expect(seed).toHaveBeenCalledTimes(1);
+    await act(async () => { await seed.mock.results[0].value; });
     expect(loadedDoc).not.toBeNull();
     page=(await store.renamePage(page.id,'renamed'))!;
     act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
     await advanceSaves();
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(3);
-    expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TYPING base');
+    const stored = (await new PageStore(db).getPage(page.id))!;
+    expect(stored.name).toBe('renamed');
+    expect(JSON.stringify(stored.data)).toContain('TYPING base');
     expect(pageSaveStatus(page.id)).toBe('saved');
   } finally {
+    seed.mockRestore();
     await disconnectSaves(() => view.unmount());
     await db.close();
   }
