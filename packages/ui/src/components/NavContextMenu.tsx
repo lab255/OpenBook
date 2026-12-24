@@ -36,6 +36,13 @@ function HeaderMenuItems({pageId, isFolded, forward}: FoldProps & {pageId: strin
   const backRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const labelId = useId();
+  // The formats keep the width of the rows they replace, so only the height changes.
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>();
+  const showFormats = () => {
+    setWidth(actionsRef.current?.offsetWidth);
+    setFormats(true);
+  };
   useLayoutEffect(() => {
     if (formats !== null) (formats ? backRef : exportRef).current?.focus();
   }, [formats]);
@@ -47,6 +54,7 @@ function HeaderMenuItems({pageId, isFolded, forward}: FoldProps & {pageId: strin
         role="group"
         aria-labelledby={labelId}
         className={MENU_STEP}
+        style={{minWidth: width}}
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft') setFormats(false);
         }}
@@ -68,12 +76,12 @@ function HeaderMenuItems({pageId, isFolded, forward}: FoldProps & {pageId: strin
     );
   }
   return (
-    <div key="actions" className={formats === false ? MENU_STEP : undefined}>
+    <div key="actions" ref={actionsRef} className={formats === false ? MENU_STEP : undefined}>
       <PageMenuItems
         pageId={pageId}
         surface="page"
         menu="dropdown"
-        folded={folded ? {onForward: forward && canGoForward ? goForward : undefined, onExport: () => setFormats(true), exportRef} : undefined}
+        folded={folded ? {onForward: forward && canGoForward ? goForward : undefined, onExport: showFormats, exportRef} : undefined}
         omit={{openSplit: folded && window.innerWidth < NARROW_WINDOW}}
       />
     </div>

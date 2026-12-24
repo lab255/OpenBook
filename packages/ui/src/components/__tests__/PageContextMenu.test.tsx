@@ -134,6 +134,7 @@ describe('the header menu', () => {
     // Nothing in the folded menu may open beside it.
     expect(document.querySelectorAll('[role=menuitem][data-state]')).toHaveLength(0);
     const exportRow = () => screen.getByRole('menuitem', {name: 'page.export'});
+    expect(exportRow().hasAttribute('aria-haspopup')).toBe(false);
     fireEvent.click(exportRow());
     expect(itemLabels()).toEqual(['nav.back', 'page.exportMarkdown', 'page.exportHtml']);
     expect(screen.getByRole('group', {name: 'page.export'})).toBeTruthy();

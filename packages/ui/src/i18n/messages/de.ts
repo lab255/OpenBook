@@ -387,6 +387,7 @@ export const de: PartialMessages = {
     noResults: 'Kein Ziel gefunden.',
   },
   menu: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: 'Internen Link kopieren', internalLinkCopied: 'Interner Link kopiert'}),
     clipboard: {copy: 'Kopieren', cut: 'Ausschneiden', paste: 'Einfügen'},
     colour: {
       default: 'Standard', gray: 'Grau', brown: 'Braun', orange: 'Orange', yellow: 'Gelb',
@@ -464,6 +465,7 @@ export const de: PartialMessages = {
     },
   },
   share: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsupportedHint: 'Teilen ist auf diesem Server nicht verfügbar.'}),
     open: 'Teilen',
     title: 'Diese Seite teilen',
     description: 'Lege fest, wer auf diese Seite zugreifen darf, und lade Personen zum Ansehen oder Bearbeiten ein.',
@@ -579,6 +581,7 @@ export const de: PartialMessages = {
     },
   },
   command: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {versionHistory: 'Versionsverlauf'}),
     title: 'Befehlspalette',
     search: 'Suchen',
     noPages: 'Noch keine Seiten',

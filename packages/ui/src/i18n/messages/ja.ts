@@ -386,6 +386,7 @@ export const ja: PartialMessages = {
     noResults: '移動先が見つかりません。',
   },
   menu: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '内部リンクをコピー', internalLinkCopied: '内部リンクをコピーしました'}),
     clipboard: {copy: 'コピー', cut: '切り取り', paste: '貼り付け'},
     colour: {
       default: 'デフォルト', gray: 'グレー', brown: '茶色', orange: 'オレンジ', yellow: '黄色',
@@ -463,6 +464,7 @@ export const ja: PartialMessages = {
     },
   },
   share: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsupportedHint: 'このサーバーでは共有を利用できません。'}),
     open: '共有',
     title: 'このページを共有',
     description: 'このページにアクセスできる人を選び、閲覧または編集に招待します。',
@@ -578,6 +580,7 @@ export const ja: PartialMessages = {
     },
   },
   command: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {versionHistory: 'バージョン履歴'}),
     title: 'コマンドパレット',
     search: '検索',
     noPages: 'ページがまだありません',

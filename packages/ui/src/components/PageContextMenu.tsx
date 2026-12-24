@@ -398,7 +398,6 @@ export function PageMenuItems({
           {folded && exportItems.length > 0 && (
             <C.Item
               ref={folded.exportRef}
-              aria-haspopup="menu"
               onSelect={(e: Event) => {
                 e.preventDefault(); // stay open: the formats replace these rows
                 folded.onExport();

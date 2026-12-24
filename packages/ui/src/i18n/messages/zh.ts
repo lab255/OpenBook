@@ -386,6 +386,7 @@ export const zh: PartialMessages = {
     noResults: '未找到目标位置。',
   },
   menu: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '复制内部链接', internalLinkCopied: '已复制内部链接'}),
     clipboard: {copy: '复制', cut: '剪切', paste: '粘贴'},
     colour: {
       default: '默认', gray: '灰色', brown: '棕色', orange: '橙色', yellow: '黄色',
@@ -463,6 +464,7 @@ export const zh: PartialMessages = {
     },
   },
   share: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsupportedHint: '此服务器不支持共享。'}),
     open: '共享',
     title: '共享此页面',
     description: '选择谁可以访问此页面，并邀请他人查看或编辑。',
@@ -577,6 +579,7 @@ export const zh: PartialMessages = {
     },
   },
   command: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {versionHistory: '版本历史'}),
     title: '命令面板',
     search: '搜索',
     noPages: '还没有页面',
