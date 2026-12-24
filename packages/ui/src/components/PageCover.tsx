@@ -187,7 +187,7 @@ export function CoverPicker({pageId, children}: {pageId: string; children: React
               <button
                 key={g.id}
                 type="button"
-                aria-label={g.id}
+                aria-label={t(`appearance.gradient.${g.id}`)}
                 onClick={() => {
                   writePageCover(pageId, {kind: 'gradient', css: g.css});
                   setOpen(false);
