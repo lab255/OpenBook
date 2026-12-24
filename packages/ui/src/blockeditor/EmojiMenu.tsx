@@ -85,7 +85,7 @@ export const EmojiMenu: React.FC<{
       ref={ref}
       className="obe-slash"
       data-placement={pos?.placement}
-      style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
+      style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
     >
       {items.length === 0 ? (
         // The bare ":" (no query yet) shows a muted prompt — a live status node,

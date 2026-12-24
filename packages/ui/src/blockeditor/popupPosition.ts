@@ -1,3 +1,5 @@
+import {flushSync} from 'react-dom';
+
 /** A fixed-position popup's measured viewport coordinates. */
 export interface PopupPosition {
   left: number;
@@ -118,9 +120,26 @@ export function observePopupPosition({
   let raf = 0;
   let attempts = 0;
   let lastAnchor: DOMRect | undefined;
+  let scrollTarget: EventTarget | null = null;
+  let lastMaxHeight: number | undefined;
 
   const measure = (): void => {
     const rect = anchor();
+    if (!__OB_SAFE_EXPORT_VIEWER__ && scrollTarget) {
+      const {onClose} = options.follow!;
+      if (!rect) return onClose();
+      const clip = scrollTarget instanceof Element ? scrollTarget.getBoundingClientRect() : null;
+      const top = Math.max(0, clip?.top ?? 0);
+      const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+      // A new line may start outside the viewport. Keep following it through
+      // the intermediate scroll events while it moves towards the visible area.
+      if (
+        (rect.bottom <= top && (!lastAnchor || rect.bottom <= lastAnchor.bottom)) ||
+        (rect.top >= bottom && (!lastAnchor || rect.top >= lastAnchor.top)) ||
+        rect.right < Math.max(0, clip?.left ?? 0) ||
+        rect.left > Math.min(window.innerWidth, clip?.right ?? window.innerWidth)
+      ) return onClose();
+    }
     if (isZeroRect(rect)) {
       if (attempts++ < retryFrames) raf = requestAnimationFrame(measure);
       return;
@@ -173,8 +192,21 @@ export function observePopupPosition({
     );
 
     if (!__OB_SAFE_EXPORT_VIEWER__ && options.follow) {
+      // React owns visibility, side and height only. Write coordinates before
+      // paint so neither a scroll nor a later render can leave the menu behind.
+      if (element) {
+        element.style.left = `${left}px`;
+        element.style.top = `${top}px`;
+      }
+      const layoutChanged = !lastAnchor || placement !== preferredPlacement || maxHeight !== lastMaxHeight;
       preferredPlacement = placement;
+      lastMaxHeight = maxHeight;
       lastAnchor = rect!;
+      if (!layoutChanged) return;
+      if (scrollTarget) {
+        flushSync(() => onPosition({left, top, maxHeight, placement}));
+        return;
+      }
     }
     onPosition({left, top, maxHeight, placement});
   };
@@ -191,22 +223,14 @@ export function observePopupPosition({
   const onScroll = (event: Event): void => {
     const {anchorEl, onClose} = options.follow!;
     const target = event.target;
+    if (target instanceof Node && popup()?.contains(target)) return;
+    if (!anchorEl?.isConnected) return onClose();
     if (target instanceof Element && !target.contains(anchorEl)) return;
-    const rect = anchor();
-    if (!anchorEl || !rect) return onClose();
 
-    const clip = target instanceof Element ? target.getBoundingClientRect() : null;
-    const top = Math.max(0, clip?.top ?? 0);
-    const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
-    // A new line may start outside the viewport. Keep following it through
-    // the intermediate scroll events while it moves towards the visible area.
-    if (
-      (rect.bottom <= top && (!lastAnchor || rect.bottom <= lastAnchor.bottom)) ||
-      (rect.top >= bottom && (!lastAnchor || rect.top >= lastAnchor.top)) ||
-      rect.right < Math.max(0, clip?.left ?? 0) ||
-      rect.left > Math.min(window.innerWidth, clip?.right ?? window.innerWidth)
-    ) return onClose();
+    // A frame callback queued by the scroller can precede one queued here.
+    scrollTarget = target;
     remeasure();
+    scrollTarget = null;
   };
 
   measure();

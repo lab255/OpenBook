@@ -812,13 +812,21 @@ export const BlockEditor: React.FC<{
     }
   };
 
+  // A collaborator can remove the trigger block without a local blur or scroll.
+  // Check the committed DOM, including blocks mounted by the gutter button.
+  useLayoutEffect(() => {
+    if (slash.open && !blockEl(slash.blockId)) ui.closeSlash();
+    if (mention.open && !blockEl(mention.blockId)) ui.closeMention();
+    if (wiki.open && !blockEl(wiki.blockId)) ui.closeWiki();
+    if (emoji.open && !blockEl(emoji.blockId)) ui.closeEmoji();
+    if (linkPicker && !blockEl(linkPicker.blockId)) setLinkPicker(null);
+  }, [editor.version]);
+
   // Cross-block native selections convert to block selection: per-block
   // contenteditables can't host a real multi-block text range (typing into
   // one was a silent no-op), so spanning rows highlight as selected blocks
   // instead; mouseup collapses the native range and the block-selection
   // keyboard takes over.
-  const uiRef = useRef(ui);
-  uiRef.current = ui;
   React.useEffect(() => {
     if (readOnly) return;
     const spannedRows = (): string[] => {

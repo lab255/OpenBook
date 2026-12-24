@@ -424,7 +424,7 @@ export const SlashMenu: React.FC<{
       ref={ref}
       className="obe-slash obe-insert-menu ob-insert-menu"
       data-placement={pos?.placement}
-      style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
+      style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="listbox"
       aria-label="Insert a block"
     >

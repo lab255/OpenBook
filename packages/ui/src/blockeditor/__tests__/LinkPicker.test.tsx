@@ -171,7 +171,9 @@ describe('LinkPicker', () => {
     const {container} = render(<LinkPicker kind="page" anchorEl={anchor} onPick={() => {}} onClose={onClose} />);
     container.appendChild(pane);
     rect.mockReturnValue(new DOMRect(100, 140, 40, 20));
+    rect.mockClear();
     fireEvent.scroll(pane);
+    expect(rect).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog').style.top).toBe('166px');
     rect.mockReturnValue(new DOMRect(100, 50, 40, 20));

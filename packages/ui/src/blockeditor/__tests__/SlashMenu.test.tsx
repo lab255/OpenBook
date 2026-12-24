@@ -116,7 +116,7 @@ function openMenu(top = 520) {
     top = y;
     fireEvent.scroll(window);
   };
-  return {menu, input, scrollTo};
+  return {doc, menu, input, scrollTo};
 }
 
 it('tracks the caret when Enter scrolls after slash, until the caret leaves view', () => {
@@ -140,4 +140,10 @@ it('keeps a filtered menu above until it no longer fits there', () => {
   expect(menu.style.top).toBe('444px');
   scrollTo(40);
   expect(menu.dataset.placement).toBe('below');
+});
+
+it('closes immediately when a remote edit deletes the open menu’s block', () => {
+  const {doc, menu} = openMenu();
+  act(() => doc.transact(() => rootBlocks(doc).delete(1, 1), 'remote'));
+  expect(menu.isConnected).toBe(false);
 });
