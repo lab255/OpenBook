@@ -1,6 +1,7 @@
 import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
+import { APP_KEEP_INSIDE } from "./menu-app-classes"
 import * as React from "react"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { CheckIcon, ChevronRightIcon } from "@radix-ui/react-icons"
@@ -15,6 +16,32 @@ const VIEWER = __OB_SAFE_EXPORT_VIEWER__
 const PANEL = VIEWER ? "" : "relative isolate"
 const EDGE = VIEWER ? undefined : 10
 const GLIDE = VIEWER ? null : <FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />
+
+/**
+ * Kept on screen, a menu can lie under the finger whose long press opened it, and lifting
+ * that finger would tap a row. So a tap counts only once a press has begun in the menu.
+ * Keyboard and scripted clicks have no `detail` and always pass.
+ */
+function IgnoreOpeningPress() {
+  const ref = React.useRef<HTMLSpanElement>(null)
+  React.useLayoutEffect(() => {
+    const menu = ref.current?.closest("[role=menu]")
+    let pressed = false
+    const press = () => { pressed = true }
+    const click = (event: Event) => {
+      if (pressed || !(event as MouseEvent).detail) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    menu?.addEventListener("pointerdown", press, true)
+    menu?.addEventListener("click", click, true)
+    return () => {
+      menu?.removeEventListener("pointerdown", press, true)
+      menu?.removeEventListener("click", click, true)
+    }
+  }, [])
+  return <span ref={ref} hidden />
+}
 
 const ContextMenu = __OB_SAFE_EXPORT_VIEWER__ ? ContextMenuPrimitive.Root : withMenuRoot(ContextMenuPrimitive.Root)
 
@@ -84,14 +111,14 @@ const ContextMenuContent = withMenuFocus<
           // Match the dropdown: bound to the viewport and scroll rather than
           // clip, so the unified page menu's (CM-2) lower items stay reachable
           // when the right-click opens near the bottom of the screen.
-          PANEL,
+          VIEWER ? PANEL : `${PANEL} ${APP_KEEP_INSIDE}`,
           "z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
           "p-1",
           className
         )}
         {...props}
-      >{GLIDE}{children}</ContextMenuPrimitive.Content>
+      >{VIEWER ? GLIDE : <><IgnoreOpeningPress />{GLIDE}</>}{children}</ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 })

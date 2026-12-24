@@ -1,8 +1,8 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {registerPageDocActions} from '@/lib/pageDocActions';
 import NavContextMenu from '../NavContextMenu';
-import {PageMenuItems} from '../PageContextMenu';
+import {PageMenu, PageMenuItems} from '../PageContextMenu';
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '../ui/context-menu';
 
 const mocks = vi.hoisted(() => ({
@@ -162,5 +162,62 @@ describe('the header menu', () => {
     expect(items).not.toContain('Copy link');
     expect(items).not.toContain('nav.forward');
     expect(items).toContain('page.present');
+  });
+});
+
+describe('the page menu from a right-click or long press', () => {
+  const open = (width: number, touch: boolean): void => {
+    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('matchMedia', (query: string) => ({matches: touch && query === '(pointer: coarse)', addEventListener: vi.fn(), removeEventListener: vi.fn()}));
+    render(
+      <ContextMenu>
+        <ContextMenuTrigger>Page</ContextMenuTrigger>
+        <ContextMenuContent>
+          <PageMenu pageId="page-1" menu="context" />
+        </ContextMenuContent>
+      </ContextMenu>,
+    );
+    fireEvent.contextMenu(screen.getByText('Page'));
+  };
+  const submenus = () => screen.getAllByRole('menuitem').filter((row) => row.getAttribute('aria-haspopup') === 'menu').map((row) => row.textContent);
+  let unregister: () => void;
+  beforeEach(() => {
+    unregister = registerPageDocActions('page-1', {exportKinds: ['md'], runExport: vi.fn()});
+  });
+  afterEach(() => {
+    unregister();
+    vi.unstubAllGlobals();
+  });
+
+  it('shows Present and Export in place on a phone, each with a way back', () => {
+    open(390, true);
+    expect(submenus()).toEqual([]);
+    for (const [name, rows] of [
+      ['page.present', ['nav.back', 'page.presentFull', 'page.presentPresenter']],
+      ['page.export', ['nav.back', 'page.exportMarkdown']],
+    ] as const) {
+      fireEvent.click(screen.getByRole('menuitem', {name}));
+      expect(itemLabels()).toEqual(rows);
+      fireEvent.click(screen.getByText('nav.back'));
+      expect(document.activeElement).toBe(screen.getByRole('menuitem', {name}));
+    }
+  });
+
+  it('ignores the tap that ends the long press, then takes the next one', () => {
+    open(390, true);
+    const row = screen.getByRole('menuitem', {name: 'page.export'});
+    fireEvent.click(row, {detail: 1});
+    expect(screen.queryByText('nav.back')).toBeNull();
+    fireEvent.pointerDown(row);
+    fireEvent.click(row, {detail: 1});
+    expect(screen.getByText('nav.back')).toBeTruthy();
+  });
+
+  it.each([
+    ['a mouse in a narrow window', 390, false],
+    ['touch in a wide window', 1024, true],
+  ])('keeps the submenus for %s', (_, width, touch) => {
+    open(width, touch);
+    expect(submenus()).toEqual(['page.present', 'page.export']);
   });
 });

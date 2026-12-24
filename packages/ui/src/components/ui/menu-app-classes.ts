@@ -27,6 +27,11 @@ export const APP_SHORTCUT = '-my-1 ml-auto flex shrink-0 items-center pl-6 text-
 export const APP_DESTRUCTIVE = '[--color-destructive:hsl(var(--danger-ink))] data-highlighted:[--color-destructive:var(--danger-ink-lit)] [--menu-icon:currentColor] [--menu-fill:var(--danger-fill)]';
 export const APP_WIDTH = {sm: 'w-max min-w-40 max-w-80', md: 'w-max min-w-52 max-w-80', lg: 'w-max min-w-60 max-w-80'};
 
+/** A long press opens the menu beside the finger, and Radix only moves it up or down to
+ *  fit, so on a phone its far edge left the screen. This slides it back in. Touch only:
+ *  under a mouse it would put a row beneath the pointer, and the release would pick it. */
+export const APP_KEEP_INSIDE = 'pointer-coarse:max-w-[calc(100vw-20px)] pointer-coarse:data-[side=right]:[translate:min(0px,calc(var(--radix-context-menu-content-available-width)-100%))] pointer-coarse:data-[side=left]:[translate:max(0px,calc(100%-var(--radix-context-menu-content-available-width)))]';
+
 /** The sidebar row a right-click menu belongs to stays lit while the menu is open. */
 export const APP_MENU_OWNER = 'data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]';
 
