@@ -43,7 +43,7 @@ function watch(page: Page): {network: string[]; errors: string[]} {
 }
 
 test.beforeAll(() => {
-  for (const f of ['export-artifact.html', 'export-page.html', 'export-site.html', 'export-ledger-reports.html', 'export-ledger-norecords.html']) {
+  for (const f of ['export-page.html', 'export-site.html', 'export-ledger-reports.html', 'export-ledger-norecords.html']) {
     if (!existsSync(path.join(GENERATED, f))) {
       throw new Error(
         `Missing generated fixture ${f} — run: pnpm --filter @book.dev/ui exec vitest run scripts/exportParityFixtures.test.ts`,
@@ -136,10 +136,9 @@ test.describe('page export, hydrated', () => {
     expect(errors).toEqual([]);
   });
 
-  // FU-12b: srcdoc inherits the page CSP and cannot execute the inline counter.
-  test.skip('FU-12b: embedded counter runs only in its sandbox', async ({page}) => {
+  test('embedded counter runs only in its sandbox', async ({page}) => {
     const {network, errors} = watch(page);
-    await page.goto(fileUrl('export-artifact.html'));
+    await page.goto(fileUrl('export-page.html'));
     const viewer = page.locator('.ob-viewer');
     // ── HTML artifact: hydrated into a sandboxed, interactive iframe ────────
     const frameEl = viewer.locator('iframe[data-testid="sandboxed-html-frame"]');
@@ -173,6 +172,12 @@ test.describe('page export, hydrated', () => {
     await expect(page.locator('main .expr', {hasText: 'doubled'}).locator('[data-val]')).toHaveText('240');
     await expect(page.locator('main .kitlight')).toHaveAttribute('data-status', 'ok');
     await expect(page.locator('main figure.chart svg').first()).toBeVisible();
+    // Artifact exports move inline widths into a hashed stylesheet. Check
+    // the rendered result so a later rule cannot silently override it.
+    const track = page.locator('main .kit-prog-track');
+    const fraction = await track.evaluate(el =>
+      el.querySelector('.kit-prog-fill')!.getBoundingClientRect().width / el.getBoundingClientRect().width);
+    expect(fraction).toBeCloseTo(0.33, 3);
     await expect(page.locator('main img[alt="grey square"]')).toBeVisible();
 
     expect(network).toEqual([]);

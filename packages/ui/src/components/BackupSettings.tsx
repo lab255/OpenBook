@@ -2,7 +2,6 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   getServerUrlOverride,
   parseBookFolder,
-  libraryToBookFiles,
   type BackupCadence,
   type BackupConfig,
   type BackupStatus,
@@ -140,7 +139,8 @@ export default function BackupSettings() {
     setStatus(null);
     try {
       const snapshot = await client.exportLibrary();
-      const files = libraryToBookFiles(snapshot, {runtime: await loadFolderRuntime(snapshot)});
+      const {exportBookFiles} = await import('@/export/exportBookFiles');
+      const files = exportBookFiles(snapshot, await loadFolderRuntime(snapshot));
       const name = `openbook-${new Date().toISOString().slice(0, 10)}`;
       const result = platform.bookFolder?.export
         ? await platform.bookFolder.export(files)

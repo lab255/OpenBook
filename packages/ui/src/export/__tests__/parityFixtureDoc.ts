@@ -53,6 +53,7 @@ export const PARITY_ARTIFACT_DOC = [
   'try{document.getElementById("leak").textContent="host:"+parent.document.title;}',
   'catch(e){document.getElementById("leak").textContent="host: blocked";}',
   '</scr' + 'ipt>',
+  '<!--<script>', // must not swallow the closing assets island or the viewer boot
 ].join('\n');
 
 const GROWTH_SOURCE =
@@ -311,8 +312,8 @@ const SECOND_PAGE: NewBlock[] = [
 
 /** A two-page, database-free site bundle (mirrors gatherSite's output shape:
  *  projected snapshots in `pages`, raw records in `space`). */
-export async function paritySiteBundle(blocks: NewBlock[] = PARITY_BLOCKS): Promise<SiteBundle> {
-  const rootRaw = parityRawSnapshot(blocks);
+export async function paritySiteBundle(): Promise<SiteBundle> {
+  const rootRaw = parityRawSnapshot();
   const secondRaw = parityRawSnapshot(SECOND_PAGE);
   const record = (id: string, name: string, data: PageSnapshot, parentId: string | null) => ({
     id, name, data, hostedDatabaseId: null, databaseId: null, parentId,
@@ -325,7 +326,7 @@ export async function paritySiteBundle(blocks: NewBlock[] = PARITY_BLOCKS): Prom
   return {
     rootId: 'fx-root',
     pages: [
-      {id: 'fx-root', title: 'Parity fixture', icon: '🧪', snapshot: await parityExportSnapshot(blocks)},
+      {id: 'fx-root', title: 'Parity fixture', icon: '🧪', snapshot: await parityExportSnapshot()},
       {id: 'fx-two', title: 'Second page', icon: '', snapshot: await parityExportSnapshot(SECOND_PAGE)},
     ],
     space,

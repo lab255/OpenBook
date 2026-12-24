@@ -1,5 +1,7 @@
 // Discover configs independently of package scripts. A second suite in an
 // already-sharded package needs its own invocation.
+// Checks command coverage only. Job and step conditions (if:) still need
+// review, including the pull-request-only job that runs the viewer suite.
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 
@@ -11,7 +13,10 @@ const manual = new Set([
 ]);
 const ci = readFileSync(new URL('./ci.yml', import.meta.url), 'utf8');
 const covered = new Set();
-for (const line of ci.split('\n')) {
+// Join shell continuations and indented options in folded YAML commands
+// before deciding whether Playwright used its default config.
+const commands = ci.replace(/\\\r?\n[ \t]*/g, ' ').replace(/\r?\n[ \t]+(?=--?\w)/g, ' ');
+for (const line of commands.split('\n')) {
   const run = line.match(/^\s*(?:run: )?pnpm --dir packages\/web exec playwright test (.*)$/);
   if (!run) continue;
   const config = run[1].match(/(?:^|\s)(?:-c|--config)[ =](\S+)/);
