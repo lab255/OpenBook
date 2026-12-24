@@ -1,3 +1,21 @@
+## 4.4.0 (2026-12-24)
+
+### 🚀 Features
+
+- **ui:** make the slash menu match the other menus ([#510](https://github.com/lab255/OpenBook/pull/510))
+- **ui:** a calmer phone header with room for the title ([#509](https://github.com/lab255/OpenBook/pull/509))
+
+### 🩹 Fixes
+
+- **editor:** keep the slash and link menus open and in place while typing ([#511](https://github.com/lab255/OpenBook/pull/511))
+- **ui:** keep long-press menus on the screen on phones ([#512](https://github.com/lab255/OpenBook/pull/512))
+- **ui:** button menus fit on a phone, and board colours are round ([#513](https://github.com/lab255/OpenBook/pull/513))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.3.0 (2026-12-24)
 
 ### 🚀 Features
