@@ -182,3 +182,34 @@ test('page header controls collapse by pane width without wrapping or overlap', 
   await expect(page.locator('html')).toHaveClass(/dark/);
   await assertSingleRow();
 });
+
+test.describe('on a phone', () => {
+  test.use({hasTouch: true, isMobile: true});
+
+  test('the page header keeps the title and "…", and the menu has the rest', {tag: ['@shell']}, async ({page, request}) => {
+    const response = await request.post(`${SERVER}/api/pages`, {data: {name: 'Phone header', data: emptySnapshot}});
+    const id = ((await response.json()) as {id: string}).id;
+    await page.goto(`/?page=${id}`);
+    const header = page.locator('nav.sticky');
+    const more = header.getByRole('button', {name: 'Page actions'});
+    await expect(more).toBeVisible();
+    for (const name of ['Go forward', 'Split view', 'Present', 'Share', 'Copy link', 'Add to favorites']) {
+      await expect(header.getByRole('button', {name, exact: true})).toBeHidden();
+    }
+    await more.tap();
+    for (const name of ['Present', 'Share', 'Copy link', 'Add to favorites']) {
+      await expect(page.getByRole('menuitem', {name, exact: true})).toHaveCount(1);
+    }
+    await expect(page.getByRole('menuitem', {name: 'Open in split view'})).toHaveCount(0);
+
+    // Every export format fits on the smallest phone.
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width: 320, height: 640});
+    await more.tap();
+    await page.getByRole('menuitem', {name: 'Export', exact: true}).tap();
+    await expect(page.getByRole('menuitem', {name: 'Back', exact: true})).toBeFocused();
+    const formats = await page.getByRole('group', {name: 'Export', exact: true}).getByRole('menuitem').all();
+    expect(formats.length).toBeGreaterThan(5);
+    for (const format of formats) await expect(format).toBeInViewport({ratio: 1});
+  });
+});

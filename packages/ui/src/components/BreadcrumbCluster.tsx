@@ -16,7 +16,7 @@ import {
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
-import {CRUMB_BAR, CRUMB_WIDE} from '@/screens/page-app-classes';
+import {CRUMB_BAR, CRUMB_WIDE, HEADER_TITLE} from '@/screens/page-app-classes';
 
 /**
  * Past this many crumbs the middle of the chain collapses to a "…" menu
@@ -230,7 +230,7 @@ export default function BreadcrumbCluster() {
 
 const cnCrumb = (last: boolean): string =>
   `flex min-w-0 max-w-[200px] items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover ${
-    last ? 'text-foreground' : 'text-foreground/60'
+    last ? `text-foreground ${HEADER_TITLE}` : 'text-foreground/60'
   }`;
 
 // The jump-menu chevron: hidden until its crumb is hovered/focused (or the

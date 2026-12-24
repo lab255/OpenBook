@@ -3,15 +3,16 @@ import {afterEach, expect, test, vi} from 'vitest';
 import {registerPageDocActions} from '@/lib/pageDocActions';
 import {setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {en} from '@/i18n/messages/en';
+const nav = vi.hoisted(() => ({inWindowTabs: false}));
 const forwarding = vi.hoisted(() => ({}) as {publishedHost?: string; siteVisibility?: string});
 vi.mock('@/providers', () => ({
-  useNavigation: () => ({pages: []}), useHud: () => ({setHud: vi.fn()}),
+  useNavigation: () => ({pages: [], inWindowTabs: nav.inWindowTabs}), useHud: () => ({setHud: vi.fn()}),
   useForwarding: () => forwarding,
   useTranslation: () => ({t: (key: string) => key === 'page.saveTrashed' ? en.page.saveTrashed : key}),
 }));
 const client = vi.hoisted(() => ({getPageVisibility: async () => ({visibility: 'public'})}));
 vi.mock('@/data', () => ({useData: () => client}));
-vi.mock('@/components/NavContextMenu', () => ({default: () => null}));
+vi.mock('@/components/NavContextMenu', () => ({default: ({forward}: {forward?: boolean}) => <i data-testid="menu" data-forward={forward} />}));
 const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => sharing}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
@@ -73,4 +74,15 @@ test('a failed save stays up while it retries, and goes when a save succeeds', (
   expect(screen.queryByText('page.saveFailed')).toBeNull();
   act(() => setPageSaveStatus('trash-status', 'saving'));
   expect(screen.getByText('page.saving')).toBeTruthy();
+});
+test('the menu offers Forward only when this header has it, not the title bar or a split pane', () => {
+  const forward = () => screen.getByTestId('menu').dataset.forward;
+  const view = render(<PageActionsCluster pageId="page"><button>Split view</button></PageActionsCluster>);
+  expect(forward()).toBe('true');
+  view.rerender(<PageActionsCluster pageId="page" />);
+  expect(forward()).toBe('false');
+  nav.inWindowTabs = true;
+  view.rerender(<PageActionsCluster pageId="page"><button>Split view</button></PageActionsCluster>);
+  expect(forward()).toBe('false');
+  nav.inWindowTabs = false;
 });
