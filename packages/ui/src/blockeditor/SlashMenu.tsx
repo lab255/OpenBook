@@ -361,14 +361,13 @@ export const SlashMenu: React.FC<{
       popup: () => ref.current,
       anchor: () => selectionAnchorRect(anchorEl, true),
       onPosition: setPos,
-      options: SLASH_MENU_POSITION_OPTIONS,
+      options: {...SLASH_MENU_POSITION_OPTIONS, preferredPlacement: pos?.placement, follow: {anchorEl, onClose}},
     });
-  }, [anchorEl, rootEl, state.anchorOffset, items.length]);
+  }, [anchorEl, rootEl, state.anchorOffset, state.query, items.length]);
 
   useLayoutEffect(() => setIndex(0), [state.query]);
 
-  // Move only the popup's scroller: scrollIntoView can also scroll the
-  // document, whose capture listener dismisses the insertion menu.
+  // Move only the popup's scroller. scrollIntoView can also move the document.
   useLayoutEffect(() => {
     const menu = ref.current;
     const row = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -425,7 +424,7 @@ export const SlashMenu: React.FC<{
       ref={ref}
       className="obe-slash obe-insert-menu ob-insert-menu"
       data-placement={pos?.placement}
-      style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
+      style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="listbox"
       aria-label="Insert a block"
     >
