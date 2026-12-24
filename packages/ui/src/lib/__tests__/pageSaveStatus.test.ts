@@ -19,6 +19,19 @@ describe('pageSaveStatus', () => {
     expect(pageSaveStatus('a')).toBe('idle');
   });
 
+  it('keeps a failed rename visible when the body saves, then reveals any body conflict', () => {
+    const id = 'rename-failure';
+    setPageSaveStatus(id, 'save failed', 'title');
+    setPageSaveStatus(id, 'saved');
+    expect(pageSaveStatus(id)).toBe('save failed');
+    setPageSaveStatus(id, 'conflict');
+    setPageSaveStatus(id, 'saved', 'title');
+    expect(pageSaveStatus(id)).toBe('conflict');
+    setPageSaveStatus(id, null, 'title');
+    setPageSaveStatus(id, null);
+    expect(pageSaveStatus(id)).toBe('idle');
+  });
+
   it('notifies subscribers and bumps the version', () => {
     let hits = 0;
     const before = pageSaveStatusVersion();
