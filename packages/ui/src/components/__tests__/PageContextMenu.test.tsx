@@ -1,11 +1,13 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import NavContextMenu from '../NavContextMenu';
 import {PageMenuItems} from '../PageContextMenu';
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '../ui/context-menu';
 
 const mocks = vi.hoisted(() => ({
   openInNew: vi.fn(),
   openInSplit: vi.fn(),
+  goForward: vi.fn(),
 }));
 
 const labels: Record<string, string> = {
@@ -26,6 +28,9 @@ vi.mock('@/providers', () => ({
   useNavigation: () => ({
     openInNew: mocks.openInNew,
     openInSplit: mocks.openInSplit,
+    canGoForward: true,
+    goForward: mocks.goForward,
+    currentPageId: 'page-1',
     createSubpage: vi.fn(),
     duplicatePage: vi.fn(),
     deletePage: vi.fn(),
@@ -100,5 +105,37 @@ describe('PageMenuItems row surface', () => {
       'Add database',
       'Move to trash',
     ]);
+  });
+});
+
+describe('the header menu', () => {
+  const open = (folded: boolean): string[] => {
+    render(<NavContextMenu pageId="page-1" isFolded={() => folded} forward />);
+    fireEvent.keyDown(screen.getByRole('button'), {key: 'Enter'});
+    return itemLabels();
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes in the buttons a narrow touch header folds away, each once', () => {
+    vi.stubGlobal('innerWidth', 420);
+    const items = open(true);
+    expect(items.slice(0, 7)).toEqual(['nav.forward', 'page.present', 'page.presentPresenter', 'share.open', 'Copy link', 'Add to favorites', 'Rename']);
+    expect(new Set(items).size).toBe(items.length);
+    expect(items).not.toContain('Open in split view');
+    fireEvent.click(screen.getByText('nav.forward'));
+    expect(mocks.goForward).toHaveBeenCalledOnce();
+  });
+
+  it('keeps split view where the window has room for it', () => {
+    vi.stubGlobal('innerWidth', 1024);
+    expect(open(true)).toContain('Open in split view');
+  });
+
+  it('is unchanged beside a header that shows its buttons', () => {
+    const items = open(false);
+    expect(items.slice(0, 5)).toEqual(['Add to favorites', 'Rename', 'Duplicate', 'Move to…', 'share.open']);
+    expect(items).not.toContain('Copy link');
+    expect(items).not.toContain('nav.forward');
+    expect(items).toContain('page.present');
   });
 });

@@ -1,7 +1,7 @@
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
 import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
-import {useEffect, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
 import {useForwarding, useHud, useNavigation, useTranslation} from '@/providers';
 import {useData} from '@/data';
@@ -12,7 +12,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
-import {HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
+import {HEADER_FOLDS, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
 import {FLOW_PANE_ID, HOME_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
@@ -84,6 +84,9 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
   // Guards the desktop dead-link case (SHR-1): copy on an unpublished desktop
   // toasts + points at publishing rather than silently copying a dead link.
   const copyLink = useCopyPageLink();
+  // CSS folds the buttons into "…" by the header's width; the menu asks what it did.
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const isFolded = (): boolean => !!copyRef.current && getComputedStyle(copyRef.current).display === 'none';
 
   return (
     <div className="flex items-center gap-0.5">
@@ -115,7 +118,7 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
           <Globe className="h-4 w-4" />
         </IconButton>
       )}
-      {children}
+      <div className={cn('contents', HEADER_FOLDS)}>{children}</div>
       {/* A narrow header has no room for the text, so a problem takes Present's place
           as an icon, and its menu says what the text would. Present is also in "…". */}
       {problem && statusKey && (
@@ -148,7 +151,7 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
           }
           aria-label={t('page.present')}
           title={t('command.presentFull')}
-          className={problem ? HEADER_GIVES_WAY : undefined}
+          className={cn(HEADER_FOLDS, problem && HEADER_GIVES_WAY)}
         >
           <Presentation className="h-4 w-4" />
         </IconButton>
@@ -161,17 +164,21 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
           aria-label={t('share.open')}
           aria-description={published ?? undefined}
           title={published ?? t('share.open')}
+          className={published ? undefined : HEADER_FOLDS}
         >
-          {/* The globe opens the same dialog, so a narrow header shows it here. */}
+          {/* The globe opens the same dialog, so a narrow header shows it here, and it
+              stays when the other buttons fold into "…". */}
           <Share2 className={cn('h-4 w-4', published && HEADER_GIVES_WAY)} />
           {published && <Globe className={cn('h-4 w-4', PUBLISHED_INK, PUBLISHED_SHARE_ICON)} />}
         </IconButton>
       )}
       <IconButton
+        ref={copyRef}
         disabled={!actionable}
         onClick={() => targetPageId && copyLink(targetPageId)}
         aria-label={t('menu.copyLink')}
         title={t('menu.copyLink')}
+        className={HEADER_FOLDS}
       >
         <Link2 className="h-4 w-4" />
       </IconButton>
@@ -180,11 +187,11 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
         onClick={() => targetPageId && toggleFavorite(targetPageId)}
         aria-label={fav ? t('menu.unfavorite') : t('menu.favorite')}
         title={fav ? t('menu.unfavorite') : t('menu.favorite')}
-        className={cn(fav && 'text-primary hover:text-primary')}
+        className={cn(HEADER_FOLDS, fav && 'text-primary hover:text-primary')}
       >
         <Star className={cn('h-4 w-4', fav && 'fill-current')} />
       </IconButton>
-      <NavContextMenu pageId={targetPageId} />
+      <NavContextMenu pageId={targetPageId} isFolded={isFolded} forward={!!children} />
     </div>
   );
 }

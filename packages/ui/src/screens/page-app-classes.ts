@@ -29,6 +29,10 @@ export const SAVE_STATUS = {
 /** In a narrow header a problem takes Present's place and the globe takes Share's, so
  *  neither pushes the title or moves a button. */
 export const HEADER_GIVES_WAY = '@max-lg/header:hidden';
+/** On touch those buttons are 36px and leave the title no room, so a narrow header keeps
+ *  only the sidebar button, Back, the title and "…". The rest are in "…". */
+export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden';
+export const HEADER_TITLE = 'pointer-coarse:@max-lg/header:max-w-none';
 export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
 /** Which actions a page has isn't known until it is, so they all arrive with it. */

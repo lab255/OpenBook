@@ -94,12 +94,15 @@ export function PageMenuItems({
   surface = 'row',
   menu = 'context',
   omit,
+  folded = false,
 }: {
   pageId: string | null | undefined;
   surface?: PageMenuSurface;
   menu?: 'context' | 'dropdown';
   /** Suppress destinations already provided by a host menu; all other row actions remain unchanged. */
-  omit?: Readonly<{openTab?: boolean; openWindow?: boolean}>;
+  omit?: Readonly<{openTab?: boolean; openWindow?: boolean; openSplit?: boolean}>;
+  /** The page header has folded its own buttons into this menu. */
+  folded?: boolean;
 }) {
   const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
@@ -164,16 +167,86 @@ export function PageMenuItems({
   const canPresent = pageScoped && !isDatabase;
   const C = MENU_COMPONENTS[menu];
 
+  const favoriteItem = (
+    <C.Item disabled={!pageScoped} onSelect={() => id && toggleFavorite(id)}>
+      {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
+      {fav ? t('menu.unfavorite') : t('menu.favorite')}
+    </C.Item>
+  );
+  const copyLinkItem = (
+    <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
+      <Link2 className="mr-2 h-4 w-4" />
+      {t('menu.copyLink')}
+    </C.Item>
+  );
+  // Share/Publish (PUB-DISC): kept visible even when the server doesn't support
+  // sharing — disabled with a hint, rather than the cluster icon's vanish. Opens the
+  // modal Share dialog via its imperative store.
+  const shareItem = (
+    <C.Item
+      disabled={!pageScoped || sharing.supported === false}
+      title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
+      onSelectAfterClose={() => id && requestShareDialog(id)}
+    >
+      <Share2 className="mr-2 h-4 w-4" />
+      {t('share.open')}
+    </C.Item>
+  );
+  const present = (mode: 'fullscreen' | 'presenter') =>
+    id &&
+    setHud((d) => {
+      d.present = {open: true, mode, pageId: id};
+      return d;
+    });
+  const presentItem = canPresent && (
+    <C.Sub>
+      <C.SubTrigger>
+        <Presentation className="mr-2 h-4 w-4" />
+        {t('page.present')}
+      </C.SubTrigger>
+      <C.SubContent>
+        <C.Item onSelect={() => present('fullscreen')}>
+          <Maximize2 className="mr-2 h-4 w-4" />
+          {t('page.presentFull')}
+        </C.Item>
+        <C.Item onSelect={() => present('presenter')}>
+          <Monitor className="mr-2 h-4 w-4" />
+          {t('page.presentPresenter')}
+        </C.Item>
+      </C.SubContent>
+    </C.Sub>
+  );
+
   // Order, on both surfaces: the page itself, where to open it, what to add
   // under it, how to look at it, how to take it out of the app, and last the one
   // action that removes it. App-level Settings and Trash live in the sidebar and
   // the palette: beside "Move to trash", a second "Trash" row reads as the same act.
+  // When the header's buttons are folded in here, they come first, in the order the
+  // header has them.
   return (
     <>
-      <C.Item disabled={!pageScoped} onSelect={() => id && toggleFavorite(id)}>
-        {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
-        {fav ? t('menu.unfavorite') : t('menu.favorite')}
-      </C.Item>
+      {folded && (
+        <>
+          {/* One tap, like the button. A phone has no room beside the menu for a submenu. */}
+          {canPresent && (
+            <>
+              <C.Item onSelect={() => present('fullscreen')}>
+                <Presentation className="mr-2 h-4 w-4" />
+                {t('page.present')}
+              </C.Item>
+              <C.Item onSelect={() => present('presenter')}>
+                <Monitor className="mr-2 h-4 w-4" />
+                {t('page.presentPresenter')}
+              </C.Item>
+            </>
+          )}
+          {shareItem}
+          {copyLinkItem}
+          {favoriteItem}
+          <C.Separator />
+        </>
+      )}
+      {!folded && favoriteItem}
       <C.Item disabled={!pageScoped} onSelectAfterClose={onRename}>
         <Pencil className="mr-2 h-4 w-4" />
         {t('menu.rename')}
@@ -186,17 +259,12 @@ export function PageMenuItems({
         <CornerUpRight className="mr-2 h-4 w-4" />
         {t('menu.moveTo')}
       </C.Item>
-      {/* Copy link (COPYLINK-AUDIT): only on the compact `row` surface (sidebar /
+      {/* Copy link (COPYLINK-AUDIT): on the compact `row` surface (sidebar /
           favorites / tree), the sole way to copy a link to a page you're NOT
-          looking at. The `page` surface always renders alongside the actions
-          cluster, whose dedicated copy-link icon button covers the open page — so
-          repeating it here (and in the cluster's own "…" dropdown) was noise. */}
-      {!isPage && (
-        <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
-          <Link2 className="mr-2 h-4 w-4" />
-          {t('menu.copyLink')}
-        </C.Item>
-      )}
+          looking at. The `page` surface renders alongside the actions cluster,
+          whose copy-link button covers the open page, so it is only here when
+          that button is folded away. */}
+      {!isPage && copyLinkItem}
       {/* Desktop only: an `openbook://page/<id>` link that reopens the page in the
           app even when it isn't published (where the shareable link is dead). */}
       {deepLink && (
@@ -211,19 +279,7 @@ export function PageMenuItems({
           {t('menu.copyInternalLink')}
         </C.Item>
       )}
-      {/* Share/Publish (PUB-DISC): kept visible even when the server doesn't
-          support sharing — disabled with a hint, rather than the cluster
-          icon's vanish. Opens the modal Share dialog via its imperative store. */}
-      {isPage && (
-        <C.Item
-          disabled={!pageScoped || sharing.supported === false}
-          title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
-          onSelectAfterClose={() => id && requestShareDialog(id)}
-        >
-          <Share2 className="mr-2 h-4 w-4" />
-          {t('share.open')}
-        </C.Item>
-      )}
+      {isPage && !folded && shareItem}
 
       <C.Separator />
       {!omit?.openTab && (
@@ -238,10 +294,12 @@ export function PageMenuItems({
           {t('menu.openWindow')}
         </C.Item>
       )}
-      <C.Item disabled={!id} onSelect={() => id && openInSplit(id)}>
-        <Columns2 className="mr-2 h-4 w-4" />
-        {t('menu.openSplit')}
-      </C.Item>
+      {!omit?.openSplit && (
+        <C.Item disabled={!id} onSelect={() => id && openInSplit(id)}>
+          <Columns2 className="mr-2 h-4 w-4" />
+          {t('menu.openSplit')}
+        </C.Item>
+      )}
 
       <C.Separator />
       <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
@@ -311,41 +369,8 @@ export function PageMenuItems({
             {t('command.versionHistory')}
           </C.Item>
 
-          {(canPresent || exportItems.length > 0) && <C.Separator />}
-          {canPresent && (
-            <C.Sub>
-              <C.SubTrigger>
-                <Presentation className="mr-2 h-4 w-4" />
-                {t('page.present')}
-              </C.SubTrigger>
-              <C.SubContent>
-                <C.Item
-                  onSelect={() =>
-                    id &&
-                    setHud((d) => {
-                      d.present = {open: true, mode: 'fullscreen', pageId: id};
-                      return d;
-                    })
-                  }
-                >
-                  <Maximize2 className="mr-2 h-4 w-4" />
-                  {t('page.presentFull')}
-                </C.Item>
-                <C.Item
-                  onSelect={() =>
-                    id &&
-                    setHud((d) => {
-                      d.present = {open: true, mode: 'presenter', pageId: id};
-                      return d;
-                    })
-                  }
-                >
-                  <Monitor className="mr-2 h-4 w-4" />
-                  {t('page.presentPresenter')}
-                </C.Item>
-              </C.SubContent>
-            </C.Sub>
-          )}
+          {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
+          {!folded && presentItem}
           {exportItems.length > 0 && (
             <C.Sub>
               <C.SubTrigger>

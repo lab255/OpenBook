@@ -24,6 +24,11 @@
 - The save status and the published-page globe sit left of every header button, so no button moves when they appear.
 - The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
 - When the header is narrower than 32rem, on a phone or beside a split, "Saving" and "Saved" are only spoken by screen readers. A failed save shows as a red icon in place of Present, which is also in "…". Its menu gives the message and any actions, and both stay until a save succeeds, not blinking with each retry. The longer trash and conflict messages do this below 56rem. The published globe takes the place of the Share icon, because both open Share.
+- On touch, a header narrower than 32rem keeps only the sidebar button, Back, the title and "…". The title takes all the room that is left.
+  - The other buttons move to the top of "…", in the order the header has them. Present opens full screen in one tap, with Presenter view under it. Forward is there when there is a page to go forward to.
+  - A failed save and the published globe stay in the header, beside "…".
+  - The header's own width decides, so a split on a tablet folds too. With a mouse the buttons are 28px and fit, so nothing folds.
+  - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.
 
