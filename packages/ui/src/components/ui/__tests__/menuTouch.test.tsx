@@ -1,8 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
-import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger} from '../context-menu';
+import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '../context-menu';
+import {DropdownMenu, DropdownMenuContent, DropdownMenuTrigger} from '../dropdown-menu';
+import {MENU_COMPONENTS} from '../menu-components';
 
-vi.mock('@/providers', () => ({useTranslation: () => ({t: (key: string) => key})}));
+vi.mock('@/i18n', async (original) => ({...(await original<typeof import('@/i18n')>()), t: (key: string) => key}));
 
 const pick = vi.fn();
 const colour = vi.fn();
@@ -16,16 +18,6 @@ const menu = () => {
       <ContextMenuTrigger>Page</ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onSelect={pick}>Copy</ContextMenuItem>
-        <ContextMenuSub>
-          <ContextMenuSubTrigger><svg />Colour</ContextMenuSubTrigger>
-          <ContextMenuSubContent className="w-40 p-2">
-            <ContextMenuItem onSelect={colour}>Red</ContextMenuItem>
-          </ContextMenuSubContent>
-        </ContextMenuSub>
-        <ContextMenuSub>
-          <ContextMenuSubTrigger disabled>Size</ContextMenuSubTrigger>
-          <ContextMenuSubContent><ContextMenuItem>Small</ContextMenuItem></ContextMenuSubContent>
-        </ContextMenuSub>
       </ContextMenuContent>
     </ContextMenu>,
   );
@@ -76,7 +68,32 @@ describe('the press that opened the menu', () => {
   });
 });
 
-describe('submenus', () => {
+describe.each(['context', 'dropdown'] as const)('submenus in a %s menu', (family) => {
+  const menu = () => {
+    const C = MENU_COMPONENTS[family];
+    const [Root, Trigger, Content] = family === 'context'
+      ? [ContextMenu, ContextMenuTrigger, ContextMenuContent] as const
+      : [DropdownMenu, DropdownMenuTrigger, DropdownMenuContent] as const;
+    render(
+      <Root>
+        <Trigger>Page</Trigger>
+        <Content>
+          <C.Sub>
+            <C.SubTrigger><svg />Colour</C.SubTrigger>
+            <C.SubContent className="w-40 p-2"><C.Item onSelect={colour}>Red</C.Item></C.SubContent>
+          </C.Sub>
+          <C.Sub>
+            <C.SubTrigger disabled>Size</C.SubTrigger>
+            <C.SubContent><C.Item>Small</C.Item></C.SubContent>
+          </C.Sub>
+        </Content>
+      </Root>,
+    );
+  };
+  const open = () => family === 'context'
+    ? fireEvent.contextMenu(screen.getByText('Page'))
+    : fireEvent.keyDown(screen.getByText('Page'), {key: 'Enter'});
+
   it('show their rows in place on a phone, with a way back', () => {
     menu();
     open();

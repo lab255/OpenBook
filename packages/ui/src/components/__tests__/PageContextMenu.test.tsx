@@ -45,6 +45,7 @@ vi.mock('@/providers', () => ({
   usePreferences: () => ({preferences: {general: {confirmOnTrash: false}}}),
 }));
 
+vi.mock('@/i18n', async (original) => ({...(await original<typeof import('@/i18n')>()), t: (key: string) => key}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({supported: true})}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
 vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false, togglePageFullWidth: vi.fn()}));
