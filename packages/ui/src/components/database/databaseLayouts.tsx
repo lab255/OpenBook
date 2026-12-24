@@ -46,6 +46,7 @@ import type {UseDatabase} from './useDatabase';
 import {RowMenuItems} from './databaseMenuItems';
 import {cellValue, formatCellValue, SelectChip} from './databaseCells';
 import {dotStyle, swatchColor} from './databaseColors';
+import {APP_SWATCH} from '@/components/ui/menu-app-classes';
 import {RowHoverCard} from './DatabaseCard';
 import {ViewSetupCard} from './ViewSetupCard';
 import {DatabaseEmpty, GroupedEmpty} from './databaseEmpty';
@@ -391,6 +392,7 @@ export const GroupContextMenu: React.FC<{
                       title={c}
                       className={cn(
                         'h-5 w-5 justify-center rounded-full border border-foreground/10 p-0 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 focus:ring-2 focus:ring-foreground/30 focus:ring-offset-1 dark:border-foreground/20',
+                        !__OB_SAFE_EXPORT_VIEWER__ && APP_SWATCH,
                         (option?.color ?? 'gray') === c && 'ring-2 ring-foreground/50 ring-offset-1',
                       )}
                       style={{backgroundColor: swatchColor(c)}}

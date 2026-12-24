@@ -36,6 +36,9 @@ export const APP_KEEP_INSIDE = 'pointer-coarse:max-w-[calc(100vw-20px)] pointer-
 export const APP_LIST_LABEL = '[&>svg]:hidden';
 export const APP_LIST_ROWS = 'w-auto min-w-0 max-w-none';
 
+/** A round colour swatch in a menu: a row's minimum height would make it an oval. */
+export const APP_SWATCH = 'min-h-0! pointer-coarse:size-7';
+
 /** The sidebar row a right-click menu belongs to stays lit while the menu is open. */
 export const APP_MENU_OWNER = 'data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]';
 
