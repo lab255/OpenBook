@@ -61,7 +61,7 @@ import {
   type PopupPosition,
 } from './popupPosition';
 import type {BlockEditorController} from './useBlockEditor';
-import {FluidHover} from '@/components/ui/fluid-hover';
+import {FluidHover, MENU_FILL} from '@/components/ui/fluid-hover';
 
 type IconComp = React.ComponentType<{className?: string}>;
 
@@ -373,13 +373,12 @@ export const SlashMenu: React.FC<{
     const menu = ref.current;
     const row = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!menu || !row || !pos) return;
-    const bounds = menu.getBoundingClientRect();
-    const item = row.getBoundingClientRect();
-    const top = bounds.top + menu.clientTop;
-    const bottom = top + menu.clientHeight;
     const previousScroll = menu.scrollTop;
-    if (item.top < top) menu.scrollTop -= top - item.top;
-    else if (item.bottom > bottom) menu.scrollTop += item.bottom - bottom;
+    // Layout offsets, not screen rects: the menu is still scaling while it opens.
+    const top = row.offsetTop;
+    const bottom = top + row.offsetHeight;
+    if (top < previousScroll) menu.scrollTop = top;
+    else if (bottom > previousScroll + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
     // A viewport jump (including last→first wrapping) must not animate the
     // wash from an offscreen row. Re-seed the shared glide before paint.
     if (menu.scrollTop !== previousScroll) setScrollEpoch((epoch) => epoch + 1);
@@ -424,7 +423,7 @@ export const SlashMenu: React.FC<{
   return (
     <div
       ref={ref}
-      className="obe-slash obe-insert-menu"
+      className="obe-slash obe-insert-menu ob-insert-menu"
       data-placement={pos?.placement}
       style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
       role="listbox"
@@ -457,7 +456,7 @@ export const SlashMenu: React.FC<{
           </React.Fragment>
         );
       })}
-      <FluidHover key={scrollEpoch} surface="slash" selector=".obe-slash-item" selected=".obe-slash-item[aria-selected=true]" className="bg-accent" />
+      <FluidHover key={scrollEpoch} surface="slash" selector=".obe-slash-item" selected=".obe-slash-item[aria-selected=true]" className={MENU_FILL ?? 'bg-accent'} />
     </div>
   );
 };
