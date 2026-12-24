@@ -1,0 +1,44 @@
+/* App-only. The slash menu keeps the caret in the document, so it can't be a Radix
+   menu. This gives it the same rows, headings, fill and entrance as one. Exports keep
+   index.css's rules. The class is `ob-`, for app chrome; `obe-` CSS has to match its
+   export. */
+html.ob-app .ob-insert-menu {
+  box-shadow: var(--shadow-overlay);
+  animation: ob-insert-menu-enter var(--motion-base) var(--ease-out-soft);
+}
+html.ob-app .ob-insert-menu[data-placement='above'] { --ob-enter-from: 2px; }
+@keyframes ob-insert-menu-enter {
+  from { opacity: 0; transform: translateY(var(--ob-enter-from, -2px)) scale(0.98); }
+}
+
+html.ob-app .ob-insert-menu [role='option'] {
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--radius-md);
+}
+html.ob-app .ob-insert-menu [role='option'] > svg { width: 1rem; height: 1rem; }
+html.ob-app .ob-insert-menu [role='option'] > span { font-size: var(--text-sm); line-height: 1rem; font-weight: 400; }
+
+/* The fill stands in until the travelling one has found its row. */
+html.ob-app .ob-insert-menu [role='option'][aria-selected='true'] { background: var(--menu-fill); color: hsl(var(--accent-foreground)); }
+@media (forced-colors: none) {
+  html.ob-app .ob-insert-menu:has(> [data-fluid-hover-ready]) [role='option'][aria-selected='true'] { background: transparent; }
+}
+
+html.ob-app .ob-insert-menu [role='presentation'] {
+  padding: 0.75rem 0.5rem 0.25rem;
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  font-weight: 500;
+}
+html.ob-app .ob-insert-menu [role='presentation']:first-child { padding-top: 0.25rem; }
+
+/* Forced colours drop the fill, the only sign of what Enter does. */
+@media (forced-colors: active) {
+  html.ob-app .ob-insert-menu [role='option'][aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  html.ob-app .ob-insert-menu [role='option'][aria-selected='true'] * { color: HighlightText; }
+}

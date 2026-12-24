@@ -94,6 +94,10 @@ Two helpers cover controls where a bigger box would look clumsy. `ob-hit` gives 
 
 The 24px and 20px icon buttons inside rows and table cells don't grow.
 
+### Slash menu
+
+The slash menu keeps the caret in the document, so it can't be a Radix menu. `lib/slashMenu.css` gives it the same look through its `ob-insert-menu` class: 14px regular labels, 16px icons, 6px row corners, 12px medium headings, the travelling `--menu-fill`, and the 160ms entrance from the side it opens on. The lit row changes colour only, never weight. The file is app-only, so exports keep `index.css`'s rules. The mention, emoji and page link pickers still have their own look.
+
 ### Number steppers
 
 `lib/steppers.css` is app-only, so exports keep their look. The signs use the full text colour and the dividers are visible. Under increased contrast the edges reach 70% of the text colour, with a 2px focus outline.

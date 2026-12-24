@@ -7,6 +7,7 @@ import {registerReactiveBlocks} from '../reactiveBlocks';
 import {registerFormBlock} from '../FormBlockView';
 import {SlashMenu} from '../SlashMenu';
 import {BlockEditor} from '../BlockEditor';
+import {MENU_FILL} from '@/components/ui/fluid-hover';
 import {I18nProvider} from '@/providers';
 
 afterEach(() => cleanup());
@@ -63,6 +64,13 @@ describe('SlashMenu grouping', () => {
     expect(item?.querySelector('svg.obe-slash-icon')).toBeTruthy();
     expect(screen.getByText('Canvas').closest('.obe-slash-item')?.querySelector('svg.lucide-pen-tool')).toBeTruthy();
   });
+});
+
+it('uses the one travelling fill the other menus have', () => {
+  const {container} = renderMenu();
+  const fills = container.querySelectorAll('[data-fluid-hover="slash"]');
+  expect(fills).toHaveLength(1);
+  expect(fills[0].className).toContain(MENU_FILL);
 });
 
 // Exercise the production contenteditable → SlashMenu → pendingCaret consumers.
