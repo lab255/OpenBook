@@ -52,7 +52,7 @@ function useSettledStatus(pageId: string | null): SaveStatus {
  */
 export default function PageActionsCluster({pageId, children}: {pageId: string | null; children?: ReactNode}) {
   const {t} = useTranslation();
-  const {pages} = useNavigation();
+  const {pages, inWindowTabs} = useNavigation();
   const {setHud} = useHud();
 
   const targetPageId = pageId;
@@ -191,7 +191,9 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
       >
         <Star className={cn('h-4 w-4', fav && 'fill-current')} />
       </IconButton>
-      <NavContextMenu pageId={targetPageId} isFolded={isFolded} forward={!!children} />
+      {/* With window tabs, Back and Forward are in the title bar. A split pane never has
+          them (nor `children`): history belongs to the tab, not the pane. */}
+      <NavContextMenu pageId={targetPageId} isFolded={isFolded} forward={!!children && !inWindowTabs} />
     </div>
   );
 }
