@@ -65,7 +65,10 @@ export const LinkPicker: React.FC<{
       popup: () => rootRef.current,
       anchor: () => anchorEl?.getBoundingClientRect() ?? FALLBACK_ANCHOR_RECT,
       onPosition: setPos,
-      options: {align: 'start', capHeightToContent: true},
+      options: {
+        align: 'start', capHeightToContent: true,
+        ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {preferredPlacement: pos?.placement, follow: {anchorEl, onClose}}),
+      },
     });
   }, [anchorEl, results.length]);
 
@@ -85,8 +88,7 @@ export const LinkPicker: React.FC<{
   }, [pos]);
   useEffect(() => setIndex(0), [query]);
 
-  // Clicks and scrolling outside the fixed popover cancel the pick. Its own
-  // result list remains scrollable without dismissing itself.
+  // Outside clicks cancel. The app tracks the command block on scroll.
   useEffect(() => {
     const onDocDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) onClose();
@@ -96,10 +98,10 @@ export const LinkPicker: React.FC<{
       onClose();
     };
     document.addEventListener('mousedown', onDocDown);
-    window.addEventListener('scroll', onScroll, true);
+    if (__OB_SAFE_EXPORT_VIEWER__) window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDocDown);
-      window.removeEventListener('scroll', onScroll, true);
+      if (__OB_SAFE_EXPORT_VIEWER__) window.removeEventListener('scroll', onScroll, true);
     };
   }, [onClose]);
 

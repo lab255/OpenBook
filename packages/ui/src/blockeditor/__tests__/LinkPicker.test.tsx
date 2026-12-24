@@ -162,6 +162,23 @@ describe('LinkPicker', () => {
     expect(active.className).not.toContain('bg-accent');
   });
 
+  it('follows its command block until it scrolls outside the editor pane', () => {
+    const pane = document.createElement('div');
+    const anchor = pane.appendChild(document.createElement('div'));
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 800, 600));
+    const rect = vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 40, 20));
+    const onClose = vi.fn();
+    const {container} = render(<LinkPicker kind="page" anchorEl={anchor} onPick={() => {}} onClose={onClose} />);
+    container.appendChild(pane);
+    rect.mockReturnValue(new DOMRect(100, 140, 40, 20));
+    fireEvent.scroll(pane);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog').style.top).toBe('166px');
+    rect.mockReturnValue(new DOMRect(100, 50, 40, 20));
+    fireEvent.scroll(pane);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('closes on outside click, Escape, and outside scroll but not list scroll', () => {
     const onClose = vi.fn();
     render(<LinkPicker kind="page" anchorEl={null} onPick={() => {}} onClose={onClose} />);

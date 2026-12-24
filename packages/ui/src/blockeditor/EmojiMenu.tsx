@@ -35,8 +35,9 @@ export const EmojiMenu: React.FC<{
       popup: () => ref.current,
       anchor: () => selectionAnchorRect(anchorEl, true),
       onPosition: setPos,
+      options: {preferredPlacement: pos?.placement, follow: {anchorEl, onClose}},
     });
-  }, [anchorEl, state.anchorOffset, items.length]);
+  }, [anchorEl, state.anchorOffset, state.query, items.length]);
 
   useEffect(() => setIndex(0), [state.query]);
 

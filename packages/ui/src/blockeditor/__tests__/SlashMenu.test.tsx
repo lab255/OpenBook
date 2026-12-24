@@ -1,4 +1,4 @@
-import {describe, it, expect, afterEach} from 'vitest';
+import {describe, it, expect, afterEach, vi} from 'vitest';
 import {render, screen, cleanup, act, fireEvent} from '@testing-library/react';
 import {renderHook} from '@testing-library/react';
 import {createDoc, rootBlocks} from '../model';
@@ -10,7 +10,10 @@ import {BlockEditor} from '../BlockEditor';
 import {MENU_FILL} from '@/components/ui/fluid-hover';
 import {I18nProvider} from '@/providers';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function renderMenu(pageId?: string, onLink?: () => void) {
   registerReactiveBlocks(); // gives the menu an "interactive" item (the slider)
@@ -92,4 +95,49 @@ it.each(['canvas','slider'])('slash insertion focuses the opted region or non-op
     expect(document.activeElement?.getAttribute('data-block-text')).not.toBe('entry');
     const blocks=rootBlocks(doc).toArray();const slider=blocks.findIndex(block=>block.get('type')==='slider');expect(slider).toBeGreaterThanOrEqual(0);expect(document.activeElement?.getAttribute('data-block-text')).toBe(blocks[slider+1].get('id'));
   }
+});
+
+function openMenu(top = 520) {
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(720);
+  vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(100, top, 0, 20));
+  const doc = createDoc([{id: 'entry', type: 'paragraph'}]);
+  const {container} = render(<BlockEditor doc={doc} />);
+  const entry = container.querySelector<HTMLElement>('[data-block-text]')!;
+  act(() => entry.focus());
+  const input = (data: string | null) => {
+    const inputType = data ? 'insertText' : 'insertParagraph';
+    fireEvent(document.activeElement!, new InputEvent('beforeinput', {inputType, data, bubbles: true, cancelable: true}));
+  };
+  input(null);
+  input('/');
+  const menu = container.querySelector<HTMLElement>('.obe-slash')!;
+  expect(menu.dataset.placement).toBe('above');
+  const scrollTo = (y: number) => {
+    top = y;
+    fireEvent.scroll(window);
+  };
+  return {menu, input, scrollTo};
+}
+
+it('tracks the caret when Enter scrolls after slash, until the caret leaves view', () => {
+  const {menu, scrollTo} = openMenu(760);
+  // Smooth scrolling starts before the new line has reached the viewport.
+  scrollTo(740);
+  expect(menu.isConnected).toBe(true);
+  scrollTo(450);
+  expect(menu.isConnected).toBe(true);
+  expect(menu.style.top).toBe('140px');
+  scrollTo(-30);
+  expect(menu.isConnected).toBe(false);
+});
+
+it('keeps a filtered menu above until it no longer fits there', () => {
+  const {menu, input, scrollTo} = openMenu();
+  vi.spyOn(menu, 'offsetHeight', 'get').mockReturnValue(70);
+  input('table');
+  expect(menu.querySelectorAll('.obe-slash-item')).toHaveLength(1);
+  expect(menu.dataset.placement).toBe('above');
+  expect(menu.style.top).toBe('444px');
+  scrollTo(40);
+  expect(menu.dataset.placement).toBe('below');
 });

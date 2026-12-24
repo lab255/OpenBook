@@ -870,8 +870,7 @@ export const BlockEditor: React.FC<{
       // Scrolling INSIDE the slash menu is the menu working as intended —
       // this listener captures, so its own overflow scroll lands here too.
       if (e.target instanceof Element && e.target.closest('.obe-slash')) return;
-      // Fixed-position popups don't track the page — fold them on scroll.
-      if (uiRef.current.slash.open) uiRef.current.closeSlash();
+      // Insertion menus track their own anchors. Only fold the formatting toolbar.
       setToolbar(null);
     };
     document.addEventListener('selectionchange', onSelectionChange);
