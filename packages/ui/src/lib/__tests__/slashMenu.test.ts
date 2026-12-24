@@ -17,4 +17,10 @@ describe('slash menu', () => {
     expect(rule('[role=\'option\'] > span')).toContain('font-weight: 400');
     expect(css.match(/font-weight/g)).toHaveLength(2); // the label and the group heading
   });
+
+  it('only moves when motion is welcome', () => {
+    const [still, moving] = css.split('@media (prefers-reduced-motion: no-preference) {');
+    expect(moving.split('}')[0]).toContain('animation: ob-insert-menu-enter');
+    expect(still + moving.slice(moving.indexOf('}'))).not.toMatch(/\b(animation|transition)\b/);
+  });
 });

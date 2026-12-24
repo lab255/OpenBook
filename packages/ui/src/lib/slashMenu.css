@@ -2,9 +2,10 @@
    menu. This gives it the same rows, headings, fill and entrance as one. Exports keep
    index.css's rules. The class is `ob-`, for app chrome; `obe-` CSS has to match its
    export. */
-html.ob-app .ob-insert-menu {
-  box-shadow: var(--shadow-overlay);
-  animation: ob-insert-menu-enter var(--motion-base) var(--ease-out-soft);
+html.ob-app .ob-insert-menu { box-shadow: var(--shadow-overlay); }
+/* Under Reduce Motion index.css's `animation: none` stands. */
+@media (prefers-reduced-motion: no-preference) {
+  html.ob-app .ob-insert-menu { animation: ob-insert-menu-enter var(--motion-base) var(--ease-out-soft); }
 }
 html.ob-app .ob-insert-menu[data-placement='above'] { --ob-enter-from: 2px; }
 @keyframes ob-insert-menu-enter {
