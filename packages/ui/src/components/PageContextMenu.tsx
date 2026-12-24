@@ -1,8 +1,7 @@
-import React, {useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
+import React, {useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
-  ChevronLeft,
   ChevronRight,
   ClipboardCheck,
   Columns2,
@@ -32,6 +31,7 @@ import {
 } from 'lucide-react';
 import {ContextMenu, ContextMenuContent, ContextMenuLabel, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {DropdownMenuLabel} from '@/components/ui/dropdown-menu';
+import {MenuList, noRoomBeside} from '@/components/ui/menu-lists';
 import {MENU_STEP} from '@/screens/page-app-classes';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
@@ -169,12 +169,6 @@ function PageMenuListRow({list, pageId, menu, inPlace}: {list: PageMenuList; pag
   );
 }
 
-/** The shell's own limit: below this a page menu has no sure room beside it for a
- *  submenu, and a page has none for a split. */
-export const NARROW_WINDOW = 768;
-const noRoomBeside = (): boolean =>
-  window.innerWidth < NARROW_WINDOW && !!window.matchMedia?.('(pointer: coarse)').matches;
-
 /**
  * The full page menu, for the "…" button and a right-click or long press on the page.
  * On a phone a submenu would open off the screen, so there Present and Export show
@@ -185,14 +179,8 @@ export function PageMenu({pageId, menu, folded, omit}: Pick<React.ComponentProps
   const [narrow] = useState(noRoomBeside);
   const [list, setList] = useState<PageMenuList | null>(null);
   const [from, setFrom] = useState<PageMenuList | null>(null);
-  // A list keeps the width of the rows it replaces, so only the height changes.
   const [width, setWidth] = useState<number>();
   const rowsRef = useRef<HTMLDivElement>(null);
-  const backRef = useRef<HTMLDivElement>(null);
-  const labelId = useId();
-  useLayoutEffect(() => {
-    if (list) backRef.current?.focus();
-  }, [list]);
 
   if (list) {
     const C = MENU_COMPONENTS[menu];
@@ -203,30 +191,9 @@ export function PageMenu({pageId, menu, folded, omit}: Pick<React.ComponentProps
       setList(null);
     };
     return (
-      <div
-        key="list"
-        role="group"
-        aria-labelledby={labelId}
-        className={MENU_STEP}
-        style={{minWidth: width}}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') leave();
-        }}
-      >
-        <C.Item
-          ref={backRef}
-          onSelect={(e: Event) => {
-            e.preventDefault();
-            leave();
-          }}
-        >
-          <ChevronLeft className="mr-2 h-4 w-4" />
-          {t('nav.back')}
-        </C.Item>
-        <C.Separator />
-        <Label id={labelId}>{t(labelKey)}</Label>
+      <MenuList parts={{Item: C.Item, Separator: C.Separator, Label}} label={t(labelKey)} width={width} onLeave={leave}>
         <Items pageId={pageId} menu={menu} />
-      </div>
+      </MenuList>
     );
   }
   const open = (next: PageMenuList) => {

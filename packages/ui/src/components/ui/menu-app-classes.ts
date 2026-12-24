@@ -32,6 +32,10 @@ export const APP_WIDTH = {sm: 'w-max min-w-40 max-w-80', md: 'w-max min-w-52 max
  *  under a mouse it would put a row beneath the pointer, and the release would pick it. */
 export const APP_KEEP_INSIDE = 'pointer-coarse:max-w-[calc(100vw-20px)] pointer-coarse:data-[side=right]:[translate:min(0px,calc(var(--radix-context-menu-content-available-width)-100%))] pointer-coarse:data-[side=left]:[translate:max(0px,calc(100%-var(--radix-context-menu-content-available-width)))]';
 
+/** A submenu shown as a list in place: its title is the row's text without the icon. */
+export const APP_LIST_LABEL = '[&>svg]:hidden';
+export const APP_LIST_ROWS = 'w-auto min-w-0 max-w-none';
+
 /** The sidebar row a right-click menu belongs to stays lit while the menu is open. */
 export const APP_MENU_OWNER = 'data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]';
 

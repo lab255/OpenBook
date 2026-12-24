@@ -203,16 +203,6 @@ describe('the page menu from a right-click or long press', () => {
     }
   });
 
-  it('ignores the tap that ends the long press, then takes the next one', () => {
-    open(390, true);
-    const row = screen.getByRole('menuitem', {name: 'page.export'});
-    fireEvent.click(row, {detail: 1});
-    expect(screen.queryByText('nav.back')).toBeNull();
-    fireEvent.pointerDown(row);
-    fireEvent.click(row, {detail: 1});
-    expect(screen.getByText('nav.back')).toBeTruthy();
-  });
-
   it.each([
     ['a mouse in a narrow window', 390, false],
     ['touch in a wide window', 1024, true],

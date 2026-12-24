@@ -9,7 +9,8 @@ import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
 import {DotsVerticalIcon} from '@radix-ui/react-icons';
 import {useNavigation, useTranslation} from '@/providers';
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
-import {NARROW_WINDOW, PageMenu} from '@/components/PageContextMenu';
+import {PageMenu} from '@/components/PageContextMenu';
+import {NARROW_WINDOW} from '@/components/ui/menu-lists';
 
 interface FoldProps {
   /** Whether the header's buttons are folded into this menu; read as it opens. */
