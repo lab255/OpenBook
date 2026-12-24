@@ -29,7 +29,10 @@ export const OPENBOOK_ISLAND_MARKER = 'application/openbook+json';
  * lossless. Asset payloads additionally escape opening tags below.
  */
 export function encodeIsland(value: unknown): string {
-  return JSON.stringify(value).replace(/<\//g, '<\\/');
+  const json = JSON.stringify(value);
+  // After <!-- the HTML parser can treat <script> as a second opener and
+  // swallow the real closing tag. Keep ordinary exports byte-identical.
+  return json.includes('<!--') ? json.replace(/</g, '\\u003c') : json.replace(/<\//g, '<\\/');
 }
 
 /**

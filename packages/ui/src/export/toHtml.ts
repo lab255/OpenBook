@@ -28,7 +28,7 @@ import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
 import type {DatabaseProperty, DatabaseRow, DatabaseSchema, PageSnapshot} from '@book.dev/sdk';
 import {classicInterpreter} from '@book.dev/sdk/viewer-runtime';
 import {visibleProperties, assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
-import {DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
+import {encodeIsland, DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
 import {formToStaticHtml, projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {AUDIO_DATA_URI_RE} from '../blockeditor/meetingAudio';
 import {formOriginUrl, formSchemaFromProps} from '../blockeditor/formBlock';
@@ -111,11 +111,6 @@ const statusLightCss = (scheme: DataColorScheme): string =>
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
-}
-
-/** Make serialized data safe to inline inside a `<script>` element. */
-function escapeScript(js: string): string {
-  return js.replace(/<\//g, '<\\/');
 }
 
 /** Neutralize real script end tags without rewriting JavaScript token boundaries. */
@@ -821,7 +816,7 @@ const viewerBoot = (markers: ReturnType<typeof viewerMarkers>, prepare = ''): st
 ${markers ? `  var root = bundle ? bundle.pages.find(function(page){ return page.id === island.rootId; }) : source;
   var doc = root && root.data && root.data.blockdoc;
   if (doc && doc.blocks) {
-    var replacements = new Map(${escapeScript(JSON.stringify(markers))}.map(function(b){ return [b.id, b]; }));
+    var replacements = new Map(${encodeIsland(markers)}.map(function(b){ return [b.id, b]; }));
     function replace(block) {
       if (block.children) block.children = block.children.map(replace);
       return replacements.get(block.id) || block;
@@ -938,7 +933,7 @@ function document_(
   // cell-driven charts need the vendored d3 + Observable Plot bundles.
   const libs = ctx.charts.some((c) => !c.kind) ? `${inlineScript(SAFE_D3_UMD)}\n${inlineScript(plotUmd)}\n` : '';
   const reactive = !hydrate && live
-    ? `${libs}<script type="application/json" id="ob-data">${escapeScript(JSON.stringify(data))}</script>\n${inlineScript(runtimeFor(ctx.scheme), 'module')}\n`
+    ? `${libs}<script type="application/json" id="ob-data">${encodeIsland(data)}</script>\n${inlineScript(runtimeFor(ctx.scheme), 'module')}\n`
     : '';
   const nav = !hydrate && rootId ? inlineScript(NAV.replace('__ROOT__', JSON.stringify(rootId))) : '';
   // Hydrate path: the island must already be in the DOM when the boot runs, so
