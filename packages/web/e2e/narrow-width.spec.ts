@@ -201,5 +201,15 @@ test.describe('on a phone', () => {
       await expect(page.getByRole('menuitem', {name, exact: true})).toHaveCount(1);
     }
     await expect(page.getByRole('menuitem', {name: 'Open in split view'})).toHaveCount(0);
+
+    // Every export format fits on the smallest phone.
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width: 320, height: 640});
+    await more.tap();
+    await page.getByRole('menuitem', {name: 'Export', exact: true}).tap();
+    await expect(page.getByRole('menuitem', {name: 'Back', exact: true})).toBeFocused();
+    const formats = await page.getByRole('group', {name: 'Export', exact: true}).getByRole('menuitem').all();
+    expect(formats.length).toBeGreaterThan(5);
+    for (const format of formats) await expect(format).toBeInViewport({ratio: 1});
   });
 });

@@ -1,18 +1,20 @@
-import {useState, useSyncExternalStore} from 'react';
+import {useId, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
-import {ArrowRight} from 'lucide-react';
+import {ChevronLeft} from 'lucide-react';
 import {DotsVerticalIcon} from '@radix-ui/react-icons';
 import {useNavigation, useTranslation} from '@/providers';
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
-import {PageMenuItems} from '@/components/PageContextMenu';
+import {PageExportItems, PageMenuItems} from '@/components/PageContextMenu';
+import {MENU_STEP} from '@/screens/page-app-classes';
 
 interface FoldProps {
   /** Whether the header's buttons are folded into this menu; read as it opens. */
@@ -28,25 +30,53 @@ function HeaderMenuItems({pageId, isFolded, forward}: FoldProps & {pageId: strin
   const {canGoForward, goForward} = useNavigation();
   const {t} = useTranslation();
   const [folded] = useState(() => isFolded?.() ?? false);
+  // Folded, Export shows its formats in place of the menu's rows: a submenu would open
+  // off the edge of a phone. `null` until the first switch, when focus is the menu's.
+  const [formats, setFormats] = useState<boolean | null>(null);
+  const backRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
+  const labelId = useId();
+  useLayoutEffect(() => {
+    if (formats !== null) (formats ? backRef : exportRef).current?.focus();
+  }, [formats]);
+
+  if (formats) {
+    return (
+      <div
+        key="formats"
+        role="group"
+        aria-labelledby={labelId}
+        className={MENU_STEP}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') setFormats(false);
+        }}
+      >
+        <DropdownMenuItem
+          ref={backRef}
+          onSelect={(e) => {
+            e.preventDefault();
+            setFormats(false);
+          }}
+        >
+          <ChevronLeft className="mr-2 h-4 w-4" />
+          {t('nav.back')}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel id={labelId}>{t('page.export')}</DropdownMenuLabel>
+        <PageExportItems pageId={pageId} menu="dropdown" />
+      </div>
+    );
+  }
   return (
-    <>
-      {folded && forward && canGoForward && (
-        <>
-          <DropdownMenuItem onSelect={goForward}>
-            <ArrowRight className="mr-2 h-4 w-4" />
-            {t('nav.forward')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-        </>
-      )}
+    <div key="actions" className={formats === false ? MENU_STEP : undefined}>
       <PageMenuItems
         pageId={pageId}
         surface="page"
         menu="dropdown"
-        folded={folded}
+        folded={folded ? {onForward: forward && canGoForward ? goForward : undefined, onExport: () => setFormats(true), exportRef} : undefined}
         omit={{openSplit: folded && window.innerWidth < NARROW_WINDOW}}
       />
-    </>
+    </div>
   );
 }
 

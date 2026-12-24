@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {registerPageDocActions} from '@/lib/pageDocActions';
 import NavContextMenu from '../NavContextMenu';
 import {PageMenuItems} from '../PageContextMenu';
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '../ui/context-menu';
@@ -119,11 +120,34 @@ describe('the header menu', () => {
   it('takes in the buttons a narrow touch header folds away, each once', () => {
     vi.stubGlobal('innerWidth', 420);
     const items = open(true);
-    expect(items.slice(0, 7)).toEqual(['nav.forward', 'page.present', 'page.presentPresenter', 'share.open', 'Copy link', 'Add to favorites', 'Rename']);
+    expect(items.slice(0, 7)).toEqual(['page.present', 'page.presentPresenter', 'share.open', 'Copy link', 'Add to favorites', 'nav.forward', 'Rename']);
     expect(new Set(items).size).toBe(items.length);
     expect(items).not.toContain('Open in split view');
     fireEvent.click(screen.getByText('nav.forward'));
     expect(mocks.goForward).toHaveBeenCalledOnce();
+  });
+
+  it('shows the export formats in place, with a way back', () => {
+    const runExport = vi.fn();
+    const unregister = registerPageDocActions('page-1', {exportKinds: ['md', 'html'], runExport});
+    open(true);
+    // Nothing in the folded menu may open beside it.
+    expect(document.querySelectorAll('[role=menuitem][data-state]')).toHaveLength(0);
+    const exportRow = () => screen.getByRole('menuitem', {name: 'page.export'});
+    fireEvent.click(exportRow());
+    expect(itemLabels()).toEqual(['nav.back', 'page.exportMarkdown', 'page.exportHtml']);
+    expect(screen.getByRole('group', {name: 'page.export'})).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('nav.back');
+    fireEvent.keyDown(document.activeElement!, {key: 'ArrowLeft'});
+    expect(document.activeElement).toBe(exportRow());
+    fireEvent.keyDown(exportRow(), {key: 'ArrowRight'});
+    fireEvent.click(screen.getByText('nav.back'));
+    expect(document.activeElement).toBe(exportRow());
+    fireEvent.click(exportRow());
+    fireEvent.click(screen.getByText('page.exportHtml'));
+    expect(runExport).toHaveBeenCalledWith('html');
+    expect(screen.queryByRole('menu')).toBeNull();
+    unregister();
   });
 
   it('keeps split view where the window has room for it', () => {

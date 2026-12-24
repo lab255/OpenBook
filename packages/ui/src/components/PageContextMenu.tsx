@@ -1,6 +1,8 @@
 import React, {useCallback, useSyncExternalStore} from 'react';
 import {
   AppWindow,
+  ArrowRight,
+  ChevronRight,
   ClipboardCheck,
   Columns2,
   CopyPlus,
@@ -68,6 +70,20 @@ export const EXPORT_ITEMS: Array<{kind: ExportKind; labelKey: TKey; icon: typeof
 import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_LG} from '@/components/ui/menu-components';
 export {MENU_COMPONENTS, type MenuComponentSet} from '@/components/ui/menu-components';
 
+/** One row per format the open page can export to. */
+export function PageExportItems({pageId, menu}: {pageId: string | null; menu: 'context' | 'dropdown'}) {
+  const {t} = useTranslation();
+  useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
+  const docActions = pageDocActions(pageId);
+  const C = MENU_COMPONENTS[menu];
+  return EXPORT_ITEMS.filter((item) => docActions?.exportKinds.includes(item.kind)).map(({kind, labelKey, icon: Icon}) => (
+    <C.Item key={kind} onSelect={() => void docActions?.runExport(kind)}>
+      <Icon className="mr-2 h-4 w-4" />
+      {t(labelKey)}
+    </C.Item>
+  ));
+}
+
 /**
  * Which actions a menu surface shows:
  * - `row`  — a sidebar / favorites / library-tree row: the compact per-page set
@@ -94,15 +110,16 @@ export function PageMenuItems({
   surface = 'row',
   menu = 'context',
   omit,
-  folded = false,
+  folded,
 }: {
   pageId: string | null | undefined;
   surface?: PageMenuSurface;
   menu?: 'context' | 'dropdown';
   /** Suppress destinations already provided by a host menu; all other row actions remain unchanged. */
   omit?: Readonly<{openTab?: boolean; openWindow?: boolean; openSplit?: boolean}>;
-  /** The page header has folded its own buttons into this menu. */
-  folded?: boolean;
+  /** The page header has folded its own buttons into this menu. A header that narrow
+   *  leaves no room beside the menu, so nothing here may open a submenu. */
+  folded?: {onForward?: () => void; onExport: () => void; exportRef: React.Ref<HTMLDivElement>};
 }) {
   const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
@@ -243,6 +260,13 @@ export function PageMenuItems({
           {shareItem}
           {copyLinkItem}
           {favoriteItem}
+          {/* Last, so the others keep their place when there is nowhere to go forward to. */}
+          {folded.onForward && (
+            <C.Item onSelect={folded.onForward}>
+              <ArrowRight className="mr-2 h-4 w-4" />
+              {t('nav.forward')}
+            </C.Item>
+          )}
           <C.Separator />
         </>
       )}
@@ -371,19 +395,31 @@ export function PageMenuItems({
 
           {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
           {!folded && presentItem}
-          {exportItems.length > 0 && (
+          {folded && exportItems.length > 0 && (
+            <C.Item
+              ref={folded.exportRef}
+              aria-haspopup="menu"
+              onSelect={(e: Event) => {
+                e.preventDefault(); // stay open: the formats replace these rows
+                folded.onExport();
+              }}
+              onKeyDown={(e: React.KeyboardEvent) => {
+                if (e.key === 'ArrowRight') folded.onExport();
+              }}
+            >
+              <Download className="mr-2 h-4 w-4" />
+              {t('page.export')}
+              <ChevronRight aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />
+            </C.Item>
+          )}
+          {!folded && exportItems.length > 0 && (
             <C.Sub>
               <C.SubTrigger>
                 <Download className="mr-2 h-4 w-4" />
                 {t('page.export')}
               </C.SubTrigger>
               <C.SubContent>
-                {exportItems.map(({kind, labelKey, icon: Icon}) => (
-                  <C.Item key={kind} onSelect={() => void docActions?.runExport(kind)}>
-                    <Icon className="mr-2 h-4 w-4" />
-                    {t(labelKey)}
-                  </C.Item>
-                ))}
+                <PageExportItems pageId={id} menu={menu} />
               </C.SubContent>
             </C.Sub>
           )}

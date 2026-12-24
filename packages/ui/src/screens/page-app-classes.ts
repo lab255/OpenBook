@@ -35,6 +35,9 @@ export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden';
 export const HEADER_TITLE = 'pointer-coarse:@max-lg/header:max-w-none';
 export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
+/** The rows that replace a menu's contents fade in. */
+export const MENU_STEP = 'animate-in fade-in-0 duration-(--motion-base) ease-out-soft';
+
 /** Which actions a page has isn't known until it is, so they all arrive with it. */
 export const HEADER_ACTIONS_WAITING = 'invisible';
 
