@@ -3,7 +3,7 @@ import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import { APP_KEEP_INSIDE } from "./menu-app-classes"
 import { IgnoreOpeningPress } from "./opening-press"
-import { MenuLists, MenuListsContext, SubInPlace } from "./menu-lists"
+import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
 import * as React from "react"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { CheckIcon, ChevronRightIcon } from "@radix-ui/react-icons"
@@ -106,7 +106,7 @@ const ContextMenuItem = withMenuSelect<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  return (
+  const row = (
     <ContextMenuPrimitive.Item
       ref={ref}
       className={cn(
@@ -117,6 +117,7 @@ const ContextMenuItem = withMenuSelect<
       {...props}
     />
   )
+  return VIEWER ? row : <Coverable>{row}</Coverable>
 })
 ContextMenuItem.displayName = ContextMenuPrimitive.Item.displayName
 
@@ -127,7 +128,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  return (
+  const row = (
     <ContextMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
@@ -146,6 +147,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
       {children}
     </ContextMenuPrimitive.CheckboxItem>
   )
+  return VIEWER ? row : <Coverable>{row}</Coverable>
 })
 ContextMenuCheckboxItem.displayName = ContextMenuPrimitive.CheckboxItem.displayName
 

@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '../context-menu';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuTrigger} from '../dropdown-menu';
 import {MENU_COMPONENTS} from '../menu-components';
@@ -78,9 +78,16 @@ describe.each(['context', 'dropdown'] as const)('submenus in a %s menu', (family
       <Root>
         <Trigger>Page</Trigger>
         <Content>
+          <C.CheckboxItem>Repeat</C.CheckboxItem>
           <C.Sub>
             <C.SubTrigger><svg />Colour</C.SubTrigger>
-            <C.SubContent className="w-40 p-2"><C.Item onSelect={colour}>Red</C.Item></C.SubContent>
+            <C.SubContent className="w-40 p-2">
+              <C.Item onSelect={colour}>Red</C.Item>
+              <C.Sub>
+                <C.SubTrigger>Rare</C.SubTrigger>
+                <C.SubContent><C.Item onSelect={colour}>Teal</C.Item></C.SubContent>
+              </C.Sub>
+            </C.SubContent>
           </C.Sub>
           <C.Sub>
             <C.SubTrigger disabled>Size</C.SubTrigger>
@@ -101,7 +108,7 @@ describe.each(['context', 'dropdown'] as const)('submenus in a %s menu', (family
     fireEvent.click(row('Size'));
     expect(screen.queryByText('Small')).toBeNull();
     fireEvent.click(row('Colour'));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['nav.back', 'Red']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['nav.back', 'Red', 'Rare']);
     expect(screen.getByRole('group', {name: 'Colour'})).toBeTruthy();
     expect(document.activeElement).toBe(row('nav.back'));
     fireEvent.keyDown(row('nav.back'), {key: 'ArrowLeft'});
@@ -110,6 +117,42 @@ describe.each(['context', 'dropdown'] as const)('submenus in a %s menu', (family
     fireEvent.click(row('Red'));
     expect(colour).toHaveBeenCalledOnce();
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('go up one level at a time from a list inside a list', () => {
+    menu();
+    open();
+    fireEvent.click(row('Colour'));
+    fireEvent.click(row('Rare'));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['nav.back', 'Teal']);
+    expect(document.activeElement).toBe(row('nav.back'));
+    fireEvent.keyDown(row('nav.back'), {key: 'ArrowLeft'});
+    expect(document.activeElement).toBe(row('Rare'));
+    fireEvent.click(row('nav.back'));
+    expect(document.activeElement).toBe(row('Colour'));
+    fireEvent.click(row('Colour'));
+    fireEvent.click(row('Rare'));
+    fireEvent.click(row('Teal'));
+    expect(colour).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('find a row by typing only among the rows shown', () => {
+    vi.useFakeTimers();
+    try {
+      menu();
+      open();
+      fireEvent.click(row('Colour'));
+      const found = ['r', 'r', 'r'].map((key) => {
+        fireEvent.keyDown(document.activeElement!, {key});
+        act(() => vi.advanceTimersByTime(0));
+        return document.activeElement?.textContent;
+      });
+      expect(found).toEqual(['Red', 'Rare', 'Red']);
+      act(() => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stay submenus for a mouse', () => {

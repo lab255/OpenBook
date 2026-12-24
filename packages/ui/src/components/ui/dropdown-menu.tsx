@@ -1,7 +1,7 @@
 import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import {APP_BUTTON_ROW} from "./menu-app-classes"
-import { MenuLists, MenuListsContext, SubInPlace } from "./menu-lists"
+import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
@@ -111,7 +111,7 @@ const DropdownMenuItem = withMenuSelect<
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
@@ -122,6 +122,7 @@ const DropdownMenuItem = withMenuSelect<
       {...props}
     />
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuItem.displayName = DropdownMenuPrimitive.Item.displayName
 
@@ -132,7 +133,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
@@ -151,6 +152,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
       {children}
     </DropdownMenuPrimitive.CheckboxItem>
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuCheckboxItem.displayName =
   DropdownMenuPrimitive.CheckboxItem.displayName
@@ -159,7 +161,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
 >(({ className, children, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
@@ -176,6 +178,7 @@ const DropdownMenuRadioItem = React.forwardRef<
       {children}
     </DropdownMenuPrimitive.RadioItem>
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName
 
