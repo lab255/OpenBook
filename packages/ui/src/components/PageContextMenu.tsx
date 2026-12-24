@@ -1,4 +1,4 @@
-import React, {useCallback, useSyncExternalStore} from 'react';
+import React, {useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
@@ -29,7 +29,10 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react';
-import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/ui/context-menu';
+import {ContextMenu, ContextMenuContent, ContextMenuLabel, ContextMenuTrigger} from '@/components/ui/context-menu';
+import {DropdownMenuLabel} from '@/components/ui/dropdown-menu';
+import {MenuList, noRoomBeside} from '@/components/ui/menu-lists';
+import {MENU_STEP} from '@/screens/page-app-classes';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
@@ -70,8 +73,10 @@ export const EXPORT_ITEMS: Array<{kind: ExportKind; labelKey: TKey; icon: typeof
 import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_LG} from '@/components/ui/menu-components';
 export {MENU_COMPONENTS, type MenuComponentSet} from '@/components/ui/menu-components';
 
+type MenuFamily = 'context' | 'dropdown';
+
 /** One row per format the open page can export to. */
-export function PageExportItems({pageId, menu}: {pageId: string | null; menu: 'context' | 'dropdown'}) {
+function PageExportItems({pageId, menu}: {pageId: string | null; menu: MenuFamily}) {
   const {t} = useTranslation();
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const docActions = pageDocActions(pageId);
@@ -82,6 +87,131 @@ export function PageExportItems({pageId, menu}: {pageId: string | null; menu: 'c
       {t(labelKey)}
     </C.Item>
   ));
+}
+
+/** The two ways to present. In a folded header's menu the first is just "Present". */
+function PagePresentItems({pageId, menu, folded}: {pageId: string | null; menu: MenuFamily; folded?: boolean}) {
+  const {t} = useTranslation();
+  const {setHud} = useHud();
+  const C = MENU_COMPONENTS[menu];
+  const present = (mode: 'fullscreen' | 'presenter') =>
+    pageId &&
+    setHud((d) => {
+      d.present = {open: true, mode, pageId};
+      return d;
+    });
+  const FullIcon = folded ? Presentation : Maximize2;
+  return (
+    <>
+      <C.Item onSelect={() => present('fullscreen')}>
+        <FullIcon className="mr-2 h-4 w-4" />
+        {t(folded ? 'page.present' : 'page.presentFull')}
+      </C.Item>
+      <C.Item onSelect={() => present('presenter')}>
+        <Monitor className="mr-2 h-4 w-4" />
+        {t('page.presentPresenter')}
+      </C.Item>
+    </>
+  );
+}
+
+/** A list of its own inside the page menu. */
+type PageMenuList = 'present' | 'export';
+const LISTS = {
+  present: {labelKey: 'page.present', icon: Presentation, Items: PagePresentItems},
+  export: {labelKey: 'page.export', icon: Download, Items: PageExportItems},
+} satisfies Record<PageMenuList, {labelKey: TKey; icon: typeof FileText; Items: React.ElementType}>;
+
+/** Opens a list in place of the menu's rows. Without it a list is a submenu. */
+interface InPlace {
+  open: (list: PageMenuList) => void;
+  /** The list just left, whose row takes the focus back. */
+  from: PageMenuList | null;
+}
+
+function PageMenuListRow({list, pageId, menu, inPlace}: {list: PageMenuList; pageId: string | null; menu: MenuFamily; inPlace?: InPlace}) {
+  const {t} = useTranslation();
+  const C = MENU_COMPONENTS[menu];
+  const {labelKey, icon: Icon, Items} = LISTS[list];
+  const ref = useRef<HTMLDivElement>(null);
+  const back = inPlace?.from === list;
+  useLayoutEffect(() => {
+    if (back) ref.current?.focus();
+  }, [back]);
+  if (inPlace) {
+    return (
+      <C.Item
+        ref={ref}
+        onSelect={(e: Event) => {
+          e.preventDefault(); // stay open: the list replaces these rows
+          inPlace.open(list);
+        }}
+        onKeyDown={(e: React.KeyboardEvent) => {
+          if (e.key === 'ArrowRight') inPlace.open(list);
+        }}
+      >
+        <Icon className="mr-2 h-4 w-4" />
+        {t(labelKey)}
+        <ChevronRight aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />
+      </C.Item>
+    );
+  }
+  return (
+    <C.Sub>
+      <C.SubTrigger>
+        <Icon className="mr-2 h-4 w-4" />
+        {t(labelKey)}
+      </C.SubTrigger>
+      <C.SubContent>
+        <Items pageId={pageId} menu={menu} />
+      </C.SubContent>
+    </C.Sub>
+  );
+}
+
+/**
+ * The full page menu, for the "…" button and a right-click or long press on the page.
+ * On a phone a submenu would open off the screen, so there Present and Export show
+ * their lists in place of the menu's rows. Mounted afresh each time a menu opens.
+ */
+export function PageMenu({pageId, menu, folded, omit}: Pick<React.ComponentProps<typeof PageMenuItems>, 'folded' | 'omit'> & {pageId: string | null; menu: MenuFamily}) {
+  const {t} = useTranslation();
+  const [narrow] = useState(noRoomBeside);
+  const [list, setList] = useState<PageMenuList | null>(null);
+  const [from, setFrom] = useState<PageMenuList | null>(null);
+  const [width, setWidth] = useState<number>();
+  const rowsRef = useRef<HTMLDivElement>(null);
+
+  if (list) {
+    const C = MENU_COMPONENTS[menu];
+    const Label = menu === 'dropdown' ? DropdownMenuLabel : ContextMenuLabel;
+    const {labelKey, Items} = LISTS[list];
+    const leave = () => {
+      setFrom(list);
+      setList(null);
+    };
+    return (
+      <MenuList parts={{Item: C.Item, Separator: C.Separator, Label}} label={t(labelKey)} width={width} onLeave={leave}>
+        <Items pageId={pageId} menu={menu} />
+      </MenuList>
+    );
+  }
+  const open = (next: PageMenuList) => {
+    setWidth(rowsRef.current?.offsetWidth);
+    setList(next);
+  };
+  return (
+    <div key="rows" ref={rowsRef} className={from ? MENU_STEP : undefined}>
+      <PageMenuItems
+        pageId={pageId}
+        surface="page"
+        menu={menu}
+        folded={folded}
+        inPlace={folded || narrow ? {open, from} : undefined}
+        omit={omit}
+      />
+    </div>
+  );
 }
 
 /**
@@ -111,19 +241,19 @@ export function PageMenuItems({
   menu = 'context',
   omit,
   folded,
+  inPlace,
 }: {
   pageId: string | null | undefined;
   surface?: PageMenuSurface;
   menu?: 'context' | 'dropdown';
   /** Suppress destinations already provided by a host menu; all other row actions remain unchanged. */
   omit?: Readonly<{openTab?: boolean; openWindow?: boolean; openSplit?: boolean}>;
-  /** The page header has folded its own buttons into this menu. A header that narrow
-   *  leaves no room beside the menu, so nothing here may open a submenu. */
-  folded?: {onForward?: () => void; onExport: () => void; exportRef: React.Ref<HTMLDivElement>};
+  /** The page header has folded its own buttons into this menu. */
+  folded?: {onForward?: () => void};
+  inPlace?: InPlace;
 }) {
   const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
-  const {setHud} = useHud();
   const confirm = useConfirm();
   const {preferences} = usePreferences();
   const {t} = useTranslation();
@@ -209,31 +339,6 @@ export function PageMenuItems({
       {t('share.open')}
     </C.Item>
   );
-  const present = (mode: 'fullscreen' | 'presenter') =>
-    id &&
-    setHud((d) => {
-      d.present = {open: true, mode, pageId: id};
-      return d;
-    });
-  const presentItem = canPresent && (
-    <C.Sub>
-      <C.SubTrigger>
-        <Presentation className="mr-2 h-4 w-4" />
-        {t('page.present')}
-      </C.SubTrigger>
-      <C.SubContent>
-        <C.Item onSelect={() => present('fullscreen')}>
-          <Maximize2 className="mr-2 h-4 w-4" />
-          {t('page.presentFull')}
-        </C.Item>
-        <C.Item onSelect={() => present('presenter')}>
-          <Monitor className="mr-2 h-4 w-4" />
-          {t('page.presentPresenter')}
-        </C.Item>
-      </C.SubContent>
-    </C.Sub>
-  );
-
   // Order, on both surfaces: the page itself, where to open it, what to add
   // under it, how to look at it, how to take it out of the app, and last the one
   // action that removes it. App-level Settings and Trash live in the sidebar and
@@ -244,19 +349,8 @@ export function PageMenuItems({
     <>
       {folded && (
         <>
-          {/* One tap, like the button. A phone has no room beside the menu for a submenu. */}
-          {canPresent && (
-            <>
-              <C.Item onSelect={() => present('fullscreen')}>
-                <Presentation className="mr-2 h-4 w-4" />
-                {t('page.present')}
-              </C.Item>
-              <C.Item onSelect={() => present('presenter')}>
-                <Monitor className="mr-2 h-4 w-4" />
-                {t('page.presentPresenter')}
-              </C.Item>
-            </>
-          )}
+          {/* One tap, like the button. */}
+          {canPresent && <PagePresentItems pageId={id} menu={menu} folded />}
           {shareItem}
           {copyLinkItem}
           {favoriteItem}
@@ -394,34 +488,8 @@ export function PageMenuItems({
           </C.Item>
 
           {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
-          {!folded && presentItem}
-          {folded && exportItems.length > 0 && (
-            <C.Item
-              ref={folded.exportRef}
-              onSelect={(e: Event) => {
-                e.preventDefault(); // stay open: the formats replace these rows
-                folded.onExport();
-              }}
-              onKeyDown={(e: React.KeyboardEvent) => {
-                if (e.key === 'ArrowRight') folded.onExport();
-              }}
-            >
-              <Download className="mr-2 h-4 w-4" />
-              {t('page.export')}
-              <ChevronRight aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />
-            </C.Item>
-          )}
-          {!folded && exportItems.length > 0 && (
-            <C.Sub>
-              <C.SubTrigger>
-                <Download className="mr-2 h-4 w-4" />
-                {t('page.export')}
-              </C.SubTrigger>
-              <C.SubContent>
-                <PageExportItems pageId={id} menu={menu} />
-              </C.SubContent>
-            </C.Sub>
-          )}
+          {canPresent && !folded && <PageMenuListRow list="present" pageId={id} menu={menu} inPlace={inPlace} />}
+          {exportItems.length > 0 && <PageMenuListRow list="export" pageId={id} menu={menu} inPlace={inPlace} />}
         </>
       )}
 
@@ -452,7 +520,7 @@ export function PageContextMenu({pageId, children}: {pageId: string; children: R
         <div className="contents">{children}</div>
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_LG}>
-        <PageMenuItems pageId={pageId} surface="page" />
+        <PageMenu pageId={pageId} menu="context" />
       </ContextMenuContent>
     </ContextMenu>
   );

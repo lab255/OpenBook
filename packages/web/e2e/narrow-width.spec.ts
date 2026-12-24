@@ -211,5 +211,20 @@ test.describe('on a phone', () => {
     const formats = await page.getByRole('group', {name: 'Export', exact: true}).getByRole('menuitem').all();
     expect(formats.length).toBeGreaterThan(5);
     for (const format of formats) await expect(format).toBeInViewport({ratio: 1});
+
+    // A long press on the page keeps its menu on the screen, under the finger. Lifting
+    // the finger must not pick the row that ended up there.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 100, y: 500}]});
+    const row = page.getByRole('menuitem', {name: 'Export', exact: true});
+    await expect(row).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await row.tap();
+    await expect(page.getByRole('menuitem', {name: 'Back', exact: true})).toBeFocused();
+    const panel = (await page.getByRole('menu').boundingBox())!;
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(320);
   });
 });

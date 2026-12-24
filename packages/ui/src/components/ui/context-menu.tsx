@@ -1,7 +1,11 @@
 import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
+import { APP_KEEP_INSIDE, APP_LIST_LABEL, APP_LIST_ROWS } from "./menu-app-classes"
+import { IgnoreOpeningPress } from "./opening-press"
+import { MenuList, MenuLists, MenuListsContext } from "./menu-lists"
 import * as React from "react"
+import { createPortal } from "react-dom"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { CheckIcon, ChevronRightIcon } from "@radix-ui/react-icons"
 
@@ -24,7 +28,7 @@ const ContextMenuGroup = ContextMenuPrimitive.Group
 
 const ContextMenuPortal = ContextMenuPrimitive.Portal
 
-const ContextMenuSub = ContextMenuPrimitive.Sub
+const ContextMenuSub = VIEWER ? ContextMenuPrimitive.Sub : AppSub
 
 const ContextMenuSubTrigger = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.SubTrigger>,
@@ -84,14 +88,14 @@ const ContextMenuContent = withMenuFocus<
           // Match the dropdown: bound to the viewport and scroll rather than
           // clip, so the unified page menu's (CM-2) lower items stay reachable
           // when the right-click opens near the bottom of the screen.
-          PANEL,
+          VIEWER ? PANEL : `${PANEL} ${APP_KEEP_INSIDE}`,
           "z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
           "p-1",
           className
         )}
         {...props}
-      >{GLIDE}{children}</ContextMenuPrimitive.Content>
+      >{VIEWER ? GLIDE : <><IgnoreOpeningPress />{GLIDE}</>}{VIEWER ? children : <MenuLists>{children}</MenuLists>}</ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 })
@@ -191,6 +195,60 @@ const ContextMenuShortcut = ({
   )
 }
 ContextMenuShortcut.displayName = "ContextMenuShortcut"
+
+/** A submenu, or on a phone, where it would open off the screen, a list in place of the rows. */
+function AppSub(props: React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Sub>) {
+  return React.useContext(MenuListsContext) ? <SubInPlace>{props.children}</SubInPlace> : <ContextMenuPrimitive.Sub {...props} />
+}
+
+/** Takes the same trigger and content a submenu has, and draws them as a row and a list. */
+function SubInPlace({ children }: { children?: React.ReactNode }) {
+  const lists = React.useContext(MenuListsContext)!
+  const id = React.useId()
+  const row = React.useRef<HTMLDivElement>(null)
+  const open = lists.open === id
+  const wasOpen = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (wasOpen.current && !open) row.current?.focus()
+    wasOpen.current = open
+  }, [open])
+  const parts = React.Children.toArray(children) as React.ReactElement<React.ComponentPropsWithoutRef<typeof ContextMenuSubTrigger>>[]
+  const trigger = parts.find((part) => part.type === ContextMenuSubTrigger)!.props
+  const content = parts.find((part) => part.type === ContextMenuSubContent)!.props
+  return (
+    <>
+      <ContextMenuItem
+        ref={row}
+        inset={trigger.inset}
+        disabled={trigger.disabled}
+        title={trigger.title}
+        className={trigger.className}
+        onSelect={(event) => {
+          event.preventDefault() // stay open: the list replaces these rows
+          lists.show(id)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight" && !trigger.disabled) lists.show(id)
+        }}
+      >
+        {trigger.children}
+        <ChevronRightIcon aria-hidden className="ml-auto h-4 w-4 text-muted-foreground" />
+      </ContextMenuItem>
+      {open && lists.slot && createPortal(
+        <MenuList
+          parts={{ Item: ContextMenuItem, Separator: ContextMenuSeparator, Label: ContextMenuLabel }}
+          label={<span className={APP_LIST_LABEL}>{trigger.children}</span>}
+          width={lists.width}
+          onLeave={() => lists.show(null)}
+        >
+          {/* The submenu's own width would leave the rows short of the panel's edge. */}
+          <div className={cn(content.className, APP_LIST_ROWS)}>{content.children}</div>
+        </MenuList>,
+        lists.slot
+      )}
+    </>
+  )
+}
 
 export {
   ContextMenu,
