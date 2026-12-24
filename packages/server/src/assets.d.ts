@@ -15,3 +15,7 @@ declare module '*openbook-viewer.js' {
   const path: string;
   export default path;
 }
+declare module '*viewer-reader.txt' {
+  const source: string;
+  export default source;
+}

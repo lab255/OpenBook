@@ -21,8 +21,29 @@ import {
   type StoredDatabase,
   type StoredPage,
 } from '@book.dev/sdk';
+import {pageUsesExpressions, standaloneRuntime} from '@book.dev/sdk/viewer-runtime';
 import {DirLock, DirLockedError, type DirLockInfo} from './dirLock';
 import type {PageStore} from './store';
+import * as Y from 'yjs';
+import {docToBlocksJSON} from './collabPersist';
+
+declare const __OB_VIEWER_READER__: string;
+
+export function mirrorNeedsReader(data: StoredPage['data']): boolean {
+  return pageUsesExpressions(data, (update, candidateTypes) => {
+    // encodeStateAsUpdate stores each map's type as a literal UTF-8 string.
+    // Matches in text or deleted blocks still need the full Yjs projection.
+    const bytes = Buffer.from(atob(update), 'latin1');
+    if (candidateTypes && !candidateTypes.some(type => bytes.includes(type))) return [];
+    const doc = new Y.Doc();
+    try {
+      Y.applyUpdate(doc, bytes);
+      return docToBlocksJSON(doc);
+    } finally {
+      doc.destroy();
+    }
+  });
+}
 
 /** One enqueue generation with volatile retry state (journal format stays v1). */
 interface PendingEntry {
@@ -88,6 +109,8 @@ export interface BookMirrorOptions {
    * files exactly as before (and strips a previously-written runtime).
    */
   runtimeBundle?: string;
+  /** Compiled sidecar supplies the embedded SBX-3 source. */
+  viewerReader?: string;
 }
 
 const STATE_FILE = '.openbook-mirror.json';
@@ -238,6 +261,9 @@ export class BookMirror {
   private readonly doWatch: boolean;
 
   private readonly runtimeBundle: string | null;
+  private viewerReader?: string;
+  private readonly expressionPages = new Set<string>();
+  private readerInstalled = false;
 
   private index = new Map<string, IndexEntry>();
   // Object identity is the enqueue generation; a same-op re-enqueue is new work.
@@ -295,6 +321,7 @@ export class BookMirror {
     this.writeDebounceMs = opts.writeDebounceMs ?? 150;
     this.importDebounceMs = opts.importDebounceMs ?? 250;
     this.doWatch = opts.watch ?? true;
+    this.viewerReader = opts.viewerReader;
     this.runtimeBundle =
       typeof opts.runtimeBundle === 'string' && opts.runtimeBundle.length > 0 ? opts.runtimeBundle : null;
   }
@@ -319,10 +346,14 @@ export class BookMirror {
       // BEFORE the reconcile: a runtime-format flip must be known when reconcile
       // decides what to rewrite, and a page opened right after boot should find
       // the bundle its reference points at.
+      const snapshot = await mirror.store.exportAll();
+      if (mirror.runtimeBundle) {
+        for (const page of snapshot.pages) if (mirrorNeedsReader(page.data)) mirror.expressionPages.add(page.id);
+      }
       await mirror.ensureRuntime();
       // reconcile re-enqueues anything stale; flush drains both the reconciled set
       // and any journal entries a prior crash left un-flushed.
-      await mirror.reconcileAll();
+      mirror.reconcilePages(snapshot);
       await mirror.flush();
       // Only now that a runtime-format flip's whole-folder rewrite has flushed
       // does the flip's marker commit (F1) — a crash anywhere above re-fires the
@@ -383,8 +414,8 @@ export class BookMirror {
   // ── Folder-level viewer runtime (`_openbook/viewer.js`) ─────────────────────
 
   /**
-   * Bring the shared viewer runtime up to date at open (create() only — the
-   * page-save write path never touches it, by design):
+   * Bring the shared viewer runtime up to date at open and when the first
+   * expression appears or the last one goes away:
    *
    *  - bundle provided + content hash changed since we last wrote it (an app
    *    upgrade) → rewrite `_openbook/viewer.js`. Page files are untouched: the
@@ -404,7 +435,15 @@ export class BookMirror {
     const had = this.runtimeHash !== null;
     const has = this.runtimeBundle !== null;
     if (has) {
-      const bundle = this.runtimeBundle!;
+      const withReader = this.expressionPages.size > 0;
+      let bundle = this.runtimeBundle!;
+      if (withReader) {
+        // tsup embeds the source for Node. Source-mode tests/dev read the
+        // same file, while Bun passes its own embedded copy.
+        this.viewerReader ??= typeof __OB_VIEWER_READER__ === 'string' ? __OB_VIEWER_READER__ :
+          await readFile(new URL('../../ui/src/export/safeExpressionRuntime.js', import.meta.url), 'utf8');
+        bundle = standaloneRuntime(bundle, this.viewerReader);
+      }
       const hash = contentHash(bundle);
       const abs = join(this.dir, BOOK_RUNTIME_FILE);
       let current: string | null = null;
@@ -422,6 +461,7 @@ export class BookMirror {
         await this.atomicWrite(abs, bundle);
         this.log(`book mirror: wrote viewer runtime ${BOOK_RUNTIME_FILE} (${hash.slice(0, 12)}…)`);
       }
+      this.readerInstalled = withReader;
       if (had) {
         // No format flip (an in-place bundle upgrade / steady state): commit the
         // hash immediately — page files aren't involved, so there is no
@@ -663,7 +703,10 @@ export class BookMirror {
 
   /** Enqueue every live page so the folder fully matches the DB. */
   async reconcileAll(): Promise<void> {
-    const {pages, databases} = await this.store.exportAll();
+    this.reconcilePages(await this.store.exportAll());
+  }
+
+  private reconcilePages({pages, databases}: {pages: StoredPage[]; databases: StoredDatabase[]}): void {
     const live = new Set(pages.map((p) => p.id));
     const ctx = this.buildContext(pages, databases);
     // A runtime-format flip (folder gained/lost `_openbook/viewer.js`) re-renders
@@ -696,6 +739,22 @@ export class BookMirror {
       await this.deletePageFile(pageId);
       return;
     }
+    // Install before exposing a formula, retire only after its last page
+    // has been replaced. A failed bundle write is retried by the page journal.
+    const needs = !!this.runtimeBundle && mirrorNeedsReader(page.data);
+    if (needs) await this.trackExpressions(pageId, true);
+    await this.writePageHtml(page);
+    if (!needs) await this.trackExpressions(pageId, false);
+  }
+
+  private async trackExpressions(id: string, needed: boolean): Promise<void> {
+    if (needed) this.expressionPages.add(id);
+    else this.expressionPages.delete(id);
+    if (this.readerInstalled !== (this.expressionPages.size > 0)) await this.ensureRuntime();
+  }
+
+  private async writePageHtml(page: StoredPage): Promise<void> {
+    const pageId = page.id;
     const rel = await this.relPathForLive(page);
     const abs = join(this.dir, rel);
     // The runtime reference tracks bundle presence (byte-constant block, so this
@@ -747,6 +806,7 @@ export class BookMirror {
     const entry = this.index.get(pageId);
     if (entry) await this.removeRel(entry.path);
     this.index.delete(pageId);
+    await this.trackExpressions(pageId, false);
   }
 
   private async removeRel(rel: string): Promise<void> {

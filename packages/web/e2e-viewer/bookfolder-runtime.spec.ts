@@ -1,4 +1,3 @@
-import {folderRuntime} from '../../ui/src/export/viewerRuntime';
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'fs';
 import {tmpdir} from 'os';
 import * as path from 'path';
@@ -25,7 +24,7 @@ import type {StoredPage} from '../../sdk/src/types';
  * the relative reference are exercised exactly as shipped.
  */
 
-const BUNDLE = path.resolve(__dirname, '../../ui/src/export/vendor/openbook-viewer.js');
+const BUNDLE = path.resolve(__dirname, '../../ui/src/export/vendor/openbook-standalone.js');
 
 /** A page with a reactive chain (slider → formula), the interactivity probe. */
 const page = (over: Partial<StoredPage> & {id: string; name: string}, blocks: unknown[]): StoredPage => ({
@@ -91,8 +90,7 @@ test.beforeAll(() => {
   if (!existsSync(BUNDLE)) {
     throw new Error(`Viewer bundle missing at ${BUNDLE} — run: pnpm --filter @book.dev/ui run build:viewer`);
   }
-  const reader = readFileSync(path.resolve(__dirname, '../../ui/src/export/safeExpressionRuntime.js'), 'utf8');
-  const runtime = folderRuntime(space, readFileSync(BUNDLE, 'utf8'), reader);
+  const runtime = readFileSync(BUNDLE, 'utf8');
   const files = libraryToBookFiles(space, {runtime});
 
   // The advertised folder shape: one .book.html per page + ONE runtime copy.

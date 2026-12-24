@@ -5,6 +5,7 @@
  * single executable and passes them to the server, so the binary is fully
  * self-contained. Built with `bun build --compile` (see scripts/build-sidecar.mjs).
  */
+import viewerReader from '../assets/viewer-reader.txt' with {type: 'text'};
 import {runCli} from './cli';
 import {loadEmbeddedPgliteAssets} from './pglite-assets.bun';
 import {loadEmbeddedViewerRuntime} from './viewer-asset.bun';
@@ -12,7 +13,7 @@ import {loadEmbeddedViewerRuntime} from './viewer-asset.bun';
 const pgliteAssets = await loadEmbeddedPgliteAssets();
 const viewerRuntime = await loadEmbeddedViewerRuntime();
 
-runCli({pgliteAssets, viewerRuntime}).catch((err) => {
+runCli({pgliteAssets, viewerRuntime, viewerReader}).catch((err) => {
   console.error(err);
   process.exit(1);
 });

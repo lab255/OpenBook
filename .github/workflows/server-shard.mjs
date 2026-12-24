@@ -6,6 +6,7 @@ import {existsSync, globSync, readFileSync} from 'node:fs';
 const normal = {
   mirror: [
     'mirror.conformance', 'mirrorReachability.conformance', 'mirrorDrain.conformance',
+    'mirrorReader', 'mirrorRuntime',
     'mirrorBudget.conformance', 'mirrorRetry.conformance', 'mirrorCollab.conformance',
     'trashSparse', 'trashSmallOperation', 'trashBulk',
   ],

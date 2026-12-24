@@ -25,6 +25,7 @@ import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
  *   navigable via the viewer's hash nav (or the legacy router on fallback).
  */
 import type {DatabaseProperty, DatabaseRow, DatabaseSchema, PageSnapshot} from '@book.dev/sdk';
+import {classicInterpreter} from '@book.dev/sdk/viewer-runtime';
 import {visibleProperties, assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
 import {DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
 import {formToStaticHtml, projectSnapshotForExport} from '../blockeditor/exportBlocks';
@@ -40,7 +41,6 @@ import {collectExportAssetIds, emptyExportAssets, type AssetMap, type ExportAsse
 // module doc) — viewer-hydrated exports carry their own chart renderer.
 import d3Umd from './vendor/d3.min.js?raw';
 import plotUmd from './vendor/plot.umd.min.js?raw';
-import {classicInterpreter} from './viewerRuntime';
 import SAFE_EXPRESSION_JS from './safeExpressionRuntime.js?raw';
 // The self-contained viewer bundle (IIFE exposing `OpenBookViewer`), generated
 // into vendor/ by `pnpm --filter @book.dev/ui run build:viewer` (which runs

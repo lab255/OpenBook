@@ -10,8 +10,6 @@ import {
   type LibraryBackup,
   type LibrarySnapshot,
 } from '@book.dev/sdk';
-import {folderRuntime} from '@/export/viewerRuntime';
-import reader from '@/export/safeExpressionRuntime.js?raw';
 import {CalendarClock, Database, Download, FileUp, FolderDown, FolderUp, Upload} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {
@@ -49,7 +47,8 @@ const displayName = (name: string | null): string => (name && name.trim() ? name
 async function loadFolderRuntime(snapshot: LibrarySnapshot): Promise<string | undefined> {
   try {
     const viewer = (await import('@/export/vendor/openbook-viewer.js?raw')).default;
-    return folderRuntime(snapshot, viewer, reader);
+    const {folderRuntime} = await import('@/export/viewerRuntime');
+    return await folderRuntime(snapshot, viewer);
   } catch {
     return undefined;
   }

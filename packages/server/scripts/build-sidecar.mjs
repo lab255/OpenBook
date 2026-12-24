@@ -71,6 +71,7 @@ if (!existsSync(viewerSrc)) {
   execFileSync('pnpm', ['--filter', '@book.dev/ui', 'run', 'build:viewer'], {stdio: 'inherit', shell: process.platform === 'win32'});
 }
 mkdirSync(join(serverDir, 'assets'), {recursive: true});
+copyFileSync(join(serverDir, '..', 'ui', 'src', 'export', 'safeExpressionRuntime.js'), join(serverDir, 'assets', 'viewer-reader.txt'));
 copyFileSync(viewerSrc, join(serverDir, 'assets', 'openbook-viewer.js'));
 
 // 1c. Ensure @book.dev/mcp is built so Bun can resolve its `main` (dist/index.js)

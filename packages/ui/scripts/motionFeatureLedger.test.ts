@@ -1,6 +1,7 @@
 import {expect, it} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
+import {createDoc, encodeSnapshot} from '../src/blockeditor/model';
 import {folderRuntime} from '../src/export/viewerRuntime';
 import ledger from './motionFeatures.json';
 import baseline from './viewerMotionBaseline.json';
@@ -8,7 +9,7 @@ import {assertFeatureLedger, assertBlockOwnBytes, assertViewerCeiling, assertLed
 
 const readGraph = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
 const productionGraph = readGraph('src/export/vendor/motion-graph.json');
-it('charges only expression folders for the standalone interpreter', () => {
+it('charges only expression folders for the standalone interpreter', async () => {
   const viewer = readFileSync('src/export/vendor/openbook-viewer.js', 'utf8');
   const reader = readFileSync('src/export/safeExpressionRuntime.js', 'utf8');
   const standalone = readFileSync('src/export/vendor/openbook-standalone.js', 'utf8');
@@ -20,6 +21,14 @@ it('charges only expression folders for the standalone interpreter', () => {
   } as Parameters<typeof folderRuntime>[0]);
   expect(folderRuntime(folder([{type: 'code'}]), viewer, reader)).toBe(viewer);
   expect(folderRuntime(folder([{type: 'formula'}]), viewer, reader)).toBe(standalone);
+  // Only the replicated state is authoritative when the JSON projection lags.
+  for (const active of [true, false]) {
+    const doc = createDoc([{type: active ? 'formula' : 'paragraph'}]);
+    const snapshot = folder([]);
+    snapshot.pages[0].data.blockdoc = {...encodeSnapshot(doc), blocks: active ? [] : [{type: 'formula'}]};
+    doc.destroy();
+    expect(await folderRuntime(snapshot, viewer)).toBe(active ? standalone : viewer);
+  }
 });
 
 it('itemizes the measured non-Motion coordinate with zero tolerance without moving the anchor', () => {

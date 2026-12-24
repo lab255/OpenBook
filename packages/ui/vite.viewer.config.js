@@ -12,7 +12,7 @@
 // the package's `build` script, so a future `?raw` consumer inside src always
 // sees a fresh bundle.
 import {readFileSync} from "node:fs";
-import {standaloneRuntime} from "./src/export/viewerRuntime.ts";
+import {standaloneRuntime} from "../sdk/src/viewerRuntime.ts";
 import {viewerProjection} from "./scripts/viewerProjection.mjs";
 import {motionGraph} from "./scripts/motionGraph.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
