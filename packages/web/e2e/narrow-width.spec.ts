@@ -270,4 +270,15 @@ test.describe('on a phone', () => {
     await expect(page.locator('[data-onboarding-nudge]')).toBeInViewport({ratio: 1});
     await expect(suggested).toBeInViewport();
   });
+
+  test('every action for selected rows stays on the screen', {tag: ['@database']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    await page.goto(`/?page=${await seedDatabase(request)}`);
+    await page.locator('tbody input[type="checkbox"]').first().check();
+    for (const name of ['Set property', 'Duplicate', 'Delete', 'Clear']) {
+      const action = page.getByRole('button', {name, exact: true});
+      await expect(action).toBeInViewport({ratio: 1});
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    }
+  });
 });
