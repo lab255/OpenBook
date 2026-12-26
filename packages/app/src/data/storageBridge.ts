@@ -1,0 +1,121 @@
+import {invoke} from '@tauri-apps/api/core';
+import {getCurrentWindow} from '@tauri-apps/api/window';
+
+export function startSettingsExport() {
+  if (getCurrentWindow().label === 'main') {
+    watchSettings(localStorage, (settings) => invoke('save_web_settings', {settings}));
+  }
+}
+
+// v1 inventory in docs/macos-settings.md. Treat even preferences as sensitive:
+// URLs, plugin storage and user-entered values can contain credentials.
+const keys = new Set([
+  'theme', 'hud',
+  'openbook.locale', 'openbook.appearance', 'openbook.theme', 'openbook.preferences',
+  'openbook.currentPageId', 'openbook.recents', 'openbook.favorites', 'openbook.iconRecents',
+  'openbook.sidebar.sections', 'openbook.onboarding.publishNudge', 'openbook.home.widgets',
+  'openbook.deviceId', 'openbook.accounts', 'openbook.accounts.active',
+  'openbook.serverUrl', 'openbook.guestName', 'openbook.accountUrl',
+  'openbook.libraries', 'openbook.workspaces', 'openbook.forwarding.enabled', 'openbook.forwarding.audience',
+  'openbook.trustedRegistries', 'openbook.pluginStores', 'openbook.storeRevocations',
+  'openbook.storePluginProvenance', 'openbook.bundledPluginsDismissed',
+  'updates.cadence', 'updates.securityOnly', 'updates.advisorySnooze', 'updates.dismissedAdvisoryIds',
+  'updates.lastSeenAdvisory', 'updates.majorAnnounced', 'updates.latestMajorSeen',
+]);
+const prefixes = [
+  'openbook.forwarding.pendingUnbind:', 'openbook.plugin.', 'openbook.groupsync.',
+  'openbook.icon.', 'openbook.pagetheme.', 'openbook.cover.', 'openbook.pagefont.', 'openbook.fullwidth.',
+  'ob.board.lanes.', 'ob.timeline.bands.', 'ob.timeline.scale.',
+];
+const carries = (name: string) => keys.has(name) || prefixes.some((prefix) => name.startsWith(prefix));
+const completed = 'openbook.settingsImported.v1';
+
+function snapshot(storage: Storage): string {
+  const values: Record<string, string> = {};
+  for (let i = 0; i < storage.length; i++) {
+    const name = storage.key(i);
+    if (!name || !carries(name)) continue;
+    const value = storage.getItem(name);
+    if (value !== null) values[name] = value;
+  }
+  return JSON.stringify({version: 1, values});
+}
+
+// Called only by the future identity's hidden, same-origin bootstrap, before
+// even index.html (which reads theme). An interrupted load never opens the UI.
+export async function importSettingsOnce(
+  storage: Storage,
+  load: () => Promise<string> = () => invoke<string>('load_web_settings')
+): Promise<void> {
+  if (storage.getItem(completed) === '1') return;
+  const data = JSON.parse(await load());
+  const values = data?.values;
+  if (
+    data?.version !== 1 ||
+    !values ||
+    typeof values !== 'object' ||
+    Array.isArray(values) ||
+    Object.entries(values).some(([name, value]) => !carries(name) || typeof value !== 'string')
+  ) {
+    throw new Error('Unsupported OpenBook settings snapshot');
+  }
+  for (const [name, value] of Object.entries<string>(values)) {
+    // Never attach a pre-existing orphaned access token to an imported URL.
+    if (name === 'openbook.serverUrl' && storage.getItem('openbook.serverToken') !== null) continue;
+    if (storage.getItem(name) === null) storage.setItem(name, value);
+  }
+  // Last write, in the same store. Retrying after quota failure or a crash
+  // fills the remaining holes. Later launches respect intentional deletions.
+  storage.setItem(completed, '1');
+}
+
+export function watchSettings(storage: Storage, save: (settings: string) => Promise<void>): void {
+  let dirty = false;
+  let writing = false;
+  let last: string | undefined;
+  let retryAfter = 0;
+  async function flush() {
+    try {
+      while (dirty) {
+        dirty = false;
+        const next = snapshot(storage);
+        if (next !== last) await save(next);
+        last = next;
+      }
+    } catch {
+      // Regaining focus after a denied Keychain prompt must not cause a
+      // prompt loop. Keep the last file and retry on a later change or focus.
+      retryAfter = Date.now() + 60_000;
+      console.warn('OpenBook could not save macOS migration settings. Check Keychain access and disk space.');
+    } finally {
+      writing = false;
+    }
+  }
+  function refresh() {
+    dirty = true;
+    if (!writing && Date.now() >= retryAfter) {
+      writing = true;
+      queueMicrotask(() => void flush());
+    }
+  }
+
+  // WebKit only sends storage events to *other* windows. Observe this
+  // window's successful mutations too. Leave sessionStorage alone.
+  const proto = Storage.prototype;
+  const {setItem, removeItem, clear} = proto;
+  proto.setItem = function (name, value) {
+    setItem.call(this, name, value);
+    if (this === storage && typeof name === 'string' && carries(name)) refresh();
+  };
+  proto.removeItem = function (name) {
+    removeItem.call(this, name);
+    if (this === storage && typeof name === 'string' && carries(name)) refresh();
+  };
+  proto.clear = function () {
+    clear.call(this);
+    if (this === storage) refresh();
+  };
+  window.addEventListener('storage', refresh);
+  window.addEventListener('focus', refresh);
+  refresh();
+}

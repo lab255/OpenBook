@@ -84,6 +84,13 @@ durable human-readable mirror of every page on disk:
   detection, and the SDK's live stream re-fetches every open subscription when
   its `EventSource` reconnects (`sdk/src/client.ts`), so clients transparently
   re-attach after a server/app restart.
+- **macOS host ownership.** Before creating windows, the host holds an
+  exclusive kernel lock on `openbook-host.lock` in the fixed
+  `Application Support/dev.book.open` directory. The file stays in place
+  and the kernel releases the lock on process death. The reaper also requires
+  launchd adoption before signalling an old sidecar. The release host prepares
+  an [encrypted settings handoff](docs/macos-settings.md) for a future bundle
+  ID change, separate from the database and mirror.
 - **Change signal.** Every page snapshot carries an `mtimes` array
   (`[blockId, ISO]`); the store stamps it on each content write (sdk
   `stampSnapshotMtimes`) so an unchanged block keeps its timestamp and a changed

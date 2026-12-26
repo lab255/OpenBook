@@ -17,3 +17,9 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     </MotionConfig>
   </React.StrictMode>
 );
+
+// Only injected by the macOS release host. Secondary windows share this
+// origin and notify the main window via storage events.
+if ('__OPENBOOK_MAC_BRIDGE__' in window) {
+  void import('./data/storageBridge').then(({startSettingsExport}) => startSettingsExport());
+}

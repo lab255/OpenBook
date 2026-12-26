@@ -53,6 +53,7 @@ libc = "0.2"
 # Keychain, Windows Credential Manager, Linux Secret Service.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+ring = "0.17"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

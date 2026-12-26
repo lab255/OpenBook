@@ -1,0 +1,82 @@
+import {afterEach, expect, it, vi} from 'vitest';
+import {importSettingsOnce, watchSettings} from './storageBridge';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it('resumes a partial import, preserves current values and never revives later deletions', async () => {
+  const store = new Map([['theme', 'dark']]);
+  const storage = {
+    getItem: (name: string) => store.get(name) ?? null,
+    setItem(name: string, value: string) {
+      if (name === 'hud' && !store.has('interrupted')) {
+        store.set('interrupted', '1');
+        throw new Error('quota');
+      }
+      store.set(name, value);
+    },
+  } as Storage;
+  const values = {theme: 'light', 'openbook.locale': 'fr', hud: '{}'};
+  const load = vi.fn(async () => JSON.stringify({version: 1, values}));
+  await expect(importSettingsOnce(storage, async () => JSON.stringify({version: 2, values}))).rejects.toThrow('Unsupported');
+  expect(store.size).toBe(1);
+  await expect(importSettingsOnce(storage, load)).rejects.toThrow('quota');
+  expect(store.get('openbook.locale')).toBe('fr');
+  await importSettingsOnce(storage, load);
+  expect(store.get('theme')).toBe('dark');
+  expect(store.get('hud')).toBe('{}');
+  store.delete('hud');
+  await importSettingsOnce(storage, load);
+  expect(store.has('hud')).toBe(false);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it('serializes refreshes, includes opaque library settings and omits tokens, transient and unknown keys', async () => {
+  class MemoryStorage {
+    values = new Map<string, string>();
+    get length() { return this.values.size; }
+    key(i: number) { return [...this.values.keys()][i] ?? null; }
+    getItem(name: string) { return this.values.get(name) ?? null; }
+    setItem(name: string, value: string) { this.values.set(name, value); }
+    removeItem(name: string) { this.values.delete(name); }
+    clear() { this.values.clear(); }
+  }
+  vi.stubGlobal('Storage', MemoryStorage);
+  vi.stubGlobal('window', new EventTarget());
+  const localStorage = new MemoryStorage();
+  const saved: string[] = [];
+  const first = Promise.withResolvers<void>();
+  localStorage.setItem('openbook.libraries', '[{"serverUrl":"https://user:pass@example.org"}]');
+  for (const key of [
+    'openbook.serverToken',
+    'openbook.account.token.id',
+    'openbook.account',
+    'openbook.account.handoff',
+    'openbook.dev.forwarding.site-identity.id',
+    'ob.geocode.cache.v1',
+    'unknown',
+  ]) {
+    localStorage.setItem(key, 'omit');
+  }
+  watchSettings(localStorage, async (value) => {
+    saved.push(value);
+    if (saved.length === 1) await first.promise;
+  });
+  await Promise.resolve();
+  expect(JSON.parse(saved[0]).values).toEqual({'openbook.libraries': localStorage.getItem('openbook.libraries')});
+  localStorage.removeItem('openbook.libraries');
+  localStorage.setItem('openbook.plugin.demo.color', 'red');
+  await Promise.resolve();
+  expect(saved).toHaveLength(1);
+  first.resolve();
+  await vi.waitFor(() => expect(saved).toHaveLength(2));
+  expect(JSON.parse(saved[1])).toEqual({version: 1, values: {'openbook.plugin.demo.color': 'red'}});
+  localStorage.values.set('theme', 'dark');
+  window.dispatchEvent(new Event('storage'));
+  await vi.waitFor(() => expect(saved).toHaveLength(3));
+  expect(JSON.parse(saved[2]).values.theme).toBe('dark');
+  localStorage.clear();
+  await vi.waitFor(() => expect(saved).toHaveLength(4));
+  expect(JSON.parse(saved[3]).values).toEqual({});
+});
