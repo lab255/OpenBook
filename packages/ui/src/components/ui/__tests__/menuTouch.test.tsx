@@ -69,13 +69,13 @@ describe('the press that opened the menu', () => {
 });
 
 describe('a long press', () => {
-  const nested = () => render(
+  const nested = (disabled = false) => render(
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <main>
           Margin
           <ContextMenu>
-            <ContextMenuTrigger>Block</ContextMenuTrigger>
+            <ContextMenuTrigger disabled={disabled}>Block</ContextMenuTrigger>
             <ContextMenuContent><ContextMenuItem>Turn into</ContextMenuItem></ContextMenuContent>
           </ContextMenu>
         </main>
@@ -97,6 +97,11 @@ describe('a long press', () => {
     expect(hold(screen.getByText('Block'))).toEqual(['Turn into']);
     // Nor does holding a row of that menu open the one around it.
     expect(hold(screen.getByText('Turn into'))).toEqual(['Turn into']);
+  });
+
+  it('opens the outer menu when the inner one is disabled', () => {
+    nested(true);
+    expect(hold(screen.getByText('Block'))).toEqual(['Rename']);
   });
 
   it('opens the outer menu outside the inner one, and nothing for a mouse', () => {

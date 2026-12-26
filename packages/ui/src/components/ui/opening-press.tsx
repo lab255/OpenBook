@@ -61,9 +61,12 @@ let taken: Event | null = null;
  * around a finger starts its own long-press timer, so nested ones all opened at once.
  * Here the innermost takes the press, as it takes a right-click. A press in something
  * the content opened elsewhere on the page, such as another menu, is not the trigger's.
+ * A disabled trigger has no menu to open, so it leaves the press to the one around it.
  */
 export const InnermostPress = /* @__PURE__ */ React.forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement> & {
   asChild?: boolean;
+  /** Set by Radix: an empty string when the trigger is disabled. */
+  'data-disabled'?: string;
   /** The caller's own handler, which hears every press. */
   onEveryPointerDown?: React.PointerEventHandler<HTMLSpanElement>;
 }>(function InnermostPress({asChild, onPointerDown, onEveryPointerDown, ...props}, ref) {
@@ -74,7 +77,7 @@ export const InnermostPress = /* @__PURE__ */ React.forwardRef<HTMLSpanElement, 
       ref={ref}
       onPointerDown={(event: React.PointerEvent<HTMLSpanElement>) => {
         onEveryPointerDown?.(event);
-        if (event.pointerType !== 'mouse') {
+        if (event.pointerType !== 'mouse' && props['data-disabled'] === undefined) {
           if (taken === event.nativeEvent || !event.currentTarget.contains(event.target as Node)) return;
           taken = event.nativeEvent;
         }
