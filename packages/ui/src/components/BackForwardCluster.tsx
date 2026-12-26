@@ -1,5 +1,6 @@
 import {ChevronLeftIcon, ChevronRightIcon} from '@radix-ui/react-icons';
 import {useNavigation, useTranslation} from '@/providers';
+import {HEADER_FOLDS} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
 
 export default function BackForwardCluster() {
@@ -27,7 +28,7 @@ export default function BackForwardCluster() {
         disabled={!canGoForward}
         aria-label={t('nav.goForward')}
         title={t('nav.forward')}
-        className={cn(buttonClass, 'border-l border-border/60')}
+        className={cn(buttonClass, 'border-l border-border/60', HEADER_FOLDS)}
       >
         <ChevronRightIcon className="h-4 w-4" />
       </button>

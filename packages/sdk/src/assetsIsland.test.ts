@@ -21,7 +21,7 @@ const HOSTILE_DOC =
   '<!doctype html><title>"quoted" & \'quoted\'</title>' +
   '<script>document.body.textContent = "</closed>";</' + 'script>' +
   '<iframe srcdoc="nested &quot;srcdoc&quot; content"></iframe>' +
-  'we’re 🎉 emoji + </script> + </iframe> literals';
+  'we’re 🎉 emoji + </script> + </iframe> literals <!--<script>';
 
 const entry = (data: string): ExportAssetEntry => ({mime: 'text/html', encoding: 'utf8', data});
 
@@ -32,10 +32,10 @@ describe('assets island', () => {
     expect(parsed).not.toBeNull();
     expect(parsed!.version).toBe(1);
     expect(parsed!.assets['sha-1']).toEqual({mime: 'text/html', encoding: 'utf8', data: HOSTILE_DOC});
-    // The serialized island never contains a raw `</` (tag-closing) sequence
-    // inside its body, so hostile content cannot terminate the script tag.
+    // Entering the HTML parser's double-escaped script state can swallow
+    // the real end tag even when every closing sequence is escaped.
     const body = html.slice(html.indexOf('data-openbook-assets'), html.lastIndexOf('</script>'));
-    expect(body).not.toMatch(/<\/(?!\\)/); // every `</` is the escaped `<\/`
+    expect(body).not.toContain('<');
   });
 
   it('coexists with the source island (each reader finds its own)', () => {

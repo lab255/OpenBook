@@ -1,5 +1,9 @@
+import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
+import { APP_KEEP_INSIDE } from "./menu-app-classes"
+import { IgnoreOpeningPress } from "./opening-press"
+import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
 import * as React from "react"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { CheckIcon, ChevronRightIcon } from "@radix-ui/react-icons"
@@ -15,7 +19,7 @@ const PANEL = VIEWER ? "" : "relative isolate"
 const EDGE = VIEWER ? undefined : 10
 const GLIDE = VIEWER ? null : <FluidHover surface="context" selector="[role^=menuitem]" className={MENU_FILL} />
 
-const ContextMenu = ContextMenuPrimitive.Root
+const ContextMenu = __OB_SAFE_EXPORT_VIEWER__ ? ContextMenuPrimitive.Root : withMenuRoot(ContextMenuPrimitive.Root)
 
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
 
@@ -23,7 +27,7 @@ const ContextMenuGroup = ContextMenuPrimitive.Group
 
 const ContextMenuPortal = ContextMenuPrimitive.Portal
 
-const ContextMenuSub = ContextMenuPrimitive.Sub
+const ContextMenuSub = VIEWER ? ContextMenuPrimitive.Sub : AppSub
 
 const ContextMenuSubTrigger = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.SubTrigger>,
@@ -70,7 +74,7 @@ const ContextMenuSubContent = React.forwardRef<
 })
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName
 
-const ContextMenuContent = React.forwardRef<
+const ContextMenuContent = withMenuFocus<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
 >(({ className, collisionPadding = EDGE, children, ...props }, ref) => {
@@ -83,26 +87,26 @@ const ContextMenuContent = React.forwardRef<
           // Match the dropdown: bound to the viewport and scroll rather than
           // clip, so the unified page menu's (CM-2) lower items stay reachable
           // when the right-click opens near the bottom of the screen.
-          PANEL,
+          VIEWER ? PANEL : `${PANEL} ${APP_KEEP_INSIDE}`,
           "z-50 max-h-[var(--radix-context-menu-content-available-height)] min-w-32 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border bg-popover text-popover-foreground shadow-overlay",
           OVERLAY_MOTION.menu,
           "p-1",
           className
         )}
         {...props}
-      >{GLIDE}{children}</ContextMenuPrimitive.Content>
+      >{VIEWER ? GLIDE : <><IgnoreOpeningPress />{GLIDE}</>}{VIEWER ? children : <MenuLists>{children}</MenuLists>}</ContextMenuPrimitive.Content>
     </ContextMenuPrimitive.Portal>
   )
 })
 ContextMenuContent.displayName = ContextMenuPrimitive.Content.displayName
 
-const ContextMenuItem = React.forwardRef<
+const ContextMenuItem = withMenuSelect<
   React.ElementRef<typeof ContextMenuPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item> & {
+  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Item> & MenuSelection & {
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  return (
+  const row = (
     <ContextMenuPrimitive.Item
       ref={ref}
       className={cn(
@@ -113,6 +117,7 @@ const ContextMenuItem = React.forwardRef<
       {...props}
     />
   )
+  return VIEWER ? row : <Coverable>{row}</Coverable>
 })
 ContextMenuItem.displayName = ContextMenuPrimitive.Item.displayName
 
@@ -123,7 +128,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  return (
+  const row = (
     <ContextMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
@@ -142,6 +147,7 @@ const ContextMenuCheckboxItem = React.forwardRef<
       {children}
     </ContextMenuPrimitive.CheckboxItem>
   )
+  return VIEWER ? row : <Coverable>{row}</Coverable>
 })
 ContextMenuCheckboxItem.displayName = ContextMenuPrimitive.CheckboxItem.displayName
 
@@ -190,6 +196,19 @@ const ContextMenuShortcut = ({
   )
 }
 ContextMenuShortcut.displayName = "ContextMenuShortcut"
+
+const PARTS = {
+  Item: ContextMenuItem,
+  Separator: ContextMenuSeparator,
+  Label: ContextMenuLabel,
+  SubTrigger: ContextMenuSubTrigger,
+  SubContent: ContextMenuSubContent,
+}
+
+/** A submenu, or on a phone, where it would open off the screen, a list in place of the rows. */
+function AppSub(props: React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Sub>) {
+  return React.useContext(MenuListsContext) ? <SubInPlace parts={PARTS}>{props.children}</SubInPlace> : <ContextMenuPrimitive.Sub {...props} />
+}
 
 export {
   ContextMenu,

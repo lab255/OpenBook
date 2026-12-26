@@ -1,4 +1,4 @@
-import {useSyncExternalStore} from 'react';
+import {useState, useSyncExternalStore} from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,15 +9,36 @@ import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
 import {DotsVerticalIcon} from '@radix-ui/react-icons';
 import {useNavigation, useTranslation} from '@/providers';
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
-import {PageMenuItems} from '@/components/PageContextMenu';
+import {PageMenu} from '@/components/PageContextMenu';
+import {NARROW_WINDOW} from '@/components/ui/menu-lists';
+
+interface FoldProps {
+  /** Whether the header's buttons are folded into this menu; read as it opens. */
+  isFolded?: () => boolean;
+  /** The header also has Back and Forward. */
+  forward?: boolean;
+}
+
+function HeaderMenuItems({pageId, isFolded, forward}: FoldProps & {pageId: string | null}) {
+  const {canGoForward, goForward} = useNavigation();
+  const [folded] = useState(() => isFolded?.() ?? false);
+  return (
+    <PageMenu
+      pageId={pageId}
+      menu="dropdown"
+      folded={folded ? {onForward: forward && canGoForward ? goForward : undefined} : undefined}
+      omit={{openSplit: folded && window.innerWidth < NARROW_WINDOW}}
+    />
+  );
+}
 
 /**
  * The page "…" actions menu. Targets {@link pageId} (defaults to the focused
  * page) so the split view's cluster can act on the right pane's page. Renders
- * the shared {@link PageMenuItems} `page` surface, so the click dropdown offers
+ * the shared {@link PageMenu}, so the click dropdown offers
  * the same actions as right-clicking the page body.
  */
-export default function NavContextMenu({pageId}: {pageId?: string | null} = {}) {
+export default function NavContextMenu({pageId, isFolded, forward}: FoldProps & {pageId?: string | null} = {}) {
   const {currentPageId: focusedPageId} = useNavigation();
   const {t} = useTranslation();
   const currentPageId = pageId !== undefined ? pageId : focusedPageId;
@@ -40,7 +61,7 @@ export default function NavContextMenu({pageId}: {pageId?: string | null} = {}) 
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent className={MENU_WIDTH_LG}>
-        <PageMenuItems pageId={currentPageId} surface="page" menu="dropdown" />
+        <HeaderMenuItems pageId={currentPageId} isFolded={isFolded} forward={forward} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

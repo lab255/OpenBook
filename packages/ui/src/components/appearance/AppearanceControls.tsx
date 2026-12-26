@@ -5,7 +5,7 @@ import {useTheme, useTranslation} from '@/providers';
 import {DEFAULT_THEME_ID, themes, type AccentGroup, type Level} from '@/lib/themes';
 import type {TKey} from '@/i18n';
 import {Segmented} from '@/components/ui/choice-controls';
-import {SWATCH, SWATCH_OFF, SWATCH_ON} from '@/components/settings/settings-app-classes';
+import {SWATCH, SWATCH_GRID, SWATCH_OFF, SWATCH_ON} from '@/components/settings/settings-app-classes';
 
 /** A labelled section wrapper used throughout the appearance UI. */
 export function Field({label, hint, children}: {label: string; hint?: string; children: ReactNode}) {
@@ -38,7 +38,7 @@ export function AccentPicker({
   const {t} = useTranslation();
   const {able} = useTheme();
   return (
-    <div className="flex flex-col gap-3">
+    <div className="@container flex flex-col gap-3">
       {GROUP_ORDER.map((group) => {
         const group_themes = themes.filter((th) => (th.group ?? 'bold') === group);
         if (group_themes.length === 0) return null;
@@ -47,7 +47,7 @@ export function AccentPicker({
             <span className="text-xs font-medium text-muted-foreground">
               {t(GROUP_LABEL[group])}
             </span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className={SWATCH_GRID}>
               {group_themes.map((theme) => {
                 const tokens = able && !able.keepPalette && theme.id === DEFAULT_THEME_ID
                   ? {primary: able.colors.accent, primaryForeground: able.colors.onAccent}

@@ -1,7 +1,9 @@
-import {render} from '@testing-library/react';
+import desktop from '../../../../app/index.html?raw';
+import web from '../../../../web/src/pages/_document.tsx?raw';
+import {fireEvent, render} from '@testing-library/react';
 import {renderToString} from 'react-dom/server';
 import {describe, expect, it, vi} from 'vitest';
-import {ThemeProvider} from '../ThemeProvider';
+import {ThemeProvider, useTheme} from '../ThemeProvider';
 
 // Vitest blanks CSS imports, so stand in a recognisable rule.
 const css = vi.hoisted(() => '.menu-ink-probe { outline: none; }');
@@ -20,5 +22,29 @@ describe('ThemeProvider menu stylesheet', () => {
     expect(sheets()).toHaveLength(1);
     unmount();
     expect(sheets()).toHaveLength(0);
+  });
+});
+
+describe('initial theme', () => {
+  it('runs the same pre-paint script in desktop and web', () => {
+    const script = desktop.split('</head>')[0].match(/<script>([\s\S]+?)<\/script>/)?.[1];
+    expect(script?.trim().replace(/^ {6}/gm, '')).toBe(web.match(/const initialTheme = `([\s\S]+?)`/)![1]);
+  });
+
+  it.each(['unknown', 'blocked'])('uses system mode with %s storage and still accepts a change', (storage) => {
+    function Toggle() {
+      const {mode, setMode} = useTheme();
+      return <button onClick={() => setMode('dark')}>{mode}</button>;
+    }
+    const blocked = () => { throw new Error('Storage unavailable'); };
+    vi.stubGlobal('localStorage', {getItem: storage === 'blocked' ? blocked : () => 'unexpected', setItem: blocked});
+    try {
+      const {getByText, unmount} = render(<ThemeProvider><Toggle /></ThemeProvider>);
+      fireEvent.click(getByText('system'));
+      expect(getByText('dark')).toBeTruthy();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

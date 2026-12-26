@@ -6,6 +6,10 @@ import {
   readIsland,
   readIslandRaw,
   libraryIslandScript,
+  libraryToBookFiles,
+  parseBookFolder,
+  pageIslandScript,
+  bookHtmlToPage,
   readLibraryIsland,
   type PageSnapshot,
   type LibrarySnapshot,
@@ -29,6 +33,7 @@ describe('encodeIsland / islandScript / readIsland', () => {
   it('escapes </ so a literal </script> cannot close the tag early', () => {
     const value = {evil: 'a </script><script>alert(1)</script> b </div>'};
     const body = encodeIsland(value);
+    expect(body).toBe('{"evil":"a <\\/script><script>alert(1)<\\/script> b <\\/div>"}');
     expect(body).toContain('<\\/script>'); // the `<\/` escape
     expect(body).not.toMatch(/<\/script>/); // no un-escaped closer inside the body
     const html = islandScript(value);
@@ -57,6 +62,22 @@ describe('space island (site export)', () => {
     ],
     databases: [{id: 'db', pageId: 'root', name: 'Tasks', schema: {properties: [], views: []}, createdAt: '', updatedAt: ''}],
   };
+
+  it('keeps comment openers out of page, site and folder islands without changing the imported text', () => {
+    const data = snap('before <!--<script> after');
+    const page = {...space.pages[0], data};
+    const library = {...space, pages: [page]};
+    const single = pageIslandScript({...page, icon: null});
+    const site = libraryIslandScript(page.id, library);
+    const files = libraryToBookFiles(library, {includeBundle: false});
+    for (const html of [single, site, files[0].contents]) {
+      expect(readIslandRaw(html)).toContain('\\u003c!--\\u003cscript>');
+      expect(readIslandRaw(html)).not.toContain('<');
+    }
+    expect(bookHtmlToPage(single)?.data).toEqual(data);
+    expect(readLibraryIsland(site)?.space).toEqual(library);
+    expect(parseBookFolder(files)?.pages[0].data).toEqual(data);
+  });
 
   it('round-trips the whole space bundle (pages + databases + nesting)', () => {
     const html = `<html><body>${libraryIslandScript('root', space)}</body></html>`;

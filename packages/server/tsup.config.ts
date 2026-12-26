@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {defineConfig} from 'tsup';
 
 // Three entrypoints: `bin` (the CLI/sidecar program), `index` (the programmatic
@@ -10,6 +11,9 @@ export default defineConfig({
     bin: 'src/bin.ts',
     index: 'src/index.ts',
     browser: 'src/browser.ts',
+  },
+  define: {
+    __OB_VIEWER_READER__: JSON.stringify(readFileSync(new URL('../ui/src/export/safeExpressionRuntime.js', import.meta.url), 'utf8')),
   },
   format: ['esm'],
   target: 'node18',

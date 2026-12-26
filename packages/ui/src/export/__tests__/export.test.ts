@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import pdfSource from '../toPdf.ts?raw';
-import {DATA_PALETTE, type PageSnapshot} from '@book.dev/sdk';
+import {DATA_PALETTE, encodeVisiblePropertyIds, type PageSnapshot} from '@book.dev/sdk';
 import {COLOR_EXPORT_HEX, COLOR_EXPORT_HEX_DARK, KIT_EXPORT_PRIMARY} from '../../blockeditor/colors';
 import {blocksToMarkdown, projectBlocksForExport} from '../../blockeditor/exportBlocks';
 import type {BlockJSON} from '../../blockeditor/model';
@@ -331,6 +331,31 @@ describe('toHtmlSite', () => {
     // The tag inlines the canonical soft-pastel green chip colours (OB-378),
     // matching the in-app SelectChip — not the old fill@20%-alpha wash.
     expect(html).toContain('style="background:var(--data-green-chip-bg, #dbeddb);color:var(--data-green-chip-fg, #1e761e)">Done</span>');
+  });
+
+  it.each([
+    {selection: 'missing', ids: undefined},
+    {selection: 'legacy empty', ids: []},
+    {selection: 'partially hidden', ids: ['p_status']},
+  ])('preserves the full HTML for a $selection column list', ({ids}) => {
+    const fixture = structuredClone(bundle);
+    const {schema} = fixture.pages.find((page) => page.database)!.database!;
+    if (ids) schema.views[0].visiblePropertyIds = ids;
+    if (ids?.length) schema.properties.push({id: 'notes', name: 'Notes', type: 'text'});
+    // All three fixtures previously rendered exactly the original Status-only table.
+    const reference = structuredClone(bundle);
+    reference.pages.find((page) => page.database)!.database!.schema.views[0].visiblePropertyIds = ['p_status'];
+    expect(toHtmlSite(fixture)).toBe(toHtmlSite(reference));
+  });
+
+  it('renders only row links for an explicit empty selection', () => {
+    const fixture = structuredClone(bundle);
+    const view = fixture.pages.find((page) => page.database)!.database!.schema.views[0];
+    view.visiblePropertyIds = encodeVisiblePropertyIds([]);
+    const titleOnly = toHtmlSite(fixture);
+    expect(titleOnly).toContain('<tr><th>Name</th></tr>');
+    expect(titleOnly).toContain('class="db-row" href="#r1"');
+    expect(titleOnly).not.toContain('>Done</span>');
   });
 
   it('exports select/multi-select corners, status pills, and active-scheme dark chips', () => {

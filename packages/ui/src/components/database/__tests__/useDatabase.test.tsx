@@ -2,6 +2,7 @@ import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   FORM_SUBMISSION_PROPERTY_ID,
+  visibleProperties,
   type DatabaseFormSubmissionMarker,
   type DatabaseProperty,
   type DatabaseView,
@@ -81,6 +82,21 @@ function savedSchema(): StoredDatabase['schema'] {
 }
 
 describe('property insertion in pinned database views', () => {
+  it.each(['add', 'duplicate'])('shows only the new property after %s in a title-only view', async (action) => {
+    const titleOnly = {...pinnedView, visiblePropertyIds: ['title']};
+    client.getDatabase.mockResolvedValue({...database, schema: {...database.schema, views: [titleOnly, otherView]}});
+    const {result} = await loadDatabase();
+
+    if (action === 'add') await act(() => result.current.addProperty({name: 'Estimate', type: 'number'}));
+    else await act(() => result.current.duplicateProperty(source.id));
+
+    const schema = savedSchema();
+    const created = schema.properties.find((p) => p.id !== source.id && p.id !== tail.id);
+    expect(created).toBeDefined();
+    expect(visibleProperties(schema.properties, schema.views[0])).toEqual([created]);
+    expect(schema.views[1]).toBe(otherView);
+  });
+
   it('inserts a new property beside its anchor in the requested pinned view', async () => {
     const {result} = await loadDatabase();
 

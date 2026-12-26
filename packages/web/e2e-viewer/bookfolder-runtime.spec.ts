@@ -24,7 +24,7 @@ import type {StoredPage} from '../../sdk/src/types';
  * the relative reference are exercised exactly as shipped.
  */
 
-const BUNDLE = path.resolve(__dirname, '../../ui/src/export/vendor/openbook-viewer.js');
+const BUNDLE = path.resolve(__dirname, '../../ui/src/export/vendor/openbook-standalone.js');
 
 /** A page with a reactive chain (slider → formula), the interactivity probe. */
 const page = (over: Partial<StoredPage> & {id: string; name: string}, blocks: unknown[]): StoredPage => ({

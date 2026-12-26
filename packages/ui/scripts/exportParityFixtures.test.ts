@@ -1,9 +1,14 @@
 import {describe, it, expect} from 'vitest';
-import {mkdirSync, writeFileSync} from 'fs';
+import {mkdirSync, readFileSync, writeFileSync} from 'fs';
 import {dirname, resolve} from 'path';
 import {fileURLToPath} from 'url';
+import {readAssetsIsland} from '@book.dev/sdk';
+import {guardArtifactScript} from '../src/export/guardArtifactScript';
+import {exportBookFiles} from '../src/export/exportBookFiles';
+import {folderRuntime} from '../src/export/viewerRuntime';
 import {toHtml, toHtmlSite} from '../src/export/toHtml';
 import {
+  PARITY_ARTIFACT_DOC, PARITY_ARTIFACT_ID,
   parityExportSnapshot,
   parityExportAssets,
   paritySiteBundle,
@@ -45,6 +50,38 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     expect(toHtml(snap, 'Parity fixture', '🧪', parityExportAssets(), meta)).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
     writeFileSync(resolve(OUT_DIR, 'export-page.html'), html);
+  });
+
+  it('keeps rejected artifacts isolated when meeting audio shares their ids', async () => {
+    const snap = await parityExportSnapshot([
+      {id: 'counter', type: 'htmlArtifact', props: {assetId: PARITY_ARTIFACT_ID}},
+      {id: 'shared', type: 'htmlArtifact', props: {assetId: 'shared'}},
+      {id: 'missing', type: 'htmlArtifact', props: {assetId: 'missing'}},
+      {id: 'meeting', type: 'meeting', props: {audioChunks: [
+        {assetId: 'shared', durationMs: 100}, {assetId: 'missing', durationMs: 100},
+      ]}},
+    ]);
+    const assets = parityExportAssets();
+    // Copy an authorized wrapper and supply our own guard marker. A raw
+    // asset bypassing preparation could reuse the counter's allowed hash.
+    const source = PARITY_ARTIFACT_DOC.split('<script>')[1].split('</script>')[0];
+    const guarded = guardArtifactScript(source);
+    expect(guarded).toBeTruthy();
+    const rejected = '<template></template><meta data-ob-artifact="spoof"><p>unapproved</p>' +
+      PARITY_ARTIFACT_DOC.replace(source, () => guarded!);
+    assets.artifactText.set('shared', rejected);
+    const bytes = 'data:application/octet-stream;base64,' + Buffer.from(rejected).toString('base64');
+    assets.audio = new Map([['shared', bytes], ['missing', bytes]]);
+    const html = toHtml(snap, 'Shared ids', '', assets);
+    expect(readAssetsIsland(html)?.assets.shared).toEqual({mime: 'text/html', encoding: 'utf8', data: rejected});
+    mkdirSync(OUT_DIR, {recursive: true});
+    // Also inject an unplanned binary entry after export. The reader must
+    // substitute the label even though this id has no approved recipe.
+    const spoof = {mime: 'application/octet-stream', encoding: 'base64', data: bytes.split(',')[1]};
+    const edited = html.replace('data-openbook-assets>\n{"version":1,"assets":{', prefix =>
+      prefix + '"missing":' + JSON.stringify(spoof) + ',');
+    expect(readAssetsIsland(edited)?.assets.missing).toEqual(spoof);
+    writeFileSync(resolve(OUT_DIR, 'shared-ids.html'), edited);
   });
 
   // LX-1: the plugin-block page. Exported HTML must show every plugin block as a
@@ -100,5 +137,18 @@ describe('parity fixture generation (consumed by e2e-viewer/export-parity.spec.t
     expect(toHtmlSite(bundle, parityExportAssets())).toBe(html); // byte-stable
     mkdirSync(OUT_DIR, {recursive: true});
     writeFileSync(resolve(OUT_DIR, 'export-site.html'), html);
+
+    const bytes = Buffer.from(PARITY_ARTIFACT_DOC);
+    const runtime = folderRuntime(bundle.space, readFileSync('src/export/vendor/openbook-viewer.js', 'utf8'),
+      readFileSync('src/export/safeExpressionRuntime.js', 'utf8'));
+    const files = exportBookFiles({...bundle.space, version: 3, exportedAt: '', assets: [{
+      id: PARITY_ARTIFACT_ID, mime: 'application/octet-stream', size: bytes.length,
+      bytesBase64: bytes.toString('base64'), refs: ['fx-root'],
+    }]}, runtime);
+    for (const file of files) {
+      const path = resolve(OUT_DIR, 'folder', file.path);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, file.contents);
+    }
   });
 });

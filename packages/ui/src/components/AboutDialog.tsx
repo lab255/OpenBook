@@ -16,7 +16,7 @@ import {DIALOG_HEADER_CENTERED} from '@/components/ui/dialog-app-classes';
  * controlled (open/onOpenChange) it is just the dialog — the profile menu
  * opens it from a menu item.
  */
-export default function AboutDialog({open, onOpenChange}: {open?: boolean; onOpenChange?: (open: boolean) => void} = {}) {
+export default function AboutDialog({open, onOpenChange, opener}: {opener?: React.RefObject<HTMLElement | null>; open?: boolean; onOpenChange?: (open: boolean) => void} = {}) {
   const controlled = open !== undefined;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -28,7 +28,7 @@ export default function AboutDialog({open, onOpenChange}: {open?: boolean; onOpe
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent size="sm">
+      <DialogContent size="sm" onCloseAutoFocus={opener ? () => opener.current?.focus({preventScroll: true}) : undefined}>
         <div className="flex justify-center pt-1">
           {/* Cover follows the user's accent colour and recolours with the scheme. */}
           <OpenBookLogo size={104} />

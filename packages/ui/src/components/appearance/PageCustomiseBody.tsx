@@ -51,12 +51,13 @@ function BackgroundPicker({
   scheme: 'light' | 'dark';
   onChange: (token: string | undefined) => void;
 }) {
+  const {t} = useTranslation();
   return (
     <div className="flex flex-wrap gap-2">
       <button
         type="button"
-        title="Default"
-        aria-label="Default background"
+        title={t('menu.colour.default')}
+        aria-label={t('appearance.defaultBackground')}
         onClick={() => onChange(undefined)}
         className={cn(
           'h-7 w-7 rounded-md border bg-card',
@@ -68,8 +69,8 @@ function BackgroundPicker({
         <button
           key={token}
           type="button"
-          title={token}
-          aria-label={`Background ${token}`}
+          title={t(`menu.colour.${token}` as Parameters<typeof t>[0])}
+          aria-label={t('appearance.backgroundColor', {color: t(`menu.colour.${token}` as Parameters<typeof t>[0])})}
           onClick={() => onChange(token)}
           className={cn('h-7 w-7 rounded-md border', value === token ? 'border-primary ring-2 ring-ring' : 'border-border')}
           style={{backgroundColor: `hsl(${PAGE_BACKGROUNDS[token][scheme]})`}}
@@ -81,6 +82,7 @@ function BackgroundPicker({
 
 /** The page's cover, set right from the customisation pane. */
 function CoverField({pageId}: {pageId: string}) {
+  const {t} = useTranslation();
   const cover = usePageCover(pageId);
   const preview =
     cover?.kind === 'gradient'
@@ -97,7 +99,7 @@ function CoverField({pageId}: {pageId: string}) {
           className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1.5 text-sm transition-colors hover:bg-hover"
         >
           <ImageIcon className="h-3.5 w-3.5" />
-          {cover ? 'Change' : 'Add cover'}
+          {t(cover ? 'appearance.changeCover' : 'page.addCover')}
         </button>
       </CoverPicker>
       {cover && (
@@ -107,7 +109,7 @@ function CoverField({pageId}: {pageId: string}) {
           className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-destructive"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Remove
+          {t('common.remove')}
         </button>
       )}
     </div>
@@ -173,7 +175,7 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
             onClick={() => apply(preset)}
             className="flex cursor-pointer flex-col gap-1.5 rounded-md border border-border p-1.5 text-xs transition-colors hover:bg-hover"
           >
-            <span className="h-8 w-full rounded" style={{background: wash}} aria-hidden />
+            <span className="h-8 w-full rounded-[4px]" style={{background: wash}} aria-hidden />
             <span className="flex items-center gap-1.5">
               <span className="h-3 w-3 shrink-0 rounded-full border border-border" style={{backgroundColor: `hsl(${swatch})`}} aria-hidden />
               <span className="truncate">{t(preset.labelKey as Parameters<typeof t>[0])}</span>

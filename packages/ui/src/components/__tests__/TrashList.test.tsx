@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import type {PageMeta} from '@book.dev/sdk';
 import TrashList from '@/components/TrashList';
 import type {TrashController} from '@/lib/useTrash';
@@ -42,7 +42,7 @@ describe('trash row context menu', () => {
     expect(restore).toHaveBeenCalledTimes(2);
   });
 
-  it('routes the destructive menu action through the confirm-backed purge handler', () => {
+  it('routes the destructive menu action through the confirm-backed purge handler', async () => {
     const purge = vi.fn().mockResolvedValue(undefined);
     const trash = {
       items: [item],
@@ -57,6 +57,6 @@ describe('trash row context menu', () => {
     const action = screen.getByText('Delete forever');
     expect(action.closest('[role="menuitem"]')?.className).toContain('text-destructive');
     fireEvent.click(action);
-    expect(purge).toHaveBeenCalledWith(item);
+    await waitFor(() => expect(purge).toHaveBeenCalledWith(item));
   });
 });

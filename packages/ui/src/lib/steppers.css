@@ -1,0 +1,22 @@
+/* App-only. Exports keep index.css's stepper until the export mirror work rules on
+   it. The signs are what you press, so they take full ink, and the dividers match
+   the outer edge. */
+html.ob-app .obe-kit-stepper button {
+  color: hsl(var(--foreground));
+  font-weight: 500;
+  line-height: 1;
+}
+html.ob-app .obe-kit-stepper input { border-color: hsl(var(--input)); }
+html.ob-app .obe-kit-stepper button:disabled { color: hsl(var(--muted-foreground)); }
+
+/* Browser arrows on number fields draw white unless told the page is dark. */
+html.ob-app.dark input[type='number'] { color-scheme: dark; }
+
+@media (prefers-contrast: more) and (forced-colors: none) {
+  html.ob-app .obe-kit-stepper:not(:focus-within),
+  html.ob-app .obe-kit-stepper input { border-color: hsl(var(--foreground) / 0.7); }
+  html.ob-app .obe-kit-stepper:focus-within {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+}

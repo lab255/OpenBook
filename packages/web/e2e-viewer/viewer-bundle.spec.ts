@@ -6,7 +6,8 @@ import {expect, test, type Page} from '@playwright/test';
 /**
  * Harness for the standalone viewer bundle (packages/ui/src/viewer, built by
  * `pnpm --filter @book.dev/ui run build:viewer` into
- * packages/ui/src/export/vendor/openbook-viewer.js).
+ * packages/ui/src/export/vendor/ as openbook-viewer.js and, for documents
+ * with expressions, openbook-standalone.js).
  *
  * The fixtures are BARE HTML files: a JSON island (single page) or a space
  * bundle (two pages) plus the bundle via a relative <script src>, opened from
@@ -15,7 +16,7 @@ import {expect, test, type Page} from '@playwright/test';
  * request and console error and asserts both stay empty.
  */
 
-const BUNDLE = path.resolve(__dirname, '../../ui/src/export/vendor/openbook-viewer.js');
+const vendor = path.resolve(__dirname, '../../ui/src/export/vendor');
 const fixtureUrl = (name: string): string => pathToFileURL(path.join(__dirname, 'fixtures', name)).href;
 
 interface Watch {
@@ -38,10 +39,10 @@ function watch(page: Page): Watch {
 }
 
 test.beforeAll(() => {
-  if (!existsSync(BUNDLE)) {
-    throw new Error(
-      `Viewer bundle missing at ${BUNDLE} — run: pnpm --filter @book.dev/ui run build:viewer`,
-    );
+  for (const name of ['openbook-viewer.js', 'openbook-standalone.js']) {
+    if (!existsSync(path.join(vendor, name))) {
+      throw new Error(`Missing ${name} — run: pnpm --filter @book.dev/ui run build:viewer`);
+    }
   }
 });
 

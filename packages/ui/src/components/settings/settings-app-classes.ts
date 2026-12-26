@@ -3,12 +3,15 @@
 
 /** The segmented control until the Able one loads: the same track, height and colours. */
 export const SEGMENT_TRACK = 'flex h-control-sm gap-0.5 rounded-md bg-muted p-0.5 contrast-more:border contrast-more:border-foreground';
-export const SEGMENT = 'flex h-full min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+export const SEGMENT = 'flex h-full min-w-0 flex-auto basis-auto cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
 /** Forced colours drop fills and shadows, so the segment gets a system outline there. */
 export const SEGMENT_ON = 'bg-background text-foreground shadow-xs ring-1 ring-foreground/15 contrast-more:ring-foreground dark:bg-foreground/15 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
 export const SEGMENT_OFF = 'text-muted-foreground hover:text-foreground';
 
-export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
+// Size the palette from its pane. Leave room for the longest translated
+// name beside the colour dot even in a compact two-column row.
+export const SWATCH_GRID = 'grid gap-2 @min-[324px]:grid-cols-2 @min-[490px]:grid-cols-3';
+export const SWATCH = 'flex h-control-lg cursor-pointer items-center gap-1 rounded-md border pl-2 pr-1 @min-[532px]:gap-2 @min-[532px]:px-2.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
 export const SWATCH_ON = 'border-foreground/50 bg-hover font-medium contrast-more:border-foreground forced-colors:outline-2 forced-colors:outline-[Highlight]';
 export const SWATCH_OFF = 'border-border hover:bg-hover';
 
@@ -27,9 +30,11 @@ export const SETTINGS_SEARCH_FIELD = `${SETTINGS_RAIL_FIELD} pl-7`;
  *  outline too, because menuInk.css clears outlines on listbox options there. */
 export const SETTINGS_RESULT_FILL = 'bg-sidebar-selection-wash forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
 export const SETTINGS_RAIL_LIST = 'relative isolate -mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 max-sm:max-h-64';
-/** Selection is colour only: a fill and an accent icon, never a weight. The label
- *  keeps full ink, because accent ink is too weak on the fill without Mix. Light
- *  needs the stronger wash to show more than hover does; in dark that one can equal
- *  the hover fill, so dark keeps the plain wash. */
+/** Selection is colour only: an accent fill and icon, never a weight. The label keeps
+ *  full ink. Hover is neutral (sidebarColours.css), so the two can't be confused. */
 export const SETTINGS_TAB = 'flex shrink-0 justify-start gap-2 px-2 text-sm font-normal hover:bg-transparent';
-export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash-strong text-sheet-1-foreground hover:bg-sidebar-selection-wash-strong dark:bg-sidebar-selection-wash dark:hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash text-sheet-1-foreground hover:bg-sidebar-selection-wash hover:text-sheet-1-foreground [&>svg]:text-sidebar-selection forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]';
+
+// On narrow screens the controls sit in the rail. Otherwise start the scroll
+// viewport below them (12px inset + 28/36px button + 8px clearance).
+export const SETTINGS_PANEL_INSET = 'max-sm:pt-6 sm:mt-12 sm:pointer-coarse:mt-14';

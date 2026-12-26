@@ -2,12 +2,12 @@ import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   getServerUrlOverride,
   parseBookFolder,
-  libraryToBookFiles,
   type BackupCadence,
   type BackupConfig,
   type BackupStatus,
   type ServerInfo,
   type LibraryBackup,
+  type LibrarySnapshot,
 } from '@book.dev/sdk';
 import {CalendarClock, Database, Download, FileUp, FolderDown, FolderUp, Upload} from 'lucide-react';
 import {Checkbox} from '@/components/ui/choice-controls';
@@ -44,9 +44,11 @@ const displayName = (name: string | null): string => (name && name.trim() ? name
  * built the viewer), the export gracefully degrades to the plain static files —
  * `libraryToBookFiles` emits no reference without a runtime.
  */
-async function loadFolderRuntime(): Promise<string | undefined> {
+async function loadFolderRuntime(snapshot: LibrarySnapshot): Promise<string | undefined> {
   try {
-    return (await import('@/export/vendor/openbook-viewer.js?raw')).default;
+    const viewer = (await import('@/export/vendor/openbook-viewer.js?raw')).default;
+    const {folderRuntime} = await import('@/export/viewerRuntime');
+    return await folderRuntime(snapshot, viewer);
   } catch {
     return undefined;
   }
@@ -137,7 +139,9 @@ export default function BackupSettings() {
     setBusy('folder');
     setStatus(null);
     try {
-      const files = libraryToBookFiles(await client.exportLibrary(), {runtime: await loadFolderRuntime()});
+      const snapshot = await client.exportLibrary();
+      const {exportBookFiles} = await import('@/export/exportBookFiles');
+      const files = exportBookFiles(snapshot, await loadFolderRuntime(snapshot));
       const name = `openbook-${new Date().toISOString().slice(0, 10)}`;
       const result = platform.bookFolder?.export
         ? await platform.bookFolder.export(files)

@@ -34,7 +34,6 @@ export function applyAbleRoles(
   root: HTMLElement,
   {colors, radius, keepPalette, keepFieldEdges, dark, more}: AbleAppearance,
   original: ThemeTokens,
-  defaultAccent: boolean,
 ) {
   const roles = {
     ...(keepFieldEdges && {'--field-ink': original.foreground}),
@@ -48,15 +47,6 @@ export function applyAbleRoles(
     ...(!keepPalette && {
       '--placeholder-foreground': colors.placeholder,
       '--muted-foreground-strong': colors.secondaryLabel,
-    }),
-    // On the lighter legacy dark sheet, tint the actual sheet with selection
-    // ink. The opaque kit wash barely differs from that sheet. Full-accent
-    // chrome still remaps all three roles on its own subtree.
-    ...(defaultAccent && {
-      '--color-sidebar-selection': `hsl(${colors.onAccentSubtle})`,
-      '--color-sidebar-selection-wash': keepPalette ? `hsl(${colors.onAccentSubtle} / 0.155)` : 'hsl(var(--brand-subtle))',
-      '--color-sidebar-selection-wash-strong': keepPalette ? `hsl(${colors.onAccentSubtle} / 0.16)`
-        : 'color-mix(in srgb, hsl(var(--brand-subtle)), hsl(var(--primary)) 5%)',
     }),
   };
   const previous = Object.keys(roles).map(key => [key, root.style.getPropertyValue(key)]);

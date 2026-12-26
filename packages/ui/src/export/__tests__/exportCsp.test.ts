@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import type {PageSnapshot} from '@book.dev/sdk';
 import {createDoc, encodeSnapshot} from '../../blockeditor/model';
+import {markMissingCalculations} from '../calculationMarkers';
 import {inlineScriptHash} from '../exportCsp';
 import {toHtml, toSlideDeck} from '../toHtml';
 
@@ -56,6 +57,28 @@ describe('standalone export page CSP', () => {
     expect(csp).not.toContain('unsafe-eval');
     expect(scriptDirective).not.toContain('unsafe-inline');
     expect(html).not.toMatch(/new Function|\beval\s*\(/);
+  });
+
+  it('keeps comment-like JSON inside the deck data and marker boot with valid script hashes', () => {
+    const label = '<!--<script> <total>';
+    const deck = toSlideDeck(legacy([
+      {id: 'n', type: 'slider', data: {name: 'n', min: 0, max: 10, initial: 3}},
+    ], [['note', label]]), 'Deck', '');
+    const parsed = new DOMParser().parseFromString(deck, 'text/html');
+    expect(JSON.parse(parsed.querySelector('#ob-data')!.textContent!).values.note).toBe(label);
+    expect(parsed.querySelector('script[type="application/openbook+json"]')).not.toBeNull();
+    expect(executableScripts(deck).some(script => script.includes('deck-counter'))).toBe(true);
+
+    const doc = createDoc([{id: 'f', type: 'formula', props: {name: label, source: '1 < 2'}}]);
+    const marked = markMissingCalculations({
+      editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc),
+    }, new Map([['f', {value: undefined, stopped: true}]]));
+    const page = toHtml(marked, 'Page', '');
+    expect(executableScripts(page).pop()).toContain('\\u003c!--\\u003cscript> \\u003ctotal> — Not calculated');
+    for (const html of [deck, page]) {
+      const csp = cspOf(html);
+      for (const script of executableScripts(html)) expect(csp).toContain(inlineScriptHash(script));
+    }
   });
 
   it('escapes every script-data end-tag terminator in formula sources and cell values', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@book.dev/sdk",
-  "version": "4.2.0",
+  "version": "4.4.0",
   "description": "Shared OpenBook types and HTTP client used by the server, desktop, and web.",
   "repository": {
     "type": "git",
@@ -21,6 +21,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./viewer-runtime": {
+      "types": "./dist/viewerRuntime.d.ts",
+      "import": "./dist/viewerRuntime.js"
     }
   },
   "scripts": {

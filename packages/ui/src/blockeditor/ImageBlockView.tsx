@@ -36,6 +36,11 @@ import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD, MENU_WIDTH_SM} from '@/components
 import type {BlockEditorController} from './useBlockEditor';
 import type {EditorUI} from './BlockEditor';
 
+function focusAltInput(input: HTMLInputElement | null) {
+  input?.focus();
+  input?.select();
+}
+
 /**
  * The native image block (Assets A2).
  *
@@ -289,9 +294,8 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
 
   const focusAlt = (): void => {
     setAltEditing(true);
-    // Let Radix restore focus to the trigger first, then move into the existing
-    // inline alt editor. This is the prompt-free "Set alt text…" flow.
-    requestAnimationFrame(() => {
+    // Preserve the standalone viewer bundle. App focus follows the input mount.
+    if (__OB_SAFE_EXPORT_VIEWER__) requestAnimationFrame(() => {
       altRef.current?.focus();
       altRef.current?.select();
     });
@@ -390,7 +394,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           <MenuItem onSelect={pickFile}>
             <Upload className="mr-2 h-3.5 w-3.5" /> {t('blocks.image.replace')}…
           </MenuItem>
-          <MenuItem onSelect={focusAlt}>
+          <MenuItem onSelectAfterClose={focusAlt}>
             <Pencil className="mr-2 h-3.5 w-3.5" /> {t('blocks.image.setAltText')}
           </MenuItem>
           <MenuSub>
@@ -489,7 +493,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
       </div>
       {!readOnly && altEditing && (
         <input
-          ref={altRef}
+          ref={__OB_SAFE_EXPORT_VIEWER__ ? altRef : focusAltInput}
           className="obe-image-alt"
           value={alt}
           placeholder="Alt text (describe the image for accessibility)"

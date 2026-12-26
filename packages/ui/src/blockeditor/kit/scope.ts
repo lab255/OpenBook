@@ -5,7 +5,7 @@ import {blockChildren, blockId, blockProp, blockType, rootBlocks, visibleBlocks,
 import {varNameFromLabel} from './options';
 import {containerCompletions} from './completion';
 import type {DbChartSeriesMap} from './chartData';
-import {quickJSEvalBackend} from './sandbox/quickjsBackend';
+import {quickJSEvalBackend, QuickJSWorkerEvalBackend} from './sandbox/quickjsBackend';
 import {quickJSSyncEvalBackend} from './sandbox/quickjsSyncBackend';
 
 /**
@@ -227,6 +227,7 @@ export function setNamedNumber(doc: Y.Doc, name: string, next: (current: number)
 /** One evaluation result. Evaluators surface document errors; they never throw
  * them through the render tree. */
 export interface EvalResult {
+  stopped?: boolean;
   value?: unknown;
   error?: string;
 }
@@ -236,6 +237,8 @@ export interface EvalRequest {
   kind: 'expression' | 'code';
   source: string;
   scope: Record<string, unknown>;
+  /** Only the dedicated export worker receives this (including an empty list). */
+  stoppedNames?: string[];
   /** Absolute host timestamp shared by one authoritative export pass. */
   deadlineMs?: number;
 }
@@ -346,8 +349,8 @@ export async function evaluateScopeProgram(
   return {scope, results};
 }
 
-export const EXPORT_EVALUATION_BUDGET_MS = 100;
-export const EXPORT_DEADLINE_ERROR = `Export evaluation exceeded the ${EXPORT_EVALUATION_BUDGET_MS} ms budget`;
+const SAVE_EVALUATION_BUDGET_MS = 100;
+const EXPORT_DEADLINE_ERROR = 'Evaluation deadline exceeded';
 
 const deadlineResult = (): EvalResult => ({error: EXPORT_DEADLINE_ERROR});
 
@@ -392,9 +395,10 @@ export async function computeScopeAuthoritative(
   doc: Y.Doc,
   backend: SyncEvalBackend = quickJSSyncEvalBackend,
   deadlineMs?: number,
+  stoppedNames?: Set<string>,
 ): Promise<ComputedScope> {
   await backend.prepare?.();
-  const evaluationDeadline = deadlineMs ?? Date.now() + EXPORT_EVALUATION_BUDGET_MS;
+  const evaluationDeadline = deadlineMs ?? Date.now() + SAVE_EVALUATION_BUDGET_MS;
   const program = captureScopeProgram(doc);
   const scope = {...program.input};
   const results = new Map<string, EvalResult>();
@@ -406,7 +410,15 @@ export async function computeScopeAuthoritative(
         : evalExprSync(cell.request.source, scope, backend, evaluationDeadline));
     results.set(cell.id, result);
     const name = cell.name?.trim();
-    if (name && NAME_RE.test(name) && !result.error) scope[name] = result.value;
+    if (name && NAME_RE.test(name)) {
+      if (result.stopped) {
+        stoppedNames?.add(name);
+        delete scope[name];
+      } else if (!result.error) {
+        stoppedNames?.delete(name);
+        scope[name] = result.value;
+      }
+    }
   }
   return {scope, results};
 }
@@ -453,6 +465,7 @@ export function statusOf(value: unknown, error: string | undefined, okAt: number
 
 /** One reactive block's resolved value for export (and a status light's state). */
 export interface ExportCell {
+  stopped?: boolean;
   value: unknown;
   /** Status lights only: the resolved ok/warn/bad/off state. */
   status?: Status;
@@ -470,14 +483,64 @@ export interface ExportCell {
 export async function computeExportCells(
   doc: Y.Doc,
   dbSeries?: DbChartSeriesMap,
-  backend: SyncEvalBackend = quickJSSyncEvalBackend,
+  worker = new QuickJSWorkerEvalBackend(),
 ): Promise<Map<string, ExportCell>> {
-  // Export is an explicit non-render checkpoint and reflects this exact
-  // document through an in-process QuickJS sandbox. It must not depend on an
-  // async render Worker or execute document formulas in the host realm.
-  await backend.prepare?.();
-  const deadlineMs = Date.now() + EXPORT_EVALUATION_BUDGET_MS;
-  const {scope, results} = await computeScopeAuthoritative(doc, backend, deadlineMs);
+  // Own a separate worker so a slow native operation can be stopped even
+  // between QuickJS interrupt polls, without disturbing the live editor.
+  const stoppedNames = new Set<string>();
+  let remaining = 10_000;
+  let deadline = performance.now() + 5_000;
+  // Give cold starts (including replacements) a separate shared allowance.
+  // Neither a stalled WASM load nor repeated restarts can extend it.
+  const outerDeadline = deadline + 5_000;
+  try {
+    return await computeCells(doc, dbSeries, {
+      async evaluate(request) {
+        const start = performance.now();
+        if (--remaining < 0 || start >= deadline) return {stopped: true};
+        const warmup = worker.warmup();
+        if (warmup) {
+          const timer = setTimeout(() => worker.terminate(), outerDeadline - deadline);
+          try {
+            const ready = await warmup;
+            if (ready.stopped || ready.error) {
+              remaining = 0;
+              return {stopped: true};
+            }
+          } finally {
+            clearTimeout(timer);
+            deadline = Math.min(outerDeadline, deadline + performance.now() - start);
+          }
+        }
+        // QuickJS may not poll during native operations. Terminating settles
+        // the pending request, and only the next cell starts a fresh worker.
+        const timer = setTimeout(() => worker.terminate(), Math.min(500, deadline - performance.now()));
+        try {
+          return await worker.evaluate({...request, stoppedNames: [...stoppedNames]});
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+    }, Number.POSITIVE_INFINITY, stoppedNames);
+  } finally {
+    worker.terminate();
+  }
+}
+
+/** Autosave and local recovery keep their original short, best-effort budget. */
+export async function computeSaveCells(doc: Y.Doc): Promise<Map<string, ExportCell>> {
+  await quickJSSyncEvalBackend.prepare?.();
+  return computeCells(doc, undefined, quickJSSyncEvalBackend, Date.now() + SAVE_EVALUATION_BUDGET_MS);
+}
+
+async function computeCells(
+  doc: Y.Doc,
+  dbSeries: DbChartSeriesMap | undefined,
+  backend: SyncEvalBackend,
+  deadlineMs: number,
+  stoppedNames?: Set<string>,
+): Promise<Map<string, ExportCell>> {
+  const {scope, results} = await computeScopeAuthoritative(doc, backend, deadlineMs, stoppedNames);
   const cells = new Map<string, ExportCell>();
   for (const {block} of walkBlocks(rootBlocks(doc))) {
     const id = blockId(block);
@@ -486,18 +549,19 @@ export async function computeExportCells(
       cells.set(id, {value: inputValue(block)});
     } else if (type === 'formula' || (type === 'code' && Boolean(blockProp<boolean>(block, 'live')))) {
       const r = results.get(id);
-      cells.set(id, {value: r?.error ? undefined : r?.value});
+      cells.set(id, r?.stopped ? {value: undefined, stopped: true} : {value: r?.error ? undefined : r?.value});
     } else if (type === 'kitchart' && blockProp<string>(block, 'sourceMode') === 'database') {
       // A database-bound chart's data can't be recomputed from the doc alone (it
       // needs the data client, absent in a static export). It's resolved live at
       // export time and threaded in via `dbSeries` — the doc holds NO derived
       // snapshot, so viewing/presenting the chart never writes anything.
       cells.set(id, {value: dbSeries?.get(id)?.value});
-    } else if (type === 'kitchart' || type === 'progressbar') {
-      const {value} = await evalExprSync(blockProp<string>(block, 'source') ?? '', scope, backend, deadlineMs);
-      cells.set(id, {value});
-    } else if (type === 'statuslight') {
-      const {value, error} = await evalExprSync(blockProp<string>(block, 'source') ?? '', scope, backend, deadlineMs);
+    } else if (type === 'kitchart' || type === 'progressbar' || type === 'statuslight') {
+      const {value, error, stopped} = await evalExprSync(blockProp<string>(block, 'source') ?? '', scope, backend, deadlineMs);
+      if (stopped || type !== 'statuslight') {
+        cells.set(id, stopped ? {value: undefined, stopped: true} : {value});
+        continue;
+      }
       const okAt = Number(blockProp<number>(block, 'okAt') ?? 1);
       const warnAt = Number(blockProp<number>(block, 'warnAt') ?? 0);
       cells.set(id, {value, status: statusOf(value, error, okAt, warnAt)});

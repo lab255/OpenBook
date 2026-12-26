@@ -14,7 +14,7 @@ vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<type
 let registeredActions: import('@/lib/pageDocActions').PageDocActions | undefined;
 const confirmChoice = vi.fn().mockResolvedValue(true);
 let realSaver = false;
-let trackedSaves: Promise<void>[] | undefined;
+let trackedSaves: Promise<void>[];
 let realEditor = false;
 let saverDebounceMs = 10;
 let beforeSaverBind: ((doc: Y.Doc) => void) | undefined;
@@ -61,7 +61,7 @@ vi.mock('@/blockeditor/saver', async importOriginal => {
       const editBeforeBinding = beforeSaverBind; beforeSaverBind = undefined;
       editBeforeBinding?.(doc);
       const saves = trackedSaves;
-      if (saves) {
+      if (realSaver) {
         const save = options.save;
         options.save = input => {
           const work = Promise.resolve(save(input));
@@ -121,7 +121,11 @@ vi.mock('@/components/presence/PresenceAvatars', () => ({PresenceAvatars: () => 
 vi.mock('@/components/presence/RemoteCursors', () => ({RemoteCursors: () => null}));
 vi.mock('@/components/review/SuggestHost', () => ({SuggestHost: () => null}));
 vi.mock('@/components/review/BlockReviewMarkers', () => ({BlockReviewMarkers: () => null}));
-vi.mock('@/screens/pageChrome', () => ({PageHeader: () => null}));
+let header: React.ComponentProps<typeof import('../pageChrome').PageHeader>;
+vi.mock('@/screens/pageChrome', () => ({PageHeader: (props: typeof header) => {
+  header = props;
+  return null;
+}}));
 
 vi.mock('@/components/appearance/PageCustomiseBody', () => ({
   usePageHasBackground: () => false,
@@ -161,7 +165,7 @@ async function renderDocument(pageId: string, initial: PageSnapshot, onSave: (sn
 
 beforeEach(() => {
   realSaver = false;
-  trackedSaves = undefined;
+  trackedSaves = [];
   realEditor = false;
   saverDebounceMs = 10;
   beforeSaverBind = undefined;
@@ -225,6 +229,36 @@ describe('BlockPageDocument save checkpoint', () => {
       await retry;
     });
     expect(pageSaveStatus('retry-page')).toBe('saved');
+  });
+
+  it('keeps a failed body save visible across a successful rename until the body persists', async () => {
+    const {ConnectedPageDocument} = await import('../ConnectedPageDocument');
+    const id = 'rename-after-failure';
+    const page = {id, name: 'Before', data: await snapshotWithParagraph('base'), properties: {},
+      updatedAt: '2026-01-01', createdAt: '2026-01-01', hostedDatabaseId: null,
+      databaseId: null, parentId: null, deletedAt: null};
+    client.getPage = async () => page;
+    client.subscribePage = () => () => {};
+    client.renamePage = vi.fn(async () => ({...page, name: 'After'}));
+    client.savePage = vi.fn<DataClient['savePage']>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementation(async input => ({...page, name: 'After', data: input.data}));
+    await act(async () => { render(<ConnectedPageDocument pageId={id} />); });
+    act(() => blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(0, 'local '));
+    await act(async () => { await expect(saverOptions!.save()).rejects.toThrow('offline'); });
+    expect(pageSaveStatus(id)).toBe('save failed');
+
+    await act(async () => {
+      header.onTitleChange!('After');
+      header.onTitleActiveChange!(false);
+    });
+    expect(client.renamePage).toHaveBeenCalledWith(id, 'After');
+    expect(pageSaveStatus(id)).toBe('save failed');
+    expect(anyPageSavePending()).toBe(true);
+
+    await act(async () => { await saverOptions!.save(); });
+    expect(client.savePage).toHaveBeenCalledTimes(2);
+    expect(pageSaveStatus(id)).toBe('saved');
   });
 
   it('keeps the genuine identical-snapshot no-op skip', async () => {
@@ -316,7 +350,7 @@ describe('BlockPageDocument save checkpoint', () => {
         expect(blockText(findBlock(afterTyping, 'agent-0')!.block)!.toString()).toBe('agent addition');
         expect(blockText(findBlock(afterTyping, 'p')!.block)!.toString()).toBe(retained+'!');
       } finally { afterTyping.destroy(); }
-    } finally { cleanup(); vi.useRealTimers(); await store.close(); }
+    } finally { await disconnectSaves(cleanup); await store.close(); }
   }, 30_000);
 
 });
@@ -339,8 +373,18 @@ it.each(['legacy', 'null', 'binary', 'empty', 'bad-base64', 'bad-update'])('C5 B
   const initial = kind === 'null' ? null : kind === 'legacy' ? {editorjs: {blocks: [{type: 'paragraph', data: {text: 'fallback'}}]}, values: [], names: []} :
     {...binary, blockdoc: {...binary.blockdoc as BlockDocSnapshot, update: kind === 'empty' ? '' : kind === 'bad-base64' ? '%%%' : kind === 'bad-update' ? '/w==' : (binary.blockdoc as BlockDocSnapshot).update}};
   const save = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
-  render(<BlockPageDocument pageId={`load-${kind}`} onLoad={() => Promise.resolve(initial)} onSave={save} />);
-  await waitFor(() => expect(loadedDoc).not.toBeNull());
+  // Corrupt updates need an asynchronous JSON seed after load. Keep that
+  // real work inside act so teardown sees the installed document and saver.
+  const seed = vi.spyOn(await import('@/blockeditor/jsonSeed'), 'seedJsonPage');
+  const load = Promise.resolve(initial);
+  try {
+    render(<BlockPageDocument pageId={`load-${kind}`} onLoad={() => load} onSave={save} />);
+    await act(async () => {
+      await load;
+      await seed.mock.results[0]?.value;
+    });
+  } finally { seed.mockRestore(); }
+  expect(loadedDoc).not.toBeNull();
   if (!['legacy', 'null'].includes(kind)) expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('fallback');
   await act(async () => { cleanup(); });
   expect(save).toHaveBeenCalledTimes(['legacy', 'null', 'binary'].includes(kind) ? 0 : 1);
@@ -586,7 +630,7 @@ it.each((['main','head'] as const).flatMap(variant=>[
     const loaded=(await store.getPage(page.id))!,reload=decodeSnapshot(loaded.data.blockdoc as BlockDocSnapshot);
     try{expect(encodeSnapshot(reload).blocks.map(b=>b.text?.map(r=>r.t).join('')).sort()).toEqual(expected);}finally{reload.destroy();}
     reportRevisionProbe({probe:'R3.3 real old client',variant,kind,sameHistory,blocks:expected.length,texts:expected,puts:save.mock.calls.length});
-  }finally{view.unmount();await db.close();}
+  }finally{await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each(['main','head'] as const)('KNOWN VIOLATION C5-OLD-JSON-SEEDS %s mixed-client JSON seed orders, with and without relay',async variant=>{
@@ -644,7 +688,8 @@ it.each(['main','head'] as const)('KNOWN VIOLATION C5-OLD-JSON-SEEDS %s mixed-cl
       expect(puts).toBeLessThanOrEqual(12);
       reportRevisionProbe({probe:'R3.4 real clients',variant,relay,first,blocks,puts});
     }finally{
-      await act(async()=>{oldView.unmount();newView.unmount();await Promise.all([...flights]);});vi.useRealTimers();
+      await disconnectSaves(() => { oldView.unmount(); newView.unmount(); });
+      await Promise.all([...flights]);
     }
   }}finally{await db.close();}
 },30_000);
@@ -683,7 +728,7 @@ it.each([false,true].map(deleted=>({deleted,label:deleted?'KNOWN VIOLATION C5-RE
         else expect(blockText(findBlock(fresh,'d')!.block)!.toString()).toBe('TYPING keep');
       }finally{fresh.destroy();}
     });
-  }finally{held=false;for(const release of releases)release();view.unmount();await db.close();}
+  }finally{held=false;for(const release of releases)release();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each([false,true])('H2 EditorJS replacement cannot be erased by a delayed response, event first=%s',async eventFirst=>{
@@ -691,28 +736,45 @@ it.each([false,true])('H2 EditorJS replacement cannot be erased by a delayed res
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
-  let event!:(p:typeof page)=>void,release!:(p:typeof page)=>void,committed:typeof page|undefined;
+  let event!:(p:typeof page)=>void;
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  let committed = false;
   client.getPage=vi.fn(async()=>page);client.subscribePage=(_id,handlers)=>{event=handlers.onPage!;return()=>{};};
-  const save=vi.fn(async input=>{const result=await store.upsertPage(input);page=result;committed=result;return new Promise<typeof page>(resolve=>{release=resolve;});});client.savePage=save;
+  // Delay only the first response. The replacement edit and any departure
+  // save must finish normally so disconnect can drain them.
+  const persist: DataClient['savePage'] = async input => {
+    page = await store.upsertPage(input);
+    return page;
+  };
+  const save = vi.fn(persist).mockImplementationOnce(async input => {
+    const result = await persist(input);
+    committed = true;
+    await response;
+    return result;
+  });
+  client.savePage = save;
   const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
   try{
     await waitFor(()=>expect(loadedDoc).not.toBeNull());const original=loadedDoc!;
     act(()=>blockText(findBlock(original,'p')!.block)!.insert(4,' TYPING'));
-    await waitFor(()=>expect(committed).toBeDefined());
-    if(!eventFirst){await act(async()=>release(committed!));await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));}
+    await waitFor(()=>expect(committed).toBe(true));
+    if(!eventFirst){await act(async()=>release());await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));}
     page=await store.upsertPage({id:page.id,data:{...emptySnapshot(),editorjs:{blocks:[{id:'tool',type:'paragraph',data:{text:'TOOL WRITE'}}]}}});
     act(()=>event(page));
-    if(eventFirst){await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));await act(async()=>release(committed!));}
+    if(eventFirst){await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('conflict'));await act(async()=>release());}
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
     expect(loadedDoc).not.toBe(original);expect(registeredActions?.conflict).toBeUndefined();
     act(()=>{
       const blocks=loadedDoc!.getArray<import('yjs').Map<unknown>>('blocks');
       (blocks.get(0).get('text') as import('yjs').Text).insert(0,'KEY ');
     });
-    await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));expect(client.getPage).toHaveBeenCalledTimes(2);
+    await waitFor(()=>expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
+    expect(client.getPage).toHaveBeenCalledTimes(2);
     const current=(await new PageStore(db).getPage(page.id))!;
-    expect(JSON.stringify(current.data)).toContain('TOOL WRITE');
-  }finally{if(committed&&release)release(committed);view.unmount();await db.close();}
+    expect(JSON.stringify(current.data)).toContain('KEY TOOL WRITE');
+  }finally{release();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each(['not base64!',btoa('not a Yjs update')])('H2 a successful corrupt-binary reseed does not conflict with its own response: %s',async corrupt=>{
@@ -738,7 +800,7 @@ it.each(['not base64!',btoa('not a Yjs update')])('H2 a successful corrupt-binar
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TYPING base');
     act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'MORE '));
     await waitFor(async()=>expect(JSON.stringify((await store.getPage(page.id))!.data)).toContain('MORE TYPING base'));
-  }finally{release?.();view.unmount();await db.close();}
+  }finally{release?.();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it('H2 a late refused writer flight cannot conflict a viewer after replacement adoption',async()=>{
@@ -814,7 +876,7 @@ it.each(['projection','microtask','refetch','effect'] as const)('N2 local docume
     for(const [input] of vi.mocked(client.savePage).mock.calls)expect(input.expectedRev).toBe(base.rev);
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TOOL WRITE');
     expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toContain('UNSAVED');
-  }finally{spy.mockRestore();release?.();view.unmount();await db.close();}
+  }finally{spy.mockRestore();release?.();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each([false,true])('N4 corrupt repair merges mid-flight typing, event first=%s',async eventFirst=>{
@@ -836,7 +898,7 @@ it.each([false,true])('N4 corrupt repair merges mid-flight typing, event first=%
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));
     expect(registeredActions?.conflict).toBeUndefined();
     await waitFor(async()=>expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('SECOND FIRST base'));
-  }finally{release?.();view.unmount();await db.close();}
+  }finally{release?.();await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it('N3 metadata race after adopted byte-less replacement retries without conflict',async()=>{
@@ -854,7 +916,7 @@ it('N3 metadata race after adopted byte-less replacement retries without conflic
     act(()=>(loadedDoc!.getArray<import('yjs').Map<unknown>>('blocks').get(0).get('text') as import('yjs').Text).insert(0,'KEY '));
     await waitFor(async()=>expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('KEY TOOL WRITE'));
     await waitFor(()=>expect(pageSaveStatus(page.id)).toBe('saved'));expect(registeredActions?.conflict).toBeUndefined();
-  }finally{view.unmount();await db.close();}
+  }finally{await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it.each([false,true])('N4 a committed writer adopts byte-less replacement after its response, event first=%s',async eventFirst=>{
@@ -879,7 +941,7 @@ it.each([false,true])('N4 a committed writer adopts byte-less replacement after 
     expect(registeredActions?.conflict).toBeUndefined();
     const current=(await new PageStore(db).getPage(page.id))!;
     expect(JSON.stringify(current.data)).toContain('TOOL WRITE');
-  }finally{if(committed&&release)release(committed);view.unmount();await db.close();}
+  }finally{if(committed&&release)release(committed);await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 
@@ -924,7 +986,7 @@ it('N4 own seed repair exemption expires before a later same-history replacement
     await waitFor(()=>expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('base'));
     expect(pageSaveStatus(page.id)).toBe('saved');expect(registeredActions?.conflict).toBeUndefined();
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).not.toContain('SAVED base');
-  }finally{view.unmount();await db.close();}
+  }finally{await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 
@@ -965,26 +1027,23 @@ it('N4 unresolved permission keeps ordinary optimistic saves instead of silently
 // Advancing the debounce clock dispatches saves but cannot finish the store's
 // Web Crypto work. Track the whole save (including stale-base recovery), not
 // individual PUTs. Closing PGlite during a write can block its protocol loop.
-function trackPageSaves() {
-  const saves: Promise<void>[] = [];
-  trackedSaves = saves;
-  return {
-    advance: () => act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-      await Promise.all(saves);
-    }),
-    async disconnect(unmount: () => void) {
-      // Departure can dispatch another save even on an assertion failure.
-      await act(async () => { unmount(); });
-      vi.useRealTimers();
-      await Promise.allSettled(saves);
-    },
-  };
+async function advanceSaves() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+    for (const save of trackedSaves) await save;
+  });
+}
+
+async function disconnectSaves(unmount: () => void) {
+  // Disconnect can queue a final dispatch in a microtask. The array iterator
+  // also visits saves appended while an earlier flight is settling.
+  await act(async () => { unmount(); });
+  vi.useRealTimers();
+  for (const save of trackedSaves) await save.catch(() => undefined);
 }
 
 it('R6 corrupt binary with an unseen rename saves typing with bounded PUTs',async()=>{
   realSaver=true;
-  const saves = trackPageSaves();
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
@@ -992,17 +1051,29 @@ it('R6 corrupt binary with an unseen rename saves typing with bounded PUTs',asyn
   await db.query('UPDATE pages SET data=$2::jsonb WHERE id=$1',[page.id,JSON.stringify(page.data)]);page=(await store.getPage(page.id))!;
   client.getPage=async()=>page;client.subscribePage=()=>()=>{};
   client.savePage=vi.fn(async input=>{page=await store.upsertPage(input);return page;});
-  const {default:Connected}=await import('../ConnectedPageDocument');const view=render(<Connected pageId={page.id}/>);
+  const {default:Connected}=await import('../ConnectedPageDocument');
+  const seed = vi.spyOn(await import('@/blockeditor/jsonSeed'), 'seedJsonPage');
+  // Mount and edit under the same clock so the debounce has a single time base.
+  vi.useFakeTimers();
+  let view!: ReturnType<typeof render>;
+  await act(async () => { view=render(<Connected pageId={page.id}/>); });
   try{
-    await waitFor(()=>expect(loadedDoc).not.toBeNull());vi.useFakeTimers();
+    // Mount starts corrupt-page recovery, but act cannot flush its Web Crypto
+    // digest. Wait for the real seed and let React install it before editing.
+    expect(seed).toHaveBeenCalledTimes(1);
+    await act(async () => { await seed.mock.results[0].value; });
+    expect(loadedDoc).not.toBeNull();
     page=(await store.renamePage(page.id,'renamed'))!;
     act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(0,'TYPING '));
-    await saves.advance();
+    await advanceSaves();
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(3);
-    expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('TYPING base');
+    const stored = (await new PageStore(db).getPage(page.id))!;
+    expect(stored.name).toBe('renamed');
+    expect(JSON.stringify(stored.data)).toContain('TYPING base');
     expect(pageSaveStatus(page.id)).toBe('saved');
   } finally {
-    await saves.disconnect(() => view.unmount());
+    seed.mockRestore();
+    await disconnectSaves(() => view.unmount());
     await db.close();
   }
 },30_000);
@@ -1023,7 +1094,7 @@ it('R6 batched replacement and rename adopts the latest epoch on a saved doc',as
     act(()=>{event(replacement);event(page);});
     await waitFor(()=>expect(JSON.stringify(encodeSnapshot(loadedDoc!))).toContain('TOOL WRITE'));
     expect(pageSaveStatus(page.id)).not.toBe('conflict');expect(registeredActions?.conflict).toBeUndefined();
-  }finally{view.unmount();await db.close();}
+  }finally{await disconnectSaves(() => view.unmount());await db.close();}
 },30_000);
 
 it('R6 repeated corrupt stale-base responses stop at three attempts and retain typing as save-failed',async()=>{
@@ -1054,7 +1125,6 @@ it('R6 repeated corrupt stale-base responses stop at three attempts and retain t
 
 it('R6 two corrupt-page tabs without relay preserve both writers after stale reseed refusal',async()=>{
   realSaver=true;
-  const saves = trackPageSaves();
   const {PgliteDb,PageStore}=await import('@openbook/revision-test');
   const db=await PgliteDb.create('memory://'),store=new PageStore(db);await store.migrate();
   let page=await store.upsertPage({data:await snapshotWithParagraph('base')});
@@ -1068,17 +1138,17 @@ it('R6 two corrupt-page tabs without relay preserve both writers after stale res
     await waitFor(()=>expect(loadedDoc).not.toBeNull());const first=loadedDoc!;loadedDoc=null;
     b=render(<Connected pageId={page.id}/>);await waitFor(()=>{expect(loadedDoc).not.toBeNull();expect(loadedDoc).not.toBe(first);});const second=loadedDoc!;
     vi.useFakeTimers();act(()=>{blockText(findBlock(first,'p')!.block)!.insert(0,'TAB0 ');blockText(findBlock(second,'p')!.block)!.insert(0,'TAB1 ');});
-    await saves.advance();
+    await advanceSaves();
     expect(vi.mocked(client.savePage).mock.calls.length).toBeLessThanOrEqual(4);
     const reloaded=JSON.stringify((await new PageStore(db).getPage(page.id))!.data);
     expect(reloaded).toContain('TAB0');expect(reloaded).toContain('TAB1');expect(pageSaveStatus(page.id)).toBe('saved');
     expect(page.contentEpoch).toBe(opened.contentEpoch);
     act(()=>blockText(findBlock(first,'p')!.block)!.insert(0,'FIRST LATER '));
-    await saves.advance();
+    await advanceSaves();
     expect(JSON.stringify((await new PageStore(db).getPage(page.id))!.data)).toContain('FIRST LATER');
     expect(page.contentEpoch).toBe(opened.contentEpoch);
   } finally {
-    await saves.disconnect(() => { a.unmount(); b?.unmount(); });
+    await disconnectSaves(() => { a.unmount(); b?.unmount(); });
     await db.close();
   }
 },30_000);

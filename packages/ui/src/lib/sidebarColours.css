@@ -1,0 +1,41 @@
+/* App-only. In the sidebar and the Settings rail, hover is neutral and only the
+   selection carries the accent, so the two never look alike. Before, both were
+   accent washes, and in dark the hover was the stronger one.
+   Weak accents (Butter, Amber) wash out alone, so a little text ink sits under the
+   accent, as in --menu-fill. sidebarColours.test.ts checks every accent. */
+html.ob-app .ob-accent-chrome {
+  --color-hover: hsl(var(--sheet-1-foreground) / 0.06);
+  --color-hover-strong: hsl(var(--sheet-1-foreground) / 0.1);
+  --color-sidebar-selection: color-mix(in srgb, hsl(var(--primary)) 25%, hsl(var(--sheet-1-foreground)) 75%);
+  --color-sidebar-selection-wash: color-mix(in srgb, hsl(var(--primary)) 18%, hsl(var(--sheet-1-foreground)) 9%);
+  --color-sidebar-selection-wash-strong: color-mix(in srgb, hsl(var(--primary)) 22%, hsl(var(--sheet-1-foreground)) 9%);
+}
+html.ob-app.dark .ob-accent-chrome {
+  --color-sidebar-selection-wash: color-mix(in srgb, hsl(var(--primary)) 20%, hsl(var(--sheet-1-foreground)) 6%);
+  --color-sidebar-selection-wash-strong: color-mix(in srgb, hsl(var(--primary)) 24%, hsl(var(--sheet-1-foreground)) 6%);
+}
+
+/* The full-accent sidebar has no accent left to add, so its selection is a deeper
+   veil and its hover a lighter one. */
+html.ob-app[data-sidebar='accent'] .ob-accent-chrome {
+  --color-border: hsl(var(--sheet-1-foreground) / 0.25);
+  --color-hover: hsl(var(--sheet-veil) / 0.08);
+  --color-hover-strong: hsl(var(--sheet-veil) / 0.13);
+  --color-sidebar-selection: hsl(var(--sheet-1-foreground));
+  --color-sidebar-selection-wash: hsl(var(--sheet-veil) / 0.28);
+  --color-sidebar-selection-wash-strong: hsl(var(--sheet-veil) / 0.34);
+}
+html.ob-app.dark[data-sidebar='accent'] .ob-accent-chrome {
+  --color-hover: hsl(var(--sheet-veil) / 0.05);
+  --color-hover-strong: hsl(var(--sheet-veil) / 0.09);
+  --color-sidebar-selection-wash: hsl(var(--sheet-veil) / 0.14);
+  --color-sidebar-selection-wash-strong: hsl(var(--sheet-veil) / 0.15);
+}
+
+/* Forced colours drop the fill and the rail. */
+@media (forced-colors: active) {
+  html.ob-app .ob-accent-chrome .bg-sidebar-selection-wash {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

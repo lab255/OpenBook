@@ -1,5 +1,7 @@
+import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import {APP_BUTTON_ROW} from "./menu-app-classes"
+import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
@@ -14,7 +16,7 @@ import { KeyCaps } from "@/components/ui/key-cap"
 import { formatShortcut, type ShortcutCombo } from "@/lib/shortcuts"
 import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSeparator, menuShortcut, menuSubTriggerRow } from "./menu-styles"
 
-const DropdownMenu = DropdownMenuPrimitive.Root
+const DropdownMenu = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Root : withMenuRoot(DropdownMenuPrimitive.Root)
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 
@@ -22,7 +24,7 @@ const DropdownMenuGroup = DropdownMenuPrimitive.Group
 
 const DropdownMenuPortal = DropdownMenuPrimitive.Portal
 
-const DropdownMenuSub = DropdownMenuPrimitive.Sub
+const DropdownMenuSub = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Sub : AppSub
 
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
 
@@ -72,7 +74,7 @@ const DropdownMenuSubContent = React.forwardRef<
 DropdownMenuSubContent.displayName =
   DropdownMenuPrimitive.SubContent.displayName
 
-const DropdownMenuContent = React.forwardRef<
+const DropdownMenuContent = withMenuFocus<
   React.ElementRef<typeof DropdownMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
 >(({ className, sideOffset = 4, collisionPadding = 10, children, ...props }, ref) => {
@@ -93,7 +95,7 @@ const DropdownMenuContent = React.forwardRef<
           className
         )}
         {...props}
-      ><FluidHover surface="dropdown" selector="[role^=menuitem]" className={MENU_FILL} />{children}</DropdownMenuPrimitive.Content>
+      ><FluidHover surface="dropdown" selector="[role^=menuitem]" className={MENU_FILL} />{__OB_SAFE_EXPORT_VIEWER__ ? children : <MenuLists>{children}</MenuLists>}</DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   )
 })
@@ -103,13 +105,13 @@ export const menuItemClass = __OB_SAFE_EXPORT_VIEWER__
   ? "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-hidden transition-colors hover:bg-hover focus-visible:bg-hover"
   : APP_BUTTON_ROW
 
-const DropdownMenuItem = React.forwardRef<
+const DropdownMenuItem = withMenuSelect<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & {
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & MenuSelection & {
     inset?: boolean
   }
 >(({ className, inset, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
@@ -120,6 +122,7 @@ const DropdownMenuItem = React.forwardRef<
       {...props}
     />
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuItem.displayName = DropdownMenuPrimitive.Item.displayName
 
@@ -130,7 +133,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     icon?: React.ReactNode
   }
 >(({ className, children, checked, icon, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
       className={cn(
@@ -149,6 +152,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
       {children}
     </DropdownMenuPrimitive.CheckboxItem>
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuCheckboxItem.displayName =
   DropdownMenuPrimitive.CheckboxItem.displayName
@@ -157,7 +161,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.RadioItem>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>
 >(({ className, children, ...props }, ref) => {
-  return (
+  const row = (
     <DropdownMenuPrimitive.RadioItem
       ref={ref}
       className={cn(
@@ -174,6 +178,7 @@ const DropdownMenuRadioItem = React.forwardRef<
       {children}
     </DropdownMenuPrimitive.RadioItem>
   )
+  return __OB_SAFE_EXPORT_VIEWER__ ? row : <Coverable>{row}</Coverable>
 })
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName
 
@@ -222,6 +227,19 @@ const DropdownMenuShortcut = ({
   )
 }
 DropdownMenuShortcut.displayName = "DropdownMenuShortcut"
+
+const PARTS = {
+  Item: DropdownMenuItem,
+  Separator: DropdownMenuSeparator,
+  Label: DropdownMenuLabel,
+  SubTrigger: DropdownMenuSubTrigger,
+  SubContent: DropdownMenuSubContent,
+}
+
+/** A submenu, or on a phone, where it would open off the screen, a list in place of the rows. */
+function AppSub(props: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Sub>) {
+  return React.useContext(MenuListsContext) ? <SubInPlace parts={PARTS}>{props.children}</SubInPlace> : <DropdownMenuPrimitive.Sub {...props} />
+}
 
 export {
   DropdownMenu,

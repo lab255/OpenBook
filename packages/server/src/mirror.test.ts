@@ -6,7 +6,7 @@ import {rmSync} from 'node:fs';
 import {hostname, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {bookHtmlToPage, pageToBookHtml, type PageSnapshot} from '@book.dev/sdk';
+import {bookHtmlToPage, pageToBookHtml, readIslandRaw, type PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 import {BookMirror, MirrorLockedError, WriteBudgetError} from './mirror';
@@ -63,15 +63,17 @@ async function onlyHtmlFile(): Promise<string> {
 
 describe('BookMirror write-through', () => {
   it('mirrors a page to a folder-per-book HTML file that round-trips', async () => {
-    const page = await store.upsertPage({name: 'Trip Plans', data: snap('pack sunscreen')});
+    const page = await store.upsertPage({name: 'Trip Plans', data: snap('pack sunscreen <!--<script>')});
     const mirror = await BookMirror.create({store, dir: bookDir, watch: false});
 
     const file = await onlyHtmlFile();
     const html = await readFile(file, 'utf8');
     expect(html).toContain('pack sunscreen');
+    expect(readIslandRaw(html)).toContain('pack sunscreen \\u003c!--\\u003cscript>');
     const parsed = bookHtmlToPage(html);
     expect(parsed?.id).toBe(page.id);
     expect(parsed?.name).toBe('Trip Plans');
+    expect(parsed?.data).toEqual(page.data);
     // The book folder is named from the (root) page; the file from the page.
     expect(file).toContain('trip-plans--');
     await mirror.close();

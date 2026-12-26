@@ -8,22 +8,34 @@ import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from './saveDeadline';
  */
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict';
 
-const statuses = new Map<string, SaveStatus>();
+type SaveSource = 'body' | 'title';
+type PageStatuses = Partial<Record<SaveSource, SaveStatus>>;
+const statuses = new Map<string, PageStatuses>();
+
+// A successful write only confirms its own part of the page.
+const priority: SaveStatus[] = ['trashed', 'conflict', 'save failed', 'saving', 'saved'];
+function combinedStatus(page: PageStatuses): SaveStatus {
+  return priority.find(status => page.body === status || page.title === status) ?? 'idle';
+}
+
 const listeners = new Set<() => void>();
 let version = 0;
 
 /** Publish a page's save status (call from the document; clears on unmount). */
-export function setPageSaveStatus(pageId: string | null | undefined, status: SaveStatus | null): void {
+export function setPageSaveStatus(pageId: string | null | undefined, status: SaveStatus | null, source: SaveSource = 'body'): void {
   if (!pageId) return;
-  if (statuses.get(pageId) === 'trashed' && status !== null && status !== 'trashed' && status !== 'saved') return;
-  if (status === null) statuses.delete(pageId);
-  else statuses.set(pageId, status);
+  const page = statuses.get(pageId) ?? {};
+  if (page[source] === 'trashed' && status !== null && status !== 'trashed' && status !== 'saved') return;
+  if (status === null) delete page[source];
+  else page[source] = status;
+  if (!page.body && !page.title) statuses.delete(pageId);
+  else statuses.set(pageId, page);
   version += 1;
   listeners.forEach((cb) => cb());
 }
 
 export const pageSaveStatus = (pageId: string | null | undefined): SaveStatus =>
-  (pageId && statuses.get(pageId)) || 'idle';
+  combinedStatus((pageId && statuses.get(pageId)) || {});
 
 export const subscribePageSaveStatus = (cb: () => void): (() => void) => {
   listeners.add(cb);
@@ -36,7 +48,8 @@ export const pageSaveStatusVersion = (): number => version;
 /** True while any open page has a save in flight or a failed last save — the
  *  update scheduler's "is a restart risky right now?" probe. */
 export function anyPageSavePending(): boolean {
-  for (const status of statuses.values()) {
+  for (const page of statuses.values()) {
+    const status = combinedStatus(page);
     if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
   }
   return false;

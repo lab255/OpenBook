@@ -812,13 +812,21 @@ export const BlockEditor: React.FC<{
     }
   };
 
+  // A collaborator can remove the trigger block without a local blur or scroll.
+  // Check the committed DOM, including blocks mounted by the gutter button.
+  useLayoutEffect(() => {
+    if (slash.open && !blockEl(slash.blockId)) ui.closeSlash();
+    if (mention.open && !blockEl(mention.blockId)) ui.closeMention();
+    if (wiki.open && !blockEl(wiki.blockId)) ui.closeWiki();
+    if (emoji.open && !blockEl(emoji.blockId)) ui.closeEmoji();
+    if (linkPicker && !blockEl(linkPicker.blockId)) setLinkPicker(null);
+  }, [editor.version]);
+
   // Cross-block native selections convert to block selection: per-block
   // contenteditables can't host a real multi-block text range (typing into
   // one was a silent no-op), so spanning rows highlight as selected blocks
   // instead; mouseup collapses the native range and the block-selection
   // keyboard takes over.
-  const uiRef = useRef(ui);
-  uiRef.current = ui;
   React.useEffect(() => {
     if (readOnly) return;
     const spannedRows = (): string[] => {
@@ -870,8 +878,7 @@ export const BlockEditor: React.FC<{
       // Scrolling INSIDE the slash menu is the menu working as intended —
       // this listener captures, so its own overflow scroll lands here too.
       if (e.target instanceof Element && e.target.closest('.obe-slash')) return;
-      // Fixed-position popups don't track the page — fold them on scroll.
-      if (uiRef.current.slash.open) uiRef.current.closeSlash();
+      // Insertion menus track their own anchors. Only fold the formatting toolbar.
       setToolbar(null);
     };
     document.addEventListener('selectionchange', onSelectionChange);
@@ -1921,7 +1928,7 @@ const BlockMenuItems: React.FC<{
       {/* Interactive blocks expose their settings popover right from the menu. */}
       {hasKitConfig(id) && (
         <>
-          <C.Item onSelect={() => openKitConfig(id)}>{t('pane.config')}…</C.Item>
+          <C.Item onSelectAfterClose={() => openKitConfig(id)}>{t('pane.config')}…</C.Item>
           <C.Separator />
         </>
       )}
@@ -1931,8 +1938,8 @@ const BlockMenuItems: React.FC<{
           (single surface, single place). Keep new review items here, not scattered. */}
       {reviewable && (
         <>
-          {isText && <C.Item onSelect={suggestEdit}>{t('menu.block.suggestEdit')}</C.Item>}
-          <C.Item onSelect={comment}>{t('menu.block.comment')}</C.Item>
+          {isText && <C.Item onSelectAfterClose={suggestEdit}>{t('menu.block.suggestEdit')}</C.Item>}
+          <C.Item onSelectAfterClose={comment}>{t('menu.block.comment')}</C.Item>
           <C.Separator />
         </>
       )}

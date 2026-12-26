@@ -16,6 +16,7 @@ import {CUSTOMISE_PANE_ID, LINKS_PANE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {setReviewTarget} from '@/lib/reviewPane';
 import {setLinksTarget} from '@/lib/linksPane';
 import {hasPageCustomisation} from '@/components/appearance/PageCustomiseBody';
+import {HEADER_TOOLS} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
 
 function HeaderOverflowMenu({
@@ -37,7 +38,7 @@ function HeaderOverflowMenu({
     <span data-page-header-item="overflow" className={className}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton size="sm" aria-label={t('nav.more')} title={t('nav.more')}>
+          <IconButton aria-label={t('nav.more')} title={t('nav.more')}>
             <MoreHorizontal className="h-4 w-4" aria-hidden />
           </IconButton>
         </DropdownMenuTrigger>
@@ -95,7 +96,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
   return (
     <div
       data-page-header-controls
-      className="@container flex h-8 flex-nowrap items-center gap-1 text-sm text-muted-foreground supports-[not(container-type:inline-size)]:flex-wrap print:hidden"
+      className={cn('@container flex h-8 flex-nowrap items-center gap-1 text-sm text-muted-foreground supports-[not(container-type:inline-size)]:flex-wrap print:hidden', HEADER_TOOLS)}
     >
       {/* The two pane entry points stay quietly visible at rest — an invisible
           cluster was the only way into Customise/Review for a long time, and
@@ -109,7 +110,6 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         )}
       >
         <IconButton
-          size="sm"
           aria-label={t('command.customisePage')}
           title={t('command.customisePage')}
           onClick={openCustomise}
@@ -118,7 +118,6 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
           <Palette className="h-4 w-4" />
         </IconButton>
         <IconButton
-          size="sm"
           aria-label={t('command.reviewSuggestions')}
           title={t('command.reviewSuggestions')}
           onClick={openReview}
@@ -166,7 +165,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
             data-page-header-item="add-cover"
             type="button"
             onClick={openCustomise}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground @max-[40rem]:hidden"
+            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground @max-[40rem]:hidden"
           >
             <ImageIcon className="h-3.5 w-3.5" />
             {t('page.addCover')}

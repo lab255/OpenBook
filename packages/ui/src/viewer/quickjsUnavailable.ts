@@ -9,3 +9,10 @@ export const quickJSEvalBackend: EvalBackend = {
     return Promise.resolve({error: 'QuickJS evaluation is unavailable in the read-only viewer'});
   },
 };
+
+// Match the app's export-only worker constructor without pulling in WASM.
+export class QuickJSWorkerEvalBackend {
+  constructor() {
+    throw new Error('QuickJS evaluation is unavailable in the read-only viewer');
+  }
+}

@@ -3,6 +3,7 @@ import {
   applyAppearance,
   composeAppearance,
   getTheme,
+  getSystemColorScheme,
   normalizeAppearance,
   themes,
   DEFAULT_THEME_ID,
@@ -15,7 +16,10 @@ import ableControls from '@/lib/ableControls.css?raw';
 import mixFields from '@/lib/mixFields.css?raw';
 import ableFields from '@/lib/ableFields.css?raw';
 import menuInk from '@/lib/menuInk.css?raw';
+import slashMenu from '@/lib/slashMenu.css?raw';
 import touchControls from '@/lib/touchControls.css?raw';
+import sidebarColours from '@/lib/sidebarColours.css?raw';
+import steppers from '@/lib/steppers.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 import {useAppStates} from '@/lib/useAppStates';
@@ -49,17 +53,24 @@ const APPEARANCE_KEY = 'openbook.appearance';
 // Legacy: the palette id used to live alone under this key (pre-parametric).
 const LEGACY_THEME_ID_KEY = 'openbook.theme';
 
+function readSetting(key: string): string | null {
+  try {
+    return typeof window === 'undefined' ? null : localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** Read the persisted appearance, merged over defaults, migrating the legacy
  *  single-theme key when the new shape hasn't been written yet. */
 function readStoredAppearance(): AppearanceOptions {
-  if (typeof window === 'undefined') return DEFAULT_APPEARANCE;
   try {
-    const raw = localStorage.getItem(APPEARANCE_KEY);
+    const raw = readSetting(APPEARANCE_KEY);
     if (raw) return {...DEFAULT_APPEARANCE, ...normalizeAppearance(JSON.parse(raw) as Record<string, unknown>)};
   } catch {
     // fall through to the legacy/default path
   }
-  const legacy = localStorage.getItem(LEGACY_THEME_ID_KEY);
+  const legacy = readSetting(LEGACY_THEME_ID_KEY);
   return legacy ? {...DEFAULT_APPEARANCE, themeId: legacy} : DEFAULT_APPEARANCE;
 }
 
@@ -84,19 +95,21 @@ export function ThemeProvider({
 }: ThemeProviderProps) {
   useAppStates();
   const [mode, setMode] = React.useState<ColorMode>(() => {
-    return ((typeof window !== 'undefined' && localStorage.getItem(storageKey)) || defaultColorMode) as ColorScheme;
+    const saved = readSetting(storageKey);
+    if (saved === null) return defaultColorMode;
+    return saved === 'dark' || saved === 'light' ? saved : 'system';
   });
-  const [colorScheme, setColorScheme] = React.useState<ColorScheme>('light');
+  const [colorScheme, setColorScheme] = React.useState<ColorScheme>(getSystemColorScheme);
   const [appearance, setAppearanceState] = React.useState<AppearanceOptions>(readStoredAppearance);
 
-  const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : (mode as ColorScheme);
+  const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : mode;
 
   const able = useAbleAppearance(resolvedScheme);
   const theme = getTheme(appearance.themeId);
   React.useEffect(() => {
     if (able) {
       const original = composeAppearance(appearance, resolvedScheme);
-      return applyAbleRoles(document.documentElement, able, original, theme.id === DEFAULT_THEME_ID);
+      return applyAbleRoles(document.documentElement, able, original);
     }
     return undefined;
   }, [able, appearance, theme, resolvedScheme]);
@@ -162,7 +175,11 @@ export function ThemeProvider({
     mode,
     colorScheme: resolvedScheme,
     setMode: (theme: ColorMode) => {
-      localStorage.setItem(storageKey, theme);
+      try {
+        localStorage.setItem(storageKey, theme);
+      } catch {
+        // The choice still applies for this session when storage is blocked.
+      }
       setMode(theme);
     },
     appearance,
@@ -176,7 +193,7 @@ export function ThemeProvider({
   // of ours would be the first thing to differ when the browser hydrates them.
   React.useInsertionEffect(() => {
     const sheet = document.createElement('style');
-    sheet.textContent = menuInk + touchControls;
+    sheet.textContent = menuInk + slashMenu + touchControls + sidebarColours + steppers;
     document.head.append(sheet);
     return () => sheet.remove();
   }, []);

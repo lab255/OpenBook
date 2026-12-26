@@ -11,6 +11,8 @@
 // the vendored d3/plot UMDs beside it. It builds BEFORE the main lib build in
 // the package's `build` script, so a future `?raw` consumer inside src always
 // sees a fresh bundle.
+import {readFileSync} from "node:fs";
+import {standaloneRuntime} from "../sdk/src/viewerRuntime.ts";
 import {viewerProjection} from "./scripts/viewerProjection.mjs";
 import {motionGraph} from "./scripts/motionGraph.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
@@ -47,6 +49,10 @@ const inlineCssPlugin = () => ({
       'if (window.OpenBookViewer) { console.warn("OpenBookViewer: already loaded; keeping the first instance."); } else {\n' +
       entry.code +
       "\n}";
+    if (entry.fileName === "openbook-viewer.js") {
+      const reader = readFileSync(new URL("./src/export/safeExpressionRuntime.js", import.meta.url), "utf8");
+      this.emitFile({type: "asset", fileName: "openbook-standalone.js", source: standaloneRuntime(entry.code, reader)});
+    }
   },
 });
 
@@ -75,12 +81,17 @@ const APP_ONLY_CLASSES = [
 const PINNED_CLASSES = [
   "md:w-8",
   // Settings
+  "sm:pt-12", "sm:grid-cols-3",
   "left-3", "mt-auto", "pl-7", "pt-8", "pr-16", "pb-4", "rounded-t-lg", "hover:bg-secondary", "hover:bg-transparent",
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases
   "min-h-[52px]", "pt-5",
+  // Navigation arrow
+  "rounded-tl-sm",
   // Dialogs
   "sm:text-center",
+  // Page header
+  "sm:flex", "sm:inline",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",
@@ -89,6 +100,8 @@ const skipAppOnlyClasses = () => ({
     if (!id.endsWith("/src/index.css")) return;
     return {
       code: code
+        // Explicit small corners are app-only. Keep the viewer's existing utilities.
+        + '\n@source not inline("rounded-[4px] rounded-tl-[4px]");'
         + APP_ONLY_CLASSES.map((file) => `\n@source not "./${file}";`).join("")
         + PINNED_CLASSES.map((name) => `\n@source inline("${name}");`).join(""),
       map: null,

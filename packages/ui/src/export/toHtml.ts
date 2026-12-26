@@ -1,3 +1,4 @@
+import {artifactPageCsp, artifactPolicy, artifactViewer, extractStaticStyles} from './artifactPolicy';
 import {normalizeColumnSpans} from '../blockeditor/model';
 import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
 /**
@@ -25,8 +26,9 @@ import {canvasStaticHtml,CANVAS_EXPORT_CSS} from './canvasStatic';
  *   navigable via the viewer's hash nav (or the legacy router on fallback).
  */
 import type {DatabaseProperty, DatabaseRow, DatabaseSchema, PageSnapshot} from '@book.dev/sdk';
-import {assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
-import {DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
+import {classicInterpreter} from '@book.dev/sdk/viewer-runtime';
+import {visibleProperties, assetsIslandScript, isSafeHref, pageIslandScript, libraryIslandScript, type ExportAssetEntry} from '@book.dev/sdk';
+import {encodeIsland, DATA_COLOR_SCHEMES, DATA_PALETTE, DATA_STROKE, DEFAULT_DATA_COLOR_SCHEME, hexAlpha, isDataColorToken, statusColor, type DataColorScheme} from '@book.dev/sdk';
 import {formToStaticHtml, projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {AUDIO_DATA_URI_RE} from '../blockeditor/meetingAudio';
 import {formOriginUrl, formSchemaFromProps} from '../blockeditor/formBlock';
@@ -66,14 +68,10 @@ import {inlineScriptHash, pageCsp} from './exportCsp';
 import {pageIconToText} from '@/lib/iconValue';
 import {cellValue, formatCellValue} from '@/components/database/databaseCells';
 import type {SiteBundle, SiteDatabase} from './exportSite';
+import {exportSource, viewerMarkers} from './calculationMarkers';
 import {sanitizeSnapshotForExport} from './sanitizeSnapshot';
 
-// The legacy runtime is an inline module and can consume the raw file's named
-// export directly. The hydrated viewer remains a classic IIFE, so its preceding
-// interpreter copy drops that one module keyword and publishes a private hook.
-const SAFE_EXPRESSION_CLASSIC =
-  SAFE_EXPRESSION_JS.replace('export function readSafeExpression', 'function readSafeExpression') +
-  '\nglobalThis.__OB_SAFE_EXPRESSION__=readSafeExpression;';
+const SAFE_EXPRESSION_CLASSIC = classicInterpreter(SAFE_EXPRESSION_JS);
 
 // D3's DSV helper generates a record-mapper with the Function constructor.
 // Plot charts do not need code generation, but the helper still ships in the
@@ -113,11 +111,6 @@ const statusLightCss = (scheme: DataColorScheme): string =>
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]!);
-}
-
-/** Make serialized data safe to inline inside a `<script>` element. */
-function escapeScript(js: string): string {
-  return js.replace(/<\//g, '<\\/');
 }
 
 /** Neutralize real script end tags without rewriting JavaScript token boundaries. */
@@ -283,10 +276,7 @@ function subpageLink(pageId: string, ctx: RenderCtx): string {
 
 /** The properties a database shows, honouring its first view's chosen columns. */
 function visibleProps(schema: DatabaseSchema): DatabaseProperty[] {
-  const ids = schema.views[0]?.visiblePropertyIds;
-  const chosen = ids && ids.length > 0
-    ? (ids.map((id) => schema.properties.find((p) => p.id === id)).filter(Boolean) as DatabaseProperty[])
-    : schema.properties;
+  const chosen = visibleProperties(schema.properties, schema.views[0]);
   // Drop columns that don't render as text (files, backlinks are chip-only).
   return chosen.filter((p) => p.type !== 'files' && p.type !== 'backlinks');
 }
@@ -806,8 +796,10 @@ function loadSnapshot(snapshot: PageSnapshot, values: Map<string, unknown>, name
  * `window.__OB_NO_HYDRATE` short-circuits the boot entirely — the PDF pipeline
  * sets it so `toPdf` snapshots the static projection (see toPdf `layout`).
  */
-const VIEWER_BOOT = `
-(function(){
+// Apply the same marker paragraphs to the viewer's parsed root only. The
+// source island, linked pages and vendored viewer stay untouched.
+const viewerBoot = (markers: ReturnType<typeof viewerMarkers>, prepare = ''): string => `
+(${prepare ? 'async ' : ''}function(){
   if (window.__OB_NO_HYDRATE) return; // static consumers (the PDF pipeline) opt out
   var tag = document.querySelector('script[type="application/openbook+json"]');
   if (!tag || !window.OpenBookViewer) return;
@@ -821,7 +813,18 @@ const VIEWER_BOOT = `
   if (bundle && bundle.pages) { source = bundle; pageRef = island.rootId || undefined; }
   else if (island.data && island.data.blockdoc) { source = island; }
   if (!source) return; // legacy snapshot: the static body IS the render
-  var main = document.querySelector('main');
+${markers ? `  var root = bundle ? bundle.pages.find(function(page){ return page.id === island.rootId; }) : source;
+  var doc = root && root.data && root.data.blockdoc;
+  if (doc && doc.blocks) {
+    var replacements = new Map(${encodeIsland(markers)}.map(function(b){ return [b.id, b]; }));
+    function replace(block) {
+      if (block.children) block.children = block.children.map(replace);
+      return replacements.get(block.id) || block;
+    }
+    doc.blocks = doc.blocks.map(replace);
+    delete doc.update;
+  }
+` : ''}  var main = document.querySelector('main');
   if (!main || !main.parentNode) return;
   // The asset payload: artifact text from the assets island…
   var assets = {};
@@ -832,7 +835,7 @@ const VIEWER_BOOT = `
       if (carried && carried.version === 1 && carried.assets && typeof carried.assets === 'object') assets = carried.assets;
     } catch (e) { /* corrupt assets island — artifacts degrade to placeholders */ }
   }
-  // …plus image bytes harvested from the static body's data-URIs.
+${prepare}  // …plus image bytes harvested from the static body's data-URIs.
   main.querySelectorAll('img[data-asset-id]').forEach(function(img){
     var id = img.getAttribute('data-asset-id');
     var m = /^data:([^;,]*);base64,(.*)$/.exec(img.getAttribute('src') || '');
@@ -890,11 +893,13 @@ function document_(
     island?: string;
     /** The assets island (artifact bytes) — MUST follow the source island (sdk
      *  ordering contract: string readers trust the first plausible tag). */
-    assetsIsland?: string;
+    assetsIsland?: ReturnType<typeof resolvedAssetsIsland>;
     hydrate?: boolean;
+    markers?: ReturnType<typeof viewerMarkers>;
   } = {},
 ): string {
-  const {rootId, extra, island, assetsIsland, hydrate} = opts;
+  const {rootId, extra, island, hydrate} = opts;
+  const assetsIsland = opts.assetsIsland?.html;
   const live =
     ctx.sliders.length > 0 ||
     ctx.exprs.length > 0 ||
@@ -928,28 +933,37 @@ function document_(
   // cell-driven charts need the vendored d3 + Observable Plot bundles.
   const libs = ctx.charts.some((c) => !c.kind) ? `${inlineScript(SAFE_D3_UMD)}\n${inlineScript(plotUmd)}\n` : '';
   const reactive = !hydrate && live
-    ? `${libs}<script type="application/json" id="ob-data">${escapeScript(JSON.stringify(data))}</script>\n${inlineScript(runtimeFor(ctx.scheme), 'module')}\n`
+    ? `${libs}<script type="application/json" id="ob-data">${encodeIsland(data)}</script>\n${inlineScript(runtimeFor(ctx.scheme), 'module')}\n`
     : '';
   const nav = !hydrate && rootId ? inlineScript(NAV.replace('__ROOT__', JSON.stringify(rootId))) : '';
   // Hydrate path: the island must already be in the DOM when the boot runs, so
   // the order is island → viewer bundle → boot, at the end of <body>. The scheme
   // global is set FIRST so the viewer (provider-less) recolours its data surfaces
   // to the exporting user's scheme rather than the pastel default (OB-379).
+  const plan = opts.assetsIsland?.plan;
+  const bundle = plan ? artifactViewer(viewerJs, [plan]) : viewerJs;
+  const boot = viewerBoot(opts.markers, plan?.boot);
   const viewer = hydrate
-    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(viewerJs)}\n${inlineScript(VIEWER_BOOT)}`
+    ? `\n${inlineScript(SAFE_EXPRESSION_CLASSIC)}\n${inlineScript(`window.__OB_DATA_SCHEME=${JSON.stringify(ctx.scheme)}`)}\n${inlineScript(bundle)}\n${inlineScript(boot)}`
     : '';
   const extraScript = extra?.script ? `\n${inlineScript(extra.script)}` : '';
   const legacyHeader = !hydrate && rootId ? '<header class="ob-nav"><button id="ob-back" hidden>← Back</button></header>\n' : '';
-  const csp = pageCsp(scriptHashes);
+  let css = `${entranceCss()}${stylesFor(ctx.scheme)}${bodyHtml.includes('<figure data-canvas-export=')?CANVAS_EXPORT_CSS:''}${hydrate ? SCHEME_LIGHT : schemeDual(ctx.scheme)}`;
+  if (plan) {
+    const extracted = extractStaticStyles(bodyHtml);
+    bodyHtml = extracted.body;
+    css += extracted.css;
+  }
+  const csp = plan ? artifactPageCsp(plan, scriptHashes, bundle, css, ctx.scheme) : pageCsp(scriptHashes);
 
   return `<!doctype html>
 <html lang="en"${bodyHtml.includes('<figure data-canvas-export=')?` data-ob-canvas-export=""${hydrate?' data-ob-canvas-hydrate=""':''}`:''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta http-equiv="Content-Security-Policy" content="${csp}"${plan ? ' data-ob-export' : ''}>
 <title>${escapeHtml(headTitle)}</title>
-<style>${entranceCss()}${stylesFor(ctx.scheme)}${bodyHtml.includes('<figure data-canvas-export=')?CANVAS_EXPORT_CSS:''}${hydrate ? SCHEME_LIGHT : schemeDual(ctx.scheme)}</style>${extra?.styles ? `\n<style>${extra.styles}</style>` : ''}
+<style>${css}</style>${extra?.styles ? `\n<style>${extra.styles}</style>` : ''}
 </head>
 <body${!hydrate && rootId ? ` data-root="${escapeHtml(rootId)}"` : ''}>
 ${legacyHeader}${bodyHtml}
@@ -973,23 +987,28 @@ function normalizeAssets(assets: ExportAssetsLike | undefined): ExportAssets {
 
 /** Build the assets island for the artifact documents and meeting audio these snapshots actually
  *  reference (filtered so an unrelated resolution entry never leaks into the
- *  file), or '' when there is nothing to carry. Hydrate-path only: the island
+ *  file). Hydrate-path only: the island
  *  feeds the viewer's asset bridge; placeholder-only surfaces (decks,
  *  the legacy runtime) have no consumer for the bytes. */
-function resolvedAssetsIsland(snapshots: PageSnapshot[], artifactText: Map<string, string>, audio = new Map<string, string>()): string {
-  if (artifactText.size === 0 && audio.size === 0) return '';
-  const entries: Record<string, ExportAssetEntry> = {};
-  for (const snapshot of snapshots) {
-    for (const id of collectExportAssetIds(snapshot).audio) {
+function resolvedAssetsIsland(snapshots: PageSnapshot[], artifactText: Map<string, string>, audio = new Map<string, string>()) {
+  const entries: Record<string, ExportAssetEntry> = Object.create(null);
+  const ids = snapshots.map(collectExportAssetIds);
+  const artifacts = new Set(ids.flatMap(page => [...page.artifacts]));
+  for (const id of artifacts) {
+    const text = artifactText.get(id);
+    if (text !== undefined) entries[id] = {mime: 'text/html', encoding: 'utf8', data: text};
+  }
+  for (const page of ids) {
+    for (const id of page.audio) {
+      if (artifacts.has(id)) continue;
       const match = audio.get(id)?.match(/^data:([^,]+);base64,(.*)$/);
       if (match) entries[id] = {mime: match[1], encoding: 'base64', data: match[2]};
     }
-    for (const id of collectExportAssetIds(snapshot).artifacts) {
-      const text = artifactText.get(id);
-      if (text !== undefined && !(id in entries)) entries[id] = {mime: 'text/html', encoding: 'utf8', data: text};
-    }
   }
-  return Object.keys(entries).length > 0 ? assetsIslandScript(entries) : '';
+  return {
+    html: Object.keys(entries).length ? assetsIslandScript(entries) : '',
+    plan: artifactPolicy(entries, artifacts),
+  };
 }
 
 /** Identity carried into a single-page export's source island (all optional —
@@ -1049,8 +1068,9 @@ export function toHtml(
   const hydrate = hasBlockdoc(rawSnapshot);
   return document_(body, title, ctx, {
     island: pageIsland(rawSnapshot, title, icon, meta),
-    assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : '',
+    assetsIsland: hydrate ? resolvedAssetsIsland([rawSnapshot], artifactText, audio) : undefined,
     hydrate,
+    markers: viewerMarkers(rawSnapshot),
   });
 }
 
@@ -1064,7 +1084,7 @@ function pageIsland(rawSnapshot: PageSnapshot, title: string, icon: string, meta
     name: title,
     icon: icon || null,
     updatedAt: meta.updatedAt ?? '',
-    data: sanitizeSnapshotForExport(rawSnapshot),
+    data: sanitizeSnapshotForExport(exportSource(rawSnapshot)),
   });
 }
 
@@ -1274,8 +1294,9 @@ export function toHtmlSite(
   return document_(`<main>\n${sections}\n</main>`, rootTitle, ctx, {
     rootId: bundle.rootId,
     island,
-    assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : '',
+    assetsIsland: hydrate ? resolvedAssetsIsland(bundle.pages.map((p) => p.snapshot), artifactText, audio) : undefined,
     hydrate,
+    markers: viewerMarkers(byId.get(bundle.rootId)?.snapshot),
   });
 }
 

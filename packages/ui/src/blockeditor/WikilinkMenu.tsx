@@ -99,8 +99,9 @@ export const WikilinkMenu: React.FC<{
       popup: () => ref.current,
       anchor: () => selectionAnchorRect(anchorEl, true),
       onPosition: setPos,
+      options: {preferredPlacement: pos?.placement, follow: {anchorEl, onClose}},
     });
-  }, [anchorEl, state.anchorOffset, items.length]);
+  }, [anchorEl, state.anchorOffset, state.query, items.length]);
 
   useEffect(() => setIndex(0), [query]);
 
@@ -174,7 +175,7 @@ export const WikilinkMenu: React.FC<{
       ref={ref}
       className="obe-slash"
       data-placement={pos?.placement}
-      style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
+      style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="listbox"
       aria-label={t('mention.label')}
     >

@@ -1,3 +1,4 @@
+import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import {useEffect, useMemo, useState} from 'react';
 import type {PageMeta} from '@book.dev/sdk';
 import {ArrowUpToLine} from 'lucide-react';
@@ -84,6 +85,7 @@ export default function MovePageDialog() {
 
   return (
     <CommandDialog
+      onOpenAutoFocus={focusPanelOnTouch}
       open={movingId !== null}
       onOpenChange={(open) => {
         if (!open) setMovingId(null);

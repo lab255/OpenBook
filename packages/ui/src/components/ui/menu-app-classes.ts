@@ -10,14 +10,14 @@
 // Secondary text and key caps need more ink on the lit row: plain muted drops
 // to 3.5:1 there in dark.
 export const APP_LIT = 'data-highlighted:[--color-muted-foreground:hsl(var(--foreground)/0.88)] data-highlighted:[--color-muted-foreground-strong:hsl(var(--foreground))]';
-export const APP_OPTION = 'hover:[--color-muted-foreground:hsl(var(--foreground)/0.88)] focus-visible:[--color-muted-foreground:hsl(var(--foreground)/0.88)] flex min-h-control-sm w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden';
-export const APP_COMMAND_ROW = 'aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.88)] aria-selected:[--color-muted-foreground-strong:hsl(var(--foreground))] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none';
+export const APP_OPTION = 'hover:[--color-muted-foreground:hsl(var(--foreground)/0.88)] focus-visible:[--color-muted-foreground:hsl(var(--foreground)/0.88)] flex min-h-control-sm w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm leading-4 outline-hidden';
+export const APP_COMMAND_ROW = 'aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.88)] aria-selected:[--color-muted-foreground-strong:hsl(var(--foreground))] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-md px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none';
 
 /** The travelling fill; it steps back on a parent row while its submenu has focus. */
 export const APP_FILL = 'transition-[background-color] duration-(--motion-fast) bg-(--menu-fill) data-aside:bg-(--menu-fill-aside)';
 /** The palette's fill also fades: while a search is out, no row may be lit. */
 export const APP_PALETTE_FILL = 'transition-[background-color,opacity] duration-(--motion-fast) bg-(--menu-fill)';
-export const APP_BUTTON_ROW = 'relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-(--menu-fill) focus-visible:bg-(--menu-fill)';
+export const APP_BUTTON_ROW = 'relative flex min-h-control-sm w-full cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm leading-4 outline-hidden transition-colors hover:bg-(--menu-fill) focus-visible:bg-(--menu-fill)';
 
 // Leading glyphs sit one step back from the label; a destructive row overrides the ink.
 export const APP_ICON = '[&>svg]:shrink-0 [&>svg:first-child]:text-[var(--menu-icon,hsl(var(--muted-foreground)))]';
@@ -26,6 +26,18 @@ export const APP_LABEL = 'px-2 pb-1 pt-1.5 font-medium text-muted-foreground';
 export const APP_SHORTCUT = '-my-1 ml-auto flex shrink-0 items-center pl-6 text-xs text-muted-foreground';
 export const APP_DESTRUCTIVE = '[--color-destructive:hsl(var(--danger-ink))] data-highlighted:[--color-destructive:var(--danger-ink-lit)] [--menu-icon:currentColor] [--menu-fill:var(--danger-fill)]';
 export const APP_WIDTH = {sm: 'w-max min-w-40 max-w-80', md: 'w-max min-w-52 max-w-80', lg: 'w-max min-w-60 max-w-80'};
+
+/** A long press opens the menu beside the finger, and Radix only moves it up or down to
+ *  fit, so on a phone its far edge left the screen. This slides it back in. Touch only:
+ *  under a mouse it would put a row beneath the pointer, and the release would pick it. */
+export const APP_KEEP_INSIDE = 'pointer-coarse:max-w-[calc(100vw-20px)] pointer-coarse:data-[side=right]:[translate:min(0px,calc(var(--radix-context-menu-content-available-width)-100%))] pointer-coarse:data-[side=left]:[translate:max(0px,calc(100%-var(--radix-context-menu-content-available-width)))]';
+
+/** A submenu shown as a list in place: its title is the row's text without the icon. */
+export const APP_LIST_LABEL = '[&>svg]:hidden';
+export const APP_LIST_ROWS = 'w-auto min-w-0 max-w-none';
+
+/** A round colour swatch in a menu: a row's minimum height would make it an oval. */
+export const APP_SWATCH = 'min-h-0! pointer-coarse:size-7';
 
 /** The sidebar row a right-click menu belongs to stays lit while the menu is open. */
 export const APP_MENU_OWNER = 'data-[state=open]:bg-[hsl(var(--sheet-1-foreground)/0.1)]';
@@ -38,4 +50,4 @@ export const APP_PINNED = 'self-start mt-[max(6vh,calc(50vh-236px))]';
 export const APP_PALETTE = '**:[[cmdk-list]]:max-h-[min(420px,60vh)] **:[[cmdk-list]]:h-[calc(var(--cmdk-list-height,420px)+16px)] **:[[cmdk-list]]:scroll-pt-2 **:[[cmdk-list]]:scroll-pb-8 **:[[cmdk-list]]:p-2 **:[[cmdk-list]]:transition-[height] **:[[cmdk-list]]:duration-(--motion-base) **:[[cmdk-list]]:ease-out-soft **:[[cmdk-list-sizer]]:relative [&_[data-more]]:[mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)] '
   + '**:[[cmdk-group]]:p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-3 [&_[data-fluid-hover]+[cmdk-group]_[cmdk-group-heading]]:pt-1 **:[[cmdk-item]]:px-2 [&_[cmdk-item]_kbd]:-my-1 '
   + '**:[[cmdk-input-wrapper]]:px-4 **:[[cmdk-input]]:h-12';
-export const APP_ESC = '-mr-1 ml-2 flex h-control-sm shrink-0 cursor-pointer items-center rounded-sm px-1 outline-hidden focus-visible:shadow-[var(--ring-control)]';
+export const APP_ESC = '-mr-1 ml-2 flex h-control-sm shrink-0 cursor-pointer items-center rounded-md px-1 outline-hidden focus-visible:shadow-[var(--ring-control)]';

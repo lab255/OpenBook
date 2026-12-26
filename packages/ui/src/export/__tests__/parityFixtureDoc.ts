@@ -53,13 +53,14 @@ export const PARITY_ARTIFACT_DOC = [
   'try{document.getElementById("leak").textContent="host:"+parent.document.title;}',
   'catch(e){document.getElementById("leak").textContent="host: blocked";}',
   '</scr' + 'ipt>',
+  '<!--<script>', // must not swallow the closing assets island or the viewer boot
 ].join('\n');
 
 const GROWTH_SOURCE =
   'return {low: Array.from({length: months}, (_, i) => Math.pow(1.03, i / 12)), high: Array.from({length: months}, (_, i) => Math.pow(1.10, i / 12))};';
 
 /** Hostile content: must render as inert TEXT and never break the island. */
-export const HOSTILE_TEXT = 'Hostile: </script><script>alert(1)</script> <!-- open comment';
+export const HOSTILE_TEXT = 'Hostile: </script><script>alert(1)</script> <!--<script> open comment';
 
 export const PARITY_BLOCKS: NewBlock[] = [
   {id: 'fx-h1', type: 'heading', props: {level: 1}, text: [{t: 'Parity fixture'}]},

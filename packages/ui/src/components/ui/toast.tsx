@@ -46,6 +46,9 @@ let items: ToastItem[] = [];
 let seq = 0;
 let version = 0;
 let paused = false;
+let hovered = false;
+let focusedToast: number | null = null;
+let returnTo: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const notify = (): void => {
@@ -64,6 +67,16 @@ export function dismissToast(id: number): void {
     return;
   }
   items = items.map((item) => (item.id === id ? {...item, leaving: true} : item));
+  if (!items.some((item) => !item.leaving)) hovered = false;
+  // Inert can clear focus without a blur. Move it while the button is still live.
+  if (focusedToast === id) {
+    const target = returnTo;
+    focusedToast = null;
+    returnTo = null;
+    if (target?.isConnected) target.focus({preventScroll: true});
+    else document.querySelector<HTMLElement>('main')?.focus({preventScroll: true});
+  }
+  if (!hovered && focusedToast === null) resumeAll();
   notify();
   setTimeout(() => {
     items = items.filter((item) => item.id !== id);
@@ -115,6 +128,7 @@ const getVersion = (): number => version;
 function Toast({item}: {item: ToastItem}) {
   return (
     <div
+      data-toast-id={item.id}
       inert={item.leaving}
       className={cn(TOAST, item.leaving ? TOAST_LEAVE : TOAST_ENTER)}
       style={item.leaving ? {animationDuration: `${spring.moderate.exit.duration}s`} : undefined}
@@ -124,7 +138,7 @@ function Toast({item}: {item: ToastItem}) {
         <Button
           variant="outline"
           size="sm"
-          className="shrink-0 px-2 text-sm"
+          className="shrink-0"
           onClick={() => {
             item.onAction?.();
             dismissToast(item.id);
@@ -149,10 +163,27 @@ export function ToastHost() {
       data-toast-host
       className="pointer-events-none fixed inset-x-0 bottom-6 z-toast flex flex-col items-center gap-2 print:hidden"
       aria-live="polite"
-      onMouseEnter={pauseAll}
-      onMouseLeave={resumeAll}
-      onFocus={pauseAll}
-      onBlur={resumeAll}
+      onMouseEnter={__OB_SAFE_EXPORT_VIEWER__ ? pauseAll : () => {
+        hovered = true;
+        pauseAll();
+      }}
+      onMouseLeave={__OB_SAFE_EXPORT_VIEWER__ ? resumeAll : () => {
+        hovered = false;
+        if (focusedToast === null) resumeAll();
+      }}
+      onFocus={__OB_SAFE_EXPORT_VIEWER__ ? pauseAll : (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          returnTo = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+        }
+        focusedToast = Number(event.target.closest<HTMLElement>('[data-toast-id]')?.dataset.toastId);
+        pauseAll();
+      }}
+      onBlur={__OB_SAFE_EXPORT_VIEWER__ ? resumeAll : (event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        focusedToast = null;
+        returnTo = null;
+        if (!hovered) resumeAll();
+      }}
     >
       {/* Exports keep the old toast until the export mirror work rules on it. */}
       {items.map((item) => __OB_SAFE_EXPORT_VIEWER__ ? (

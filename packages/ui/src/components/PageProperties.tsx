@@ -119,7 +119,7 @@ export const OwnerEditor: React.FC<{owner: string; onChange: (value: string | nu
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button className="flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm transition-colors hover:bg-hover">
+        <button className="ob-compact flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-hover">
           {owner ? <PersonChip name={owner} /> : <span className="text-muted-foreground/50">{t('properties.setOwner')}</span>}
         </button>
       </DropdownMenuTrigger>
@@ -133,7 +133,7 @@ export const OwnerEditor: React.FC<{owner: string; onChange: (value: string | nu
               if (e.key === 'Enter' && draft.trim()) commit(draft.trim());
             }}
             placeholder={t('properties.ownerPlaceholder')}
-            className="w-full rounded bg-accent/40 px-1.5 py-1 text-sm outline-hidden"
+            className="w-full rounded-md bg-accent/40 px-1.5 py-1 text-sm outline-hidden"
           />
         </div>
         {identity && identity.toLowerCase() !== owner.toLowerCase() && (
@@ -189,7 +189,7 @@ export const VerificationEditor: React.FC<{value?: VerificationValue; onChange: 
           <button
             type="button"
             className={cn(
-              'inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium transition-colors',
+              'inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-xs font-medium transition-colors',
               DATA_CHIP_CLASS[expired ? 'yellow' : 'green'],
               expired
                 ? 'hover:bg-[color-mix(in_srgb,var(--data-yellow-chip-bg),var(--press-ink)_6%)]'
@@ -239,7 +239,7 @@ export const VerificationEditor: React.FC<{value?: VerificationValue; onChange: 
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+          className="ob-compact inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           {t('properties.verify')}
@@ -306,7 +306,7 @@ export const BacklinksControl: React.FC<{pageId: string; onOpen: () => void}> = 
       aria-label={`${t('links.open')} — ${label}`}
       title={t('links.open')}
       className={cn(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-sm transition-colors hover:bg-hover hover:text-foreground',
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-hover hover:text-foreground',
         count === 0 ? 'text-muted-foreground/60' : 'text-muted-foreground',
       )}
     >

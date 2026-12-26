@@ -84,7 +84,7 @@ describe('view-tab context menu', () => {
     expect(screen.getByText('Outer database menu')).toBeTruthy();
   });
 
-  it('renames the inactive tab rather than the active view and stops the outer database menu', () => {
+  it('renames the inactive tab rather than the active view and stops the outer database menu', async () => {
     const db = makeDb();
     render(<Harness db={db} />);
 
@@ -92,13 +92,24 @@ describe('view-tab context menu', () => {
     expect(screen.queryByText('Outer database menu')).toBeNull();
     fireEvent.click(screen.getByText('Rename view'));
 
-    const input = screen.getByLabelText('Rename view') as HTMLInputElement;
+    const input = await screen.findByLabelText('Rename view');
+    expect(document.activeElement).toBe(input);
     fireEvent.change(input, {target: {value: 'Renamed inactive'}});
     fireEvent.blur(input);
 
     expect(db.renameView).toHaveBeenCalledWith('view-inactive', 'Renamed inactive');
     expect(db.renameView).not.toHaveBeenCalledWith('view-active', expect.anything());
     expect(db.setActiveViewId).not.toHaveBeenCalled();
+  });
+
+  it.each(['Enter', 'Escape'])('returns focus to the renamed tab on %s', async (key) => {
+    const db = makeDb();
+    render(<Harness db={db} />);
+    openInactiveTabMenu();
+    fireEvent.click(screen.getByText('Rename view'));
+    fireEvent.keyDown(await screen.findByLabelText('Rename view'), {key});
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Inactive'}));
+    expect(db.renameView).toHaveBeenCalledTimes(key === 'Enter' ? 1 : 0);
   });
 
   it('deletes and duplicates the inactive tab by its own view id', () => {

@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {PageCoverBanner} from '../PageCover';
+import * as grid from '../emojiGridLoader';
 import {PageHeader} from '@/screens/pageChrome';
 import {I18nProvider} from '@/providers';
 import {emojiPicker} from '@/lib/emojiPicker';
@@ -68,9 +69,12 @@ describe('page icon context menu', () => {
   });
 
   it('opens the existing IconPicker from Change icon', async () => {
+    const preload = vi.spyOn(grid, 'preloadEmojiGrid');
     const open = vi.spyOn(emojiPicker, 'open').mockImplementation(() => {});
     renderHeader();
+    expect(preload).not.toHaveBeenCalled();
     fireEvent.contextMenu(screen.getByLabelText('Change page icon'));
+    expect(preload).toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('menuitem', {name: 'Change icon…'}));
 
     await waitFor(() => expect(open).toHaveBeenCalledTimes(1));

@@ -9,7 +9,7 @@ import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
 import {HOME_PAGE_ID} from '@/lib/homePage';
 import {markPageCrashed} from '@/lib/crashRecovery';
 import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
-import {pageSaveStatus, setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
+import {setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
 import {DatabaseView} from '@/components/database/DatabaseView';
 import BlockPageDocument from './BlockPageDocument';
 
@@ -145,9 +145,10 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         lastTitleRevisionRef.current = saved.rev;
         // Clear the guard only once the server matches our latest local name; a
         // keystroke that landed mid-flight keeps it pending for its own commit.
-        if ((saved.name ?? null) === nameRef.current) hasPendingRenameRef.current = false;
-        // A prior rename failure has healed; don't leave a stale failure pill up.
-        if (['save failed', 'trashed'].includes(pageSaveStatus(pageId))) setPageSaveStatus(pageId, 'saved');
+        if ((saved.name ?? null) === nameRef.current) {
+          hasPendingRenameRef.current = false;
+          if (!disposedRef.current) setPageSaveStatus(pageId, 'saved', 'title');
+        }
       })
       .catch((error: unknown) => {
         renameError.current = error;
@@ -160,7 +161,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         // rejection landing post-cleanup would otherwise start a detached
         // 4s retry loop nothing can cancel (adversarial review, 2026-07-03).
         if (disposedRef.current) return;
-        setPageSaveStatus(pageId, renameBlocked.current ? 'trashed' : 'save failed');
+        setPageSaveStatus(pageId, renameBlocked.current ? 'trashed' : 'save failed', 'title');
         if (!renameBlocked.current) renameTimer.current = setTimeout(commitRename, 4000);
       }).finally(() => {
         renameFlight.current = null;
@@ -214,6 +215,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     lastTitleRevisionRef.current = meta?.rev;
     return () => {
       disposedRef.current = true;
+      setPageSaveStatus(pageId, null, 'title');
       if (renameTimer.current) clearTimeout(renameTimer.current);
       const depart = () => {
         if (hasPendingRenameRef.current) void client.renamePage(pageId, nameRef.current).catch(() => undefined);

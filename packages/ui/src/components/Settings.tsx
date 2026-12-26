@@ -1,8 +1,9 @@
+import {focusPanelOnTouch, settingsFocus} from '@/components/ui/dialog-focus';
 import React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {DialogOverlay, DialogPortal} from '@/components/ui/dialog';
 import {OVERLAY_MOTION} from '@/components/ui/overlay-motion';
-import {useHud} from '@/providers';
+import {useHud, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
 import {type SettingsMode, type SettingsTab} from '@/lib/hud';
 import SettingsPanel from '@/components/SettingsPanel';
@@ -21,6 +22,7 @@ const FULLSCREEN_CLS = 'inset-0 h-screen w-screen rounded-none';
  * wrapping the shared {@link SettingsPanel}. Rendered once at the layout root.
  */
 export default function Settings() {
+  const {t} = useTranslation();
   const {hud, setHud} = useHud();
   const {open, mode, tab} = hud.settings;
 
@@ -42,6 +44,8 @@ export default function Settings() {
       <DialogPortal>
         <DialogOverlay />
         <DialogPrimitive.Content
+          onOpenAutoFocus={focusPanelOnTouch}
+          onCloseAutoFocus={settingsFocus.restore}
           onContextMenu={suppressContextMenu}
           // An open search takes the first Escape.
           onEscapeKeyDown={(e) => {
@@ -54,8 +58,8 @@ export default function Settings() {
             mode === 'fullscreen' ? FULLSCREEN_CLS : MODAL_CLS,
           )}
         >
-          <DialogPrimitive.Title className="sr-only">Settings</DialogPrimitive.Title>
-          <DialogPrimitive.Description className="sr-only">Application settings</DialogPrimitive.Description>
+          <DialogPrimitive.Title className="sr-only">{t('settings.title')}</DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">{t('settings.description')}</DialogPrimitive.Description>
           <SettingsPanel
             tab={tab}
             onTabChange={setTab}

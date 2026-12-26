@@ -14,7 +14,7 @@ import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
 import {Select} from '@/components/ui/select';
-import {SETTINGS_RAIL, SETTINGS_RAIL_CONTROLS, SETTINGS_RAIL_CORNERS, SETTINGS_RAIL_FIELD, SETTINGS_RAIL_ICON, SETTINGS_RAIL_LIST, SETTINGS_RESULT_FILL, SETTINGS_SEARCH_FIELD, SETTINGS_SEARCH_ICON, SETTINGS_TAB, SETTINGS_TAB_ON} from '@/components/settings/settings-app-classes';
+import {SETTINGS_PANEL_INSET, SETTINGS_RAIL, SETTINGS_RAIL_CONTROLS, SETTINGS_RAIL_CORNERS, SETTINGS_RAIL_FIELD, SETTINGS_RAIL_ICON, SETTINGS_RAIL_LIST, SETTINGS_RESULT_FILL, SETTINGS_SEARCH_FIELD, SETTINGS_SEARCH_ICON, SETTINGS_TAB, SETTINGS_TAB_ON} from '@/components/settings/settings-app-classes';
 import AppearanceSettings from '@/components/AppearanceSettings';
 import GeneralSettings from '@/components/GeneralSettings';
 import AiSettings from '@/components/AiSettings';
@@ -348,7 +348,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
           sub-section results resolve to their own inner ids inside the panel. */}
       <div
         id={`settings-${tab}`}
-        className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-10 pt-6 sm:px-8 sm:pb-12 sm:pt-12"
+        className={cn('flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-10 sm:px-8 sm:pb-12', SETTINGS_PANEL_INSET)}
       >
         <Panel />
       </div>

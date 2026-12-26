@@ -65,7 +65,10 @@ export const LinkPicker: React.FC<{
       popup: () => rootRef.current,
       anchor: () => anchorEl?.getBoundingClientRect() ?? FALLBACK_ANCHOR_RECT,
       onPosition: setPos,
-      options: {align: 'start', capHeightToContent: true},
+      options: {
+        align: 'start', capHeightToContent: true,
+        ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {preferredPlacement: pos?.placement, follow: {anchorEl, onClose}}),
+      },
     });
   }, [anchorEl, results.length]);
 
@@ -85,8 +88,7 @@ export const LinkPicker: React.FC<{
   }, [pos]);
   useEffect(() => setIndex(0), [query]);
 
-  // Clicks and scrolling outside the fixed popover cancel the pick. Its own
-  // result list remains scrollable without dismissing itself.
+  // Outside clicks cancel. The app tracks the command block on scroll.
   useEffect(() => {
     const onDocDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) onClose();
@@ -96,10 +98,10 @@ export const LinkPicker: React.FC<{
       onClose();
     };
     document.addEventListener('mousedown', onDocDown);
-    window.addEventListener('scroll', onScroll, true);
+    if (__OB_SAFE_EXPORT_VIEWER__) window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDocDown);
-      window.removeEventListener('scroll', onScroll, true);
+      if (__OB_SAFE_EXPORT_VIEWER__) window.removeEventListener('scroll', onScroll, true);
     };
   }, [onClose]);
 
@@ -133,7 +135,9 @@ export const LinkPicker: React.FC<{
       ref={rootRef}
       data-state="open"
       className="fixed z-50 flex w-72 flex-col overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-overlay data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:pointer-events-none data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
-      style={pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}}
+      style={__OB_SAFE_EXPORT_VIEWER__
+        ? pos ? {left: pos.left, top: pos.top, maxHeight: pos.maxHeight} : {left: 0, top: 0, visibility: 'hidden'}
+        : pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="dialog"
       aria-label={kind === 'database' ? t('link.databaseTitle') : t('link.pageTitle')}
     >

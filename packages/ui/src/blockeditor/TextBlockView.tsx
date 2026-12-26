@@ -897,7 +897,7 @@ export const TextBlockView: React.FC<{
             </ContextMenuItem>
             {!editor.readOnly && (
               <>
-                <ContextMenuItem onSelect={() => setLinkEdit(linkMenu)}>
+                <ContextMenuItem onSelectAfterClose={() => setLinkEdit(linkMenu)}>
                   <Pencil className="mr-2 h-3.5 w-3.5" /> {t('link.edit')}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => removeInlineLink(linkMenu)}>

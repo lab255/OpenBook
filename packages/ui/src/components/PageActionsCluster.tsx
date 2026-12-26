@@ -1,20 +1,24 @@
 import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/lib/pageDocActions';
 import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
-import {useEffect, useState, useSyncExternalStore} from 'react';
-import {Globe, Link2, Presentation, Share2, Star} from 'lucide-react';
+import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
 import {useForwarding, useHud, useNavigation, useTranslation} from '@/providers';
 import {useData} from '@/data';
+import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
 import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
-import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
+import {HEADER_FOLDS, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
+import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
 import {FLOW_PANE_ID, HOME_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
 import type {TKey} from '@/i18n';
+
+const PUBLISHED_INK = cn(STATUS_INK_CLASS.ok, 'hover:text-[var(--data-green-chip-fg)]');
 
 const STATUS_LABEL: Record<string, TKey | ''> = {
   idle: '',
@@ -25,15 +29,30 @@ const STATUS_LABEL: Record<string, TKey | ''> = {
   conflict: 'page.saveConflict',
 };
 
+const isProblem = (status: SaveStatus): boolean => status === 'save failed' || status === 'trashed' || status === 'conflict';
+
+/** A failed save retries by itself every few seconds. The problem stays up until a save
+ *  succeeds, or it would blink with every try and close its menu. */
+function useSettledStatus(pageId: string | null): SaveStatus {
+  const status = pageSaveStatus(pageId);
+  const [problem, setProblem] = useState<{pageId: string | null; status: SaveStatus} | null>(null);
+  const held = status === 'saving' && problem?.pageId === pageId ? problem : isProblem(status) ? {pageId, status} : null;
+  if (held?.status !== problem?.status || held?.pageId !== problem?.pageId) setProblem(held);
+  return held?.status ?? status;
+}
+
 /**
  * The page-actions cluster for one page: last-saved status, a copy-link button,
  * a favourite star, then the "…" actions menu. It acts on the given
  * {@link pageId}, so the nav bar mounts one for the primary page and the split
  * pane mounts its own for the right pane — each owns its page's actions.
+ *
+ * The save status and the published globe come and go, so they sit left of every
+ * button, including the ones passed as `children`; nothing moves when they appear.
  */
-export default function PageActionsCluster({pageId}: {pageId: string | null}) {
+export default function PageActionsCluster({pageId, children}: {pageId: string | null; children?: ReactNode}) {
   const {t} = useTranslation();
-  const {pages} = useNavigation();
+  const {pages, inWindowTabs} = useNavigation();
   const {setHud} = useHud();
 
   const targetPageId = pageId;
@@ -45,8 +64,10 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
   const canPresent = actionable && !isDatabase;
 
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
-  const status = pageSaveStatus(targetPageId);
+  const status = useSettledStatus(targetPageId);
   const statusKey = STATUS_LABEL[status];
+  const problem = isProblem(status);
+  const long = problem && status !== 'save failed';
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
 
@@ -59,24 +80,63 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
   // The Share control shows whenever the server supports sharing — a
   // non-manager gets the read-only "who can access" view instead of nothing.
   const sharing = useSharingCapability();
+  const published = usePublishedLabel(actionable && sharing.supported ? targetPageId : null);
   // Guards the desktop dead-link case (SHR-1): copy on an unpublished desktop
   // toasts + points at publishing rather than silently copying a dead link.
   const copyLink = useCopyPageLink();
+  // CSS folds the buttons into "…" by the header's width; the menu asks what it did.
+  const copyRef = useRef<HTMLButtonElement>(null);
+  const isFolded = (): boolean => !!copyRef.current && getComputedStyle(copyRef.current).display === 'none';
 
   return (
     <div className="flex items-center gap-0.5">
       {statusKey && (
         <span
-          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', (status === 'save failed' || status === 'trashed' || status === 'conflict') && 'text-destructive')}
+          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', problem && 'text-destructive', long ? SAVE_STATUS.long : SAVE_STATUS.short)}
           aria-live="polite"
         >
           {t(statusKey)}
         </span>
       )}
-      {recovery && <>
-        <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
-        <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
-      </>}
+      {recovery && (
+        <span className={SAVE_STATUS.actions}>
+          <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
+        </span>
+      )}
+      {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
+          renders (and only fetches) while the library is actually published; a
+          click opens the Share dialog, where the page can be unpublished or its
+          audience changed. */}
+      {published && (
+        <IconButton
+          onClick={() => requestShareDialog(targetPageId!)}
+          aria-label={published}
+          title={published}
+          className={cn(PUBLISHED_INK, HEADER_GIVES_WAY)}
+        >
+          <Globe className="h-4 w-4" />
+        </IconButton>
+      )}
+      <div className={cn('contents', HEADER_FOLDS)}>{children}</div>
+      {/* A narrow header has no room for the text, so a problem takes Present's place
+          as an icon, and its menu says what the text would. Present is also in "…". */}
+      {problem && statusKey && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton aria-label={t(statusKey)} title={t(statusKey)} className={cn(SAVE_STATUS.icon, long ? SAVE_STATUS.longIcon : SAVE_STATUS.shortIcon)}>
+              <TriangleAlert className="h-4 w-4" />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={SAVE_STATUS.menu}>
+            <DropdownMenuLabel className={SAVE_STATUS.message}>{t(statusKey)}</DropdownMenuLabel>
+            {recovery && <>
+              <DropdownMenuItem onSelect={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</DropdownMenuItem>
+              <DropdownMenuItem onSelectAfterClose={() => { void recovery.reload(); }}>{t('page.conflictReload')}</DropdownMenuItem>
+            </>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {/* Present (IA-8): a visible one-click way into the slide deck — it was
           buried in the "…" submenu + palette. Click = full-screen deck (the
           primary action); the presenter console stays in the "…" ▸ Present
@@ -91,29 +151,34 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
           }
           aria-label={t('page.present')}
           title={t('command.presentFull')}
+          className={cn(HEADER_FOLDS, problem && HEADER_GIVES_WAY)}
         >
           <Presentation className="h-4 w-4" />
         </IconButton>
       )}
-      {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
-          renders (and only fetches) while the library is actually published; a
-          click opens the Share dialog, where the page can be unpublished or its
-          audience changed. */}
-      {actionable && sharing.supported && <PagePublishIndicator pageId={targetPageId!} />}
-      {actionable && sharing.supported && (
+      {/* The server's answer arrives after the page. Until then the button is
+          there and works, like Share in the "…" menu, so the others don't move. */}
+      {actionable && sharing.supported !== false && (
         <IconButton
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
-          title={t('share.open')}
+          aria-description={published ?? undefined}
+          title={published ?? t('share.open')}
+          className={published ? undefined : HEADER_FOLDS}
         >
-          <Share2 className="h-4 w-4" />
+          {/* The globe opens the same dialog, so a narrow header shows it here, and it
+              stays when the other buttons fold into "…". */}
+          <Share2 className={cn('h-4 w-4', published && HEADER_GIVES_WAY)} />
+          {published && <Globe className={cn('h-4 w-4', PUBLISHED_INK, PUBLISHED_SHARE_ICON)} />}
         </IconButton>
       )}
       <IconButton
+        ref={copyRef}
         disabled={!actionable}
         onClick={() => targetPageId && copyLink(targetPageId)}
         aria-label={t('menu.copyLink')}
         title={t('menu.copyLink')}
+        className={HEADER_FOLDS}
       >
         <Link2 className="h-4 w-4" />
       </IconButton>
@@ -122,11 +187,13 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
         onClick={() => targetPageId && toggleFavorite(targetPageId)}
         aria-label={fav ? t('menu.unfavorite') : t('menu.favorite')}
         title={fav ? t('menu.unfavorite') : t('menu.favorite')}
-        className={cn(fav && 'text-primary hover:text-primary')}
+        className={cn(HEADER_FOLDS, fav && 'text-primary hover:text-primary')}
       >
         <Star className={cn('h-4 w-4', fav && 'fill-current')} />
       </IconButton>
-      <NavContextMenu pageId={targetPageId} />
+      {/* With window tabs, Back and Forward are in the title bar. A split pane never has
+          them (nor `children`): history belongs to the tab, not the pane. */}
+      <NavContextMenu pageId={targetPageId} isFolded={isFolded} forward={!!children && !inWindowTabs} />
     </div>
   );
 }
@@ -144,7 +211,7 @@ export default function PageActionsCluster({pageId}: {pageId: string | null}) {
  * story. The fetch is gated on `publishedHost`, so an unpublished library (every
  * web build, most desktop) does no work here.
  */
-function PagePublishIndicator({pageId}: {pageId: string}) {
+function usePublishedLabel(pageId: string | null): string | null {
   const {t} = useTranslation();
   const client = useData();
   const {publishedHost, siteVisibility} = useForwarding();
@@ -152,7 +219,7 @@ function PagePublishIndicator({pageId}: {pageId: string}) {
   const [isPublic, setIsPublic] = useState(false);
 
   useEffect(() => {
-    if (!publishedHost || !siteServesPublic) {
+    if (!pageId || !publishedHost || !siteServesPublic) {
       setIsPublic(false);
       return;
     }
@@ -166,16 +233,6 @@ function PagePublishIndicator({pageId}: {pageId: string}) {
     };
   }, [client, pageId, publishedHost, siteServesPublic]);
 
-  if (!publishedHost || !siteServesPublic || !isPublic) return null;
-  const label = t('page.publishedAt', {host: publishedHost});
-  return (
-    <IconButton
-      onClick={() => requestShareDialog(pageId)}
-      aria-label={label}
-      title={label}
-      className={cn(STATUS_INK_CLASS.ok, 'hover:text-[var(--data-green-chip-fg)]')}
-    >
-      <Globe className="h-4 w-4" />
-    </IconButton>
-  );
+  if (!pageId || !publishedHost || !siteServesPublic || !isPublic) return null;
+  return t('page.publishedAt', {host: publishedHost});
 }
