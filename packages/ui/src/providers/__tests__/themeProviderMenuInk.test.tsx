@@ -25,6 +25,24 @@ describe('ThemeProvider menu stylesheet', () => {
   });
 });
 
+describe('printing', () => {
+  it('uses the light theme while a dark page prints', () => {
+    const root = document.documentElement;
+    const {unmount} = render(<ThemeProvider defaultColorMode="dark">page</ThemeProvider>);
+    expect(root.className).toContain('dark');
+    fireEvent(window, new Event('beforeprint'));
+    expect(root.className).toContain('light');
+    expect(root.className).not.toContain('dark');
+    fireEvent(window, new Event('afterprint'));
+    expect(root.className).toContain('dark');
+    // A browser that never says the print has ended.
+    fireEvent(window, new Event('beforeprint'));
+    fireEvent.focus(window);
+    expect(root.className).toContain('dark');
+    unmount();
+  });
+});
+
 describe('initial theme', () => {
   it('runs the same pre-paint script in desktop and web', () => {
     const script = desktop.split('</head>')[0].match(/<script>([\s\S]+?)<\/script>/)?.[1];

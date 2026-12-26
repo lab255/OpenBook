@@ -2205,6 +2205,7 @@ export const de: PartialMessages = {
         tabLabel: 'Tabtitel',
         addTab: 'Tab hinzufügen',
         thisBlockCouldnTBeDisplayed: 'Block konnte nicht angezeigt werden.',
+        closedNotPrinted: 'Zugeklappt, daher nicht gedruckt. Klappe es auf und drucke noch einmal.',
         changeCalloutIcon: 'Hinweissymbol ändern',
         speakerNote: 'Vortragsnotiz',
         resizeLastColumn: 'Breite der letzten Spalte ändern',

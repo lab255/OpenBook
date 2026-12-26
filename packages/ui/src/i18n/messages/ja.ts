@@ -2204,6 +2204,7 @@ export const ja: PartialMessages = {
         tabLabel: 'タブ名',
         addTab: 'タブを追加',
         thisBlockCouldnTBeDisplayed: 'このブロックを表示できませんでした。',
+        closedNotPrinted: '閉じられていたため、印刷されていません。開いてからもう一度印刷してください。',
         changeCalloutIcon: 'コールアウトのアイコンを変更',
         speakerNote: '発表者ノート',
         resizeLastColumn: '最後の列の幅を変更',

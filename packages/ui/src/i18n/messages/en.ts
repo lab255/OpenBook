@@ -2329,6 +2329,7 @@ export const en = {
       tabLabel: string;
       addTab: string;
       thisBlockCouldnTBeDisplayed: string;
+      closedNotPrinted: string;
       changeCalloutIcon: string;
       speakerNote: string;
       resizeLastColumn: string;
@@ -2433,6 +2434,7 @@ export const en = {
         tabLabel: 'Tab label',
         addTab: 'Add tab',
         thisBlockCouldnTBeDisplayed: 'This block couldn’t be displayed.',
+        closedNotPrinted: 'Closed, so not printed. Open it and print again.',
         changeCalloutIcon: 'Change callout icon',
         speakerNote: 'Speaker note',
         resizeLastColumn: 'Resize last column',

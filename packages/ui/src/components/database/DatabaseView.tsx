@@ -58,12 +58,13 @@ import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
+import {useFolds, usePrinting} from '@/lib/printing';
 import {TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
-import {CellLine, useRowsInView, useTapMenus} from './CellLine';
+import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, PropertyValueCell, rowsToCsv} from './databaseCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
@@ -133,7 +134,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
   dragHandle,
   tree,
 }) => (
-  <div className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
+  <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
     {dragHandle}
     {tree?.hasChildren ? (
       <IconButton
@@ -340,7 +341,7 @@ const ColumnContextMenu: React.FC<{
   );
 };
 
-const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, tree, selection, bulk}) => {
+const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
@@ -353,7 +354,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
       draggable
       onDragStart={() => drag.start(row.id)}
       onDragEnd={drag.end}
-      className="cursor-grab text-muted-foreground/80 opacity-0 transition group-hover:opacity-100 active:cursor-grabbing"
+      className="cursor-grab text-muted-foreground/80 opacity-0 transition group-hover:opacity-100 active:cursor-grabbing print:hidden"
       aria-label={t('database.table.reorder')}
       title={t('database.table.reorder')}
     >
@@ -396,7 +397,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                   onChange={selection.onToggle}
                   onClick={(e) => e.stopPropagation()}
                   className={cn(
-                    'h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary transition-opacity',
+                    'h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary transition-opacity print:hidden',
                     !selection.selected && 'opacity-0 group-hover:opacity-100',
                   )}
                   aria-label={t('database.table.selectRow')}
@@ -410,7 +411,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 reserving permanent width — the name keeps the full column.
                 (Centered via inset-y + items-center, not translate: the desktop
                 WKWebView doesn't apply Tailwind v4's `translate` property.) */}
-            <div className="absolute inset-y-0 right-0 z-raised flex items-center gap-0.5 rounded-md bg-card pl-0.5 opacity-0 shadow-sm ring-1 ring-border/60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            <div className="absolute inset-y-0 right-0 z-raised flex items-center gap-0.5 rounded-md bg-card pl-0.5 opacity-0 print:hidden shadow-sm ring-1 ring-border/60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
               {tree && (
                 <IconButton
                   size="sm"
@@ -452,9 +453,10 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
           />
         );
         return (
-          <td key={property.id} className="border-l border-border/70 align-middle">
+          <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
+            {headings?.names.has(key) && <span className="ob-print-group" data-lined={headings.lined || undefined}>{headings.names.get(key)}</span>}
             <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
-              {db.activeView?.wrapCells ? cell : <CellLine type={property.type} value={value}>{cell}</CellLine>}
+              {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
           </td>
         );
@@ -487,7 +489,7 @@ export function focusRowTitle(rowId: string, attempt = 0): void {
 }
 
 const NewRowRow: React.FC<{colSpan: number; onClick: () => void; label?: string}> = ({colSpan, onClick, label}) => (
-  <tr>
+  <tr className="print:hidden">
     <td colSpan={colSpan} className="p-0">
       <button
         onClick={onClick}
@@ -517,7 +519,7 @@ const GroupSummaryRow: React.FC<{
       {summarizeColumn(rows, TITLE_PROPERTY_ID, summaryOf(TITLE_PROPERTY_ID), db.rollupProperties, db.rollupRows)}
     </td>
     {tracks.map(({key, property}) => (
-      <td key={key} className="border-l border-border/60 px-2 py-1 align-middle tabular-nums">
+      <td key={key} data-label={property?.name} className="border-l border-border/60 px-2 py-1 align-middle tabular-nums">
         {property && summarizeColumn(rows, property, summaryOf(property.id), db.rollupProperties, db.rollupRows)}
       </td>
     ))}
@@ -528,12 +530,12 @@ const GroupSummaryRow: React.FC<{
 const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, view}) => {
   const [dragRow, setDragRow] = useState<string | null>(null);
   const [overRow, setOverRow] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [collapsedRows, setCollapsedRows] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useFolds();
+  const [collapsedRows, setCollapsedRows] = useFolds();
   const [dragCol, setDragCol] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   // Folding property groups is for this visit, like folding groups of rows.
-  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(new Set());
+  const [foldedGroups, setFoldedGroups] = useFolds();
   const {tracks, bands} = layoutColumns(columns, db.database?.schema.propertyGroups, foldedGroups);
   // Right-clicking a column header opens its quick-actions ColumnContextMenu;
   // the trailing "Edit property…" item opens that column's PropertyMenu at the
@@ -617,6 +619,16 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     },
   };
 
+  // On paper a wide row prints as a record, with each group's name above its first value.
+  // Where a value of no group follows a group, a line shows how far each group goes.
+  const printing = usePrinting();
+  const lined = bands.some((band, i) => i > 0 && !band.group);
+  const headings = printing && bands.length > 0
+    ? {lined, names: new Map(bands.flatMap(({group, span}, i) => {
+      const at = bands.slice(0, i).reduce((sum, band) => sum + band.span, 0);
+      return group ? tracks.slice(at, lined ? at + span : at + 1).map(({key}, n): [string, string] => [key, n ? '' : group.name]) : [];
+    }))}
+    : undefined;
   const colSpan = tracks.length + 2;
   // A column joins the group it is dropped in, and leaves its own anywhere else.
   const dropColumn = (target: ColumnTarget): void => {
@@ -663,7 +675,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   return (
     <div>
       {selected.size > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm">
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm print:hidden">
           <span className="font-medium">{t('database.table.selected', {count: selected.size})}</span>
           {bulkSetProps.length > 0 && (
             <DropdownMenu>
@@ -704,7 +716,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
         </div>
       )}
       {groups && groups.length > 0 && (
-        <div className="mb-2 flex justify-end">
+        <div className="mb-2 flex justify-end print:hidden">
           <button
             onClick={() => setCollapsed(setAllGroupsCollapsed(groups, !allCollapsed, collapseEmpty))}
             className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
@@ -722,7 +734,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
         onScroll={(e) => setHScrolled(e.currentTarget.scrollLeft > 0)}
         {...tapMenus}
       >
-        <table ref={table} className="w-full border-collapse text-sm">
+        <table ref={table} className="ob-db-table w-full border-collapse text-sm">
           <thead>
             {bands.length > 0 && (
               <ColumnGroupRow
@@ -743,7 +755,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleAll}
-                    className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                    className="h-3.5 w-3.5 cursor-pointer accent-primary print:hidden"
                     aria-label={t('database.table.selectAll')}
                   />
                   {t('database.options.name')}
@@ -850,7 +862,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   </tr>
                   {!isCollapsed &&
                   group.rows.map((row) => (
-                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
+                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
                   {!isCollapsed && (
                     <NewRowRow
@@ -870,7 +882,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           ) : (
             <tbody>
               {treeRows.map((node) => (
-                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
+                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
@@ -880,7 +892,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
             </tbody>
           )}
 
-          {db.visibleRows.length > 0 && <tfoot>
+          {db.visibleRows.length > 0 && <tfoot className={hasSummaries ? undefined : 'print:hidden'}>
             <tr className="border-t border-border text-xs">
               <td className="sticky left-0 z-sticky border-r border-border bg-background align-middle">
                 <SummaryPicker
@@ -890,7 +902,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                 />
               </td>
               {tracks.map(({key, property}) => (
-                <td key={key} className="align-middle">
+                <td key={key} data-label={property?.name} className="align-middle">
                   {property && <SummaryPicker
                     current={summaryOf(property.id)}
                     display={summarizeColumn(db.visibleRows, property, summaryOf(property.id), db.rollupProperties, db.rollupRows)}
@@ -935,7 +947,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
   const groupProp = !groupByParent && view.groupByPropertyId ? schema.find((p) => p.id === view.groupByPropertyId) : undefined;
   const collapseEmpty = view.collapseEmptyGroups ?? true;
   useRelationGroupTitles(groupProp);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -992,7 +1004,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
       )}
       <button
         onClick={() => void db.addRow()}
-        className="flex w-full items-center gap-1 px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        className="flex w-full items-center gap-1 px-3 py-1.5 text-sm text-muted-foreground print:hidden transition-colors hover:bg-hover hover:text-foreground"
       >
         <Plus className="h-4 w-4" /> {t('database.empty.addRow')}
       </button>
@@ -1248,7 +1260,7 @@ export const Toolbar: React.FC<{
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
   return (
     <div
-      className={cn('mb-2 flex items-center gap-2 overflow-x-auto max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
+      className={cn('mb-2 flex items-center gap-2 overflow-x-auto print:hidden max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
       data-database-toolbar
     >
       {/* Below `sm`, both clusters stay on one horizontally scrollable line so
@@ -1709,7 +1721,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               defaultValue={db.database.name ?? ''}
               onBlur={(e) => e.target.value !== (db.database?.name ?? '') && void db.renameDatabase(e.target.value)}
               placeholder={t('database.table.untitled')}
-              className="mb-2 w-full bg-transparent text-base font-semibold outline-hidden placeholder:text-placeholder-foreground"
+              className="ob-db-title mb-2 w-full bg-transparent text-base font-semibold outline-hidden placeholder:text-placeholder-foreground"
             />
           )}
           <Toolbar
@@ -1724,7 +1736,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
           />
           {rowAware && (
             <>
-              <div className="flex flex-wrap items-center gap-x-3">
+              <div className="flex flex-wrap items-center gap-x-3 print:hidden">
                 <FilterChips db={db} view={view} onEdit={() => setChipEditor('filter')} />
                 <SortChips db={db} view={view} onEdit={() => setChipEditor('sort')} />
                 <GroupChips db={db} view={view} onEdit={() => setChipEditor('group')} />

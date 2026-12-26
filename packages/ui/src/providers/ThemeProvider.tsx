@@ -1,4 +1,5 @@
 import React from 'react';
+import {flushSync} from 'react-dom';
 import {
   applyAppearance,
   composeAppearance,
@@ -20,7 +21,9 @@ import slashMenu from '@/lib/slashMenu.css?raw';
 import touchControls from '@/lib/touchControls.css?raw';
 import sidebarColours from '@/lib/sidebarColours.css?raw';
 import tableCells from '@/lib/tableCells.css?raw';
+import print from '@/lib/print.css?raw';
 import steppers from '@/lib/steppers.css?raw';
+import {markLongCode, PrintingContext} from '@/lib/printing';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 import {useAppStates} from '@/lib/useAppStates';
@@ -103,7 +106,34 @@ export function ThemeProvider({
   const [colorScheme, setColorScheme] = React.useState<ColorScheme>(getSystemColorScheme);
   const [appearance, setAppearanceState] = React.useState<AppearanceOptions>(readStoredAppearance);
 
-  const resolvedScheme: ColorScheme = mode === 'system' ? colorScheme : mode;
+  // Paper is white, so a dark page prints with its light colours. The sheet is
+  // taken as soon as the event returns, hence flushSync.
+  const [printing, setPrinting] = React.useState(false);
+  React.useEffect(() => {
+    const start = () => {
+      flushSync(() => setPrinting(true));
+      markLongCode(true);
+      window.addEventListener('focus', missed);
+      window.addEventListener('pointerdown', missed);
+    };
+    const end = () => {
+      setPrinting(false);
+      markLongCode(false);
+      window.removeEventListener('focus', missed);
+      window.removeEventListener('pointerdown', missed);
+    };
+    // Some browsers never say that a print has ended.
+    const missed = () => { if (!window.matchMedia('print').matches) end(); };
+    window.addEventListener('beforeprint', start);
+    window.addEventListener('afterprint', end);
+    return () => {
+      end();
+      window.removeEventListener('beforeprint', start);
+      window.removeEventListener('afterprint', end);
+    };
+  }, []);
+
+  const resolvedScheme: ColorScheme = printing ? 'light' : mode === 'system' ? colorScheme : mode;
 
   const able = useAbleAppearance(resolvedScheme);
   const theme = getTheme(appearance.themeId);
@@ -151,13 +181,15 @@ export function ThemeProvider({
   React.useEffect(() => {
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark');
-    if (mode === 'system') {
+    if (printing) {
+      root.classList.add('light');
+    } else if (mode === 'system') {
       setColorScheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       root.classList.add(colorScheme);
     } else {
       root.classList.add(mode);
     }
-  }, [mode, colorScheme]);
+  }, [mode, colorScheme, printing]);
 
   const setAppearance = React.useCallback((patch: Partial<AppearanceOptions>) => {
     setAppearanceState((prev) => {
@@ -194,7 +226,7 @@ export function ThemeProvider({
   // of ours would be the first thing to differ when the browser hydrates them.
   React.useInsertionEffect(() => {
     const sheet = document.createElement('style');
-    sheet.textContent = menuInk + slashMenu + touchControls + sidebarColours + steppers + tableCells;
+    sheet.textContent = menuInk + slashMenu + touchControls + sidebarColours + steppers + tableCells + print;
     document.head.append(sheet);
     return () => sheet.remove();
   }, []);
@@ -202,7 +234,9 @@ export function ThemeProvider({
   return (
     <ThemeProviderContext.Provider {...props} value={value}>
       {able && <style>{ableControls + (able.keepFieldEdges ? mixFields : ableFields)}</style>}
-      <DataSchemeProvider value={appearance.dataColors}>{children}</DataSchemeProvider>
+      <DataSchemeProvider value={appearance.dataColors}>
+        <PrintingContext.Provider value={printing}>{children}</PrintingContext.Provider>
+      </DataSchemeProvider>
     </ThemeProviderContext.Provider>
   );
 }

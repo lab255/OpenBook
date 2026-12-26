@@ -2201,6 +2201,7 @@ export const zh: PartialMessages = {
         tabLabel: '标签页名称',
         addTab: '添加标签页',
         thisBlockCouldnTBeDisplayed: '无法显示此块。',
+        closedNotPrinted: '已收起，因此未打印。请展开后重新打印。',
         changeCalloutIcon: '更改提示图标',
         speakerNote: '演讲者备注',
         resizeLastColumn: '调整最后一列的宽度',
