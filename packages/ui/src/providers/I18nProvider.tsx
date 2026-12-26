@@ -34,7 +34,7 @@ function storedLocale(): Locale {
  * Keep SSR and hydration identical. Mount children only once the choice is
  * known, since direct t() callers don't subscribe to context updates.
  */
-export const I18nProvider: React.FC<React.PropsWithChildren<unknown>> = ({children}) => {
+export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.ReactNode}>> = ({children, fallback = null}) => {
   const [choice, setLocaleState] = useState<Locale | null>(null);
   const locale = choice ?? 'en';
 
@@ -66,7 +66,7 @@ export const I18nProvider: React.FC<React.PropsWithChildren<unknown>> = ({childr
     [locale, changeLocale],
   );
 
-  if (!choice) return null;
+  if (!choice) return fallback;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 

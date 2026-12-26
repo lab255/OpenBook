@@ -32,9 +32,7 @@ export default function AppShell({Component, pageProps}: AppProps) {
         errorComponent={() => <div role="alert">{t('database.publicForm.unavailableDescription')}</div>}
       >
         <ThemeProvider>
-          <I18nProvider>
-            <Component {...pageProps} />
-          </I18nProvider>
+          <Component {...pageProps} />
         </ThemeProvider>
       </ErrorBoundary>
     );

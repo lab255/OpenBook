@@ -253,7 +253,9 @@ test(
 
       anonymousContext = await appContext(browser, instance, instance.anonymousHeaders);
       const visitor = await anonymousContext.newPage();
-      await visitor.goto(fillUrl);
+      const response = await visitor.goto(fillUrl);
+      // Inspect the actual server response before relying on the hydrated DOM.
+      expect(await response?.text()).toContain('data-public-database-form-surface');
       await expect(visitor.locator('[data-public-database-form-surface]')).toBeVisible();
       await expect(visitor.locator('[data-public-form]')).toBeVisible();
       await expect(visitor.getByRole('heading', {name: 'Apply here'})).toBeVisible();
