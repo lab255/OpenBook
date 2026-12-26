@@ -604,14 +604,14 @@ export const BlockEditor: React.FC<{
       if (sourceId === targetId) return;
       if (region === 'left' || region === 'right') {
         dropBeside(doc, sourceId, targetId, region);
-        setLive('Moved into columns');
+        setLive(t('editor.edit.movedIntoColumns'));
       } else {
         const target = findBlock(doc, targetId);
         if (!target) return;
         const parentBlock = parentBlockOf(doc, target.parent);
         const parentId = parentBlock ? blockId(parentBlock) : null;
         moveBlock(doc, sourceId, parentId, region === 'above' ? target.index : target.index + 1);
-        setLive(region === 'above' ? 'Moved above' : 'Moved below');
+        setLive(region === 'above' ? t('editor.edit.movedAbove') : t('editor.edit.movedBelow'));
       }
     },
     [doc],
@@ -689,7 +689,7 @@ export const BlockEditor: React.FC<{
           focus: {row: anchor.row + written.rows - 1, col: anchor.col + written.cols - 1},
         });
       }
-      setLive('Pasted cells');
+      setLive(t('editor.edit.pastedCells'));
       return true;
     },
     [doc, readOnly],
@@ -743,7 +743,7 @@ export const BlockEditor: React.FC<{
     setFileDragOver(false);
     const files = editorFilesFromTransfer(e.dataTransfer);
     if (files.length === 0) {
-      setLive('That file isn’t an image or an HTML file.');
+      setLive(t('editor.edit.thatFileIsnTAnImageHint'));
       return;
     }
     // Drop onto a row → insert after it; otherwise after the caret / at the end.
@@ -766,7 +766,7 @@ export const BlockEditor: React.FC<{
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
       editor.removeSelected();
-      setLive('Deleted');
+      setLive(t('editor.edit.deleted'));
       return;
     }
     if (e.key === 'Escape') {
@@ -776,19 +776,19 @@ export const BlockEditor: React.FC<{
     if (matchShortcut(e, SHORTCUTS.duplicateBlock)) {
       e.preventDefault();
       editor.duplicateSelected();
-      setLive('Duplicated');
+      setLive(t('editor.edit.duplicated'));
       return;
     }
     if (matchShortcut(e, SHORTCUTS.moveBlockUp)) {
       e.preventDefault();
       editor.moveSelected(-1);
-      setLive('Moved up');
+      setLive(t('editor.edit.movedUp'));
       return;
     }
     if (matchShortcut(e, SHORTCUTS.moveBlockDown)) {
       e.preventDefault();
       editor.moveSelected(1);
-      setLive('Moved down');
+      setLive(t('editor.edit.movedDown'));
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -870,7 +870,7 @@ export const BlockEditor: React.FC<{
       // must not splice inline like external single-line HTML does).
       e.clipboardData.setData('application/x-obe-blocks', JSON.stringify({v: 1, blocks}));
       if (cut) editor.removeSelected();
-      setLive(cut ? 'Cut' : 'Copied');
+      setLive(cut ? t('editor.edit.cut') : t('editor.edit.copied'));
     };
     const onCopy = (e: ClipboardEvent): void => onClipboard(e, false);
     const onCut = (e: ClipboardEvent): void => onClipboard(e, true);
@@ -973,9 +973,9 @@ export const BlockEditor: React.FC<{
       // so there Cut degrades to a plain Copy (never mutates — acceptance #4).
       if (cut && !readOnly) {
         clearCellRange(doc, csel.tableId, rect);
-        setLive('Cut');
+        setLive(t('editor.edit.cut'));
       } else {
-        setLive('Copied');
+        setLive(t('editor.edit.copied'));
       }
     };
     const onCopy = (e: ClipboardEvent): void => onClipboard(e, false);
@@ -1026,7 +1026,7 @@ export const BlockEditor: React.FC<{
         if (readOnly) return; // clear disabled on a read-only surface
         e.preventDefault();
         clearCellRange(doc, sel.tableId, normalizeCellRect(sel.anchor, sel.focus));
-        setLive('Cleared cells');
+        setLive(t('editor.edit.clearedCells'));
         return;
       }
       const d = dirs[e.key];
@@ -1351,7 +1351,7 @@ export const BlockEditor: React.FC<{
       ref={rootRef}
       className={['obe-root', fullWidth && 'obe-full', compact && 'obe-compact', readOnly && 'obe-readonly', fileDragOver && 'obe-file-dragover'].filter(Boolean).join(' ')}
       role="region"
-      aria-label={ariaLabel ?? 'Page content'}
+      aria-label={ariaLabel ?? t('editor.edit.pageContent')}
       onKeyDownCapture={onRootKeyDownCapture}
       onPaste={onRootPaste}
       onDragOver={onRootDragOver}
@@ -1722,7 +1722,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Add a block below"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add a block below' : t('editor.edit.addABlockBelow')}
               className="obe-gutter-btn"
               onContextMenu={routeGutterContextMenu}
               onClick={() => {
@@ -1744,7 +1744,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
             </DropdownMenuTrigger>
             <button
               type="button"
-              aria-label="Drag to move, click for actions"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Drag to move, click for actions' : t('editor.edit.dragToMoveClickForActions')}
               aria-haspopup="menu"
               aria-expanded={handleMenu}
               className="obe-gutter-btn obe-handle"
@@ -1843,17 +1843,17 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
 
 /** The "Turn into" choices, shared by the handle menu and the right-click menu. */
 const TURN_OPTIONS: Array<{label: string; type: BlockType; props?: Record<string, unknown>}> = [
-  {label: 'Text', type: 'paragraph'},
-  {label: 'Heading 1', type: 'heading', props: {level: 1}},
-  {label: 'Heading 2', type: 'heading', props: {level: 2}},
-  {label: 'Heading 3', type: 'heading', props: {level: 3}},
-  {label: 'Bulleted list', type: 'list', props: {kind: 'bullet'}},
-  {label: 'Numbered list', type: 'list', props: {kind: 'number'}},
-  {label: 'To-do', type: 'todo'},
-  {label: 'Toggle list', type: 'togglelist'},
-  {label: 'Quote', type: 'quote'},
-  {label: 'Callout', type: 'callout', props: {variant: 'info'}},
-  {label: 'Code', type: 'code'},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Text' : 'slash.text.label', type: 'paragraph'},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Heading 1' : 'slash.h1.label', type: 'heading', props: {level: 1}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Heading 2' : 'slash.h2.label', type: 'heading', props: {level: 2}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Heading 3' : 'slash.h3.label', type: 'heading', props: {level: 3}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Bulleted list' : 'slash.bullet.label', type: 'list', props: {kind: 'bullet'}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Numbered list' : 'slash.number.label', type: 'list', props: {kind: 'number'}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'To-do' : 'slash.todo.label', type: 'todo'},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Toggle list' : 'slash.togglelist.label', type: 'togglelist'},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Quote' : 'slash.quote.label', type: 'quote'},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Callout' : 'slash.callout.label', type: 'callout', props: {variant: 'info'}},
+  {label: __OB_SAFE_EXPORT_VIEWER__ ? 'Code' : 'slash.code.label', type: 'code'},
 ];
 
 /** Block actions shared by the drag-handle menu and the right-click menu.
@@ -1947,11 +1947,11 @@ const BlockMenuItems: React.FC<{
       {isText && (
         <>
           <C.Sub>
-            <C.SubTrigger>Turn into</C.SubTrigger>
+            <C.SubTrigger>{__OB_SAFE_EXPORT_VIEWER__ ? 'Turn into' : t('editor.edit.turnInto')}</C.SubTrigger>
             <C.SubContent className={MENU_WIDTH_SM}>
               {TURN_OPTIONS.map((o) => (
                 <C.Item key={o.label} onSelect={() => ops.turn(o.type, o.props)}>
-                  {o.label}
+                  {__OB_SAFE_EXPORT_VIEWER__ ? o.label : t(o.label as TKey)}
                 </C.Item>
               ))}
             </C.SubContent>
@@ -1961,7 +1961,7 @@ const BlockMenuItems: React.FC<{
       )}
 
       <C.Sub>
-        <C.SubTrigger>Text colour</C.SubTrigger>
+        <C.SubTrigger>{__OB_SAFE_EXPORT_VIEWER__ ? 'Text colour' : t('editor.edit.textColour')}</C.SubTrigger>
         <C.SubContent className={MENU_WIDTH_SM}>
           {COLOR_MENU.map((c) => (
             <C.Item key={c.id ?? 'default'} onSelect={() => ops.setColor('fg', c.id)}>
@@ -1972,7 +1972,7 @@ const BlockMenuItems: React.FC<{
         </C.SubContent>
       </C.Sub>
       <C.Sub>
-        <C.SubTrigger>Background</C.SubTrigger>
+        <C.SubTrigger>{__OB_SAFE_EXPORT_VIEWER__ ? 'Background' : t('editor.edit.background')}</C.SubTrigger>
         <C.SubContent className={MENU_WIDTH_SM}>
           {COLOR_MENU.map((c) => (
             <C.Item key={c.id ?? 'default'} onSelect={() => ops.setColor('bg', c.id)}>
@@ -1984,22 +1984,22 @@ const BlockMenuItems: React.FC<{
       </C.Sub>
 
       <C.Separator />
-      <C.Item onSelect={() => editor.setSelection([id])}>Select block</C.Item>
+      <C.Item onSelect={() => editor.setSelection([id])}>{__OB_SAFE_EXPORT_VIEWER__ ? 'Select block' : t('editor.edit.selectBlock')}</C.Item>
       <C.Item onSelect={ops.duplicate} aria-keyshortcuts={ariaShortcut(SHORTCUTS.duplicateBlock)}>
-        Duplicate
+        {__OB_SAFE_EXPORT_VIEWER__ ? 'Duplicate' : t('menu.block.duplicate')}
         <C.Shortcut combo={SHORTCUTS.duplicateBlock} />
       </C.Item>
       <C.Item onSelect={() => ops.move(-1)} aria-keyshortcuts={ariaShortcut(SHORTCUTS.moveBlockUp)}>
-        Move up
+        {__OB_SAFE_EXPORT_VIEWER__ ? 'Move up' : t('menu.block.moveUp')}
         <C.Shortcut combo={SHORTCUTS.moveBlockUp} />
       </C.Item>
       <C.Item onSelect={() => ops.move(1)} aria-keyshortcuts={ariaShortcut(SHORTCUTS.moveBlockDown)}>
-        Move down
+        {__OB_SAFE_EXPORT_VIEWER__ ? 'Move down' : t('menu.block.moveDown')}
         <C.Shortcut combo={SHORTCUTS.moveBlockDown} />
       </C.Item>
       <C.Separator />
       <C.Item className={MENU_DESTRUCTIVE_CLASS} onSelect={ops.remove} aria-keyshortcuts={ariaShortcut(SHORTCUTS.deleteBlock)}>
-        Delete
+        {__OB_SAFE_EXPORT_VIEWER__ ? 'Delete' : t('common.delete')}
         <C.Shortcut combo={SHORTCUTS.deleteBlock} />
       </C.Item>
     </>
@@ -2084,18 +2084,18 @@ const BlockBulkMenu: React.FC<{editor: BlockEditorController}> = ({editor}) => {
       </C.Item>
       <C.Sub>
         <C.SubTrigger disabled={textIds.length === 0}>
-          {textIds.length < count ? t('menu.block.bulkTurnInto', {count: textIds.length}) : 'Turn into'}
+          {textIds.length < count ? t('menu.block.bulkTurnInto', {count: textIds.length}) : __OB_SAFE_EXPORT_VIEWER__ ? 'Turn into' : t('editor.edit.turnInto')}
         </C.SubTrigger>
         <C.SubContent className={MENU_WIDTH_SM}>
           {TURN_OPTIONS.map((option) => (
             <C.Item key={option.label} onSelect={() => turnAll(option.type, option.props)}>
-              {option.label}
+              {__OB_SAFE_EXPORT_VIEWER__ ? option.label : t(option.label as TKey)}
             </C.Item>
           ))}
         </C.SubContent>
       </C.Sub>
       <C.Sub>
-        <C.SubTrigger>Text colour</C.SubTrigger>
+        <C.SubTrigger>{__OB_SAFE_EXPORT_VIEWER__ ? 'Text colour' : t('editor.edit.textColour')}</C.SubTrigger>
         <C.SubContent className={MENU_WIDTH_SM}>
           {COLOR_MENU.map((color) => (
             <C.Item key={color.id ?? 'default'} onSelect={() => colorAll('fg', color.id)}>
@@ -2106,7 +2106,7 @@ const BlockBulkMenu: React.FC<{editor: BlockEditorController}> = ({editor}) => {
         </C.SubContent>
       </C.Sub>
       <C.Sub>
-        <C.SubTrigger>Background</C.SubTrigger>
+        <C.SubTrigger>{__OB_SAFE_EXPORT_VIEWER__ ? 'Background' : t('editor.edit.background')}</C.SubTrigger>
         <C.SubContent className={MENU_WIDTH_SM}>
           {COLOR_MENU.map((color) => (
             <C.Item key={color.id ?? 'default'} onSelect={() => colorAll('bg', color.id)}>
@@ -2189,18 +2189,18 @@ const GroupView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
           <KitInlineText
             className="obe-group-name"
             value={name}
-            placeholder="Section"
+            placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Section' : t('editor.edit.section')}
             readOnly={editor.readOnly}
-            ariaLabel="Section name"
+            ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Section name' : t('editor.edit.sectionName')}
             onCommit={(v) => set('name', v)}
           />
           <span className="obe-group-spacer" />
           <button
             type="button"
             className={`obe-group-btn${sync ? ' obe-group-btn-on' : ''}`}
-            aria-label={sync ? `Synced across pages as ${sync}` : 'Sync this section across pages'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? sync ? `Synced across pages as ${sync}` : 'Sync this section across pages' : sync ? t('editor.edit.syncedAcrossPagesAsName', {name: sync}) : t('editor.edit.syncThisSectionAcrossPages')}
             aria-pressed={Boolean(sync)}
-            title={sync ? `Synced across pages as “${sync}”` : 'Sync across pages'}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? sync ? `Synced across pages as “${sync}”` : 'Sync across pages' : sync ? t('editor.edit.syncedAcrossPagesAsNameHint', {name: sync}) : t('editor.edit.syncAcrossPages')}
             disabled={editor.readOnly}
             onClick={() => set('sync', sync ? '' : name.trim() || 'group')}
           >
@@ -2209,9 +2209,9 @@ const GroupView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
           <button
             type="button"
             className={`obe-group-btn${locked ? ' obe-group-btn-on' : ''}`}
-            aria-label={locked ? 'Unlock section' : 'Lock section'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? locked ? 'Unlock section' : 'Lock section' : locked ? t('editor.edit.unlockSection') : t('editor.edit.lockSection')}
             aria-pressed={locked}
-            title={locked ? 'Unlock section' : 'Lock section'}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? locked ? 'Unlock section' : 'Lock section' : locked ? t('editor.edit.unlockSection') : t('editor.edit.lockSection')}
             disabled={editor.readOnly}
             onClick={() => set('locked', !ownLocked)}
           >
@@ -2263,11 +2263,11 @@ const ToggleListView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shar
 const CompletionBadge: React.FC<{stat: CompletionStat}> = ({stat}) => {
   if (stat.total === 0) return null;
   return stat.complete ? (
-    <span className="obe-cnt-badge obe-cnt-done" aria-label="Complete">
+    <span className="obe-cnt-badge obe-cnt-done" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Complete' : t('editor.edit.complete')}>
       <Check className="h-3 w-3" />
     </span>
   ) : (
-    <span className="obe-cnt-badge" aria-label={`${stat.done} of ${stat.total} complete`}>
+    <span className="obe-cnt-badge" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${stat.done} of ${stat.total} complete` : t('editor.edit.doneOfTotalComplete', {done: stat.done, total: stat.total})}>
       {stat.done}/{stat.total}
     </span>
   );
@@ -2311,7 +2311,7 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
   return (
     <section className="obe-cnt obe-tabs" data-kit-name={blockProp<string>(block, 'name') || undefined}>
       <header className="obe-cnt-head" contentEditable={false}>
-        <div className="obe-tabs-strip" role="tablist" aria-label="Tabs">
+        <div className="obe-tabs-strip" role="tablist" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Tabs' : t('editor.edit.tabs')}>
           {(__OB_SAFE_EXPORT_VIEWER__ ? tabs : visibleBlocks(tabs)).map((tab, i) => {
             const locked = gated && !reachable(i);
             return (
@@ -2327,9 +2327,9 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
                 <KitInlineText
                   className="obe-tab-label"
                   value={blockProp<string>(tab, 'label') ?? ''}
-                  placeholder={`Tab ${i + 1}`}
+                  placeholder={__OB_SAFE_EXPORT_VIEWER__ ? `Tab ${i + 1}` : t('editor.edit.tabNumber', {number: i + 1})}
                   readOnly={editor.readOnly || i !== active}
-                  ariaLabel="Tab label"
+                  ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Tab label' : t('editor.edit.tabLabel')}
                   onCommit={(v) => doc.transact(() => setBlockProp(tab, 'label', v), 'local')}
                 />
                 <CompletionBadge stat={stats[i]} />
@@ -2338,7 +2338,7 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
             );
           })}
           {!editor.readOnly && (
-            <button type="button" className="obe-cnt-add" aria-label="Add tab" title="Add tab" onClick={addTab}>
+            <button type="button" className="obe-cnt-add" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add tab' : t('editor.edit.addTab')} title={__OB_SAFE_EXPORT_VIEWER__ ? 'Add tab' : t('editor.edit.addTab')} onClick={addTab}>
               <Plus className="h-3.5 w-3.5" />
             </button>
           )}
@@ -2347,9 +2347,9 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
           <button
             type="button"
             className={`obe-group-btn${gated ? ' obe-group-btn-on' : ''}`}
-            aria-label={gated ? 'Gating on — later tabs lock until earlier complete' : 'Gate tabs (wizard)'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? gated ? 'Gating on — later tabs lock until earlier complete' : 'Gate tabs (wizard)' : gated ? t('editor.edit.gatingOnLaterTabsLockUntil') : t('editor.edit.gateTabsWizard')}
             aria-pressed={gated}
-            title={gated ? 'Gating on (wizard)' : 'Gate: lock later tabs until earlier complete'}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? gated ? 'Gating on (wizard)' : 'Gate: lock later tabs until earlier complete' : gated ? t('editor.edit.gatingOnWizard') : t('editor.edit.gateLockLaterTabsUntilEarlier')}
             onClick={() => set('gated', !gated)}
           >
             <Lock className="h-3.5 w-3.5" />
@@ -2445,9 +2445,9 @@ const AccordionView: React.FC<RowShared & {block: BlockMap}> = ({block, ...share
           <button
             type="button"
             className={`obe-group-btn${gated ? ' obe-group-btn-on' : ''}`}
-            aria-label={gated ? 'Gating on — later sections lock until earlier complete' : 'Gate sections (wizard)'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? gated ? 'Gating on — later sections lock until earlier complete' : 'Gate sections (wizard)' : gated ? t('editor.edit.gatingOnLaterSectionsLockUntil') : t('editor.edit.gateSectionsWizard')}
             aria-pressed={gated}
-            title={gated ? 'Gating on (wizard)' : 'Gate: lock later sections until earlier complete'}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? gated ? 'Gating on (wizard)' : 'Gate: lock later sections until earlier complete' : gated ? t('editor.edit.gatingOnWizard') : t('editor.edit.gateLockLaterSectionsUntilEarlier')}
             onClick={() => set('gated', !gated)}
           >
             <Lock className="h-3.5 w-3.5" />
@@ -2479,7 +2479,7 @@ class BlockErrorBoundary extends React.Component<{children: React.ReactNode}, {f
     if (this.state.failed) {
       return (
         <div className="obe-unknown" contentEditable={false}>
-          This block couldn’t be displayed.
+          {__OB_SAFE_EXPORT_VIEWER__ ? 'This block couldn’t be displayed.' : t('editor.edit.thisBlockCouldnTBeDisplayed')}
         </div>
       );
     }
@@ -2528,7 +2528,7 @@ const BlockBody: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
 
   switch (type) {
   case 'divider':
-    return <hr className="obe-divider" aria-label="Divider" />;
+    return <hr className="obe-divider" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Divider' : t('slash.divider.label')} />;
 
   case 'columns':
     return <ColumnsView block={block} {...shared} />;
@@ -2558,7 +2558,7 @@ const BlockBody: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
             className="obe-todo-box"
             checked={checked}
             disabled={textEditor.readOnly}
-            aria-label={checked ? 'Mark as not done' : 'Mark as done'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? checked ? 'Mark as not done' : 'Mark as done' : checked ? t('editor.edit.markAsNotDone') : t('editor.edit.markAsDone')}
             onChange={() => editor.doc.transact(() => setBlockProp(block, 'checked', !checked), 'local')}
           />
           {checked && <Check className="obe-todo-tick" aria-hidden strokeWidth={3} />}
@@ -2597,7 +2597,7 @@ const BlockBody: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
         <span contentEditable={false}>
           {textEditor.readOnly
             ? <span className="obe-callout-icon" aria-hidden><PageIcon value={icon} fallback="💡" /></span>
-            : <IconPicker value={icon} onPick={(v) => editor.doc.transact(() => setBlockProp(block, 'icon', v), 'local')} className="obe-callout-icon" ariaLabel="Change callout icon" fallback="💡" />}
+            : <IconPicker value={icon} onPick={(v) => editor.doc.transact(() => setBlockProp(block, 'icon', v), 'local')} className="obe-callout-icon" ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Change callout icon' : t('editor.edit.changeCalloutIcon')} fallback="💡" />}
         </span>
         <TextBlockView block={block} editor={textEditor} ui={ui} />
       </div>
@@ -2626,7 +2626,7 @@ const BlockBody: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
     return (
       <div className="obe-notes" data-block-kind="notes">
         <span className="obe-notes-tag" contentEditable={false}>
-          <EyeOff className="h-3 w-3" /> Speaker note
+          <EyeOff className="h-3 w-3" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Speaker note' : ` ${t('editor.edit.speakerNote')}`}
         </span>
         <TextBlockView block={block} editor={textEditor} ui={ui} />
       </div>
@@ -2769,7 +2769,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
   };
 
   return (
-    <div ref={wrapRef} className="obe-columns" data-cols={cols.length} role="group" aria-label={`${cols.length} columns`}>
+    <div ref={wrapRef} className="obe-columns" data-cols={cols.length} role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${cols.length} columns` : t('editor.edit.countColumns', {count: cols.length})}>
       {(__OB_SAFE_EXPORT_VIEWER__ ? cols : visibleBlocks(cols)).map((col, i) => (
         <React.Fragment key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(col) : blockRenderKey(col)}>
           <div className="obe-column" style={{gridColumn: `span ${spans[i]}`}} data-block-row={blockId(col)}>
@@ -2778,7 +2778,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
                 className="obe-col-divider"
                 role="separator"
                 aria-orientation="vertical"
-                aria-label={`Resize columns ${i} and ${i + 1}`}
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Resize columns ${i} and ${i + 1}` : t('editor.edit.resizeColumnsFirstAndSecond', {first: i, second: i + 1})}
                 aria-valuemin={i}
                 aria-valuemax={COLUMN_GRID_UNITS - (cols.length - i)}
                 aria-valuenow={boundaryAt(i - 1)}
@@ -2794,7 +2794,7 @@ const ColumnsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}
                 className="obe-col-divider obe-col-divider-trailing"
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize last column"
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Resize last column' : t('editor.edit.resizeLastColumn')}
                 aria-valuemin={1}
                 aria-valuemax={COLUMN_GRID_UNITS - (cols.length - 1)}
                 aria-valuenow={spans[i]}
@@ -3547,7 +3547,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
                     return (
                       <td key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(cell) : blockRenderKey(cell)} className={tdDropClass || undefined}>
                         <div className="obe-unknown" contentEditable={false}>
-                          Unsupported cell
+                          {__OB_SAFE_EXPORT_VIEWER__ ? 'Unsupported cell' : t('editor.edit.unsupportedCell')}
                         </div>
                       </td>
                     );
@@ -3602,7 +3602,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
           <button
             type="button"
             className="obe-table-add obe-table-add-row"
-            aria-label="Add row"
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add row' : t('editor.edit.addRow')}
             onClick={() => tableInsertRow(editor.doc, id, rows.length)}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />
@@ -3610,7 +3610,7 @@ const TableView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
           <button
             type="button"
             className="obe-table-add obe-table-add-col"
-            aria-label="Add column"
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add column' : t('database.options.addColumn')}
             onClick={() => tableInsertColumn(editor.doc, id, cols)}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />

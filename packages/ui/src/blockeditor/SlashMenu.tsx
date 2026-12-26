@@ -426,7 +426,7 @@ export const SlashMenu: React.FC<{
       data-placement={pos?.placement}
       style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="listbox"
-      aria-label="Insert a block"
+      aria-label={t('editor.edit.insertABlock')}
     >
       {items.map((item, i) => {
         const newGroup = item.group !== items[i - 1]?.group;

@@ -1867,6 +1867,215 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {edit: {
+      addABlockBelow: string;
+      dragToMoveClickForActions: string;
+      turnInto: string;
+      textColour: string;
+      background: string;
+      selectBlock: string;
+      section: string;
+      sectionName: string;
+      complete: string;
+      tabs: string;
+      tabLabel: string;
+      addTab: string;
+      thisBlockCouldnTBeDisplayed: string;
+      changeCalloutIcon: string;
+      speakerNote: string;
+      resizeLastColumn: string;
+      unsupportedCell: string;
+      addRow: string;
+      hideCode: string;
+      wrapCode: string;
+      live: string;
+      chooseCodeLanguage: string;
+      searchLanguages: string;
+      noLanguagesFound: string;
+      copyCode: string;
+      runCode: string;
+      codeHiddenClickToShow: string;
+      outputName: string;
+      fileName: string;
+      theSymbolLaterBlocksChartsAnd: string;
+      nameItOpenbookJsonToMake: string;
+      evaluateOverTheDocumentSInputs: string;
+      loadingImage: string;
+      loadingImageHint: string;
+      clickToUploadOrPasteDrop: string;
+      chooseAnImageFile: string;
+      imageActions: string;
+      dragToResize: string;
+      altTextDescribeTheImageFor: string;
+      altText: string;
+      addACaption: string;
+      imageCaption: string;
+      image: string;
+      imageUnavailable: string;
+      imageFailedToLoadChooseAnother: string;
+      uploadAnImage: string;
+      imageFailedToLoad: string;
+      addAnImage: string;
+      resizeImage: string;
+      resizeImageFromLeft: string;
+      thatFileIsnTAnImage: string;
+      textFormatting: string;
+      link: string;
+      addLink: string;
+      colourHighlight: string;
+      textColourAndHighlight: string;
+      colours: string;
+      defaultTextColour: string;
+      highlight: string;
+      noHighlight: string;
+      insertAMention: string;
+      insertABlock: string;
+      formulaSource: string;
+      boldB: string;
+      italicI: string;
+      underlineU: string;
+      strikethroughS: string;
+      codeE: string;
+      movedIntoColumns: string;
+      movedAbove: string;
+      movedBelow: string;
+      pastedCells: string;
+      thatFileIsnTAnImageHint: string;
+      deleted: string;
+      duplicated: string;
+      movedUp: string;
+      movedDown: string;
+      cut: string;
+      copied: string;
+      clearedCells: string;
+      pageContent: string;
+      syncThisSectionAcrossPages: string;
+      syncAcrossPages: string;
+      unlockSection: string;
+      lockSection: string;
+      gatingOnLaterTabsLockUntil: string;
+      gateTabsWizard: string;
+      gatingOnWizard: string;
+      gateLockLaterTabsUntilEarlier: string;
+      gatingOnLaterSectionsLockUntil: string;
+      gateSectionsWizard: string;
+      gateLockLaterSectionsUntilEarlier: string;
+      markAsNotDone: string;
+      markAsDone: string;
+      syncedAcrossPagesAsName: string;
+      syncedAcrossPagesAsNameHint: string;
+      doneOfTotalComplete: string;
+      countColumns: string;
+      resizeColumnsFirstAndSecond: string;
+      tabNumber: string;
+      textColourHint: string;
+      highlightColour: string;
+    }} : {
+      edit: {
+        addABlockBelow: 'Add a block below',
+        dragToMoveClickForActions: 'Drag to move, click for actions',
+        turnInto: 'Turn into',
+        textColour: 'Text colour',
+        background: 'Background',
+        selectBlock: 'Select block',
+        section: 'Section',
+        sectionName: 'Section name',
+        complete: 'Complete',
+        tabs: 'Tabs',
+        tabLabel: 'Tab label',
+        addTab: 'Add tab',
+        thisBlockCouldnTBeDisplayed: 'This block couldn’t be displayed.',
+        changeCalloutIcon: 'Change callout icon',
+        speakerNote: 'Speaker note',
+        resizeLastColumn: 'Resize last column',
+        unsupportedCell: 'Unsupported cell',
+        addRow: 'Add row',
+        hideCode: 'Hide code',
+        wrapCode: 'Wrap code',
+        live: 'Live',
+        chooseCodeLanguage: 'Choose code language',
+        searchLanguages: 'Search languages…',
+        noLanguagesFound: 'No languages found.',
+        copyCode: 'Copy code',
+        runCode: 'Run code',
+        codeHiddenClickToShow: 'Code hidden — click to show',
+        outputName: 'Output name',
+        fileName: 'File name',
+        theSymbolLaterBlocksChartsAnd: 'The symbol later blocks, charts and formulas reference.',
+        nameItOpenbookJsonToMake: 'Name it openbook.json to make the page an exportable plugin.',
+        evaluateOverTheDocumentSInputs: 'Evaluate over the document\'s inputs and publish the result.',
+        loadingImage: 'Loading image…',
+        loadingImageHint: 'Loading image',
+        clickToUploadOrPasteDrop: 'Click to upload, or paste / drop an image',
+        chooseAnImageFile: 'Choose an image file',
+        imageActions: 'Image actions',
+        dragToResize: 'Drag to resize',
+        altTextDescribeTheImageFor: 'Alt text (describe the image for accessibility)',
+        altText: 'Alt text',
+        addACaption: 'Add a caption…',
+        imageCaption: 'Image caption',
+        image: 'Image',
+        imageUnavailable: 'Image unavailable',
+        imageFailedToLoadChooseAnother: 'Image failed to load — choose another',
+        uploadAnImage: 'Upload an image',
+        imageFailedToLoad: 'Image failed to load',
+        addAnImage: 'Add an image',
+        resizeImage: 'Resize image',
+        resizeImageFromLeft: 'Resize image from left',
+        thatFileIsnTAnImage: 'That file isn’t an image.',
+        textFormatting: 'Text formatting',
+        link: 'Link',
+        addLink: 'Add link',
+        colourHighlight: 'Colour & highlight',
+        textColourAndHighlight: 'Text colour and highlight',
+        colours: 'Colours',
+        defaultTextColour: 'Default text colour',
+        highlight: 'Highlight',
+        noHighlight: 'No highlight',
+        insertAMention: 'Insert a mention',
+        insertABlock: 'Insert a block',
+        formulaSource: 'Formula source',
+        boldB: 'Bold (⌘B)',
+        italicI: 'Italic (⌘I)',
+        underlineU: 'Underline (⌘U)',
+        strikethroughS: 'Strikethrough (⌘⇧S)',
+        codeE: 'Code (⌘E)',
+        movedIntoColumns: 'Moved into columns',
+        movedAbove: 'Moved above',
+        movedBelow: 'Moved below',
+        pastedCells: 'Pasted cells',
+        thatFileIsnTAnImageHint: 'That file isn’t an image or an HTML file.',
+        deleted: 'Deleted',
+        duplicated: 'Duplicated',
+        movedUp: 'Moved up',
+        movedDown: 'Moved down',
+        cut: 'Cut',
+        copied: 'Copied',
+        clearedCells: 'Cleared cells',
+        pageContent: 'Page content',
+        syncThisSectionAcrossPages: 'Sync this section across pages',
+        syncAcrossPages: 'Sync across pages',
+        unlockSection: 'Unlock section',
+        lockSection: 'Lock section',
+        gatingOnLaterTabsLockUntil: 'Gating on — later tabs lock until earlier complete',
+        gateTabsWizard: 'Gate tabs (wizard)',
+        gatingOnWizard: 'Gating on (wizard)',
+        gateLockLaterTabsUntilEarlier: 'Gate: lock later tabs until earlier complete',
+        gatingOnLaterSectionsLockUntil: 'Gating on — later sections lock until earlier complete',
+        gateSectionsWizard: 'Gate sections (wizard)',
+        gateLockLaterSectionsUntilEarlier: 'Gate: lock later sections until earlier complete',
+        markAsNotDone: 'Mark as not done',
+        markAsDone: 'Mark as done',
+        syncedAcrossPagesAsName: 'Synced across pages as {name}',
+        syncedAcrossPagesAsNameHint: 'Synced across pages as “{name}”',
+        doneOfTotalComplete: '{done} of {total} complete',
+        countColumns: '{count} columns',
+        resizeColumnsFirstAndSecond: 'Resize columns {first} and {second}',
+        tabNumber: 'Tab {number}',
+        textColourHint: 'Text {colour}',
+        highlightColour: 'Highlight {colour}',
+      },
+    }),
     drag: {
       // Multi-block drag requires count > 1, so no singular form is needed.
       blockCount: '{count} blocks',

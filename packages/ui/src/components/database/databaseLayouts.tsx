@@ -74,7 +74,7 @@ export const groupGlyph = (group: RowGroup, prop: DatabaseProperty | undefined, 
 export const groupHeading = (group: RowGroup, prop: DatabaseProperty | undefined): string =>
   group.key === '__all__' ? t('database.board.all')
     : group.key === '__none__' ? t(group.label === 'No parent' ? 'database.board.noParent' : 'database.board.empty')
-    : prop?.type === 'relation' ? pageLinks.label(group.key) : group.label;
+      : prop?.type === 'relation' ? pageLinks.label(group.key) : group.label;
 
 /**
  * Whether a group reads as collapsed. Empty groups fold by default (the view's

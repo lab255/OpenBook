@@ -6,6 +6,7 @@ import {useCachedCell} from './kit/useCachedEval';
 import {ConfigField, ConfigInput, KitFrame, kitSet} from './kit/KitFrame';
 import {varNameFromLabel} from './kit/options';
 import {registerCustomBlock, type CustomBlockProps} from './registry';
+import {t} from '@/i18n';
 
 /**
  * Reactive blocks for the block editor: a named **slider** input and a live
@@ -78,7 +79,7 @@ const FormulaBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         className="obe-formula-src"
         value={source}
         placeholder="x * 2 + 1"
-        aria-label="Formula source"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Formula source' : t('editor.edit.formulaSource')}
         readOnly={editor.readOnly}
         spellCheck={false}
         onChange={(e) => editor.doc.transact(() => setBlockProp(block, 'source', e.target.value), 'local')}
