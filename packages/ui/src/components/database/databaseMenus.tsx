@@ -793,6 +793,7 @@ export const PropertyMenu = React.forwardRef<
           aria-label={translate('database.options.propertyName')}
         />
         <Select inputSize="sm"
+          aria-label={translate('database.options.propertyType')}
           value={property.type}
           onChange={(e) => void db.updateProperty(property.id, {type: e.target.value as DatabasePropertyType})}
           className="w-full"
