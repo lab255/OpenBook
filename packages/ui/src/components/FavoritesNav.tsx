@@ -77,7 +77,6 @@ export default function FavoritesNav() {
                   >
                     <IconButton
                       size="inline"
-                      className="ob-hit"
                       aria-label={t('menu.unfavorite')}
                       title={t('menu.unfavorite')}
                       onClick={() => toggleFavorite(page.id)}
