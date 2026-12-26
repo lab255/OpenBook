@@ -100,12 +100,23 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - Tags, relations, dependencies, files, status, dates, formulas, people, links and text stay on one line and scroll sideways inside the cell, so a row stays 33px high (37px with an image). Other types already fit.
 - When the table has room, columns are as wide as before. When it doesn't, none is wider than its minimum just to fit one long value.
 - The last 12px of a cell fades into the cell's own colour, so a long value never looks complete. A value that fits ends before the fade. The fade is a still overlay, and there is no scrollbar.
-- A cell scrolls only while the pointer rests on it (60ms, and only if its value is cut off) or it has focus, and goes back to its start afterwards. On a touch screen every cell of the rows in view scrolls, once the page comes to rest. A browser tracks every scroller on every frame, which made 300 rows of them far slower to scroll. In print every value wraps and shows in full, without a fade.
+- A cell scrolls only while the pointer rests on it (60ms, and only if its value is cut off) or it has focus, and goes back to its start afterwards. On a touch screen every cell of the rows in view scrolls, once the page comes to rest. A browser tracks every scroller on every frame, which made 300 rows of them far slower to scroll.
 - Once a cell reaches its end, the next swipe or wheel turn moves the table. Vertical scrolling always moves the page.
 - Arrow keys scroll the focused cell. Text scrolls with its caret and returns to its start when you leave it.
 - "+" and "Open" stay at the cell's right edge, and values pass beneath them.
 - On touch, a cell's menu opens on the tap, not the press. It used to open under a finger that was starting to scroll.
 - Wrap cells, in View options, brings wrapping back for one view. It is saved as `wrapCells`, an optional field.
+
+## Printing a page
+
+`lib/print.css` is app-only. Exports and the viewer keep print rules of their own.
+
+- The document alone prints, on as many sheets as it needs. The app around it, and controls for editing, don't.
+- Paper is white, so a dark page prints with its light theme. `ThemeProvider` switches for the length of the print.
+- Code, images, callouts, quotes and table rows move to the next sheet whole when they fit on one. A heading or a table's title stays with what follows.
+- A table's heading row repeats on every sheet. Every value wraps and shows in full, without a fade.
+- A database table prints as a table up to 8 columns upright, or 12 on its side (A4). With more, each row prints as a record: its name, then every value under its column's name. Smaller type or turned sheets would be harder to read, or go against the paper someone chose.
+- What is closed on screen, such as a toggle, a tab or a group, prints closed.
 
 ## Toasts, trash and dialogs
 

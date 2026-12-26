@@ -21,6 +21,10 @@ const KINDS: Partial<Record<DatabasePropertyType, 'values' | 'text' | 'link' | '
   date: 'date',
 };
 
+/** The value of a text field. A field can't wrap, so on paper this prints in its place (see lib/print.css). */
+export const printedText = (type: DatabasePropertyType, value: unknown): string | undefined =>
+  (KINDS[type] === 'text' || KINDS[type] === 'link') && value != null ? String(value) : undefined;
+
 /** Back to the start of the value, unless the cell is being edited. */
 const rewind = (e: React.PointerEvent): void => {
   if (e.pointerType === 'mouse' && !e.currentTarget.contains(document.activeElement)) e.currentTarget.scrollLeft = 0;
@@ -30,14 +34,13 @@ const rewind = (e: React.PointerEvent): void => {
 const REST = 60;
 
 /** Keeps a table cell on one line and scrolls it sideways. lib/tableCells.css has the look. */
-export const CellLine: React.FC<{type: DatabasePropertyType; value?: unknown; children: React.ReactNode}> = ({type, value, children}) => {
+export const CellLine: React.FC<{type: DatabasePropertyType; children: React.ReactNode}> = ({type, children}) => {
   const kind = KINDS[type];
   const resting = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(resting.current), []);
   if (!kind) return <>{children}</>;
   return (
-    // A text field can't wrap, so on paper its value is printed in its place.
-    <div className="ob-cell-line" data-cell={kind} data-text={(kind === 'text' || kind === 'link') && value != null ? String(value) : undefined}>
+    <div className="ob-cell-line" data-cell={kind}>
       <div
         className="ob-cell-scroll"
         onPointerEnter={(e) => {

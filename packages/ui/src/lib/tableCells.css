@@ -96,32 +96,3 @@ html.ob-app .ob-cell-line:has(> .ob-cell-scroll > button:focus-visible)::after {
   background-repeat: no-repeat;
   background-size: var(--ob-cell-fade) 100%;
 }
-
-/* Paper can't scroll, so values wrap and show in full. */
-@media print {
-  html.ob-app .ob-cell-line { --ob-cell-pin: 0px !important; }
-  html.ob-app .ob-cell-line::after { content: none; }
-  html.ob-app .ob-cell-scroll { overflow: visible; }
-  html.ob-app .ob-cell-scroll > * {
-    width: auto;
-    padding-right: 0.5rem;
-    flex-wrap: wrap;
-  }
-  html.ob-app .ob-cell-scroll :not(input) {
-    max-width: 100%;
-    flex-shrink: 1;
-    overflow: visible;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  html.ob-app .ob-cell-scroll > div > :is(button, a):last-child,
-  html.ob-app .ob-cell-line[data-text] > .ob-cell-scroll { display: none; }
-  html.ob-app .ob-cell-line[data-text]::before {
-    content: attr(data-text);
-    width: auto;
-    padding: 0.25rem 0.5rem;
-    font-size: var(--text-sm);
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-}

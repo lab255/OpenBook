@@ -1,0 +1,136 @@
+/* App-only. How a page prints: the document on white paper, on as many sheets as
+   it needs. Controls with a class of their own say `print:hidden` instead. */
+@media print {
+  /* The app fills the window and each part scrolls. Paper needs all of it laid out. */
+  html.ob-app, html.ob-app body, html.ob-app #__next, html.ob-app #root,
+  html.ob-app :is(.ob-app-root, .ob-desk-row, .ob-desk, .ob-sheet, main),
+  html.ob-app main :is(section, [data-radix-scroll-area-viewport], div:has(> [data-radix-scroll-area-viewport])) {
+    display: block;
+    height: auto;
+    min-height: 0;
+    overflow: visible !important;
+  }
+  html.ob-app :is(.ob-app-root, .ob-desk, .ob-sheet) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  /* Menus and dialogs open outside the app's root. */
+  html.ob-app body > :not(#__next, #root) { display: none !important; }
+  html.ob-app *, html.ob-app ::before, html.ob-app ::after { transition: none !important; animation: none !important; }
+
+  /* The paper has margins of its own. */
+  html.ob-app .obe-editor-pane { --obe-gutter-room: 0px; padding-bottom: 0; }
+  html.ob-app .obe-editor-pane > div,
+  html.ob-app .obe-editor-pane > div > div { padding-inline: 0; }
+  html.ob-app .obe-editor-wrap { min-height: 0; }
+  html.ob-app .obe-root { max-width: none; padding: 0; }
+  html.ob-app .ob-page-title { height: auto !important; field-sizing: content; }
+
+  /* Lists and boards that scroll on their own, such as a transcript. */
+  html.ob-app main .overflow-x-auto { flex-wrap: wrap; overflow: visible; }
+  html.ob-app main :is(.overflow-y-auto, .obe-meeting-transcript) { max-height: none; overflow: visible; }
+
+  /* Editing controls and hints. */
+  html.ob-app .print\:hidden,
+  html.ob-app :is(.obe-gutter, .obe-shared-gutter, .obe-media-bar, .obe-kit-gear, .obe-image-resize, .obe-artifact-resize),
+  html.ob-app :is(.obe-table-add, .obe-table-row-grip-host, .obe-table-grip-host-col, .obe-table-col-grip, .obe-table-grip-anchor, .obe-table-col-resizer, .obe-table-range),
+  html.ob-app :is(.obe-rcursor-layer, .ob-review-indicator, .obe-row-selected::before),
+  html.ob-app .obe-text:empty::before,
+  html.ob-app .obe-image-caption-input:placeholder-shown { display: none !important; }
+
+  /* Colours in the content carry meaning, such as a tag's or a ticked box. */
+  html.ob-app :is(.obe-root, .ob-db-table) { print-color-adjust: exact; }
+
+  /* Keep things together where a sheet has room for them. */
+  html.ob-app .obe-row[data-block-type='heading'] { break-after: avoid; }
+  html.ob-app :is(.obe-codeblock, .obe-image, .obe-callout, .obe-quote, .obe-kit, .obe-ui-frame),
+  html.ob-app tr { break-inside: avoid; }
+  html.ob-app .obe-text { orphans: 2; widows: 2; }
+  html.ob-app .obe-image-img { max-height: 90vh; object-fit: contain; }
+  html.ob-app .obe-codeblock .obe-text { overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  /* Tables in the page. The heading row is a row like the others, so it is lifted
+     out of the body to repeat on each sheet. Columns share the paper's width. */
+  html.ob-app .obe-table { table-layout: auto; width: 100%; }
+  html.ob-app .obe-table > tbody { display: contents; }
+  html.ob-app .obe-table-header { display: table-header-group; }
+  html.ob-app .obe-table .obe-text { overflow-wrap: anywhere; }
+  html.ob-app .obe-table:has(> tbody > tr > td:nth-of-type(9)) td { min-width: 0; }
+  html.ob-app .obe-table:has(> tbody > tr > td:nth-of-type(9)) .obe-text { padding: 0.25rem; font-size: 10px; line-height: 1.4; }
+  html.ob-app .obe-ui-table-wrap { overflow: visible; }
+  html.ob-app .obe-ui-table :is(th, td) { position: static; white-space: normal; overflow-wrap: anywhere; }
+
+  /* Database tables: every column, as wide as the paper allows. */
+  html.ob-app div:has(> .ob-db-table) { overflow: visible; border: 0; }
+  html.ob-app .ob-db-title { display: block; }
+  html.ob-app .ob-db-title ~ * { break-before: avoid; }
+  html.ob-app .ob-db-table { font-size: 12px; }
+  html.ob-app .ob-db-table :is(th, td) { position: static; min-width: 4rem; }
+  html.ob-app .ob-db-table tr > :first-child { min-width: 6.5rem; }
+  html.ob-app .ob-db-table tr > :last-child:not([colspan]) { display: none; }
+  html.ob-app .ob-db-table tr:has(> td[colspan]) { break-after: avoid; }
+  html.ob-app .ob-db-table tfoot { display: table-row-group; }
+  html.ob-app .ob-db-table :is(th, td) * { font-size: inherit; }
+  html.ob-app .ob-db-table :is(th, td) :not(input) {
+    max-width: none;
+    overflow: visible;
+    overflow-wrap: break-word;
+    white-space: normal;
+  }
+  html.ob-app .ob-db-table .flex-wrap > button:has(> svg:only-child),
+  html.ob-app .ob-db-table .flex-wrap > span > button:has(> svg:only-child) { display: none; }
+
+  /* A cell on one line wraps again. A text field can't, so its text prints instead. */
+  html.ob-app .ob-cell-line { --ob-cell-pin: 0px !important; display: block; }
+  html.ob-app .ob-cell-line::before, html.ob-app .ob-cell-line::after { content: none !important; }
+  html.ob-app .ob-cell-scroll { overflow: visible; }
+  html.ob-app .ob-cell-scroll > * > * { flex-shrink: 1; }
+  html.ob-app .ob-cell-scroll > * { width: auto; padding-right: 0.5rem; flex-wrap: wrap; }
+  html.ob-app .ob-cell-scroll > button > svg { display: none; }
+  html.ob-app td[data-text] > *,
+  html.ob-app [data-title] > input { display: none; }
+  html.ob-app td[data-text]::after { content: attr(data-text); display: block; padding: 0.25rem 0.5rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+  html.ob-app [data-title]::after { content: attr(data-title); overflow-wrap: anywhere; }
+  html.ob-app .ob-db-table input::-webkit-calendar-picker-indicator { display: none; }
+}
+
+/* More columns than the paper holds at a readable size: each row prints as a
+   record, with every value under its column's name. A4 upright holds eight
+   columns, and on its side twelve. */
+@media print and (max-width: 899px) {
+  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(10)) { --ob-record: 1; --ob-record-columns: 5; }
+}
+@media print and (min-width: 900px) {
+  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(14)) { --ob-record: 1; --ob-record-columns: 7; }
+}
+@media print {
+  @container style(--ob-record: 1) {
+    html.ob-app .ob-db-table thead { display: none; }
+    html.ob-app .ob-db-table :is(tbody, tfoot) { display: block; }
+    html.ob-app .ob-db-table tr {
+      display: grid;
+      grid-template-columns: repeat(var(--ob-record-columns), minmax(0, 1fr));
+      height: auto;
+      row-gap: 0.25rem;
+      padding-block: 0.375rem;
+      font-size: 11px;
+    }
+    html.ob-app .ob-db-table tr > td { min-width: 0; border: 0; overflow-wrap: anywhere; }
+    html.ob-app .ob-db-table td[data-label] * { min-height: 0; padding-block: 0; }
+    html.ob-app .ob-db-table td[data-text]::after { padding-block: 0; }
+    html.ob-app .ob-db-table tr > td:first-child { min-width: 0; grid-column: 1 / -1; font-weight: 600; }
+    html.ob-app .ob-db-table td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      padding-inline: 0.5rem;
+      font-size: 9px;
+      font-weight: 400;
+      text-align: left;
+      color: hsl(var(--muted-foreground));
+    }
+  }
+}
