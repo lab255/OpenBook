@@ -39,7 +39,7 @@ import {
   type DatabaseSchema,
   type Principal,
 } from '@book.dev/sdk';
-import type {PageStore} from '../store';
+import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import {AnthropicEngine, type TokenUsage} from './providers';
 
 /**
@@ -299,11 +299,17 @@ export class AiUsageLog {
     if (!this.usageDbId) throw new Error('the AI usage database is not available');
     const clamped = Math.min(365_000, Math.max(1, Math.floor(Number(days))));
     if (!Number.isFinite(clamped)) throw new Error('days must be a finite number');
-    const db = await this.store.getDatabase(this.usageDbId);
-    if (!db) throw new Error('the AI usage database is not available');
-    const schema: DatabaseSchema = {...db.schema, autoExpiry: {enabled: true, days: clamped, basis: 'created'}};
-    await this.store.updateDatabase(this.usageDbId, {schema, expectedRev: db.rev});
-    return {days: clamped};
+    for (let attempt = 0; ; attempt++) {
+      const db = await this.store.getDatabase(this.usageDbId);
+      if (!db) throw new Error('the AI usage database is not available');
+      const schema: DatabaseSchema = {...db.schema, autoExpiry: {enabled: true, days: clamped, basis: 'created'}};
+      try {
+        await this.store.updateDatabase(this.usageDbId, {schema, expectedRev: db.rev});
+        return {days: clamped};
+      } catch (error) {
+        if (attempt || !(error instanceof DatabaseRevisionConflictError)) throw error;
+      }
+    }
   }
 
   // ── Read path (admin viewer) ────────────────────────────────────────────────────

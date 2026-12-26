@@ -147,5 +147,14 @@ test('database revision protects collaboration across HTTP and local writes', as
     expect(result.status).toBe(400);
     expect(await result.json()).toMatchObject({code: 'invalid-input', retryable: false});
   }
+  const canRead = vi.spyOn(store, 'canReadPage').mockResolvedValue(false);
+  try {
+    const result = await app.request(`/api/databases/${database.id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({expectedRev: 2, name: 'Rejected'}),
+    });
+    expect(result.status).toBe(404);
+    expect(await result.json()).toEqual({error: 'database not found'});
+    expect(canRead).toHaveBeenCalledWith(expect.anything(), page.id);
+  } finally { canRead.mockRestore(); }
   expect(await store.getDatabase(database.id)).toEqual(database);
 });

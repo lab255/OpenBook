@@ -356,6 +356,7 @@ it('adds database revisions once and keeps legacy SQL readable and writable', as
   try {
     await db.query('DROP TRIGGER database_revision ON databases');
     await db.query('DROP FUNCTION bump_database_revision()');
+    await db.query('DROP TABLE purged_database_revisions');
     await db.query('ALTER TABLE databases DROP COLUMN rev');
     await db.query('DELETE FROM _migrations WHERE name = \'0040_database_revisions\'');
     const page = randomUUID();
