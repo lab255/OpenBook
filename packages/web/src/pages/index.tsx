@@ -407,13 +407,13 @@ function PublicFormPage({route, forwardedPrefix}: {
     };
   }, [route.databaseId, route.viewId]);
   const shell = route.shell;
-  const loading = shell && (
+  const loading = shell ? (
     <main lang={shell.lang} className="min-h-screen bg-background px-4 py-10 text-foreground sm:px-6" data-public-database-form-surface>
       <div className="mx-auto max-w-2xl py-16 text-center text-sm text-muted-foreground" role="status">
         {shell.loading}
       </div>
     </main>
-  );
+  ) : <WorkspaceLoading />;
   return (
     <>
       <Head>
@@ -438,7 +438,7 @@ function PublicFormPage({route, forwardedPrefix}: {
 
 export default function Home(props: Partial<HomeProps> = {}) {
   // A static sidecar build cannot run getServerSideProps. Keep its first render
-  // blank, resolve the query immediately after mount, and only then choose the
+  // neutral, resolve the query immediately after mount, and only then choose the
   // public form or workspace tree. That prevents a form link from briefly
   // initializing navigation/page/database chrome before the query is known.
   const [clientRoute, setClientRoute] = useState<PublicFormRoute | null | undefined>(props.publicForm);
@@ -446,7 +446,7 @@ export default function Home(props: Partial<HomeProps> = {}) {
     if (props.publicForm !== undefined) return;
     setClientRoute(routeFromLocation());
   }, [props.publicForm]);
-  if (clientRoute === undefined) return null;
+  if (clientRoute === undefined) return <WorkspaceLoading />;
   if (clientRoute) {
     return <PublicFormPage route={clientRoute} forwardedPrefix={props.forwardedPrefix ?? null} />;
   }

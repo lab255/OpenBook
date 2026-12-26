@@ -23,7 +23,9 @@ export function WorkspaceLoading() {
 
 export default function AppShell({Component, pageProps}: AppProps) {
   const router = useRouter();
-  if (!(pageProps as {publicForm?: unknown}).publicForm && !router.isReady) return null;
+  // On statically rendered pages the router may already be ready on the
+  // first client render. Match the language provider's initial HTML either way.
+  if (!(pageProps as {publicForm?: unknown}).publicForm && !router.isReady) return <WorkspaceLoading />;
 
   // The public database-form query is a pre-auth shell route. Keep it outside
   // Library/Account/Hud providers so opening a fill capability cannot initialize
