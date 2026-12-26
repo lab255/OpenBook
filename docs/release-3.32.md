@@ -62,16 +62,38 @@ gh release view --json tagName
 git ls-remote origin refs/tags/v3.32.0
 ```
 
-Expect `[false,false,14]`, Latest still on 4.x and the reviewed SHA. Confirm
-3.31's normal manifest offers 3.32 and repeat the 3.32 checks above. Exercise
-the button and restart choice with disposable data. Windows may exit during
-installation. Security-only and checks-off users need a manual check for this
-non-security update. 2.x needs a manual installer. An already dismissed major
-notice remains dismissed, so direct people to Settings → Updates.
+Expect `[false,false,14]`, Latest still on 4.x and the reviewed SHA. After the
+run finishes, you can delete the temporary dispatch tag with
+`git push origin --delete "refs/tags/v-bridge-332-$sha"`. Keep `v3.32.0`.
 
-**Withdrawal requires owner approval.** Stop serving 3.32.0 in the account
-service and invalidate its cache. Archive the evidence and withdraw the release with
-`gh release delete v3.32.0 --yes` and verify unauthenticated downloads and
-the manifest no longer offer it. Keep the tag. Never replace signed assets
-or reuse the version. A staged or installed copy needs a forward fix.
-If only a draft or tag exists after failure, stop for inspection. Tags are public even when a draft is private.
+Confirm the normal manifest offers 3.32.0 on all four targets. Use 3.30.0
+on Windows because 3.31.0 had no Windows build.
+
+```sh
+api=https://account.book.pub/api/updates
+curl -fsS "$api/manifest?target=darwin&arch=aarch64&current_version=3.31.0" | jq .version
+curl -fsS "$api/manifest?target=darwin&arch=x86_64&current_version=3.31.0" | jq .version
+curl -fsS "$api/manifest?target=linux&arch=x86_64&current_version=3.31.0" | jq .version
+curl -fsS "$api/manifest?target=windows&arch=x86_64&current_version=3.30.0" | jq .version
+```
+
+Repeat the 3.32 checks above. Most people will see the major upgrade notice
+once after 3.32 installs. Anyone who misses it can use Settings → Updates.
+Exercise the button and restart choice with disposable data. Windows may
+exit during installation. Security-only and checks-off users need a manual
+check for this non-security update. 2.x needs a manual installer.
+
+**Withdrawal requires owner approval.** If only a draft or tag exists after
+failure, stop for inspection. Tags are public even when a draft is private.
+For a published release, archive the evidence, then run
+`gh release delete v3.32.0 --yes`. Keep the version tag. The account service
+revalidates GitHub releases every 900 seconds and has no denylist or cache
+purge command. Offers should stop within about 15 minutes. Verify that
+unauthenticated downloads are unavailable and this request returns HTTP 204.
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' 'https://account.book.pub/api/updates/manifest?target=darwin&arch=aarch64&current_version=3.31.0'
+```
+
+Never replace signed assets or reuse the version. A staged or installed copy
+needs a forward fix.
