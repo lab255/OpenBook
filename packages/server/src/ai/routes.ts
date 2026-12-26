@@ -2,7 +2,7 @@ import {Hono, type Context} from 'hono';
 import {HTTPException} from 'hono/http-exception';
 import {streamSSE} from 'hono/streaming';
 import {API, isPaidProvider, providerSettings, snapshotText, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
-import type {PageStore} from '../store';
+import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import type {AppEnv} from '../appEnv';
 import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
 import {AgentRunner, type AgentMessage} from './agent';
@@ -380,6 +380,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     try {
       return c.json(await aiUsage.setRetentionDays(days));
     } catch (err) {
+      if (err instanceof DatabaseRevisionConflictError) throw err;
       return c.json({error: err instanceof Error ? err.message : String(err)}, 503);
     }
   });

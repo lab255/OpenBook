@@ -24,7 +24,7 @@ import {
   setUpdateAdvisorySnooze,
 } from '@/lib/updatePreferences';
 import {runSecurityUpdate} from '@/lib/majorUpgrade';
-import {subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {installErrorKey, subscribeUpdateCheckResults} from '@/lib/updateRunner';
 import {cn} from '@/lib/utils';
 import {useConfirm, useTranslation} from '@/providers';
 import type {UpdateAdvisory, UpdatesPlatform} from '@/providers';
@@ -97,7 +97,7 @@ export function UpdateAdvisoryWarning({
       await updates.relaunch();
     } catch (e) {
       console.error('OpenBook: advisory update install failed:', e);
-      setInstallMessage({tone: 'error', text: t('updates.installError')});
+      setInstallMessage({tone: 'error', text: t(installErrorKey(e))});
       setPhase(null);
     }
   }, [confirm, phase, t, updates]);

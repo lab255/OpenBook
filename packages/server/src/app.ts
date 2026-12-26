@@ -85,6 +85,8 @@ import {
   PageStore,
   AssetBudgetError,
   BackupFormatError,
+  DatabaseRevisionConflictError,
+  InvalidDatabaseRevisionError,
   DatabaseFormAccessLostError,
   DatabaseFormResponseLimitError,
   FormAssetBudgetError,
@@ -3725,6 +3727,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   if (opts.uiDir) mountUi(app, opts.uiDir);
 
   app.onError(async (err, c) => {
+    if (err instanceof InvalidDatabaseRevisionError) {
+      return c.json({error: err.message, code: err.code, retryable: false}, 400);
+    }
+    if (err instanceof DatabaseRevisionConflictError) {
+      const current = err.details.current;
+      if (!current || !await store.canReadPage(c.get('principal'), current.pageId)) {
+        return c.json({error: 'database not found'}, 404);
+      }
+      return c.json(err.details, 409);
+    }
     if (err instanceof PageRevisionConflictError) {
       const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
