@@ -89,6 +89,7 @@ impl Bridge {
     // Never reuse a successful result for a later snapshot.
     fn check_status(
         &self,
+        expected: Option<&str>,
         read_key: impl FnOnce() -> Result<String, String>,
     ) -> Result<SettingsStatus, String> {
         const BUSY: &str = "Settings check unavailable. Try again in a minute.";
@@ -100,7 +101,7 @@ impl Bridge {
         *last = Some(Instant::now());
         let bytes = STANDARD.decode(encoded?).map_err(|_| UNREADABLE)?;
         let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| UNREADABLE)?);
-        Ok(snapshot_status(&self.root, &key))
+        Ok(snapshot_status(&self.root, &key, expected))
     }
 
     fn with_key<T>(
@@ -284,10 +285,13 @@ pub struct SettingsStatus {
     decryptable: bool,
 }
 
-fn snapshot_status(root: &Path, key: &LessSafeKey) -> SettingsStatus {
+fn snapshot_status(root: &Path, key: &LessSafeKey, expected: Option<&str>) -> SettingsStatus {
     // Report the mtime only for the exact file we authenticated, even if a
     // concurrent save replaced its directory entry while we were reading.
-    let last_saved_at_ms = load(root, key).ok().map(|(_, saved)| saved);
+    let last_saved_at_ms = load(root, key)
+        .ok()
+        .filter(|(text, _)| expected.is_none_or(|required| required == text))
+        .map(|(_, saved)| saved);
     SettingsStatus {
         last_saved_at_ms,
         decryptable: last_saved_at_ms.is_some(),
@@ -298,6 +302,7 @@ fn snapshot_status(root: &Path, key: &LessSafeKey) -> SettingsStatus {
 // return settings. Missing/denied access or failed authentication blocks readiness.
 #[tauri::command]
 pub async fn web_settings_status(
+    expected: Option<String>,
     window: WebviewWindow,
     state: State<'_, Bridge>,
 ) -> Result<SettingsStatus, String> {
@@ -305,7 +310,9 @@ pub async fn web_settings_status(
     {
         return Err("Not the settings exporter".into());
     }
-    state.check_status(|| super::read_keychain(KEY.into())?.ok_or_else(|| UNREADABLE.into()))
+    state.check_status(expected.as_deref(), || {
+        super::read_keychain(KEY.into())?.ok_or_else(|| UNREADABLE.into())
+    })
 }
 
 // Reserved for step 2's same-origin bootstrap window, before opening index.html.
@@ -412,16 +419,29 @@ mod tests {
     }
 
     #[test]
+    fn updater_accepts_the_marked_dynamic_manifest() {
+        // tauri-plugin-updater 2.10.1 clones this JSON into raw_json before
+        // deserializing the same response as RemoteRelease (updater.rs).
+        let response = serde_json::json!({
+            "version": "5.0.0", "url": "https://example.org/OpenBook.app.tar.gz",
+            "signature": "fixture", "openbookMacBundleId": "pub.book.open"
+        });
+        let release: tauri_plugin_updater::RemoteRelease =
+            serde_json::from_value(response).unwrap();
+        assert_eq!(release.version.to_string(), "5.0.0");
+    }
+
+    #[test]
     fn status_limits_simultaneous_checks_and_denials_without_reusing_success() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let bridge = Bridge::launch(root.clone(), false, |_| unreachable!()).unwrap();
         let unexpected = || panic!("repeated Keychain prompt");
-        let denied = bridge.check_status(|| {
-            assert!(bridge.check_status(unexpected).is_err());
+        let denied = bridge.check_status(None, || {
+            assert!(bridge.check_status(None, unexpected).is_err());
             Err("denied".into())
         });
         assert!(denied.is_err());
-        assert!(bridge.check_status(unexpected).is_err());
+        assert!(bridge.check_status(None, unexpected).is_err());
 
         let expire = || {
             *bridge.last_status.lock().unwrap() =
@@ -431,11 +451,11 @@ mod tests {
         let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
         let read = || Ok(STANDARD.encode([7; 32]));
         save(&root, &key, "first".into()).unwrap();
-        assert!(bridge.check_status(read).unwrap().decryptable);
+        assert!(bridge.check_status(None, read).unwrap().decryptable);
         fs::remove_file(root.join(SNAPSHOT)).unwrap();
-        assert!(bridge.check_status(unexpected).is_err());
+        assert!(bridge.check_status(None, unexpected).is_err());
         expire();
-        assert!(!bridge.check_status(read).unwrap().decryptable);
+        assert!(!bridge.check_status(None, read).unwrap().decryptable);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -453,15 +473,16 @@ mod tests {
             path.metadata().unwrap().ino()
         );
         assert_eq!(load(&root, &key).unwrap().0, "secret");
-        let status = snapshot_status(&root, &key);
+        let status = snapshot_status(&root, &key, Some("secret"));
         assert!(status.decryptable && status.last_saved_at_ms.unwrap() > 0);
+        assert!(!snapshot_status(&root, &key, Some("different")).decryptable);
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let mut bytes = fs::read(&path).unwrap();
         assert!(!bytes.windows(6).any(|s| s == b"secret"));
         bytes[0] ^= 1;
         fs::write(path, bytes).unwrap();
         assert!(load(&root, &key).is_err());
-        let status = snapshot_status(&root, &key);
+        let status = snapshot_status(&root, &key, Some("secret"));
         assert!(!status.decryptable && status.last_saved_at_ms.is_none());
         fs::remove_dir_all(root).unwrap();
     }

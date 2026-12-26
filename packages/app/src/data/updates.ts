@@ -84,9 +84,19 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
       const update = await findUpdate(upgrade?.major);
       if (!update) return false;
       try {
-        if (upgrade) {
+        // Only this exact opt-in on the pinned manifest changes installation.
+        // For major upgrades beforeInstall waits for Restart and pending edits.
+        const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'
+          && (await invoke<UpdateTarget>('update_target')).target === 'darwin';
+        if (upgrade || handoff) {
           await update.download();
-          await upgrade.beforeInstall(update.version);
+          await upgrade?.beforeInstall(update.version);
+          if (handoff) {
+            const ready = await import('./storageBridge')
+              .then(({prepareSettingsHandoff}) => prepareSettingsHandoff())
+              .catch(() => false);
+            if (!ready) throw new Error('OPENBOOK_SETTINGS_SAVE_FAILED');
+          }
           await update.install();
         } else {
           await update.downloadAndInstall();

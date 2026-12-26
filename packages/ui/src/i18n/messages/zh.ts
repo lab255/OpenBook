@@ -49,6 +49,7 @@ export const zh: PartialMessages = {
       upgradeHint: '升级时应用会重启，建议先备份。',
       upgradeReady: 'OpenBook {major} 已准备就绪',
       upgradeRestart: '重启即可完成升级。',
+      settingsSaveError: 'OpenBook 无法保存你的设置。请稍等一分钟，然后在主窗口中重试。',
       upgradeError: '升级失败，请重试。',
       upgradeUnchecked: '无法确认此升级是否仍然可用。请检查网络连接，然后重启。',
       upgradeReplaced: '下载之后又发布了更新的版本。',

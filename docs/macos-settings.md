@@ -64,6 +64,25 @@ builds already use Keychain for `account.token.<id>` and
 when prompted. If denied, retry access before provisioning another identity.
 Dev-only identities are excluded.
 
+## Update manifest
+
+On macOS, route older clients through a signed release containing this gate
+under `dev.book.open` first. This includes clients crossing a major version.
+Only for the update that replaces that bundle with `pub.book.open`, send
+`"openbookMacBundleId": "pub.book.open"` at the **top level** of the pinned
+Tauri manifest, alongside `version`. The account check response cannot set
+this flag. Omitted and unknown values leave installation unchanged. Windows
+and Linux ignore the flag. Stop sending it after the transition.
+
+Tauri updater 2.10.1 preserves the original JSON before parsing RemoteRelease
+and exposes it as `Update.rawJson`. After download (and the Restart choice
+for a major upgrade), the main window forces a fresh write and requires
+`saved`. It passes the current snapshot as `expected` to `web_settings_status`.
+The host authenticates and compares the decrypted contents. The window
+checks for intervening changes before calling install. If any step fails,
+the update stays uninstalled. Check disk space and Keychain access, then
+retry from the main window after a minute.
+
 ## Receiving side
 
 The importer is dormant under the current ID. Only the future

@@ -20,7 +20,7 @@ import {
   UPGRADE_PROGRESS,
   type MajorUpgrade,
 } from '@/lib/majorUpgrade';
-import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -95,7 +95,7 @@ export default function UpdateScheduler() {
       }
     };
 
-    const tick = async (): Promise<void> => {
+    const tick = async (retry = false): Promise<void> => {
       if (busyRef.current) return;
       busyRef.current = true;
       try {
@@ -108,7 +108,7 @@ export default function UpdateScheduler() {
           now: Date.now(),
           jitter: Math.random(),
         });
-        if (!due) return;
+        if (!retry && !due) return;
 
         const result = await runUpdateCheck(updates);
         if (result.status === 'error') {
@@ -156,7 +156,16 @@ export default function UpdateScheduler() {
           try {
             staged = await (action.install === 'security' ? runSecurityUpdate : runDownloadAndInstall)(updates);
           } catch (e) {
-            console.debug('OpenBook: background update download failed:', e);
+            if (isSettingsSaveError(e)) {
+              showToast({
+                message: t('updates.settingsSaveError'),
+                actionLabel: t('navigation.loadError.retry'),
+                onAction: () => void tick(true),
+                durationMs: Infinity,
+              });
+            } else {
+              console.debug('OpenBook: background update download failed:', e);
+            }
             return;
           }
           // A 204 no-op stages nothing — suppress the "ready to restart" toast,
@@ -202,7 +211,14 @@ export default function UpdateScheduler() {
       told = upgrade;
       if (upgrade?.phase === 'checking') closed = false; // a new upgrade
       if (!upgrade || isUpgradeInSettings()) return;
-      if (upgrade.phase === 'ready') {
+      if (upgrade.phase === 'failed' && upgrade.settingsFailed) {
+        shown = showToast({
+          message: t('updates.settingsSaveError'),
+          actionLabel: t('navigation.loadError.retry'),
+          onAction: () => void startMajorUpgrade(updates, upgrade.major, confirmRef.current),
+          durationMs: Infinity,
+        });
+      } else if (upgrade.phase === 'ready') {
         const recent = Date.now() - seenAt < REMIND_MS;
         // Settings has closed, but so has the person closed this.
         if (closed && recent && !news) return;

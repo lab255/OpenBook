@@ -4,10 +4,13 @@ import {getCurrentWindow} from '@tauri-apps/api/window';
 
 type FlushResult = 'saved' | 'unchanged' | 'failed';
 
+let mainFlush: ReturnType<typeof watchSettings> | undefined;
+
 export function startSettingsExport() {
   const main = getCurrentWindow();
   if (main.label === 'main') {
     const flush = watchSettings(localStorage, (settings) => invoke('save_web_settings', {settings}));
+    mainFlush = flush;
     void main.listen<{force: boolean} | null>('flush-web-settings', async ({payload}) => {
       const result = await flush(payload?.force === true);
       await emit('web-settings-flushed', result);
@@ -47,6 +50,16 @@ function snapshot(storage: Storage): string {
     if (value !== null) values[name] = value;
   }
   return JSON.stringify({version: 1, values});
+}
+
+// Only the main window owns the writer. Await it directly: a broadcast
+// shutdown acknowledgement cannot prove the current settings were saved.
+export async function prepareSettingsHandoff(): Promise<boolean> {
+  if (!mainFlush || await mainFlush(true) !== 'saved') return false;
+  const expected = snapshot(localStorage);
+  const status = await invoke<{decryptable: boolean}>('web_settings_status', {expected});
+  // A Keychain prompt may have kept this open while another window edited.
+  return status.decryptable === true && expected === snapshot(localStorage);
 }
 
 // Called only by the future identity's hidden, same-origin bootstrap, before

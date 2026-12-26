@@ -278,6 +278,24 @@ describe('UpdateScheduler host', () => {
     expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).not.toBeNull();
   });
 
+  it.each([PLAIN_UPDATE, NEW_MAJOR])('offers a retry when settings could not be saved (%#)', async (offer) => {
+    const platform = makePlatform(offer);
+    platform.install.mockRejectedValueOnce(new Error('OPENBOOK_SETTINGS_SAVE_FAILED'));
+    mount(platform);
+    await flush();
+    if (offer === NEW_MAJOR) {
+      act(() => showToastMock.mock.lastCall![0].onAction!());
+      await flush();
+    }
+    const retry = showToastMock.mock.lastCall![0];
+    expect(retry.message).toContain('couldn’t save your settings');
+    expect(retry.actionLabel).toBe('Retry');
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    act(() => retry.onAction!());
+    await flush();
+    expect(platform.install).toHaveBeenCalledTimes(2);
+  });
+
   it('a failed download is silent — no "ready" toast', async () => {
     const platform = makePlatform(PLAIN_UPDATE);
     platform.install.mockRejectedValueOnce(new Error('signature'));

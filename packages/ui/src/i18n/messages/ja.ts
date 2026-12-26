@@ -49,6 +49,7 @@ export const ja: PartialMessages = {
       upgradeHint: 'アップグレードするとアプリが再起動します。先にバックアップしておくことをおすすめします。',
       upgradeReady: 'OpenBook {major} の準備ができました',
       upgradeRestart: '再起動するとアップグレードが完了します。',
+      settingsSaveError: '設定を保存できませんでした。1 分後にメインウィンドウからもう一度お試しください。',
       upgradeError: 'アップグレードできませんでした。もう一度お試しください。',
       upgradeUnchecked: 'このアップグレードがまだ提供されているか確認できませんでした。接続を確認してから再起動してください。',
       upgradeReplaced: 'ダウンロード後に、さらに新しいバージョンが公開されました。',
