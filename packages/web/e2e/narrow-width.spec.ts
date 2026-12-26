@@ -150,10 +150,11 @@ test('page header controls collapse by pane width without wrapping or overlap', 
   await expect(splitPane).toBeVisible();
   await expect(bar.locator('[data-page-header-item="add-cover"]')).toBeHidden();
   // With a mouse too, the main page's own buttons fold into "…" beside a split, except
-  // the one that closes it. The window is still wide.
+  // the one that closes it. On a 1280px screen they still fit.
   const header = page.locator('nav.sticky');
+  await page.setViewportSize({width: 1280, height: 800});
   await expect(header.getByRole('button', {name: 'Copy link'})).toBeVisible();
-  await page.setViewportSize({width: 1200, height: 800});
+  await page.setViewportSize({width: 1100, height: 800});
   await expect(header.getByRole('button', {name: 'Copy link'})).toBeHidden();
   await expect(header.getByRole('button', {name: 'Close split'})).toBeVisible();
   await page.setViewportSize({width: 1400, height: 800});
