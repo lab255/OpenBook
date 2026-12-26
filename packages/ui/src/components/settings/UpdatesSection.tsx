@@ -142,6 +142,7 @@ export function UpdatesSection() {
       const staged = major === undefined
         ? await runDownloadAndInstall(updates)
         : await runMajorUpgrade(updates, major, confirm);
+      if (major !== undefined) setMajorSeen(getLatestMajorSeen());
       if (staged === null) {
         setInstallPhase(null);
         return;

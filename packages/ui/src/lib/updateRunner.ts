@@ -15,7 +15,8 @@
 
 import {t} from '../i18n';
 import type {useConfirm} from '../providers/ConfirmProvider';
-import {anyPageSavePending} from './pageSaveStatus';
+import {anyPageSavePending, pageSaveStatusVersion} from './pageSaveStatus';
+import {semverMajor} from './updateCheck';
 import type {UpdateCheckResult, UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
 import {setUpdateLastCheckAt, setUpdateLastCheckSuccessAt} from './updatePreferences';
 import {setLatestMajorSeen} from './updateScheduler';
@@ -108,22 +109,46 @@ export async function runDownloadAndInstall(updates: UpdatesPlatform, upgrade?: 
 // long download, before installation. Cancellation is distinct from a 204.
 class UpgradeCancelled extends Error {}
 
+let upgradeActive = false;
+
 export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>) {
+  // The toast and Settings can both be visible. Only one owns the prompts.
+  if (upgradeActive) return null;
+  upgradeActive = true;
   try {
-    return await runDownloadAndInstall(updates, {
-      major,
-      async beforeInstall() {
-        if (anyPageSavePending() && !await confirm({
-          title: t('updates.restartConfirmTitle'),
-          description: t('updates.restartConfirmBody'),
-          confirmText: t('updates.restartConfirmAction'),
-          destructive: true,
-        })) throw new UpgradeCancelled();
-      },
-    });
+    // A remembered offer may be several releases old. A click on one major
+    // does not authorize a different one, even when the new build is signed.
+    const result = await runUpdateCheck(updates);
+    const latest = result.latestMajor && semverMajor(result.latestMajor);
+    if (latest && latest > major) {
+      if (!await confirm({
+        title: t('updates.majorAvailable', {major: latest}),
+        confirmText: t('updates.upgradeAction', {major: latest}),
+      })) return null;
+      major = latest;
+    }
+
+    let approvedVersion: number | undefined;
+    const guardRestart = async () => {
+      if (!anyPageSavePending() || approvedVersion === pageSaveStatusVersion()) return;
+      if (!await confirm({
+        title: t('updates.restartConfirmTitle'),
+        description: t('updates.restartConfirmBody'),
+        confirmText: t('updates.restartConfirmAction'),
+        destructive: true,
+      })) throw new UpgradeCancelled();
+      approvedVersion = pageSaveStatusVersion();
+    };
+
+    const staged = await runDownloadAndInstall(updates, {major, beforeInstall: guardRestart});
+    // On macOS and Linux the editor stays live during bundle replacement.
+    if (staged) await guardRestart();
+    return staged;
   } catch (error) {
     if (error instanceof UpgradeCancelled) return null;
     throw error;
+  } finally {
+    upgradeActive = false;
   }
 }
 

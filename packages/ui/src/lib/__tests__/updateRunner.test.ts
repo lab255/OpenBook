@@ -142,6 +142,36 @@ describe('runDownloadAndInstall', () => {
     }
   });
 
+  it.each([false, true])('asks again only for changed pending work during installation, changed=%s', async changed => {
+    const confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const platform = makePlatform({downloadAndInstall: async upgrade => {
+      await upgrade!.beforeInstall();
+      if (changed) setPageSaveStatus('editing', 'save failed');
+      return true;
+    }});
+    setPageSaveStatus('editing', 'saving');
+    try {
+      await expect(runMajorUpgrade(platform, 5, confirm)).resolves.toBe(changed ? null : true);
+      expect(confirm).toHaveBeenCalledTimes(changed ? 2 : 1);
+    } finally {
+      setPageSaveStatus('editing', null);
+    }
+  });
+
+  it('refreshes a stale offer and requires consent to the newly offered major', async () => {
+    const install = vi.fn(async () => true);
+    const platform = makePlatform({
+      checkForUpdate: async () => ({...OK, latestMajor: '5.1.0'}),
+      downloadAndInstall: install,
+    });
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(runMajorUpgrade(platform, 4, confirm)).resolves.toBeNull();
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({confirmText: 'Upgrade to OpenBook 5'}));
+    expect(install).not.toHaveBeenCalled();
+    await expect(runMajorUpgrade(platform, 4, confirm)).resolves.toBe(true);
+    expect(install).toHaveBeenCalledWith(expect.objectContaining({major: 5}));
+  });
+
   it('propagates the no-op (false) result — a 204 stages nothing', async () => {
     const install = vi.fn(async () => false);
     const platform = makePlatform({downloadAndInstall: install});

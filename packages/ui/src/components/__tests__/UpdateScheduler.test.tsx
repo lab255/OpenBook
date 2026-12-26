@@ -195,6 +195,8 @@ describe('UpdateScheduler host', () => {
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     expect(platform.relaunched).toHaveBeenCalledTimes(1);
 
+    expect(platform.check).toHaveBeenCalledTimes(2); // launch and explicit refresh
+
     // A later stale-again check sees the same major: no second announcement.
     cleanup();
     resetUpdateRunnerForTests();
@@ -202,7 +204,7 @@ describe('UpdateScheduler host', () => {
     showToastMock.mockClear();
     mount(platform);
     await flush();
-    expect(platform.check).toHaveBeenCalledTimes(2);
+    expect(platform.check).toHaveBeenCalledTimes(3);
     expect(showToastMock).not.toHaveBeenCalled();
   });
 

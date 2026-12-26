@@ -14,6 +14,7 @@ it.each([
   [undefined, '5.0.0', false],
   [5, '4.5.0', false], // old server ignores the header
   [5, '6.0.0', false], // a stale notice cannot authorize another major
+  [5, '5.1.0-rc.1', false],
   [5, '5.1.0', true],
 ] as const)('requested major %s, manifest %s, staged %s', async (major, version, staged) => {
   const beforeInstall = vi.fn(async () => {});
@@ -29,5 +30,15 @@ it.each([
     expect(download).toHaveBeenCalledBefore(beforeInstall);
     expect(beforeInstall).toHaveBeenCalledBefore(install);
   } else expect(download).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('preserves a completed install if releasing the updater handle fails', async () => {
+  close.mockRejectedValueOnce(new Error('already closed'));
+  vi.mocked(check).mockResolvedValue({
+    currentVersion: '4.4.0', version: '4.5.0', downloadAndInstall: install, close,
+  } as unknown as Awaited<ReturnType<typeof check>>);
+  await expect(createDesktopUpdates().downloadAndInstall()).resolves.toBe(true);
+  expect(install).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });

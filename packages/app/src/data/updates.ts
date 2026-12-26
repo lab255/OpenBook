@@ -60,6 +60,7 @@ export function createDesktopUpdates(): UpdatesPlatform {
       try {
         // An older service can ignore the header and return a minor. Also
         // reject unsolicited major jumps, even from a signed manifest.
+        if (update.version.includes('-')) return false;
         const current = Number(update.currentVersion.split('.')[0]);
         const offered = Number(update.version.split('.')[0]);
         if (upgradeMajor !== undefined && !(upgradeMajor > current)) return false;
@@ -73,7 +74,10 @@ export function createDesktopUpdates(): UpdatesPlatform {
         }
         return true;
       } finally {
-        await update.close();
+        // Releasing the native handle must not mask the install outcome.
+        try { await update.close(); } catch (error) {
+          console.debug('OpenBook: updater cleanup failed:', error);
+        }
       }
     },
 
