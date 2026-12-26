@@ -2301,6 +2301,7 @@ export const ja: PartialMessages = {
     description: '言語とアプリの動作。',
     languageSection: '言語',
     language: '言語',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageReload: '言語を読み込めませんでした。OpenBook を開き直して、もう一度お試しください。', languageLoadFailed: '言語を読み込めませんでした。再接続時またはアプリに戻ったときにもう一度試します。'}),
     languageHint: 'アプリの表示言語。',
     behavior: '動作',
     confirmTrash: 'ゴミ箱へ移動する前に確認',

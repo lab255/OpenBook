@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {describe, it, expect, afterEach, vi} from 'vitest';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {render, screen, cleanup, fireEvent, waitFor} from '@testing-library/react';

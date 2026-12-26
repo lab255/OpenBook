@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {afterEach, describe, expect, it} from 'vitest';
 import {act, cleanup, fireEvent, render, renderHook, screen} from '@testing-library/react';
 import {BlockEditor} from '../BlockEditor';

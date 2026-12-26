@@ -2302,6 +2302,7 @@ export const de: PartialMessages = {
     description: 'Sprache und das Verhalten der App.',
     languageSection: 'Sprache',
     language: 'Sprache',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageReload: 'Sprache konnte nicht geladen werden. Öffne OpenBook erneut und versuche es noch einmal.', languageLoadFailed: 'Sprache konnte nicht geladen werden. OpenBook versucht es erneut, sobald du wieder online bist oder zur App zurückkehrst.'}),
     languageHint: 'Anzeigesprache der App.',
     behavior: 'Verhalten',
     confirmTrash: 'Vor dem Papierkorb nachfragen',

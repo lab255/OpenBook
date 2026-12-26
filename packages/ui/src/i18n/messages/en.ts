@@ -2526,6 +2526,7 @@ export const en = {
     description: 'Language and how the app behaves.',
     languageSection: 'Language',
     language: 'Language',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {languageLoadFailed: string; languageReload: string} : {languageReload: 'Could not load this language. Reopen OpenBook and try again.', languageLoadFailed: 'Could not load this language. OpenBook will retry when you reconnect or return to the app.'}),
     languageHint: 'Display language for the app.',
     behavior: 'Behavior',
     confirmTrash: 'Confirm before trashing pages',
