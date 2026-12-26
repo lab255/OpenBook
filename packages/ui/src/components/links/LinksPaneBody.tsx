@@ -230,7 +230,7 @@ export function LinksPaneBody() {
   // Escape dismisses the pane when focus is inside it — keyboard parity with the
   // header "Hide" button (side panes carry no dialog-role Escape of their own).
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.stopPropagation();
       closeSplit();
     }

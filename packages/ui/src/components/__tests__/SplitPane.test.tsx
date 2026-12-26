@@ -1,8 +1,10 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {cleanup, render, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, waitFor} from '@testing-library/react';
 import {SplitPane} from '@/components/SplitPane';
 
 const nav = vi.hoisted(() => ({activeTabId: 'one', primaryPageId: 'home', splitOpen: true, closeSplit: vi.fn()}));
+
+const body = vi.hoisted(() => ({value: null as React.ReactNode}));
 
 vi.mock('@/providers', () => ({
   useNavigation: () => ({
@@ -14,7 +16,7 @@ vi.mock('@/providers', () => ({
 }));
 vi.mock('@/screens', () => ({ConnectedPageDocument: () => null, DataflowView: () => null, HomeScreen: () => null}));
 vi.mock('@/components/PageActionsCluster', () => ({default: () => null}));
-vi.mock('@/components/appearance/PageCustomiseBody', () => ({PageCustomiseBody: () => null}));
+vi.mock('@/components/appearance/PageCustomiseBody', () => ({PageCustomiseBody: () => body.value}));
 vi.mock('@/components/review/ReviewPaneBody', () => ({ReviewPaneBody: () => null}));
 vi.mock('@/components/links/LinksPaneBody', () => ({LinksPaneBody: () => null}));
 vi.mock('@/components/graph/GraphPaneBody', () => ({GraphPaneBody: () => null}));
@@ -26,6 +28,7 @@ const screenIs = (narrow: boolean) => vi.stubGlobal('matchMedia', () => ({
 }));
 
 beforeEach(() => Object.assign(nav, {activeTabId: 'one', primaryPageId: 'home', splitOpen: true}));
+beforeEach(() => { body.value = null; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); nav.closeSplit.mockClear(); });
 
 it.each([
@@ -56,4 +59,75 @@ it('takes focus once the menu that opened it has closed, and gives it back to th
   nav.splitOpen = false;
   rerender(<><button id="more">More</button><SplitPane /></>);
   expect(document.activeElement).toBe(document.getElementById('more'));
+});
+
+it('gives focus back to what had it before the command palette', async () => {
+  screenIs(true);
+  nav.splitOpen = false;
+  const view = <><button id="before">Before</button><SplitPane /></>;
+  const {rerender} = render(view);
+  document.getElementById('before')!.focus();
+  const palette = document.body.appendChild(document.createElement('div'));
+  palette.innerHTML = '<div role="dialog"><input></div>';
+  palette.querySelector('input')!.focus();
+  nav.splitOpen = true;
+  rerender(<><button id="before">Before</button><SplitPane /></>);
+  palette.remove();
+  await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-split-pane]')));
+  nav.splitOpen = false;
+  rerender(<><button id="before">Before</button><SplitPane /></>);
+  expect(document.activeElement).toBe(document.getElementById('before'));
+});
+
+const escape = (target: Element) => fireEvent.keyDown(target, {key: 'Escape'});
+
+it('closes on Escape only where it covers the page', () => {
+  screenIs(false);
+  render(<SplitPane />);
+  escape(document.querySelector('[data-split-pane]')!);
+  expect(nav.closeSplit).not.toHaveBeenCalled();
+  cleanup();
+  screenIs(true);
+  render(<SplitPane />);
+  escape(document.querySelector('[data-split-pane]')!);
+  expect(nav.closeSplit).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['something open inside it', <button key="a" onKeyDown={(e) => e.preventDefault()} />],
+  ['selected blocks', <button key="b" className="obe-row-selected" />],
+  ['a comment that is not sent', <button key="c" data-unsent="" />],
+  ['a form that is not sent', <form key="d"><input defaultValue="Ada" /><button type="button" /></form>],
+])('leaves %s alone on Escape', (_name, content) => {
+  screenIs(true);
+  body.value = content;
+  render(<SplitPane />);
+  escape(document.querySelector('[data-split-pane] button:last-of-type:not([title])')!);
+  expect(nav.closeSplit).not.toHaveBeenCalled();
+});
+
+it('leaves a text field on the first Escape and closes on the second', async () => {
+  screenIs(true);
+  body.value = <input aria-label="Name" defaultValue="Recipes" />;
+  render(<SplitPane />);
+  const field = document.querySelector<HTMLInputElement>('input')!;
+  const pane = document.querySelector('[data-split-pane]')!;
+  field.focus();
+  escape(field);
+  await waitFor(() => expect(document.activeElement).toBe(pane));
+  expect(nav.closeSplit).not.toHaveBeenCalled();
+  expect(field.value).toBe('Recipes');
+  escape(pane);
+  expect(nav.closeSplit).toHaveBeenCalledTimes(1);
+});
+
+it('keeps focus when the window widens past the point where it covers the page', () => {
+  screenIs(true);
+  const {rerender} = render(<SplitPane />);
+  const pane = document.querySelector<HTMLElement>('[data-split-pane]')!;
+  expect(document.activeElement).toBe(pane);
+  screenIs(false);
+  rerender(<SplitPane />);
+  expect(document.activeElement).toBe(pane);
+  expect(pane.tabIndex).toBe(-1);
 });

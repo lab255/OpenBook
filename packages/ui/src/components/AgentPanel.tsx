@@ -647,6 +647,7 @@ export function AgentPanel() {
         <textarea
           ref={inputRef}
           data-agent-input
+          data-unsent={input.trim() ? '' : undefined}
           rows={2}
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -654,7 +655,7 @@ export function AgentPanel() {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               send();
-            } else if (e.key === 'Escape') {
+            } else if (e.key === 'Escape' && !input.trim()) {
               close();
             }
           }}
