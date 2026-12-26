@@ -1,5 +1,5 @@
 import '@/i18n/__tests__/loadCatalogs';
-import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {setLocale} from '@/i18n';
 import {BlockEditor} from '../BlockEditor';
@@ -7,7 +7,7 @@ import {registerCustomBlock} from '../registry';
 import {registerBlockEditorDoc} from '@/lib/aiBridge';
 import {setAssetBridge} from '@/lib/assetBridge';
 import {PrintingContext} from '@/lib/printing';
-import {blockChildren, blockProp, createDoc, findBlock} from '../model';
+import {blockChildren, blockProp, createDoc, findBlock, insertBlock, rootBlocks} from '../model';
 
 afterEach(() => { cleanup(); setLocale('en'); });
 
@@ -112,5 +112,19 @@ describe('container presentation', () => {
     } finally {
       undo.forEach((off) => off());
     }
+  });
+
+  it('prints a block that arrived during an earlier print', () => {
+    const doc = createDoc([{type: 'paragraph', text: [{t: 'Text'}]}]);
+    const page = (printing: boolean) => <PrintingContext.Provider value={printing}><BlockEditor doc={doc} /></PrintingContext.Provider>;
+    const {container, rerender} = render(page(true));
+    act(() => insertBlock(doc, rootBlocks(doc), 1, {type: 'image', props: {src: 'https://example.com/a.png'}}));
+    expect(container.querySelector('.ob-print-note')).toBeTruthy();
+    rerender(page(false));
+    const image = container.querySelector('img');
+    expect(image).toBeTruthy();
+    rerender(page(true));
+    expect(container.querySelector('img')).toBe(image);
+    expect(container.querySelector('.ob-print-note')).toBeNull();
   });
 });

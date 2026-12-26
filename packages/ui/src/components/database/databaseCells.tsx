@@ -1051,7 +1051,7 @@ const RelationCell: React.FC<{property: DatabaseProperty; value: unknown; onChan
     return () => {
       alive = false;
     };
-  }, [open, targetDb, ids.length, targetRows, client, setPageHint]);
+  }, __OB_SAFE_EXPORT_VIEWER__ ? [open, targetDb, ids.length, targetRows, client, setPageHint] : [printOnly, open, targetDb, ids.length, targetRows, client, setPageHint]);
 
   const labelFor = (id: string): string => targetRows?.find((r) => r.id === id)?.label ?? pageLinks.label(id);
   const q = query.trim().toLowerCase();

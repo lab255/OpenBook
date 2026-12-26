@@ -341,7 +341,7 @@ const ColumnContextMenu: React.FC<{
   );
 };
 
-const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: Map<string, string>; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
+const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
@@ -454,7 +454,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         );
         return (
           <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
-            {headings?.has(key) && <span className="ob-print-group">{headings.get(key)}</span>}
+            {headings?.names.has(key) && <span className="ob-print-group" data-lined={headings.lined || undefined}>{headings.names.get(key)}</span>}
             <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
               {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
@@ -619,12 +619,15 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     },
   };
 
-  // On paper a wide row prints as a record, with each group's name above its values.
+  // On paper a wide row prints as a record, with each group's name above its first value.
+  // Where a value of no group follows a group, a line shows how far each group goes.
   const printing = usePrinting();
+  const lined = bands.some((band, i) => i > 0 && !band.group);
   const headings = printing && bands.length > 0
-    ? new Map(bands.flatMap((band, i): [string, string][] => band.group || i > 0
-      ? [[tracks[bands.slice(0, i).reduce((at, b) => at + b.span, 0)].key, band.group?.name ?? t('database.table.noGroup')]]
-      : []))
+    ? {lined, names: new Map(bands.flatMap(({group, span}, i) => {
+      const at = bands.slice(0, i).reduce((sum, band) => sum + band.span, 0);
+      return group ? tracks.slice(at, lined ? at + span : at + 1).map(({key}, n): [string, string] => [key, n ? '' : group.name]) : [];
+    }))}
     : undefined;
   const colSpan = tracks.length + 2;
   // A column joins the group it is dropped in, and leaves its own anywhere else.

@@ -11,7 +11,9 @@ export const usePrinting = (): boolean => useContext(PrintingContext);
  */
 export function usePrintOnly(): boolean {
   const printing = usePrinting();
-  const [mountedToPrint] = useState(printing);
+  const [mountedToPrint, setMountedToPrint] = useState(printing);
+  // What stays after the print, such as a block someone else just added, is ordinary from then on.
+  if (!printing && mountedToPrint) setMountedToPrint(false);
   return printing && mountedToPrint;
 }
 
