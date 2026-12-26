@@ -1,7 +1,8 @@
-import {describe, it, expect, afterEach, beforeEach} from 'vitest';
+import {describe, it, expect, afterEach, beforeAll, beforeEach} from 'vitest';
 import {render, screen, cleanup, fireEvent, within} from '@testing-library/react';
 import AppearanceSettings from '../AppearanceSettings';
 import {PageAppearanceControls} from '../appearance/PageCustomiseBody';
+import {loadChoiceControls} from '@/components/ui/choice-controls';
 import {I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {readPageTheme} from '@/lib/pageTheme';
 import {readPageFonts} from '@/lib/pageFont';
@@ -16,6 +17,12 @@ function renderWithProviders(node: React.ReactNode) {
     </I18nProvider>,
   );
 }
+
+beforeAll(() => {
+  // jsdom has no Web Animations; the sliding segment asks which are running.
+  Element.prototype.getAnimations ??= () => [];
+  return loadChoiceControls();
+});
 
 describe('AppearanceSettings', () => {
   beforeEach(() => {
@@ -46,7 +53,8 @@ describe('AppearanceSettings', () => {
   it('says which segment and swatch are chosen', () => {
     renderWithProviders(<AppearanceSettings />);
     const pressed = (name: string) => screen.getByRole('button', {name}).getAttribute('aria-pressed');
-    expect([pressed('Light'), pressed('Dark')]).toEqual(['true', 'false']);
+    const chosen = (name: string) => (screen.getByRole('radio', {name}) as HTMLInputElement).checked;
+    expect([chosen('Light'), chosen('Dark')]).toEqual([true, false]);
     fireEvent.click(screen.getByText('Forest'));
     expect([pressed('Forest'), pressed('Ocean')]).toEqual(['true', 'false']);
   });

@@ -1,42 +1,11 @@
-import {type ComponentType, type ReactNode} from 'react';
+import {type ReactNode} from 'react';
 import {CheckIcon} from '@radix-ui/react-icons';
 import {cn} from '@/lib/utils';
 import {useTheme, useTranslation} from '@/providers';
 import {DEFAULT_THEME_ID, themes, type AccentGroup, type Level} from '@/lib/themes';
 import type {TKey} from '@/i18n';
-import {SEGMENT, SEGMENT_OFF, SEGMENT_ON, SEGMENT_TRACK, SWATCH, SWATCH_GRID, SWATCH_OFF, SWATCH_ON} from '@/components/settings/settings-app-classes';
-
-
-/** A compact segmented button row — the shared shape for every appearance knob. */
-export function Segmented<T extends string | number>({
-  options,
-  value,
-  onChange,
-  className,
-}: {
-  options: Array<{value: T; label: string; icon?: ComponentType<{className?: string}>}>;
-  value: T;
-  onChange: (value: T) => void;
-  className?: string;
-}) {
-  return (
-    <div className={cn(SEGMENT_TRACK, className)}>
-      {options.map(({value: v, label, icon: Icon}) => (
-        <button
-          key={String(v)}
-          type="button"
-          onClick={() => onChange(v)}
-          aria-pressed={v === value}
-          title={label}
-          className={cn(SEGMENT, v === value ? SEGMENT_ON : SEGMENT_OFF)}
-        >
-          {Icon && <Icon className="h-4 w-4 shrink-0" />}
-          <span className="truncate">{label}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
+import {Segmented} from '@/components/ui/choice-controls';
+import {SWATCH, SWATCH_GRID, SWATCH_OFF, SWATCH_ON} from '@/components/settings/settings-app-classes';
 
 /** A labelled section wrapper used throughout the appearance UI. */
 export function Field({label, hint, children}: {label: string; hint?: string; children: ReactNode}) {
@@ -117,14 +86,18 @@ export function AccentPicker({
 
 /** A 0–3 level picker (interface intensity / control intensity). */
 export function LevelPicker({
+  label,
   value,
   onChange,
   labels,
+  native,
 }: {
+  label: string;
   value: Level;
   onChange: (v: Level) => void;
   labels: [string, string, string, string];
+  native?: boolean;
 }) {
   const opts = labels.map((label, i) => ({value: i as Level, label}));
-  return <Segmented options={opts} value={value} onChange={onChange} />;
+  return <Segmented label={label} options={opts} value={value} onChange={onChange} native={native} />;
 }

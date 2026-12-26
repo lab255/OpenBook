@@ -2,7 +2,7 @@ import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from 
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import { APP_KEEP_INSIDE } from "./menu-app-classes"
-import { IgnoreOpeningPress } from "./opening-press"
+import { IgnoreOpeningPress, InnermostPress } from "./opening-press"
 import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
 import * as React from "react"
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
@@ -21,7 +21,17 @@ const GLIDE = VIEWER ? null : <FluidHover surface="context" selector="[role^=men
 
 const ContextMenu = __OB_SAFE_EXPORT_VIEWER__ ? ContextMenuPrimitive.Root : withMenuRoot(ContextMenuPrimitive.Root)
 
-const ContextMenuTrigger = ContextMenuPrimitive.Trigger
+/** Radix's trigger, except that one long press opens one menu. */
+const AppTrigger = /* @__PURE__ */ React.forwardRef<
+  React.ElementRef<typeof ContextMenuPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Trigger>
+>(({ asChild, onPointerDown, children, ...props }, ref) => (
+  <ContextMenuPrimitive.Trigger ref={ref} asChild {...props}>
+    <InnermostPress asChild={asChild} onEveryPointerDown={onPointerDown}>{children}</InnermostPress>
+  </ContextMenuPrimitive.Trigger>
+))
+
+const ContextMenuTrigger = VIEWER ? ContextMenuPrimitive.Trigger : AppTrigger
 
 const ContextMenuGroup = ContextMenuPrimitive.Group
 

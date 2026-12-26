@@ -20,10 +20,11 @@ export default function AppShell({Component, pageProps}: AppProps) {
   // navigation, search, page lists, or sign-in chrome before rendering the form.
   const publicForm = Boolean(
     (pageProps as {publicForm?: unknown}).publicForm
-    || (typeof router.query.form === 'string' && typeof router.query.view === 'string')
+    || (typeof router.query.form === 'string' && router.query.form.trim()
+      && typeof router.query.view === 'string' && router.query.view.trim())
     || (typeof window !== 'undefined' && (() => {
       const params = new URLSearchParams(window.location.search);
-      return Boolean(params.get('form') && params.get('view'));
+      return Boolean(params.get('form')?.trim() && params.get('view')?.trim());
     })()),
   );
   if (publicForm) {

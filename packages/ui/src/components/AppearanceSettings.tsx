@@ -3,7 +3,8 @@ import {SlidersHorizontal} from 'lucide-react';
 import {SunIcon} from '@heroicons/react/24/outline';
 import {MoonIcon, DesktopIcon} from '@radix-ui/react-icons';
 import {ColorMode, useHud, useOptionalNavigation, useTheme, useTranslation} from '@/providers';
-import {AccentPicker, Field, LevelPicker, Segmented} from '@/components/appearance/AppearanceControls';
+import {AccentPicker, Field, LevelPicker} from '@/components/appearance/AppearanceControls';
+import {Segmented} from '@/components/ui/choice-controls';
 import {SettingsScreen, SettingsToggle} from '@/components/settings/primitives';
 import {Button} from '@/components/ui/button';
 import {CUSTOMISE_PANE_ID} from '@/lib/homePage';
@@ -43,6 +44,7 @@ export default function AppearanceSettings() {
     <SettingsScreen title={t('appearance.title')} scope="device">
       <Field label={t('appearance.colorMode')}>
         <Segmented
+          label={t('appearance.colorMode')}
           options={MODES.map(({value, key, icon}) => ({value, label: t(key), icon}))}
           value={mode}
           onChange={setMode}
@@ -59,6 +61,7 @@ export default function AppearanceSettings() {
 
       <Field label={t('appearance.sidebar')} hint={t('appearance.sidebarHint')}>
         <Segmented
+          label={t('appearance.sidebar')}
           options={[
             {value: 'tinted', label: t('appearance.sidebarTinted')},
             {value: 'accent', label: t('appearance.sidebarAccent')},
@@ -86,6 +89,7 @@ export default function AppearanceSettings() {
 
       <Field label={t('appearance.interfaceIntensity')} hint={t('appearance.interfaceIntensityHint')}>
         <LevelPicker
+          label={t('appearance.interfaceIntensity')}
           value={appearance.interfaceIntensity}
           onChange={(interfaceIntensity) => setAppearance({interfaceIntensity})}
           labels={[
@@ -99,6 +103,7 @@ export default function AppearanceSettings() {
 
       <Field label={t('appearance.controlIntensity')} hint={t('appearance.controlIntensityHint')}>
         <LevelPicker
+          label={t('appearance.controlIntensity')}
           value={appearance.controlIntensity}
           onChange={(controlIntensity) => setAppearance({controlIntensity})}
           labels={[
@@ -112,6 +117,7 @@ export default function AppearanceSettings() {
 
       <Field label={t('appearance.dataColors')} hint={t('appearance.dataColorsHint')}>
         <Segmented
+          label={t('appearance.dataColors')}
           options={[
             {value: 'pastel', label: t('appearance.dataColorsPastel')},
             {value: 'vivid', label: t('appearance.dataColorsVivid')},

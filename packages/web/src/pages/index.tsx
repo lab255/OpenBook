@@ -239,7 +239,7 @@ type HomeProps = {
   publicForm: PublicFormRoute | null;
 };
 
-const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) => {
+const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, res, query}) => {
   const raw = req.headers[PREFIX_HEADER];
   const forwardedPrefix = (Array.isArray(raw) ? raw[0] : raw) || null;
   // On a forwarded site the request host is the `<prefix>.book.cloud` origin the
@@ -247,6 +247,10 @@ const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) 
   const forwardedHost = forwardedPrefix ? req.headers.host || null : null;
   const databaseId = typeof query.form === 'string' ? query.form.trim() : '';
   const viewId = typeof query.view === 'string' ? query.view.trim() : '';
+  if (databaseId && viewId) {
+    res.appendHeader('Vary', 'Accept-Language');
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   return {
     props: {
       forwardedPrefix,

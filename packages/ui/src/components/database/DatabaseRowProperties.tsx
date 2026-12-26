@@ -9,6 +9,7 @@ import {readPageIcon} from '@/lib/pageIcon';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 import {useDatabase, type UseDatabase} from './useDatabase';
+import {AddPropertyMenu} from './databaseMenus';
 import {cellValue, PropertyValueCell} from './databaseCells';
 
 const UNGROUPED = '__ungrouped__';
@@ -122,11 +123,15 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
                 {g.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
               <input
+                key={g.name}
                 defaultValue={g.name}
                 onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== g.name && db.updatePropertyGroup(g.id, {name: e.target.value.trim()})}
                 className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-1 text-sm outline-hidden"
                 aria-label="Group name"
               />
+              <div className="size-7 shrink-0">
+                <AddPropertyMenu label={t('database.options.addPropertyToGroup', {group: g.name})} onAdd={(input) => void db.addProperty({...input, groupId: g.id})} />
+              </div>
               <button
                 onClick={() => void db.deletePropertyGroup(g.id)}
                 className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-destructive"

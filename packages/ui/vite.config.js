@@ -1,5 +1,7 @@
 //vite.config.js
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
+import {ableBoundary} from "./scripts/ableBoundary.mjs";
+import {bundledLicences} from "./scripts/bundledLicences.mjs";
 import { realpathSync } from "fs";
 import { resolve, isAbsolute } from "path";
 import { fileURLToPath, URL } from "url";
@@ -14,8 +16,17 @@ import { defineConfig } from "vite";
 const isWatch = process.argv.includes("--watch");
 const quickJSPackageRoot = realpathSync(resolve(__dirname, "node_modules/@jitl/quickjs-wasmfile-release-sync"));
 
+// The one exception to leaving dependencies external (see rollupOptions). Next keeps every
+// React Aria component that Able's shared file imports, used or not; this build drops them.
+// Bundled here, the on-demand controls are 59 KB gzip on web instead of 159 KB. Next 16.2
+// has no setting that does it: turbopackTreeShaking crashes, optimizePackageImports does
+// nothing. Try again after an upgrade.
+const BUNDLED = /^(?:@able\.online|react-aria|react-stately|@internationalized)(?:$|[/-])/;
+// What that brings in. The build fails if this changes, so a new copy is always a decision.
+const BUNDLED_PACKAGES = ["@able.online/design", "@internationalized/date", "react-aria", "react-aria-components", "react-stately"];
+
 export default defineConfig ({
-  plugins: [motionBoundary("app")],
+  plugins: [motionBoundary("app"), ableBoundary("app"), bundledLicences(BUNDLED_PACKAGES)],
   define: {
     __OB_SAFE_EXPORT_VIEWER__: 'false',
   },
@@ -40,7 +51,7 @@ export default defineConfig ({
       // source (relative + the resolved `@/` alias). A library shouldn't inline
       // its deps, and bundling a CJS dep that `require()`s external react is
       // exactly what produced the Turbopack-incompatible require shim.
-      external: (id) => !id.startsWith(".") && !id.startsWith("@/") && !isAbsolute(id),
+      external: (id) => !id.startsWith(".") && !id.startsWith("@/") && !isAbsolute(id) && !BUNDLED.test(id),
     },
   },
   resolve: {

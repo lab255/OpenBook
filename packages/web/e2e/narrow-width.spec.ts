@@ -50,16 +50,19 @@ test('narrow settings: Appearance color modes remain visible and clickable', {ta
   await expect(drawer).not.toBeInViewport();
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   await chooseLabel(page, settings.getByRole('combobox', {name: 'Settings', exact: true}), 'Appearance');
+  const modes = settings.getByRole('radiogroup', {name: 'Color mode', exact: true});
 
   for (const [label, value] of [
     ['Light', 'light'],
     ['Dark', 'dark'],
     ['System', 'system'],
   ] as const) {
-    const option = page.getByRole('button', {name: label, exact: true});
-    await expect(option).toBeVisible();
-    await expect(option).toBeInViewport();
-    await option.click();
+    // The radio itself is visually hidden: its label is the segment people see and tap.
+    const segment = modes.locator('label').filter({has: page.getByRole('radio', {name: label, exact: true})});
+    await expect(segment).toBeVisible();
+    await expect(segment).toBeInViewport({ratio: 1});
+    await segment.click();
+    await expect(segment.getByRole('radio')).toBeChecked();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('theme'))).toBe(value);
   }
 });
@@ -226,5 +229,15 @@ test.describe('on a phone', () => {
     const panel = (await page.getByRole('menu').boundingBox())!;
     expect(panel.x).toBeGreaterThanOrEqual(0);
     expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+
+    // Holding a finger near the left edge opens the page menu, not the sidebar, which a
+    // mouse resting there shows.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 8, y: 500}]});
+    await expect(page.getByRole('menu')).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
   });
 });

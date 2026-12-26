@@ -1077,6 +1077,7 @@ export const en = {
     ready: 'Engine ready · {embeddings}',
     semantic: 'semantic search enabled',
     lexicalOnly: 'keyword search only',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string; saveHeld: string} : {saveLost: 'Couldn’t save your AI settings', saveHeld: 'Will save when you sign in again'}),
     notReady: 'Engine not ready.',
     model: 'Model',
     modelFile: 'Model file (GGUF)',
@@ -2583,6 +2584,10 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {upgradeAction: string; upgradeUnavailable: string} : {
+      upgradeAction: 'Upgrade to OpenBook {major}',
+      upgradeUnavailable: 'This upgrade isn’t available through the updater yet. Try again later.',
+    }),
     majorAvailable: 'OpenBook {major}.x is available',
     restartConfirmTitle: 'Restart now?',
     // Covers both anyPageSavePending states: a save mid-flight AND a failed
@@ -3156,6 +3161,7 @@ export const en = {
       numberFormat: string;
       endDate: string;
       description: string;
+      addPropertyToGroup: string;
       addProperty: string;
       referenceOtherColumnsByName: string;
       orABareWordUse: string;
@@ -3351,6 +3357,7 @@ export const en = {
         numberFormat: 'Number format',
         endDate: 'End date (range)',
         description: 'Description (optional)',
+        addPropertyToGroup: 'Add property to {group}',
         addProperty: 'Add property',
         referenceOtherColumnsByName: 'Reference other columns by name:',
         orABareWordUse: 'or a bare word. Use',

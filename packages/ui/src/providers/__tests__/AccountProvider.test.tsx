@@ -6,6 +6,7 @@ import {AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
+import {isAway, watchPerson} from '@/lib/person';
 
 // ── A fake account.book.pub, keyed by device token. Each token resolves to a
 //    distinct identity (issuer#sub + persona email), so the provider can label
@@ -43,6 +44,8 @@ const failIdentityMint = new Set<string>();
 //    revoked/blocked server-side): a terminal auth failure that must surface a
 //    visible re-auth state and drop the dead JWS, never a silent guest downgrade.
 const revokeIdentityMint = new Set<string>();
+//  • stopIdentityMint — tokens whose service has stopped issuing identities (501).
+const stopIdentityMint = new Set<string>();
 let identityMintUrls: string[] = [];
 let ableRefreshRequests: Array<{method: string; authorization: string}> = [];
 let failAbleRefresh = false;
@@ -97,7 +100,7 @@ function installFetchStub(): void {
         identityMintUrls.push(url);
         if (revokeIdentityMint.has(tok)) return jsonResponse(401, {}); // device token revoked/blocked
         if (failIdentityMint.has(tok)) return jsonResponse(503, {}); // transient outage
-        if (!PERSONAS[tok]) return jsonResponse(501, {}); // issuance not configured
+        if (!PERSONAS[tok] || stopIdentityMint.has(tok)) return jsonResponse(501, {}); // issuance not configured
         if (rejectAudMints && url.includes('aud=')) {
           return jsonResponse(400, {error: 'audience binding is not configured on this server'});
         }
@@ -167,6 +170,7 @@ beforeEach(() => {
   rejectAudMints = false;
   failIdentityMint.clear();
   revokeIdentityMint.clear();
+  stopIdentityMint.clear();
   identityMintUrls = [];
   ableRefreshRequests = [];
   failAbleRefresh = false;
@@ -643,6 +647,24 @@ describe('AccountProvider — identity mint resilience', () => {
     expect(result.current.identityIssuance).not.toBe('unconfigured');
   });
 
+  it('nobody is awaited once the service stops issuing identities', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    revokeIdentityMint.add('tok-work');
+    await act(async () => { await result.current.remintIdentity(); });
+    expect(isAway()).toBe(true);
+    const watch = vi.fn();
+    const stop = watchPerson(watch);
+
+    revokeIdentityMint.clear();
+    stopIdentityMint.add('tok-work');
+    await act(async () => { await result.current.remintIdentity(); });
+    // Still the same person, so nothing typed is dropped.
+    expect(watch.mock.calls).toEqual([[false]]);
+    expect(isAway()).toBe(false);
+    stop();
+  });
+
   it('signing out clears a raised re-auth prompt (a deliberate exit is not a lapse)', async () => {
     const {result} = renderAccount();
     await addAccount(result, 'tok-work');
@@ -651,8 +673,15 @@ describe('AccountProvider — identity mint resilience', () => {
       await result.current.remintIdentity();
     });
     await waitFor(() => expect(result.current.identityExpired).toBe(true));
+    // A lapse holds unsaved work for this person. Signing out lets it go.
+    expect(isAway()).toBe(true);
+    const watch = vi.fn();
+    const stop = watchPerson(watch);
 
     act(() => result.current.signOut());
+    expect(watch.mock.calls).toEqual([[true]]);
+    expect(isAway()).toBe(false);
+    stop();
     await waitFor(() => expect(result.current.status).toBe('disconnected'));
     expect(result.current.identityExpired).toBe(false);
   });

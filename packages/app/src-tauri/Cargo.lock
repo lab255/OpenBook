@@ -2507,6 +2507,8 @@ dependencies = [
  "base64 0.22.1",
  "keyring",
  "libc",
+ "rfd",
+ "ring",
  "serde",
  "serde_json",
  "tauri",
