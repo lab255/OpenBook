@@ -2421,6 +2421,10 @@ export const en = {
       bulkDelete: 'Delete {count} rows',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: 'Property group',
+        noPropertyGroup: 'No group',
+      }),
       sortAsc: 'Sort ascending',
       sortDesc: 'Sort descending',
       filterBy: 'Filter by {name}',

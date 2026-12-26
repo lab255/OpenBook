@@ -2073,6 +2073,10 @@ export const zh: PartialMessages = {
       bulkDelete: '删除 {count} 行',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: '属性分组',
+        noPropertyGroup: '无分组',
+      }),
       sortAsc: '升序排序',
       sortDesc: '降序排序',
       filterBy: '按{name}筛选',

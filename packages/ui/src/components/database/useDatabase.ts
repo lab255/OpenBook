@@ -35,6 +35,7 @@ import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {hydratePageIcons, ICON_PROPERTY_ID} from '@/lib/pageIcon';
 import {saveDatabaseSchema, subscribeSchema, type ColumnInsertion} from './saveDatabaseSchema';
+import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
@@ -219,6 +220,8 @@ export interface UseDatabase {
   moveProperty: (propertyId: string, delta: number) => Promise<void>;
   /** Move a property to sit just before `beforeId` (or to the end when null). */
   reorderProperty: (propertyId: string, beforeId: string | null) => Promise<void>;
+  /** Move a column next to another in a view, and into or out of a group, in one write. */
+  placeColumn: (viewId: string, propertyId: string, target: ColumnTarget) => Promise<void>;
   deleteProperty: (propertyId: string) => Promise<void>;
   addSelectOption: (propertyId: string, label: string) => Promise<DatabaseSelectOption | null>;
   /** Pair a `dependency` property with a new inverse column (two-way / synced links). */
@@ -1014,6 +1017,13 @@ export function useDatabase(
     [database, saveSchema],
   );
 
+  const placeColumn = useCallback(
+    async (viewId: string, propertyId: string, target: ColumnTarget): Promise<void> => {
+      if (database) await saveSchema(placeColumnIn(database.schema, viewId, propertyId, target));
+    },
+    [database, saveSchema],
+  );
+
   const deleteProperty = useCallback(
     async (propertyId: string): Promise<void> => {
       if (!database) return;
@@ -1312,6 +1322,7 @@ export function useDatabase(
     updateProperty,
     moveProperty,
     reorderProperty,
+    placeColumn,
     deleteProperty,
     addSelectOption,
     makeDependencyTwoWay,

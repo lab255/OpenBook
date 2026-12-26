@@ -2084,6 +2084,10 @@ export const de: PartialMessages = {
       bulkDelete: '{count} Zeilen löschen',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: 'Eigenschaftsgruppe',
+        noPropertyGroup: 'Keine Gruppe',
+      }),
       sortAsc: 'Aufsteigend sortieren',
       sortDesc: 'Absteigend sortieren',
       filterBy: 'Filtern nach {name}',
