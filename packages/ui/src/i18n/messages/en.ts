@@ -1867,6 +1867,147 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {canvas: {
+      canvasProperties: string;
+      back: string;
+      canvasTools: string;
+      canvas: string;
+      help: string;
+      canvasHelp: string;
+      canvasShortcuts: string;
+      penDrawsFingersMoveTheView: string;
+      zoomFitActualSizeFExpand: string;
+      penEnterStartsAPathArrows: string;
+      selectionArrowsMoveUnitShiftCmd: string;
+      gridUnitsSnapWithinScreenPixels: string;
+      peersPointAndSelectWithoutLocking: string;
+      panArrowsMovePixelsShiftSpace: string;
+      closeHelp: string;
+      drawingViewport: string;
+      penPSelectVExpandF: string;
+      canvasText: string;
+      strokeWidth: string;
+      pressureWidth: string;
+      keepAspectRatio: string;
+      name: string;
+      objectName: string;
+      textSize: string;
+      deleteSelected: string;
+      arrange: string;
+      objects: string;
+      noObjects: string;
+      revealSelection: string;
+      editText: string;
+      eraseSelected: string;
+      grid: string;
+      snap: string;
+      zoomOut: string;
+      zoom: string;
+      zoomPercentage: string;
+      zoomIn: string;
+      fit: string;
+      actualSize: string;
+      canvasHeight: string;
+      resizeCanvasHeight: string;
+      canvasCollaborators: string;
+      canvasRequiresRecovery: string;
+      select: string;
+      pen: string;
+      rectangle: string;
+      ellipse: string;
+      arrow: string;
+      text: string;
+      erase: string;
+      pan: string;
+      stroke: string;
+      fill: string;
+      fillColorOrNone: string;
+      strokeColorValue: string;
+      returnToPageF: string;
+      expandCanvasF: string;
+      viewOnly: string;
+      emptyCanvasViewOnly: string;
+      drawHereOrChooseAShape: string;
+      sendToBack: string;
+      sendBackward: string;
+      bringForward: string;
+      bringToFront: string;
+      ink: string;
+      canvasCountObjectsMode: string;
+      editable: string;
+      viewOnlyHint: string;
+    }} : {
+      canvas: {
+        canvasProperties: 'Canvas properties',
+        back: 'Back',
+        canvasTools: 'Canvas tools',
+        canvas: 'Canvas',
+        help: 'Help (?)',
+        canvasHelp: 'Canvas help',
+        canvasShortcuts: 'Canvas shortcuts',
+        penDrawsFingersMoveTheView: 'Pen draws. Fingers move the view.',
+        zoomFitActualSizeFExpand: '+/− Zoom · 0 Fit · 1 Actual size · F Expand/return · ? Help.',
+        penEnterStartsAPathArrows: 'Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: Cmd/Ctrl+Enter finishes.',
+        selectionArrowsMoveUnitShiftCmd: 'Selection: arrows move 1 unit (Shift 10). Cmd/Ctrl+A selects all; D duplicates; [ / ] reorders (Shift sends to back/front); Z undoes; Shift+Z redoes; Ctrl+Y redoes. Delete erases.',
+        gridUnitsSnapWithinScreenPixels: 'Grid: 16 units. Snap: within 4 screen pixels; hold Alt to bypass. Keyboard nudges and numeric fields stay exact. Freehand ink never snaps.',
+        peersPointAndSelectWithoutLocking: 'Peers point and select without locking objects. Presence does not imply edit access.',
+        panArrowsMovePixelsShiftSpace: 'Pan: arrows move 40 pixels (Shift 160). Space temporarily selects Pan. Escape cancels, then clears selection, then leaves the canvas. Tab leaves naturally.',
+        closeHelp: 'Close help',
+        drawingViewport: 'Drawing viewport',
+        penPSelectVExpandF: 'Pen P · Select V · Expand F',
+        canvasText: 'Canvas text',
+        strokeWidth: 'Stroke width',
+        pressureWidth: 'Pressure width',
+        keepAspectRatio: 'Keep aspect ratio',
+        name: 'Name',
+        objectName: 'Object name',
+        textSize: 'Text size',
+        deleteSelected: 'Delete selected',
+        arrange: 'Arrange',
+        objects: 'Objects',
+        noObjects: 'No objects',
+        revealSelection: 'Reveal selection',
+        editText: 'Edit text',
+        eraseSelected: 'Erase selected',
+        grid: 'Grid',
+        snap: 'Snap',
+        zoomOut: 'Zoom out',
+        zoom: 'Zoom',
+        zoomPercentage: 'Zoom percentage',
+        zoomIn: 'Zoom in',
+        fit: 'Fit',
+        actualSize: 'Actual size',
+        canvasHeight: 'Canvas height',
+        resizeCanvasHeight: 'Resize canvas height',
+        canvasCollaborators: 'Canvas collaborators',
+        canvasRequiresRecovery: 'Canvas requires recovery',
+        select: 'Select',
+        pen: 'Pen',
+        rectangle: 'Rectangle',
+        ellipse: 'Ellipse',
+        arrow: 'Arrow',
+        text: 'Text',
+        erase: 'Erase',
+        pan: 'Pan',
+        stroke: 'Stroke',
+        fill: 'Fill',
+        fillColorOrNone: 'Fill color or none',
+        strokeColorValue: 'Stroke color value',
+        returnToPageF: 'Return to page (F)',
+        expandCanvasF: 'Expand canvas (F)',
+        viewOnly: 'View only',
+        emptyCanvasViewOnly: 'Empty canvas · View only',
+        drawHereOrChooseAShape: 'Draw here, or choose a shape',
+        sendToBack: 'Send to back',
+        sendBackward: 'Send backward',
+        bringForward: 'Bring forward',
+        bringToFront: 'Bring to front',
+        ink: 'Ink',
+        canvasCountObjectsMode: 'Canvas, {count} objects, {mode}',
+        editable: 'editable',
+        viewOnlyHint: 'view only',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {kit: {
       action: string;
       addADescription: string;
