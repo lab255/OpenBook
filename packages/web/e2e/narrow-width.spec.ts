@@ -269,7 +269,7 @@ test.describe('on a phone', () => {
     await expect(open).toBeHidden();
     await page.setViewportSize({width: 768, height: 800});
     await expect(open).toBeVisible();
-    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(320);
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(323);
 
     await page.setViewportSize({width: 320, height: 640});
     await pane.getByRole('button', {name: 'Hide split pane'}).tap();

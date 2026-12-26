@@ -87,6 +87,8 @@ export const SIDEBAR_SCROLL = 'max-md:min-h-0 max-md:flex-1 max-md:overflow-y-au
 export const SIDEBAR_SHELF = 'max-md:max-h-none max-md:overflow-visible max-md:pb-0';
 export const SIDEBAR_PAGES = 'max-md:overflow-visible max-md:border-t-0';
 export const SIDEBAR_TREE = 'max-md:h-auto!';
+/** Touch has no hover to reveal the star, and a hidden button would still take taps. */
+export const FAVORITE_REMOVE = 'pointer-coarse:opacity-100';
 
 /** Settings: on a phone the upgrade button has a row of its own, whatever its label. */
 export const UPGRADE_ROW = 'flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4';

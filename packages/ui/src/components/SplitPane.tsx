@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Maximize2, PanelRightClose} from 'lucide-react';
 import {ScrollArea} from '@/components/ui/scroll-area';
 import {IconButton} from '@/components/ui/icon-button';
@@ -51,6 +51,7 @@ function KitConfigPaneBody() {
 
 /** Beside the page, in px. A phone turned on its side needs it as much as a drag does. */
 const MIN_WIDTH = 320;
+const normalWidth = () => (typeof window === 'undefined' ? 480 : Math.min(560, Math.max(MIN_WIDTH, Math.round(window.innerWidth * 0.42))));
 
 /**
  * The split view's secondary page: a full-height pane docked at the window's
@@ -66,7 +67,12 @@ export function SplitPane() {
   const paneRef = useRef<HTMLElement>(null);
   // Pane width in px; the drag clamps it between a readable minimum and most
   // of the window, so the primary document never collapses entirely.
-  const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 480 : Math.min(560, Math.max(MIN_WIDTH, Math.round(window.innerWidth * 0.42)))));
+  const [width, setWidth] = useState(normalWidth);
+  const dragged = useRef(false);
+  // The window may have been narrow until now, so measure it again, unless a drag chose the width.
+  useLayoutEffect(() => {
+    if (!narrow && !dragged.current) setWidth(normalWidth());
+  }, [narrow]);
   const dragRef = useRef<{startX: number; startWidth: number} | null>(null);
 
   // Pointer capture keeps every move routed to the handle for the whole drag —
@@ -85,6 +91,7 @@ export function SplitPane() {
   const onDividerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
+    dragged.current = true;
     const next = drag.startWidth + (drag.startX - e.clientX);
     setWidth(Math.min(Math.round(window.innerWidth * 0.7), Math.max(MIN_WIDTH, Math.round(next))));
   }, []);
@@ -107,22 +114,40 @@ export function SplitPane() {
   }, [activeTabId, closeSplit, narrow, primaryPageId, splitOpen]);
 
   // Focus can't stay in the hidden page. Once the pane closes, it returns to the button
-  // that opened it.
+  // that opened it, or that opened the menu it was chosen from.
   const covering = narrow && splitOpen;
+  const contents = panes[1]?.pageId;
   const opener = useRef<Element | null>(null);
   useEffect(() => {
     const pane = paneRef.current;
     if (!covering || !pane) return;
-    if (!pane.contains(document.activeElement)) {
-      opener.current ??= document.activeElement;
-      pane.focus({preventScroll: true});
+    const enter = () => {
+      if (!pane.contains(document.activeElement)) pane.focus({preventScroll: true});
+    };
+    let timer: number | undefined;
+    const active = document.activeElement;
+    const menu = active?.closest('[role="menu"], [role="dialog"]');
+    // A closing menu keeps focus until it is gone, then offers it to its own button.
+    const closed = new MutationObserver(() => {
+      if (menu?.isConnected) return;
+      closed.disconnect();
+      timer = window.setTimeout(enter);
+    });
+    if (menu) {
+      opener.current ??= document.getElementById(menu.getAttribute('aria-labelledby') ?? '');
+      closed.observe(document.body, {childList: true});
+    } else if (!pane.contains(active)) {
+      opener.current ??= active;
+      enter();
     }
     return () => {
-      if (paneRef.current) return; // Still open, in a window that is now wide enough.
+      closed.disconnect();
+      window.clearTimeout(timer);
+      if (paneRef.current) return; // Still open, showing something else or beside the page.
       if (opener.current instanceof HTMLButtonElement && opener.current.isConnected) opener.current.focus({preventScroll: true});
       opener.current = null;
     };
-  }, [covering]);
+  }, [contents, covering]);
 
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
