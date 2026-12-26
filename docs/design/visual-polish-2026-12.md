@@ -90,6 +90,19 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - In a view with its own column order, a drag changes only that view's order. The group belongs to the property, so it changes in every view.
 - The name stays beside the frozen first column while its columns scroll past.
 
+### One-line table cells
+
+`lib/tableCells.css` is app-only. The page, forms, other layouts and the viewer keep wrapping.
+
+- Tags, relations, dependencies, files, status, dates, formulas, people, links and text stay on one line and scroll sideways inside the cell, so a row stays 33px high (37px with an image). Other types already fit.
+- When the table has room, columns are as wide as before. When it doesn't, none is wider than its minimum just to fit one long value.
+- Values fade over 20px at an edge with more to see. There is no scrollbar. The browser draws the fade from the scroll position. One that can't, cuts the values off instead.
+- Once a cell reaches its end, the next swipe or wheel turn moves the table. Vertical scrolling always moves the page.
+- Arrow keys scroll the focused cell. Text scrolls with its caret and returns to its start when you leave it.
+- "+" and "Open" stay at the cell's right edge, and values pass beneath them.
+- On touch, a cell's menu opens on the tap, not the press. It used to open under a finger that was starting to scroll.
+- Wrap cells, in View options, brings wrapping back for one view. It is saved as `wrapCells`, an optional field.
+
 ## Toasts, trash and dialogs
 
 - Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.

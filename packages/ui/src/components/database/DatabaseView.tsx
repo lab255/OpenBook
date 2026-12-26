@@ -63,6 +63,7 @@ import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
+import {CellLine, useTapMenus} from './CellLine';
 import {cellValue, PropertyValueCell, rowsToCsv} from './databaseCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
@@ -440,17 +441,20 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         // A cross-database rollup is unknowable until its foreign rows load —
         // show the empty placeholder instead of flashing a wrong 0/—.
         const value = db.pendingRollups.has(property.id) ? undefined : cellValue(row, property, db.rollupProperties, db.rollupRows);
+        const cell = (
+          <PropertyValueCell
+            property={property}
+            value={value}
+            exprValue={exprValueOf(row, property)}
+            onChange={(next) => void db.setRowProperty(row.id, property.id, next)}
+            onAddOption={(label) => db.addSelectOption(property.id, label)}
+            rowOptions={rowOptions}
+          />
+        );
         return (
           <td key={property.id} className="border-l border-border/70 align-middle">
             <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
-              <PropertyValueCell
-                property={property}
-                value={value}
-                exprValue={exprValueOf(row, property)}
-                onChange={(next) => void db.setRowProperty(row.id, property.id, next)}
-                onAddOption={(label) => db.addSelectOption(property.id, label)}
-                rowOptions={rowOptions}
-              />
+              {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
           </td>
         );
@@ -538,6 +542,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // True once the table is horizontally scrolled (drives the frozen-column shadow).
   const [hScrolled, setHScrolled] = useState(false);
+  const tapMenus = useTapMenus();
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
@@ -713,6 +718,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
       <div
         className={cn('overflow-x-auto rounded-md border border-border', hScrolled && 'ob-table-scrolled', db.visibleRows.length === 0 && TABLE_EMPTY_SCROLLER)}
         onScroll={(e) => setHScrolled(e.currentTarget.scrollLeft > 0)}
+        {...tapMenus}
       >
         <table className="w-full border-collapse text-sm">
           <thead>

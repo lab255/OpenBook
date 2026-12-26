@@ -627,6 +627,9 @@ export interface DatabaseView {
    * (different semantics — keep the menus unambiguous).
    */
   subGroupByPropertyId?: string;
+  /** Table only: let long values wrap and make the row taller. Without it each cell
+   *  stays on one line and scrolls sideways. */
+  wrapCells?: boolean;
   /** Map only: the `location` property whose coords place each row's marker. */
   geoPropertyId?: string;
   /** Map only: an optional text/address property the user can opt to geocode into

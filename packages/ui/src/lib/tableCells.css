@@ -1,0 +1,83 @@
+/* App-only. A table cell keeps its values on one line and scrolls them sideways
+   (see CellLine.tsx). The cells themselves are shared with the page, forms and the
+   viewer, so everything that differs in a table is here. */
+
+/* The column can be as narrow as its heading, and takes spare room as it would
+   with wrapping. A plain scroller would make the column as wide as its values. */
+html.ob-app .ob-cell-line { display: grid; grid-template-columns: minmax(0, 1fr); }
+html.ob-app .ob-cell-scroll {
+  --ob-cell-fade: 1.25rem;
+  --ob-cell-pin: 0px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--ob-cell-fade);
+}
+html.ob-app .ob-cell-scroll::-webkit-scrollbar { display: none; }
+html.ob-app .ob-cell-scroll > * { width: max-content; min-width: 100%; flex-wrap: nowrap; white-space: nowrap; }
+html.ob-app .ob-cell-scroll > * > * { flex-shrink: 0; }
+/* The scroller clips an outline that sits outside it. */
+html.ob-app .ob-cell-scroll > :focus-visible { outline-offset: -2px; }
+
+/* Text is edited in place, so its field grows with it and the cell scrolls the field.
+   Long text claims no more of the table than the field used to. Browsers that can't
+   size a field to its text keep the field as it was. */
+html.ob-app .ob-cell-scroll > input,
+html.ob-app [data-cell='link'] input { width: 100%; }
+@supports (field-sizing: content) {
+  html.ob-app .ob-cell-scroll > input { field-sizing: content; width: max-content; }
+  html.ob-app [data-cell='link'] input { field-sizing: content; flex: 1 0 auto; width: auto; }
+}
+html.ob-app :is([data-cell='text'], [data-cell='link'])::before { content: ''; width: 11.25rem; }
+html.ob-app [data-cell='link']::before { width: 13rem; }
+html.ob-app :is([data-cell='text'], [data-cell='link']) > .ob-cell-scroll { contain: inline-size; }
+
+/* The browser's date fields can't shrink, so the column makes room for them. */
+html.ob-app [data-cell='date']:not(:has(> .ob-cell-scroll > button)) { display: block; }
+
+/* Add and Open stay in reach at the end of the cell, and values pass beneath. */
+html.ob-app .ob-cell-scroll:has(> div > button:last-child) { --ob-cell-pin: 1.25rem; }
+html.ob-app .ob-cell-scroll:has(> div > a:last-child) { --ob-cell-pin: 1.625rem; }
+html.ob-app .ob-cell-scroll > div:has(> :is(button, a):last-child) { padding-right: 0; }
+html.ob-app .ob-cell-scroll > div > :is(button, a):last-child {
+  position: sticky;
+  right: 0;
+  /* As tall as the values, so none show around it. */
+  align-self: stretch;
+  height: auto;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--ob-cell-hover, transparent) 0 0),
+    linear-gradient(var(--ob-cell-wash, transparent) 0 0),
+    hsl(var(--background));
+}
+html.ob-app .ob-cell-scroll > div > a:last-child { display: flex; align-items: center; }
+html.ob-app .ob-cell-scroll > div > button:last-child:hover { --ob-cell-hover: var(--hover); }
+html.ob-app tr[data-selected] .ob-cell-scroll { --ob-cell-wash: var(--obe-select-wash); }
+
+/* Values fade out where there is more to see. The scroll position drives it, so a cell
+   that fits has no fade and no script runs. Browsers without it cut the values off. */
+@property --ob-cell-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --ob-cell-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  html.ob-app .ob-cell-scroll {
+    animation: ob-cell-start linear both, ob-cell-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--ob-cell-fade), calc(100% - var(--ob-cell-fade)) 100%;
+  }
+}
+@keyframes ob-cell-start {
+  from { --ob-cell-start: 0px; }
+  to { --ob-cell-start: 1.25rem; }
+}
+@keyframes ob-cell-end {
+  from { --ob-cell-end: 1.25rem; }
+  to { --ob-cell-end: 0px; }
+  from, to {
+    mask-image: linear-gradient(to right,
+      transparent,
+      black var(--ob-cell-start),
+      black calc(100% - var(--ob-cell-pin) - var(--ob-cell-end)),
+      transparent calc(100% - var(--ob-cell-pin)),
+      black calc(100% - var(--ob-cell-pin)));
+  }
+}

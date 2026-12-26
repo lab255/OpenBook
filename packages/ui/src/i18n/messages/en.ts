@@ -2393,6 +2393,7 @@ export const en = {
       exported: 'From exported cell',
     },
     toolbar: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Wrap cells'}),
       group: 'Group',
       fields: 'Fields',
       removeGrouping: 'Remove grouping',

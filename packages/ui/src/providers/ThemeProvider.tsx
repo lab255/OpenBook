@@ -19,6 +19,7 @@ import menuInk from '@/lib/menuInk.css?raw';
 import slashMenu from '@/lib/slashMenu.css?raw';
 import touchControls from '@/lib/touchControls.css?raw';
 import sidebarColours from '@/lib/sidebarColours.css?raw';
+import tableCells from '@/lib/tableCells.css?raw';
 import steppers from '@/lib/steppers.css?raw';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
@@ -193,7 +194,7 @@ export function ThemeProvider({
   // of ours would be the first thing to differ when the browser hydrates them.
   React.useInsertionEffect(() => {
     const sheet = document.createElement('style');
-    sheet.textContent = menuInk + slashMenu + touchControls + sidebarColours + steppers;
+    sheet.textContent = menuInk + slashMenu + touchControls + sidebarColours + steppers + tableCells;
     document.head.append(sheet);
     return () => sheet.remove();
   }, []);

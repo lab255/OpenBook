@@ -2053,6 +2053,7 @@ export const ja: PartialMessages = {
       noSorts: '並べ替えはまだありません。',
     },
     toolbar: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'セル内で折り返す'}),
       group: 'グループ',
       fields: 'フィールド',
       removeGrouping: 'グループ化を解除',

@@ -2044,6 +2044,18 @@ export const ViewOptionsMenu: React.FC<{
           </label>
         )}
 
+        {view.type === 'table' && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={view.wrapCells ?? false}
+              onChange={(e) => db.updateView(view.id, {wrapCells: e.target.checked || undefined})}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            {t('database.toolbar.wrapCells')}
+          </label>
+        )}
+
         {showMap && (
           <label className="block">
             <span className={sectionLabel}>Location property</span>
