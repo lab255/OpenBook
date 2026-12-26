@@ -12,3 +12,5 @@ export function useMediaQuery(query: string): boolean {
 
 /** A phone held upright: there is no room for two things side by side. Same as `max-sm:`. */
 export const PHONE = '(max-width: 639px)';
+/** The sidebar floats over the page as a drawer. Same as `max-md:`. */
+export const DRAWER = '(max-width: 767px)';

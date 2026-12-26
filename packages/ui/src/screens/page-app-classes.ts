@@ -71,3 +71,10 @@ export const PANE_DIVIDER = 'max-sm:hidden';
 export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
 export const PANE_TILE = 'max-sm:px-1';
 export const PANE_TILE_NAME = 'max-sm:gap-1';
+
+/** Below the width that docks the sidebar, its lists share one scroll area, so a short
+ *  screen isn't split between three. Wider sidebars keep the page tree's own. */
+export const SIDEBAR_SCROLL = 'max-md:min-h-0 max-md:flex-1 max-md:overflow-y-auto md:contents';
+export const SIDEBAR_SHELF = 'max-md:max-h-none max-md:overflow-visible max-md:pb-0';
+export const SIDEBAR_PAGES = 'max-md:overflow-visible max-md:border-t-0';
+export const SIDEBAR_TREE = 'max-md:h-auto!';

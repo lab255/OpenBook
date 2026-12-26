@@ -255,4 +255,19 @@ test.describe('on a phone', () => {
     await pane.getByRole('button', {name: 'Hide split pane'}).tap();
     await expect(open).toBeFocused();
   });
+
+  test('the sidebar shows the pages first and scrolls as one', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    for (let n = 1; n <= 9; n += 1) {
+      await request.post(`${SERVER}/api/pages`, {data: {name: `Page ${n}`, data: emptySnapshot}});
+    }
+    await page.goto('/');
+    await page.getByRole('button', {name: 'Toggle sidebar'}).tap();
+    await expect(page.getByRole('treeitem').nth(4)).toBeInViewport({ratio: 1});
+    const suggested = page.locator('[data-sidebar-section="suggested"]');
+    await expect(suggested).not.toBeInViewport();
+    await page.locator('[data-sidebar-scroll]').evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await expect(page.locator('[data-onboarding-nudge]')).toBeInViewport({ratio: 1});
+    await expect(suggested).toBeInViewport();
+  });
 });

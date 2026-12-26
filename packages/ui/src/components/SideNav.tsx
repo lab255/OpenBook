@@ -11,6 +11,9 @@ import LibraryNavigationTree from '@/components/LibraryNavigationTree';
 import CommandToggle from '@/components/CommandToggle';
 import OnboardingNudge from '@/components/OnboardingNudge';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
+import {DRAWER, useMediaQuery} from '@/lib/useMediaQuery';
+import {cn} from '@/lib/utils';
+import {SIDEBAR_PAGES, SIDEBAR_SCROLL, SIDEBAR_SHELF} from '@/screens/page-app-classes';
 
 export default function SideNav() {
   const {hud} = useHud();
@@ -20,6 +23,7 @@ export default function SideNav() {
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
   const {servedSameOrigin} = usePlatformCapabilities();
+  const drawer = useMediaQuery(DRAWER);
   return (
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
       <div className="flex h-full flex-col">
@@ -37,16 +41,20 @@ export default function SideNav() {
         </div>
         {/* Separate the action buttons from the navigable content below. */}
         <div className="mx-3 border-t border-border/60" />
-        {/* Favourites + recent — scrollable, so a long list never crowds out the
-            page tree (which keeps the remaining space). */}
-        <div className="min-h-0 max-h-[42%] shrink-0 overflow-y-auto pb-1">
-          <FavoritesNav />
-          <SuggestedNav />
+        <div className={SIDEBAR_SCROLL} data-sidebar-scroll>
+          {/* Favourites + recent — scrollable, so a long list never crowds out the
+              page tree (which keeps the remaining space). On a phone everything
+              scrolls together, and the pages come before our suggestions. */}
+          <div className={cn('min-h-0 max-h-[42%] shrink-0 overflow-y-auto pb-1', SIDEBAR_SHELF)}>
+            <FavoritesNav />
+            {!drawer && <SuggestedNav />}
+          </div>
+          <div className={cn('mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40', SIDEBAR_PAGES)}>
+            <LibraryNavigationTree />
+          </div>
+          {drawer && <SuggestedNav />}
+          <OnboardingNudge />
         </div>
-        <div className="mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40">
-          <LibraryNavigationTree />
-        </div>
-        <OnboardingNudge />
         {!servedSameOrigin && (
           <div className="flex items-center border-t border-border/60 px-1 py-1.5" onContextMenu={suppressContextMenu}>
             <ProfileMenu />
