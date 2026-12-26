@@ -22,7 +22,8 @@ import {
   setLastSeenUpdateAdvisory,
   setUpdateAdvisorySnooze,
 } from '@/lib/updatePreferences';
-import {runDownloadAndInstall, subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {runSecurityUpdate} from '@/lib/majorUpgrade';
+import {subscribeUpdateCheckResults} from '@/lib/updateRunner';
 import {cn} from '@/lib/utils';
 import {useConfirm, useTranslation} from '@/providers';
 import type {UpdateAdvisory, UpdatesPlatform} from '@/providers';
@@ -71,7 +72,7 @@ export function UpdateAdvisoryWarning({
     setInstallMessage(null);
     setPhase('downloading');
     try {
-      const staged = await runDownloadAndInstall(updates);
+      const staged = await runSecurityUpdate(updates);
       if (!staged) {
         setPhase(null);
         setInstallMessage({tone: 'note', text: t('updates.installNoop')});

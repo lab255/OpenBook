@@ -24,13 +24,15 @@
 - The save status and the published-page globe sit left of every header button, so no button moves when they appear.
 - The breadcrumb shows only the current page when its bar is narrower than 28rem, such as beside a split. It used to run under the buttons.
 - When the header is narrower than 32rem, on a phone or beside a split, "Saving" and "Saved" are only spoken by screen readers. A failed save shows as a red icon in place of Present, which is also in "…". Its menu gives the message and any actions, and both stay until a save succeeds, not blinking with each retry. The longer trash and conflict messages do this below 56rem. The published globe takes the place of the Share icon, because both open Share.
-- On touch, a header narrower than 32rem keeps only the sidebar button, Back, the title and "…". The title takes all the room that is left.
+- A narrow page header, on a phone or in a small window, keeps only the sidebar button, Back, the title and "…". The title takes all the room that is left.
   - The other buttons move to the top of "…", in the order the header has them. Present opens full screen in one tap, with Presenter view under it. Forward comes last, and only when there is a page to go forward to and the title bar doesn't have it.
   - Nothing in the folded menu opens a submenu, because it would run off the screen. Export replaces the rows with its formats, under a Back row. The left arrow also goes back, and Escape closes the menu, as in a submenu.
   - Every menu follows the same rule, whether a button or a long press opened it: in a touch window narrower than 768px, its submenus (Present, Export, Turn into, colours, image size, view type, colour mode) show their lists in place. On touch, a context menu also slides back when its far edge would leave the screen, and lifting the finger that opened it never picks a row. Mouse menus keep their submenus and their place at the pointer.
   - One long press opens one menu: the innermost, as with a right-click. The page menu is on the page's margin and the "…" button. A touch near the left edge no longer shows the sidebar; only a real mouse resting there does.
   - A failed save and the published globe stay in the header, beside "…".
-  - The header's own width decides, so a split on a tablet folds too. With a mouse the buttons are 28px and fit, so nothing folds.
+  - It folds below 32rem on touch, where buttons are 36px, and below 27rem with a mouse. Both are measured inside the header's 8px side padding, so with a mouse that is a 448px header. A page beside a split at 1280px, or beside the docked sidebar, stays whole, and a window that is made narrower folds the header only once. Just above the fold a long title still has about 135px.
+  - The header's own width decides, not the window's, so a page beside a split folds too. With a mouse, Close split stays in the header, because opening the split is what narrowed it.
+  - A split pane's header has no title, so it folds only on touch. With a mouse its 28px buttons fit.
   - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.
@@ -82,6 +84,10 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 ## Toasts, trash and dialogs
 
 - Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.
+- A toast's button moves to a line of its own when it would leave the message less than 8rem, or more than about two lines.
+- The app never restarts for an upgrade by itself. The download ends with "OpenBook 5 is ready" and Restart, in the notice and in Settings, and waits. Nothing is installed until Restart is pressed. Closed, the notice comes back a day later, for a moment.
+- Restart checks that this machine would still get the version it downloaded. If not, or if there is no answer, it isn't installed, and the message says whether it was withdrawn or a newer one came out. A waiting upgrade gives way to a security update.
+- The word is "upgrade" for a new major version and "update" for the rest.
 - Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover or keyboard focus.
 - Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
 - Small outlined buttons use 12px text, including Undo in a toast.

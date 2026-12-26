@@ -12,7 +12,7 @@ import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
-import {HEADER_FOLDS, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
+import {HEADER_FOLDS, HEADER_FOLDS_ON_TOUCH, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
 import {FLOW_PANE_ID, HOME_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
@@ -52,7 +52,7 @@ function useSettledStatus(pageId: string | null): SaveStatus {
  */
 export default function PageActionsCluster({pageId, children}: {pageId: string | null; children?: ReactNode}) {
   const {t} = useTranslation();
-  const {pages, inWindowTabs} = useNavigation();
+  const {pages, inWindowTabs, splitOpen} = useNavigation();
   const {setHud} = useHud();
 
   const targetPageId = pageId;
@@ -118,7 +118,8 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
           <Globe className="h-4 w-4" />
         </IconButton>
       )}
-      <div className={cn('contents', HEADER_FOLDS)}>{children}</div>
+      {/* Opening a split narrows this header, so the button that closes it stays. */}
+      <div className={cn('contents', splitOpen ? HEADER_FOLDS_ON_TOUCH : HEADER_FOLDS)}>{children}</div>
       {/* A narrow header has no room for the text, so a problem takes Present's place
           as an icon, and its menu says what the text would. Present is also in "…". */}
       {problem && statusKey && (
