@@ -1,3 +1,35 @@
+## 4.5.0 (2026-12-26)
+
+### 🚀 Features
+
+- **app:** preserve macOS settings for the next desktop upgrade ([#517](https://github.com/lab255/OpenBook/pull/517))
+- **app:** check that Mac settings are ready before an update that moves them ([#527](https://github.com/lab255/OpenBook/pull/527))
+- **database:** notice when a database's setup changed elsewhere ([#529](https://github.com/lab255/OpenBook/pull/529))
+- **database:** better collaboration: keep everyone's changes to a database's setup ([#530](https://github.com/lab255/OpenBook/pull/530))
+- **database:** property groups and one-line cells in tables ([#520](https://github.com/lab255/OpenBook/pull/520))
+- **i18n:** full German, Japanese and Chinese interface ([#522](https://github.com/lab255/OpenBook/pull/522))
+- **ui:** smoother choices in Settings, backups and exports ([#518](https://github.com/lab255/OpenBook/pull/518))
+- **ui:** a calmer page header in small desktop windows ([#519](https://github.com/lab255/OpenBook/pull/519))
+- **updates:** let people choose when to upgrade to a new major version ([#515](https://github.com/lab255/OpenBook/pull/515))
+- **updates:** choose when to restart for a major upgrade ([#524](https://github.com/lab255/OpenBook/pull/524))
+
+### 🩹 Fixes
+
+- **database:** keep groups and hidden columns when forms save, and show failed saves ([#521](https://github.com/lab255/OpenBook/pull/521))
+- **i18n:** translate table selection, split view and other leftover labels ([#531](https://github.com/lab255/OpenBook/pull/531))
+- **ui:** keep property groups when properties are added or reordered ([#514](https://github.com/lab255/OpenBook/pull/514))
+- **ui:** one long press opens one menu ([#516](https://github.com/lab255/OpenBook/pull/516))
+- **ui:** panels, pages and row actions that fit a phone ([#526](https://github.com/lab255/OpenBook/pull/526))
+
+### 🔥 Performance
+
+- **ui:** load translations on demand and preserve the last working language ([#525](https://github.com/lab255/OpenBook/pull/525))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.4.0 (2026-12-24)
 
 ### 🚀 Features
