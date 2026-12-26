@@ -250,6 +250,16 @@ const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, res, que
   if (databaseId && viewId) {
     res.appendHeader('Vary', 'Accept-Language');
     res.setHeader('Cache-Control', 'private, no-store');
+    // Next dev replaces Cache-Control after getServerSideProps. Preserve its
+    // revalidation directives and enforce privacy at the final write, only
+    // for this form response. Production already respects the header above.
+    if (process.env.NODE_ENV === 'development') {
+      const writeHead = res.writeHead;
+      res.writeHead = function (this: typeof res, ...args) {
+        this.appendHeader('Cache-Control', 'private, no-store');
+        return Reflect.apply(writeHead, this, args);
+      };
+    }
   }
   return {
     props: {
