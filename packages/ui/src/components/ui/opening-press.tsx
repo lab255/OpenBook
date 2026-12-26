@@ -1,4 +1,5 @@
 import * as React from 'react';
+import {Slot} from '@radix-ui/react-slot';
 
 /** The finger or pen that is down now. A menu asks as it mounts, which is after the press began. */
 let down: number | null = null;
@@ -51,3 +52,34 @@ export function IgnoreOpeningPress() {
   }, []);
   return <span ref={ref} hidden />;
 }
+
+/** The last press a menu trigger took. */
+let taken: Event | null = null;
+
+/**
+ * Sits inside a Radix context menu trigger, with that trigger's handlers. Every trigger
+ * around a finger starts its own long-press timer, so nested ones all opened at once.
+ * Here the innermost takes the press, as it takes a right-click. A press in something
+ * the content opened elsewhere on the page, such as another menu, is not the trigger's.
+ */
+export const InnermostPress = /* @__PURE__ */ React.forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement> & {
+  asChild?: boolean;
+  /** The caller's own handler, which hears every press. */
+  onEveryPointerDown?: React.PointerEventHandler<HTMLSpanElement>;
+}>(function InnermostPress({asChild, onPointerDown, onEveryPointerDown, ...props}, ref) {
+  const Comp = asChild ? Slot : 'span';
+  return (
+    <Comp
+      {...props}
+      ref={ref}
+      onPointerDown={(event: React.PointerEvent<HTMLSpanElement>) => {
+        onEveryPointerDown?.(event);
+        if (event.pointerType !== 'mouse') {
+          if (taken === event.nativeEvent || !event.currentTarget.contains(event.target as Node)) return;
+          taken = event.nativeEvent;
+        }
+        onPointerDown?.(event);
+      }}
+    />
+  );
+});

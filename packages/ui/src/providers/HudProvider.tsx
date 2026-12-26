@@ -46,7 +46,10 @@ export const HudProvider: React.FC<PropsWithChildren<unknown>> = ({children}) =>
   // <GlobalShortcuts> behavior in the layout, which fires the shared command
   // registry — so a key and its command/menu entry never drift.
 
-  const hudMouseListener = React.useCallback((e: MouseEvent) => {
+  // Only a real mouse hovers. After a tap the browser also sends a mouse move, which
+  // opened the sidebar for any touch near the left edge; that one has no pointer move.
+  const hudMouseListener = React.useCallback((e: PointerEvent) => {
+    if (e.pointerType === 'touch') return;
     if (!hud.sideNav.docked) {
       if (e.clientX > 320 || e.clientX <= 1) {
         setHud(draft => {draft.sideNav.open = false; return draft;});
@@ -57,8 +60,8 @@ export const HudProvider: React.FC<PropsWithChildren<unknown>> = ({children}) =>
   }, [hud, hud.sideNav, setHud]);
 
   React.useEffect(() => {
-    document.addEventListener('mousemove', hudMouseListener);
-    return () => document.removeEventListener('mousemove', hudMouseListener);
+    document.addEventListener('pointermove', hudMouseListener);
+    return () => document.removeEventListener('pointermove', hudMouseListener);
   }, [hudMouseListener]);
 
   const state = {

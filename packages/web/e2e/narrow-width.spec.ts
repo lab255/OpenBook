@@ -226,5 +226,12 @@ test.describe('on a phone', () => {
     const panel = (await page.getByRole('menu').boundingBox())!;
     expect(panel.x).toBeGreaterThanOrEqual(0);
     expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+
+    // A touch near the left edge is not a mouse resting there, which shows the sidebar.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await page.touchscreen.tap(8, 500);
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
   });
 });

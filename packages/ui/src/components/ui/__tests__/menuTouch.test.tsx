@@ -68,6 +68,45 @@ describe('the press that opened the menu', () => {
   });
 });
 
+describe('a long press', () => {
+  const nested = () => render(
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <main>
+          Margin
+          <ContextMenu>
+            <ContextMenuTrigger>Block</ContextMenuTrigger>
+            <ContextMenuContent><ContextMenuItem>Turn into</ContextMenuItem></ContextMenuContent>
+          </ContextMenu>
+        </main>
+      </ContextMenuTrigger>
+      <ContextMenuContent><ContextMenuItem>Rename</ContextMenuItem></ContextMenuContent>
+    </ContextMenu>,
+  );
+  const hold = (target: Element, pointerType = 'touch') => {
+    fireEvent.pointerDown(target, {pointerId: 7, pointerType});
+    act(() => vi.advanceTimersByTime(800));
+    fireEvent.pointerUp(target, {pointerId: 7, pointerType});
+    return screen.queryAllByRole('menuitem', {hidden: true}).map((item) => item.textContent);
+  };
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('opens only the innermost menu', () => {
+    nested();
+    expect(hold(screen.getByText('Block'))).toEqual(['Turn into']);
+    // Nor does holding a row of that menu open the one around it.
+    expect(hold(screen.getByText('Turn into'))).toEqual(['Turn into']);
+  });
+
+  it('opens the outer menu outside the inner one, and nothing for a mouse', () => {
+    nested();
+    const page = screen.getByRole('main');
+    expect(hold(page, 'mouse')).toEqual([]);
+    expect(hold(page)).toEqual(['Rename']);
+  });
+});
+
 describe.each(['context', 'dropdown'] as const)('submenus in a %s menu', (family) => {
   const menu = () => {
     const C = MENU_COMPONENTS[family];
