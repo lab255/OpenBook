@@ -96,7 +96,7 @@
     "yjs": "^13.6.31"
   },
   "devDependencies": {
-    "@able.online/design": "0.4.0",
+    "@able.online/design": "0.5.0",
     "@book.dev/verify": "workspace:*",
     "@tailwindcss/cli": "^4.3.0",
     "@tailwindcss/postcss": "^4.3.0",

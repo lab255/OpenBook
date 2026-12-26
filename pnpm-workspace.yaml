@@ -19,3 +19,5 @@ minimumReleaseAge: 4320
 # packages.
 minimumReleaseAgeExclude:
   - tsx
+  # Our own package. Its dependencies still wait out the 3 days.
+  - '@able.online/design'
