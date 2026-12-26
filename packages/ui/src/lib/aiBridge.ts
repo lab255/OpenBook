@@ -1,3 +1,5 @@
+import {t} from '@/i18n';
+import {saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import * as Y from 'yjs';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
@@ -16,6 +18,7 @@ import {
   type AgentProposal,
   type AppendBlock,
   type DataClient,
+  type DatabaseProperty,
   type DatabaseSchema,
   type DatabaseUpdate,
   type RowUpdate,
@@ -162,7 +165,7 @@ export const getPageIdForDoc = (doc: Y.Doc): string | null => {
 // so the live-vs-stored branching is unit-testable against the doc registry.
 
 /** The subset of the data client the agent write path calls. */
-export type ApplyClient = Pick<DataClient, 'listPages' | 'updateRow' | 'getPage' | 'savePage' | 'applyPageUpdate' | 'createDatabase' | 'updateDatabase' | 'deletePage' | 'setPageProperties' | 'movePage'>;
+export type ApplyClient = Pick<DataClient, 'listPages' | 'updateRow' | 'getPage' | 'savePage' | 'applyPageUpdate' | 'createDatabase' | 'getDatabase' | 'updateDatabase' | 'deletePage' | 'setPageProperties' | 'movePage'>;
 
 /**
  * When deleting `found` would empty its table, the id of the TABLE to delete
@@ -494,8 +497,26 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     });
     return;
   }
-  if (p.kind === 'update_database' || p.kind === 'create_property' || p.kind === 'update_property') {
-    await client.updateDatabase(String(payload.databaseId), payload.patch as DatabaseUpdate);
+  if (p.kind === 'update_database') {
+    const {name, expectedRev} = payload.patch as DatabaseUpdate;
+    if (name === undefined) throw new Error(t('page.saveFailed'));
+    await client.updateDatabase(String(payload.databaseId), {name, expectedRev});
+    return;
+  }
+  if (p.kind === 'create_property' || p.kind === 'update_property') {
+    // MCP records the reviewed property separately, even on legacy servers.
+    // Reconstruct the original snapshot so only that property's delta is
+    // merged over the fresh read, including when the recorded rev is stale.
+    const {schema} = payload.patch as DatabaseUpdate;
+    const after: DatabaseProperty = JSON.parse(p.after || 'null');
+    const before: DatabaseProperty | null = p.kind === 'update_property' ? JSON.parse(p.before || 'null') : null;
+    if (!schema || !after?.id || (p.kind === 'update_property' && before?.id !== after.id)
+      || schema.properties.filter((item) => item.id === after.id).length !== 1) throw new Error(t('page.saveFailed'));
+    const properties = schema.properties.flatMap((item) => item.id !== after.id ? [item] : before ? [before] : []);
+    const edit = {...schema, properties: schema.properties.map((item) => item.id === after.id ? after : item)};
+    await saveDatabaseSchema(client, {
+      id: String(payload.databaseId), schema: {...schema, properties}, requiredPropertyId: before?.id,
+    }, edit);
     return;
   }
   if (p.kind === 'update_row') {

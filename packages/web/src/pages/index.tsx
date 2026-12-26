@@ -5,6 +5,7 @@ import Head from 'next/head';
 import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, getIdentityCredential, onIdentityChange, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
 import {
   DataProvider,
+  I18nProvider,
   DefaultLayout,
   DocumentArea,
   NavigationProvider,
@@ -219,14 +220,38 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
 // in-browser store. Absent on the canonical app.book.pub, so that stays local-first.
 const PREFIX_HEADER = 'x-openbook-prefix';
 
-type PublicFormRoute = {databaseId: string; viewId: string};
+// Only the public shell can render before the browser reads the fragment.
+// Serialize just its request-specific copy so hydration uses the same text,
+// even when the visitor has a different language saved on this device.
+function formShell(header = '') {
+  const copy = {
+    en: {title: 'Form', loading: 'Loading form…'},
+    de: {title: 'Formular', loading: 'Formular wird geladen…'},
+    ja: {title: 'フォーム', loading: 'フォームを読み込んでいます…'},
+    zh: {title: '表单', loading: '正在加载表单…'},
+  };
+  let lang: keyof typeof copy = 'en';
+  let best = 0;
+  for (const entry of header.toLowerCase().split(',')) {
+    const [tag, weight] = entry.trim().split(/\s*;\s*q=/);
+    const base = tag.split('-')[0];
+    const quality = weight === undefined ? 1 : Number(weight);
+    if (Object.hasOwn(copy, base) && quality > best && quality <= 1) {
+      lang = base as keyof typeof copy;
+      best = quality;
+    }
+  }
+  return {lang, ...copy[lang]};
+}
+
+type PublicFormRoute = {databaseId: string; viewId: string; shell?: ReturnType<typeof formShell>};
 type HomeProps = {
   forwardedPrefix: string | null;
   forwardedHost: string | null;
   publicForm: PublicFormRoute | null;
 };
 
-const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) => {
+const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, res, query}) => {
   const raw = req.headers[PREFIX_HEADER];
   const forwardedPrefix = (Array.isArray(raw) ? raw[0] : raw) || null;
   // On a forwarded site the request host is the `<prefix>.book.cloud` origin the
@@ -234,11 +259,27 @@ const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) 
   const forwardedHost = forwardedPrefix ? req.headers.host || null : null;
   const databaseId = typeof query.form === 'string' ? query.form.trim() : '';
   const viewId = typeof query.view === 'string' ? query.view.trim() : '';
+  if (databaseId && viewId) {
+    res.appendHeader('Vary', 'Accept-Language');
+    res.setHeader('Cache-Control', 'private, no-store');
+    // Next dev replaces Cache-Control after getServerSideProps. Preserve its
+    // revalidation directives and enforce privacy at the final write, only
+    // for this form response. Production already respects the header above.
+    if (process.env.NODE_ENV === 'development') {
+      const writeHead = res.writeHead;
+      res.writeHead = function (this: typeof res, ...args) {
+        this.appendHeader('Cache-Control', 'private, no-store');
+        return Reflect.apply(writeHead, this, args);
+      };
+    }
+  }
   return {
     props: {
       forwardedPrefix,
       forwardedHost,
-      publicForm: databaseId && viewId ? {databaseId, viewId} : null,
+      publicForm: databaseId && viewId
+        ? {databaseId, viewId, shell: formShell(req.headers['accept-language'])}
+        : null,
     },
   };
 };
@@ -365,22 +406,32 @@ function PublicFormPage({route, forwardedPrefix}: {
       window.navigation?.removeEventListener('navigate', onNavigate);
     };
   }, [route.databaseId, route.viewId]);
+  const shell = route.shell;
+  const loading = shell && (
+    <main lang={shell.lang} className="min-h-screen bg-background px-4 py-10 text-foreground sm:px-6" data-public-database-form-surface>
+      <div className="mx-auto max-w-2xl py-16 text-center text-sm text-muted-foreground" role="status">
+        {shell.loading}
+      </div>
+    </main>
+  );
   return (
     <>
       <Head>
-        <title>Form</title>
+        <title>{shell?.title ?? 'Form'}</title>
         <meta name="robots" content="noindex,nofollow" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
-      {client && publicLocation.capability !== null && (
-        <PublicDatabaseForm
-          key={`${publicLocation.capability}:${publicLocation.revision}`}
-          client={client}
-          databaseId={route.databaseId}
-          viewId={route.viewId}
-          capability={publicLocation.capability}
-        />
-      )}
+      <I18nProvider fallback={loading}>
+        {client && publicLocation.capability !== null ? (
+          <PublicDatabaseForm
+            key={`${publicLocation.capability}:${publicLocation.revision}`}
+            client={client}
+            databaseId={route.databaseId}
+            viewId={route.viewId}
+            capability={publicLocation.capability}
+          />
+        ) : loading}
+      </I18nProvider>
     </>
   );
 }

@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {useEffect, useRef, useState} from 'react';
 import {TITLE_PROPERTY_ID, type DatabaseProperty} from '@book.dev/sdk';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
@@ -54,7 +55,7 @@ export const DatabaseCard: React.FC<{data: DatabaseCardData; onOpen?: () => void
           ))}
         </dl>
       ) : (
-        <p className="text-xs text-muted-foreground">No properties</p>
+        <p className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'No properties' : t('database.views.none')}</p>
       )}
     </div>
   </div>
@@ -123,7 +124,7 @@ export function useRowCard(rowId: string, active: boolean): DatabaseCardData | n
         if (node != null) fields.push({id: p.id, label: p.name, node});
       }
       const built: DatabaseCardData = {
-        title: page.name?.trim() || 'Untitled',
+        title: page.name?.trim() || (__OB_SAFE_EXPORT_VIEWER__ ? 'Untitled' : t('common.untitled')),
         icon: readPageIcon(rowId),
         cover:
           cover?.kind === 'gradient'
@@ -183,7 +184,7 @@ export const RowHoverCard: React.FC<{rowId: string; children: React.ReactNode; o
         {card ? (
           <DatabaseCard data={card} onOpen={() => pageLinks.openPage(rowId)} />
         ) : (
-          <div className="p-3 text-xs text-muted-foreground">Loading…</div>
+          <div className="p-3 text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'Loading…' : t('workspace.loading')}</div>
         )}
       </PopoverContent>
     </Popover>

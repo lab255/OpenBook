@@ -1,5 +1,5 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
-import type {AgentEditsMode, AgentEditsPolicy, PageInput, StoredPage, StoredSuggestion} from '@book.dev/sdk';
+import type {AgentEditsMode, AgentEditsPolicy, PageInput, StoredDatabase, StoredPage, StoredSuggestion} from '@book.dev/sdk';
 import {applyProposal, applyProposalToDoc, registerBlockEditorDoc, routeAiSuggestions, suggestionToProposal, type ApplyClient, type PolicyClient} from '../aiBridge';
 import {blockChildren, blockText, blockType, createDoc, encodeSnapshot, findBlock, decodeSnapshot, rootBlocks} from '@/blockeditor/model';
 import type {AgentProposal} from '@book.dev/sdk';
@@ -62,6 +62,7 @@ function makeClient(opts: {
       return {} as never;
     }),
     updateRow: vi.fn(async () => ({}) as never),
+    getDatabase: vi.fn(async () => null),
     createDatabase: vi.fn(async () => ({}) as never),
     updateDatabase: vi.fn(async () => ({}) as never),
     deletePage: vi.fn(async () => true),
@@ -86,11 +87,46 @@ describe('database suggestions: accept replays the recorded operation payload', 
     target: {}, before: '', after: '', status: 'open', payload: {applyKind, ...payload}, createdAt: '', updatedAt: '',
   });
 
+  it.each([undefined, 7])('accepts real MCP property suggestions from revision %s over independent edits', async (rev) => {
+    type Recorder = {propertySuggestions(db: StoredDatabase): Promise<StoredSuggestion[]>};
+    const {propertySuggestions} = await vi.importActual<Recorder>('../../../../mcp/scripts/propertySuggestions.mts');
+    const original = {id: 'p1', name: 'Old', type: 'text' as const};
+    const db = {id: 'db', pageId: 'host', name: null, createdAt: '', updatedAt: '', rev, schema: {properties: [original], views: []}};
+    const [create, update] = await propertySuggestions(db);
+    for (const suggestion of [create, update]) {
+      expect((suggestion.payload.patch as {expectedRev?: number}).expectedRev).toBe(rev);
+    }
+    const added = JSON.parse(create.after);
+    const other = {id: 'other', name: 'Other', type: 'text' as const};
+    const schema = {...db.schema, properties: [original, other], propertyGroups: [{id: 'g', name: 'Shared'}]};
+    const latest = {...db, rev: 8, schema};
+    const client = makeClient({pagePolicy: () => 'inherit'});
+    vi.mocked(client.getDatabase).mockResolvedValue(latest);
+    await applyProposal(client, suggestionToProposal(create));
+    expect(client.updateDatabase).toHaveBeenLastCalledWith('db', {expectedRev: 8,
+      schema: {...schema, properties: [original, added, other]}});
+    await applyProposal(client, suggestionToProposal(update));
+    expect(client.updateDatabase).toHaveBeenLastCalledWith('db', {expectedRev: 8,
+      schema: {...schema, properties: [{...original, name: 'New'}, other]}});
+
+    vi.mocked(client.getDatabase).mockResolvedValue({...latest, schema: {...schema, properties: [added]}});
+    await expect(applyProposal(client, suggestionToProposal(create))).rejects.toThrow();
+    await expect(applyProposal(client, suggestionToProposal(update))).rejects.toThrow();
+    vi.mocked(client.getDatabase).mockResolvedValue({...latest, schema: {...schema, properties: [{...original, name: 'Concurrent'}]}});
+    await expect(applyProposal(client, suggestionToProposal(update))).rejects.toThrow();
+    expect(client.updateDatabase).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a malformed proposal without a property ID for review', async () => {
+    const client = makeClient({pagePolicy: () => 'inherit'});
+    const patch = {schema: {properties: [], views: []}};
+    await expect(applyProposal(client, suggestionToProposal(suggestion('update_property', {databaseId: 'db', patch})))).rejects.toThrow();
+    expect(client.updateDatabase).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['create_database', 'createDatabase', {pageId: 'host', title: 'Tasks', schema: {properties: [], views: []}}, [{pageId: 'host', name: 'Tasks', schema: {properties: [], views: []}}]],
     ['update_database', 'updateDatabase', {databaseId: 'db', patch: {name: 'Renamed'}}, ['db', {name: 'Renamed'}]],
-    ['create_property', 'updateDatabase', {databaseId: 'db', patch: {schema: {properties: [{id: 'p1'}]}}}, ['db', {schema: {properties: [{id: 'p1'}]}}]],
-    ['update_property', 'updateDatabase', {databaseId: 'db', patch: {schema: {properties: [{id: 'p1', name: 'New'}]}}}, ['db', {schema: {properties: [{id: 'p1', name: 'New'}]}}]],
     ['update_row', 'updateRow', {databaseId: 'db', rowId: 'row', patch: {name: 'Done', properties: {p1: 3}}}, ['db', 'row', {name: 'Done', properties: {p1: 3}}]],
     ['delete_row', 'deletePage', {databaseId: 'db', rowId: 'row'}, ['row']],
   ] as const)('%s calls %s with the recorded payload', async (kind, method, payload, expectedArgs) => {

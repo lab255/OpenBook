@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React from 'react';
 import {dependencyGraph, type DatabaseProperty, type DatabaseView as DbView} from '@book.dev/sdk';
 import {readPageIcon} from '@/lib/pageIcon';
@@ -81,15 +82,15 @@ export const GraphView: React.FC<{db: UseDatabase; view: DbView; properties: Dat
               onClick={() => db.openRow(n.id)}
               className="absolute flex flex-col justify-center gap-0.5 rounded-md border border-border bg-card px-2.5 text-left shadow-sm transition-colors hover:border-foreground/20 hover:bg-hover focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]"
               style={{left: p.x, top: p.y, width: NODE_W, height: NODE_H}}
-              title={row?.name?.trim() || 'Untitled'}
+              title={row?.name?.trim() || t('common.untitled')}
             >
               <span className="flex items-center gap-1.5">
                 <PageIcon value={readPageIcon(n.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate text-sm font-medium">{row?.name?.trim() || 'Untitled'}</span>
+                <span className="truncate text-sm font-medium">{row?.name?.trim() || t('common.untitled')}</span>
               </span>
               {count > 0 && (
                 <span className="truncate text-xs text-muted-foreground">
-                  depends on {count} {count === 1 ? 'row' : 'rows'}
+                  {t(count === 1 ? 'database.views.dependsOne' : 'database.views.depends', {count})}
                 </span>
               )}
             </button>

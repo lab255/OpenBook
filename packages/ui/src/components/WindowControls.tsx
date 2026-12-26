@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {useEffect, useState} from 'react';
 import {Copy, Minus, Square, X} from 'lucide-react';
 import {usePlatformCapabilities} from '@/providers';
@@ -30,7 +31,7 @@ export default function WindowControls() {
       <button
         type="button"
         onClick={windowControls.minimize}
-        aria-label="Minimize"
+        aria-label={t('workspace.minimize')}
         className={cn(button, 'hover:bg-hover hover:text-foreground')}
       >
         <Minus className="h-4 w-4" />
@@ -38,7 +39,7 @@ export default function WindowControls() {
       <button
         type="button"
         onClick={windowControls.toggleMaximize}
-        aria-label={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? t('workspace.restore') : t('workspace.maximize')}
         className={cn(button, 'hover:bg-hover hover:text-foreground')}
       >
         {maximized ? <Copy className="h-3.5 w-3.5 -scale-x-100" /> : <Square className="h-3.5 w-3.5" />}
@@ -46,7 +47,7 @@ export default function WindowControls() {
       <button
         type="button"
         onClick={windowControls.close}
-        aria-label="Close"
+        aria-label={t('common.close')}
         className={cn(button, CLOSE_HOVER_CLASS)}
       >
         <X className="h-4 w-4" />

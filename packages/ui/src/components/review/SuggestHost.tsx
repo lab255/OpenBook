@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {useEffect, useState} from 'react';
 import type {SuggestionInput} from '@book.dev/sdk';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
@@ -82,34 +83,34 @@ export function SuggestHost() {
     <Dialog open={editReq !== null} onOpenChange={(o) => !o && setEditReq(null)}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Suggest an edit</DialogTitle>
-          <DialogDescription>Propose new text for this block. It is saved for review, not applied.</DialogDescription>
+          <DialogTitle>{t('review.edit')}</DialogTitle>
+          <DialogDescription>{t('review.description')}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-foreground/80">Current</span>
+            <span className="text-xs font-medium text-foreground/80">{t('review.current')}</span>
             <p className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-sm text-muted-foreground">
-              {editReq?.before || '(empty)'}
+              {editReq?.before || t('history.diffEmptyBlock')}
             </p>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-foreground/80">Suggested</span>
+            <span className="text-xs font-medium text-foreground/80">{t('review.suggested')}</span>
             <textarea
               autoFocus
               rows={4}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               className="w-full resize-none rounded-md border border-border bg-card px-2.5 py-1.5 text-sm outline-hidden focus:border-ring"
-              aria-label="Suggested text"
+              aria-label={t('review.text')}
             />
           </label>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setEditReq(null)}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button disabled={busy || draft === editReq?.before} onClick={() => void submit()}>
-            Suggest
+            {t('review.suggest')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -31,20 +31,16 @@ function storedLocale(): Locale {
  * keeps the module-level locale (used by non-React `t` callers) in sync so the
  * whole app — React and not — renders in the same language this render.
  *
- * SSR note: the first render (server and the client's hydration pass) is always
- * `'en'` so the two agree — reading localStorage/navigator during the initial
- * render would make the client diverge from the server-rendered HTML and trip a
- * hydration mismatch. The persisted/browser locale is adopted right after mount;
- * a non-English user briefly sees English (one frame), the standard tradeoff for
- * localStorage-backed i18n under SSR.
+ * Keep SSR and hydration identical. Mount children only once the choice is
+ * known, since direct t() callers don't subscribe to context updates.
  */
-export const I18nProvider: React.FC<React.PropsWithChildren<unknown>> = ({children}) => {
-  const [locale, setLocaleState] = useState<Locale>('en');
+export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.ReactNode}>> = ({children, fallback = null}) => {
+  const [choice, setLocaleState] = useState<Locale | null>(null);
+  const locale = choice ?? 'en';
 
   // Adopt the persisted / browser locale once we're on the client.
   useEffect(() => {
-    const next = storedLocale();
-    if (next !== 'en') setLocaleState(next);
+    setLocaleState(storedLocale());
   }, []);
 
   // Sync the singleton synchronously (cheap, idempotent) so `t()` called during
@@ -70,6 +66,7 @@ export const I18nProvider: React.FC<React.PropsWithChildren<unknown>> = ({childr
     [locale, changeLocale],
   );
 
+  if (!choice) return fallback;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 

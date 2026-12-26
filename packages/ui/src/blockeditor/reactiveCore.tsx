@@ -6,6 +6,7 @@ import {useCachedCell} from './kit/useCachedEval';
 import {ConfigField, ConfigInput, KitFrame, kitSet} from './kit/KitFrame';
 import {varNameFromLabel} from './kit/options';
 import {registerCustomBlock, type CustomBlockProps} from './registry';
+import {t} from '@/i18n';
 
 /**
  * Reactive blocks for the block editor: a named **slider** input and a live
@@ -29,14 +30,14 @@ const SliderBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   const step = Number(blockProp<number>(block, 'step') ?? 1);
 
   const control = (
-    <div className="obe-kit-range" role="group" aria-label={`${name} slider`}>
+    <div className="obe-kit-range" role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} slider` : t('editor.access.slider', {name})}>
       <input
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
-        aria-label={`${name} value`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
         disabled={editor.readOnly}
         onChange={(e) => kitSet(editor, block, 'value', Number(e.target.value))}
       />
@@ -78,7 +79,7 @@ const FormulaBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         className="obe-formula-src"
         value={source}
         placeholder="x * 2 + 1"
-        aria-label="Formula source"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Formula source' : t('editor.edit.formulaSource')}
         readOnly={editor.readOnly}
         spellCheck={false}
         onChange={(e) => editor.doc.transact(() => setBlockProp(block, 'source', e.target.value), 'local')}

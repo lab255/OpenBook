@@ -1,3 +1,4 @@
+import {en} from '@/i18n/messages/en';
 import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {Bug, Loader2, ShieldAlert} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -23,14 +24,16 @@ import {
   setUpdateAdvisorySnooze,
 } from '@/lib/updatePreferences';
 import {runSecurityUpdate} from '@/lib/majorUpgrade';
-import {subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {installErrorKey, subscribeUpdateCheckResults} from '@/lib/updateRunner';
 import {cn} from '@/lib/utils';
 import {useConfirm, useTranslation} from '@/providers';
 import type {UpdateAdvisory, UpdatesPlatform} from '@/providers';
 
 /** Typed acknowledgement comparison: exact words, ignoring case and edge whitespace. */
 export function matchesAdvisoryAcknowledgement(value: string, phrase: string): boolean {
-  return value.trim().toLocaleLowerCase() === phrase.trim().toLocaleLowerCase();
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
+  const typed = normalize(value);
+  return typed !== '' && (typed === normalize(phrase) || typed === normalize(en.updates.advisory.acknowledgement));
 }
 
 interface WarningProps {
@@ -94,7 +97,7 @@ export function UpdateAdvisoryWarning({
       await updates.relaunch();
     } catch (e) {
       console.error('OpenBook: advisory update install failed:', e);
-      setInstallMessage({tone: 'error', text: t('updates.installError')});
+      setInstallMessage({tone: 'error', text: t(installErrorKey(e))});
       setPhase(null);
     }
   }, [confirm, phase, t, updates]);

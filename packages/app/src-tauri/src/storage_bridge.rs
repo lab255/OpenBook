@@ -24,6 +24,7 @@ pub struct Bridge {
     pub root: PathBuf,
     _owner: Option<File>,
     key: Mutex<Option<LessSafeKey>>,
+    last_status: Mutex<Option<Instant>>,
 }
 
 impl Bridge {
@@ -79,7 +80,37 @@ impl Bridge {
             root,
             _owner: owner,
             key: Mutex::new(None),
+            last_status: Mutex::new(None),
         })
+    }
+
+    // The status check deliberately reopens Keychain. Limit the actual read
+    // in the host, including failures and callers arriving during a prompt.
+    // Never reuse a successful result for a later snapshot.
+    fn check_status(
+        &self,
+        expected: Option<&str>,
+        read_key: impl FnOnce() -> Result<String, String>,
+    ) -> Result<SettingsStatus, String> {
+        const BUSY: &str = "Settings check unavailable. Try again in a minute.";
+        let mut last = match self.last_status.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return Err(BUSY.into()),
+            Err(std::sync::TryLockError::Poisoned(error)) => {
+                // A panicking Keychain call left only a timestamp behind.
+                self.last_status.clear_poison();
+                error.into_inner()
+            }
+        };
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return Err(BUSY.into());
+        }
+        *last = Some(Instant::now()); // Keep the cooldown even if Keychain unwinds.
+        let encoded = read_key();
+        *last = Some(Instant::now());
+        let bytes = STANDARD.decode(encoded?).map_err(|_| UNREADABLE)?;
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| UNREADABLE)?);
+        Ok(snapshot_status(&self.root, &key, expected))
     }
 
     fn with_key<T>(
@@ -87,7 +118,13 @@ impl Bridge {
         create: bool,
         run: impl FnOnce(&LessSafeKey) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut slot = self.key.lock().map_err(|_| UNREADABLE)?;
+        let mut slot = self.key.lock().unwrap_or_else(|error| {
+            // Re-read the persisted key after a panic. Never replace an existing snapshot.
+            let mut slot = error.into_inner();
+            *slot = None;
+            self.key.clear_poison();
+            slot
+        });
         if slot.is_none() {
             let encoded = match super::read_keychain(KEY.into())? {
                 Some(value) => value,
@@ -142,15 +179,24 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlushResult {
+    Saved,
+    Unchanged,
+    Failed,
+}
+
 // The webview remains alive during the normal sidecar drain. Wait off the
 // event loop, bounded even if the page failed to load or Keychain is locked.
-pub fn request_flush(app: &AppHandle) -> Option<std::sync::mpsc::Receiver<()>> {
+pub fn request_flush(app: &AppHandle) -> Option<std::sync::mpsc::Receiver<FlushResult>> {
     if cfg!(debug_assertions) || app.config().identifier != ORIGINAL {
         return None;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    app.once("web-settings-flushed", move |_| {
-        let _ = tx.send(());
+    app.once("web-settings-flushed", move |event| {
+        let result = serde_json::from_str(event.payload()).unwrap_or(FlushResult::Failed);
+        let _ = tx.send(result);
     });
     app.emit_to("main", "flush-web-settings", ()).ok()?;
     Some(rx)
@@ -235,6 +281,18 @@ fn load(root: &Path, key: &LessSafeKey) -> Result<(String, u64), String> {
 }
 
 #[tauri::command]
+pub fn focus_update_window(app: AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("Main window unavailable")?;
+    main.unminimize().map_err(|e| e.to_string())?;
+    main.show().map_err(|e| e.to_string())?;
+    main.set_focus().map_err(|e| e.to_string())?;
+    main.emit_to("main", "update-in-main", ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn save_web_settings(
     window: WebviewWindow,
     state: State<'_, Bridge>,
@@ -254,10 +312,13 @@ pub struct SettingsStatus {
     decryptable: bool,
 }
 
-fn snapshot_status(root: &Path, key: &LessSafeKey) -> SettingsStatus {
+fn snapshot_status(root: &Path, key: &LessSafeKey, expected: Option<&str>) -> SettingsStatus {
     // Report the mtime only for the exact file we authenticated, even if a
     // concurrent save replaced its directory entry while we were reading.
-    let last_saved_at_ms = load(root, key).ok().map(|(_, saved)| saved);
+    let last_saved_at_ms = load(root, key)
+        .ok()
+        .filter(|(text, _)| expected.is_none_or(|required| required == text))
+        .map(|(_, saved)| saved);
     SettingsStatus {
         last_saved_at_ms,
         decryptable: last_saved_at_ms.is_some(),
@@ -268,6 +329,7 @@ fn snapshot_status(root: &Path, key: &LessSafeKey) -> SettingsStatus {
 // return settings. Missing/denied access or failed authentication blocks readiness.
 #[tauri::command]
 pub async fn web_settings_status(
+    expected: Option<String>,
     window: WebviewWindow,
     state: State<'_, Bridge>,
 ) -> Result<SettingsStatus, String> {
@@ -275,10 +337,9 @@ pub async fn web_settings_status(
     {
         return Err("Not the settings exporter".into());
     }
-    let encoded = super::read_keychain(KEY.into())?.ok_or(UNREADABLE)?;
-    let bytes = STANDARD.decode(encoded).map_err(|_| UNREADABLE)?;
-    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| UNREADABLE)?);
-    Ok(snapshot_status(&state.root, &key))
+    state.check_status(expected.as_deref(), || {
+        super::read_keychain(KEY.into())?.ok_or_else(|| UNREADABLE.into())
+    })
 }
 
 // Reserved for step 2's same-origin bootstrap window, before opening index.html.
@@ -385,6 +446,63 @@ mod tests {
     }
 
     #[test]
+    fn updater_accepts_marked_dynamic_and_static_manifests() {
+        // tauri-plugin-updater 2.10.1 clones this JSON into raw_json before
+        // deserializing the same response as RemoteRelease (updater.rs).
+        let response = serde_json::json!({
+            "version": "5.0.0", "url": "https://example.org/OpenBook.app.tar.gz",
+            "signature": "fixture", "openbookMacBundleId": "pub.book.open"
+        });
+        let platforms = serde_json::json!({
+            "version": "5.0.0", "openbookMacBundleId": "pub.book.open",
+            "platforms": {"darwin-aarch64": {
+                "url": "https://example.org/OpenBook.app.tar.gz", "signature": "fixture"
+            }}
+        });
+        for manifest in [response, platforms] {
+            let release: tauri_plugin_updater::RemoteRelease =
+                serde_json::from_value(manifest).unwrap();
+            assert_eq!(release.version.to_string(), "5.0.0");
+        }
+    }
+
+    #[test]
+    fn status_limits_simultaneous_checks_and_denials_without_reusing_success() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let bridge = Bridge::launch(root.clone(), false, |_| unreachable!()).unwrap();
+        let unexpected = || panic!("repeated Keychain prompt");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = bridge.check_status(None, || panic!("Keychain interrupted"));
+        }));
+        assert!(panic.is_err());
+        assert!(bridge.check_status(None, unexpected).is_err());
+        assert!(!bridge.last_status.is_poisoned());
+        *bridge.last_status.lock().unwrap() = None;
+
+        let denied = bridge.check_status(None, || {
+            assert!(bridge.check_status(None, unexpected).is_err());
+            Err("denied".into())
+        });
+        assert!(denied.is_err());
+        assert!(bridge.check_status(None, unexpected).is_err());
+
+        let expire = || {
+            *bridge.last_status.lock().unwrap() =
+                Instant::now().checked_sub(Duration::from_secs(61));
+        };
+        expire();
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
+        let read = || Ok(STANDARD.encode([7; 32]));
+        save(&root, &key, "first".into()).unwrap();
+        assert!(bridge.check_status(None, read).unwrap().decryptable);
+        fs::remove_file(root.join(SNAPSHOT)).unwrap();
+        assert!(bridge.check_status(None, unexpected).is_err());
+        expire();
+        assert!(!bridge.check_status(None, read).unwrap().decryptable);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn private_authenticated_roundtrip() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&root).unwrap();
@@ -398,15 +516,16 @@ mod tests {
             path.metadata().unwrap().ino()
         );
         assert_eq!(load(&root, &key).unwrap().0, "secret");
-        let status = snapshot_status(&root, &key);
+        let status = snapshot_status(&root, &key, Some("secret"));
         assert!(status.decryptable && status.last_saved_at_ms.unwrap() > 0);
+        assert!(!snapshot_status(&root, &key, Some("different")).decryptable);
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let mut bytes = fs::read(&path).unwrap();
         assert!(!bytes.windows(6).any(|s| s == b"secret"));
         bytes[0] ^= 1;
         fs::write(path, bytes).unwrap();
         assert!(load(&root, &key).is_err());
-        let status = snapshot_status(&root, &key);
+        let status = snapshot_status(&root, &key, Some("secret"));
         assert!(!status.decryptable && status.last_saved_at_ms.is_none());
         fs::remove_dir_all(root).unwrap();
     }

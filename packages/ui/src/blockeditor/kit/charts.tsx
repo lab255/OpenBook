@@ -37,6 +37,7 @@ import {useNavigation} from '@/providers';
 import {cn} from '@/lib/utils';
 import {readableTextColor} from '@/lib/presence';
 import {ellipsizeMeasured} from './chartLabels';
+import {t as translate} from '@/i18n';
 
 /**
  * The kit's chart block: one block, many kinds (line, area, bar, pie, donut,
@@ -1137,9 +1138,9 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
 
   return (
     <>
-      <ConfigField label="Database" hint="Aggregate a database's rows.">
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Database' : translate('editor.kit.database')} hint="Aggregate a database's rows.">
         <Select unstyled className={selectClass} value={dbId} disabled={readOnly} onChange={(e) => setProp('dbId', e.target.value)}>
-          <option value="">Choose a database…</option>
+          <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'Choose a database…' : translate('editor.kit.chooseADatabase')}</option>
           {databases.map((p) => (
             <option key={p.hostedDatabaseId!} value={p.hostedDatabaseId!}>
               {p.name?.trim() || 'Untitled'}
@@ -1148,10 +1149,10 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
         </Select>
       </ConfigField>
       {dbId && (
-        <ConfigField label="Group by" hint="One bar/slice per value.">
+        <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Group by' : translate('editor.kit.groupBy')} hint="One bar/slice per value.">
           <Select unstyled className={selectClass} value={groupBy} disabled={readOnly} onChange={(e) => setProp('dbGroupBy', e.target.value)}>
-            <option value="">Choose a property…</option>
-            <option value={PARENT_GROUP_ID}>Sub-items (parent)</option>
+            <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'Choose a property…' : translate('editor.kit.chooseAProperty')}</option>
+            <option value={PARENT_GROUP_ID}>{__OB_SAFE_EXPORT_VIEWER__ ? 'Sub-items (parent)' : translate('editor.kit.subItemsParent')}</option>
             {properties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -1164,7 +1165,7 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
         <div className="flex flex-col gap-1">
           <div className="flex gap-1">
             <label className="flex flex-1 flex-col gap-1">
-              <span className="text-xs font-medium text-foreground/80">Measure</span>
+              <span className="text-xs font-medium text-foreground/80">{__OB_SAFE_EXPORT_VIEWER__ ? 'Measure' : translate('editor.kit.measure')}</span>
               <Select unstyled className={selectClass} value={aggType} disabled={readOnly} onChange={(e) => setProp('dbAggType', e.target.value)}>
                 {DB_AGG_TYPES.map((t) => (
                   <option key={t} value={t}>
@@ -1175,7 +1176,7 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
             </label>
             {aggType !== 'count' && (
               <label className="flex flex-1 flex-col gap-1">
-                <span className="text-xs font-medium text-foreground/80">Of</span>
+                <span className="text-xs font-medium text-foreground/80">{__OB_SAFE_EXPORT_VIEWER__ ? 'Of' : translate('editor.kit.of')}</span>
                 <Select unstyled className={selectClass} value={aggProp} disabled={readOnly} onChange={(e) => setProp('dbAggProp', e.target.value || undefined)}>
                   <option value="">—</option>
                   {numericProps.map((p) => (
@@ -1188,7 +1189,7 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
             )}
           </div>
           {noNumericMeasure && (
-            <span className="text-xs text-muted-foreground">No numeric property to measure — add a number column to this database.</span>
+            <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'No numeric property to measure — add a number column to this database.' : translate('editor.kit.noNumericPropertyToMeasureAdd')}</span>
           )}
         </div>
       )}
@@ -1200,15 +1201,15 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
         <div className="flex flex-col gap-1">
           <div className="flex gap-1">
             <label className="flex flex-1 flex-col gap-1">
-              <span className="text-xs font-medium text-foreground/80">Filter by input</span>
-              <Select unstyled className={selectClass} value={filterInput} disabled={readOnly} aria-label="Cross-filter input" onChange={(e) => {
+              <span className="text-xs font-medium text-foreground/80">{__OB_SAFE_EXPORT_VIEWER__ ? 'Filter by input' : translate('editor.kit.filterByInput')}</span>
+              <Select unstyled className={selectClass} value={filterInput} disabled={readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Cross-filter input' : translate('editor.kit.crossFilterInput')} onChange={(e) => {
                 const next = e.target.value;
                 setProp('dbFilterInput', next || undefined);
                 // Clearing the input clears the paired property, so a half-set
                 // binding never lingers and silently filters nothing.
                 if (!next) setProp('dbFilterProp', undefined);
               }}>
-                <option value="">No filter</option>
+                <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'No filter' : translate('editor.kit.noFilter')}</option>
                 {filterInputNames.map((n) => (
                   <option key={n} value={n}>
                     {n}
@@ -1218,9 +1219,9 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
             </label>
             {filterInput && (
               <label className="flex flex-1 flex-col gap-1">
-                <span className="text-xs font-medium text-foreground/80">On property</span>
-                <Select unstyled className={selectClass} value={filterProp} disabled={readOnly} aria-label="Cross-filter property" onChange={(e) => setProp('dbFilterProp', e.target.value || undefined)}>
-                  <option value="">Choose a property…</option>
+                <span className="text-xs font-medium text-foreground/80">{__OB_SAFE_EXPORT_VIEWER__ ? 'On property' : translate('editor.kit.onProperty')}</span>
+                <Select unstyled className={selectClass} value={filterProp} disabled={readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Cross-filter property' : translate('editor.kit.crossFilterProperty')} onChange={(e) => setProp('dbFilterProp', e.target.value || undefined)}>
+                  <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'Choose a property…' : translate('editor.kit.chooseAProperty')}</option>
                   {properties.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -1231,9 +1232,9 @@ const ChartDbConfig: React.FC<{block: BlockMap; editor: BlockEditorController; s
             )}
           </div>
           {filterInput && filterInputNames.length === 0 ? (
-            <span className="text-xs text-muted-foreground">No named inputs on this page yet — add a dropdown or radio input to filter by.</span>
+            <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'No named inputs on this page yet — add a dropdown or radio input to filter by.' : translate('editor.kit.noNamedInputsOnThisPage')}</span>
           ) : (
-            <span className="text-xs text-muted-foreground">Scope this chart to a control’s value — reuse the same input across charts for a dashboard-wide filter.</span>
+            <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'Scope this chart to a control’s value — reuse the same input across charts for a dashboard-wide filter.' : translate('editor.kit.scopeThisChartToAControl')}</span>
           )}
         </div>
       )}
@@ -1495,7 +1496,7 @@ export const KitChartPlot: React.FC<KitChartPlotProps> = ({
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void navigator.clipboard?.writeText(`${menu.datum.label}: ${fmtChartValue(menu.datum.value)}`)}>
-                <Copy className="mr-2 h-4 w-4" /> Copy value
+                <Copy className="mr-2 h-4 w-4" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Copy value' : ` ${translate('editor.kit.copyValue')}`}
               </DropdownMenuItem>
               {menuExtra?.(menu.datum)}
             </DropdownMenuContent>
@@ -1585,7 +1586,7 @@ const ChartBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
               ? () => (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
-                    <BarChart3 className="mr-2 h-4 w-4" /> Change chart kind
+                    <BarChart3 className="mr-2 h-4 w-4" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Change chart kind' : ` ${translate('editor.kit.changeChartKind')}`}
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
                     <DropdownMenuRadioGroup value={kind} onValueChange={(k) => setProp(editor, block, 'kind', k)}>
@@ -1605,12 +1606,12 @@ const ChartBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       config={
         <div className="flex flex-col gap-3">
           <NameDescriptionFields block={block} editor={editor} nameKey="title" namePlaceholder="Chart title" />
-          <ConfigField label="Kind">
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Kind' : translate('editor.kit.kind')}>
             <Select unstyled
               className={selectClass}
               value={kind}
               disabled={editor.readOnly}
-              aria-label="Chart kind"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Chart kind' : translate('editor.kit.chartKind')}
               onChange={(e) => setProp(editor, block, 'kind', e.target.value)}
             >
               {chartKinds().map((k) => (
@@ -1620,8 +1621,8 @@ const ChartBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
               ))}
             </Select>
           </ConfigField>
-          <ConfigField label="Source">
-            <div className="flex gap-1 rounded-md border border-border bg-card p-0.5" role="group" aria-label="Chart data source">
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Source' : translate('editor.kit.source')}>
+            <div className="flex gap-1 rounded-md border border-border bg-card p-0.5" role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Chart data source' : translate('editor.kit.chartDataSource')}>
               {([['expr', 'Reactive inputs'], ['database', 'Database']] as const).map(([mode, lbl]) => {
                 const active = (mode === 'database') === !!dbBinding;
                 return (
@@ -1646,20 +1647,20 @@ const ChartBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
             <ChartDbConfig block={block} editor={editor} setProp={(key, v) => setProp(editor, block, key, v)} readOnly={editor.readOnly} />
           ) : (
             <>
-              <ConfigField label="Data" hint="An expression over the page's inputs.">
+              <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Data' : translate('editor.kit.data')} hint="An expression over the page's inputs.">
                 <ConfigInput
                   mono
                   value={source}
                   readOnly={editor.readOnly}
                   spellCheck={false}
-                  aria-label="Chart data expression"
+                  aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Chart data expression' : translate('editor.kit.chartDataExpression')}
                   placeholder="[x, x*2, x*3]  ·  {a: [1,2,3], b: [2,4,6]}"
                   onChange={(e) => setProp(editor, block, 'source', e.target.value)}
                 />
                 <ScopeHints editor={editor} onPick={(name) => setProp(editor, block, 'source', appendVar(source, name))} />
               </ConfigField>
-              <ConfigField label="Labels" hint="Comma-separated, one per point.">
-                <ConfigInput value={blockProp<string>(block, 'labels') ?? ''} readOnly={editor.readOnly} aria-label="Labels (comma-separated)" placeholder="A, B, C" onChange={(e) => setProp(editor, block, 'labels', e.target.value)} />
+              <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Labels' : translate('editor.kit.labels')} hint="Comma-separated, one per point.">
+                <ConfigInput value={blockProp<string>(block, 'labels') ?? ''} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Labels (comma-separated)' : translate('editor.kit.labelsCommaSeparated')} placeholder="A, B, C" onChange={(e) => setProp(editor, block, 'labels', e.target.value)} />
               </ConfigField>
             </>
           )}

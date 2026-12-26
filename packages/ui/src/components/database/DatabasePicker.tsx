@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {useState} from 'react';
 import {Database, Link2, Plus, Search} from 'lucide-react';
 import {useNavigation} from '@/providers';
@@ -21,14 +22,14 @@ const DatabasePicker: React.FC<{onPick: (pageId: string) => void; onBack: () => 
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search databases…"
+          placeholder={t('link.databasePlaceholder')}
           className="w-full bg-transparent py-1.5 text-sm outline-hidden placeholder:text-placeholder-foreground"
         />
       </div>
       <div className="max-h-60 space-y-0.5 overflow-y-auto">
         {results.length === 0 && (
           <div className="px-1.5 py-3 text-center text-xs text-muted-foreground">
-            {databases.length === 0 ? 'No databases yet — create one first.' : 'No matching databases.'}
+            {databases.length === 0 ? t('database.views.empty') : t('database.views.matches')}
           </div>
         )}
         {results.map((p) => (
@@ -44,7 +45,7 @@ const DatabasePicker: React.FC<{onPick: (pageId: string) => void; onBack: () => 
         ))}
       </div>
       <button onClick={onBack} className="mt-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
-        ← Back
+        {t('database.views.back')}
       </button>
     </div>
   );
@@ -66,7 +67,7 @@ export const InlineDatabaseChooser: React.FC<{onCreate: () => void; onPick: (pag
     <div className="my-1 rounded-lg border border-border bg-card p-3">
       <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
         <Database className="h-4 w-4" />
-        {linking ? 'Link an existing database' : 'Add a database'}
+        {linking ? t('database.views.linkTitle') : t('database.views.add')}
       </div>
       {linking ? (
         <DatabasePicker onPick={onPick} onBack={() => setLinking(false)} />
@@ -77,14 +78,14 @@ export const InlineDatabaseChooser: React.FC<{onCreate: () => void; onPick: (pag
             className="flex items-center gap-2 rounded px-1.5 py-1.5 text-left text-sm transition-colors hover:bg-hover"
           >
             <Plus className="h-4 w-4 text-muted-foreground" />
-            New database
+            {t('slash.newdatabase.label')}
           </button>
           <button
             onClick={() => setLinking(true)}
             className="flex items-center gap-2 rounded px-1.5 py-1.5 text-left text-sm transition-colors hover:bg-hover"
           >
             <Link2 className="h-4 w-4 text-muted-foreground" />
-            Link existing database
+            {t('database.views.link')}
           </button>
         </div>
       )}

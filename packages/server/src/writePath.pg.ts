@@ -1,3 +1,4 @@
+import {databaseRevisionRace} from './testUtils/databaseRevision';
 import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 import {emptyPageSnapshot, type PageSnapshot, type Principal} from '@book.dev/sdk';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
@@ -43,6 +44,11 @@ describe.skipIf(url === null)('VER-1 real Postgres write path', () => {
       throw error;
     }
   });
+  test('database revision protects collaboration across independent connections', async () => {
+    const [first, second] = await fixture.participants(2);
+    await databaseRevisionRace(first, second);
+  });
+
   afterEach(async () => {
     try {
       await fixture?.destroy();

@@ -5,6 +5,7 @@ import type {AwarenessState} from '../awareness';
 import {bounds, screen, type Camera, type Point} from './geometry';
 import type {SceneShape} from './schema';
 import {canvasFacet, canvasProducer, readCanvasFacet, type CanvasFacet} from './presence';
+import {t as translate} from '@/i18n';
 
 export function useCanvasProducer(awareness: Awareness | undefined, blockId: string, tool: CanvasFacet['tool'], selected: Set<string>, region: RefObject<HTMLDivElement|null>) {
   const producer = useMemo(()=>awareness ? canvasProducer(awareness) : undefined,[awareness]);
@@ -53,7 +54,7 @@ export function CanvasPresence({awareness,blockId,shapes,camera,width,height}:{a
     return()=>{viewport.removeEventListener('pointermove',move);viewport.removeEventListener('pointerleave',leave);};
   },[awareness]);
   if(!awareness)return null;
-  return <div ref={root} className="ob-canvas-presence" aria-label="Canvas collaborators">{[...awareness.getStates()].map(([client,state]:[number,AwarenessState])=>{
+  return <div ref={root} className="ob-canvas-presence" aria-label={translate('editor.canvas.canvasCollaborators')}>{[...awareness.getStates()].map(([client,state]:[number,AwarenessState])=>{
     if(client===awareness.clientID)return null;
     const facet=readCanvasFacet(state.canvas),user=state.user;
     if(!facet||facet.blockId!==blockId||!user||typeof user.name!=='string'||typeof user.color!=='string')return null;

@@ -1,3 +1,4 @@
+import {t as translate} from '@/i18n';
 import React, {useEffect, useRef} from 'react';
 import type {InlineAttrs, TextRun} from './model';
 
@@ -14,7 +15,7 @@ import type {InlineAttrs, TextRun} from './model';
  * stopped from bubbling so a host editor's shortcuts don't fire while typing.
  */
 
-const FORMATS: Array<{cmd: string; label: string; mark: string}> = [
+const FORMATS: Array<{cmd: 'bold' | 'italic' | 'underline'; label: string; mark: string}> = [
   {cmd: 'bold', label: 'B', mark: 'b'},
   {cmd: 'italic', label: 'I', mark: 'i'},
   {cmd: 'underline', label: 'U', mark: 'u'},
@@ -39,8 +40,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   value,
   onChange,
   readOnly = false,
-  placeholder = 'Write a comment…',
-  ariaLabel = 'Comment',
+  placeholder = translate('editor.composer.comment'),
+  ariaLabel = translate('review.comment'),
   seed,
 }) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -64,7 +65,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
   };
 
   const link = (): void => {
-    const url = window.prompt('Link URL'); // composer is web/desktop chrome, not WKWebView document content
+    const url = window.prompt(translate('editor.composer.linkUrl')); // composer is web/desktop chrome, not WKWebView document content
     if (url) document.execCommand('createLink', false, url);
     sync();
   };
@@ -78,8 +79,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
               key={f.cmd}
               type="button"
               className={`obe-kit-richtext-btn obe-kit-richtext-${f.mark}`}
-              aria-label={f.cmd}
-              title={f.cmd}
+              aria-label={translate(`editor.composer.${f.cmd}`)}
+              title={translate(`editor.composer.${f.cmd}`)}
               onMouseDown={(e) => {
                 e.preventDefault(); // keep the selection in the editable surface
                 document.execCommand(f.cmd);
@@ -92,8 +93,8 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
           <button
             type="button"
             className="obe-kit-richtext-btn"
-            aria-label="link"
-            title="link"
+            aria-label={translate('editor.composer.link')}
+            title={translate('editor.composer.link')}
             onMouseDown={(e) => {
               e.preventDefault();
               link();

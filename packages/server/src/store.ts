@@ -1,6 +1,6 @@
 import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
-import {PageRevisionConflictError} from '@book.dev/sdk';
+import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
@@ -188,8 +188,32 @@ interface PageRow {
   deleted_at?: Date | string | null;
 }
 
+export class DatabaseRevisionConflictError extends Error {
+  readonly status = 409;
+  readonly kind = 'conflict';
+  readonly code = 'rev-conflict';
+  readonly retryable = false;
+  readonly details: DatabaseConflict;
+
+  constructor(current: StoredDatabase & {rev: number}, expectedRev: number) {
+    super('Database setup changed since this edit started.');
+    const {id} = current;
+    this.details = {
+      error: this.message, code: this.code, retryable: false, entity: {kind: 'database', id},
+      expectedRev, currentRev: current.rev, current,
+      links: {self: API.database(id), versionHistory: null},
+    };
+  }
+}
+
+export class InvalidDatabaseRevisionError extends Error {
+  readonly status = 400;
+  readonly code = 'invalid-input';
+}
+
 /** Raw row shape for the `databases` table. */
 interface DatabaseRowRecord {
+  rev: string | number;
   id: string;
   page_id: string;
   name: string | null;
@@ -445,7 +469,8 @@ const pageFromRow = (row: PageRow): StoredPage => ({
   updatedAt: toIso(row.updated_at),
 });
 
-const databaseFromRow = (row: DatabaseRowRecord): StoredDatabase => ({
+const databaseFromRow = (row: DatabaseRowRecord) => ({
+  rev: Number(row.rev),
   id: row.id,
   pageId: row.page_id,
   name: row.name,
@@ -1497,7 +1522,7 @@ export class PageStore {
       `SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.deleted_at IS NULL ORDER BY p.created_at ASC`,
     );
     const dbRows = await this.db.query<DatabaseRowRecord>(
-      'SELECT id, page_id, name, schema, created_at, updated_at FROM databases',
+      'SELECT id, page_id, name, schema, created_at, updated_at, rev FROM databases',
     );
     const pages = pageRows.map(pageFromRow);
     // Keep reads sequential: the embedded PGlite adapter serializes through a
@@ -2379,10 +2404,11 @@ export class PageStore {
       const exists = await tx.query('SELECT id FROM databases WHERE id = $1', [d.id]);
       if (!exists.length && d.pageId) newHosts.push(d.pageId);
       await tx.query(
-        `INSERT INTO databases (id, page_id, name, schema, updated_at)
-         VALUES ($1, $2, $3, $4::jsonb, now())
+        `INSERT INTO databases (id, page_id, name, schema, updated_at, rev)
+         VALUES ($1, $2, $3, $4::jsonb, now(), $5)
          ON CONFLICT (id) DO UPDATE SET page_id = EXCLUDED.page_id, name = EXCLUDED.name, schema = EXCLUDED.schema, updated_at = now()`,
-        [d.id, d.pageId, d.name, JSON.stringify(d.schema)],
+        [d.id, d.pageId, d.name, JSON.stringify(d.schema),
+          d.rev && Number.isSafeInteger(d.rev) && d.rev > 0 && d.rev < Number.MAX_SAFE_INTEGER ? d.rev + 1 : 2],
       );
     }
     for (const p of pages) {
@@ -3812,7 +3838,7 @@ export class PageStore {
   async sweepExpiredRows(opts: {now?: Date; signal?: AbortSignal} = {}): Promise<number> {
     const now = opts.now ?? new Date();
     const dbRows = await this.db.query<DatabaseRowRecord>(
-      'SELECT id, page_id, name, schema, created_at, updated_at FROM databases',
+      'SELECT id, page_id, name, schema, created_at, updated_at, rev FROM databases',
     );
     let trashed = 0;
     for (const raw of dbRows) {
@@ -3877,7 +3903,7 @@ export class PageStore {
       const rows = await tx.query<DatabaseRowRecord>(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)
          VALUES ($1, $2, $3, $4::jsonb, now())
-         RETURNING id, page_id, name, schema, created_at, updated_at`,
+         RETURNING id, page_id, name, schema, created_at, updated_at, rev`,
         [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
       );
       return databaseFromRow(rows[0]);
@@ -3887,7 +3913,7 @@ export class PageStore {
   /** Fetch a database by id, or `null` if it does not exist. */
   async getDatabase(id: string): Promise<StoredDatabase | null> {
     const rows = await this.db.query<DatabaseRowRecord>(
-      'SELECT id, page_id, name, schema, created_at, updated_at FROM databases WHERE id = $1',
+      'SELECT id, page_id, name, schema, created_at, updated_at, rev FROM databases WHERE id = $1',
       [id],
     );
     return rows.length > 0 ? databaseFromRow(rows[0]) : null;
@@ -3896,7 +3922,7 @@ export class PageStore {
   /** Fetch the database hosted by a page, or `null` if the page hosts none. */
   async getDatabaseByPage(pageId: string): Promise<StoredDatabase | null> {
     const rows = await this.db.query<DatabaseRowRecord>(
-      'SELECT id, page_id, name, schema, created_at, updated_at FROM databases WHERE page_id = $1',
+      'SELECT id, page_id, name, schema, created_at, updated_at, rev FROM databases WHERE page_id = $1',
       [pageId],
     );
     return rows.length > 0 ? databaseFromRow(rows[0]) : null;
@@ -3928,20 +3954,32 @@ export class PageStore {
     await this.assertNotLedgerDatabase(id); // LGR-3: the seeded schemas are enforcement-relevant
     return this.pageWriteTx(async (tx) => {
       await this.assertDatabaseHostLiveTx(tx, id);
+      const {expectedRev} = patch;
+      if (expectedRev !== undefined && (!Number.isSafeInteger(expectedRev) || expectedRev <= 0)) {
+        throw new InvalidDatabaseRevisionError('expectedRev must be a positive safe integer');
+      }
+      // Hold the same lock as form publication across comparison, revision
+      // increment and capability cleanup, including when the patch is a no-op.
+      const values = [id, patch.name !== undefined, patch.name ?? null, patch.schema === undefined ? null : JSON.stringify(patch.schema)];
+      const [prior] = await tx.query<DatabaseRowRecord & {unchanged: boolean}>(
+        `SELECT id, page_id, name, schema, created_at, updated_at, rev,
+                (NOT $2 OR name IS NOT DISTINCT FROM $3) AND
+                schema IS NOT DISTINCT FROM COALESCE($4::jsonb, schema) AS unchanged
+           FROM databases WHERE id = $1 FOR UPDATE`,
+        values,
+      );
+      if (!prior) return null;
+      if (prior.unchanged) return databaseFromRow(prior);
+      if (expectedRev !== undefined && expectedRev !== Number(prior.rev)) {
+        throw new DatabaseRevisionConflictError(databaseFromRow(prior), expectedRev);
+      }
       const rows = await tx.query<DatabaseRowRecord>(
         `UPDATE databases
-           SET name   = COALESCE($2, name),
-               schema = COALESCE($3::jsonb, schema),
-               updated_at = now()
-         WHERE id = $1
-         RETURNING id, page_id, name, schema, created_at, updated_at`,
-        [
-          id,
-          patch.name === undefined ? null : patch.name,
-          patch.schema === undefined ? null : JSON.stringify(patch.schema),
-        ],
+            SET name = CASE WHEN $2 THEN $3 ELSE name END, schema = COALESCE($4::jsonb, schema), updated_at = now()
+          WHERE id = $1
+          RETURNING id, page_id, name, schema, created_at, updated_at, rev`,
+        values,
       );
-      if (rows.length === 0) return null;
 
       // F-4: publication state is separate from the schema, but deleting a form
       // view (or retyping it away from `form`) revokes that view's capability in
@@ -3993,7 +4031,7 @@ export class PageStore {
       // lock, a concurrent deleteView could revoke and then lose a late INSERT,
       // leaving a dormant capability that reactivates if the id is ever reused.
       const rows = await tx.query<DatabaseRowRecord>(
-        `SELECT id, page_id, name, schema, created_at, updated_at
+        `SELECT id, page_id, name, schema, created_at, updated_at, rev
          FROM databases WHERE id = $1 FOR UPDATE`,
         [databaseId],
       );

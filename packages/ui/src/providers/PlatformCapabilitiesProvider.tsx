@@ -182,6 +182,8 @@ export interface UpdateCheckResult {
  * a single check / install step on demand.
  */
 export interface UpdatesPlatform {
+  /** False when another window owns the shared background check cadence. */
+  backgroundChecks?: boolean;
   /** The running app's version string (e.g. "1.69.1"). */
   getAppVersion(): Promise<string>;
   /** Ask the update server whether a newer build exists. Never rejects — see

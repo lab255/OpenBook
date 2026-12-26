@@ -140,13 +140,18 @@ export async function createDatabaseTool(
   return store.createDatabase({pageId: input.pageId, name: title, schema});
 }
 
+// Both MCP and the built-in agent write from this exact tool read.
+function revision(database: StoredDatabase) {
+  return database.rev === undefined ? {} : {expectedRev: database.rev};
+}
+
 export async function updateDatabaseTool(
   store: DatabaseToolStore, input: {pageId: string; name: string},
 ): Promise<StoredDatabase> {
   const database = await databaseForPage(store, input.pageId);
   const name = input.name.trim();
   if (!name) throw new DatabaseToolError('invalid_input', 'A name is required.');
-  const updated = await store.updateDatabase(database.id, {name});
+  const updated = await store.updateDatabase(database.id, {...revision(database), name});
   if (!updated) throw new DatabaseToolError('database_not_found', 'That page hosts no database.');
   return updated;
 }
@@ -157,7 +162,7 @@ export async function createPropertyTool(
   const database = await databaseForPage(store, input.pageId);
   const property = buildDatabaseToolProperty(input);
   const schema = {...database.schema, properties: [...database.schema.properties, property]};
-  const updated = await store.updateDatabase(database.id, {schema});
+  const updated = await store.updateDatabase(database.id, {...revision(database), schema});
   if (!updated) throw new DatabaseToolError('database_not_found', 'That page hosts no database.');
   return {database: updated, property};
 }
@@ -178,7 +183,7 @@ export async function updatePropertyTool(
   }
   if (input.options !== undefined) property.options = buildDatabaseToolOptions(input.options, property.options);
   const properties = database.schema.properties.map((current, position) => position === index ? property : current);
-  const updated = await store.updateDatabase(database.id, {schema: {...database.schema, properties}});
+  const updated = await store.updateDatabase(database.id, {...revision(database), schema: {...database.schema, properties}});
   if (!updated) throw new DatabaseToolError('database_not_found', 'That page hosts no database.');
   return {database: updated, property};
 }

@@ -93,10 +93,10 @@ export const ErrorFallback: React.FC<ErrorFallbackProps> = ({
         <div className="flex items-center gap-2 pt-1">
           {onHome && (
             <Button variant="outline" onClick={onHome}>
-              Go to Home
+              {t('workspace.home')}
             </Button>
           )}
-          {onReload && <Button onClick={onReload}>Reload</Button>}
+          {onReload && <Button onClick={onReload}>{t('workspace.reload')}</Button>}
         </div>
       )}
     </div>

@@ -64,13 +64,13 @@ export const KitSettings: React.FC<{
             <button
               type="button"
               className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              aria-label="Expand to side panel"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Expand to side panel' : t('editor.kit.expandToSidePanel')}
               onClick={() => {
                 setOpen(false);
                 openKitPanel(blockId, title);
               }}
             >
-              <PanelRight className="h-3.5 w-3.5" /> Expand
+              <PanelRight className="h-3.5 w-3.5" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Expand' : ` ${t('editor.kit.expand')}`}
             </button>
           </div>
           {/* Closed once expanded, so the fields live in exactly one place. */}

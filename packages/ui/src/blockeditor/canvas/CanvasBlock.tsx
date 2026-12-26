@@ -20,9 +20,10 @@ import {get, readCanvas, shapeDefaults, type SceneShape, type Scalar} from './sc
 import {CommittedSceneCache} from './paintCache';
 import {arrowValues, bounds, contains, endpoints, hit, number, paint, pointBounds, resized, screen, union, world, type Bounds, type Camera, type Point} from './geometry';
 import './canvas.css';
+import {t as translate, type TKey} from '@/i18n';
 
 type Tool='select'|'stroke'|'rect'|'ellipse'|'arrow'|'text'|'erase'|'pan';
-const tools:readonly [Tool,string,string][]=[['select','Select','V'],['stroke','Pen','P'],['rect','Rectangle','R'],['ellipse','Ellipse','O'],['arrow','Arrow','A'],['text','Text','T'],['erase','Erase','E'],['pan','Pan','H']];
+const tools:readonly [Tool,TKey,string][]=[['select','editor.canvas.select','V'],['stroke','editor.canvas.pen','P'],['rect','editor.canvas.rectangle','R'],['ellipse','editor.canvas.ellipse','O'],['arrow','editor.canvas.arrow','A'],['text','editor.canvas.text','T'],['erase','editor.canvas.erase','E'],['pan','editor.canvas.pan','H']];
 const toolIcons={select:MousePointer2,stroke:Pencil,rect:RectangleHorizontal,ellipse:Circle,arrow:MoveUpRight,text:Type,erase:Eraser,pan:Hand};
 const names:Record<string,string>={stroke:'Stroke',rect:'Rectangle',ellipse:'Ellipse',arrow:'Arrow',text:'Text'};
 interface Gesture {kind:'create'|'move'|'resize'|'endpoint'|'marquee'|'erase'|'pan'|'height';pointer:number;start:Point;at:Point;camera:Camera;shapes:SceneShape[];preview:SceneShape[];ids:Set<string>;handle?:string;from?:Bounds;height?:number;simplifier?:StrokeSimplifier}
@@ -34,11 +35,11 @@ function CoordinateField({value,onChange,...props}:Omit<React.InputHTMLAttribute
   const [focused,setFocused]=useState(false);
   return <input {...props} type="number" step="any" value={focused?value:Math.round(value*100)/100} onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)} onChange={e=>{if(e.target.value!==''&&Number.isFinite(Number(e.target.value)))onChange(Number(e.target.value));}}/>;
 }
-const swatches=[['Ink','#111111'],['Red','#b91c1c'],['Blue','#1d4ed8']] as const;
+const swatches=()=>[[translate('editor.canvas.ink'),'#111111'],[translate('menu.colour.red'),'#b91c1c'],[translate('menu.colour.blue'),'#1d4ed8']] as const;
 function ColorControl({name,value,onChange,tab,fill=false}:{name:string;value:string;onChange:(value:string)=>void;tab:number;fill?:boolean}) {
   return <div className="ob-canvas-color" role="group" aria-label={name}>
-    <span>{name}</span>{[...(fill?[['None','none']]:[]),...swatches].map(([label,color])=><button type="button" key={label} tabIndex={tab} aria-label={`${name}: ${label}`} aria-pressed={value===color} title={label} onClick={()=>onChange(color)}><i style={{background:color==='none'?'transparent':color}}/><span>{color==='none'?'∅':value===color?'✓':null}</span></button>)}
-    <input tabIndex={tab} aria-label={fill?'Fill color or none':'Stroke color value'} value={value} onChange={e=>onChange(e.target.value)}/>
+    <span>{name}</span>{[...(fill?[[translate('database.options.none'),'none']]:[]),...swatches()].map(([label,color])=><button type="button" key={label} tabIndex={tab} aria-label={`${name}: ${label}`} aria-pressed={value===color} title={label} onClick={()=>onChange(color)}><i style={{background:color==='none'?'transparent':color}}/><span>{color==='none'?'∅':value===color?'✓':null}</span></button>)}
+    <input tabIndex={tab} aria-label={fill?translate('editor.canvas.fillColorOrNone'):translate('editor.canvas.strokeColorValue')} value={value} onChange={e=>onChange(e.target.value)}/>
   </div>;
 }
 // Rule 14a: reserve only previously visible chrome hidden remotely during this
@@ -46,7 +47,7 @@ function ColorControl({name,value,onChange,tab,fill=false}:{name:string;value:st
 function ReservedProperties({visible,reserve,children}:{visible:boolean;reserve:boolean;children:ReactNode}) {
   const retained=useRef<ReactNode>(null);
   if(visible)retained.current=children;else if(!reserve)retained.current=null;
-  return retained.current?<div className="ob-canvas-properties" aria-label="Canvas properties" inert={!visible} aria-hidden={!visible} style={{visibility:visible?'visible':'hidden'}}><fieldset disabled={!visible} style={{display:'contents'}}>{retained.current}</fieldset></div>:null;
+  return retained.current?<div className="ob-canvas-properties" aria-label={translate('editor.canvas.canvasProperties')} inert={!visible} aria-hidden={!visible} style={{visibility:visible?'visible':'hidden'}}><fieldset disabled={!visible} style={{display:'contents'}}>{retained.current}</fieldset></div>:null;
 }
 export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
   const id=(__OB_SAFE_EXPORT_VIEWER__ ? String(block.get('id')) : resolvedBlockId(block)),props=block.get('props');
@@ -160,7 +161,7 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
     }
     lastScene.current=scene.shapes;
   },[editor.version]);
-  useLayoutEffect(()=>{if(readOnly){setArrangeOpen(false);if(active)region.current?.focus();cancel();updateTool('pan');setToolbarFocus('pan');announce('View only');}},[readOnly]);
+  useLayoutEffect(()=>{if(readOnly){setArrangeOpen(false);if(active)region.current?.focus();cancel();updateTool('pan');setToolbarFocus('pan');announce((translate('editor.canvas.viewOnly')));}},[readOnly]);
   const pointerPosition=(e:{clientX:number;clientY:number}):Point=>{const r=viewport.current!.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
   const center=()=>world({x:width/2,y:height/2},camera);
   const create=(inputs:readonly Record<string,unknown>[],action:string,selectCreated=true)=>{
@@ -363,38 +364,38 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
   const visibleTools=readOnly?tools.filter(t=>t[0]==='pan'):tools;
   const canUndo=editor.undo.availability?.undo,canRedo=editor.undo.availability?.redo;
   const properties=chosen.length&&tool==='select'?chosen[0].scalars:{stroke,fill,strokeWidth};
-  return <div ref={expansion.slot} style={{height:expansion.expanded?expansion.reservedHeight:undefined}}>{createPortal(<FocusScope asChild trapped={expansion.expanded} loop={expansion.expanded} onMountAutoFocus={e=>e.preventDefault()} onUnmountAutoFocus={e=>e.preventDefault()}><div ref={region} className={`ob-canvas${expansion.expanded?' ob-canvas-expanded':''}`} role="region" aria-label={`Canvas, ${scene.shapes.length} objects, ${readOnly?'view only':'editable'}`} tabIndex={0}
+  return <div ref={expansion.slot} style={{height:expansion.expanded?expansion.reservedHeight:undefined}}>{createPortal(<FocusScope asChild trapped={expansion.expanded} loop={expansion.expanded} onMountAutoFocus={e=>e.preventDefault()} onUnmountAutoFocus={e=>e.preventDefault()}><div ref={region} className={`ob-canvas${expansion.expanded?' ob-canvas-expanded':''}`} role="region" aria-label={translate('editor.canvas.canvasCountObjectsMode', {count: scene.shapes.length, mode: translate(readOnly ? 'editor.canvas.viewOnlyHint' : 'editor.canvas.editable')})} tabIndex={0}
     onFocus={activate} onKeyDown={onKey} onKeyUp={e=>{if(e.key===' '&&spaceTool.current){setTool(spaceTool.current);spaceTool.current=null;e.preventDefault();e.stopPropagation();}}}
     onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
     onBlur={e=>{if(!expansion.transitioning.current&&!e.currentTarget.contains(e.relatedTarget)){presence.leave();setActive(false);setObjects(false);setHelp(false);setArrangeOpen(false);focusedObject.current=null;if(spaceTool.current){setTool(spaceTool.current);spaceTool.current=null;}if(textEdit)finishText(false);else cancel();}}}>
-    {expansion.expanded&&<div className="ob-canvas-expanded-heading"><button type="button" onClick={expansion.toggle}><ArrowLeft size={16} aria-hidden="true"/>Back</button><strong>{pageId?pageLinks.label(pageId):'Untitled'}</strong></div>}
+    {expansion.expanded&&<div className="ob-canvas-expanded-heading"><button type="button" onClick={expansion.toggle}><ArrowLeft size={16} aria-hidden="true"/>{translate('editor.canvas.back')}</button><strong>{pageId?pageLinks.label(pageId):translate('common.untitled')}</strong></div>}
     <div className="ob-canvas-header">
-      <div role="toolbar" aria-label="Canvas tools" className="ob-canvas-tools" onKeyDown={e=>{
+      <div role="toolbar" aria-label={translate('editor.canvas.canvasTools')} className="ob-canvas-tools" onKeyDown={e=>{
         if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();
         const index=visibleTools.findIndex(t=>t[0]===toolbarFocus),next=e.key==='Home'?0:e.key==='End'?visibleTools.length-1:(index+(e.key==='ArrowLeft'?-1:1)+visibleTools.length)%visibleTools.length;
         setToolbarFocus(visibleTools[next][0]);e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([aria-hidden=true])')[next]?.focus();
       }}>
-        {(keepEditingChrome?tools:visibleTools).map(([value,name,shortcut])=><button key={value} type="button" aria-label={`${name} (${shortcut})`} title={`${name} (${shortcut})`} disabled={readOnly&&value!=='pan'} aria-hidden={readOnly&&value!=='pan'} style={{visibility:readOnly&&value!=='pan'?'hidden':'visible'}} aria-pressed={tool===value} tabIndex={active&&toolbarFocus===value?0:-1} onClick={()=>{activate();cancel();setTool(value);setToolbarFocus(value);viewport.current?.focus();}}>{(() => {const Icon=toolIcons[value];return <Icon size={18} aria-hidden="true"/>;})()}</button>)}
+        {(keepEditingChrome?tools:visibleTools).map(([value,name,shortcut])=><button key={value} type="button" aria-label={`${translate(name)} (${shortcut})`} title={`${translate(name)} (${shortcut})`} disabled={readOnly&&value!=='pan'} aria-hidden={readOnly&&value!=='pan'} style={{visibility:readOnly&&value!=='pan'?'hidden':'visible'}} aria-pressed={tool===value} tabIndex={active&&toolbarFocus===value?0:-1} onClick={()=>{activate();cancel();setTool(value);setToolbarFocus(value);viewport.current?.focus();}}>{(() => {const Icon=toolIcons[value];return <Icon size={18} aria-hidden="true"/>;})()}</button>)}
       </div>
-      <span className="ob-canvas-title">Canvas</span><button type="button" tabIndex={tab} aria-label={expansion.expanded?'Return to page (F)':'Expand canvas (F)'} title={expansion.expanded?'Return to page (F)':'Expand canvas (F)'} onClick={expansion.toggle}>{expansion.expanded?<Minimize2 size={16} aria-hidden="true"/>:<Maximize2 size={16} aria-hidden="true"/>}</button><span className="ob-canvas-status">{readOnly?'View only':''}</span>
+      <span className="ob-canvas-title">{translate('editor.canvas.canvas')}</span><button type="button" tabIndex={tab} aria-label={expansion.expanded?translate('editor.canvas.returnToPageF'):translate('editor.canvas.expandCanvasF')} title={expansion.expanded?translate('editor.canvas.returnToPageF'):translate('editor.canvas.expandCanvasF')} onClick={expansion.toggle}>{expansion.expanded?<Minimize2 size={16} aria-hidden="true"/>:<Maximize2 size={16} aria-hidden="true"/>}</button><span className="ob-canvas-status">{readOnly?translate('editor.canvas.viewOnly'):''}</span>
       {keepEditingChrome&&<div className="ob-canvas-history" aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}}><button type="button" tabIndex={tab} aria-label={canUndo?`Undo ${canUndo.toLowerCase()}`:'Undo'} title={canUndo?`Undo ${canUndo.toLowerCase()}`:'Undo'} disabled={readOnly||!canUndo} onClick={()=>undo()}><Undo2 size={16} aria-hidden="true"/></button><button type="button" tabIndex={tab} aria-label={canRedo?`Redo ${canRedo.toLowerCase()}`:'Redo'} title={canRedo?`Redo ${canRedo.toLowerCase()}`:'Redo'} disabled={readOnly||!canRedo} onClick={()=>undo(true)}><Redo2 size={16} aria-hidden="true"/></button></div>}
-      <div className="ob-canvas-popup-anchor"><button type="button" tabIndex={tab} aria-label="Help (?)" aria-expanded={help} onClick={()=>{setObjects(false);setArrangeOpen(false);setHelp(v=>!v);}}><HelpCircle size={16} aria-hidden="true"/></button>      {help&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-help" role="dialog" aria-label="Canvas help" onPointerDown={e=>e.stopPropagation()}>
-        <strong>Canvas shortcuts</strong><p>Pen draws. Fingers move the view.</p>
-        <p>{readOnly?'H Pan.':'V Select · P Pen · R Rectangle · O Ellipse · A Arrow · T Text · E Erase · H Pan.'} +/− Zoom · 0 Fit · 1 Actual size · F Expand/return · ? Help.</p>
-        {!readOnly&&<><p>Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: Cmd/Ctrl+Enter finishes.</p><p>Selection: arrows move 1 unit (Shift 10). Cmd/Ctrl+A selects all; D duplicates; [ / ] reorders (Shift sends to back/front); Z undoes; Shift+Z redoes; Ctrl+Y redoes. Delete erases.</p></>}
-        <p>Grid: 16 units. Snap: within 4 screen pixels; hold Alt to bypass. Keyboard nudges and numeric fields stay exact. Freehand ink never snaps.</p><p>Peers point and select without locking objects. Presence does not imply edit access.</p>
-        <p>Pan: arrows move 40 pixels (Shift 160). Space temporarily selects Pan. Escape cancels, then clears selection, then leaves the canvas. Tab leaves naturally.</p>
-        <button type="button" tabIndex={tab} onClick={()=>{setHelp(false);viewport.current?.focus();}}>Close help</button>
+      <div className="ob-canvas-popup-anchor"><button type="button" tabIndex={tab} aria-label={translate('editor.canvas.help')} aria-expanded={help} onClick={()=>{setObjects(false);setArrangeOpen(false);setHelp(v=>!v);}}><HelpCircle size={16} aria-hidden="true"/></button>      {help&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-help" role="dialog" aria-label={translate('editor.canvas.canvasHelp')} onPointerDown={e=>e.stopPropagation()}>
+        <strong>{translate('editor.canvas.canvasShortcuts')}</strong><p>{translate('editor.canvas.penDrawsFingersMoveTheView')}</p>
+        <p>{readOnly?'H Pan.':'V Select · P Pen · R Rectangle · O Ellipse · A Arrow · T Text · E Erase · H Pan.'} {translate('editor.canvas.zoomFitActualSizeFExpand')}</p>
+        {!readOnly&&<><p>{translate('editor.canvas.penEnterStartsAPathArrows')}</p><p>{translate('editor.canvas.selectionArrowsMoveUnitShiftCmd')}</p></>}
+        <p>{translate('editor.canvas.gridUnitsSnapWithinScreenPixels')}</p><p>{translate('editor.canvas.peersPointAndSelectWithoutLocking')}</p>
+        <p>{translate('editor.canvas.panArrowsMovePixelsShiftSpace')}</p>
+        <button type="button" tabIndex={tab} onClick={()=>{setHelp(false);viewport.current?.focus();}}>{translate('editor.canvas.closeHelp')}</button>
       </CanvasPopup>}</div>
     </div>
-    <div ref={viewport} className="ob-canvas-viewport" tabIndex={tab} aria-label="Drawing viewport" style={{height,background:String(get(props,'background')??'#ffffff'),cursor:tool==='pan'?'grab':tool==='select'?'default':'crosshair'}}
+    <div ref={viewport} className="ob-canvas-viewport" tabIndex={tab} aria-label={translate('editor.canvas.drawingViewport')} style={{height,background:String(get(props,'background')??'#ffffff'),cursor:tool==='pan'?'grab':tool==='select'?'default':'crosshair'}}
       onPointerLeave={()=>presence.point(null)} onPointerDown={e=>startGesture(e)} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={e=>{if(gesture.current?.pointer===e.pointerId||e.pointerType==='pen')cancel();else {touches.current.delete(e.pointerId);ignoredTouches.current.delete(e.pointerId);touchPair.current=null;}}}
       onLostPointerCapture={e=>{if(gesture.current?.pointer===e.pointerId)cancel();}}
       onDoubleClick={e=>{if(readOnly)return;const p=world(pointerPosition(e),camera),s=[...scene.shapes].reverse().find(s=>hit(s,p,camera.zoom));if(s?.scalars.kind==='text')startText(p,s);}}
       onWheel={e=>{if(!active)return;e.preventDefault();e.stopPropagation();if(e.ctrlKey||e.metaKey)zoom(camera.zoom*Math.exp(-e.deltaY*.01),pointerPosition(e));else setCamera({...camera,x:camera.x-e.deltaX,y:camera.y-e.deltaY});}}>
       {grid&&<div className="ob-canvas-grid" aria-hidden="true" style={{color:gridInk,backgroundSize:`${16*camera.zoom}px ${16*camera.zoom}px`,backgroundPosition:`${camera.x}px ${camera.y}px`}}/>}
       <canvas ref={canvas} aria-hidden="true" style={{width:'100%',height:'100%'}} />
-      {!scene.shapes.length&&!g&&!keyboardPath&&!textEdit&&<div className="ob-canvas-empty"><div className="ob-canvas-hint"><strong>{readOnly?'Empty canvas · View only':'Draw here, or choose a shape'}</strong>{!readOnly&&<span>Pen P · Select V · Expand F</span>}</div></div>}
+      {!scene.shapes.length&&!g&&!keyboardPath&&!textEdit&&<div className="ob-canvas-empty"><div className="ob-canvas-hint"><strong>{readOnly?translate('editor.canvas.emptyCanvasViewOnly'):translate('editor.canvas.drawHereOrChooseAShape')}</strong>{!readOnly&&<span>{translate('editor.canvas.penPSelectVExpandF')}</span>}</div></div>}
       <CanvasPresence awareness={awareness} blockId={id} shapes={scene.shapes} camera={camera} width={width} height={height}/>
       {guides.x!==undefined&&<div className="ob-canvas-guide ob-canvas-guide-x" style={{left:guides.x*camera.zoom+camera.x,top:(guides.anchor?.y??0)*camera.zoom+camera.y-16}} aria-hidden="true"/>}
       {guides.y!==undefined&&<div className="ob-canvas-guide ob-canvas-guide-y" style={{top:guides.y*camera.zoom+camera.y,left:(guides.anchor?.x??0)*camera.zoom+camera.x-16}} aria-hidden="true"/>}
@@ -407,7 +408,7 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
       {g?.kind==='marquee'&&<div className="ob-canvas-outline" style={boxStyle(pointBounds([g.start,g.at]))} aria-hidden="true"/>}
       {g?.kind==='erase'&&scene.shapes.filter(s=>g.ids.has(s.id)).map(s=><div key={s.id} className="ob-canvas-outline ob-canvas-erase" style={boxStyle(bounds(s))} aria-hidden="true"/>)}
       {crosshair&&<span className="ob-canvas-crosshair" style={{left:screen(crosshair,camera).x,top:screen(crosshair,camera).y}} aria-hidden="true">+</span>}
-      {textEdit&&<textarea ref={textInput} aria-label="Canvas text" className="ob-canvas-text" style={{...boxStyle(textEdit),fontSize:(chosen[0]?.scalars.kind==='text'?number(chosen[0],'fontSize'):16)*camera.zoom}} value={textEdit.text}
+      {textEdit&&<textarea ref={textInput} aria-label={translate('editor.canvas.canvasText')} className="ob-canvas-text" style={{...boxStyle(textEdit),fontSize:(chosen[0]?.scalars.kind==='text'?number(chosen[0],'fontSize'):16)*camera.zoom}} value={textEdit.text}
         onPointerDown={e=>e.stopPropagation()} onChange={e=>setTextEdit({...textEdit,text:e.target.value})} onKeyDown={e=>{if(composing.current||e.nativeEvent.isComposing)return;if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.stopPropagation();e.preventDefault();finishText();}if(e.key==='Escape'){e.stopPropagation();e.preventDefault();cancel();viewport.current?.focus();}}}/>}
 
     </div>
@@ -415,56 +416,56 @@ export function CanvasBlock({block,editor,pageReadOnly}:CustomBlockProps) {
 
       {!readOnly&&<>
         {(['stroke','rect','ellipse','arrow','text'].includes(tool)||tool==='select'&&chosen.length>0)&&<>
-          <ColorControl name="Stroke" tab={tab} value={String(properties.stroke)} onChange={value=>style('stroke',value)}/>
-          <label>Stroke width<select tabIndex={tab} aria-label="Stroke width" value={Number(properties.strokeWidth)} onChange={e=>style('strokeWidth',Number(e.target.value))}>{[1,2,3,5,8].map(n=><option key={n}>{n}</option>)}</select></label>
-          {(tool==='rect'||tool==='ellipse'||tool==='select')&&<ColorControl name="Fill" tab={tab} fill value={String(properties.fill)} onChange={value=>style('fill',value)}/>}
+          <ColorControl name={translate('editor.canvas.stroke')} tab={tab} value={String(properties.stroke)} onChange={value=>style('stroke',value)}/>
+          <label>{translate('editor.canvas.strokeWidth')}<select tabIndex={tab} aria-label={translate('editor.canvas.strokeWidth')} value={Number(properties.strokeWidth)} onChange={e=>style('strokeWidth',Number(e.target.value))}>{[1,2,3,5,8].map(n=><option key={n}>{n}</option>)}</select></label>
+          {(tool==='rect'||tool==='ellipse'||tool==='select')&&<ColorControl name={translate('editor.canvas.fill')} tab={tab} fill value={String(properties.fill)} onChange={value=>style('fill',value)}/>}
         </>}
-        {tool==='stroke'&&<label><input type="checkbox" tabIndex={tab} checked={pressure} onChange={e=>setPressure(e.target.checked)}/>Pressure width</label>}
+        {tool==='stroke'&&<label><input type="checkbox" tabIndex={tab} checked={pressure} onChange={e=>setPressure(e.target.checked)}/>{translate('editor.canvas.pressureWidth')}</label>}
         {selectionBounds&&tool==='select'&&<>
           {(['x','y','w','h'] as const).map((key,i)=><label className="ob-canvas-geometry-field" key={key}>{['X','Y','W','H'][i]}<CoordinateField tabIndex={tab} aria-label={['X','Y','Width','Height'][i]} type="number" step="any" value={(outline??selectionBounds)[key]} onChange={value=>setGeometry(key,value)}/></label>)}
-          <label className="ob-canvas-geometry-field"><input type="checkbox" tabIndex={tab} checked={aspect} onChange={e=>setAspect(e.target.checked)}/>Keep aspect ratio</label>
+          <label className="ob-canvas-geometry-field"><input type="checkbox" tabIndex={tab} checked={aspect} onChange={e=>setAspect(e.target.checked)}/>{translate('editor.canvas.keepAspectRatio')}</label>
           {chosen.length===1&&chosen[0].scalars.kind==='arrow'&&(['start','end'] as const).flatMap((endpoint,i)=>(['x','y'] as const).map(axis=><label key={`${endpoint}${axis}`}>{endpoint==='start'?'Start':'End'} {axis.toUpperCase()}<CoordinateField tabIndex={tab} aria-label={`${endpoint==='start'?'Start':'End'} ${axis.toUpperCase()}`} type="number" step="any" value={endpoints(chosen[0])[i][axis]} onChange={value=>{const pair=endpoints(chosen[0]);pair[i]={...pair[i],[axis]:value};commit('Resize arrow',[{shapeId:chosen[0].id,values:arrowValues(...pair)}]);}}/></label>))}
-          {chosen.length===1&&<label>Name<input tabIndex={tab} aria-label="Object name" value={String(chosen[0].scalars.name)} onChange={e=>commit('Rename',[{shapeId:chosen[0].id,values:{name:e.target.value}}])}/></label>}
-          {chosen.length===1&&chosen[0].scalars.kind==='text'&&<><label>Text size<input type="number" min="1" tabIndex={tab} value={number(chosen[0],'fontSize')} onChange={e=>{if(Number.isFinite(Number(e.target.value))&&Number(e.target.value)>0)commit('Style',[{shapeId:chosen[0].id,values:{fontSize:Number(e.target.value)}}]);}}/></label><button type="button" tabIndex={tab} onClick={()=>startText(center(),chosen[0])}>Edit text</button></>}
-          <button className="ob-canvas-geometry-field" type="button" tabIndex={tab} onClick={duplicate}>Duplicate</button>
-          <button className="ob-canvas-geometry-field" type="button" tabIndex={tab} onClick={()=>remove(selected)}>Delete selected</button>
+          {chosen.length===1&&<label>{translate('editor.canvas.name')}<input tabIndex={tab} aria-label={translate('editor.canvas.objectName')} value={String(chosen[0].scalars.name)} onChange={e=>commit('Rename',[{shapeId:chosen[0].id,values:{name:e.target.value}}])}/></label>}
+          {chosen.length===1&&chosen[0].scalars.kind==='text'&&<><label>{translate('editor.canvas.textSize')}<input type="number" min="1" tabIndex={tab} value={number(chosen[0],'fontSize')} onChange={e=>{if(Number.isFinite(Number(e.target.value))&&Number(e.target.value)>0)commit('Style',[{shapeId:chosen[0].id,values:{fontSize:Number(e.target.value)}}]);}}/></label><button type="button" tabIndex={tab} onClick={()=>startText(center(),chosen[0])}>{translate('editor.canvas.editText')}</button></>}
+          <button className="ob-canvas-geometry-field" type="button" tabIndex={tab} onClick={duplicate}>{translate('menu.block.duplicate')}</button>
+          <button className="ob-canvas-geometry-field" type="button" tabIndex={tab} onClick={()=>remove(selected)}>{translate('editor.canvas.deleteSelected')}</button>
         </>}
       </>}
     </ReservedProperties>}
     {active&&<div className="ob-canvas-footer">
       {keepEditingChrome&&<div style={{visibility:readOnly?'hidden':'visible'}} aria-hidden={readOnly}>
-        <div className="ob-canvas-popup-anchor"><button ref={arrangeTrigger} disabled={readOnly} type="button" tabIndex={tab} aria-disabled={readOnly||!chosen.length} aria-haspopup="menu" aria-expanded={arrangeOpen} onClick={()=>{if(readOnly||!chosen.length)return;setObjects(false);setHelp(false);setArrangeOpen(v=>!v);}}>Arrange</button>
-          {arrangeOpen&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-arrange" role="menu" aria-label="Arrange" onKeyDown={e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();const items=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')],index=items.indexOf(document.activeElement as HTMLButtonElement);items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus();}}>
-            {(['back','backward','forward','front'] as const).map(direction=><button key={direction} role="menuitem" type="button" tabIndex={tab} onClick={()=>{arrange(direction);setArrangeOpen(false);viewport.current?.focus();}}>{({back:'Send to back',backward:'Send backward',forward:'Bring forward',front:'Bring to front'})[direction]}</button>)}
+        <div className="ob-canvas-popup-anchor"><button ref={arrangeTrigger} disabled={readOnly} type="button" tabIndex={tab} aria-disabled={readOnly||!chosen.length} aria-haspopup="menu" aria-expanded={arrangeOpen} onClick={()=>{if(readOnly||!chosen.length)return;setObjects(false);setHelp(false);setArrangeOpen(v=>!v);}}>{translate('editor.canvas.arrange')}</button>
+          {arrangeOpen&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-arrange" role="menu" aria-label={translate('editor.canvas.arrange')} onKeyDown={e=>{if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();e.stopPropagation();const items=[...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')],index=items.indexOf(document.activeElement as HTMLButtonElement);items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus();}}>
+            {(['back','backward','forward','front'] as const).map(direction=><button key={direction} role="menuitem" type="button" tabIndex={tab} onClick={()=>{arrange(direction);setArrangeOpen(false);viewport.current?.focus();}}>{({back:translate('editor.canvas.sendToBack'),backward:translate('editor.canvas.sendBackward'),forward:translate('editor.canvas.bringForward'),front:translate('editor.canvas.bringToFront')})[direction]}</button>)}
           </CanvasPopup>}
         </div>
       </div>}
-      <div className="ob-canvas-popup-anchor"><button type="button" tabIndex={tab} aria-expanded={objects} onClick={()=>{setHelp(false);setArrangeOpen(false);setObjects(v=>!v);}}>Objects</button>      {objects&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-objects" onPointerDown={e=>e.stopPropagation()}>
-        <div role="listbox" aria-label="Objects" aria-multiselectable="true">
+      <div className="ob-canvas-popup-anchor"><button type="button" tabIndex={tab} aria-expanded={objects} onClick={()=>{setHelp(false);setArrangeOpen(false);setObjects(v=>!v);}}>{translate('editor.canvas.objects')}</button>      {objects&&<CanvasPopup expanded={expansion.expanded} className="ob-canvas-objects" onPointerDown={e=>e.stopPropagation()}>
+        <div role="listbox" aria-label={translate('editor.canvas.objects')} aria-multiselectable="true">
           {scene.shapes.length?scene.shapes.map((s,i)=><div key={s.id} role="option" data-object-index={i} aria-selected={selected.has(s.id)} tabIndex={active&&i===listFocus?0:-1} onFocus={()=>{setListFocus(i);focusedObject.current=s.id;}} onClick={e=>{const ids=new Set(e.shiftKey?selected:[]);if(e.shiftKey&&ids.has(s.id))ids.delete(s.id);else ids.add(s.id);choose(ids);}}
             onKeyDown={e=>{
               if(['ArrowUp','ArrowDown','Home','End'].includes(e.key)){e.preventDefault();e.stopPropagation();const next=Math.max(0,Math.min(scene.shapes.length-1,e.key==='Home'?0:e.key==='End'?scene.shapes.length-1:i+(e.key==='ArrowUp'?-1:1)));setListFocus(next);choose(e.shiftKey?[...selected,scene.shapes[next].id]:[scene.shapes[next].id]);region.current?.querySelector<HTMLElement>(`[data-object-index="${next}"]`)?.focus();}
               else if(e.key===' '){e.preventDefault();e.stopPropagation();const ids=new Set(selected);if(ids.has(s.id))ids.delete(s.id);else ids.add(s.id);choose(ids);}
               else if(e.key==='Enter'&&s.scalars.kind==='text'&&!readOnly){e.preventDefault();e.stopPropagation();startText(center(),s);}
-            }}>{label(s,i)}</div>):<span>No objects</span>}
+            }}>{label(s,i)}</div>):<span>{translate('editor.canvas.noObjects')}</span>}
         </div>
-        <button type="button" tabIndex={tab} disabled={!selected.size} onClick={reveal}>Reveal selection</button>
-        {!readOnly&&tool==='erase'&&<button type="button" tabIndex={tab} disabled={!selected.size} onClick={()=>remove(selected)}>Erase selected</button>}
+        <button type="button" tabIndex={tab} disabled={!selected.size} onClick={reveal}>{translate('editor.canvas.revealSelection')}</button>
+        {!readOnly&&tool==='erase'&&<button type="button" tabIndex={tab} disabled={!selected.size} onClick={()=>remove(selected)}>{translate('editor.canvas.eraseSelected')}</button>}
       </CanvasPopup>}
       </div>
 
-      <label><input type="checkbox" tabIndex={tab} checked={grid} onChange={e=>setGrid(e.target.checked)}/>Grid</label>
-      {keepEditingChrome&&<label aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}}><input disabled={readOnly} type="checkbox" tabIndex={tab} checked={snap} onChange={e=>setSnap(e.target.checked)}/>Snap</label>}
-      <button type="button" tabIndex={tab} aria-label="Zoom out" onClick={()=>zoom(camera.zoom/1.2)}>−</button>
-      <label>Zoom<input type="number" aria-label="Zoom percentage" tabIndex={tab} min="10" max="400" value={Math.round(camera.zoom*100)} onChange={e=>{if(e.target.value!=='')zoom(Number(e.target.value)/100);}}/></label>
-      <button type="button" tabIndex={tab} aria-label="Zoom in" onClick={()=>zoom(camera.zoom*1.2)}>+</button><button type="button" tabIndex={tab} onClick={fit}>Fit</button><button type="button" tabIndex={tab} onClick={()=>zoom(1)}>Actual size</button>
-      {keepEditingChrome&&!expansion.expanded&&<label aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}}>Canvas height<input disabled={readOnly} type="number" tabIndex={tab} min="240" max="960" value={height} onChange={e=>{if(e.target.value!==''&&Number.isFinite(Number(e.target.value)))commit('Resize canvas',[{values:{height:Number(e.target.value)}}]);}}/></label>}
+      <label><input type="checkbox" tabIndex={tab} checked={grid} onChange={e=>setGrid(e.target.checked)}/>{translate('editor.canvas.grid')}</label>
+      {keepEditingChrome&&<label aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}}><input disabled={readOnly} type="checkbox" tabIndex={tab} checked={snap} onChange={e=>setSnap(e.target.checked)}/>{translate('editor.canvas.snap')}</label>}
+      <button type="button" tabIndex={tab} aria-label={translate('editor.canvas.zoomOut')} onClick={()=>zoom(camera.zoom/1.2)}>−</button>
+      <label>{translate('editor.canvas.zoom')}<input type="number" aria-label={translate('editor.canvas.zoomPercentage')} tabIndex={tab} min="10" max="400" value={Math.round(camera.zoom*100)} onChange={e=>{if(e.target.value!=='')zoom(Number(e.target.value)/100);}}/></label>
+      <button type="button" tabIndex={tab} aria-label={translate('editor.canvas.zoomIn')} onClick={()=>zoom(camera.zoom*1.2)}>+</button><button type="button" tabIndex={tab} onClick={fit}>{translate('editor.canvas.fit')}</button><button type="button" tabIndex={tab} onClick={()=>zoom(1)}>{translate('editor.canvas.actualSize')}</button>
+      {keepEditingChrome&&!expansion.expanded&&<label aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}}>{translate('editor.canvas.canvasHeight')}<input disabled={readOnly} type="number" tabIndex={tab} min="240" max="960" value={height} onChange={e=>{if(e.target.value!==''&&Number.isFinite(Number(e.target.value)))commit('Resize canvas',[{values:{height:Number(e.target.value)}}]);}}/></label>}
     </div>}
-    {active&&keepEditingChrome&&!expansion.expanded&&<div className="ob-canvas-height-slot"><div aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}} className="ob-canvas-height" role="separator" aria-label="Resize canvas height" aria-orientation="horizontal" aria-valuemin={240} aria-valuemax={960} aria-valuenow={height} tabIndex={tab}
+    {active&&keepEditingChrome&&!expansion.expanded&&<div className="ob-canvas-height-slot"><div aria-hidden={readOnly} style={{visibility:readOnly?'hidden':'visible'}} className="ob-canvas-height" role="separator" aria-label={translate('editor.canvas.resizeCanvasHeight')} aria-orientation="horizontal" aria-valuemin={240} aria-valuemax={960} aria-valuenow={height} tabIndex={tab}
       onPointerDown={e=>startGesture(e,'height')} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={()=>cancel()} onLostPointerCapture={e=>{if(gesture.current?.pointer===e.pointerId)cancel();}}
       onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();e.stopPropagation();commit('Resize canvas',[{values:{height:height+(e.key==='ArrowUp'?-16:16)}}]);}}}/>
     </div>}
     <span className="ob-canvas-live" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
-    {!!scene.diagnostics.length&&<span className="ob-canvas-diagnostic" role="status">Canvas requires recovery</span>}
+    {!!scene.diagnostics.length&&<span className="ob-canvas-diagnostic" role="status">{translate('editor.canvas.canvasRequiresRecovery')}</span>}
   </div></FocusScope>,expansion.host)}</div>;
 }

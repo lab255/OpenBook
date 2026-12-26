@@ -18,12 +18,12 @@ import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
 import {useTranslation} from '@/providers';
 import {DatabaseForm} from './databaseForm';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
-import {saveDatabaseSchema} from './saveDatabaseSchema';
+import {saveDatabaseSchema, subscribeSchema} from './saveDatabaseSchema';
 import {useSchemaSaveStatus} from './useSchemaSaveStatus';
 
-function useEmbeddedSave() {
+function useEmbeddedSave(reference: DatabaseFormReference | null) {
   const pageId = useContext(MeetingPageContext);
-  return useSchemaSaveStatus(pageId ?? null).trackSave;
+  return useSchemaSaveStatus(pageId ?? null, reference?.databaseId).trackSave;
 }
 
 // Keep app-only status tracking and schema writes out of both viewer bundles.
@@ -201,8 +201,8 @@ const DatabaseFormPicker: React.FC<{onPick: (reference: DatabaseFormReference) =
 export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pageReadOnly}) => {
   const client = useOptionalData();
   const {t} = useTranslation();
-  const trackSave = useFormSave();
   const reference = databaseFormReferenceFromBlock(block);
+  const trackSave = useFormSave(reference);
   const [database, setDatabase] = useState<StoredDatabase | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -222,6 +222,12 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      const unsubscribe = subscribeSchema(client, (updated, id) => {
+        if (updated && id === reference.databaseId) setDatabase(updated);
+      });
+      return () => { cancelled = true; unsubscribe(); };
+    }
     return () => { cancelled = true; };
   }, [client, reference?.databaseId, reference?.viewId]);
 
@@ -271,7 +277,6 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
               candidate.id === propertyId ? {...candidate, options: [...existing, option]} : candidate),
           })).catch(() => null);
           if (!updated) return null;
-          setDatabase(updated);
           return option;
         }
         const updated = await client.updateDatabase(reference.databaseId, {

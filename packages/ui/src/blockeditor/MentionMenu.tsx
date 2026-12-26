@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {CalendarDays, FileText, User} from 'lucide-react';
 import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
@@ -170,7 +171,7 @@ export const MentionMenu: React.FC<{
       data-placement={pos?.placement}
       style={pos ? {maxHeight: pos.maxHeight} : {visibility: 'hidden'}}
       role="listbox"
-      aria-label="Insert a mention"
+      aria-label={t('editor.edit.insertAMention')}
     >
       {items.map((item, i) => {
         const newGroup = item.group !== items[i - 1]?.group;
