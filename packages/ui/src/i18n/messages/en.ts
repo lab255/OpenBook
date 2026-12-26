@@ -1514,7 +1514,7 @@ export const en = {
     pastedLabel: 'Pasted Markdown',
     pastedHtmlLabel: 'Pasted HTML',
     reading: 'Reading your content…',
-    summaryPage: '{count} page',
+    summaryPage: __OB_SAFE_EXPORT_VIEWER__ ? '{count} page' : '{count} pages',
     summaryPageOne: '{count} page',
     summaryDatabase: '{count} databases',
     summaryDatabaseOne: '{count} database',
