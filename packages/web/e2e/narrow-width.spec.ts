@@ -50,16 +50,19 @@ test('narrow settings: Appearance color modes remain visible and clickable', {ta
   await expect(drawer).not.toBeInViewport();
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   await chooseLabel(page, settings.getByRole('combobox', {name: 'Settings', exact: true}), 'Appearance');
+  const modes = settings.getByRole('radiogroup', {name: 'Color mode', exact: true});
 
   for (const [label, value] of [
     ['Light', 'light'],
     ['Dark', 'dark'],
     ['System', 'system'],
   ] as const) {
-    const option = page.getByRole('button', {name: label, exact: true});
-    await expect(option).toBeVisible();
-    await expect(option).toBeInViewport();
-    await option.click();
+    // The radio itself is visually hidden: its label is the segment people see and tap.
+    const segment = modes.locator('label').filter({has: page.getByRole('radio', {name: label, exact: true})});
+    await expect(segment).toBeVisible();
+    await expect(segment).toBeInViewport({ratio: 1});
+    await segment.click();
+    await expect(segment.getByRole('radio')).toBeChecked();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('theme'))).toBe(value);
   }
 });
