@@ -50,8 +50,12 @@ export const pageSaveStatusVersion = (): number => version;
  *  update scheduler's "is a restart risky right now?" probe. */
 export function anyPageSavePending(): boolean {
   for (const page of statuses.values()) {
-    const status = combinedStatus(page);
-    if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
+    // Rolled-back edits have no local work to lose. Check every source so
+    // the visible failure cannot mask another save still in progress.
+    for (const [source, status] of Object.entries(page)) {
+      if (source.startsWith('schema:') && status === 'save failed') continue;
+      if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
+    }
   }
   return false;
 }

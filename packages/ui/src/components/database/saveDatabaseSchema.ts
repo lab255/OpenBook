@@ -1,3 +1,4 @@
+import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from '@/lib/saveDeadline';
 import {encodeVisiblePropertyIds, explicitPropertyIds, type DataClient, type DatabaseSchema, type StoredDatabase} from '@book.dev/sdk';
 
 // The row stream doesn't carry schema changes. Replay the fields this panel
@@ -73,9 +74,13 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
   pending.set(client, queue);
   const previous = queue.get(id);
   let rollback: StoredDatabase | undefined;
+  let expired = false;
   const write = async (prior?: StoredDatabase) => {
     rollback = prior;
+    // A timed-out PATCH may have landed. Always read again, including
+    // after a rejected predecessor. Never issue a PATCH from a late GET.
     const latest = await client.getDatabase(id);
+    if (expired) throw new Error('Database save timed out');
     if (!latest) throw new Error('Database not found');
     rollback = latest;
     const current = latest.schema;
@@ -117,7 +122,16 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     }
     return client.updateDatabase(id, {schema});
   };
-  const task = previous ? previous.then(write, () => write()) : write();
+  const run = async (prior?: StoredDatabase) => {
+    const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
+    const work = write(prior);
+    if (!await waitForSave(work, deadline)) {
+      expired = true;
+      throw new Error('Database save timed out');
+    }
+    return work;
+  };
+  const task = previous ? previous.then(run, () => run()) : run();
   queue.set(id, task);
   try {
     const updated = await task;

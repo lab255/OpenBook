@@ -1,25 +1,31 @@
 import {useCallback, useEffect, useId, useRef} from 'react';
 import {setPageSaveStatus} from '@/lib/pageSaveStatus';
 
-// Each mounted panel owns its status. Neither a body save nor another
-// database on the same page can clear this panel's failure.
+// Keep the rollback message independent of work still in flight. Only a save
+// started after the failure can acknowledge it, even within the same panel.
 export function useSchemaSaveStatus(pageId: string | null) {
   const source = `schema:${useId()}` as const;
-  const version = useRef(0);
+  const failure = `${source}:rollback` as const;
+  const panel = useRef({pending: 0, failures: 0});
   useEffect(() => () => {
-    version.current++;
+    panel.current = {pending: 0, failures: 0};
     setPageSaveStatus(pageId, null, source);
-  }, [pageId, source]);
+    setPageSaveStatus(pageId, null, failure);
+  }, [pageId, source, failure]);
   return useCallback(async <T>(write: Promise<T>) => {
-    const ticket = ++version.current;
-    setPageSaveStatus(pageId, 'saving', source);
+    const state = panel.current;
+    const failures = state.failures;
+    if (++state.pending === 1) setPageSaveStatus(pageId, 'saving', source);
     try {
       const result = await write;
-      if (version.current === ticket) setPageSaveStatus(pageId, 'saved', source);
+      if (panel.current === state && failures === state.failures) setPageSaveStatus(pageId, null, failure);
       return result;
     } catch (error) {
-      if (version.current === ticket) setPageSaveStatus(pageId, 'save failed', source);
+      state.failures++;
+      if (panel.current === state) setPageSaveStatus(pageId, 'save failed', failure);
       throw error;
+    } finally {
+      if (--state.pending === 0 && panel.current === state) setPageSaveStatus(pageId, 'saved', source);
     }
-  }, [pageId, source]);
+  }, [pageId, source, failure]);
 }

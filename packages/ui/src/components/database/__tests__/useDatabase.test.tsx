@@ -8,7 +8,9 @@ import {
   type DatabaseView,
   type StoredDatabase,
 } from '@book.dev/sdk';
-import {pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
+import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
+import {SAVE_FLUSH_TIMEOUT_MS} from '@/lib/saveDeadline';
+import {anyPageSavePending, pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {useDatabase} from '../useDatabase';
 
 const {client} = vi.hoisted(() => ({
@@ -145,6 +147,7 @@ describe('property groups across open row and table panels', () => {
     client[method].mockRejectedValueOnce(new Error('offline'));
     await act(() => result.current.addPropertyGroup('Details'));
     expect(result.current.database).toEqual(database);
+    expect(anyPageSavePending()).toBe(false);
     setPageSaveStatus('page-1', 'saved');
     expect(pageSaveStatus('page-1')).toBe('save failed');
     setPageSaveStatus('page-1', null);
@@ -153,6 +156,61 @@ describe('property groups across open row and table panels', () => {
     expect(pageSaveStatus('page-1')).toBe('saved');
     unmount();
     expect(pageSaveStatus('page-1')).toBe('idle');
+  });
+
+  it('keeps an inline failure visible through an already queued success without blocking restart', async () => {
+    const {result} = renderHook(() => useDatabase('page-1', database.id), {
+      wrapper: ({children}) => <MeetingPageContext.Provider value="host">{children}</MeetingPageContext.Provider>,
+    });
+    await waitFor(() => expect(result.current.database).toEqual(database));
+    client.updateDatabase.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await Promise.all([result.current.addPropertyGroup('Details'), result.current.renameView(pinnedView.id, 'Later')]);
+    });
+    expect(stored.schema.propertyGroups).toBeUndefined();
+    expect(stored.schema.views[0].name).toBe('Later');
+    expect(pageSaveStatus('host')).toBe('save failed');
+    expect(pageSaveStatus('page-1')).toBe('idle');
+    expect(anyPageSavePending()).toBe(false);
+    setPageSaveStatus('host', 'saving');
+    expect(anyPageSavePending()).toBe(true);
+    setPageSaveStatus('host', null);
+    await act(() => result.current.addPropertyGroup('Retry'));
+    expect(pageSaveStatus('host')).toBe('saved');
+  });
+
+  it('releases a stalled write and reads the late commit before applying the queued edit', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      client.updateDatabase.mockImplementationOnce((_id, patch) => new Promise((resolve) => {
+        finish = () => {
+          stored = {...stored, ...patch};
+          resolve(stored);
+        };
+      }));
+      client.getDatabase.mockResolvedValueOnce(database).mockImplementationOnce(async () => {
+        // The timed-out PATCH commits as the next GET reaches the server.
+        finish();
+        return structuredClone(stored);
+      });
+      await act(async () => {
+        const first = result.current.addPropertyGroup('Details');
+        const second = result.current.renameView(pinnedView.id, 'Later');
+        await vi.advanceTimersByTimeAsync(SAVE_FLUSH_TIMEOUT_MS - 1);
+        expect(client.updateDatabase).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(client.updateDatabase).toHaveBeenCalledTimes(2);
+        await Promise.all([first, second]);
+      });
+      expect(stored.schema.propertyGroups?.[0].name).toBe('Details');
+      expect(stored.schema.views[0].name).toBe('Later');
+      expect(result.current.database).toEqual(stored);
+      expect(pageSaveStatus('page-1')).toBe('save failed');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('inherits the anchor group when inserting beside a grouped column', async () => {

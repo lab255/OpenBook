@@ -2,6 +2,8 @@
 
 **Owner decision requested.** Adopt the database portion of the [write contract](../write-contract.md) in the server, desktop store and first-party writers. Keep unversioned writes available during upgrades. Decide separately whether to require a revision for every schema replacement after older clients have had time to upgrade.
 
+**Estimate** — Medium, about 3–5 days for the store, API, app and focused concurrency tests. MCP and AI are the open-ended part, especially deferred approvals.
+
 ## Why a server check is needed
 
 Two devices can both read revision 17, then submit different schemas. A local queue cannot see the other device's pending request. Today the store replaces the entire schema and both writes succeed. The SDK already defines optional `StoredDatabase.rev`, `DatabaseUpdate.expectedRev` and `DatabaseConflict`. The database store still needs to enforce them.
@@ -14,12 +16,12 @@ Two devices can both read revision 17, then submit different schemas. A local qu
 
 ## Resolving a conflict
 
-On a supported server, send the revision of the snapshot used to prepare the edit. On 409, compare that snapshot with the returned database. Replay an independent edit by stable ID at most once with the new revision and a fresh idempotency key. For example, a column addition can preserve a group rename. Never attach a fresh revision to an old replacement schema. Stop if the same field changed, a required target disappeared, or the second attempt conflicts. Restore the confirmed panel and show the existing failed-save status. A transport replay of an identical request keeps its original key.
+Send `expectedRev` only when the database read used to prepare the edit returned a valid `rev`. On 409, compare that snapshot with the returned database. Replay an independent edit by stable ID at most once with the new revision and a fresh idempotency key. For example, a column addition can preserve a group rename. Never attach a fresh revision to an old replacement schema. Stop if the same field changed, a required target disappeared, or the second attempt conflicts. Restore the confirmed panel and show the existing failed-save status. A transport replay of an identical request keeps its original key.
 
 ## Compatibility and rollout
 
 - **Older clients** can omit the token under the current contract. Their writes still increment the revision, so newer writers detect them. An old client can still overwrite newer work. Full protection requires owner approval to reject unversioned schema replacements in a future contract.
-- **Older servers** can ignore the field. Send it only when the server advertises the write contract and supplies a revision. Enable the instance-wide capability only when all its guarantees hold. Keep the app queue and fresh reads for legacy servers.
-- **MCP and AI** should pass the revision from the read that informed the tool call through SDK helpers to the store. Preserve it with deferred proposals. Return a conflict for review when intent is ambiguous or the base is missing. Require fresh approval for a changed proposal. Apply the same check to server-managed schema updates.
+- **Mixed versions.** The current server already advertises `writeContract: 1` but returns no database revision. That flag alone cannot establish support. Without a database `rev`, omit the guard and keep the app queue and fresh reads. A timed-out write can still land after a subsequent read.
+- **MCP and AI** should pass the revision from the read that informed the tool call through SDK helpers to the store. Today the AI bridge receives an approved replacement schema without the original snapshot or a field-level edit. The app cannot distinguish an intentional removal from a group added after approval. It must preserve the approved patch until proposals carry the base revision and edit intent. Return a conflict for review when intent is ambiguous or the base is missing. Require fresh approval for a changed proposal. Apply the same check to server-managed schema updates.
 
 Before rollout, race two writers against one revision in both stores. Verify one success, one conflict, unchanged publication on rejection, bounded replay, and legacy compatibility.

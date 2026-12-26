@@ -1,5 +1,6 @@
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {
   applyView,
   defaultStatusOptions,
@@ -271,7 +272,9 @@ export function useDatabase(
   },
 ): UseDatabase {
   const client = useData();
-  const trackSave = useSchemaSaveStatus(pageId);
+  // An inline table loads the linked database but belongs to the open editor.
+  const hostPageId = useContext(MeetingPageContext);
+  const trackSave = useSchemaSaveStatus(hostPageId ?? pageId);
   const confirmed = useRef<StoredDatabase | null>(null);
   const {openInSplit, openInNew, setPageHint, primaryPageId, activeViewParam, setActiveViewParam} = useNavigation();
 
