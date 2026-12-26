@@ -1,0 +1,66 @@
+# Optional, path-filtered checks. Keep these out of required status checks:
+# GitHub creates no run for a PR that doesn't touch the desktop host.
+name: Desktop Rust
+on:
+  pull_request:
+    paths:
+      - 'packages/app/src-tauri/**'
+      - '.github/workflows/desktop-rust.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/app/src-tauri/**'
+      - '.github/workflows/desktop-rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Desktop Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/app/src-tauri
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            packages/app/src-tauri/target
+          key: desktop-rust-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('packages/app/src-tauri/Cargo.lock') }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+      # tauri-build copies these inputs even in debug mode. Unit tests never
+      # launch the sidecar or load the bundled site. No Node or Bun build.
+      - name: Stage empty bundle inputs
+        shell: bash
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          test -n "$host"
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          mkdir -p binaries resources/web-ui
+          touch "binaries/openbook-server-$host$suffix" resources/web-ui/index.html
+      - run: cargo check --locked
+      - run: cargo test --locked
