@@ -212,7 +212,7 @@ export default function BreadcrumbCluster() {
       <div className="flex min-w-0 items-center text-sm">
         <span className={`min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 text-foreground/75 ${CRUMB_WIDE}`}>
           <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>
-          <span className="truncate">{library?.name ?? 'Library'}</span>
+          <span className="truncate">{library?.name ?? t('settings.section.library')}</span>
         </span>
         {slots.map((slot, index) => {
           const last = index === slots.length - 1;

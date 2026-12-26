@@ -1,11 +1,13 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, createEvent, fireEvent, render, screen} from '@testing-library/react';
+import {loadLocale, setLocale, t} from '@/i18n';
 import TitlebarTabs from '../TitlebarTabs';
 import WindowActionsCluster from '../WindowActionsCluster';
 import WindowControls from '../WindowControls';
 
 const mocks = vi.hoisted(() => ({
   inWindowTabs: true,
+  splitOpen: false,
   windowControls: {
     minimize: vi.fn(),
     toggleMaximize: vi.fn(),
@@ -22,13 +24,13 @@ vi.mock('@/providers', () => ({
     closeTab: vi.fn(),
     openInNew: vi.fn(),
     pageLabel: (id: string) => id,
-    splitOpen: false,
+    splitOpen: mocks.splitOpen,
     openInSplit: vi.fn(),
     closeSplit: vi.fn(),
     currentPageId: 'page-1',
   }),
   usePlatformCapabilities: () => ({windowControls: mocks.windowControls}),
-  useTranslation: () => ({t: (key: string) => key}),
+  useTranslation: () => ({t}),
 }));
 
 vi.mock('../LibrarySelectMenu', () => ({default: () => <button type="button">Library</button>}));
@@ -48,7 +50,11 @@ beforeEach(() => {
   mocks.inWindowTabs = true;
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.splitOpen = false;
+  setLocale('en');
+});
 
 describe('window chrome context-menu suppression', () => {
   it('suppresses every titlebar drag region', () => {
@@ -68,7 +74,7 @@ describe('window chrome context-menu suppression', () => {
     const {container} = render(<TitlebarTabs />);
     expectContextMenuSuppressed(container.firstElementChild!);
     expectContextMenuSuppressed(screen.getByRole('button', {name: 'Sidebar'}).parentElement!);
-    expectContextMenuSuppressed(screen.getByRole('button', {name: 'tabs.new'}));
+    expectContextMenuSuppressed(screen.getByRole('button', {name: 'New tab'}));
   });
 
   it('suppresses frameless window controls', () => {
@@ -76,6 +82,16 @@ describe('window chrome context-menu suppression', () => {
     for (const name of ['Minimize', 'Maximize', 'Close']) {
       expectContextMenuSuppressed(screen.getByRole('button', {name}));
     }
+  });
+
+  it('localizes the split action and its tooltip in both states', async () => {
+    await loadLocale('de');
+    setLocale('de');
+    const {rerender} = render(<WindowActionsCluster />);
+    expect(screen.getByRole('button', {name: 'Geteilte Ansicht'}).title).toBe('Geteilte Ansicht');
+    mocks.splitOpen = true;
+    rerender(<WindowActionsCluster />);
+    expect(screen.getByRole('button', {name: 'Geteilte Ansicht schließen'}).title).toBe('Geteilte Ansicht schließen');
   });
 
   it('suppresses the window actions cluster', () => {

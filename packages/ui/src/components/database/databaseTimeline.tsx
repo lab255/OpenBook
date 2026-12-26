@@ -337,7 +337,7 @@ const TimelineCanvas: React.FC<{
   const collapseEmpty = view.collapseEmptyGroups ?? true;
   const groups = grouped
     ? groupRowsBy(db.visibleRows, view.groupByPropertyId, properties)
-    : [{key: '__all__', label: 'All', color: undefined, rows: db.visibleRows}];
+    : [{key: '__all__', label: t('database.board.all'), color: undefined, rows: db.visibleRows}];
   const bandCollapsed = (g: RowGroup): boolean => grouped && groupCollapsed(g, collapsedBands, collapseEmpty);
 
   const laid: Laid[] = [];

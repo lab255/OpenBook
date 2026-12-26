@@ -103,10 +103,9 @@ for (const locale of LOCALES) {
   console.log(`  top missing namespaces: ${topMissing || 'none'}`);
 }
 
-// Settings and Customise are fully translated. Catch new English fallbacks
-// here without turning the rest of the app's partial catalogs into errors.
+// Enforce parity for keys used in app chrome, including Settings and Customise.
 const src = resolve(MESSAGES_DIR, '../..');
-const settingsKeys = new Set([...englishKeys].filter(key =>
+const appKeys = new Set([...englishKeys].filter(key =>
   /^(settings|appearance|theme|emoji|menu\.colour|ai\.providerShort|ai\.feature|account\.signin)\./.test(key)));
 const report = message => {
   console.error(message);
@@ -122,13 +121,20 @@ function literalText(node) {
   }
   return '';
 }
+// Technical examples and names that stay the same across languages.
+const literalLabels = new Set(['Esc', '(Esc)', 'OpenBook', 'URL', 'Opus 4.8', 'Sonnet 5', 'Haiku 4.5']);
+const fallbackOperators = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
+]);
 function isLabel(node, text) {
-  if (ts.isJsxText(node)) return true;
+  if (ts.isJsxText(node)) return !ts.isJsxElement(node.parent) || node.parent.openingElement.tagName.getText() !== 'code';
   let parent = node.parent;
   while (ts.isParenthesizedExpression(parent)
     || (ts.isConditionalExpression(parent) && parent.condition !== node)
-    || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-      && parent.right === node)) {
+    || (ts.isBinaryExpression(parent) && fallbackOperators.has(parent.operatorToken.kind) && parent.right === node)) {
+    // The standalone reader deliberately retains its original English bytes.
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === node
+      && parent.condition.getText() === '__OB_SAFE_EXPORT_VIEWER__') return false;
     node = parent;
     parent = node.parent;
   }
@@ -137,34 +143,42 @@ function isLabel(node, text) {
     parent = parent.parent;
   }
   // Segmented controls and select options also carry labels in object literals.
-  if (ts.isPropertyAssignment(parent) && parent.name.getText() === 'label') return text !== 'Esc';
+  if (ts.isPropertyAssignment(parent) && parent.name.getText() === 'label') {
+    // Some option lists store catalog keys. SlashMenu resolves registered
+    // block labels by type when opened, keeping the original as a fallback.
+    return !englishKeys.has(text) && !(ts.isPropertyAssignment(parent.parent.parent)
+      && parent.parent.parent.name.getText() === 'slash');
+  }
   if (!ts.isJsxAttribute(parent)) return false;
-  if (parent.name.getText() === 'placeholder') return /\s/.test(text);
+  if (parent.name.getText() === 'placeholder') {
+    return !/^(https?:\/\/|sk-|qwen2\.5-|whisper-1$|my-tools$|(?:e\.g\. )?prop\()/.test(text);
+  }
   return labelProps.has(parent.name.getText());
 }
+// App chrome only. Block editor content and databaseCells (shared with
+// exports) still have a separate backlog of untranslated literals.
 for (const path of globSync([
-  'components/*Settings*.tsx', 'components/settings/*.tsx', 'components/appearance/*.tsx',
-  'components/PageCover.tsx', 'components/LibraryStatusDot.tsx', 'components/EmojiGrid.tsx', 'lib/settingsIndex.ts', 'lib/aiFeatures.ts',
-], {cwd: src})) {
+  'components/**/*.tsx', 'screens/**/*.tsx', 'providers/**/*.tsx', 'lib/settingsIndex.ts', 'lib/aiFeatures.ts',
+], {cwd: src, exclude: ['**/__tests__/**', '**/__fixtures__/**', '**/*.test.tsx', 'components/database/databaseCells.tsx']})) {
   const file = ts.createSourceFile(path, readFileSync(resolve(src, path), 'utf8'), ts.ScriptTarget.Latest, true);
   const visit = node => {
-    if (ts.isStringLiteralLike(node) && englishKeys.has(node.text)) settingsKeys.add(node.text);
+    if (ts.isStringLiteralLike(node) && englishKeys.has(node.text)) appKeys.add(node.text);
     // Ignore punctuation, version prefixes and technical placeholders such as URLs.
     const text = literalText(node);
-    if (/[A-Za-z]{2}/.test(text) && text.trim() !== 'https://' && isLabel(node, text)) {
+    if (/[A-Za-z]{2}/.test(text) && !literalLabels.has(text.trim()) && isLabel(node, text)) {
       const {line} = file.getLineAndCharacterOfPosition(node.getStart(file));
-      report(`${path}:${line + 1}: translate Settings label "${text.trim()}"`);
+      report(`${path}:${line + 1}: translate app label "${text.trim()}"`);
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
 }
-for (const key of settingsKeys) {
+for (const key of appKeys) {
   for (const locale of LOCALES.slice(1)) {
     const message = catalogsByLocale[locale].get(key);
     if (!message || !sameSet(variables(message), variables(catalogsByLocale.en.get(key)))) {
-      report(`${locale}: missing Settings translation or mismatched placeholders for ${key}`);
+      report(`${locale}: missing app translation or mismatched placeholders for ${key}`);
     }
   }
 }
-console.log(`Settings and Customise: ${settingsKeys.size} keys checked`);
+console.log(`App chrome: ${appKeys.size} keys checked`);

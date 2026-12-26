@@ -54,7 +54,7 @@ import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD, MENU_WIDTH_SM} from '@/components
 import {readPageIcon} from '@/lib/pageIcon';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {useNavigation, useTranslation} from '@/providers';
-import type {TKey} from '@/i18n';
+import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
@@ -99,7 +99,7 @@ const RowMenu: React.FC<{db: UseDatabase; rowId: string; bulk?: RowMenuBulk | nu
       <IconButton
         size="sm"
         className="text-muted-foreground/80 opacity-0 transition group-hover:opacity-100"
-        aria-label="Row actions"
+        aria-label={t('database.table.rowActions')}
       >
         <MoreHorizontal className="h-4 w-4" />
       </IconButton>
@@ -138,7 +138,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
         size="inline"
         onClick={tree.onToggle}
         className="text-muted-foreground/80"
-        aria-label={tree.collapsed ? 'Expand sub-items' : 'Collapse sub-items'}
+        aria-label={tree.collapsed ? t('database.table.expandChildren') : t('database.table.collapseChildren')}
       >
         <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !tree.collapsed && 'rotate-90')} />
       </IconButton>
@@ -157,7 +157,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
         // Enter commits the title (rename happens on blur), like a form field.
         if (e.key === 'Enter') e.currentTarget.blur();
       }}
-      placeholder="Untitled"
+      placeholder={t('common.untitled')}
       className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
     />
   </div>
@@ -344,7 +344,7 @@ const DataRow: React.FC<ViewProps & {row: DatabaseRow; drag: DragApi; tree?: Row
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
   const hasDependency = columns.some((c) => c.type === 'dependency');
   const rowOptions = hasDependency
-    ? db.rows.filter((r) => r.id !== row.id).map((r) => ({id: r.id, label: r.name?.trim() || 'Untitled', icon: readPageIcon(r.id)}))
+    ? db.rows.filter((r) => r.id !== row.id).map((r) => ({id: r.id, label: r.name?.trim() || t('common.untitled'), icon: readPageIcon(r.id)}))
     : undefined;
   const handle = drag.canReorder ? (
     <span
@@ -352,8 +352,8 @@ const DataRow: React.FC<ViewProps & {row: DatabaseRow; drag: DragApi; tree?: Row
       onDragStart={() => drag.start(row.id)}
       onDragEnd={drag.end}
       className="cursor-grab text-muted-foreground/80 opacity-0 transition group-hover:opacity-100 active:cursor-grabbing"
-      aria-label="Drag to reorder"
-      title="Drag to reorder"
+      aria-label={t('database.table.reorder')}
+      title={t('database.table.reorder')}
     >
       <GripVertical className="h-3.5 w-3.5" />
     </span>
@@ -397,7 +397,7 @@ const DataRow: React.FC<ViewProps & {row: DatabaseRow; drag: DragApi; tree?: Row
                     'h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary transition-opacity',
                     !selection.selected && 'opacity-0 group-hover:opacity-100',
                   )}
-                  aria-label="Select row"
+                  aria-label={t('database.table.selectRow')}
                 />
               )}
               <div className="min-w-0 flex-1">
@@ -414,8 +414,8 @@ const DataRow: React.FC<ViewProps & {row: DatabaseRow; drag: DragApi; tree?: Row
                   size="sm"
                   onClick={tree.onAddSub}
                   className="text-muted-foreground/80"
-                  aria-label="Add sub-item"
-                  title="Add sub-item"
+                  aria-label={t('database.table.addChild')}
+                  title={t('database.table.addChild')}
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </IconButton>
@@ -424,8 +424,8 @@ const DataRow: React.FC<ViewProps & {row: DatabaseRow; drag: DragApi; tree?: Row
                 size="sm"
                 onClick={() => db.openRow(row.id)}
                 className="text-muted-foreground/80"
-                aria-label="Open row"
-                title="Open in split"
+                aria-label={t('database.table.openRow')}
+                title={t('database.table.openSplit')}
               >
                 <PanelRightOpen className="h-3.5 w-3.5" />
               </IconButton>
@@ -487,7 +487,7 @@ const NewRowRow: React.FC<{colSpan: number; onClick: () => void; label?: string}
         onClick={onClick}
         className="flex w-full items-center gap-1 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Plus className="h-4 w-4" /> {label ?? 'New row'}
+        <Plus className="h-4 w-4" /> {label ?? t('database.empty.addRow')}
       </button>
     </td>
   </tr>
@@ -530,6 +530,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   // the trailing "Edit property…" item opens that column's PropertyMenu at the
   // pointer (parity with its `⋯` click) — one imperative handle per column.
   const propertyMenuRefs = useRef(new Map<string, PropertyMenuHandle | null>());
+  const {t} = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // True once the table is horizontally scrolled (drives the frozen-column shadow).
   const [hScrolled, setHScrolled] = useState(false);
@@ -646,12 +647,12 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     <div>
       {selected.size > 0 && (
         <div className="mb-2 flex items-center gap-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm">
-          <span className="font-medium">{selected.size} selected</span>
+          <span className="font-medium">{t('database.table.selected', {count: selected.size})}</span>
           {bulkSetProps.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
-                  Set property <ChevronDown className="h-3.5 w-3.5" />
+                  {t('database.table.setProperty')} <ChevronDown className="h-3.5 w-3.5" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-44">
@@ -666,7 +667,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                         </DropdownMenuItem>
                       ))}
                       <DropdownMenuItem onClick={() => bulkSet(prop.id, null)} className="text-muted-foreground">
-                        Clear value
+                        {t('database.table.clearValue')}
                       </DropdownMenuItem>
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
@@ -675,13 +676,13 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
             </DropdownMenu>
           )}
           <button onClick={bulkDuplicate} className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
-            <Copy className="h-3.5 w-3.5" /> Duplicate
+            <Copy className="h-3.5 w-3.5" /> {t('database.rowMenu.duplicate')}
           </button>
           <button onClick={bulkDelete} className="flex items-center gap-1 text-destructive transition-colors hover:text-destructive/80">
-            <Trash2 className="h-3.5 w-3.5" /> Delete
+            <Trash2 className="h-3.5 w-3.5" /> {t('database.rowMenu.delete')}
           </button>
           <button onClick={() => setSelected(new Set())} className="text-muted-foreground transition-colors hover:text-foreground">
-            Clear
+            {t('database.table.clearSelection')}
           </button>
         </div>
       )}
@@ -692,7 +693,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
             className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !allCollapsed && 'rotate-90')} />
-            {allCollapsed ? 'Expand all' : 'Collapse all'}
+            {allCollapsed ? t('database.board.expandAll') : t('database.board.collapseAll')}
           </button>
         </div>
       )}
@@ -713,9 +714,9 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     checked={allSelected}
                     onChange={toggleAll}
                     className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                    aria-label="Select all rows"
+                    aria-label={t('database.table.selectAll')}
                   />
-                  Name
+                  {t('database.options.name')}
                 </span>
               </th>
               {columns.map((property, i) => {
@@ -827,7 +828,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   {!isCollapsed && (
                     <NewRowRow
                       colSpan={colSpan}
-                      label="New"
+                      label={t('database.board.add')}
                       onClick={() =>
                         void addInGroup().then((id) => id && focusRowTitle(id))
                       }
@@ -891,7 +892,7 @@ const ListRow: React.FC<{db: UseDatabase; columns: DatabaseProperty[]; row: Data
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-base leading-none" />
-          <span className="shrink-0 truncate text-sm font-medium">{row.name?.trim() || 'Untitled'}</span>
+          <span className="shrink-0 truncate text-sm font-medium">{row.name?.trim() || t('common.untitled')}</span>
           <RowChips row={row} properties={columns} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} labelled />
         </div>
         <div onClick={(e) => e.stopPropagation()}>
@@ -966,7 +967,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
         onClick={() => void db.addRow()}
         className="flex w-full items-center gap-1 px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Plus className="h-4 w-4" /> New row
+        <Plus className="h-4 w-4" /> {t('database.empty.addRow')}
       </button>
     </div>
   );
@@ -976,8 +977,8 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
 const NewerClientRequiredView: React.FC<{type: unknown}> = ({type}) => (
   <div className="rounded-md border border-border" data-unsupported-database-view={String(type)}>
     <EmptyState
-      title="A newer client is required to show this view."
-      hint="Update OpenBook to view or edit this database layout."
+      title={t('database.table.newerRequired')}
+      hint={t('database.table.updateHint')}
     />
   </div>
 );
@@ -1066,12 +1067,12 @@ const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElemen
       onKeyDown={(e) => {
         if (e.key === 'Escape') db.setSearch('');
       }}
-      placeholder="Search"
+      placeholder={t('command.search')}
       className={cn('w-36 bg-transparent py-1 text-xs outline-hidden placeholder:text-placeholder-foreground', TOOLBAR.searchInput)}
-      aria-label="Search rows"
+      aria-label={t('database.table.searchRows')}
     />
     {db.search && (
-      <button onClick={() => db.setSearch('')} className="shrink-0 transition-colors hover:text-foreground" aria-label="Clear search">
+      <button onClick={() => db.setSearch('')} className="shrink-0 transition-colors hover:text-foreground" aria-label={t('database.empty.clearSearch')}>
         <X className="h-3 w-3" />
       </button>
     )}
@@ -1091,40 +1092,40 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
         onClick={() => void db.addRow()}
         className="ob-compact flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Plus className="h-3.5 w-3.5" /> New
+        <Plus className="h-3.5 w-3.5" /> {t('database.board.add')}
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             className="ob-compact flex items-center justify-center border-l border-border px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-            aria-label="New from template"
+            aria-label={t('command.newFromTemplate')}
           >
             <ChevronDown className="h-3.5 w-3.5" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuItem onClick={() => void db.addRow()}>
-            <Plus className="mr-2 h-4 w-4" /> Blank row
+            <Plus className="mr-2 h-4 w-4" /> {t('database.table.blankRow')}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          {db.templates.map((t) => (
+          {db.templates.map((template) => (
             <DropdownMenuItem
-              key={t.id}
-              onClick={() => void db.addRowFromTemplate(t.id)}
+              key={template.id}
+              onClick={() => void db.addRowFromTemplate(template.id)}
               className="group/tmpl justify-between gap-2"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Save className="h-4 w-4 shrink-0" />
-                <span className="truncate">{t.name}</span>
+                <span className="truncate">{template.name}</span>
               </span>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  void db.deleteTemplate(t.id);
+                  void db.deleteTemplate(template.id);
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="shrink-0 text-muted-foreground/60 opacity-0 transition hover:text-destructive group-hover/tmpl:opacity-100"
-                aria-label={`Delete template ${t.name}`}
+                aria-label={t('database.table.deleteTemplate', {name: template.name})}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -1250,7 +1251,7 @@ export const Toolbar: React.FC<{
                   else setRenamingId(null);
                 }}
                 className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
-                aria-label="Rename view"
+                aria-label={t('database.viewMenu.rename')}
               />
             );
           }
@@ -1334,8 +1335,8 @@ export const Toolbar: React.FC<{
         {rowAware && (
           <span className={cn('px-1 text-xs text-muted-foreground', TOOLBAR.count)}>
             {db.visibleRows.length === db.rows.length
-              ? `${db.visibleRows.length} row${db.visibleRows.length === 1 ? '' : 's'}`
-              : `${db.visibleRows.length} of ${db.rows.length}`}
+              ? t(db.visibleRows.length === 1 ? 'database.table.oneRow' : 'database.table.rows', {count: db.visibleRows.length})
+              : t('database.table.visibleRows', {count: db.visibleRows.length, total: db.rows.length})}
           </span>
         )}
       </div>
@@ -1392,7 +1393,7 @@ const DatabaseContextMenu: React.FC<{
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <Plus className="mr-2 h-4 w-4" />
-            Add view
+            {t('database.options.addView')}
           </ContextMenuSubTrigger>
           <ContextMenuSubContent className={MENU_WIDTH_SM}>
             {VIEW_TYPES.map(({value, label, Icon}) => (
@@ -1408,7 +1409,7 @@ const DatabaseContextMenu: React.FC<{
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={() => void db.addRow()}>
               <Rows3 className="mr-2 h-4 w-4" />
-              New row
+              {t('database.empty.addRow')}
             </ContextMenuItem>
             <ContextMenuSeparator />
             {/* CSV lives here (data-level, whole-database actions) rather than in
@@ -1424,18 +1425,18 @@ const DatabaseContextMenu: React.FC<{
               }
             >
               <Download className="mr-2 h-4 w-4" />
-              Export CSV
+              {t('database.table.exportCsv')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => importCsvFile(db.importCsv)}>
               <Upload className="mr-2 h-4 w-4" />
-              Import CSV
+              {t('database.table.importCsv')}
             </ContextMenuItem>
           </>
         )}
         <ContextMenuSeparator />
         <ContextMenuItem onSelectAfterClose={onConfigureExpiry}>
           <CalendarClock className="mr-2 h-4 w-4" />
-          Auto-expiry…
+          {t('database.table.expiryMenu')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -1479,25 +1480,23 @@ const AutoExpiryForm: React.FC<{db: UseDatabase; onClose: () => void}> = ({db, o
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Auto-expiry</DialogTitle>
+        <DialogTitle>{t('database.table.expiryTitle')}</DialogTitle>
         <DialogDescription>
-          Automatically move rows in this database older than the chosen age to the trash, where they
-          stay restorable until the trash is emptied. Applies to the whole database, not just this
-          view. Checked about once an hour. Off by default.
+          {t('database.table.expiryHint')}
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-4">
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="auto-expiry-enabled">Enable auto-expiry</Label>
+          <Label htmlFor="auto-expiry-enabled">{t('database.table.enableExpiry')}</Label>
           <Switch
             id="auto-expiry-enabled"
             checked={enabled}
             onCheckedChange={setEnabled}
-            aria-label="Enable auto-expiry"
+            aria-label={t('database.table.enableExpiry')}
           />
         </div>
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="auto-expiry-days">Expire rows older than (days)</Label>
+          <Label htmlFor="auto-expiry-days">{t('database.table.expiryDays')}</Label>
           <Input
             id="auto-expiry-days"
             inputSize="sm"
@@ -1507,22 +1506,22 @@ const AutoExpiryForm: React.FC<{db: UseDatabase; onClose: () => void}> = ({db, o
             value={days}
             disabled={!enabled}
             onChange={(e) => setDays(e.target.value)}
-            aria-label="Expire rows older than, in days"
+            aria-label={t('database.table.expiryDaysLabel')}
             className="w-24"
           />
         </div>
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="auto-expiry-basis">Measure age from</Label>
+          <Label htmlFor="auto-expiry-basis">{t('database.table.measureFrom')}</Label>
           <Select
             id="auto-expiry-basis"
             value={basis}
             disabled={!enabled}
             onChange={(e) => setBasis(e.target.value)}
-            aria-label="Measure age from"
+            aria-label={t('database.table.measureFrom')}
             wrapperClassName="w-48"
           >
-            <option value="created">Created time</option>
-            <option value="lastEdited">Last edited</option>
+            <option value="created">{t('database.options.createdTime')}</option>
+            <option value="lastEdited">{t('database.table.lastEdited')}</option>
             {dateProps.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -1533,10 +1532,10 @@ const AutoExpiryForm: React.FC<{db: UseDatabase; onClose: () => void}> = ({db, o
       </div>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={saving}>
-          Cancel
+          {t('common.cancel')}
         </Button>
         <Button onClick={() => void save()} disabled={saving}>
-          Save
+          {t('common.save')}
         </Button>
       </DialogFooter>
     </>
@@ -1682,7 +1681,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
             <input
               defaultValue={db.database.name ?? ''}
               onBlur={(e) => e.target.value !== (db.database?.name ?? '') && void db.renameDatabase(e.target.value)}
-              placeholder="Untitled database"
+              placeholder={t('database.table.untitled')}
               className="mb-2 w-full bg-transparent text-base font-semibold outline-hidden placeholder:text-placeholder-foreground"
             />
           )}

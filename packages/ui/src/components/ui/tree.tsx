@@ -11,6 +11,7 @@
  * live in `lib/treeMove.ts`.
  */
 
+import { t } from "@/i18n";
 import React from "react";
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
@@ -384,7 +385,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
         {isFolder ? (
           <button
             type="button"
-            aria-label={isExpanded ? "Collapse" : "Expand"}
+            aria-label={t(isExpanded ? "common.collapse" : "common.expand")}
             onClick={(e) => {
               e.stopPropagation();
               onToggle();

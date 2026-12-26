@@ -88,7 +88,7 @@ const ChartReadout: React.FC<{view: DbView; properties: DatabaseProperty[]; hove
   <div className="flex items-baseline justify-between gap-2 text-xs">
     <span className="truncate font-medium text-foreground">{hover ? hover.label : measureLabel(view, properties)}</span>
     <span className="min-w-[16ch] shrink-0 text-right tabular-nums text-muted-foreground">
-      {hover ? `${fmt(hover.value)}${total > 0 ? ` · ${Math.round((hover.value / total) * 100)}%` : ''}` : `Total ${fmt(total)}`}
+      {hover ? `${fmt(hover.value)}${total > 0 ? ` · ${Math.round((hover.value / total) * 100)}%` : ''}` : t('database.table.total', {value: fmt(total)})}
     </span>
   </div>
 );
@@ -100,7 +100,7 @@ const DrillPanel: React.FC<{db: UseDatabase; drill: NonNullable<Drill>; onClose:
       <span className="min-w-0 truncate text-xs font-medium">
         {drill.title}
         <span className="ml-1.5 text-muted-foreground">
-          {drill.rows.length} {drill.rows.length === 1 ? 'row' : 'rows'}
+          {t(drill.rows.length === 1 ? 'database.table.oneRow' : 'database.table.rows', {count: drill.rows.length})}
         </span>
       </span>
       <IconButton
