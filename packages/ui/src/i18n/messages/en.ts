@@ -2363,6 +2363,97 @@ export const en = {
     saved: 'Saved',
   },
   database: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {board: {
+      name: string;
+      rename: string;
+      empty: string;
+      noParent: string;
+      all: string;
+      renameHint: string;
+      pageHint: string;
+      renamePage: string;
+      noColour: string;
+      colourHint: string;
+      colour: string;
+      expand: string;
+      collapse: string;
+      collapseAll: string;
+      expandAll: string;
+      delete: string;
+      row: string;
+      add: string;
+      newGroup: string;
+      newName: string;
+      count: string;
+      values: string;
+      unique: string;
+      sum: string;
+      average: string;
+      min: string;
+      max: string;
+      range: string;
+      median: string;
+      property: string;
+      summaryProperty: string;
+      rows: string;
+      calculate: string;
+      calculation: string;
+      expandColumn: string;
+      collapseColumn: string;
+      reorderLane: string;
+      expandLane: string;
+      collapseLane: string;
+      today: string;
+      previous: string;
+      next: string;
+      addOn: string;
+    }} : {
+      board: {
+        name: 'Group name…',
+        rename: 'Rename group',
+        empty: 'No value',
+        noParent: 'No parent',
+        all: 'All',
+        renameHint: 'Only option or linked-page groups can be renamed',
+        pageHint: 'Renames the linked page everywhere',
+        renamePage: 'Rename page',
+        noColour: 'Linked page groups have no colour',
+        colourHint: 'Only option groups have a colour',
+        colour: 'Change colour',
+        expand: 'Expand group',
+        collapse: 'Collapse group',
+        collapseAll: 'Collapse all',
+        expandAll: 'Expand all',
+        delete: 'Delete group',
+        row: 'New row',
+        add: 'New',
+        newGroup: 'New group',
+        newName: 'New group name',
+        count: 'Count',
+        values: 'Count values',
+        unique: 'Count unique',
+        sum: 'Sum',
+        average: 'Average',
+        min: 'Min',
+        max: 'Max',
+        range: 'Range',
+        median: 'Median',
+        property: 'Property',
+        summaryProperty: 'Summary property',
+        rows: 'Rows (count)',
+        calculate: 'Calculate',
+        calculation: 'Summary calculation',
+        expandColumn: 'Expand {name} column',
+        collapseColumn: 'Collapse {name} column',
+        reorderLane: 'Reorder {name} lane',
+        expandLane: 'Expand {name} lane',
+        collapseLane: 'Collapse {name} lane',
+        today: 'Today',
+        previous: 'Previous month',
+        next: 'Next month',
+        addOn: 'Add on {date}',
+      },
+    }),
     empty: {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
         noRows: 'No rows yet',
