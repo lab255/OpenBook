@@ -9,6 +9,7 @@ import {readPageIcon} from '@/lib/pageIcon';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 import {useDatabase, type UseDatabase} from './useDatabase';
+import {AddPropertyMenu} from './databaseMenus';
 import {cellValue, PropertyValueCell} from './databaseCells';
 
 const UNGROUPED = '__ungrouped__';
@@ -127,6 +128,9 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
                 className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-1 text-sm outline-hidden"
                 aria-label="Group name"
               />
+              <div className="size-7 shrink-0">
+                <AddPropertyMenu label={`Add property to ${g.name}`} onAdd={(input) => void db.addProperty({...input, groupId: g.id})} />
+              </div>
               <button
                 onClick={() => void db.deletePropertyGroup(g.id)}
                 className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-destructive"

@@ -34,6 +34,7 @@ import {
 import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {hydratePageIcons, ICON_PROPERTY_ID} from '@/lib/pageIcon';
+import {saveDatabaseSchema, subscribeSchema, type ColumnInsertion} from './saveDatabaseSchema';
 import {parseCsv} from './databaseCells';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
@@ -45,6 +46,7 @@ export function canDeleteDatabaseView(views: readonly DatabaseView[], viewId: st
 }
 
 export interface NewPropertyInput {
+  groupId?: string;
   name: string;
   type: DatabasePropertyType;
   /** For `select`/`multi_select`: initial option labels. */
@@ -342,6 +344,10 @@ export function useDatabase(
     };
   }, [client, pageId, databaseIdHint]);
 
+  useEffect(() => subscribeSchema(client, (updated) => {
+    setDatabase((current) => current?.id === updated.id ? updated : current);
+  }), [client]);
+
   // Seed rows once, then keep them live. The live stream is a firehose that
   // only carries *updates*, so the initial row set is fetched over REST.
   useEffect(() => {
@@ -527,15 +533,14 @@ export function useDatabase(
 
   // Persist a schema edit and adopt the returned database.
   const saveSchema = useCallback(
-    async (next: StoredDatabase['schema']): Promise<void> => {
+    async (next: StoredDatabase['schema'], insertion?: ColumnInsertion): Promise<void> => {
       if (!database) return;
       // Optimistic: adopt the new schema at once so rapid successive edits (e.g.
       // adding two filter conditions, or editing several options) each read the
       // latest schema instead of racing the server round-trip and clobbering one
       // another. The server response then reconciles (e.g. updatedAt).
       setDatabase({...database, schema: next});
-      const updated = await client.updateDatabase(database.id, {schema: next});
-      setDatabase(updated);
+      await saveDatabaseSchema(client, database, next, insertion);
     },
     [client, database],
   );
@@ -934,7 +939,7 @@ export function useDatabase(
         ids.splice(vat < 0 ? ids.length : vat + 1, 0, copy.id);
         return {...v, visiblePropertyIds: ids};
       });
-      await saveSchema({...database.schema, properties: next, views});
+      await saveSchema({...database.schema, properties: next, views}, {anchorId: propertyId, propertyId: copy.id});
     },
     [database, activeView?.id, saveSchema],
   );
@@ -977,6 +982,7 @@ export function useDatabase(
       const property = buildProperty(input, database.schema.properties);
       const props = [...database.schema.properties];
       const at = props.findIndex((p) => p.id === anchorId);
+      if (props[at]?.groupId) property.groupId = props[at].groupId;
       props.splice(at < 0 ? props.length : side === 'left' ? at : at + 1, 0, property);
       // A view with a pinned column list orders (and gates) its columns by
       // `visiblePropertyIds` — splice the new column in beside the anchor there
@@ -988,7 +994,7 @@ export function useDatabase(
         ids.splice(vat < 0 ? ids.length : side === 'left' ? vat : vat + 1, 0, property.id);
         return {...v, visiblePropertyIds: ids};
       });
-      await saveSchema({...database.schema, properties: props, views});
+      await saveSchema({...database.schema, properties: props, views}, {anchorId, propertyId: property.id});
       return property.id;
     },
     [database, saveSchema],
@@ -1081,8 +1087,8 @@ export function useDatabase(
       };
       // Add the reverse column to the TARGET database (a cross-database schema
       // write), then pair this database's forward property to it.
-      await client.updateDatabase(target.id, {
-        schema: {...target.schema, properties: [...target.schema.properties, reverse]},
+      await saveDatabaseSchema(client, target, {
+        ...target.schema, properties: [...target.schema.properties, reverse],
       });
       await saveSchema({
         ...database.schema,
@@ -1332,6 +1338,7 @@ function buildProperty(input: NewPropertyInput, existing: DatabaseProperty[]): D
     id: shortId('prop'),
     name: input.name.trim() || 'Property',
     type: input.type,
+    ...(input.groupId && {groupId: input.groupId}),
   };
   if (input.type === 'select' || input.type === 'multi_select') {
     property.options = (input.options ?? [])
