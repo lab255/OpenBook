@@ -249,4 +249,56 @@ test.describe('on a phone', () => {
     await page.waitForTimeout(300);
     await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
   });
+
+  test('Customise page covers the page, and gives it back', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    const response = await request.post(`${SERVER}/api/pages`, {data: {name: 'Phone pane', data: emptySnapshot}});
+    await page.goto(`/?page=${((await response.json()) as {id: string}).id}`);
+    const open = page.getByRole('button', {name: 'Customise page', exact: true});
+    await open.tap();
+    const pane = page.locator('[data-split-pane]');
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(300);
+    await expect(open).toBeHidden();
+    await expect(pane).toBeFocused();
+
+    // It does so up to the width where the sidebar docks, then sits beside the page.
+    await page.setViewportSize({width: 767, height: 800});
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(740);
+    await expect(open).toBeHidden();
+    await page.setViewportSize({width: 768, height: 800});
+    await expect(open).toBeVisible();
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(323);
+
+    await page.setViewportSize({width: 320, height: 640});
+    await pane.getByRole('button', {name: 'Hide split pane'}).tap();
+    await expect(open).toBeFocused();
+  });
+
+  test('the sidebar shows the pages first and scrolls as one', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    for (let n = 1; n <= 9; n += 1) {
+      await request.post(`${SERVER}/api/pages`, {data: {name: `Page ${n}`, data: emptySnapshot}});
+    }
+    await page.goto('/');
+    await page.getByRole('button', {name: 'Toggle sidebar'}).tap();
+    await expect(page.getByRole('treeitem').nth(4)).toBeInViewport({ratio: 1});
+    const suggested = page.locator('[data-sidebar-section="suggested"]');
+    await expect(suggested).not.toBeInViewport();
+    await page.locator('[data-sidebar-scroll]').evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await expect(page.locator('[data-onboarding-nudge]')).toBeInViewport({ratio: 1});
+    await expect(suggested).toBeInViewport();
+  });
+
+  test('every action for selected rows stays on the screen', {tag: ['@database']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    await page.goto(`/?page=${await seedDatabase(request)}`);
+    await page.locator('tbody input[type="checkbox"]').first().check();
+    for (const name of ['Set property', 'Duplicate', 'Delete', 'Clear']) {
+      const action = page.getByRole('button', {name, exact: true});
+      await expect(action).toBeInViewport({ratio: 1});
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    }
+  });
 });

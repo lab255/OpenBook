@@ -23,6 +23,7 @@ import { useResizeObserver } from "use-resize-observer";
 import { MENU_WIDTH_MD } from "@/components/ui/menu-components";
 import { SIDEBAR_SELECTED_ROW } from "@/lib/sidebarStyles";
 import { APP_MENU_OWNER } from "@/components/ui/menu-app-classes"
+import { SIDEBAR_TREE } from "@/screens/page-app-classes"
 
 interface TreeDataItem {
   id: string;
@@ -206,9 +207,21 @@ const Tree = React.forwardRef<
   const revealRef = React.useRef(true);
   const stopRevealing = (): void => { revealRef.current = false; };
   React.useLayoutEffect(() => { revealRef.current = true; }, [selectedItemId]);
+  // In a drawer the scroll can start outside the tree.
+  React.useEffect(() => {
+    const sidebar = rootRef.current?.closest("[data-sidebar-scroll]");
+    sidebar?.addEventListener("pointerdown", stopRevealing);
+    sidebar?.addEventListener("wheel", stopRevealing, { passive: true });
+    return () => {
+      sidebar?.removeEventListener("pointerdown", stopRevealing);
+      sidebar?.removeEventListener("wheel", stopRevealing);
+    };
+  }, []);
   React.useLayoutEffect(() => {
-    const viewport = rootRef.current?.querySelector("[data-radix-scroll-area-viewport]");
-    const row = viewport?.querySelector("[data-tree-current]");
+    const own = rootRef.current?.querySelector("[data-radix-scroll-area-viewport]");
+    const row = own?.querySelector("[data-tree-current]");
+    // In a drawer the whole sidebar scrolls instead of the tree.
+    const viewport = own && own.scrollHeight <= own.clientHeight ? own.closest("[data-sidebar-scroll]") ?? own : own;
     if (!revealRef.current || !height || !viewport || !row) return;
     const view = viewport.getBoundingClientRect();
     const box = row.getBoundingClientRect();
@@ -227,7 +240,7 @@ const Tree = React.forwardRef<
       {...props}
     >
       {/* Keep collapsed axes auto-sized until the observer measures the reopened sidebar. */}
-      <ScrollArea style={{ width: width || undefined, height: height || undefined }}>
+      <ScrollArea className={SIDEBAR_TREE} style={{ width: width || undefined, height: height || undefined }}>
         <div className="relative" ref={ref}>
           <TreeItem
             data={data}

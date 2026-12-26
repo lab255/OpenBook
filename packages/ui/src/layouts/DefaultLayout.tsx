@@ -25,6 +25,8 @@ import WindowControls from '@/components/WindowControls';
 import {useEffect, useRef} from 'react';
 import {useHud, useNavigation} from '@/providers';
 import {ConfirmProvider} from '@/providers/ConfirmProvider';
+import {cn} from '@/lib/utils';
+import {PAGE_UNDER_PANE} from '@/screens/page-app-classes';
 
 export interface DefaultLayoutProps {
   children: React.ReactNode;
@@ -170,7 +172,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
               className="ob-desk flex min-h-0 w-full min-w-0 flex-row overflow-hidden"
               data-sidebar-docked={hud.sideNav.docked}
             >
-              <div className="ob-sheet flex min-h-0 w-full min-w-0 flex-col">
+              <div className={cn('ob-sheet flex min-h-0 w-full min-w-0 flex-col', PAGE_UNDER_PANE)}>
                 <NavBar/>
                 {/* The document area owns scrolling, one ScrollArea per pane, so the
                   split panes can scroll independently. */}

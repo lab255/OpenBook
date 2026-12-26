@@ -9,3 +9,7 @@ export function useMediaQuery(query: string): boolean {
   }, [query]);
   return useSyncExternalStore(subscribe, () => window.matchMedia?.(query)?.matches ?? false, () => false);
 }
+
+/** Too narrow for two things side by side: the sidebar floats over the page, and a side
+ *  pane covers it. Same as `max-md:`. */
+export const NARROW = '(max-width: 767px)';
