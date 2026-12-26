@@ -454,7 +454,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         return (
           <td key={property.id} className="border-l border-border/70 align-middle">
             <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
-              {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
+              {db.activeView?.wrapCells ? cell : <CellLine type={property.type} value={value}>{cell}</CellLine>}
             </CellContextMenu>
           </td>
         );

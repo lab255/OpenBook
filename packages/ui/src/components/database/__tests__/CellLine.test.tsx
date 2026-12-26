@@ -70,6 +70,8 @@ describe('where a cell scrolls', () => {
     const line = screen.getByText('Notes').parentElement!;
     let width = 300;
     Object.defineProperties(line, {scrollWidth: {get: () => width}, clientWidth: {get: () => 100}});
+    let hovered = true;
+    vi.spyOn(line, 'matches').mockImplementation(() => hovered);
     const over = () => line.hasAttribute('data-over');
     const enter = (pointerType = 'mouse') => fireEvent.pointerOver(line, {pointerType});
     const leave = () => fireEvent.pointerOut(line, {pointerType: 'mouse'});
@@ -85,6 +87,12 @@ describe('where a cell scrolls', () => {
     enter('touch');
     vi.advanceTimersByTime(200);
     expect(over()).toBe(false);
+    // The pointer is in a menu the cell opened, not on the cell.
+    hovered = false;
+    enter();
+    vi.advanceTimersByTime(200);
+    expect(over()).toBe(false);
+    hovered = true;
     width = 100;
     enter();
     vi.advanceTimersByTime(200);

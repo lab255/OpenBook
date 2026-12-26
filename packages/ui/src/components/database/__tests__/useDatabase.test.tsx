@@ -183,6 +183,15 @@ describe('property groups across open row and table panels', () => {
     expect(stored.schema.properties[0].groupId).toBe('g');
   });
 
+  it('saves nothing when a column is dropped where it already is', async () => {
+    const {result} = await loadDatabase();
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: tail.id, side: 'before'}));
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'after'}));
+    expect(client.updateDatabase).not.toHaveBeenCalled();
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'before'}));
+    expect(client.updateDatabase).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps both edits when adding inside a group and changing a view at the same time', async () => {
     stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Details'}]}};
     const table = await loadDatabase();

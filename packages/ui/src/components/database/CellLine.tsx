@@ -30,13 +30,14 @@ const rewind = (e: React.PointerEvent): void => {
 const REST = 60;
 
 /** Keeps a table cell on one line and scrolls it sideways. lib/tableCells.css has the look. */
-export const CellLine: React.FC<{type: DatabasePropertyType; children: React.ReactNode}> = ({type, children}) => {
+export const CellLine: React.FC<{type: DatabasePropertyType; value?: unknown; children: React.ReactNode}> = ({type, value, children}) => {
   const kind = KINDS[type];
   const resting = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(resting.current), []);
   if (!kind) return <>{children}</>;
   return (
-    <div className="ob-cell-line" data-cell={kind}>
+    // A text field can't wrap, so on paper its value is printed in its place.
+    <div className="ob-cell-line" data-cell={kind} data-text={(kind === 'text' || kind === 'link') && value != null ? String(value) : undefined}>
       <div
         className="ob-cell-scroll"
         onPointerEnter={(e) => {
@@ -46,7 +47,8 @@ export const CellLine: React.FC<{type: DatabasePropertyType; children: React.Rea
           const cell = e.currentTarget;
           window.clearTimeout(resting.current);
           resting.current = window.setTimeout(() => {
-            if (cell.scrollWidth <= cell.clientWidth) return;
+            // React also reports the pointer here while it is in a menu the cell opened.
+            if (!cell.matches(':hover') || cell.scrollWidth <= cell.clientWidth) return;
             cell.toggleAttribute('data-over', true);
             if (!cell.contains(document.activeElement)) cell.scrollLeft = 0;
           }, REST);

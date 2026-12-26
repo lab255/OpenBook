@@ -1048,7 +1048,9 @@ export function useDatabase(
 
   const placeColumn = useCallback(
     async (viewId: string, propertyId: string, target: ColumnTarget): Promise<void> => {
-      if (database) await saveSchema(placeColumnIn(database.schema, viewId, propertyId, target));
+      if (!database) return;
+      const next = placeColumnIn(database.schema, viewId, propertyId, target);
+      if (next !== database.schema) await saveSchema(next);
     },
     [database, saveSchema],
   );

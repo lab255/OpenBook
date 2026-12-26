@@ -70,7 +70,8 @@ export interface ColumnTarget {
  * Moves a column and sets its group in one edit. A view with its own column order
  * keeps the move to itself; the group belongs to the property, so it changes everywhere.
  * Only a group that exists can be joined or left. Otherwise the table shows no group to
- * move between, and the column keeps the one it names.
+ * move between, and the column keeps the one it names. Returns the same schema when
+ * nothing changes.
  */
 export function placeColumn(schema: DatabaseSchema, viewId: string, propertyId: string, target: ColumnTarget): DatabaseSchema {
   const move = (ids: string[]): string[] => {
@@ -84,12 +85,15 @@ export function placeColumn(schema: DatabaseSchema, viewId: string, propertyId: 
   const properties = schema.properties.map((p) =>
     p.id === propertyId && p.groupId !== target.groupId && exists(target.groupId ?? p.groupId) ? {...p, groupId: target.groupId} : p);
   const pinned = explicitPropertyIds(schema.views.find((v) => v.id === viewId));
+  const from = pinned ?? properties.map((p) => p.id);
+  const to = move(from);
+  if (to.every((id, i) => id === from[i]) && properties.every((p, i) => p === schema.properties[i])) return schema;
   if (pinned) {
-    const visiblePropertyIds = encodeVisiblePropertyIds(move(pinned));
+    const visiblePropertyIds = encodeVisiblePropertyIds(to);
     return {...schema, properties, views: schema.views.map((v) => (v.id === viewId ? {...v, visiblePropertyIds} : v))};
   }
   const byId = new Map(properties.map((p) => [p.id, p]));
-  return {...schema, properties: move(properties.map((p) => p.id)).map((id) => byId.get(id)!)};
+  return {...schema, properties: to.map((id) => byId.get(id)!)};
 }
 
 /** The quiet row of group names above the column names. */
