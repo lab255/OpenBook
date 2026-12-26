@@ -189,7 +189,7 @@ export interface UpdatesPlatform {
   checkForUpdate(): Promise<UpdateCheckResult>;
   /**
    * Stay on the current major unless the user explicitly selects a major.
-   * For upgrades, call beforeInstall after signature verification and before
+   * For upgrades, call beforeInstall with the downloaded version after signature verification and before
    * launching the installer (Windows exits the app at that point).
    * Download and stage the newest matching build through the host's signed
    * update channel (the Tauri updater: pinned manifest endpoint + pinned
@@ -201,7 +201,13 @@ export interface UpdatesPlatform {
    * is ready. Rejects on download / signature-verification failure — callers
    * (the scheduler, the Settings action) surface that as their own error state.
    */
-  downloadAndInstall(upgrade?: {major: number; beforeInstall: () => Promise<void>}): Promise<boolean>;
+  downloadAndInstall(upgrade?: {major: number; beforeInstall: (version: string) => Promise<void>}): Promise<boolean>;
+  /**
+   * The version the signed update channel would give this machine now if it asked for
+   * that major, without downloading it. `null` when there is none. Rejects when the
+   * channel can't be reached.
+   */
+  offeredVersion(major: number): Promise<string | null>;
   /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. */
   relaunch(): Promise<void>;
 }

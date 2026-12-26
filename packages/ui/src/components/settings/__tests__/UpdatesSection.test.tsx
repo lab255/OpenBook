@@ -19,18 +19,24 @@ const SECURITY: UpdateCheckResult = {
 /** An updater like the desktop's: it asks before it installs, and logs what it did. */
 function fakeUpdater() {
   const log: string[] = [];
-  const service = {answer: OFFER};
+  // `builds` is what the update channel has for this machine: here not the newest 5.
+  const builds: Record<number, string | undefined> = {5: '5.0.2'};
+  const service = {answer: OFFER, offline: false, builds};
   const updates: UpdatesPlatform = {
     getAppVersion: async () => '4.4.0',
     checkForUpdate: async () => service.answer,
     downloadAndInstall: async (upgrade) => {
       try {
-        await upgrade?.beforeInstall();
+        await upgrade?.beforeInstall(builds[upgrade.major]!);
         log.push(upgrade ? `installed ${upgrade.major}` : 'installed update');
         return true;
       } finally {
         if (upgrade) log.push('closed');
       }
+    },
+    offeredVersion: async (major) => {
+      if (service.offline) throw new Error('offline');
+      return builds[major] ?? null;
     },
     relaunch: async () => { log.push('restarted'); },
   };
@@ -40,7 +46,10 @@ function fakeUpdater() {
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const press = async (name: string) => {
-  fireEvent.click(screen.getByRole('button', {name}));
+  // A notice that fades out is still there for a moment.
+  const [button, ...others] = screen.getAllByRole('button', {name}).filter((el) => !el.closest('[inert]'));
+  expect(others).toEqual([]);
+  fireEvent.click(button);
   await flush();
 };
 const notice = () => [...document.querySelectorAll('[data-toast-id]:not([inert])')].map((toast) => toast.querySelector('span')!.textContent);
@@ -79,7 +88,7 @@ afterEach(async () => {
 
 describe('a downloaded upgrade that waits for a restart', () => {
   it('is shown by the notice once Settings closes, and again at most once a day', async () => {
-    const {updates} = fakeUpdater();
+    const {service, updates} = fakeUpdater();
     const {settings} = app(updates);
     await flush();
     await press('Upgrade to OpenBook 5');
@@ -88,19 +97,22 @@ describe('a downloaded upgrade that waits for a restart', () => {
 
     await settings(false);
     expect(notice()).toEqual(['OpenBook 5 is ready']);
+    await later(3 * DAY);
     await press('Close');
+    await settings(true);
+    await settings(false);
     await later(20 * 60 * 60 * 1000);
     expect(notice()).toEqual([]);
 
-    // The next scheduled check after a day brings it back for a moment.
+    // A day later it is back for a moment, though every check now fails.
+    service.answer = {status: 'error', error: 'offline'};
     let reminders = 0;
     for (let t = 0; t < 2 * DAY; t += SCHEDULER_TICK_MS) {
       await later(SCHEDULER_TICK_MS - 5000);
       await later(5000);
       reminders += notice().length;
     }
-    expect(reminders).toBeGreaterThan(0);
-    expect(reminders).toBeLessThanOrEqual(2);
+    expect(reminders).toBe(2);
   });
 
   it('gives way to a security update, and stays on offer', async () => {
@@ -118,18 +130,25 @@ describe('a downloaded upgrade that waits for a restart', () => {
     expect(screen.getByTestId('major-available').textContent).toBe('OpenBook 5 is ready');
   });
 
-  it('is not installed once it is no longer offered, and the current one is offered', async () => {
+  it.each([
+    ['withdrawn', undefined, 'no longer offered', null],
+    ['put back to an older one', '5.0.1', 'no longer offered', '5'],
+    ['replaced by a newer one', '5.0.3', 'newer version has come out', '5'],
+  ])('is not installed when this machine’s build was %s, though the list is the same', async (_, build, message, next) => {
     const {log, service, updates} = fakeUpdater();
-    app(updates);
+    const {settings} = app(updates);
     await flush();
     await press('Upgrade to OpenBook 5');
-    service.answer = {...OFFER, latestVersion: '6.0.0', latestMajor: '6.0.0'};
+    await settings(false);
+    service.builds[5] = build;
     await press('Restart');
     expect(log).toEqual(['closed']);
-    expect(screen.getByTestId('install-note').textContent).toContain('no longer offered');
-    await press('Upgrade to OpenBook 6');
+    expect(notice()).toEqual([expect.stringContaining(message)]);
+    expect(screen.queryAllByRole('button', {name: /^Upgrade to/}).find((el) => !el.closest('[inert]'))?.textContent ?? null).toBe(next && `Upgrade to OpenBook ${next}`);
+    if (!next) return;
+    await press('Upgrade to OpenBook 5');
     await press('Restart');
-    expect(log).toEqual(['closed', 'installed 6', 'closed', 'restarted']);
+    expect(log).toEqual(['closed', 'installed 5', 'closed', 'restarted']);
   });
 
   it('is replaced in the notice when a newer major comes out, whose action works', async () => {
@@ -140,7 +159,11 @@ describe('a downloaded upgrade that waits for a restart', () => {
     await settings(false);
     service.answer = {...OFFER, latestVersion: '6.0.0', latestMajor: '6.0.0'};
     await later(DAY * 1.2);
-    expect(notice()).toEqual(['The version you downloaded is no longer offered, so it wasn’t installed.']);
+    // Listed, but not built for this machine yet.
+    expect(notice()).toEqual(['OpenBook 5 is ready']);
+    service.builds[6] = '6.0.0';
+    await later(DAY * 1.2);
+    expect(notice()).toEqual(['A newer version has come out since your download.']);
     await press('Upgrade to OpenBook 6');
     expect(notice()).toEqual(['OpenBook 6 is ready']);
     expect(log).toEqual(['closed']);
@@ -151,11 +174,11 @@ describe('a downloaded upgrade that waits for a restart', () => {
     app(updates);
     await flush();
     await press('Upgrade to OpenBook 5');
-    service.answer = {status: 'error', error: 'offline'};
+    service.offline = true;
     await press('Restart');
     expect(log).toEqual([]);
     expect(screen.getByTestId('upgrade-hint').textContent).toContain('Check your connection');
-    service.answer = OFFER;
+    service.offline = false;
     await press('Restart');
     expect(log).toEqual(['installed 5', 'closed', 'restarted']);
   });

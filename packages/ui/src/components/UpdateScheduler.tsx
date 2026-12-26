@@ -173,14 +173,15 @@ export default function UpdateScheduler() {
             durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
           });
         }
-        remindRef.current();
       } finally {
         busyRef.current = false;
       }
     };
 
-    void tick();
-    const interval = setInterval(() => void tick(), SCHEDULER_TICK_MS);
+    // The reminder needs no check, so it comes also when one fails or none is due.
+    const run = () => void tick().finally(() => remindRef.current());
+    run();
+    const interval = setInterval(run, SCHEDULER_TICK_MS);
     return () => clearInterval(interval);
   }, [updates]);
 
@@ -189,7 +190,9 @@ export default function UpdateScheduler() {
   useEffect(() => {
     if (!updates) return;
     let shown: number | null = null;
-    let shownAt = 0;
+    /** When the notice was last shown or closed, whichever is later. */
+    let seenAt = 0;
+    let closed = false;
     let told: MajorUpgrade | null = null;
     const show = (quietly = false): void => {
       if (shown !== null) dismissToast(shown);
@@ -197,13 +200,22 @@ export default function UpdateScheduler() {
       const upgrade = majorUpgrade();
       const news = upgrade !== told;
       told = upgrade;
+      if (upgrade?.phase === 'checking') closed = false; // a new upgrade
       if (!upgrade || isUpgradeInSettings()) return;
       if (upgrade.phase === 'ready') {
-        shownAt = Date.now();
+        const recent = Date.now() - seenAt < REMIND_MS;
+        // Settings has closed, but so has the person closed this.
+        if (closed && recent && !news) return;
+        closed = false;
+        seenAt = Date.now();
         shown = showToast({
           message: upgrade.unchecked ? t('updates.upgradeUnchecked') : t('updates.upgradeReady', {major: upgrade.major}),
           actionLabel: t('updates.restartConfirmAction'),
           onAction: restartToUpgrade,
+          onClose: () => {
+            closed = true;
+            seenAt = Date.now();
+          },
           durationMs: quietly ? undefined : Infinity,
         });
       } else if (isUpgrading(upgrade)) {
@@ -213,7 +225,7 @@ export default function UpdateScheduler() {
       } else if (upgrade.phase === 'withdrawn') {
         const {major} = upgrade;
         shown = showToast({
-          message: t('updates.upgradeWithdrawn'),
+          message: t(upgrade.newer ? 'updates.upgradeReplaced' : 'updates.upgradeWithdrawn'),
           ...(major !== null && {
             actionLabel: t('updates.upgradeAction', {major}),
             onAction: () => void startMajorUpgrade(updates, major, confirmRef.current),
@@ -224,10 +236,10 @@ export default function UpdateScheduler() {
         showToast({message: t(upgrade.phase === 'failed' ? 'updates.upgradeError' : 'updates.upgradeUnavailable')});
       }
     };
-    // Closed, the notice comes back for a moment after a scheduled check.
+    // Closed, the notice comes back for a moment, a day later.
     remindRef.current = () => {
       if (majorUpgrade()?.phase !== 'ready' || (shown !== null && isToastOpen(shown))) return;
-      if (Date.now() - shownAt >= REMIND_MS) show(true);
+      if (Date.now() - seenAt >= REMIND_MS) show(true);
     };
     return subscribeMajorUpgrade(() => show());
   }, [updates]);

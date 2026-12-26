@@ -31,6 +31,34 @@ interface UpdateTarget {
   arch: string;
 }
 
+type Update = NonNullable<Awaited<ReturnType<typeof check>>>;
+
+async function release(update: Update): Promise<void> {
+  // Releasing the native handle must not mask the outcome.
+  try { await update.close(); } catch (error) {
+    console.debug('OpenBook: updater cleanup failed:', error);
+  }
+}
+
+/** What the pinned manifest gives this machine, or null if there is nothing to install. */
+async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): Promise<Update | null> {
+  const update = upgradeMajor === undefined
+    ? await check()
+    : await check({...options, headers: {'X-OpenBook-Upgrade-Major': String(upgradeMajor)}});
+  if (!update) return null;
+  // An older service can ignore the header and return a minor. Also
+  // reject unsolicited major jumps, even from a signed manifest.
+  const current = Number(update.currentVersion.split('.')[0]);
+  const offered = Number(update.version.split('.')[0]);
+  if (
+    !update.version.includes('-') &&
+    (upgradeMajor === undefined || upgradeMajor > current) &&
+    offered === (upgradeMajor ?? current)
+  ) return update;
+  await release(update);
+  return null;
+}
+
 export function createDesktopUpdates(): UpdatesPlatform {
   return {
     getAppVersion: () => getVersion(),
@@ -52,33 +80,27 @@ export function createDesktopUpdates(): UpdatesPlatform {
     // caller must not relaunch on it. A staged update returns true. Download/
     // signature failures reject, per the contract; callers own that surface.
     downloadAndInstall: async (upgrade): Promise<boolean> => {
-      const upgradeMajor = upgrade?.major;
-      const update = upgradeMajor === undefined
-        ? await check()
-        : await check({headers: {'X-OpenBook-Upgrade-Major': String(upgradeMajor)}});
+      const update = await findUpdate(upgrade?.major);
       if (!update) return false;
       try {
-        // An older service can ignore the header and return a minor. Also
-        // reject unsolicited major jumps, even from a signed manifest.
-        if (update.version.includes('-')) return false;
-        const current = Number(update.currentVersion.split('.')[0]);
-        const offered = Number(update.version.split('.')[0]);
-        if (upgradeMajor !== undefined && !(upgradeMajor > current)) return false;
-        if (offered !== (upgradeMajor ?? current)) return false;
         if (upgrade) {
           await update.download();
-          await upgrade.beforeInstall();
+          await upgrade.beforeInstall(update.version);
           await update.install();
         } else {
           await update.downloadAndInstall();
         }
         return true;
       } finally {
-        // Releasing the native handle must not mask the install outcome.
-        try { await update.close(); } catch (error) {
-          console.debug('OpenBook: updater cleanup failed:', error);
-        }
+        await release(update);
       }
+    },
+
+    offeredVersion: async (major) => {
+      const update = await findUpdate(major, {timeout: 15_000});
+      if (!update) return null;
+      await release(update);
+      return update.version;
     },
 
     // Apply a staged update by relaunching (tauri-plugin-process).

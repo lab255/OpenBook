@@ -336,7 +336,7 @@ export function UpdatesSection() {
 
       {(installNote || upgrade?.phase === 'unavailable' || upgrade?.phase === 'withdrawn') && (
         <p role="status" data-testid="install-note" className="text-sm text-muted-foreground">
-          {installNote ?? t(upgrade?.phase === 'withdrawn' ? 'updates.upgradeWithdrawn' : 'updates.upgradeUnavailable')}
+          {installNote ?? t(upgrade?.phase !== 'withdrawn' ? 'updates.upgradeUnavailable' : upgrade.newer ? 'updates.upgradeReplaced' : 'updates.upgradeWithdrawn')}
         </p>
       )}
 

@@ -50,6 +50,7 @@ export const de: PartialMessages = {
       upgradeReady: 'OpenBook {major} ist bereit',
       upgradeRestart: 'Starte neu, um das Upgrade abzuschließen.',
       upgradeUnchecked: 'Konnte nicht prüfen, ob dieses Upgrade noch angeboten wird. Prüfe deine Verbindung und starte dann neu.',
+      upgradeReplaced: 'Seit dem Download ist eine neuere Version erschienen.',
       upgradeWithdrawn: 'Die geladene Version wird nicht mehr angeboten und wurde deshalb nicht installiert.',
       upgradeUnavailable: 'Dieses Upgrade ist noch nicht verfügbar. Versuche es später erneut.',
       upgradeError: 'Das Upgrade ist fehlgeschlagen. Versuche es erneut.',

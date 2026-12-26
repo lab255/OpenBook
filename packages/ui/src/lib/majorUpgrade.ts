@@ -7,8 +7,8 @@
  * while the update service still offers that same version.
  */
 import type {useConfirm} from '../providers/ConfirmProvider';
-import type {UpdateCheckResult, UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
-import {semverMajor} from './updateCheck';
+import type {UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
+import {compareSemver, semverMajor} from './updateCheck';
 import {runDownloadAndInstall, runMajorUpgrade, runUpdateCheck, subscribeUpdateCheckResults, UpgradeCancelled} from './updateRunner';
 import {getLatestMajorSeen} from './updateScheduler';
 
@@ -17,7 +17,7 @@ export type MajorUpgrade =
   /** Waits for {@link restartToUpgrade}. `unchecked`: the last try couldn't reach the service. */
   | {major: number; phase: 'ready'; unchecked?: boolean}
   /** The download is no longer on offer and was dropped. `major` is what is offered now. */
-  | {major: number | null; phase: 'withdrawn'};
+  | {major: number | null; phase: 'withdrawn'; newer: boolean};
 
 let current: MajorUpgrade | null = null;
 let work: Promise<void> | null = null;
@@ -27,6 +27,8 @@ let drop: (() => void) | null = null;
 /** Set while an upgrade is to be dropped, which a download in progress does as it ends. */
 let dropping = false;
 let installed = false;
+/** A look at whether the waiting download is still on offer. */
+let rechecking: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 const notify = (): void => listeners.forEach((listener) => listener());
 
@@ -65,29 +67,59 @@ export function startMajorUpgrade(updates: UpdatesPlatform, major: number, confi
   return run;
 }
 
+/** What is on offer instead of a download. `newer` if it was only overtaken. */
+interface Offer { major: number | null; newer: boolean }
+
+/**
+ * Whether this machine would still get exactly `version`, by the signed channel that it
+ * came from; null if so. The service can list a release that has no build for this machine,
+ * so its list only says which majors to ask about: `listed`, or without it a fresh check.
+ */
+async function newOffer(updates: UpdatesPlatform, major: number, version: string, listed?: string | null): Promise<Offer | null> {
+  const newest = async (list: string | null): Promise<number | null> => {
+    const other = list && semverMajor(list);
+    const running = semverMajor(await updates.getAppVersion());
+    if (!other || other === major || running === null || other <= running) return null;
+    return await updates.offeredVersion(other) ? other : null;
+  };
+  const offered = await updates.offeredVersion(major);
+  if (offered === version && listed === undefined) return null;
+  if (listed === undefined) {
+    await runUpdateCheck(updates);
+    listed = getLatestMajorSeen();
+  }
+  const other = await newest(listed);
+  const overtaken = other !== null && other > major;
+  if (offered === version) return overtaken ? {major: other, newer: true} : null;
+  if (offered === null) return {major: other, newer: overtaken};
+  return {major: overtaken ? other : major, newer: compareSemver(offered, version) > 0};
+}
+
 async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>): Promise<void> {
   dropping = false;
   installed = false;
-  let offered: string | null = null;
-  let withdrawnFor: string | null | undefined;
+  let listed: string | null = null;
+  let withdrawn: Offer | null = null;
 
-  const isWithdrawn = (result: UpdateCheckResult): boolean => {
-    if (result.status === 'error' || (result.latestMajor ?? null) === offered) return false;
-    withdrawnFor = result.latestMajor ?? null;
-    dropping = true;
-    return true;
-  };
-
-  const ask = async (): Promise<void> => {
+  const ask = async (version?: string): Promise<void> => {
     for (let unchecked = false; ; unchecked = true) {
+      let waiting = true;
       let stop = (): void => {};
       const chosen = new Promise<void>((resolve, reject) => {
         restart = resolve;
-        if (installed) return;
+        if (installed || version === undefined) return;
         drop = () => reject(new UpgradeCancelled());
-        // Any check can find that the offer changed, and the last one may already have.
+        // A check that lists something else than before may mean this download is out of
+        // date. The last check may already have, during the download.
         stop = subscribeUpdateCheckResults((result) => {
-          if (isWithdrawn(result)) drop?.();
+          const now = result.latestMajor ?? null;
+          if (result.status === 'error' || now === listed) return;
+          rechecking = newOffer(updates, major, version, now).then((offer) => {
+            if (!waiting || !offer) return; // a build may still come: later checks ask again
+            withdrawn = offer;
+            dropping = true;
+            drop?.();
+          }, () => { /* asked again at the next check, and at Restart */ });
         });
         if (dropping) drop();
       });
@@ -95,17 +127,24 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
       try {
         await chosen;
       } finally {
+        waiting = false;
         stop();
         restart = null;
         drop = null;
       }
-      if (installed) return;
+      if (installed || version === undefined) return;
       set({major, phase: 'rechecking'});
-      const result = await runUpdateCheck(updates);
-      if (isWithdrawn(result) || dropping) throw new UpgradeCancelled();
-      // Without an answer it stays downloaded but isn't installed: a withdrawn major may
-      // be one that harms data, and there is no way back from it.
-      if (result.status !== 'error') return;
+      try {
+        withdrawn = await newOffer(updates, major, version);
+      } catch (error) {
+        // Without an answer it stays downloaded but isn't installed: a withdrawn major may
+        // be one that harms data, and there is no way back from it.
+        console.debug('OpenBook: could not check the upgrade again:', error);
+        if (!dropping) continue;
+      }
+      if (withdrawn) dropping = true;
+      if (dropping) throw new UpgradeCancelled();
+      return;
     }
   };
 
@@ -114,7 +153,7 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
     const staged = await runMajorUpgrade(updates, major, confirm, {
       downloading: (chosen) => {
         major = chosen;
-        offered = getLatestMajorSeen();
+        listed = getLatestMajorSeen();
         if (dropping) throw new UpgradeCancelled();
         set({major, phase: 'downloading'});
       },
@@ -124,10 +163,8 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
     });
     if (staged) {
       await updates.relaunch(); // on desktop the process ends here
-    } else if (withdrawnFor !== undefined) {
-      const next = withdrawnFor === null ? null : semverMajor(withdrawnFor);
-      const running = semverMajor(await updates.getAppVersion());
-      set({major: next !== null && running !== null && next > running ? next : null, phase: 'withdrawn'});
+    } else if (withdrawn) {
+      set({...(withdrawn as Offer), phase: 'withdrawn'});
     } else {
       set(staged === null ? null : {major, phase: 'unavailable'});
     }
@@ -142,8 +179,9 @@ export function restartToUpgrade(): void {
   restart?.();
 }
 
-/** Once a check has dropped an upgrade, waits until its download is closed. */
+/** After a check: waits until a download that is out of date has been dropped and closed. */
 export async function upgradeSettled(): Promise<void> {
+  await rechecking;
   if (dropping) await work;
 }
 
@@ -185,4 +223,5 @@ export function resetMajorUpgradeForTests(): void {
   drop?.();
   current = null;
   work = null;
+  rechecking = null;
 }

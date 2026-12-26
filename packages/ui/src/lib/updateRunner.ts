@@ -116,9 +116,9 @@ let upgradeActive = false;
 interface UpgradeSteps {
   /** The major is settled and its download begins. */
   downloading: (major: number) => void;
-  /** The download is ready; settles once they choose to restart. Rejects with
+  /** The download of `version` is ready; settles once they choose to restart. Rejects with
    *  {@link UpgradeCancelled} to drop it. */
-  ask: () => Promise<void>;
+  ask: (version?: string) => Promise<void>;
   /** They chose, and nothing unsaved is in the way. */
   agreed: () => void;
   /** The new version has replaced the old one on disk; only a restart is left. */
@@ -159,10 +159,10 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
     // Asked before the install, not after: the Windows installer quits the app, and
     // elsewhere it replaces the bundle that a running app still starts its service from.
     let asked = false;
-    const agreeToRestart = async () => {
+    const agreeToRestart = async (version?: string) => {
       for (;;) {
         if (steps && !asked) {
-          await steps.ask();
+          await steps.ask(version);
           asked = true;
         }
         try {

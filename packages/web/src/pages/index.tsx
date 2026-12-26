@@ -198,8 +198,14 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
         count('__updateInstallCalls');
         const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
         if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
-        await upgrade?.beforeInstall();
+        await upgrade?.beforeInstall(`${upgrade.major}.0.0`);
         return true;
+      },
+      // `__updateOffered` stands in for what the update channel gives by then.
+      offeredVersion: async (major) => {
+        const w = window as unknown as {__updateOffline?: boolean; __updateOffered?: string | null};
+        if (w.__updateOffline) throw new Error('mock');
+        return w.__updateOffered === undefined ? `${major}.0.0` : w.__updateOffered;
       },
       relaunch: async () => count('__updateRelaunchCalls'),
     };

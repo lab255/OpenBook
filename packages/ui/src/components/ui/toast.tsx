@@ -28,6 +28,8 @@ export interface ToastInput {
   /** Optional action rendered as a button (e.g. "Undo"). Dismisses the toast. */
   actionLabel?: string;
   onAction?: () => void;
+  /** The person closed it with its close button. */
+  onClose?: () => void;
   /** Auto-dismiss delay; defaults to 7s (toasts with an action deserve slack).
    *  Pass `Infinity` for a persistent toast that only dismisses explicitly
    *  (close button / action) — e.g. "security update ready, restart". */
@@ -154,7 +156,13 @@ function Toast({item}: {item: ToastItem}) {
           </Button>
         )}
       </div>
-      <IconButton aria-label={t('common.close')} onClick={() => dismissToast(item.id)}>
+      <IconButton
+        aria-label={t('common.close')}
+        onClick={() => {
+          item.onClose?.();
+          dismissToast(item.id);
+        }}
+      >
         <X className="h-4 w-4" />
       </IconButton>
     </div>

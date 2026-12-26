@@ -59,6 +59,7 @@ function makePlatform(result: UpdateCheckResult): UpdatesPlatform & {
     getAppVersion: async () => '1.69.1',
     checkForUpdate: check,
     downloadAndInstall: install,
+    offeredVersion: async (major) => `${major}.3.0`,
     relaunch: relaunched,
     check,
     install,
@@ -236,8 +237,8 @@ describe('UpdateScheduler host', () => {
     localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
     const platform = makePlatform(NEW_MAJOR);
     const installed = vi.fn();
-    platform.install.mockImplementation(async (upgrade: {beforeInstall: () => Promise<void>}) => {
-      await upgrade.beforeInstall();
+    platform.install.mockImplementation(async (upgrade: {beforeInstall: (version: string) => Promise<void>}) => {
+      await upgrade.beforeInstall('2.3.0');
       installed();
       return true;
     });

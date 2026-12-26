@@ -14,6 +14,7 @@ function makePlatform(overrides: Partial<UpdatesPlatform> = {}): UpdatesPlatform
     getAppVersion: async () => '1.69.1',
     checkForUpdate: async () => OK,
     downloadAndInstall: async () => true,
+    offeredVersion: async () => null,
     relaunch: async () => {},
     ...overrides,
   };
@@ -130,7 +131,7 @@ describe('runDownloadAndInstall', () => {
     const install = vi.fn();
     const platform = makePlatform({downloadAndInstall: async upgrade => {
       setPageSaveStatus('editing', 'save failed');
-      await upgrade!.beforeInstall();
+      await upgrade!.beforeInstall('5.0.0');
       install();
       return true;
     }});
@@ -145,7 +146,7 @@ describe('runDownloadAndInstall', () => {
   it.each([false, true])('asks again only for changed pending work during installation, changed=%s', async changed => {
     const confirm = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const platform = makePlatform({downloadAndInstall: async upgrade => {
-      await upgrade!.beforeInstall();
+      await upgrade!.beforeInstall('5.0.0');
       if (changed) setPageSaveStatus('editing', 'save failed');
       return true;
     }});
