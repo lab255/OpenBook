@@ -2791,6 +2791,7 @@ export const ja: PartialMessages = {
         hideGroup: 'グループ「{name}」を非表示',
         groupHidden: 'グループは非表示です。クリックして表示',
         groupShown: 'グループは表示中です。クリックして非表示',
+        groupStillInTables: '非表示のグループも、テーブルには表示されます。',
         groupName: 'グループ名',
         deleteGroup: 'グループ「{name}」を削除',
         hide: '非表示にする',
@@ -3146,9 +3147,11 @@ export const ja: PartialMessages = {
       bulkDelete: '{count}行を削除',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
         propertyGroup: 'プロパティグループ',
         noPropertyGroup: 'グループなし',
+        newPropertyGroup: '新規グループ…',
+        deletePropertyGroup: 'グループを削除（プロパティは残す）',
       }),
       sortAsc: '昇順で並べ替え',
       sortDesc: '降順で並べ替え',

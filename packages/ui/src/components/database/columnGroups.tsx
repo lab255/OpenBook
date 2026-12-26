@@ -1,5 +1,5 @@
 import React from 'react';
-import {ChevronRight} from 'lucide-react';
+import {ChevronRight, Pencil, Trash2} from 'lucide-react';
 import {
   encodeVisiblePropertyIds,
   explicitPropertyIds,
@@ -7,7 +7,10 @@ import {
   type DatabaseSchema,
   type PropertyGroup,
 } from '@book.dev/sdk';
+import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger} from '@/components/ui/context-menu';
+import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cn} from '@/lib/utils';
+import {useTranslation} from '@/providers';
 
 /** One column of the table. A folded group keeps a single column, with the group in place of a property. */
 export interface ColumnTrack {
@@ -102,9 +105,15 @@ export const ColumnGroupRow: React.FC<{
   /** The group a dragged column would join if dropped now. */
   joining?: string;
   onToggle: (groupId: string) => void;
+  onRename: (groupId: string, name: string) => void;
+  onDelete: (groupId: string) => void;
   /** Set while a column is being dragged. */
   onDrop?: (target: ColumnTarget) => void;
-}> = ({bands, joining, onToggle, onDrop}) => {
+}> = ({bands, joining, onToggle, onRename, onDelete, onDrop}) => {
+  const {t} = useTranslation();
+  /** The band whose name is being edited, as a group in two places has two, and the name it had then. */
+  const [renaming, setRenaming] = React.useState<{key: string; from: string} | null>(null);
+  const focusAfterRename = React.useRef<string | null>(null);
   const [over, setOver] = React.useState<string | null>(null);
   const dropProps = (key: string, target: ColumnTarget): React.HTMLAttributes<HTMLElement> => onDrop ? {
     onDragOver: (e) => {
@@ -125,25 +134,69 @@ export const ColumnGroupRow: React.FC<{
         const target: ColumnTarget = {id: lastId, side: 'after', groupId: group?.id};
         if (!group) return <td key={key} colSpan={span} className={cn('border-l border-border', lit(key) && 'bg-hover')} {...dropProps(key, target)} />;
         return (
-          <th
-            key={key}
-            scope="colgroup"
-            colSpan={span}
-            className={cn('border-l border-border p-0 font-medium', !foldedCount && 'border-b', (lit(key) || joining === group.id) && 'bg-hover text-foreground')}
-            {...dropProps(key, target)}
-          >
-            {/* The name stays beside the frozen first column while its columns scroll past. */}
-            <button
-              type="button"
-              onClick={() => onToggle(group.id)}
-              aria-expanded={!foldedCount}
-              className="ob-compact sticky left-[220px] inline-flex h-6 max-w-full items-center gap-1 px-2 transition-colors hover:text-foreground"
-            >
-              <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !foldedCount && 'rotate-90')} aria-hidden />
-              <span className="max-w-40 truncate">{group.name}</span>
-              {foldedCount > 0 && <span className="font-normal tabular-nums">{foldedCount}</span>}
-            </button>
-          </th>
+          <ContextMenu key={key}>
+            <ContextMenuTrigger asChild>
+              <th
+                scope="colgroup"
+                colSpan={span}
+                className={cn('border-l border-border p-0 font-medium', !foldedCount && 'border-b', (lit(key) || joining === group.id) && 'bg-hover text-foreground')}
+                {...dropProps(key, target)}
+              >
+                {/* The name stays beside the frozen first column while its columns scroll past. */}
+                <div className="sticky left-[220px] w-fit max-w-full">
+                  <button
+                    ref={(button) => {
+                      if (!button || renaming || focusAfterRename.current !== key) return;
+                      focusAfterRename.current = null;
+                      button.focus({preventScroll: true});
+                    }}
+                    type="button"
+                    onClick={() => onToggle(group.id)}
+                    aria-expanded={!foldedCount}
+                    className={cn('ob-compact flex h-6 max-w-full items-center gap-1 px-2 transition-colors hover:text-foreground', renaming?.key === key && 'invisible')}
+                  >
+                    <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !foldedCount && 'rotate-90')} aria-hidden />
+                    <span className="max-w-40 truncate">{group.name}</span>
+                    {foldedCount > 0 && <span className="font-normal tabular-nums">{foldedCount}</span>}
+                  </button>
+                  {/* Over the name rather than in its place, so no column changes width. */}
+                  {renaming?.key === key && (
+                    <input
+                      autoFocus
+                      defaultValue={renaming.from}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onBlur={(e) => {
+                        setRenaming(null);
+                        const name = e.target.value.trim();
+                        // An untouched field never undoes a rename made elsewhere.
+                        if (name && name !== renaming.from) onRename(group.id, name);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+                        e.stopPropagation();
+                        // Focus moves to the name, which this same Enter would press.
+                        e.preventDefault();
+                        focusAfterRename.current = key;
+                        if (e.key === 'Enter') e.currentTarget.blur();
+                        else setRenaming(null);
+                      }}
+                      className="absolute inset-y-0 left-0 z-raised w-40 min-w-full bg-accent px-2 text-xs font-medium text-foreground outline-hidden"
+                      aria-label={t('database.table.groupName')}
+                    />
+                  )}
+                </div>
+              </th>
+            </ContextMenuTrigger>
+            <ContextMenuContent className={MENU_WIDTH_MD}>
+              <ContextMenuItem onSelectAfterClose={() => setRenaming({key, from: group.name})}>
+                <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.board.rename')}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={() => onDelete(group.id)} className={MENU_DESTRUCTIVE_CLASS}>
+                <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.deletePropertyGroup')}
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
         );
       })}
       <td className={cn('border-l border-border', lit('end') && 'bg-hover')} {...dropProps('end', {id: bands[bands.length - 1].lastId, side: 'after'})} />

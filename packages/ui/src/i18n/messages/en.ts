@@ -3214,6 +3214,7 @@ export const en = {
       hideGroup: string;
       groupHidden: string;
       groupShown: string;
+      groupStillInTables: string;
       groupName: string;
       deleteGroup: string;
       hide: string;
@@ -3266,6 +3267,7 @@ export const en = {
         hideGroup: 'Hide group {name}',
         groupHidden: 'Group hidden — click to show',
         groupShown: 'Group shown — click to hide',
+        groupStillInTables: 'Hidden groups still show in tables.',
         groupName: 'Group name',
         deleteGroup: 'Delete group {name}',
         hide: 'Hide',
@@ -3898,9 +3900,11 @@ export const en = {
       bulkDelete: 'Delete {count} rows',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
         propertyGroup: 'Property group',
         noPropertyGroup: 'No group',
+        newPropertyGroup: 'New group…',
+        deletePropertyGroup: 'Delete group, keep properties',
       }),
       sortAsc: 'Sort ascending',
       sortDesc: 'Sort descending',
