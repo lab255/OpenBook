@@ -3116,6 +3116,7 @@ export const ja: PartialMessages = {
       noSorts: '並べ替えはまだありません。',
     },
     toolbar: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'セル内で折り返す'}),
       group: 'グループ',
       fields: 'フィールド',
       removeGrouping: 'グループ化を解除',
@@ -3144,6 +3145,10 @@ export const ja: PartialMessages = {
       bulkDelete: '{count}行を削除',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: 'プロパティグループ',
+        noPropertyGroup: 'グループなし',
+      }),
       sortAsc: '昇順で並べ替え',
       sortDesc: '降順で並べ替え',
       filterBy: '{name}でフィルター',

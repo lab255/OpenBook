@@ -1,0 +1,127 @@
+/* App-only. A table cell keeps its values on one line and scrolls them sideways
+   (see CellLine.tsx). The cells themselves are shared with the page, forms and the
+   viewer, so everything that differs in a table is here. */
+
+/* The column can be as narrow as its heading, and takes spare room as it would
+   with wrapping. A plain scroller would make the column as wide as its values. */
+html.ob-app .ob-cell-line {
+  --ob-cell-fade: 0.75rem;
+  --ob-cell-pin: 0px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* A browser tracks every scroller on every frame, in view or not. Only the cell in
+   use is one: under a resting pointer (data-over), with focus, or in view on a touch
+   screen. */
+html.ob-app .ob-cell-scroll {
+  overflow: clip;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--ob-cell-fade);
+}
+@media screen {
+  html.ob-app .ob-cell-line:focus-within > .ob-cell-scroll,
+  html.ob-app .ob-cell-scroll[data-over],
+  html.ob-app tr[data-in-view] .ob-cell-scroll { overflow: auto hidden; }
+}
+html.ob-app .ob-cell-scroll::-webkit-scrollbar { display: none; }
+html.ob-app .ob-cell-scroll > * {
+  width: max-content;
+  min-width: 100%;
+  /* A value that fits ends before the fade. */
+  padding-right: calc(var(--ob-cell-pin) + var(--ob-cell-fade));
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+html.ob-app .ob-cell-scroll > * > * { flex-shrink: 0; }
+
+/* Text is edited in place, so its field grows with it and the cell scrolls the field.
+   Long text claims no more of the table than the field used to. Browsers that can't
+   size a field to its text keep the field as it was, with an ellipsis. */
+html.ob-app .ob-cell-scroll > input,
+html.ob-app [data-cell='link'] input { width: 100%; text-overflow: ellipsis; }
+@supports (field-sizing: content) {
+  html.ob-app .ob-cell-scroll > input { field-sizing: content; width: max-content; }
+  html.ob-app [data-cell='link'] input { field-sizing: content; flex: 1 0 auto; width: auto; }
+}
+html.ob-app :is([data-cell='text'], [data-cell='link'])::before { content: ''; width: 11.25rem; }
+html.ob-app [data-cell='link']::before { width: 13rem; }
+html.ob-app :is([data-cell='text'], [data-cell='link']) > .ob-cell-scroll { contain: inline-size; }
+
+/* Long values fade into the cell's own colour at its end. */
+html.ob-app .ob-cell-line::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: var(--ob-cell-pin);
+  width: var(--ob-cell-fade);
+  pointer-events: none;
+  background:
+    linear-gradient(to right, transparent, var(--ob-cell-hover, transparent)),
+    linear-gradient(to right, transparent, var(--ob-cell-wash, transparent)),
+    linear-gradient(to right, transparent, hsl(var(--background)));
+}
+html.ob-app .ob-cell-line:hover:has(> .ob-cell-scroll > button),
+html.ob-app .ob-cell-line:has(> .ob-cell-scroll > input:focus) { --ob-cell-hover: var(--hover); }
+html.ob-app tr[data-selected] .ob-cell-line { --ob-cell-wash: var(--obe-select-wash); }
+
+/* Add and Open stay in reach at the end of the cell, and values pass beneath. */
+html.ob-app .ob-cell-line:has(> .ob-cell-scroll > div > button:last-child) { --ob-cell-pin: 1.25rem; }
+html.ob-app .ob-cell-line:has(> .ob-cell-scroll > div > a:last-child) { --ob-cell-pin: 1.625rem; }
+html.ob-app .ob-cell-scroll > div > :is(button, a):last-child {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  height: auto;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--ob-cell-hover, transparent) 0 0),
+    linear-gradient(var(--ob-cell-wash, transparent) 0 0),
+    hsl(var(--background));
+}
+html.ob-app .ob-cell-scroll > div > a:last-child { display: flex; align-items: center; }
+html.ob-app .ob-cell-scroll > div > button:last-child:hover { --ob-cell-hover: var(--hover); }
+
+/* The browser's date fields can't shrink, so the column makes room for them. */
+html.ob-app [data-cell='date']:not(:has(> .ob-cell-scroll > button)) { display: block; }
+html.ob-app [data-cell='date']:not(:has(> .ob-cell-scroll > button))::after { content: none; }
+
+/* The ring goes round the cell, drawn with the fade so it stays above it. */
+html.ob-app .ob-cell-scroll > :focus-visible { outline: none; }
+html.ob-app .ob-cell-line:has(> .ob-cell-scroll > button:focus-visible)::after {
+  width: 100%;
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+  background-position: right;
+  background-repeat: no-repeat;
+  background-size: var(--ob-cell-fade) 100%;
+}
+
+/* Paper can't scroll, so values wrap and show in full. */
+@media print {
+  html.ob-app .ob-cell-line { --ob-cell-pin: 0px !important; }
+  html.ob-app .ob-cell-line::after { content: none; }
+  html.ob-app .ob-cell-scroll { overflow: visible; }
+  html.ob-app .ob-cell-scroll > * {
+    width: auto;
+    padding-right: 0.5rem;
+    flex-wrap: wrap;
+  }
+  html.ob-app .ob-cell-scroll :not(input) {
+    max-width: 100%;
+    flex-shrink: 1;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  html.ob-app .ob-cell-scroll > div > :is(button, a):last-child,
+  html.ob-app .ob-cell-line[data-text] > .ob-cell-scroll { display: none; }
+  html.ob-app .ob-cell-line[data-text]::before {
+    content: attr(data-text);
+    width: auto;
+    padding: 0.25rem 0.5rem;
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+}

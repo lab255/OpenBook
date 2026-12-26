@@ -73,6 +73,7 @@ const APP_ONLY_CLASSES = [
   "components/CommandMenu.tsx",
   "components/MovePageDialog.tsx",
   "components/LibrarySelectMenu.tsx",
+  "components/database/columnGroups.tsx",
   "components/database/databaseEmpty.tsx",
   "screens/page-app-classes.ts",
 ];

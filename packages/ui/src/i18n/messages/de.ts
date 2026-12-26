@@ -3119,6 +3119,7 @@ export const de: PartialMessages = {
       noSorts: 'Noch keine Sortierungen.',
     },
     toolbar: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Zellen umbrechen'}),
       group: 'Gruppieren',
       fields: 'Felder',
       removeGrouping: 'Gruppierung entfernen',
@@ -3147,6 +3148,10 @@ export const de: PartialMessages = {
       bulkDelete: '{count} Zeilen löschen',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: 'Eigenschaftsgruppe',
+        noPropertyGroup: 'Keine Gruppe',
+      }),
       sortAsc: 'Aufsteigend sortieren',
       sortDesc: 'Absteigend sortieren',
       filterBy: 'Filtern nach {name}',

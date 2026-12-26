@@ -3867,6 +3867,7 @@ export const en = {
       exported: 'From exported cell',
     },
     toolbar: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Wrap cells'}),
       group: 'Group',
       fields: 'Fields',
       removeGrouping: 'Remove grouping',
@@ -3895,6 +3896,10 @@ export const en = {
       bulkDelete: 'Delete {count} rows',
     },
     columnMenu: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+        propertyGroup: 'Property group',
+        noPropertyGroup: 'No group',
+      }),
       sortAsc: 'Sort ascending',
       sortDesc: 'Sort descending',
       filterBy: 'Filter by {name}',

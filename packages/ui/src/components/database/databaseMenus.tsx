@@ -664,6 +664,8 @@ export const PropertyMenu = React.forwardRef<
   PropertyMenuHandle,
   {property: DatabaseProperty; db: UseDatabase; index: number; count: number}
 >(({property, db, index, count}, ref) => {
+  const {t: tr} = useTranslation();
+  const groups = db.database?.schema.propertyGroups ?? [];
   const [open, setOpen] = useState(false);
   // When set, the menu anchors here (a right-click point) instead of the `⋯`
   // trigger button. Cleared on close so a later `⋯` click re-anchors normally.
@@ -695,7 +697,7 @@ export const PropertyMenu = React.forwardRef<
       <PopoverTrigger asChild>
         <IconButton
           size="inline"
-          className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 data-[state=open]:opacity-100"
+          className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
           aria-label={translate('database.options.propertyOptions')}
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
@@ -724,6 +726,21 @@ export const PropertyMenu = React.forwardRef<
             </option>
           ))}
         </Select>
+
+        {groups.length > 0 && (
+          <label className="block">
+            <span className={sectionLabel}>{tr('database.columnMenu.propertyGroup')}</span>
+            <Select inputSize="sm"
+              value={groups.some((g) => g.id === property.groupId) ? property.groupId : ''}
+              onChange={(e) => void db.updateProperty(property.id, {groupId: e.target.value || null})}
+              className="mt-1 w-full"
+              aria-label={tr('database.columnMenu.propertyGroup')}
+            >
+              <option value="">{tr('database.columnMenu.noPropertyGroup')}</option>
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </Select>
+          </label>
+        )}
 
         {(property.type === 'select' || property.type === 'multi_select' || property.type === 'status') && (
           <OptionsEditor property={property} db={db} />
@@ -2031,6 +2048,18 @@ export const ViewOptionsMenu: React.FC<{
               className="h-3.5 w-3.5 accent-primary"
             />
             {translate('database.options.collapseEmptyGroups')}
+          </label>
+        )}
+
+        {view.type === 'table' && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={view.wrapCells ?? false}
+              onChange={(e) => db.updateView(view.id, {wrapCells: e.target.checked || undefined})}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            {t('database.toolbar.wrapCells')}
           </label>
         )}
 

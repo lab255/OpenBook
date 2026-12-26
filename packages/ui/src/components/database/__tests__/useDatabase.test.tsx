@@ -163,6 +163,35 @@ describe('property groups across open row and table panels', () => {
       ? ['Owner', 'Status'] : ['Status', 'Owner', 'Estimate']);
   });
 
+  it('moves a column into a group while someone else changes the same column and view', async () => {
+    stored = {...database, rev: 1, schema: {...database.schema, properties: [{...source, groupId: 'g'}, tail], propertyGroups: [{id: 'g', name: 'Details'}]}};
+    const {result} = await loadDatabase();
+    client.updateDatabase.mockImplementationOnce(async () => {
+      const {properties, views} = stored.schema;
+      stored = {...stored, rev: 2, schema: {
+        ...stored.schema,
+        properties: properties.map((p) => (p.id === tail.id ? {...p, name: 'Lead'} : p)),
+        views: views.map((v) => (v.id === pinnedView.id ? {...v, wrapCells: true} : v)),
+      }};
+      throw {status: 409, details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}};
+    });
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'before', groupId: 'g'}));
+    expect(stored.schema.properties).toEqual([{...source, groupId: 'g'}, {...tail, name: 'Lead', groupId: 'g'}]);
+    expect(stored.schema.views[0]).toEqual({...pinnedView, wrapCells: true, visiblePropertyIds: [tail.id, source.id]});
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'after'}));
+    expect(stored.schema.properties[1]).toEqual({...tail, name: 'Lead'});
+    expect(stored.schema.properties[0].groupId).toBe('g');
+  });
+
+  it('saves nothing when a column is dropped where it already is', async () => {
+    const {result} = await loadDatabase();
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: tail.id, side: 'before'}));
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'after'}));
+    expect(client.updateDatabase).not.toHaveBeenCalled();
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'before'}));
+    expect(client.updateDatabase).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps both edits when adding inside a group and changing a view at the same time', async () => {
     stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Details'}]}};
     const table = await loadDatabase();
