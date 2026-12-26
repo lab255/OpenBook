@@ -8,14 +8,15 @@ import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from './saveDeadline';
  */
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict';
 
-type SaveSource = 'body' | 'title';
+type SaveSource = 'body' | 'title' | `schema:${string}`;
 type PageStatuses = Partial<Record<SaveSource, SaveStatus>>;
 const statuses = new Map<string, PageStatuses>();
 
 // A successful write only confirms its own part of the page.
 const priority: SaveStatus[] = ['trashed', 'conflict', 'save failed', 'saving', 'saved'];
 function combinedStatus(page: PageStatuses): SaveStatus {
-  return priority.find(status => page.body === status || page.title === status) ?? 'idle';
+  const active = Object.values(page);
+  return priority.find(status => active.includes(status)) ?? 'idle';
 }
 
 const listeners = new Set<() => void>();
@@ -28,7 +29,7 @@ export function setPageSaveStatus(pageId: string | null | undefined, status: Sav
   if (page[source] === 'trashed' && status !== null && status !== 'trashed' && status !== 'saved') return;
   if (status === null) delete page[source];
   else page[source] = status;
-  if (!page.body && !page.title) statuses.delete(pageId);
+  if (!Object.keys(page).length) statuses.delete(pageId);
   else statuses.set(pageId, page);
   version += 1;
   listeners.forEach((cb) => cb());

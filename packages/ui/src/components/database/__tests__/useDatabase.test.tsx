@@ -8,6 +8,7 @@ import {
   type DatabaseView,
   type StoredDatabase,
 } from '@book.dev/sdk';
+import {pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {useDatabase} from '../useDatabase';
 
 const {client} = vi.hoisted(() => ({
@@ -122,6 +123,36 @@ describe('property groups across open row and table panels', () => {
     });
     expect(stored.schema.views[0].name).toBe('Renamed');
     expect(stored.schema.properties[2]).toMatchObject({name: 'Estimate', groupId: 'g'});
+  });
+
+  it.each(['hide first', 'add first', 'initially unpinned'])('merges column visibility across panels (%s)', async (order) => {
+    if (order === 'initially unpinned') {
+      stored = {...database, schema: {...database.schema, views: [{...pinnedView, visiblePropertyIds: undefined}, otherView]}};
+    }
+    const hide = (await loadDatabase()).result.current;
+    const add = (await loadDatabase()).result.current;
+    await act(async () => {
+      const hideStatus = () => hide.updateView(pinnedView.id, {visiblePropertyIds: [tail.id]});
+      const addEstimate = () => add.addProperty({name: 'Estimate', type: 'number'});
+      await Promise.all(order === 'add first' ? [addEstimate(), hideStatus()] : [hideStatus(), addEstimate()]);
+    });
+    expect(stored.schema.views[0].visiblePropertyIds).toEqual([tail.id, stored.schema.properties[2].id]);
+    expect(stored.schema.views[1]).toEqual(otherView);
+  });
+
+  it.each(['getDatabase', 'updateDatabase'] as const)('rolls back on %s failure and keeps it visible through a body save', async (method) => {
+    const {result, unmount} = await loadDatabase();
+    client[method].mockRejectedValueOnce(new Error('offline'));
+    await act(() => result.current.addPropertyGroup('Details'));
+    expect(result.current.database).toEqual(database);
+    setPageSaveStatus('page-1', 'saved');
+    expect(pageSaveStatus('page-1')).toBe('save failed');
+    setPageSaveStatus('page-1', null);
+    await act(() => result.current.addPropertyGroup('Details'));
+    expect(stored.schema.propertyGroups).toHaveLength(1);
+    expect(pageSaveStatus('page-1')).toBe('saved');
+    unmount();
+    expect(pageSaveStatus('page-1')).toBe('idle');
   });
 
   it('inherits the anchor group when inserting beside a grouped column', async () => {

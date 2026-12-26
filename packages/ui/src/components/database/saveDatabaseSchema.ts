@@ -1,4 +1,4 @@
-import type {DataClient, DatabaseSchema, StoredDatabase} from '@book.dev/sdk';
+import {encodeVisiblePropertyIds, explicitPropertyIds, type DataClient, type DatabaseSchema, type StoredDatabase} from '@book.dev/sdk';
 
 // The row stream doesn't carry schema changes. Replay the fields this panel
 // actually edited over the current record, including explicit clears.
@@ -11,13 +11,16 @@ function editedFields<T extends object>(base: T, edit: T, current: T): T {
   return result;
 }
 
-function editedList<T extends {id: string}>(base: T[], edit: T[], current: T[]): T[] {
+function editedList<T extends {id: string}>(
+  base: T[], edit: T[], current: T[],
+  merge: (original: T, changed: T, latest: T) => T = editedFields,
+): T[] {
   if (base === edit) return current;
   const before = new Map(base.map((item) => [item.id, item]));
   const changes = new Map(edit.map((item) => [item.id, item]));
   const result = current.filter((item) => !before.has(item.id) || changes.has(item.id)).map((item) => {
     const original = before.get(item.id);
-    return original ? editedFields(original, changes.get(item.id)!, item) : item;
+    return original ? merge(original, changes.get(item.id)!, item) : item;
   });
   // A field edit must not undo a reorder. Only impose local order when
   // existing items actually moved, leaving unfamiliar items in their slots.
@@ -44,12 +47,14 @@ function editedList<T extends {id: string}>(base: T[], edit: T[], current: T[]):
   return result;
 }
 
+type SchemaClient = Pick<DataClient, 'getDatabase' | 'updateDatabase'>;
+
 // Serialize read/modify/write across mounted copies without coupling workspaces.
-const pending = new WeakMap<DataClient, Map<string, Promise<StoredDatabase>>>();
+const pending = new WeakMap<SchemaClient, Map<string, Promise<StoredDatabase>>>();
 
-const listeners = new WeakMap<DataClient, Set<(database: StoredDatabase) => void>>();
+const listeners = new WeakMap<SchemaClient, Set<(database: StoredDatabase | null, id: string) => void>>();
 
-export function subscribeSchema(client: DataClient, receive: (database: StoredDatabase) => void) {
+export function subscribeSchema(client: DataClient, receive: (database: StoredDatabase | null, id: string) => void) {
   const subscribers = listeners.get(client) ?? new Set<typeof receive>();
   listeners.set(client, subscribers);
   subscribers.add(receive);
@@ -57,42 +62,71 @@ export function subscribeSchema(client: DataClient, receive: (database: StoredDa
 }
 
 export interface ColumnInsertion {
-  anchorId: string;
+  anchorId?: string;
+  viewId?: string;
   propertyId: string;
 }
 
-export async function saveDatabaseSchema(client: DataClient, database: StoredDatabase, edit: DatabaseSchema, insertion?: ColumnInsertion) {
+export async function saveDatabaseSchema(client: SchemaClient, database: StoredDatabase, edit: DatabaseSchema, insertion?: ColumnInsertion) {
   const {id, schema: base} = database;
   const queue = pending.get(client) ?? new Map<string, Promise<StoredDatabase>>();
   pending.set(client, queue);
   const previous = queue.get(id);
-  const write = async () => {
+  let rollback: StoredDatabase | undefined;
+  const write = async (prior?: StoredDatabase) => {
+    rollback = prior;
     const latest = await client.getDatabase(id);
     if (!latest) throw new Error('Database not found');
+    rollback = latest;
     const current = latest.schema;
     const schema = editedFields(base, edit, current);
-    schema.properties = editedList(base.properties, edit.properties, current.properties);
-    schema.views = editedList(base.views, edit.views, current.views);
+    schema.properties = editedList(base.properties, edit.properties, current.properties, (original, changed, stored) => {
+      const property = editedFields(original, changed, stored);
+      if (changed.options && changed.options !== original.options) {
+        property.options = editedList(original.options ?? [], changed.options, stored.options ?? []);
+      }
+      return property;
+    });
+    // A previously unpinned view may have been pinned by another panel
+    // while this one added a column. Include that view even for an implicit list.
+    const views = insertion?.viewId ? [...edit.views] : edit.views;
+    schema.views = editedList(base.views, views, current.views, (original, changed, stored) => {
+      const view = editedFields(original, changed, stored);
+      // Form lists have different title and empty semantics.
+      if (original.type === 'form' || changed.type === 'form' || stored.type === 'form') return view;
+      const unchanged = changed.visiblePropertyIds === original.visiblePropertyIds;
+      if (unchanged && (insertion?.viewId !== view.id || !explicitPropertyIds(stored))) return view;
+      const before = explicitPropertyIds(original) ?? base.properties.map((p) => p.id);
+      const now = explicitPropertyIds(stored) ?? current.properties.map((p) => p.id);
+      if (!unchanged && before.length === now.length && before.every((id, i) => id === now[i])) return view;
+      const next = explicitPropertyIds(changed) ?? edit.properties.map((p) => p.id);
+      const ids = (values: string[]) => values.map((id) => ({id}));
+      const merged = editedList(ids(before), ids(next), ids(now)).map((p) => p.id);
+      return {...view, visiblePropertyIds: encodeVisiblePropertyIds(merged)};
+    });
     if (edit.propertyGroups !== base.propertyGroups) {
       schema.propertyGroups = editedList(base.propertyGroups ?? [], edit.propertyGroups ?? [], current.propertyGroups ?? []);
     }
     if (edit.templates !== base.templates) {
       schema.templates = editedList(base.templates ?? [], edit.templates ?? [], current.templates ?? []);
     }
-    if (insertion) {
+    if (insertion?.anchorId) {
       const anchor = current.properties.find((p) => p.id === insertion.anchorId);
       if (anchor) schema.properties = schema.properties.map((p) =>
         p.id === insertion.propertyId ? {...p, groupId: anchor.groupId} : p);
     }
     return client.updateDatabase(id, {schema});
   };
-  const task = previous ? previous.then(write, write) : write();
+  const task = previous ? previous.then(write, () => write()) : write();
   queue.set(id, task);
   try {
     const updated = await task;
     // A later optimistic edit must not be rolled back by an earlier response.
-    if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(updated));
+    if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(updated, id));
     return updated;
+  } catch (error) {
+    if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
+    throw error;
   } finally {
     if (queue.get(id) === task) queue.delete(id);
   }
