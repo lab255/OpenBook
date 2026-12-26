@@ -62,8 +62,9 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
 
   const select = useCallback(async (next: Locale, persist: boolean) => {
     const id = ++request.current;
+    // Keep the alert mounted across retries so focus doesn't announce it again.
+    if (failed.current?.locale !== next) setLanguageLoadFailed(false);
     failed.current = null;
-    setLanguageLoadFailed(false);
     setPendingLocale(next);
     try {
       if (next !== 'en') await loadLocale(next);
@@ -76,6 +77,7 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
       return;
     }
     if (id !== request.current) return;
+    setLanguageLoadFailed(false);
     setLocaleState(next);
     setPendingLocale(null);
     if (persist) {

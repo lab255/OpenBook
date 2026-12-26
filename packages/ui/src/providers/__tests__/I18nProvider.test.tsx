@@ -73,13 +73,18 @@ it('retries a failed switch on reconnect or focus and stops retrying after succe
   localStorage.setItem('openbook.locale', 'en');
   const {result} = renderHook(useTranslation, {wrapper: I18nProvider});
   const load = vi.spyOn(i18n, 'loadLocale')
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockRejectedValueOnce(new Error('not found'));
+    .mockRejectedValueOnce(new Error('offline'));
+  let reject!: (reason: Error) => void;
+  load.mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }));
   await act(async () => { await result.current.setLocale('de'); });
-  await act(async () => { window.dispatchEvent(new Event('online')); });
+  act(() => { window.dispatchEvent(new Event('online')); });
+  expect(result.current.pendingLocale).toBe('de');
+  expect(result.current.languageLoadFailed).toBe(true);
+  await act(async () => { reject(new Error('not found')); });
   expect(result.current.languageLoadFailed).toBe(true);
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   await waitFor(() => expect(result.current.locale).toBe('de'));
+  expect(result.current.languageLoadFailed).toBe(false);
   expect(localStorage.getItem('openbook.locale')).toBe('de');
   window.dispatchEvent(new Event('focus'));
   expect(load).toHaveBeenCalledTimes(3);

@@ -2296,7 +2296,7 @@ export const zh: PartialMessages = {
     description: '语言以及应用的行为。',
     languageSection: '语言',
     language: '语言',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageLoadFailed: '无法加载此语言。重新联网或返回应用时，OpenBook 将重试。'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageReload: '无法加载此语言。请重新打开 OpenBook 后重试。', languageLoadFailed: '无法加载此语言。重新联网或返回应用时，OpenBook 将重试。'}),
     languageHint: '应用的显示语言。',
     behavior: '行为',
     confirmTrash: '移到回收站前确认',

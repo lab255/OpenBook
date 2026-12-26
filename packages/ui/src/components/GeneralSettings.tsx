@@ -54,7 +54,9 @@ export default function GeneralSettings() {
             </option>
           ))}
         </Select>
-        {languageLoadFailed && <p role="alert">{t('general.languageLoadFailed')}</p>}
+        {languageLoadFailed && (
+          <p role="alert">{window.__openbookLanguage ? t('general.languageLoadFailed') : t('general.languageReload')}</p>
+        )}
       </SettingsSection>
 
       <SettingsSection id={SETTINGS_SECTION_GENERAL_BEHAVIOR} title={t('general.behavior')}>

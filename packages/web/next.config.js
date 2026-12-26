@@ -28,11 +28,12 @@ const nextConfig = {
 // Turbopack remembers a rejected chunk promise, and an old tab can outlive
 // the hashed chunk itself. Give the three data-only modules stable URLs so
 // the browser can preload them and retry against the current deployment.
-module.exports = (phase) => {
+module.exports = async (phase) => {
   if (phase === require('next/constants').PHASE_PRODUCTION_BUILD) {
     const fs = require('node:fs');
     const path = require('node:path');
     const ts = require('typescript');
+    const {minify} = require('next/dist/compiled/terser');
     const dir = path.join(__dirname, 'public/openbook-locales');
     fs.mkdirSync(dir, {recursive: true});
     for (const locale of ['de', 'ja', 'zh']) {
@@ -40,7 +41,8 @@ module.exports = (phase) => {
       const {outputText} = ts.transpileModule('const __OB_SAFE_EXPORT_VIEWER__ = false;\n' + source, {
         compilerOptions: {module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, removeComments: true},
       });
-      fs.writeFileSync(path.join(dir, `${locale}.js`), outputText);
+      const {code} = await minify(outputText, {module: true});
+      fs.writeFileSync(path.join(dir, `${locale}.js`), code);
     }
   }
   return nextConfig;
