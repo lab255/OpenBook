@@ -1773,7 +1773,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label={translate('database.options.group')}>
+              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label={translate('database.toolbar.group')}>
                 <Layers className="h-4 w-4" />
               </button>
             </PopoverTrigger>

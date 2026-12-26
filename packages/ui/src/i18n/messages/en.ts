@@ -1207,7 +1207,7 @@ export const en = {
     permissionTitle: 'Apply changes directly?',
     permissionHint: 'The assistant is asking to {summary} for you, skipping the review step.',
     permissionAllow: 'Allow direct edits',
-    permissionKeepReview: 'Keep reviewing',
+    permissionKeepReview: __OB_SAFE_EXPORT_VIEWER__ ? 'Keep reviewing' : 'Don\'t allow',
     permissionAllowed: '✓ Direct edits allowed for this conversation.',
     permissionDeclined: 'Kept the review flow.',
     permissionGrantedMsg: 'Yes — you may apply changes directly, without the review step.',
