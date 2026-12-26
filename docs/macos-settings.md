@@ -7,8 +7,10 @@ participate.
 
 The release host writes `~/Library/Application Support/dev.book.open/web-settings-v1.bin`.
 Only the main window exports, on startup and after successful localStorage
-mutations. Storage events cover other windows. Writes are serialized and
-coalesced. The last completed snapshot survives an interrupted write. Reopen
+mutations. Storage events cover other windows. Changes are batched at 1.5 s
+intervals. Blur and ordinary quit flush pending changes immediately. Shutdown
+waits up to 1.5 s for the acknowledgement alongside the server drain.
+The last completed snapshot survives an interrupted write. Reopen
 this version to refresh after a crash or a Keychain or disk error.
 
 The native host encrypts the entire JSON payload with AES-256-GCM using a
@@ -18,6 +20,14 @@ filename is authenticated. The host syncs a new mode-0600 file in the same
 directory before renaming it over the previous snapshot. No plaintext fallback
 or replacement key for an existing snapshot. The snapshot alone is not a
 portable backup.
+
+The generic Keychain commands reserve `web-settings.*` for native use.
+The main window can call `web_settings_status` to re-read the key and verify
+the snapshot. It returns `decryptable` and `lastSavedAtMs` (file modification
+time in Unix milliseconds for the authenticated file, otherwise null).
+Treat rejection or failed decryption as unavailable. The time is a freshness
+hint. An updater must still await a successful save before installing a build
+with the new identity. A restart can bypass ordinary quit handling.
 
 ## Storage inventory
 

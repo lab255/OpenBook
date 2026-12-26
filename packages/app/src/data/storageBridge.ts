@@ -1,9 +1,15 @@
 import {invoke} from '@tauri-apps/api/core';
+import {emit} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 
 export function startSettingsExport() {
-  if (getCurrentWindow().label === 'main') {
-    watchSettings(localStorage, (settings) => invoke('save_web_settings', {settings}));
+  const main = getCurrentWindow();
+  if (main.label === 'main') {
+    const flush = watchSettings(localStorage, (settings) => invoke('save_web_settings', {settings}));
+    void main.listen('flush-web-settings', async () => {
+      await flush();
+      await emit('web-settings-flushed');
+    });
   }
 }
 
@@ -69,34 +75,37 @@ export async function importSettingsOnce(
   storage.setItem(completed, '1');
 }
 
-export function watchSettings(storage: Storage, save: (settings: string) => Promise<void>): void {
-  let dirty = false;
-  let writing = false;
+export function watchSettings(storage: Storage, save: (settings: string) => Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending = Promise.resolve();
   let last: string | undefined;
   let retryAfter = 0;
-  async function flush() {
-    try {
-      while (dirty) {
-        dirty = false;
+
+  // Serialize blur/quit behind any in-flight write and read the latest values
+  // only when ready to save. Never acknowledge quit ahead of an earlier write.
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    pending = pending.then(async () => {
+      if (Date.now() < retryAfter) return;
+      try {
         const next = snapshot(storage);
         if (next !== last) await save(next);
         last = next;
+      } catch {
+        // Regaining focus after a denied Keychain prompt must not cause a
+        // prompt loop. Keep the last file and retry on a later change or focus.
+        retryAfter = Date.now() + 60_000;
+        console.warn('OpenBook could not save macOS migration settings. Check Keychain access and disk space.');
       }
-    } catch {
-      // Regaining focus after a denied Keychain prompt must not cause a
-      // prompt loop. Keep the last file and retry on a later change or focus.
-      retryAfter = Date.now() + 60_000;
-      console.warn('OpenBook could not save macOS migration settings. Check Keychain access and disk space.');
-    } finally {
-      writing = false;
-    }
+    });
+    return pending;
   }
+
   function refresh() {
-    dirty = true;
-    if (!writing && Date.now() >= retryAfter) {
-      writing = true;
-      queueMicrotask(() => void flush());
-    }
+    // Bound both the serialization cost and the write rate under continuous
+    // changes. A trailing debounce alone could starve a long editing session.
+    timer ??= setTimeout(flush, 1500);
   }
 
   // WebKit only sends storage events to *other* windows. Observe this
@@ -117,5 +126,7 @@ export function watchSettings(storage: Storage, save: (settings: string) => Prom
   };
   window.addEventListener('storage', refresh);
   window.addEventListener('focus', refresh);
-  refresh();
+  window.addEventListener('blur', flush);
+  void flush();
+  return flush;
 }

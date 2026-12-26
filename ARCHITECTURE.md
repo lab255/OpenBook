@@ -87,8 +87,11 @@ durable human-readable mirror of every page on disk:
 - **macOS host ownership.** Before creating windows, the host holds an
   exclusive kernel lock on `openbook-host.lock` in the fixed
   `Application Support/dev.book.open` directory. The file stays in place
-  and the kernel releases the lock on process death. The reaper also requires
-  launchd adoption before signalling an old sidecar. The release host prepares
+  and the kernel releases the lock on process death. After three seconds of
+  contention the new host warns and exits. Other lock errors are logged and
+  startup continues with the existing single-instance and database guards.
+  With exclusive ownership the host removes abandoned snapshot temp files.
+  The reaper also requires launchd adoption before signalling an old sidecar. The release host prepares
   an [encrypted settings handoff](docs/macos-settings.md) for a future bundle
   ID change, separate from the database and mirror.
 - **Change signal.** Every page snapshot carries an `mtimes` array

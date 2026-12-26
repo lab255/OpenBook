@@ -392,6 +392,12 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    // If ps was unavailable, don't unlink a live listener. A failed launch
+    // uses the normal bounded supervision path and the UI can still open.
+    #[cfg(target_os = "macos")]
+    if std::os::unix::net::UnixStream::connect(&state.socket_path).is_ok() {
+        return Err("The server socket is still active".into());
+    }
     #[cfg(unix)]
     match remove_stale_socket(&state.socket_path) {
         Ok(true) => eprintln!("[sidecar] removed stale socket before spawn"),
@@ -881,8 +887,21 @@ fn read_dir_recursive(base: &Path, dir: &Path, out: &mut Vec<BookFile>) -> std::
 // name. The desktop KeyStore stores the site identity (incl. the Ed25519 private
 // key) here so it never touches disk in the clear.
 
+fn check_public_key(_key: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if _key.starts_with("web-settings.") {
+        return Err("Reserved Keychain entry".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn keychain_set(key: String, value: String) -> Result<(), String> {
+    check_public_key(&key)?;
+    write_keychain(key, value)
+}
+
+fn write_keychain(key: String, value: String) -> Result<(), String> {
     keyring::Entry::new(KEYCHAIN_SERVICE, &key)
         .and_then(|e| e.set_password(&value))
         .map_err(|e| e.to_string())
@@ -890,6 +909,11 @@ fn keychain_set(key: String, value: String) -> Result<(), String> {
 
 #[tauri::command]
 fn keychain_get(key: String) -> Result<Option<String>, String> {
+    check_public_key(&key)?;
+    read_keychain(key)
+}
+
+fn read_keychain(key: String) -> Result<Option<String>, String> {
     match keyring::Entry::new(KEYCHAIN_SERVICE, &key).and_then(|e| e.get_password()) {
         Ok(value) => Ok(Some(value)),
         // Only a confirmed "no such entry" may read as absent.
@@ -908,6 +932,7 @@ fn keychain_get(key: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 fn keychain_delete(key: String) -> Result<(), String> {
+    check_public_key(&key)?;
     match keyring::Entry::new(KEYCHAIN_SERVICE, &key).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -1152,6 +1177,8 @@ fn main() {
                 // (Force Quit / crash / kill -9) before spawning — it still holds
                 // the single-owner PGlite/mirror lock, which our fresh spawn would
                 // otherwise collide with. Pid-reuse-guarded (see reap_orphan_sidecar).
+                // macOS already handled this in the pre-window launch decision.
+                #[cfg(not(target_os = "macos"))]
                 reap_orphan_sidecar(&data_dir)?;
                 if let Err(error) = respawn(&handle, &app.state::<AppState>()) {
                     // Keep the host alive: supervision will retry and surface a
@@ -1191,6 +1218,8 @@ fn main() {
             keychain_delete,
             #[cfg(target_os = "macos")]
             storage_bridge::save_web_settings,
+            #[cfg(target_os = "macos")]
+            storage_bridge::web_settings_status,
             #[cfg(target_os = "macos")]
             storage_bridge::load_web_settings,
             update_target,
@@ -1264,10 +1293,19 @@ fn begin_shutdown(app: &AppHandle) {
     if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
         return; // a drain is already in flight; it will exit(0) when done
     }
+    #[cfg(target_os = "macos")]
+    let flush = storage_bridge::request_flush(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         stop_managed_server(&app);
+        #[cfg(target_os = "macos")]
+        if let Some(ack) = flush {
+            let remaining = Duration::from_millis(1500).saturating_sub(started.elapsed());
+            if ack.recv_timeout(remaining).is_err() {
+                eprintln!("[settings] no flush acknowledgement before shutdown");
+            }
+        }
         eprintln!(
             "[shutdown] sidecar drain complete in {}ms — exiting",
             started.elapsed().as_millis()
@@ -1485,11 +1523,15 @@ fn pid_is_openbook_server(pid: i32) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn adopted_by_launchd(pid: i32) -> bool {
-    std::process::Command::new("/bin/ps")
+fn sidecar_parent(pid: i32) -> Option<u32> {
+    let out = std::process::Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "ppid="])
         .output()
-        .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"1")
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
 }
 
 /// Stop a sidecar orphaned by a prior non-graceful host exit, before we spawn a
@@ -1527,15 +1569,21 @@ fn reap_orphan_sidecar(data_dir: &str) -> Result<(), &'static str> {
         return Ok(());
     }
     // Builds predating the shared host lock may still own a server. Only
-    // launchd adoption proves the parent exited. On uncertainty stop here,
-    // before respawn could also unlink another owner's socket.
+    // launchd adoption proves the parent exited. Never signal on uncertainty.
     #[cfg(target_os = "macos")]
-    if !adopted_by_launchd(pid) {
-        if !pid_is_alive(pid) {
-            remove_stale_pglite_lock(data_dir, pid);
+    match sidecar_parent(pid) {
+        Some(1) => {}
+        Some(parent) if parent > 1 && pid_is_alive(pid) => {
+            return Err("Quit the other copy of OpenBook before opening this one");
+        }
+        _ => {
+            if !pid_is_alive(pid) {
+                remove_stale_pglite_lock(data_dir, pid);
+            } else {
+                eprintln!("[reaper] could not verify parent of {pid} — not signalling");
+            }
             return Ok(());
         }
-        return Err("Quit the other copy of OpenBook before opening this one");
     }
     eprintln!("[reaper] stopping orphaned openbook-server pid {pid} from a prior run");
     // SAFETY: plain kill(2) with a pid we've confirmed is our abandoned sidecar.

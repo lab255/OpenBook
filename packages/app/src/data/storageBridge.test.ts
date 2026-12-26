@@ -2,6 +2,7 @@ import {afterEach, expect, it, vi} from 'vitest';
 import {importSettingsOnce, watchSettings} from './storageBridge';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -42,6 +43,7 @@ it('serializes refreshes, includes opaque library settings and omits tokens, tra
     removeItem(name: string) { this.values.delete(name); }
     clear() { this.values.clear(); }
   }
+  vi.useFakeTimers();
   vi.stubGlobal('Storage', MemoryStorage);
   vi.stubGlobal('window', new EventTarget());
   const localStorage = new MemoryStorage();
@@ -59,7 +61,7 @@ it('serializes refreshes, includes opaque library settings and omits tokens, tra
   ]) {
     localStorage.setItem(key, 'omit');
   }
-  watchSettings(localStorage, async (value) => {
+  const quit = watchSettings(localStorage, async (value) => {
     saved.push(value);
     if (saved.length === 1) await first.promise;
   });
@@ -70,13 +72,20 @@ it('serializes refreshes, includes opaque library settings and omits tokens, tra
   await Promise.resolve();
   expect(saved).toHaveLength(1);
   first.resolve();
-  await vi.waitFor(() => expect(saved).toHaveLength(2));
+  await vi.advanceTimersByTimeAsync(1499);
+  expect(saved).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(saved).toHaveLength(2);
   expect(JSON.parse(saved[1])).toEqual({version: 1, values: {'openbook.plugin.demo.color': 'red'}});
   localStorage.values.set('theme', 'dark');
   window.dispatchEvent(new Event('storage'));
-  await vi.waitFor(() => expect(saved).toHaveLength(3));
+  window.dispatchEvent(new Event('blur'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saved).toHaveLength(3);
   expect(JSON.parse(saved[2]).values.theme).toBe('dark');
   localStorage.clear();
-  await vi.waitFor(() => expect(saved).toHaveLength(4));
+  await quit();
+  expect(saved).toHaveLength(4);
+  expect(vi.getTimerCount()).toBe(0);
   expect(JSON.parse(saved[3]).values).toEqual({});
 });

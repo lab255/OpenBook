@@ -54,6 +54,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 ring = "0.17"
+# Same native dialog backend as tauri-plugin-dialog, before any window exists.
+rfd = { version = "0.16", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
