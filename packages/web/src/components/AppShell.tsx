@@ -11,6 +11,16 @@ import {
   t,
 } from '@book.dev/ui';
 
+// Keep one surface from the initial response until both the active catalog
+// and the local or remote data client are ready.
+export function WorkspaceLoading() {
+  return (
+    <div className="flex h-screen items-center justify-center text-sm text-muted-foreground" role="status" aria-busy="true">
+      OpenBook
+    </div>
+  );
+}
+
 export default function AppShell({Component, pageProps}: AppProps) {
   const router = useRouter();
   if (!(pageProps as {publicForm?: unknown}).publicForm && !router.isReady) return null;
@@ -50,7 +60,7 @@ export default function AppShell({Component, pageProps}: AppProps) {
         )}
       >
         <ThemeProvider>
-          <I18nProvider>
+          <I18nProvider fallback={<WorkspaceLoading />}>
             <PreferencesProvider>
               <LibraryProvider>
                 <AccountProvider>

@@ -7,6 +7,7 @@ interface I18nContextValue {
   t: (key: TKey, vars?: Record<string, string | number>) => string;
   locales: typeof LOCALES;
   languageLoadFailed: boolean;
+  pendingLocale: Locale | null;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -27,36 +28,56 @@ function storedLocale(): Locale {
   return resolveLocale(navigator.language);
 }
 
+// Start desktop's local import during module evaluation, before React mounts.
+// The web shell has already started the request in the head.
+if (!__OB_SAFE_EXPORT_VIEWER__ && typeof window !== 'undefined') {
+  const initial = storedLocale();
+  if (initial !== 'en' && !window.__openbookLanguage) {
+    void loadLocale(initial).catch(() => {
+      // The provider handles errors, fallback and retries.
+    });
+  }
+}
+
+// Allow a normal ~46 KB catalog a round trip and transfer on mobile, but
+// don't hold the workspace past the one-second interaction threshold.
+const STARTUP_GRACE_MS = 1000;
+
 /**
  * Provides the current display locale + a reactive `t`. Persists the choice and
  * keeps the module-level locale (used by non-React `t` callers) in sync so the
  * whole app — React and not — renders in the same language this render.
  *
- * Keep SSR and hydration identical. Mount children only once the choice is
- * known, since direct t() callers don't subscribe to context updates.
+ * Keep SSR and hydration identical. Normally direct t() callers mount in
+ * the saved language. A stalled request must never block the workspace.
  */
 export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.ReactNode}>> = ({children, fallback = null}) => {
   const [choice, setLocaleState] = useState<Locale | null>(null);
   const locale = choice ?? 'en';
 
   const [languageLoadFailed, setLanguageLoadFailed] = useState(false);
+  const [pendingLocale, setPendingLocale] = useState<Locale | null>(null);
   const request = useRef(0);
+  const failed = useRef<{locale: Locale; persist: boolean} | null>(null);
 
   const select = useCallback(async (next: Locale, persist: boolean) => {
     const id = ++request.current;
+    failed.current = null;
     setLanguageLoadFailed(false);
+    setPendingLocale(next);
     try {
       if (next !== 'en') await loadLocale(next);
     } catch {
       if (id !== request.current) return;
-      // Keep the previous choice during a switch. On cold start fall back to
-      // English without losing the saved preference for the next launch.
+      failed.current = {locale: next, persist};
       setLocaleState(previous => previous ?? 'en');
       setLanguageLoadFailed(true);
+      setPendingLocale(null);
       return;
     }
     if (id !== request.current) return;
     setLocaleState(next);
+    setPendingLocale(null);
     if (persist) {
       try {
         localStorage.setItem(STORAGE_KEY, next);
@@ -67,8 +88,25 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
   }, []);
 
   useEffect(() => {
-    void select(storedLocale(), false);
-    return () => { request.current++; };
+    const next = storedLocale();
+    const started = window.__openbookLanguage?.started ?? performance.now();
+    const remaining = Math.max(0, started + STARTUP_GRACE_MS - performance.now());
+    const timer = next === 'en' ? undefined : window.setTimeout(() => {
+      // Do not cancel the request or overwrite the stored language.
+      setLocaleState(previous => previous ?? 'en');
+    }, remaining);
+    void select(next, false).finally(() => window.clearTimeout(timer));
+    const retry = () => {
+      if (failed.current) void select(failed.current.locale, failed.current.persist);
+    };
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      request.current++;
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+      window.removeEventListener('focus', retry);
+    };
   }, [select]);
 
   // Sync the singleton synchronously (cheap, idempotent) so `t()` called during
@@ -83,11 +121,15 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
   const changeLocale = useCallback((next: Locale) => select(next, true), [select]);
 
   const value = useMemo<I18nContextValue>(
-    () => ({locale, setLocale: changeLocale, t, locales: LOCALES, languageLoadFailed}),
-    [locale, changeLocale, languageLoadFailed],
+    () => ({locale, setLocale: changeLocale, t, locales: LOCALES, languageLoadFailed, pendingLocale}),
+    [locale, changeLocale, languageLoadFailed, pendingLocale],
   );
 
-  if (!choice) return fallback;
+  if (!choice) return fallback ?? (pendingLocale && (
+    <div className="flex h-screen items-center justify-center text-sm text-muted-foreground" role="status" aria-busy="true">
+      OpenBook
+    </div>
+  ));
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 

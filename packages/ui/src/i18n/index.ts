@@ -45,10 +45,22 @@ const FLAT: Record<Locale, Record<string, string>> = {
   zh: __OB_SAFE_EXPORT_VIEWER__ ? flatten(zh as Tree) : unloaded,
 };
 
+declare global {
+  interface Window {
+    __openbookLanguage?: {started: number; load: (code: Locale) => Promise<Tree>};
+  }
+}
+
 // Only publish a complete catalog. Concurrent requests share the module loader,
 // and an unsuccessful import never replaces the active language.
 export async function loadLocale(locale: Locale): Promise<void> {
   if (__OB_SAFE_EXPORT_VIEWER__ || locale === 'en' || FLAT[locale] !== unloaded) return;
+  // The production web document starts a native import before hydration.
+  // Desktop and development use the bundled, local chunks below.
+  if (typeof window !== 'undefined' && window.__openbookLanguage) {
+    FLAT[locale] = flatten(await window.__openbookLanguage.load(locale));
+    return;
+  }
   switch (locale) {
   case 'de': FLAT.de = flatten((await import('./messages/de')).de); break;
   case 'ja': FLAT.ja = flatten((await import('./messages/ja')).ja); break;

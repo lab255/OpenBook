@@ -1,4 +1,4 @@
-import AppShell from '@/components/AppShell';
+import AppShell, {WorkspaceLoading} from '@/components/AppShell';
 import {useEffect, useMemo, useState} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
@@ -324,7 +324,7 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
         <link rel="icon" href="/favicon.ico" />
       </Head>
       <PlatformCapabilitiesProvider value={platform}>
-        {client && (
+        {client ? (
           // Key the data subtree on the active connection so a no-reload library
           // switch (a re-pointed server override) remounts the nav providers fresh
           // against the new client — its one-shot init re-lists the new library.
@@ -336,7 +336,7 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
               </DefaultLayout>
             </NavigationProvider>
           </DataProvider>
-        )}
+        ) : <WorkspaceLoading />}
       </PlatformCapabilitiesProvider>
     </>
   );

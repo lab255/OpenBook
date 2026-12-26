@@ -15,7 +15,7 @@ const RESETTABLE_KEYS = ['hud', 'theme', 'openbook.theme', 'openbook.locale', 'o
 
 /** General app settings — display language + basic editor/behavior toggles. */
 export default function GeneralSettings() {
-  const {t, locale, setLocale, locales, languageLoadFailed} = useTranslation();
+  const {t, locale, setLocale, locales, languageLoadFailed, pendingLocale} = useTranslation();
   const {preferences, update} = usePreferences();
   const confirm = useConfirm();
 
@@ -45,12 +45,12 @@ export default function GeneralSettings() {
           inputSize="sm"
           id="ob-language"
           wrapperClassName="mt-1 max-w-xs"
-          value={locale}
+          value={pendingLocale ?? locale}
           onChange={(e) => setLocale(e.target.value as Locale)}
         >
           {locales.map((l) => (
             <option key={l.code} value={l.code}>
-              {l.name}
+              {l.name}{pendingLocale === l.code && <span aria-busy="true">…</span>}
             </option>
           ))}
         </Select>
