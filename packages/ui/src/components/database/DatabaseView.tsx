@@ -64,6 +64,7 @@ import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
+import {CutOffTip} from './CutOffTip';
 import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, PropertyValueCell, rowsToCsv} from './databaseCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
@@ -745,6 +746,8 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   if (!next.delete(id)) next.add(id);
                   return next;
                 })}
+                onRename={(id, name) => void db.updatePropertyGroup(id, {name})}
+                onDelete={(id) => void db.deletePropertyGroup(id)}
                 onDrop={dragCol ? dropColumn : undefined}
               />
             )}
@@ -915,6 +918,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           </tfoot>}
         </table>
       </div>
+      <CutOffTip table={table} />
     </div>
   );
 };

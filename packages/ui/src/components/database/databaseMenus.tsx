@@ -648,6 +648,72 @@ const RollupEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = ({
   );
 };
 
+const NEW_GROUP_VALUE = '__new_group__';
+
+/** Which property group a column is in, with a new one named in place. */
+const PropertyGroupPicker: React.FC<{
+  property: DatabaseProperty;
+  db: UseDatabase;
+  naming: boolean;
+  setNaming: (naming: boolean) => void;
+}> = ({property, db, naming, setNaming}) => {
+  const {t: tr} = useTranslation();
+  const picker = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  const groups = db.database?.schema.propertyGroups ?? [];
+  const current = groups.some((g) => g.id === property.groupId) ? property.groupId : '';
+  React.useEffect(() => {
+    if (naming) refocus.current = true;
+    else if (refocus.current) {
+      refocus.current = false;
+      if (document.activeElement === document.body) picker.current?.focus({preventScroll: true});
+    }
+  }, [naming]);
+  const create = (input: string): void => {
+    setNaming(false);
+    const name = input.trim();
+    if (!name) return;
+    // Naming a group that is already here means that one.
+    const match = groups.find((g) => g.name.toLowerCase() === name.toLowerCase());
+    if (!match) void db.addPropertyGroup(name, property.id);
+    else if (match.id !== current) void db.updateProperty(property.id, {groupId: match.id});
+  };
+  return (
+    <label className="block">
+      <span className={sectionLabel}>{tr('database.columnMenu.propertyGroup')}</span>
+      {naming ? (
+        <input
+          autoFocus
+          onBlur={(e) => create(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+          }}
+          placeholder={tr('database.table.groupName')}
+          className={cn(fieldClass, 'mt-1 w-full')}
+          aria-label={tr('database.table.groupName')}
+        />
+      ) : (
+        <Select
+          ref={picker}
+          inputSize="sm"
+          value={current}
+          onChange={(e) => {
+            if (e.target.value === NEW_GROUP_VALUE) setNaming(true);
+            else void db.updateProperty(property.id, {groupId: e.target.value || null});
+          }}
+          className="mt-1 w-full"
+          aria-label={tr('database.columnMenu.propertyGroup')}
+        >
+          <option value="">{tr('database.columnMenu.noPropertyGroup')}</option>
+          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          <hr />
+          <option value={NEW_GROUP_VALUE}>{tr('database.columnMenu.newPropertyGroup')}</option>
+        </Select>
+      )}
+    </label>
+  );
+};
+
 /** Imperative handle so a column header can open its PropertyMenu on right-click. */
 export interface PropertyMenuHandle {
   /** Open the menu anchored at the pointer (right-click parity with the `⋯` click). */
@@ -664,9 +730,8 @@ export const PropertyMenu = React.forwardRef<
   PropertyMenuHandle,
   {property: DatabaseProperty; db: UseDatabase; index: number; count: number}
 >(({property, db, index, count}, ref) => {
-  const {t: tr} = useTranslation();
-  const groups = db.database?.schema.propertyGroups ?? [];
   const [open, setOpen] = useState(false);
+  const [naming, setNaming] = useState(false);
   // When set, the menu anchors here (a right-click point) instead of the `⋯`
   // trigger button. Cleared on close so a later `⋯` click re-anchors normally.
   const [pointer, setPointer] = useState<{x: number; y: number} | null>(null);
@@ -680,6 +745,7 @@ export const PropertyMenu = React.forwardRef<
     () => ({
       openAtPointer: (e) => {
         setPointer({x: e.clientX, y: e.clientY});
+        setNaming(false);
         setOpen(true);
       },
     }),
@@ -691,7 +757,9 @@ export const PropertyMenu = React.forwardRef<
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setPointer(null);
+        // Closing takes focus from a new group's name, which saves it.
+        if (next) setNaming(false);
+        else setPointer(null);
       }}
     >
       <PopoverTrigger asChild>
@@ -708,7 +776,17 @@ export const PropertyMenu = React.forwardRef<
           <div style={{position: 'fixed', left: pointer.x, top: pointer.y}} aria-hidden />
         </PopoverAnchor>
       )}
-      <PopoverContent align="start" onOpenAutoFocus={focusPanelOnTouch} className="w-64 space-y-1.5 p-2">
+      <PopoverContent
+        align="start"
+        onOpenAutoFocus={focusPanelOnTouch}
+        onEscapeKeyDown={(e) => {
+          // Escape leaves the new group's name first, then the menu.
+          if (!naming) return;
+          e.preventDefault();
+          setNaming(false);
+        }}
+        className="w-64 space-y-1.5 p-2"
+      >
         <input
           defaultValue={property.name}
           onBlur={(e) => e.target.value.trim() !== property.name && db.updateProperty(property.id, {name: e.target.value})}
@@ -716,6 +794,7 @@ export const PropertyMenu = React.forwardRef<
           aria-label={translate('database.options.propertyName')}
         />
         <Select inputSize="sm"
+          aria-label={translate('database.options.propertyType')}
           value={property.type}
           onChange={(e) => void db.updateProperty(property.id, {type: e.target.value as DatabasePropertyType})}
           className="w-full"
@@ -727,20 +806,7 @@ export const PropertyMenu = React.forwardRef<
           ))}
         </Select>
 
-        {groups.length > 0 && (
-          <label className="block">
-            <span className={sectionLabel}>{tr('database.columnMenu.propertyGroup')}</span>
-            <Select inputSize="sm"
-              value={groups.some((g) => g.id === property.groupId) ? property.groupId : ''}
-              onChange={(e) => void db.updateProperty(property.id, {groupId: e.target.value || null})}
-              className="mt-1 w-full"
-              aria-label={tr('database.columnMenu.propertyGroup')}
-            >
-              <option value="">{tr('database.columnMenu.noPropertyGroup')}</option>
-              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </Select>
-          </label>
-        )}
+        <PropertyGroupPicker property={property} db={db} naming={naming} setNaming={setNaming} />
 
         {(property.type === 'select' || property.type === 'multi_select' || property.type === 'status') && (
           <OptionsEditor property={property} db={db} />

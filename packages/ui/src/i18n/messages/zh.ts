@@ -2783,6 +2783,7 @@ export const zh: PartialMessages = {
         hideGroup: '隐藏分组“{name}”',
         groupHidden: '分组已隐藏，点击显示',
         groupShown: '分组已显示，点击隐藏',
+        groupStillInTables: '隐藏的分组仍会在表格中显示。',
         groupName: '分组名称',
         deleteGroup: '删除分组“{name}”',
         hide: '隐藏',
@@ -3138,9 +3139,12 @@ export const zh: PartialMessages = {
       bulkDelete: '删除 {count} 行',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string; propertyGroupOptions: string} : {
         propertyGroup: '属性分组',
         noPropertyGroup: '无分组',
+        newPropertyGroup: '新建分组…',
+        deletePropertyGroup: '删除分组，保留属性',
+        propertyGroupOptions: '分组选项',
       }),
       sortAsc: '升序排序',
       sortDesc: '降序排序',

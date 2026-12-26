@@ -403,8 +403,7 @@ test(
       await ownerPage.getByRole('button', {name: 'Table', exact: true}).click();
       await ownerPage.getByRole('table').getByText('Notes', {exact: true}).click({button: 'right'});
       await ownerPage.getByRole('menuitem', {name: 'Edit property…'}).click();
-      const propertyEditor = ownerPage.getByLabel('Property name').locator('..');
-      await chooseValue(ownerPage, propertyEditor.getByRole('combobox'), 'select');
+      await chooseValue(ownerPage, ownerPage.getByRole('combobox', {name: 'Property type'}), 'select');
       await ownerPage.keyboard.press('Escape');
 
       await visitor.getByRole('button', {name: 'Submit another response'}).click();

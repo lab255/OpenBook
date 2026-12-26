@@ -120,6 +120,25 @@ describe('property groups across open row and table panels', () => {
     expect(pageSaveStatus('page-1')).toBe(scenario === 'independent' ? 'saved' : 'save failed');
   });
 
+  it.each([false, true])('keeps a new group for a column someone else moved meanwhile: %s', async (moved) => {
+    stored = {...database, rev: 1};
+    const {result} = await loadDatabase();
+    if (moved) {
+      // Another person names a group the same, for the same column.
+      stored = {...stored, rev: 2, schema: {
+        ...stored.schema,
+        propertyGroups: [{id: 'theirs', name: 'Details'}],
+        properties: [{...source, groupId: 'theirs'}, tail],
+      }};
+    }
+    let id: string | undefined;
+    await act(async () => { id = await result.current.addPropertyGroup('Details', source.id); });
+    await waitFor(() => expect(pageSaveStatus('page-1')).toBe(moved ? 'save failed' : 'saved'));
+    expect(stored.schema.propertyGroups?.map((g) => g.id)).toEqual(moved ? expect.arrayContaining(['theirs', id]) : [id]);
+    expect(stored.schema.properties[0].groupId).toBe(moved ? 'theirs' : id);
+    expect(result.current.database?.schema).toEqual(stored.schema);
+  });
+
   it('isolates a late unverified failure when the inline database changes', async () => {
     const other = {...database, id: 'other', pageId: 'other-host'};
     client.getDatabase.mockImplementation(async (id) => id === other.id ? other : database);

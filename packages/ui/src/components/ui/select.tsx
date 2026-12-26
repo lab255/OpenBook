@@ -1,5 +1,5 @@
 import {FluidHover, MENU_FILL} from "./fluid-hover"
-import {APP_OPTION} from "./menu-app-classes"
+import {APP_DIVIDER, APP_OPTION} from "./menu-app-classes"
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import {Check, ChevronDown} from "lucide-react"
@@ -60,6 +60,8 @@ interface OptionItem {
   disabled?: boolean
   group?: string
   description?: string
+  /** App only: a line above this option, from an `<hr>` before it. A group's own heading already separates it. */
+  divided?: boolean
 }
 
 /** Flatten a React node to its text, for type-ahead and the trigger fallback. */
@@ -71,9 +73,10 @@ function nodeText(node: React.ReactNode): string {
   return ""
 }
 
-/** Collect `<option>` / `<optgroup>` children into a flat item list. */
+/** Collect `<option>` / `<optgroup>` children into a flat item list. An `<hr>` draws a line, as in a native select. */
 function collectItems(children: React.ReactNode): OptionItem[] {
   const items: OptionItem[] = []
+  let divided = false
   const walk = (nodes: React.ReactNode, group?: string): void => {
     React.Children.forEach(nodes, (child) => {
       if (!React.isValidElement(child)) return
@@ -83,6 +86,12 @@ function collectItems(children: React.ReactNode): OptionItem[] {
       } else if (child.type === "option") {
         const p = child.props as {value?: string | number; children?: React.ReactNode; disabled?: boolean; "data-description"?: string}
         items.push({value: String(p.value ?? ""), node: p.children, label: nodeText(p.children), disabled: p.disabled, group, description: p["data-description"]})
+        if (!__OB_SAFE_EXPORT_VIEWER__ && divided) {
+          items[items.length - 1].divided = !group
+          divided = false
+        }
+      } else if (!__OB_SAFE_EXPORT_VIEWER__ && child.type === "hr") {
+        divided = true
       }
     })
   }
@@ -214,7 +223,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(function Select(
             const header = it.group && it.group !== items[i - 1]?.group
             return (
               <React.Fragment key={`${it.group ?? ""}:${it.value}:${i}`}>
-                {header && (
+                {!__OB_SAFE_EXPORT_VIEWER__ && it.divided ? <div aria-hidden className={APP_DIVIDER} /> : header && (
                   <div className="px-2 pb-0.5 pt-1.5 text-xs font-medium text-muted-foreground">
                     {it.group}
                   </div>

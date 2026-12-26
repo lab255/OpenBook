@@ -85,4 +85,45 @@ describe('PropertyMenu openAtPointer handle (CM-4 rework)', () => {
     fireEvent.click(screen.getByText('Insert right'));
     expect(db.insertProperty).toHaveBeenCalledWith({name: '', type: 'text'}, 'p1', 'right', 'v1');
   });
+
+  describe('a new property group', () => {
+    const start = () => {
+      const db = {
+        ...makeDb(),
+        database: {schema: {properties: [property], propertyGroups: [{id: 'g', name: 'Planning'}]}},
+        addPropertyGroup: vi.fn().mockResolvedValue('g-new'),
+      } as unknown as UseDatabase;
+      render(<PropertyMenu property={property} db={db} index={0} count={1} />);
+      fireEvent.click(screen.getByLabelText('Property options'));
+      fireEvent.click(screen.getByRole('combobox', {name: 'Property group'}));
+      fireEvent.click(screen.getByRole('option', {name: 'New group…'}));
+      const name = screen.getByRole('textbox', {name: 'Group name'});
+      return {db, name, type: (value: string) => fireEvent.change(name, {target: {value}})};
+    };
+
+    it('is named in place and takes the column', () => {
+      const {db, name, type} = start();
+      type(' Details ');
+      fireEvent.keyDown(name, {key: 'Enter'});
+      expect(db.addPropertyGroup).toHaveBeenCalledExactlyOnceWith('Details', 'p1');
+      expect(screen.getByRole('combobox', {name: 'Property group'})).toBeTruthy();
+    });
+
+    it('means the group that already has the name', () => {
+      const {db, name, type} = start();
+      type('planning');
+      fireEvent.blur(name);
+      expect(db.addPropertyGroup).not.toHaveBeenCalled();
+      expect(db.updateProperty).toHaveBeenCalledWith('p1', {groupId: 'g'});
+    });
+
+    it('is dropped on Escape, and the menu stays', () => {
+      const {db, name, type} = start();
+      type('Details');
+      fireEvent.keyDown(name, {key: 'Escape'});
+      expect(screen.queryByRole('textbox', {name: 'Group name'})).toBeNull();
+      expect(screen.getByText('Delete property')).toBeTruthy();
+      expect(db.addPropertyGroup).not.toHaveBeenCalled();
+    });
+  });
 });
