@@ -167,6 +167,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       getAppVersion: async () => '1.69.1',
       checkForUpdate: async () => {
         count('__updateCheckCalls');
+        // `__updateOffline` makes a later check fail.
+        if (mode === 'error' || (window as unknown as {__updateOffline?: boolean}).__updateOffline) return {status: 'error', error: 'mock'};
         if (mode === 'available') return {status: 'update-available', latestVersion: '1.72.0', latestForCurrentMajor: '1.72.0'};
         if (mode === 'security')
           return {
@@ -182,18 +184,28 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
             status: 'up-to-date',
             latestVersion: '1.69.1',
             latestForCurrentMajor: '1.69.1',
-            latestMajor: '2.3.0',
+            // `__updateLatestMajor` stands in for one released since the notice.
+            latestMajor: (window as unknown as {__updateLatestMajor?: string}).__updateLatestMajor ?? '2.3.0',
           };
-        if (mode === 'error') return {status: 'error', error: 'mock'};
         return {status: 'up-to-date'};
       },
       // Install/relaunch are inert in the browser preview — there's no Tauri
       // updater to drive (the real ones only run in the desktop shell) — but
       // they count their calls so the scheduler e2e can observe them. Report a
       // staged update (true) so the scheduler's "ready → relaunch" path runs.
-      downloadAndInstall: async () => {
+      // `__updateDownloadMs` holds the download, so its progress can be seen.
+      downloadAndInstall: async (upgrade) => {
         count('__updateInstallCalls');
+        const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
+        if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+        await upgrade?.beforeInstall(`${upgrade.major}.0.0`);
         return true;
+      },
+      // `__updateOffered` stands in for what the update channel gives by then.
+      offeredVersion: async (major) => {
+        const w = window as unknown as {__updateOffline?: boolean; __updateOffered?: string | null};
+        if (w.__updateOffline) throw new Error('mock');
+        return w.__updateOffered === undefined ? `${major}.0.0` : w.__updateOffered;
       },
       relaunch: async () => count('__updateRelaunchCalls'),
     };

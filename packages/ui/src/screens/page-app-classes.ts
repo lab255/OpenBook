@@ -60,3 +60,6 @@ export const TOOLBAR = {
   optionsIcon: 'sm:@max-lg/dbbar:hidden',
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
+
+/** Settings: on a phone the upgrade button has a row of its own, whatever its label. */
+export const UPGRADE_ROW = 'flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4';
