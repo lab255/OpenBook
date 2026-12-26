@@ -81,5 +81,5 @@ it('notices when Able changes the stylesheet we leave out', () => {
   // Changed? Read Able's diff of core.css, copy any rule these controls need into
   // ui/able/controls.css, then update both values together.
   expect([JSON.parse(readFileSync(`${able}package.json`, 'utf8')).version, core])
-    .toEqual(['0.4.0', 'c139d308b5b68af8e4ddefac0122fce267d95cd12287821cabe9c6e889ba3920']);
+    .toEqual(['0.5.0', 'aa07ee0f7809a41e5358209f4aff78eda0c6b703ddff2af957f6b6bf5de33ab4']);
 });
