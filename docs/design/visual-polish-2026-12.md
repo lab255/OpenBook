@@ -28,6 +28,7 @@
   - The other buttons move to the top of "…", in the order the header has them. Present opens full screen in one tap, with Presenter view under it. Forward comes last, and only when there is a page to go forward to and the title bar doesn't have it.
   - Nothing in the folded menu opens a submenu, because it would run off the screen. Export replaces the rows with its formats, under a Back row. The left arrow also goes back, and Escape closes the menu, as in a submenu.
   - Every menu follows the same rule, whether a button or a long press opened it: in a touch window narrower than 768px, its submenus (Present, Export, Turn into, colours, image size, view type, colour mode) show their lists in place. On touch, a context menu also slides back when its far edge would leave the screen, and lifting the finger that opened it never picks a row. Mouse menus keep their submenus and their place at the pointer.
+  - One long press opens one menu: the innermost, as with a right-click. The page menu is on the page's margin and the "…" button. A touch near the left edge no longer shows the sidebar; only a real mouse resting there does.
   - A failed save and the published globe stay in the header, beside "…".
   - The header's own width decides, so a split on a tablet folds too. With a mouse the buttons are 28px and fit, so nothing folds.
   - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.

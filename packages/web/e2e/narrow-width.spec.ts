@@ -229,5 +229,15 @@ test.describe('on a phone', () => {
     const panel = (await page.getByRole('menu').boundingBox())!;
     expect(panel.x).toBeGreaterThanOrEqual(0);
     expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+
+    // Holding a finger near the left edge opens the page menu, not the sidebar, which a
+    // mouse resting there shows.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 8, y: 500}]});
+    await expect(page.getByRole('menu')).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
   });
 });
