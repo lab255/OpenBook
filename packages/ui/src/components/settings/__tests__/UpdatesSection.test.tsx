@@ -21,7 +21,7 @@ function fakeUpdater() {
   const log: string[] = [];
   // `builds` is what the update channel has for this machine: here not the newest 5.
   const builds: Record<number, string | undefined> = {5: '5.0.2'};
-  const service = {answer: OFFER, offline: false, builds};
+  const service = {answer: OFFER, offline: false, builds, lookups: 0};
   const updates: UpdatesPlatform = {
     getAppVersion: async () => '4.4.0',
     checkForUpdate: async () => service.answer,
@@ -35,12 +35,32 @@ function fakeUpdater() {
       }
     },
     offeredVersion: async (major) => {
+      service.lookups += 1;
       if (service.offline) throw new Error('offline');
       return builds[major] ?? null;
     },
     relaunch: async () => { log.push('restarted'); },
   };
   return {log, service, updates};
+}
+
+/**
+ * A host written before `offeredVersion` and the version given to `beforeInstall`. Its own
+ * types are spelled out: `UpdatesPlatform` is public, so this must go on compiling.
+ */
+function olderUpdater() {
+  const {log, service, updates} = fakeUpdater();
+  const older = {
+    getAppVersion: (): Promise<string> => updates.getAppVersion(),
+    checkForUpdate: (): Promise<UpdateCheckResult> => updates.checkForUpdate(),
+    downloadAndInstall: async (upgrade?: {major: number; beforeInstall: () => Promise<void>}): Promise<boolean> => {
+      await upgrade?.beforeInstall();
+      log.push(`installed ${upgrade?.major}`);
+      return true;
+    },
+    relaunch: (): Promise<void> => updates.relaunch(),
+  };
+  return {log, service, updates: older satisfies UpdatesPlatform};
 }
 
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -164,6 +184,35 @@ describe('a downloaded upgrade that waits for a restart', () => {
     await press('Upgrade to OpenBook 6');
     expect(notice()).toEqual(['OpenBook 6 is ready']);
     expect(log).toEqual(['closed']);
+  });
+
+  it('looks up a changed listing once while the download is still current', async () => {
+    const {service, updates} = fakeUpdater();
+    const {settings} = app(updates);
+    await flush();
+    await press('Upgrade to OpenBook 5');
+    await settings(false);
+    service.answer = {...OFFER, latestVersion: '5.2.0', latestMajor: '5.2.0'};
+    await later(DAY * 5);
+    expect(service.lookups).toBe(1);
+    expect(notice()).toEqual(['OpenBook 5 is ready']);
+  });
+
+  it('is compared by the listing on a host that cannot look up its build', async () => {
+    const {log, service, updates} = olderUpdater();
+    app(updates);
+    await flush();
+    await press('Upgrade to OpenBook 5');
+    service.answer = {status: 'error', error: 'offline'};
+    await press('Restart');
+    expect(log).toEqual([]);
+    service.answer = {...OFFER, latestVersion: '5.2.0', latestMajor: '5.2.0'};
+    await press('Restart');
+    expect(log).toEqual([]);
+    expect(screen.getByText(/newer version has come out/)).toBeTruthy();
+    await press('Upgrade to OpenBook 5');
+    await press('Restart');
+    expect(log).toEqual(['installed 5', 'restarted']);
   });
 
   it('is kept but not installed when the offer cannot be checked', async () => {
