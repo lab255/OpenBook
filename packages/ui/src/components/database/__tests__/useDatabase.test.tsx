@@ -81,6 +81,60 @@ function savedSchema(): StoredDatabase['schema'] {
   return client.updateDatabase.mock.calls[0][1].schema as StoredDatabase['schema'];
 }
 
+describe('property groups across open row and table panels', () => {
+  let stored: StoredDatabase;
+  beforeEach(() => {
+    stored = database;
+    client.getDatabase.mockImplementation(async () => structuredClone(stored));
+    client.updateDatabase.mockImplementation(async (_id, patch) => {
+      stored = structuredClone({...stored, ...patch});
+      return structuredClone(stored);
+    });
+  });
+
+  it.each(['reorder', 'add'])('keeps the row panel grouping on table %s', async (edit) => {
+    const table = await loadDatabase();
+    const row = await loadDatabase();
+    await act(() => row.result.current.addPropertyGroup('Details'));
+    const [group] = stored.schema.propertyGroups!;
+    await act(() => row.result.current.updateProperty(source.id, {groupId: group.id}));
+
+    expect(table.result.current.database?.schema.propertyGroups).toEqual([group]);
+    if (edit === 'reorder') await act(() => table.result.current.reorderProperty(tail.id, source.id));
+    else await act(() => table.result.current.addProperty({name: 'Estimate', type: 'number'}));
+
+    expect(row.result.current.database?.schema).toEqual(stored.schema);
+    expect(stored.schema.propertyGroups).toEqual([group]);
+    expect(stored.schema.properties.find((p) => p.id === source.id)?.groupId).toBe(group.id);
+    expect(stored.schema.properties.map((p) => p.name)).toEqual(edit === 'reorder'
+      ? ['Owner', 'Status'] : ['Status', 'Owner', 'Estimate']);
+  });
+
+  it('keeps both edits when adding inside a group and changing a view at the same time', async () => {
+    stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Details'}]}};
+    const table = await loadDatabase();
+    const row = await loadDatabase();
+    await act(async () => {
+      await Promise.all([
+        table.result.current.renameView(pinnedView.id, 'Renamed'),
+        row.result.current.addProperty({name: 'Estimate', type: 'number', groupId: 'g'}),
+      ]);
+    });
+    expect(stored.schema.views[0].name).toBe('Renamed');
+    expect(stored.schema.properties[2]).toMatchObject({name: 'Estimate', groupId: 'g'});
+  });
+
+  it('inherits the anchor group when inserting beside a grouped column', async () => {
+    const {result} = await loadDatabase();
+    // A different window grouped the anchor since this table loaded.
+    stored = {...database, schema: {
+      ...database.schema, propertyGroups: [{id: 'g', name: 'Details'}], properties: [{...source, groupId: 'g'}, tail],
+    }};
+    await act(() => result.current.insertProperty({name: 'Estimate', type: 'number'}, source.id, 'right'));
+    expect(stored.schema.properties.map((p) => p.groupId)).toEqual(['g', 'g', undefined]);
+  });
+});
+
 describe('property insertion in pinned database views', () => {
   it.each(['add', 'duplicate'])('shows only the new property after %s in a title-only view', async (action) => {
     const titleOnly = {...pinnedView, visiblePropertyIds: ['title']};

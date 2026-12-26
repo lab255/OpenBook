@@ -314,7 +314,7 @@ const RelationConfigFields: React.FC<{
   );
 };
 
-export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void}> = ({onAdd}) => {
+export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void; label?: string}> = ({onAdd, label}) => {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [type, setType] = useState<DatabasePropertyType>('text');
@@ -361,8 +361,8 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
       <PopoverTrigger asChild>
         <button
           className="flex h-full w-full items-center justify-center px-2 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-          aria-label="Add column"
-          title="Add a column"
+          aria-label={label ?? 'Add column'}
+          title={label ?? 'Add a column'}
         >
           <Plus className="h-4 w-4" />
         </button>
