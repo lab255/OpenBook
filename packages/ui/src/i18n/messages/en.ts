@@ -2044,7 +2044,33 @@ export const en = {
       canvasCountObjectsMode: string;
       editable: string;
       viewOnlyHint: string;
-    }} : {
+      start: string;
+      end: string;
+      shortcuts: string;
+      shortcutsViewOnly: string;
+      undo: string;
+      redo: string;
+      undoAction: string;
+      redoAction: string;
+      actions: {
+        stroke: string;
+        rectangle: string;
+        ellipse: string;
+        arrow: string;
+        text: string;
+        editText: string;
+        erase: string;
+        duplicate: string;
+        arrange: string;
+        move: string;
+        resize: string;
+        resizeArrow: string;
+        resizeCanvas: string;
+        rename: string;
+        style: string;
+        editPage: string;
+      };
+    }; dates: {today: string; tomorrow: string; yesterday: string}} : {
       canvas: {
         canvasProperties: 'Canvas properties',
         back: 'Back',
@@ -2114,7 +2140,34 @@ export const en = {
         canvasCountObjectsMode: 'Canvas, {count} objects, {mode}',
         editable: 'editable',
         viewOnlyHint: 'view only',
+        start: 'Start',
+        end: 'End',
+        shortcuts: 'V Select · P Pen · R Rectangle · O Ellipse · A Arrow · T Text · E Erase · H Pan.',
+        shortcutsViewOnly: 'H Pan.',
+        undo: 'Undo',
+        redo: 'Redo',
+        undoAction: 'Undo {action}',
+        redoAction: 'Redo {action}',
+        actions: {
+          stroke: 'stroke',
+          rectangle: 'rectangle',
+          ellipse: 'ellipse',
+          arrow: 'arrow',
+          text: 'text',
+          editText: 'edit text',
+          erase: 'erase',
+          duplicate: 'duplicate',
+          arrange: 'arrange',
+          move: 'move',
+          resize: 'resize',
+          resizeArrow: 'resize arrow',
+          resizeCanvas: 'resize canvas',
+          rename: 'rename',
+          style: 'style',
+          editPage: 'edit page',
+        },
       },
+      dates: {today: 'Today', tomorrow: 'Tomorrow', yesterday: 'Yesterday'},
     }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {kit: {
       action: string;
