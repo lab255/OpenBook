@@ -137,6 +137,15 @@ export const en = {
     },
   }),
   common: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {
+      collapse: string;
+      expand: string;
+      confirm: string;
+    } : {
+      collapse: 'Collapse',
+      expand: 'Expand',
+      confirm: 'Confirm',
+    }),
     cancel: 'Cancel',
     close: 'Close',
     delete: 'Delete',
@@ -3156,6 +3165,111 @@ export const en = {
     saved: 'Saved',
   },
   database: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {table: {
+      rowActions: string;
+      expandChildren: string;
+      collapseChildren: string;
+      reorder: string;
+      selectRow: string;
+      addChild: string;
+      openRow: string;
+      openSplit: string;
+      selected: string;
+      setProperty: string;
+      clearValue: string;
+      clearSelection: string;
+      selectAll: string;
+      newerRequired: string;
+      updateHint: string;
+      searchRows: string;
+      blankRow: string;
+      deleteTemplate: string;
+      oneRow: string;
+      rows: string;
+      visibleRows: string;
+      exportCsv: string;
+      importCsv: string;
+      expiryMenu: string;
+      expiryTitle: string;
+      expiryHint: string;
+      enableExpiry: string;
+      expiryDays: string;
+      expiryDaysLabel: string;
+      measureFrom: string;
+      lastEdited: string;
+      untitled: string;
+      total: string;
+      configure: string;
+      configureHint: string;
+      showProperty: string;
+      hideProperty: string;
+      hiddenHint: string;
+      shownHint: string;
+      groupFor: string;
+      noGroup: string;
+      groups: string;
+      showGroup: string;
+      hideGroup: string;
+      groupHidden: string;
+      groupShown: string;
+      groupName: string;
+      deleteGroup: string;
+      hide: string;
+      hiddenCount: string;
+    }} : {
+      table: {
+        rowActions: 'Row actions',
+        expandChildren: 'Expand sub-items',
+        collapseChildren: 'Collapse sub-items',
+        reorder: 'Drag to reorder',
+        selectRow: 'Select row',
+        addChild: 'Add sub-item',
+        openRow: 'Open row',
+        openSplit: 'Open in split',
+        selected: '{count} selected',
+        setProperty: 'Set property',
+        clearValue: 'Clear value',
+        clearSelection: 'Clear',
+        selectAll: 'Select all rows',
+        newerRequired: 'A newer client is required to show this view.',
+        updateHint: 'Update OpenBook to view or edit this database layout.',
+        searchRows: 'Search rows',
+        blankRow: 'Blank row',
+        deleteTemplate: 'Delete template {name}',
+        oneRow: '{count} row',
+        rows: '{count} rows',
+        visibleRows: '{count} of {total}',
+        exportCsv: 'Export CSV',
+        importCsv: 'Import CSV',
+        expiryMenu: 'Auto-expiry…',
+        expiryTitle: 'Auto-expiry',
+        expiryHint: 'Automatically move rows in this database older than the chosen age to the trash, where they stay restorable until the trash is emptied. Applies to the whole database, not just this view. Checked about once an hour. Off by default.',
+        enableExpiry: 'Enable auto-expiry',
+        expiryDays: 'Expire rows older than (days)',
+        expiryDaysLabel: 'Expire rows older than, in days',
+        measureFrom: 'Measure age from',
+        lastEdited: 'Last edited',
+        untitled: 'Untitled database',
+        total: 'Total {value}',
+        configure: 'Configure properties',
+        configureHint: 'Show, hide & group properties',
+        showProperty: 'Show {name}',
+        hideProperty: 'Hide {name}',
+        hiddenHint: 'Hidden — click to show',
+        shownHint: 'Shown — click to hide',
+        groupFor: 'Group for {name}',
+        noGroup: 'No group',
+        groups: 'Groups',
+        showGroup: 'Show group {name}',
+        hideGroup: 'Hide group {name}',
+        groupHidden: 'Group hidden — click to show',
+        groupShown: 'Group shown — click to hide',
+        groupName: 'Group name',
+        deleteGroup: 'Delete group {name}',
+        hide: 'Hide',
+        hiddenCount: '{count} hidden',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {options: {
       shortBar: string;
       shortPie: string;

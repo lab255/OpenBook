@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {createContext, useCallback, useContext, useRef, useState} from 'react';
 import {
   Dialog,
@@ -77,14 +78,14 @@ export function ConfirmProvider({children}: {children: React.ReactNode}) {
             <DialogFooter>
               {!options.hideCancel && (
                 <Button variant="outline" onClick={() => settle(false)}>
-                  {options.cancelText ?? 'Cancel'}
+                  {options.cancelText ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Cancel' : t('common.cancel'))}
                 </Button>
               )}
               <Button
                 variant={options.destructive ? 'destructive' : 'default'}
                 onClick={() => settle(true)}
               >
-                {options.confirmText ?? 'Confirm'}
+                {options.confirmText ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Confirm' : t('common.confirm'))}
               </Button>
             </DialogFooter>
           </DialogContent>

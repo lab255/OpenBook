@@ -59,23 +59,23 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
       <IconButton
         size="sm"
         className="text-muted-foreground/50 opacity-0 transition-[opacity,background-color,color] group-hover/props:opacity-100"
-        aria-label="Configure properties"
-        title="Show, hide & group properties"
+        aria-label={t('database.table.configure')}
+        title={t('database.table.configureHint')}
       >
         <Settings2 className="h-3.5 w-3.5" />
       </IconButton>
     </PopoverTrigger>
     <PopoverContent align="end" className="w-72 space-y-3 p-3">
       <div>
-        <div className="mb-1 text-[11px] font-semibold text-muted-foreground">Properties</div>
+        <div className="mb-1 text-[11px] font-semibold text-muted-foreground">{t('database.options.properties')}</div>
         <div className="max-h-56 space-y-0.5 overflow-y-auto">
           {properties.map((p) => (
             <div key={p.id} className="flex items-center gap-1.5 rounded px-1 py-0.5 text-sm hover:bg-hover">
               <button
                 onClick={() => void db.updateProperty(p.id, {pageHidden: !p.pageHidden})}
                 className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                aria-label={p.pageHidden ? `Show ${p.name}` : `Hide ${p.name}`}
-                title={p.pageHidden ? 'Hidden — click to show' : 'Shown — click to hide'}
+                aria-label={p.pageHidden ? t('database.table.showProperty', {name: p.name}) : t('database.table.hideProperty', {name: p.name})}
+                title={p.pageHidden ? t('database.table.hiddenHint') : t('database.table.shownHint')}
               >
                 {p.pageHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -84,9 +84,9 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
                 value={p.groupId && groups.some((g) => g.id === p.groupId) ? p.groupId : ''}
                 onChange={(e) => void db.updateProperty(p.id, {groupId: e.target.value || null})}
                 className="max-w-[7rem] rounded border border-border bg-background px-1 py-0.5 text-xs outline-hidden"
-                aria-label={`Group for ${p.name}`}
+                aria-label={t('database.table.groupFor', {name: p.name})}
               >
-                <option value="">No group</option>
+                <option value="">{t('database.table.noGroup')}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}
@@ -100,12 +100,12 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
 
       <div className="border-t border-border pt-2">
         <div className="mb-1 flex items-center justify-between">
-          <span className="text-[11px] font-semibold text-muted-foreground">Groups</span>
+          <span className="text-[11px] font-semibold text-muted-foreground">{t('database.table.groups')}</span>
           <button
             onClick={() => void db.addPropertyGroup()}
             className="flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
-            <FolderPlus className="h-3.5 w-3.5" /> Add
+            <FolderPlus className="h-3.5 w-3.5" /> {t('common.add')}
           </button>
         </div>
         {groups.length === 0 && (
@@ -117,8 +117,8 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
               <button
                 onClick={() => void db.updatePropertyGroup(g.id, {hidden: !g.hidden})}
                 className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                aria-label={g.hidden ? `Show group ${g.name}` : `Hide group ${g.name}`}
-                title={g.hidden ? 'Group hidden — click to show' : 'Group shown — click to hide'}
+                aria-label={g.hidden ? t('database.table.showGroup', {name: g.name}) : t('database.table.hideGroup', {name: g.name})}
+                title={g.hidden ? t('database.table.groupHidden') : t('database.table.groupShown')}
               >
                 {g.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -127,7 +127,7 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
                 defaultValue={g.name}
                 onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== g.name && db.updatePropertyGroup(g.id, {name: e.target.value.trim()})}
                 className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-1 text-sm outline-hidden"
-                aria-label="Group name"
+                aria-label={t('database.table.groupName')}
               />
               <div className="size-7 shrink-0">
                 <AddPropertyMenu label={t('database.options.addPropertyToGroup', {group: g.name})} onAdd={(input) => void db.addProperty({...input, groupId: g.id})} />
@@ -135,7 +135,7 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
               <button
                 onClick={() => void db.deletePropertyGroup(g.id)}
                 className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-destructive"
-                aria-label={`Delete group ${g.name}`}
+                aria-label={t('database.table.deleteGroup', {name: g.name})}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -155,6 +155,7 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
  * through the same path as the table and stay live with it.
  */
 export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string}> = ({pageId, databaseId}) => {
+  const {t} = useTranslation();
   const db = useDatabase(pageId, databaseId);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [showHidden, setShowHidden] = useState(false);
@@ -165,7 +166,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
 
   const groups = db.database.schema.propertyGroups ?? [];
   const groupById = new Map(groups.map((g) => [g.id, g]));
-  const rowOptions = db.rows.filter((r) => r.id !== pageId).map((r) => ({id: r.id, label: r.name?.trim() || 'Untitled', icon: readPageIcon(r.id)}));
+  const rowOptions = db.rows.filter((r) => r.id !== pageId).map((r) => ({id: r.id, label: r.name?.trim() || t('common.untitled'), icon: readPageIcon(r.id)}));
 
   const groupOf = (p: DatabaseProperty): string => (p.groupId && groupById.has(p.groupId) ? p.groupId : UNGROUPED);
   const propHidden = (p: DatabaseProperty): boolean => !!p.pageHidden || !!groupById.get(groupOf(p))?.hidden;
@@ -188,7 +189,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
   return (
     <div className="group/props mb-2 flex flex-col gap-0.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-muted-foreground">Properties</span>
+        <span className="text-[11px] font-semibold text-muted-foreground">{t('database.options.properties')}</span>
         <ConfigMenu db={db} properties={schema} groups={groups} />
       </div>
 
@@ -227,7 +228,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
           className="mt-1 inline-flex w-fit items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
           {showHidden ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-          {showHidden ? 'Hide' : `${hiddenCount} hidden`}
+          {showHidden ? t('database.table.hide') : t('database.table.hiddenCount', {count: hiddenCount})}
         </button>
       )}
       {showHidden && schema.filter(propHidden).map((p) => field(p, true))}
