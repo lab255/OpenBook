@@ -350,3 +350,21 @@ describe('migration 0011 — page_acl constraints', () => {
     await db.close();
   });
 });
+
+it('adds database revisions once and keeps legacy SQL readable and writable', async () => {
+  const db = await freshDb();
+  try {
+    await db.query('DROP TRIGGER database_revision ON databases');
+    await db.query('DROP FUNCTION bump_database_revision()');
+    await db.query('ALTER TABLE databases DROP COLUMN rev');
+    await db.query('DELETE FROM _migrations WHERE name = \'0040_database_revisions\'');
+    const page = randomUUID();
+    await db.query('INSERT INTO pages(id, data) VALUES ($1, \'{}\'::jsonb)', [page]);
+    await db.query('INSERT INTO databases(id, page_id, name) VALUES ($1, $2, \'Original\')', [randomUUID(), page]);
+    await runMigrations(db);
+    expect(await db.query('SELECT name, rev::int FROM databases')).toEqual([{name: 'Original', rev: 1}]);
+    await db.query('UPDATE databases SET name = \'Legacy\'');
+    await runMigrations(db);
+    expect(await db.query('SELECT name, rev::int FROM databases')).toEqual([{name: 'Legacy', rev: 2}]);
+  } finally { await db.close(); }
+});

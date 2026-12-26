@@ -1,3 +1,4 @@
+import {databaseRevisionRace} from './testUtils/databaseRevision';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -132,4 +133,19 @@ test('R10 a revision conflict never returns a page body to a caller who cannot r
     expect(response.status).toBe(409);
     expect(await response.json()).not.toHaveProperty('page');
   } finally { canRead.mockRestore(); }
+});
+
+test('database revision protects collaboration across HTTP and local writes', async () => {
+  await databaseRevisionRace(db, db);
+  const page = await store.upsertPage({name: 'Validation', data: emptyPageSnapshot()});
+  const database = await store.createDatabase({pageId: page.id});
+  const app = createApp(store);
+  for (const expectedRev of [null, 0, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    const result = await app.request(`/api/databases/${database.id}`, {
+      method: 'PATCH', headers, body: JSON.stringify({expectedRev, name: 'Rejected'}),
+    });
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({code: 'invalid-input', retryable: false});
+  }
+  expect(await store.getDatabase(database.id)).toEqual(database);
 });

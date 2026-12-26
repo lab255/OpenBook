@@ -914,6 +914,20 @@ const MIGRATIONS: Migration[] = [
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS capture_class SMALLINT NOT NULL DEFAULT 0',
     'UPDATE page_versions SET capture_class=2 WHERE protected_until IS NOT NULL AND capture_class=0',
   ]},
+
+  {name: '0040_database_revisions', statements: [
+    'ALTER TABLE databases ADD COLUMN rev BIGINT NOT NULL DEFAULT 1',
+    // Include legacy writers and restore upserts. JSONB equality ignores key order.
+    `CREATE FUNCTION bump_database_revision() RETURNS trigger AS $$
+     BEGIN
+       IF ROW(NEW.page_id, NEW.name, NEW.schema) IS DISTINCT FROM ROW(OLD.page_id, OLD.name, OLD.schema) THEN
+         NEW.rev := OLD.rev + 1;
+       END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE TRIGGER database_revision BEFORE UPDATE ON databases
+     FOR EACH ROW EXECUTE FUNCTION bump_database_revision()`,
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

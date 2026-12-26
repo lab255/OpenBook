@@ -302,7 +302,7 @@ export class AiUsageLog {
     const db = await this.store.getDatabase(this.usageDbId);
     if (!db) throw new Error('the AI usage database is not available');
     const schema: DatabaseSchema = {...db.schema, autoExpiry: {enabled: true, days: clamped, basis: 'created'}};
-    await this.store.updateDatabase(this.usageDbId, {schema});
+    await this.store.updateDatabase(this.usageDbId, {schema, expectedRev: db.rev});
     return {days: clamped};
   }
 
