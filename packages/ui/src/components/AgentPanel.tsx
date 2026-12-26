@@ -835,13 +835,14 @@ function InterviewCard({
     return [chosen.join(', '), typed].filter(Boolean).join(' — ');
   };
   const last = stepIdx === steps.length - 1;
+  const answered = steps.some((s) => answerFor(s));
   const advance = (): void => {
     if (last) onSubmit(steps.map((s) => ({question: s.question, answer: answerFor(s)})));
     else setStepIdx((n) => n + 1);
   };
 
   return (
-    <div data-agent-interview className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
+    <div data-agent-interview data-unsent={answered ? '' : undefined} className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-1.5 text-xs font-medium">
           <Pencil className="size-3.5 text-primary" aria-hidden />

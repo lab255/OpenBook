@@ -26,12 +26,14 @@ export function usePaneFocus({paneRef, splitOpen, covering, contents, closeSplit
 }) {
   const opener = useRef<Element | null>(null);
 
-  // What had focus before a dialog, such as the command palette, took it.
-  const beforeDialog = useRef<Element | null>(null);
+  // What in the page had focus last, before the pane or a dialog, such as the command
+  // palette, took it. A pane can put focus in a field of its own as it opens.
+  const outside = useRef<Element | null>(null);
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
       const from = event.relatedTarget as Element | null;
-      if (layerOf(event.target as Element) && !layerOf(from)) beforeDialog.current = from;
+      const inPage = (element: Element | null) => !layerOf(element) && !element?.closest('[data-split-pane]');
+      if (!inPage(event.target as Element) && inPage(from)) outside.current = from;
     };
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
@@ -46,13 +48,12 @@ export function usePaneFocus({paneRef, splitOpen, covering, contents, closeSplit
     const active = document.activeElement;
     const layer = layerOf(active);
     if (!layer) {
-      if (pane.contains(active)) return;
-      opener.current ??= active;
+      opener.current ??= (pane.contains(active) ? outside.current : active) ?? document.body;
       enter();
       return;
     }
     const button = layer.matches('[role="menu"]') && document.getElementById(layer.getAttribute('aria-labelledby') ?? '');
-    opener.current ??= button || beforeDialog.current || document.body;
+    opener.current ??= button || outside.current || document.body;
     // A closing menu keeps focus until it is gone, then offers it to its own button.
     let timer: number | undefined;
     const closed = new MutationObserver(() => {
