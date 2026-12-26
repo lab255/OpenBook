@@ -36,7 +36,7 @@ import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {hydratePageIcons, ICON_PROPERTY_ID} from '@/lib/pageIcon';
 import {useSchemaSaveStatus} from './useSchemaSaveStatus';
-import {saveDatabaseSchema, subscribeSchema, type ColumnInsertion} from './saveDatabaseSchema';
+import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type ColumnInsertion} from './saveDatabaseSchema';
 import {parseCsv} from './databaseCells';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
@@ -274,8 +274,8 @@ export function useDatabase(
   const client = useData();
   // An inline table loads the linked database but belongs to the open editor.
   const hostPageId = useContext(MeetingPageContext);
-  const trackSave = useSchemaSaveStatus(hostPageId ?? pageId);
-  const confirmed = useRef<StoredDatabase | null>(null);
+  const {trackSave, settle} = useSchemaSaveStatus(hostPageId ?? pageId);
+  const fallback = useRef<StoredDatabase | null>(null);
   const {openInSplit, openInNew, setPageHint, primaryPageId, activeViewParam, setActiveViewParam} = useNavigation();
 
   // `?view=` is scoped to the primary (`?page='d`) page: only that page's
@@ -321,7 +321,7 @@ export function useDatabase(
   // Resolve the database for this page.
   useEffect(() => {
     let cancelled = false;
-    confirmed.current = null;
+    fallback.current = null;
     setDatabase(null);
     setRows([]);
     if (databaseIdHint === null) {
@@ -333,7 +333,8 @@ export function useDatabase(
     void lookup
       .then((db) => {
         if (cancelled) return;
-        confirmed.current = db;
+        settle();
+        fallback.current = db;
         setDatabase(db);
         if (db) {
           const has = (id: string | null): boolean => !!id && db.schema.views.some((v) => v.id === id);
@@ -350,13 +351,14 @@ export function useDatabase(
     return () => {
       cancelled = true;
     };
-  }, [client, pageId, databaseIdHint]);
+  }, [client, pageId, databaseIdHint, settle]);
 
   useEffect(() => subscribeSchema(client, (updated, id) => {
-    if (confirmed.current?.id !== id) return;
-    confirmed.current = updated ?? confirmed.current;
-    setDatabase(confirmed.current);
-  }), [client]);
+    if (fallback.current?.id !== id) return;
+    if (updated) settle();
+    fallback.current = updated ?? fallback.current;
+    setDatabase(fallback.current);
+  }), [client, settle]);
 
   // Seed rows once, then keep them live. The live stream is a firehose that
   // only carries *updates*, so the initial row set is fetched over REST.
@@ -549,8 +551,16 @@ export function useDatabase(
       // adding two filter conditions, or editing several options) each read the
       // latest schema instead of racing the server round-trip and clobbering one
       // another. The server response then reconciles (e.g. updatedAt).
-      setDatabase({...database, schema: next});
-      await trackSave(saveDatabaseSchema(client, database, next, insertion));
+      const optimistic = {...database, schema: next};
+      setDatabase(optimistic);
+      try {
+        await trackSave(saveDatabaseSchema(client, database, next, insertion));
+      } catch (error) {
+        // A second offline edit can fail before even reading the server.
+        // Roll back only that edit until we can verify the first one.
+        if (error instanceof UnverifiedSchemaSaveError && fallback.current?.id === database.id) fallback.current = optimistic;
+        throw error;
+      }
     },
     [client, database, trackSave],
   );

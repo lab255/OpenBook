@@ -4,6 +4,8 @@ import {encodeVisiblePropertyIds, explicitPropertyIds, type DataClient, type Dat
 // Independent of the short best-effort flush used when leaving a page.
 export const SCHEMA_SAVE_TIMEOUT_MS = 15_000;
 
+export class UnverifiedSchemaSaveError extends Error {}
+
 // Compare only what we sent that differed from the preflight read. Another
 // panel may have changed unrelated fields before the verification GET.
 function editPresent(before: unknown, sent: unknown, actual: unknown): boolean {
@@ -177,7 +179,8 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(updated, id));
     return updated;
   } catch (error) {
-    if (!unverified && queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
+    if (unverified) throw new UnverifiedSchemaSaveError('Could not verify database save');
+    if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
     throw error;
   } finally {
     if (queue.get(id) === task) queue.delete(id);

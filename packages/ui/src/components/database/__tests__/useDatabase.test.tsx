@@ -217,8 +217,25 @@ describe('property groups across open row and table panels', () => {
       });
       expect(client.getDatabase).toHaveBeenCalledTimes(3);
       expect(pageSaveStatus('page-1')).toBe('save failed');
-      if (verification === 'absent') expect(result.current.database).toEqual(database);
-      else expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+      if (verification === 'absent') {
+        expect(result.current.database).toEqual(database);
+        expect(anyPageSavePending()).toBe(false);
+      } else {
+        expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+        expect(anyPageSavePending()).toBe(true);
+        client.getDatabase.mockRejectedValueOnce(new Error('still offline'));
+        await act(() => result.current.renameView(pinnedView.id, 'Offline'));
+        expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+        expect(result.current.database?.schema.views[0].name).toBe(pinnedView.name);
+        expect(anyPageSavePending()).toBe(true);
+        // A fresh snapshot settles the unknown result, including when the
+        // next PATCH fails and the panel restores its successful preflight.
+        if (verification === 'offline') client.updateDatabase.mockRejectedValueOnce(new Error('rejected'));
+        await act(() => result.current.renameView(pinnedView.id, 'Later'));
+        expect(result.current.database).toEqual(stored);
+        expect(pageSaveStatus('page-1')).toBe(verification === 'offline' ? 'save failed' : 'saved');
+        expect(anyPageSavePending()).toBe(false);
+      }
     } finally {
       vi.useRealTimers();
     }

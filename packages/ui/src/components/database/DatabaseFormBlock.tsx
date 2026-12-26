@@ -23,7 +23,7 @@ import {useSchemaSaveStatus} from './useSchemaSaveStatus';
 
 function useEmbeddedSave() {
   const pageId = useContext(MeetingPageContext);
-  return useSchemaSaveStatus(pageId ?? null);
+  return useSchemaSaveStatus(pageId ?? null).trackSave;
 }
 
 // Keep app-only status tracking and schema writes out of both viewer bundles.

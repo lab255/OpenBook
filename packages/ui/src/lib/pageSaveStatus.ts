@@ -53,7 +53,7 @@ export function anyPageSavePending(): boolean {
     // Rolled-back edits have no local work to lose. Check every source so
     // the visible failure cannot mask another save still in progress.
     for (const [source, status] of Object.entries(page)) {
-      if (source.startsWith('schema:') && status === 'save failed') continue;
+      if (source.endsWith(':rollback') && status === 'save failed') continue;
       if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
     }
   }
