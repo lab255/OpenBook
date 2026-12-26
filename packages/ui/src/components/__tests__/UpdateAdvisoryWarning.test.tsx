@@ -35,6 +35,7 @@ function makePlatform(result?: UpdateCheckResult): UpdatesPlatform & {
     getAppVersion: async () => '1.71.0',
     checkForUpdate: check,
     downloadAndInstall: install,
+    offeredVersion: async (major) => `${major}.3.0`,
     relaunch,
     check,
     install,

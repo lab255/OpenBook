@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useState, useSyncExternalStore} from 'react';
 import {Download, Loader2, RefreshCw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Select} from '@/components/ui/select';
@@ -14,10 +14,23 @@ import {
   setUpdateSecurityOnly,
   type UpdateCadence,
 } from '@/lib/updatePreferences';
-import {runDownloadAndInstall, runMajorUpgrade, runUpdateCheck} from '@/lib/updateRunner';
+import {
+  clearEndedUpgrade,
+  isUpgrading,
+  majorUpgrade,
+  restartToUpgrade,
+  runSecurityUpdate,
+  showUpgradeInSettings,
+  startMajorUpgrade,
+  subscribeMajorUpgrade,
+  UPGRADE_PROGRESS,
+} from '@/lib/majorUpgrade';
+import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
 import {semverMajor} from '@/lib/updateCheck';
+import {UPGRADE_ROW} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
+import type {TKey} from '@/i18n';
 
 /** Compact relative time ("just now", "5m ago", "2h ago", "3d ago"). */
 function relativeWhen(t: ReturnType<typeof useTranslation>['t'], ms: number): string {
@@ -59,7 +72,7 @@ export function UpdatesSection() {
   // update is fetched+staged (runDownloadAndInstall), `installing` while the
   // relaunch that applies it is invoked. On desktop the process ends during
   // `installing`; on web the stub resolves and the button just stays inert.
-  const [installPhase, setInstallPhase] = useState<{major?: number; phase: 'downloading' | 'installing'} | null>(null);
+  const [installPhase, setInstallPhase] = useState<'downloading' | 'installing' | null>(null);
   // A download / signature-verification / relaunch failure, surfaced inline
   // (assertively — an action the user just took failed) rather than swallowed.
   const [installError, setInstallError] = useState<string | null>(null);
@@ -73,13 +86,17 @@ export function UpdatesSection() {
   // it finds, and it survives between checks and sessions.
   const [majorSeen, setMajorSeen] = useState<string | null>(null);
 
+  const upgrade = useSyncExternalStore(subscribeMajorUpgrade, majorUpgrade, () => null);
+  useEffect(showUpgradeInSettings, []);
+  // An upgrade first checks which major is newest.
+  useEffect(() => setMajorSeen(getLatestMajorSeen()), [upgrade]);
+
   // Adopt persisted preferences once on the client (SSR-safe: the accessor reads
   // localStorage, which the server render must not touch).
   useEffect(() => {
     setCadence(getUpdateCadence());
     setSecurityOnly(getUpdateSecurityOnly());
     setLastSuccessAt(getUpdateLastCheckSuccessAt());
-    setMajorSeen(getLatestMajorSeen());
   }, []);
 
   // Show the running app version when the platform can report it.
@@ -114,6 +131,7 @@ export function UpdatesSection() {
     setChecking(true);
     setInstallError(null); // a fresh check supersedes any stale install failure
     setInstallNote(null);
+    clearEndedUpgrade();
     // The shared single-flight runner (same pipeline the background scheduler
     // uses, so manual + background can never double-run) stamps the timestamps:
     // the attempt on every check, the success one only when it completed —
@@ -133,30 +151,23 @@ export function UpdatesSection() {
   // save mid-flight (or failed) is the only case that risks data loss, so confirm
   // only then; the debounced autosave means the common path restarts without
   // ceremony.
-  const install = useCallback(async (major?: number) => {
+  const install = useCallback(async () => {
     if (!updates || installPhase) return;
     setInstallError(null);
     setInstallNote(null);
-    setInstallPhase({major, phase: 'downloading'});
+    setInstallPhase('downloading');
     try {
-      const staged = major === undefined
-        ? await runDownloadAndInstall(updates)
-        : await runMajorUpgrade(updates, major, confirm);
-      if (major !== undefined) setMajorSeen(getLatestMajorSeen());
-      if (staged === null) {
-        setInstallPhase(null);
-        return;
-      }
+      const staged = await (result?.security?.updateAvailable ? runSecurityUpdate : runDownloadAndInstall)(updates);
       if (!staged) {
         // The pinned manifest had nothing to stage (its 204 path) even though
         // the informational check found a newer version — e.g. no signed build
         // for this platform/arch yet. Relaunching would just restart onto the
         // same version, so say why nothing happened instead of restarting.
         setInstallPhase(null);
-        setInstallNote(major === undefined ? t('updates.installNoop') : t('updates.upgradeUnavailable'));
+        setInstallNote(t('updates.installNoop'));
         return;
       }
-      if (major === undefined && anyPageSavePending()) {
+      if (anyPageSavePending()) {
         const ok = await confirm({
           title: t('updates.restartConfirmTitle'),
           description: t('updates.restartConfirmBody'),
@@ -168,14 +179,14 @@ export function UpdatesSection() {
           return;
         }
       }
-      setInstallPhase({major, phase: 'installing'});
+      setInstallPhase('installing');
       await updates.relaunch(); // on desktop the process ends here
     } catch (e) {
       console.error('OpenBook: update install failed:', e);
       setInstallError(t('updates.installError'));
       setInstallPhase(null);
     }
-  }, [updates, installPhase, confirm, t]);
+  }, [updates, installPhase, result, confirm, t]);
 
   if (!updates) return null;
 
@@ -209,20 +220,29 @@ export function UpdatesSection() {
   const newerMajor = seenMajorNum !== null && currentMajorNum !== null && seenMajorNum > currentMajorNum ? seenMajorNum : null;
   const outcome = describe();
 
-  const installButton = (major?: number) => {
-    const phase = installPhase?.major === major ? installPhase?.phase : undefined;
-    const Icon = phase ? Loader2 : Download;
-    const label = major === undefined ? t('updates.installAction') : t('updates.upgradeAction', {major});
+  const upgrading = isUpgrading(upgrade);
+  const upgradeReady = upgrade?.phase === 'ready';
+  // Once downloaded it is no longer just available, also while Restart checks it again.
+  const downloaded = upgradeReady || upgrade?.phase === 'rechecking';
+  const upgradeMajor = downloaded ? upgrade.major : newerMajor;
+  const upgradeProgress = upgrade && UPGRADE_PROGRESS[upgrade.phase];
+  // A security fix doesn't wait for an upgrade, unless that is being installed.
+  const updateBlocked = upgrading && !(result?.security?.updateAvailable && upgrade?.phase !== 'installing');
+
+  const installButton = (kind: 'update' | 'upgrade', label: string, progress: TKey | null | undefined, onClick: () => void) => {
+    const Icon = progress ? Loader2 : upgradeReady && kind === 'upgrade' ? RefreshCw : Download;
     return (
       <Button
+        variant={kind === 'upgrade' ? 'secondary' : undefined}
         size="sm"
-        onClick={() => void install(major)}
-        disabled={installPhase !== null}
-        aria-busy={!!phase}
-        data-testid={major === undefined ? 'install-update' : 'install-major-upgrade'}
+        onClick={onClick}
+        disabled={installPhase !== null || (kind === 'upgrade' ? upgrading && !upgradeReady : updateBlocked)}
+        aria-busy={!!progress}
+        className="shrink-0"
+        data-testid={kind === 'update' ? 'install-update' : 'install-major-upgrade'}
       >
-        <Icon className={cn('h-3.5 w-3.5', phase && 'animate-spin')} aria-hidden />
-        {phase === 'downloading' ? t('updates.downloading') : phase === 'installing' ? t('updates.installing') : label}
+        <Icon className={cn('h-3.5 w-3.5', progress && 'animate-spin')} aria-hidden />
+        {progress ? t(progress) : label}
       </Button>
     );
   };
@@ -270,7 +290,7 @@ export function UpdatesSection() {
         {/* One-click download+install+relaunch, offered only once a check has
             found something to install. Primary tone so it reads as the action
             to take when an update is waiting. */}
-        {result?.status === 'update-available' && installButton()}
+        {result?.status === 'update-available' && installButton('update', t('updates.installAction'), installPhase && UPGRADE_PROGRESS[installPhase], () => void install())}
         {/* Always mounted so the live region exists before its first
             announcement — a region inserted with its content is often skipped. */}
         <span
@@ -288,24 +308,35 @@ export function UpdatesSection() {
         </span>
       </div>
 
-      {newerMajor !== null && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p data-testid="major-available" className="text-sm font-medium text-foreground">
-            {t('updates.majorAvailable', {major: newerMajor})}
-          </p>
-          {installButton(newerMajor)}
+      {upgradeMajor !== null && (
+        <div className={UPGRADE_ROW}>
+          <div className="flex min-w-0 flex-col gap-0.5" aria-live="polite">
+            <p data-testid="major-available" className="text-sm font-medium text-foreground">
+              {t(downloaded ? 'updates.upgradeReady' : 'updates.majorAvailable', {major: upgradeMajor})}
+            </p>
+            <p data-testid="upgrade-hint" className="text-xs text-muted-foreground">
+              {t(upgradeReady && upgrade.unchecked ? 'updates.upgradeUnchecked' : downloaded ? 'updates.upgradeRestart' : 'updates.upgradeHint')}
+            </p>
+          </div>
+          {upgradeReady
+            ? installButton('upgrade', t('updates.restartConfirmAction'), null, restartToUpgrade)
+            : installButton('upgrade', t('updates.upgradeAction', {major: upgradeMajor}), upgradeProgress, () => {
+              setInstallError(null);
+              setInstallNote(null);
+              void startMajorUpgrade(updates, upgradeMajor, confirm);
+            })}
         </div>
       )}
 
-      {installError && (
+      {(installError || upgrade?.phase === 'failed') && (
         <p role="alert" data-testid="install-error" className="text-sm text-destructive">
-          {installError}
+          {installError ?? t('updates.upgradeError')}
         </p>
       )}
 
-      {installNote && (
+      {(installNote || upgrade?.phase === 'unavailable' || upgrade?.phase === 'withdrawn') && (
         <p role="status" data-testid="install-note" className="text-sm text-muted-foreground">
-          {installNote}
+          {installNote ?? t(upgrade?.phase !== 'withdrawn' ? 'updates.upgradeUnavailable' : upgrade.newer ? 'updates.upgradeReplaced' : 'updates.upgradeWithdrawn')}
         </p>
       )}
 

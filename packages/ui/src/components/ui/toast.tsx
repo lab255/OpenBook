@@ -5,7 +5,7 @@ import {IconButton} from '@/components/ui/icon-button';
 import {cn} from '@/lib/utils';
 import {exitFallbackMs, spring} from '@/lib/springs';
 import {t} from '@/i18n';
-import {TOAST, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
+import {TOAST, TOAST_BODY, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
 
 /**
  * A minimal toast layer: a module-singleton queue (the same bridge pattern as
@@ -28,6 +28,8 @@ export interface ToastInput {
   /** Optional action rendered as a button (e.g. "Undo"). Dismisses the toast. */
   actionLabel?: string;
   onAction?: () => void;
+  /** The person closed it with its close button. */
+  onClose?: () => void;
   /** Auto-dismiss delay; defaults to 7s (toasts with an action deserve slack).
    *  Pass `Infinity` for a persistent toast that only dismisses explicitly
    *  (close button / action) — e.g. "security update ready, restart". */
@@ -84,6 +86,9 @@ export function dismissToast(id: number): void {
   }, exitFallbackMs(spring.moderate));
 }
 
+/** Whether it is still up, rather than closed or timed out. */
+export const isToastOpen = (id: number): boolean => items.some((item) => item.id === id && !item.leaving);
+
 const arm = (item: ToastItem): void => {
   // Persistent toast: no timer at all (setTimeout would coerce Infinity to 0
   // and dismiss immediately). Dismissal is the close button or the action.
@@ -133,21 +138,31 @@ function Toast({item}: {item: ToastItem}) {
       className={cn(TOAST, item.leaving ? TOAST_LEAVE : TOAST_ENTER)}
       style={item.leaving ? {animationDuration: `${spring.moderate.exit.duration}s`} : undefined}
     >
-      <span className="min-w-0 flex-1 pr-2">{item.message}</span>
-      {item.actionLabel && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={() => {
-            item.onAction?.();
-            dismissToast(item.id);
-          }}
-        >
-          {item.actionLabel}
-        </Button>
-      )}
-      <IconButton aria-label={t('common.close')} onClick={() => dismissToast(item.id)}>
+      <div className={TOAST_BODY}>
+        {/* The least width before the action moves below: 8rem, or enough for two lines.
+            A short message needs less. */}
+        <span className="flex-1 pr-2" style={{minWidth: `min(100%, max(${item.message.length / 4}em, min(8rem, ${item.message.length / 2}em)))`}}>{item.message}</span>
+        {item.actionLabel && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              item.onAction?.();
+              dismissToast(item.id);
+            }}
+          >
+            {item.actionLabel}
+          </Button>
+        )}
+      </div>
+      <IconButton
+        aria-label={t('common.close')}
+        onClick={() => {
+          item.onClose?.();
+          dismissToast(item.id);
+        }}
+      >
         <X className="h-4 w-4" />
       </IconButton>
     </div>
