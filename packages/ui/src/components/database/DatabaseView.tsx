@@ -63,7 +63,7 @@ import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
-import {CellLine, useTapMenus} from './CellLine';
+import {CellLine, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, PropertyValueCell, rowsToCsv} from './databaseCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
@@ -543,6 +543,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   // True once the table is horizontally scrolled (drives the frozen-column shadow).
   const [hScrolled, setHScrolled] = useState(false);
   const tapMenus = useTapMenus();
+  const table = useRowsInView();
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
@@ -720,7 +721,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
         onScroll={(e) => setHScrolled(e.currentTarget.scrollLeft > 0)}
         {...tapMenus}
       >
-        <table className="w-full border-collapse text-sm">
+        <table ref={table} className="w-full border-collapse text-sm">
           <thead>
             {bands.length > 0 && (
               <ColumnGroupRow

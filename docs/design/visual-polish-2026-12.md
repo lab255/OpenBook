@@ -96,7 +96,8 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 
 - Tags, relations, dependencies, files, status, dates, formulas, people, links and text stay on one line and scroll sideways inside the cell, so a row stays 33px high (37px with an image). Other types already fit.
 - When the table has room, columns are as wide as before. When it doesn't, none is wider than its minimum just to fit one long value.
-- Values fade over 20px at an edge with more to see. There is no scrollbar. The browser draws the fade from the scroll position. One that can't, cuts the values off instead.
+- The last 12px of a cell fades into the cell's own colour, so a long value never looks complete. A value that fits ends before the fade. The fade is a still overlay, and there is no scrollbar.
+- A cell scrolls only while the pointer rests on it (60ms, and only if its value is cut off) or it has focus, and goes back to its start afterwards. On a touch screen every cell of the rows in view scrolls, once the page comes to rest. A browser tracks every scroller on every frame, which made 300 rows of them far slower to scroll.
 - Once a cell reaches its end, the next swipe or wheel turn moves the table. Vertical scrolling always moves the page.
 - Arrow keys scroll the focused cell. Text scrolls with its caret and returns to its start when you leave it.
 - "+" and "Open" stay at the cell's right edge, and values pass beneath them.
