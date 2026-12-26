@@ -7,6 +7,7 @@ import type {BlockEditorController} from '../useBlockEditor';
 import {COLOR_TOKENS} from '../colors';
 import {ConfigField, ConfigInput} from './KitFrame';
 import {rawOptions, slugify} from './options';
+import {t as translate} from '@/i18n';
 
 /**
  * A WYSIWYG editor for choice options: one row per option with a **display
@@ -168,7 +169,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
   }
 
   return (
-    <ConfigField label="Options" hint="Label readers see, and the value it serialises to.">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Options' : translate('editor.kit.options')} hint="Label readers see, and the value it serialises to.">
       <div className="flex flex-col gap-1.5">
         {rows.map((row, i) => (
           <div key={i} className="flex flex-col gap-1">
@@ -177,7 +178,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
                 value={row.label}
                 readOnly={editor.readOnly}
                 aria-label={`Option ${i + 1} label`}
-                placeholder="Label"
+                placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Label' : translate('editor.kit.label')}
                 onChange={(e) => update(i, {label: e.target.value})}
               />
               <span className="text-muted-foreground/80" aria-hidden>
@@ -215,7 +216,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
             className="mt-0.5 inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
             onClick={add}
           >
-            <Plus className="h-3.5 w-3.5" /> Add option
+            <Plus className="h-3.5 w-3.5" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Add option' : ` ${translate('editor.kit.addOption')}`}
           </button>
         )}
       </div>
@@ -264,7 +265,7 @@ const MediaRow: React.FC<{
             size="sm"
             type="button"
             aria-label={`Upload option ${index + 1} image`}
-            title="Upload image"
+            title={__OB_SAFE_EXPORT_VIEWER__ ? 'Upload image' : translate('editor.kit.uploadImage')}
             onClick={() => fileRef.current?.click()}
           >
             <ImagePlus className="h-3.5 w-3.5" />
@@ -290,7 +291,7 @@ const MediaRow: React.FC<{
         aria-label={`Option ${index + 1} colour`}
         onChange={(e) => onChange({color: e.target.value || undefined})}
       >
-        <option value="">no colour</option>
+        <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'no colour' : translate('editor.kit.noColour')}</option>
         {COLOR_TOKENS.map((c) => (
           <option key={c.id} value={c.id}>
             {c.label}

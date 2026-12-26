@@ -1867,6 +1867,205 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {kit: {
+      action: string;
+      addADescription: string;
+      addATag: string;
+      addOption: string;
+      allowFreeEntry: string;
+      amount: string;
+      buttonAction: string;
+      buttonLabel: string;
+      cardUrl: string;
+      changeChartKind: string;
+      chartDataExpression: string;
+      chartDataSource: string;
+      chartKind: string;
+      chooseADatabase: string;
+      chooseAProperty: string;
+      compact: string;
+      copyValue: string;
+      crossFilterInput: string;
+      crossFilterProperty: string;
+      data: string;
+      database: string;
+      decrease: string;
+      description: string;
+      displayName: string;
+      dynamicOptions: string;
+      dynamicOptionsExpression: string;
+      dynamicSuggestions: string;
+      dynamicSuggestionsExpression: string;
+      expand: string;
+      expandToSidePanel: string;
+      filterByInput: string;
+      format: string;
+      groupBy: string;
+      increase: string;
+      input: string;
+      kind: string;
+      label: string;
+      labels: string;
+      labelsCommaSeparated: string;
+      latitude: string;
+      loadingVariables: string;
+      longitude: string;
+      max: string;
+      measure: string;
+      multipleSelection: string;
+      noFilter: string;
+      noNamedInputsOnThisPage: string;
+      noNamedInputsOnThisPageHint: string;
+      noNumericPropertyToMeasureAdd: string;
+      of: string;
+      okThreshold: string;
+      onProperty: string;
+      openMap: string;
+      options: string;
+      placeName: string;
+      placeholder: string;
+      progress: string;
+      progressExpression: string;
+      progressLabel: string;
+      scopeThisChartToAControl: string;
+      searchOptions: string;
+      search: string;
+      shownOnHoverOrFocus: string;
+      source: string;
+      status: string;
+      statusExpression: string;
+      statusLabel: string;
+      staysInteractiveWhenLocked: string;
+      subItemsParent: string;
+      suggestions: string;
+      suggestionsEditInOptions: string;
+      targetInputName: string;
+      term: string;
+      theSymbolFormulasAndChartsReference: string;
+      tip: string;
+      tooltipText: string;
+      uploadImage: string;
+      useMyLocation: string;
+      value: string;
+      variable: string;
+      variableName: string;
+      variables: string;
+      warnThreshold: string;
+      addOptions: string;
+      addSuggestionsInOptions: string;
+      flipToggle: string;
+      fraction: string;
+      incrementInput: string;
+      lat: string;
+      lng: string;
+      noColour: string;
+      ok: string;
+      openLink: string;
+      override: string;
+      percent: string;
+      setInput: string;
+      warn: string;
+    }} : {
+      kit: {
+        action: 'Action',
+        addADescription: 'Add a description…',
+        addATag: 'Add a tag',
+        addOption: 'Add option',
+        allowFreeEntry: 'Allow free entry',
+        amount: 'Amount',
+        buttonAction: 'Button action',
+        buttonLabel: 'Button label',
+        cardUrl: 'Card URL',
+        changeChartKind: 'Change chart kind',
+        chartDataExpression: 'Chart data expression',
+        chartDataSource: 'Chart data source',
+        chartKind: 'Chart kind',
+        chooseADatabase: 'Choose a database…',
+        chooseAProperty: 'Choose a property…',
+        compact: 'Compact',
+        copyValue: 'Copy value',
+        crossFilterInput: 'Cross-filter input',
+        crossFilterProperty: 'Cross-filter property',
+        data: 'Data',
+        database: 'Database',
+        decrease: 'Decrease',
+        description: 'Description',
+        displayName: 'Display name',
+        dynamicOptions: 'Dynamic options',
+        dynamicOptionsExpression: 'Dynamic options expression',
+        dynamicSuggestions: 'Dynamic suggestions',
+        dynamicSuggestionsExpression: 'Dynamic suggestions expression',
+        expand: 'Expand',
+        expandToSidePanel: 'Expand to side panel',
+        filterByInput: 'Filter by input',
+        format: 'Format',
+        groupBy: 'Group by',
+        increase: 'Increase',
+        input: 'Input',
+        kind: 'Kind',
+        label: 'Label',
+        labels: 'Labels',
+        labelsCommaSeparated: 'Labels (comma-separated)',
+        latitude: 'Latitude',
+        loadingVariables: 'Loading variables…',
+        longitude: 'Longitude',
+        max: 'Max',
+        measure: 'Measure',
+        multipleSelection: 'Multiple selection',
+        noFilter: 'No filter',
+        noNamedInputsOnThisPage: 'No named inputs on this page yet — add a dropdown or radio input to filter by.',
+        noNamedInputsOnThisPageHint: 'No named inputs on this page yet — add a slider, number, or other input block.',
+        noNumericPropertyToMeasureAdd: 'No numeric property to measure — add a number column to this database.',
+        of: 'Of',
+        okThreshold: 'Ok threshold',
+        onProperty: 'On property',
+        openMap: 'Open map',
+        options: 'Options',
+        placeName: 'Place name…',
+        placeholder: 'Placeholder',
+        progress: 'Progress',
+        progressExpression: 'Progress expression',
+        progressLabel: 'Progress label',
+        scopeThisChartToAControl: 'Scope this chart to a control’s value — reuse the same input across charts for a dashboard-wide filter.',
+        searchOptions: 'Search options',
+        search: 'Search…',
+        shownOnHoverOrFocus: 'Shown on hover or focus',
+        source: 'Source',
+        status: 'Status',
+        statusExpression: 'Status expression',
+        statusLabel: 'Status label',
+        staysInteractiveWhenLocked: 'Stays interactive when locked',
+        subItemsParent: 'Sub-items (parent)',
+        suggestions: 'Suggestions',
+        suggestionsEditInOptions: 'Suggestions (edit in Options)',
+        targetInputName: 'Target input name',
+        term: 'Term',
+        theSymbolFormulasAndChartsReference: 'The symbol formulas and charts reference',
+        tip: 'Tip',
+        tooltipText: 'Tooltip text',
+        uploadImage: 'Upload image',
+        useMyLocation: 'Use my location',
+        value: 'Value',
+        variable: 'Variable',
+        variableName: 'Variable name',
+        variables: 'Variables:',
+        warnThreshold: 'Warn threshold',
+        addOptions: 'add options ⚙',
+        addSuggestionsInOptions: 'add suggestions in Options ↓',
+        flipToggle: 'flip toggle',
+        fraction: 'fraction',
+        incrementInput: 'increment input',
+        lat: 'lat',
+        lng: 'lng',
+        noColour: 'no colour',
+        ok: 'ok ≥',
+        openLink: 'open link',
+        override: 'override',
+        percent: 'percent',
+        setInput: 'set input',
+        warn: 'warn ≥',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {edit: {
       addABlockBelow: string;
       dragToMoveClickForActions: string;
