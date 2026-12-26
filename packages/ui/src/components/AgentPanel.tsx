@@ -655,7 +655,8 @@ export function AgentPanel() {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               send();
-            } else if (e.key === 'Escape' && !input.trim()) {
+            } else if (e.key === 'Escape' && !e.currentTarget.closest('[data-agent-panel]')?.querySelector('[data-unsent]')) {
+              // Nothing typed here, and no interview answers above.
               close();
             }
           }}
