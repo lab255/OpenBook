@@ -337,7 +337,7 @@ export function GraphPaneBody() {
   );
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.stopPropagation();
       closeSplit();
     }

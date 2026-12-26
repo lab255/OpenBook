@@ -12,6 +12,7 @@ import {LinksPaneBody} from '@/components/links/LinksPaneBody';
 import {GraphPaneBody} from '@/components/graph/GraphPaneBody';
 import {HistoryPaneBody} from '@/components/history/HistoryPaneBody';
 import {AgentPanel} from '@/components/AgentPanel';
+import {usePaneFocus} from '@/components/usePaneFocus';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
 import {HEADER_BAR, PANE_DIVIDER, PANE_COVERS} from '@/screens/page-app-classes';
@@ -113,41 +114,8 @@ export function SplitPane() {
     if (narrow && splitOpen && moved) closeSplit();
   }, [activeTabId, closeSplit, narrow, primaryPageId, splitOpen]);
 
-  // Focus can't stay in the hidden page. Once the pane closes, it returns to the button
-  // that opened it, or that opened the menu it was chosen from.
   const covering = narrow && splitOpen;
-  const contents = panes[1]?.pageId;
-  const opener = useRef<Element | null>(null);
-  useEffect(() => {
-    const pane = paneRef.current;
-    if (!covering || !pane) return;
-    const enter = () => {
-      if (!pane.contains(document.activeElement)) pane.focus({preventScroll: true});
-    };
-    let timer: number | undefined;
-    const active = document.activeElement;
-    const menu = active?.closest('[role="menu"], [role="dialog"]');
-    // A closing menu keeps focus until it is gone, then offers it to its own button.
-    const closed = new MutationObserver(() => {
-      if (menu?.isConnected) return;
-      closed.disconnect();
-      timer = window.setTimeout(enter);
-    });
-    if (menu) {
-      opener.current ??= document.getElementById(menu.getAttribute('aria-labelledby') ?? '');
-      closed.observe(document.body, {childList: true});
-    } else if (!pane.contains(active)) {
-      opener.current ??= active;
-      enter();
-    }
-    return () => {
-      closed.disconnect();
-      window.clearTimeout(timer);
-      if (paneRef.current) return; // Still open, showing something else or beside the page.
-      if (opener.current instanceof HTMLButtonElement && opener.current.isConnected) opener.current.focus({preventScroll: true});
-      opener.current = null;
-    };
-  }, [contents, covering]);
+  usePaneFocus({paneRef, splitOpen, covering, contents: panes[1]?.pageId, closeSplit});
 
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
@@ -165,7 +133,8 @@ export function SplitPane() {
   return (
     <aside
       ref={paneRef}
-      tabIndex={covering ? -1 : undefined}
+      // Taking it away from a focused pane, when the window widens, would drop the focus.
+      tabIndex={covering || (paneRef.current && paneRef.current === document.activeElement) ? -1 : undefined}
       data-split-pane
       aria-label={t('pane.splitView')}
       style={{width}}

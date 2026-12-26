@@ -100,7 +100,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
           ))}
         </ul>
       )}
-      <div className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
+      <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
           value={draft}
           onChange={setDraft}

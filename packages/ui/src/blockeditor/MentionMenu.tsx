@@ -52,9 +52,9 @@ function dateItems(): MentionItem[] {
     return d;
   };
   return [
-    {id: 'today', label: 'Today', group: 'dates', icon: CalendarDays, text: fmtDate(day(0))},
-    {id: 'tomorrow', label: 'Tomorrow', group: 'dates', icon: CalendarDays, text: fmtDate(day(1))},
-    {id: 'yesterday', label: 'Yesterday', group: 'dates', icon: CalendarDays, text: fmtDate(day(-1))},
+    {id: 'today', label: t('editor.dates.today'), group: 'dates', icon: CalendarDays, text: fmtDate(day(0))},
+    {id: 'tomorrow', label: t('editor.dates.tomorrow'), group: 'dates', icon: CalendarDays, text: fmtDate(day(1))},
+    {id: 'yesterday', label: t('editor.dates.yesterday'), group: 'dates', icon: CalendarDays, text: fmtDate(day(-1))},
   ];
 }
 
@@ -112,7 +112,8 @@ export const MentionMenu: React.FC<{
     const people: MentionItem[] = identity
       ? [{id: 'me', label: identity, group: 'people', icon: User, text: identity}]
       : [];
-    const match = (it: MentionItem): boolean => !q || it.label.toLowerCase().includes(q);
+    // Dates also answer to their English names, which are their ids.
+    const match = (it: MentionItem): boolean => !q || it.label.toLowerCase().includes(q) || (it.group === 'dates' && it.id.includes(q));
     return [...pages, ...rowItems, ...dates.filter(match), ...people.filter(match)].sort(
       (a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group),
     );
