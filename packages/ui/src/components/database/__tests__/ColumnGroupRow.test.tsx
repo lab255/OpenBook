@@ -7,14 +7,14 @@ vi.mock('@/providers', async () => {
   return {useTranslation: () => ({t})};
 });
 
-const row = (name: string, on: {onRename: () => void; onDelete: () => void}) => (
-  <table><thead><ColumnGroupRow bands={[{key: 'g:0', group: {id: 'g', name}, span: 1, foldedCount: 0, lastId: 'a'}]} onToggle={vi.fn()} {...on} /></thead></table>
+const row = (name: string, on: {onToggle: () => void; onRename: () => void; onDelete: () => void}) => (
+  <table><thead><ColumnGroupRow bands={[{key: 'g:0', group: {id: 'g', name}, span: 1, foldedCount: 0, lastId: 'a'}]} {...on} /></thead></table>
 );
 
 describe('the menu of a group name', () => {
   afterEach(cleanup);
   const setup = () => {
-    const on = {onRename: vi.fn(), onDelete: vi.fn()};
+    const on = {onToggle: vi.fn(), onRename: vi.fn(), onDelete: vi.fn()};
     const {rerender} = render(row('Planning', on));
     fireEvent.contextMenu(screen.getByRole('button', {name: 'Planning'}));
     const rename = async () => {
@@ -40,6 +40,15 @@ describe('the menu of a group name', () => {
     rerender(row('Shared', on));
     fireEvent.blur(input);
     expect(on.onRename).not.toHaveBeenCalled();
+  });
+
+  it('opens from its button too, which leaves the group unfolded', async () => {
+    const {on} = setup();
+    fireEvent.keyDown(screen.getByRole('menu'), {key: 'Escape'});
+    const button = await waitFor(() => screen.getByRole('button', {name: 'Group options'}));
+    fireEvent.keyDown(button, {key: 'Enter'});
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Rename group', 'Delete group, keep properties']);
+    expect(on.onToggle).not.toHaveBeenCalled();
   });
 
   it('deletes the group', () => {

@@ -3139,11 +3139,12 @@ export const zh: PartialMessages = {
       bulkDelete: '删除 {count} 行',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string; propertyGroupOptions: string} : {
         propertyGroup: '属性分组',
         noPropertyGroup: '无分组',
         newPropertyGroup: '新建分组…',
         deletePropertyGroup: '删除分组，保留属性',
+        propertyGroupOptions: '分组选项',
       }),
       sortAsc: '升序排序',
       sortDesc: '降序排序',

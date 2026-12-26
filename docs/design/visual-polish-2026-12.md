@@ -90,8 +90,8 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - Pressing a name folds the group into one narrow column with a count, where its first stretch was. Folding lasts for the visit, like folding groups of rows, and saves nothing.
 - A dragged column joins the group of the column it is dropped on, and the group's name lights up first. Dropped on a name, it goes to the end of that stretch. Dropped on a column in no group, or on a blank space, it leaves its group. The blank space above "+" is always there for this.
 - The column menu has the same choice under Property group, for touch and the keyboard.
-- "New group…" is the last choice there. The group is named in place and takes the column. A name already in use means that group. Escape drops the name, and anything else that leaves the field keeps it.
-- Right-click or a long press on a group's name renames or deletes the group. Deleting keeps its columns. The field sits over the name, so no column changes width.
+- "New group…" is the last choice there, under a divider. The group is named in place and takes the column. A name already in use means that group. Escape drops the name, and anything else that leaves the field keeps it.
+- The ⋯ button beside a group's name (on hover or keyboard focus, like a column's), a right-click or a long press renames or deletes the group. Clicking the name still folds it. Deleting keeps its columns. The field sits over the name and stops at the group's right edge, so no column changes width.
 - A new group and the column's move into it are saved one after the other. If someone else has just moved the column, their move stands and the new group is still kept.
 - In a view with its own column order, a drag changes only that view's order. The group belongs to the property, so it changes in every view.
 - The name stays beside the frozen first column while its columns scroll past.
@@ -106,7 +106,7 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - A cell scrolls only while the pointer rests on it (60ms, and only if its value is cut off) or it has focus, and goes back to its start afterwards. On a touch screen every cell of the rows in view scrolls, once the page comes to rest. A browser tracks every scroller on every frame, which made 300 rows of them far slower to scroll.
 - Once a cell reaches its end, the next swipe or wheel turn moves the table. Vertical scrolling always moves the page.
 - Arrow keys scroll the focused cell. Text scrolls with its caret and returns to its start when you leave it.
-- A cut-off cell, name or group name shows its full text in a tooltip after 600ms with the mouse or keyboard focus, one value to a line, up to 320px wide and twelve lines. Typing, pressing, scrolling or opening a menu puts it away. There is none on touch, or when everything fits. One tooltip serves the whole table, and a cell is measured only after that rest.
+- A cut-off cell, name or group name shows its full text in a tooltip after 600ms with the mouse or keyboard focus, one value to a line, up to 320px wide and twelve lines. Typing, pressing, scrolling or opening a menu puts it away; a field that only has focus stops it for its own cell alone. There is none on touch, or when everything fits. One tooltip serves the whole table, and a cell is measured only after that rest.
 - "+" and "Open" stay at the cell's right edge, and values pass beneath them.
 - On touch, a cell's menu opens on the tap, not the press. It used to open under a finger that was starting to scroll.
 - Wrap cells, in View options, brings wrapping back for one view. It is saved as `wrapCells`, an optional field.

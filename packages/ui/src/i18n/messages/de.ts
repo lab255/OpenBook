@@ -3150,11 +3150,12 @@ export const de: PartialMessages = {
       bulkDelete: '{count} Zeilen löschen',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string; propertyGroupOptions: string} : {
         propertyGroup: 'Eigenschaftsgruppe',
         noPropertyGroup: 'Keine Gruppe',
         newPropertyGroup: 'Neue Gruppe …',
         deletePropertyGroup: 'Gruppe löschen, Eigenschaften behalten',
+        propertyGroupOptions: 'Gruppenoptionen',
       }),
       sortAsc: 'Aufsteigend sortieren',
       sortDesc: 'Absteigend sortieren',

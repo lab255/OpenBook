@@ -706,6 +706,7 @@ const PropertyGroupPicker: React.FC<{
         >
           <option value="">{tr('database.columnMenu.noPropertyGroup')}</option>
           {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          <hr />
           <option value={NEW_GROUP_VALUE}>{tr('database.columnMenu.newPropertyGroup')}</option>
         </Select>
       )}

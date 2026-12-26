@@ -3147,11 +3147,12 @@ export const ja: PartialMessages = {
       bulkDelete: '{count}行を削除',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string; propertyGroupOptions: string} : {
         propertyGroup: 'プロパティグループ',
         noPropertyGroup: 'グループなし',
         newPropertyGroup: '新規グループ…',
         deletePropertyGroup: 'グループを削除（プロパティは残す）',
+        propertyGroupOptions: 'グループの設定',
       }),
       sortAsc: '昇順で並べ替え',
       sortDesc: '降順で並べ替え',

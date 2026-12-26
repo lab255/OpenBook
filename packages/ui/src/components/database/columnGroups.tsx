@@ -1,5 +1,5 @@
 import React from 'react';
-import {ChevronRight, Pencil, Trash2} from 'lucide-react';
+import {ChevronRight, MoreHorizontal, Pencil, Trash2} from 'lucide-react';
 import {
   encodeVisiblePropertyIds,
   explicitPropertyIds,
@@ -7,8 +7,10 @@ import {
   type DatabaseSchema,
   type PropertyGroup,
 } from '@book.dev/sdk';
-import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger} from '@/components/ui/context-menu';
-import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
+import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/ui/context-menu';
+import {DropdownMenu, DropdownMenuContent, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
+import {IconButton} from '@/components/ui/icon-button';
+import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 
@@ -99,6 +101,23 @@ export function placeColumn(schema: DatabaseSchema, viewId: string, propertyId: 
   return {...schema, properties: to.map((id) => byId.get(id)!)};
 }
 
+/** What a group's name offers, from its `⋯` button and from a right-click. */
+const GroupNameItems: React.FC<{menu: 'context' | 'dropdown'; onRename: () => void; onDelete: () => void}> = ({menu, onRename, onDelete}) => {
+  const {t} = useTranslation();
+  const C = MENU_COMPONENTS[menu];
+  return (
+    <>
+      <C.Item onSelectAfterClose={onRename}>
+        <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.board.rename')}
+      </C.Item>
+      <C.Separator />
+      <C.Item onSelect={onDelete} className={MENU_DESTRUCTIVE_CLASS}>
+        <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.deletePropertyGroup')}
+      </C.Item>
+    </>
+  );
+};
+
 /** The quiet row of group names above the column names. */
 export const ColumnGroupRow: React.FC<{
   bands: ColumnBand[];
@@ -133,17 +152,18 @@ export const ColumnGroupRow: React.FC<{
       {bands.map(({key, group, span, foldedCount, lastId}) => {
         const target: ColumnTarget = {id: lastId, side: 'after', groupId: group?.id};
         if (!group) return <td key={key} colSpan={span} className={cn('border-l border-border', lit(key) && 'bg-hover')} {...dropProps(key, target)} />;
+        const actions = {onRename: () => setRenaming({key, from: group.name}), onDelete: () => onDelete(group.id)};
         return (
           <ContextMenu key={key}>
             <ContextMenuTrigger asChild>
               <th
                 scope="colgroup"
                 colSpan={span}
-                className={cn('border-l border-border p-0 font-medium', !foldedCount && 'border-b', (lit(key) || joining === group.id) && 'bg-hover text-foreground')}
+                className={cn('group border-l border-border p-0 font-medium', !foldedCount && 'border-b', (lit(key) || joining === group.id) && 'bg-hover text-foreground')}
                 {...dropProps(key, target)}
               >
                 {/* The name stays beside the frozen first column while its columns scroll past. */}
-                <div className="sticky left-[220px] w-fit max-w-full">
+                <div className={cn('sticky left-[220px] flex w-fit max-w-full items-center', renaming?.key === key && '*:[button]:invisible')}>
                   <button
                     ref={(button) => {
                       if (!button || renaming || focusAfterRename.current !== key) return;
@@ -153,18 +173,37 @@ export const ColumnGroupRow: React.FC<{
                     type="button"
                     onClick={() => onToggle(group.id)}
                     aria-expanded={!foldedCount}
-                    className={cn('ob-compact flex h-6 max-w-full items-center gap-1 px-2 transition-colors hover:text-foreground', renaming?.key === key && 'invisible')}
+                    className="ob-compact flex h-6 min-w-0 items-center gap-1 pl-2 pr-1 transition-colors hover:text-foreground"
                   >
                     <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', !foldedCount && 'rotate-90')} aria-hidden />
                     <span className="max-w-40 truncate">{group.name}</span>
                     {foldedCount > 0 && <span className="font-normal tabular-nums">{foldedCount}</span>}
                   </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <IconButton
+                        size="inline"
+                        className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 print:hidden"
+                        aria-label={t('database.columnMenu.propertyGroupOptions')}
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className={MENU_WIDTH_MD}>
+                      <GroupNameItems menu="dropdown" {...actions} />
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   {/* Over the name rather than in its place, so no column changes width. */}
                   {renaming?.key === key && (
                     <input
                       autoFocus
                       defaultValue={renaming.from}
-                      onFocus={(e) => e.currentTarget.select()}
+                      onFocus={(e) => {
+                        const field = e.currentTarget;
+                        field.select();
+                        // It may be wider than the name, but not than the group.
+                        field.style.maxWidth = `${field.closest('th')!.getBoundingClientRect().right - field.getBoundingClientRect().left}px`;
+                      }}
                       onBlur={(e) => {
                         setRenaming(null);
                         const name = e.target.value.trim();
@@ -188,13 +227,7 @@ export const ColumnGroupRow: React.FC<{
               </th>
             </ContextMenuTrigger>
             <ContextMenuContent className={MENU_WIDTH_MD}>
-              <ContextMenuItem onSelectAfterClose={() => setRenaming({key, from: group.name})}>
-                <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.board.rename')}
-              </ContextMenuItem>
-              <ContextMenuSeparator />
-              <ContextMenuItem onSelect={() => onDelete(group.id)} className={MENU_DESTRUCTIVE_CLASS}>
-                <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.deletePropertyGroup')}
-              </ContextMenuItem>
+              <GroupNameItems menu="context" {...actions} />
             </ContextMenuContent>
           </ContextMenu>
         );

@@ -92,8 +92,8 @@
   html.ob-app .ob-db-table tr > :last-child:not([colspan]) { display: none; }
   html.ob-app .ob-db-table tr:has(> td[colspan]) { break-after: avoid; }
   /* A button's text is missing where the headings repeat, so a group's name prints as plain text. */
-  html.ob-app .ob-db-table thead th:has(> button) { padding: 0.25rem 0.5rem; }
-  html.ob-app .ob-db-table thead th > button { display: contents; }
+  html.ob-app .ob-db-table thead th[scope='colgroup'] { padding: 0.25rem 0.5rem; }
+  html.ob-app .ob-db-table thead th[scope='colgroup'] :is(div, button:first-child) { display: contents; }
   html.ob-app .ob-print-group { display: none; }
   html.ob-app .ob-db-table tfoot { display: table-row-group; }
   html.ob-app .ob-db-table :is(th, td) * { font-size: inherit; }

@@ -56,16 +56,32 @@ describe('the full value of a cut-off cell', () => {
     expect(tip()).toBeUndefined();
   });
 
+  const edit = () => {
+    const input = screen.getByRole('textbox');
+    fireEvent.pointerDown(input);
+    act(() => input.focus());
+    return input;
+  };
+
+  it('shows while a field elsewhere only has focus', () => {
+    edit();
+    over('tags');
+    rest();
+    expect(tip()).toBe('Research\nCustomer interviews');
+  });
+
   it.each([
     ['a finger', () => over('tags', 'touch')],
     ['a press, which may start a drag or open a menu', () => {
       over('tags');
       fireEvent.pointerDown(screen.getByText('Research'));
     }],
-    ['a field being edited', () => {
-      const input = screen.getByRole('textbox');
-      fireEvent.pointerDown(input);
-      act(() => input.focus());
+    ['the field being edited', () => {
+      edit();
+      over('notes');
+    }],
+    ['someone typing in another cell', () => {
+      fireEvent.input(edit());
       over('tags');
     }],
   ])('stays away for %s', (_, start) => {

@@ -3900,11 +3900,12 @@ export const en = {
       bulkDelete: 'Delete {count} rows',
     },
     columnMenu: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string} : {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {propertyGroup: string; noPropertyGroup: string; newPropertyGroup: string; deletePropertyGroup: string; propertyGroupOptions: string} : {
         propertyGroup: 'Property group',
         noPropertyGroup: 'No group',
         newPropertyGroup: 'New group…',
         deletePropertyGroup: 'Delete group, keep properties',
+        propertyGroupOptions: 'Group options',
       }),
       sortAsc: 'Sort ascending',
       sortDesc: 'Sort descending',

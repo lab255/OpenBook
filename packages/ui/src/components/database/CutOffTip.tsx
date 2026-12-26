@@ -6,6 +6,9 @@ const REST = 600;
 /** Focus that follows a press this closely came from the press, not from the keyboard. */
 const PRESS = 500;
 
+/** Someone who last typed this recently is still typing. */
+const TYPING = 1500;
+
 /** Everything in a cell that can hide part of its text. A date field always has the room it needs. */
 const TEXT = '.ob-cell-scroll, .truncate, input:not([type="checkbox"], [type^="date"])';
 /** A menu, a panel or a row's hover card. The tooltip itself never has this state. */
@@ -63,6 +66,7 @@ export const CutOffTip: React.FC<{table: React.RefObject<HTMLTableElement | null
     let cell: Element | null = null;
     let target: Element = root;
     let pressedAt = -Infinity;
+    let typedAt = -Infinity;
     let titled: {el: Element; title: string} | null = null;
 
     // Leaves the cell marked as seen, so the tooltip stays away until the pointer or focus moves on.
@@ -79,7 +83,8 @@ export const CutOffTip: React.FC<{table: React.RefObject<HTMLTableElement | null
     };
     const show = (byMouse: boolean): void => {
       if (!cell?.isConnected || document.querySelector(OPEN_PANEL)) return;
-      if (byMouse && root.querySelector('input:not([type="checkbox"]):focus')) return;
+      // The pointer is often left on a cell while someone types, there or in another one.
+      if (performance.now() - typedAt < TYPING || (byMouse && cell.querySelector('input:not([type="checkbox"]):focus'))) return;
       const line = cell.querySelector('.ob-cell-scroll');
       // A button beside a value has a name of its own, and a linked row has its hover card.
       const control = target.closest('button, a, span[aria-haspopup="dialog"]');
@@ -130,6 +135,7 @@ export const CutOffTip: React.FC<{table: React.RefObject<HTMLTableElement | null
         if (!root.contains((e as FocusEvent).relatedTarget as Node | null)) leave();
       }],
       ['keydown', (e) => { if ((e as KeyboardEvent).key !== 'Tab') hide(); }],
+      ['input', () => { typedAt = performance.now(); }],
       ['dragstart', hide],
     ];
     listeners.forEach(([name, run]) => root.addEventListener(name, run, true));
