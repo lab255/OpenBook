@@ -24,6 +24,7 @@ export interface ToastInput {
   /** Optional action rendered as a button (e.g. "Undo"). Dismisses the toast. */
   actionLabel?: string;
   onAction?: () => void;
+  onClose?: () => void;
   /** Auto-dismiss delay; defaults to 7s (toasts with an action deserve slack).
    *  Pass `Infinity` for a persistent toast that only dismisses explicitly
    *  (close button / action) — e.g. "security update ready, restart". */
@@ -53,6 +54,8 @@ export function dismissToast(id: number): void {
   items = items.filter((item) => item.id !== id);
   notify();
 }
+
+export const isToastOpen = (id: number): boolean => items.some((item) => item.id === id);
 
 const arm = (item: ToastItem): void => {
   // Persistent toast: no timer at all (setTimeout would coerce Infinity to 0
@@ -127,7 +130,10 @@ export function ToastHost() {
               {item.actionLabel}
             </button>
           )}
-          <IconButton size="sm" aria-label={t('common.close')} onClick={() => dismissToast(item.id)}>
+          <IconButton size="sm" aria-label={t('common.close')} onClick={() => {
+            if (!__OB_SAFE_EXPORT_VIEWER__) item.onClose?.();
+            return dismissToast(item.id);
+          }}>
             <X className="h-4 w-4" />
           </IconButton>
         </div>

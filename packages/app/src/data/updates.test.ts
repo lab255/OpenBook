@@ -29,6 +29,7 @@ it.each([
   if (major && staged) {
     expect(download).toHaveBeenCalledBefore(beforeInstall);
     expect(beforeInstall).toHaveBeenCalledBefore(install);
+    expect(beforeInstall).toHaveBeenCalledWith(version);
   } else expect(download).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
 });
@@ -41,4 +42,20 @@ it('preserves a completed install if releasing the updater handle fails', async 
   await expect(createDesktopUpdates().downloadAndInstall()).resolves.toBe(true);
   expect(install).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['4.4.0', '4.4.0'],
+  ['3.32.1', null], // not the major that was asked for
+  [null, null],
+] as const)('looks up the offered version without downloading, manifest %s', async (version, offered) => {
+  const download = vi.fn();
+  vi.mocked(check).mockResolvedValue(version && {
+    currentVersion: '3.32.0', version, downloadAndInstall: install, download, install, close,
+  } as unknown as Awaited<ReturnType<typeof check>>);
+  await expect(createDesktopUpdates().offeredVersion(4)).resolves.toBe(offered);
+  expect(check).toHaveBeenCalledWith(expect.objectContaining({headers: {'X-OpenBook-Upgrade-Major': '4'}}));
+  expect(download).not.toHaveBeenCalled();
+  expect(install).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(version ? 1 : 0);
 });

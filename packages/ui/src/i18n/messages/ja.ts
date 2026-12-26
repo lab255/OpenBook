@@ -3,10 +3,19 @@ import type {PartialMessages} from './en';
 export const ja: PartialMessages = {
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     updates: {
+      checking: '確認中…',
       downloading: 'ダウンロード中…',
       installing: 'インストール中…',
       installError: 'インストールできませんでした。もう一度お試しください。',
       upgradeAction: 'OpenBook {major} にアップグレード',
+      upgradeNewer: '選択した OpenBook {major} より新しいバージョンです。代わりにこちらへアップグレードしますか？',
+      upgradeHint: 'アップグレードするとアプリが再起動します。先にバックアップしておくことをおすすめします。',
+      upgradeReady: 'OpenBook {major} の準備ができました',
+      upgradeRestart: '再起動するとアップグレードが完了します。',
+      upgradeError: 'アップグレードできませんでした。もう一度お試しください。',
+      upgradeUnchecked: 'このアップグレードがまだ提供されているか確認できませんでした。接続を確認してから再起動してください。',
+      upgradeReplaced: 'ダウンロード後に、さらに新しいバージョンが公開されました。',
+      upgradeWithdrawn: 'ダウンロードしたバージョンは提供が終了したため、インストールしませんでした。',
       upgradeUnavailable: 'このアップグレードはまだ利用できません。後でもう一度お試しください。',
       majorAvailable: 'OpenBook {major}.x を利用できます',
       restartConfirmTitle: '今すぐ再起動しますか？',

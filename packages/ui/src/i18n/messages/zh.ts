@@ -3,11 +3,20 @@ import type {PartialMessages} from './en';
 export const zh: PartialMessages = {
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     updates: {
+      checking: '正在检查…',
       downloading: '正在下载…',
       installing: '正在安装…',
       installError: '无法安装更新，请重试。',
       upgradeAction: '升级到 OpenBook {major}',
-      upgradeUnavailable: '暂时无法通过更新程序升级，请稍后重试。',
+      upgradeNewer: '此版本比你选择的 OpenBook {major} 更新。要改为升级到此版本吗？',
+      upgradeHint: '升级时应用会重启，建议先备份。',
+      upgradeReady: 'OpenBook {major} 已准备就绪',
+      upgradeRestart: '重启即可完成升级。',
+      upgradeError: '升级失败，请重试。',
+      upgradeUnchecked: '无法确认此升级是否仍然可用。请检查网络连接，然后重启。',
+      upgradeReplaced: '下载之后又发布了更新的版本。',
+      upgradeWithdrawn: '你下载的版本已不再提供，因此未安装。',
+      upgradeUnavailable: '此升级暂不可用，请稍后重试。',
       majorAvailable: 'OpenBook {major}.x 已发布',
       restartConfirmTitle: '立即重启？',
       restartConfirmBody: '部分更改尚未保存，现在重启可能会丢失这些更改。',

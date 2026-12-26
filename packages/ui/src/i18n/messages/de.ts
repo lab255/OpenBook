@@ -3,11 +3,20 @@ import type {PartialMessages} from './en';
 export const de: PartialMessages = {
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
     updates: {
+      checking: 'Wird geprüft…',
       downloading: 'Wird geladen…',
       installing: 'Wird installiert…',
       installError: 'Update konnte nicht installiert werden. Versuche es erneut.',
-      upgradeAction: 'Auf OpenBook {major} aktualisieren',
+      upgradeAction: 'Upgrade auf OpenBook {major}',
+      upgradeNewer: 'Diese Version ist neuer als OpenBook {major}, das du ausgewählt hast. Möchtest du stattdessen dieses Upgrade?',
+      upgradeHint: 'Für das Upgrade startet die App neu. Erstelle am besten vorher eine Sicherung.',
+      upgradeReady: 'OpenBook {major} ist bereit',
+      upgradeRestart: 'Starte neu, um das Upgrade abzuschließen.',
+      upgradeUnchecked: 'Konnte nicht prüfen, ob dieses Upgrade noch angeboten wird. Prüfe deine Verbindung und starte dann neu.',
+      upgradeReplaced: 'Seit dem Download ist eine neuere Version erschienen.',
+      upgradeWithdrawn: 'Die geladene Version wird nicht mehr angeboten und wurde deshalb nicht installiert.',
       upgradeUnavailable: 'Dieses Upgrade ist noch nicht verfügbar. Versuche es später erneut.',
+      upgradeError: 'Das Upgrade ist fehlgeschlagen. Versuche es erneut.',
       majorAvailable: 'OpenBook {major}.x ist verfügbar',
       restartConfirmTitle: 'Jetzt neu starten?',
       restartConfirmBody: 'Einige Änderungen sind noch nicht gespeichert und könnten beim Neustart verloren gehen.',
