@@ -69,14 +69,14 @@ const ChoiceCardsBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           )}
         </button>
       ))}
-      {options.length === 0 && <span className="obe-kit-empty">add options ⚙</span>}
+      {options.length === 0 && <span className="obe-kit-empty">{__OB_SAFE_EXPORT_VIEWER__ ? 'add options ⚙' : t('editor.kit.addOptions')}</span>}
     </div>
   );
 
   const config = (
     <>
       <ConfigToggle
-        label="Multiple selection"
+        label={__OB_SAFE_EXPORT_VIEWER__ ? 'Multiple selection' : t('editor.kit.multipleSelection')}
         hint="Readers can pick more than one card."
         checked={multi}
         disabled={editor.readOnly}
@@ -108,8 +108,8 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
     <textarea
       className="obe-kit-longtext"
       value={value}
-      placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
-      aria-label={`${name} value`}
+      placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
       readOnly={editor.readOnly}
       rows={Math.max(3, value.split('\n').length)}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
@@ -118,11 +118,11 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   );
 
   const config = (
-    <ConfigField label="Placeholder">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : t('editor.kit.placeholder')}>
       <ConfigInput
         value={blockProp<string>(block, 'placeholder') ?? ''}
         readOnly={editor.readOnly}
-        aria-label="Placeholder"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : t('editor.kit.placeholder')}
         onChange={(e) => kitSet(editor, block, 'placeholder', e.target.value)}
       />
     </ConfigField>
@@ -141,7 +141,7 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
 // execCommand, which is enough for an inline-formatting field without pulling
 // in the full block-editor text pipeline.
 
-const FORMATS: Array<{cmd: string; label: string; mark: string}> = [
+const FORMATS: Array<{cmd: 'bold' | 'italic' | 'underline'; label: string; mark: string}> = [
   {cmd: 'bold', label: 'B', mark: 'b'},
   {cmd: 'italic', label: 'I', mark: 'i'},
   {cmd: 'underline', label: 'U', mark: 'u'},
@@ -179,8 +179,8 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
               key={f.cmd}
               type="button"
               className={`obe-kit-richtext-btn obe-kit-richtext-${f.mark}`}
-              aria-label={f.cmd}
-              title={f.cmd}
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? f.cmd : t(`editor.composer.${f.cmd}`)}
+              title={__OB_SAFE_EXPORT_VIEWER__ ? f.cmd : t(`editor.composer.${f.cmd}`)}
               onMouseDown={(e) => {
                 e.preventDefault(); // keep the selection in the editable surface
                 document.execCommand(f.cmd);
@@ -199,8 +199,8 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         suppressContentEditableWarning
         role="textbox"
         aria-multiline
-        aria-label={`${name} value`}
-        data-placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
+        data-placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
         onInput={sync}
         onBlur={sync}
         onKeyDown={(e) => e.stopPropagation()}
@@ -209,11 +209,11 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   );
 
   const config = (
-    <ConfigField label="Placeholder">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : t('editor.kit.placeholder')}>
       <ConfigInput
         value={blockProp<string>(block, 'placeholder') ?? ''}
         readOnly={editor.readOnly}
-        aria-label="Placeholder"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : t('editor.kit.placeholder')}
         onChange={(e) => kitSet(editor, block, 'placeholder', e.target.value)}
       />
     </ConfigField>
@@ -256,28 +256,28 @@ const SearchSelectBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
 
   const summary = multi
     ? selected.length === 0
-      ? 'Select…'
+      ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select'))
       : selected.map((v) => labelOf(options, v)).join(', ')
     : value
       ? labelOf(options, value)
-      : 'Select…';
+      : (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select'));
 
   const config = (
     <>
       <ConfigToggle
-        label="Multiple selection"
+        label={__OB_SAFE_EXPORT_VIEWER__ ? 'Multiple selection' : t('editor.kit.multipleSelection')}
         hint="Publish an array; readers can pick several."
         checked={multi}
         disabled={editor.readOnly}
         onChange={(next) => kitSet(editor, block, 'multi', next || undefined)}
       />
-      <ConfigField label="Dynamic options" hint="Optional — an expression over inputs (a list, an array, or a comma string). Overrides the static list.">
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Dynamic options' : t('editor.kit.dynamicOptions')} hint="Optional — an expression over inputs (a list, an array, or a comma string). Overrides the static list.">
         <ConfigInput
           mono
           value={blockProp<string>(block, 'dynamic') ?? ''}
           readOnly={editor.readOnly}
           spellCheck={false}
-          aria-label="Dynamic options expression"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Dynamic options expression' : t('editor.kit.dynamicOptionsExpression')}
           placeholder="tags  ·  regions.split(',')"
           onChange={(e) => kitSet(editor, block, 'dynamic', e.target.value)}
         />
@@ -330,27 +330,27 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   const config = (
     <>
       <ConfigToggle
-        label="Allow free entry"
+        label={__OB_SAFE_EXPORT_VIEWER__ ? 'Allow free entry' : t('editor.kit.allowFreeEntry')}
         hint="Off → a searchable multi-select over the fixed list below."
         checked={freeEntry}
         disabled={editor.readOnly}
         onChange={(next) => kitSet(editor, block, 'freeEntry', next)}
       />
-      <ConfigField label="Suggestions" hint={freeEntry ? 'Offered as you type; readers can also enter their own.' : 'The fixed list readers choose from.'}>
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Suggestions' : t('editor.kit.suggestions')} hint={freeEntry ? 'Offered as you type; readers can also enter their own.' : 'The fixed list readers choose from.'}>
         <ConfigInput
           value={(options.map((o) => o.value)).join(', ')}
           readOnly
-          aria-label="Suggestions (edit in Options)"
-          placeholder="add suggestions in Options ↓"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Suggestions (edit in Options)' : t('editor.kit.suggestionsEditInOptions')}
+          placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'add suggestions in Options ↓' : t('editor.kit.addSuggestionsInOptions')}
         />
       </ConfigField>
-      <ConfigField label="Dynamic suggestions" hint="Optional — an expression over inputs. Overrides the static list.">
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Dynamic suggestions' : t('editor.kit.dynamicSuggestions')} hint="Optional — an expression over inputs. Overrides the static list.">
         <ConfigInput
           mono
           value={blockProp<string>(block, 'dynamic') ?? ''}
           readOnly={editor.readOnly}
           spellCheck={false}
-          aria-label="Dynamic suggestions expression"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Dynamic suggestions expression' : t('editor.kit.dynamicSuggestionsExpression')}
           placeholder="allTags"
           onChange={(e) => kitSet(editor, block, 'dynamic', e.target.value)}
         />
@@ -363,7 +363,7 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   const control = !freeEntry ? (
     <SearchPicker
       ariaLabel={name}
-      summary={selected.length === 0 ? 'Select…' : selected.map((v) => labelOf(options, v)).join(', ')}
+      summary={selected.length === 0 ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select')) : selected.map((v) => labelOf(options, v)).join(', ')}
       options={options}
       selected={new Set(selected)}
       multi
@@ -376,7 +376,7 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         <span key={tag} className="obe-kit-tag">
           {labelOf(options, tag)}
           {!editor.readOnly && (
-            <button type="button" className="obe-kit-tag-x" aria-label={`Remove ${tag}`} onClick={() => remove(tag)}>
+            <button type="button" className="obe-kit-tag-x" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Remove ${tag}` : t('editor.access.removeTag', {tag})} onClick={() => remove(tag)}>
               <X className="h-3 w-3" />
             </button>
           )}
@@ -387,8 +387,8 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           <input
             className="obe-kit-tag-input"
             value={draft}
-            placeholder={selected.length === 0 ? 'Add a tag…' : '+'}
-            aria-label="Add a tag"
+            placeholder={selected.length === 0 ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Add a tag…' : t('editor.composer.addTag')) : '+'}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add a tag' : t('editor.kit.addATag')}
             list={`obe-tags-${name}`}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -452,7 +452,7 @@ const SearchPicker: React.FC<{
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-0" onKeyDown={(e) => e.stopPropagation()}>
         <Command>
-          <CommandInput placeholder="Search…" aria-label="Search options" />
+          <CommandInput placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Search…' : t('editor.kit.search')} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Search options' : t('editor.kit.searchOptions')} />
           <CommandList>
             <CommandEmpty>{t('common.noOptions')}</CommandEmpty>
             <CommandGroup>

@@ -17,6 +17,17 @@ import {useOptionalData} from '@/data';
 import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
 import {useTranslation} from '@/providers';
 import {DatabaseForm} from './databaseForm';
+import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
+import {saveDatabaseSchema, subscribeSchema} from './saveDatabaseSchema';
+import {useSchemaSaveStatus} from './useSchemaSaveStatus';
+
+function useEmbeddedSave(reference: DatabaseFormReference | null) {
+  const pageId = useContext(MeetingPageContext);
+  return useSchemaSaveStatus(pageId ?? null, reference?.databaseId).trackSave;
+}
+
+// Keep app-only status tracking and schema writes out of both viewer bundles.
+const useFormSave = __OB_SAFE_EXPORT_VIEWER__ ? () => undefined : useEmbeddedSave;
 
 /** The only block-specific state a database-form embed persists. */
 export function databaseFormReferenceFromBlock(block: CustomBlockProps['block']): DatabaseFormReference | null {
@@ -191,6 +202,7 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
   const client = useOptionalData();
   const {t} = useTranslation();
   const reference = databaseFormReferenceFromBlock(block);
+  const trackSave = useFormSave(reference);
   const [database, setDatabase] = useState<StoredDatabase | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -210,6 +222,12 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      const unsubscribe = subscribeSchema(client, (updated, id) => {
+        if (updated && id === reference.databaseId) setDatabase(updated);
+      });
+      return () => { cancelled = true; unsubscribe(); };
+    }
     return () => { cancelled = true; };
   }, [client, reference?.databaseId, reference?.viewId]);
 
@@ -252,6 +270,15 @@ export const DatabaseFormBlock: React.FC<CustomBlockProps> = ({block, editor, pa
           label: trimmed,
           color: SELECT_COLORS[existing.length % SELECT_COLORS.length],
         };
+        if (!__OB_SAFE_EXPORT_VIEWER__) {
+          const updated = await trackSave!(saveDatabaseSchema(client, database, {
+            ...database.schema,
+            properties: database.schema.properties.map((candidate) =>
+              candidate.id === propertyId ? {...candidate, options: [...existing, option]} : candidate),
+          })).catch(() => null);
+          if (!updated) return null;
+          return option;
+        }
         const updated = await client.updateDatabase(reference.databaseId, {
           schema: {
             ...database.schema,

@@ -16,6 +16,8 @@ export const CRUMB_WIDE = 'hidden @md:flex';
  *  is only spoken there, and a problem shows as an icon. The messages for a trashed
  *  page and a conflict are long, so they need a wider header than the rest. */
 export const HEADER_BAR = '@container/header';
+/** The page's own header also has a title, which needs room with a mouse too. */
+export const PAGE_HEADER_BAR = '[container:header_page-header/inline-size]';
 export const SAVE_STATUS = {
   short: '@max-lg/header:sr-only',
   shortIcon: 'hidden @max-lg/header:inline-flex',
@@ -29,10 +31,17 @@ export const SAVE_STATUS = {
 /** In a narrow header a problem takes Present's place and the globe takes Share's, so
  *  neither pushes the title or moves a button. */
 export const HEADER_GIVES_WAY = '@max-lg/header:hidden';
-/** On touch those buttons are 36px and leave the title no room, so a narrow header keeps
- *  only the sidebar button, Back, the title and "…". The rest are in "…". */
-export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden';
-export const HEADER_TITLE = 'pointer-coarse:@max-lg/header:max-w-none';
+/** A narrow header keeps only the sidebar button, Back, the title and "…"; the rest are
+ *  in "…". A container is measured inside its padding, so with a mouse 27rem is a 448px
+ *  header. That keeps a page whole beside a split at 1280px (457px, or 479px, by where the
+ *  split was opened) and beside the docked sidebar in any window. On touch, where buttons
+ *  are 36px, it is 32rem. A split pane's header has no title, so it folds only on touch. */
+export const HEADER_FOLDS_ON_TOUCH = 'pointer-coarse:@max-lg/header:hidden';
+export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden @max-[27rem]/page-header:hidden';
+/** The title's limit goes on its bar and is inherited. Set on the title itself, inside
+ *  the bar's own container, Chromium keeps the old one while the window is resized. */
+export const HEADER_TITLE_ROOM = '[--title-max:200px] pointer-coarse:@max-lg/header:[--title-max:none] @max-[27rem]/page-header:[--title-max:none]';
+export const HEADER_TITLE = 'max-w-(--title-max)';
 export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
 /** The rows that replace a menu's contents fade in. */
@@ -60,3 +69,27 @@ export const TOOLBAR = {
   optionsIcon: 'sm:@max-lg/dbbar:hidden',
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
+
+/** In a narrow window the side pane covers the page instead of squeezing it. The page keeps its
+ *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */
+export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible';
+export const PANE_COVERS =
+  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden!';
+export const PANE_DIVIDER = 'max-md:hidden';
+/** Long names, as in German, fit whole on the smallest phone. */
+export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
+export const PANE_TILE = 'max-sm:px-1';
+export const PANE_TILE_NAME = 'max-sm:gap-1';
+
+/** Below the width that docks the sidebar, its lists share one scroll area, so a short
+ *  screen isn't split between three. Wider sidebars keep the page tree's own. */
+export const SIDEBAR_SCROLL = 'max-md:min-h-0 max-md:flex-1 max-md:overflow-y-auto md:contents';
+export const SIDEBAR_SHELF = 'max-md:max-h-none max-md:overflow-visible max-md:pb-0';
+export const SIDEBAR_PAGES = 'max-md:overflow-visible max-md:border-t-0';
+export const SIDEBAR_TREE = 'max-md:h-auto!';
+/** Touch has no hover to reveal the star, and unseen it would still take taps. A long press
+ *  offers the same action. */
+export const FAVORITE_REMOVE = 'pointer-coarse:hidden';
+
+/** Settings: on a phone the upgrade button has a row of its own, whatever its label. */
+export const UPGRADE_ROW = 'flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4';

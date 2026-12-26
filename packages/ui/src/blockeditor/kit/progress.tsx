@@ -4,6 +4,7 @@ import {blockId, blockProp} from '../model';
 import type {CustomBlockProps} from '../registry';
 import {useCachedEval} from './useCachedEval';
 import {appendVar, ConfigField, ConfigInput, KitFrame, kitSet, KitInlineText, ScopeHints} from './KitFrame';
+import {t as translate} from '@/i18n';
 
 /**
  * Progress bar — a DISPLAY block computed from an expression over the page's
@@ -38,9 +39,9 @@ const ProgressBarBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           <KitInlineText
             className="obe-kit-progress-label"
             value={label}
-            placeholder="Progress"
+            placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Progress' : translate('editor.kit.progress')}
             readOnly={editor.readOnly}
-            ariaLabel="Progress label"
+            ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Progress label' : translate('editor.kit.progressLabel')}
             onCommit={(v) => set(editor, block, 'label', v)}
           />
           <span className="obe-kit-progress-value" data-error={error ? true : undefined}>{readout}</span>
@@ -51,41 +52,41 @@ const ProgressBarBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       </>}
       config={
         <div className="flex flex-col gap-3">
-          <ConfigField label="Label">
-            <ConfigInput value={label} readOnly={editor.readOnly} aria-label="Progress label" onChange={(e) => set(editor, block, 'label', e.target.value)} />
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Label' : translate('editor.kit.label')}>
+            <ConfigInput value={label} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Progress label' : translate('editor.kit.progressLabel')} onChange={(e) => set(editor, block, 'label', e.target.value)} />
           </ConfigField>
-          <ConfigField label="Value" hint="An expression over inputs — e.g. a tab/accordion completion (setup.ratio).">
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Value' : translate('editor.kit.value')} hint="An expression over inputs — e.g. a tab/accordion completion (setup.ratio).">
             <ConfigInput
               mono
               value={source}
               readOnly={editor.readOnly}
               spellCheck={false}
-              aria-label="Progress expression"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Progress expression' : translate('editor.kit.progressExpression')}
               placeholder="setup.ratio  ·  done / total  ·  score"
               onChange={(e) => set(editor, block, 'source', e.target.value)}
             />
             <ScopeHints editor={editor} onPick={(name) => set(editor, block, 'source', appendVar(source, name))} />
           </ConfigField>
           <div className="flex gap-2">
-            <ConfigField label="Max">
+            <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Max' : translate('editor.kit.max')}>
               <ConfigInput
                 inputMode="decimal"
                 value={blockProp<number>(block, 'max') ?? 100}
                 readOnly={editor.readOnly}
-                aria-label="Max"
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Max' : translate('editor.kit.max')}
                 onChange={(e) => Number.isFinite(Number(e.target.value)) && set(editor, block, 'max', Number(e.target.value))}
               />
             </ConfigField>
-            <ConfigField label="Format">
+            <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Format' : translate('editor.kit.format')}>
               <Select unstyled
                 className="w-full rounded-md border border-border bg-card px-2 py-1 text-sm"
                 value={format}
                 disabled={editor.readOnly}
-                aria-label="Format"
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Format' : translate('editor.kit.format')}
                 onChange={(e) => set(editor, block, 'format', e.target.value)}
               >
-                <option value="percent">percent</option>
-                <option value="fraction">fraction</option>
+                <option value="percent">{__OB_SAFE_EXPORT_VIEWER__ ? 'percent' : translate('editor.kit.percent')}</option>
+                <option value="fraction">{__OB_SAFE_EXPORT_VIEWER__ ? 'fraction' : translate('editor.kit.fraction')}</option>
               </Select>
             </ConfigField>
           </div>

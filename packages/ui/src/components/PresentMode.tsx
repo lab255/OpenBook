@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {RecordingBubble} from './MeetingSessionHost';
 import {useCanWrite} from '@/lib/useCanWrite';
 import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
@@ -34,12 +35,12 @@ export default function PresentMode() {
     <DialogPrimitive.Root open={open} onOpenChange={(o) => !o && close()}>
       <DialogPortal>
         <DialogPrimitive.Content
-          aria-label="Present"
+          aria-label={t('page.present')}
           onContextMenu={suppressContextMenu}
           className="fixed inset-0 z-50 outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >
-          <DialogPrimitive.Title className="sr-only">Present</DialogPrimitive.Title>
-          <DialogPrimitive.Description className="sr-only">Slide presentation of the page</DialogPrimitive.Description>
+          <DialogPrimitive.Title className="sr-only">{t('page.present')}</DialogPrimitive.Title>
+          <DialogPrimitive.Description className="sr-only">{t('workspace.slides')}</DialogPrimitive.Description>
           {open && <Deck pageId={pageId} mode={mode} onClose={close} onSetMode={setMode} />}
           {open && <RecordingBubble canWrite={canWrite} presenting />}
         </DialogPrimitive.Content>
@@ -115,7 +116,7 @@ const Deck: React.FC<{
   if (!doc) {
     return (
       <div className="ob-present grid h-full place-items-center text-muted-foreground">
-        Open the page to present it.
+        {t('workspace.open')}
       </div>
     );
   }
@@ -149,11 +150,11 @@ const Deck: React.FC<{
 
   const controls = (
     <div className="ob-present-controls">
-      <button type="button" aria-label="Previous slide" disabled={i === 0} onClick={() => go(-1)}>
+      <button type="button" aria-label={t('workspace.previous')} disabled={i === 0} onClick={() => go(-1)}>
         <ChevronLeft className="h-5 w-5" />
       </button>
       {counter}
-      <button type="button" aria-label="Next slide" disabled={i >= count - 1} onClick={() => go(1)}>
+      <button type="button" aria-label={t('workspace.nextSlide')} disabled={i >= count - 1} onClick={() => go(1)}>
         <ChevronRight className="h-5 w-5" />
       </button>
     </div>
@@ -164,13 +165,13 @@ const Deck: React.FC<{
       <button
         type="button"
         className="ob-present-modebtn"
-        aria-label={mode === 'fullscreen' ? 'Presenter view' : 'Full screen'}
-        title={mode === 'fullscreen' ? 'Presenter view' : 'Full screen'}
+        aria-label={mode === 'fullscreen' ? t('page.presentPresenter') : t('page.presentFull')}
+        title={mode === 'fullscreen' ? t('page.presentPresenter') : t('page.presentFull')}
         onClick={() => onSetMode(mode === 'fullscreen' ? 'presenter' : 'fullscreen')}
       >
         {mode === 'fullscreen' ? <Monitor className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
       </button>
-      <button type="button" className="ob-present-modebtn" aria-label="Exit present" title="Exit (Esc)" onClick={onClose}>
+      <button type="button" className="ob-present-modebtn" aria-label={t('workspace.exit')} title={t('workspace.escape')} onClick={onClose}>
         <X className="h-4 w-4" />
       </button>
     </div>
@@ -187,7 +188,7 @@ const Deck: React.FC<{
           {topbar}
           <PresenterClock />
           <section className="ob-present-next">
-            <h2>Next</h2>
+            <h2>{t('workspace.next')}</h2>
             {next ? (
               <div className="ob-present-next-frame">
                 <div className="ob-present-next-scale">
@@ -195,15 +196,15 @@ const Deck: React.FC<{
                 </div>
               </div>
             ) : (
-              <p className="ob-present-empty">End of deck</p>
+              <p className="ob-present-empty">{t('workspace.end')}</p>
             )}
           </section>
           <section className="ob-present-notes-panel">
-            <h2>Speaker notes</h2>
+            <h2>{t('workspace.notes')}</h2>
             {slide && slide.notes.length > 0 ? (
               <PresentBlocks doc={doc} blocks={slide.notes} />
             ) : (
-              <p className="ob-present-empty">No notes for this slide</p>
+              <p className="ob-present-empty">{t('workspace.empty')}</p>
             )}
           </section>
         </aside>
@@ -241,7 +242,7 @@ const PresenterClock: React.FC = () => {
   const mm = String(Math.floor(secs / 60)).padStart(2, '0');
   const ss = String(secs % 60).padStart(2, '0');
   return (
-    <div className="ob-present-timer" aria-label="Elapsed time">
+    <div className="ob-present-timer" aria-label={t('workspace.elapsed')}>
       {mm}:{ss}
     </div>
   );

@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
-import {render, cleanup, act, screen} from '@testing-library/react';
+import {render, cleanup, act, screen, fireEvent} from '@testing-library/react';
 import type {UpdateCheckResult, UpdatesPlatform, PlatformCapabilities} from '../../providers/PlatformCapabilitiesProvider';
 import {PlatformCapabilitiesProvider} from '../../providers/PlatformCapabilitiesProvider';
 import {ConfirmProvider} from '../../providers/ConfirmProvider';
@@ -7,12 +7,15 @@ import {I18nProvider} from '../../providers/I18nProvider';
 import {UPDATE_PREFERENCE_KEYS} from '../../lib/updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY, MAJOR_ANNOUNCED_KEY} from '../../lib/updateScheduler';
 import {resetUpdateRunnerForTests} from '../../lib/updateRunner';
+import {resetMajorUpgradeForTests} from '../../lib/majorUpgrade';
+import {setPageSaveStatus} from '../../lib/pageSaveStatus';
 import UpdateScheduler from '../UpdateScheduler';
+import {UpdatesSection} from '../settings/UpdatesSection';
 import {showToast} from '../ui/toast';
 
 // The scheduler's observable output is toasts; mock the singleton so tests
 // assert calls instead of DOM (ToastHost isn't mounted here).
-vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1)}));
+vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1), dismissToast: vi.fn(), isToastOpen: vi.fn(() => false)}));
 
 const showToastMock = vi.mocked(showToast);
 
@@ -56,6 +59,7 @@ function makePlatform(result: UpdateCheckResult): UpdatesPlatform & {
     getAppVersion: async () => '1.69.1',
     checkForUpdate: check,
     downloadAndInstall: install,
+    offeredVersion: async (major) => `${major}.3.0`,
     relaunch: relaunched,
     check,
     install,
@@ -63,13 +67,13 @@ function makePlatform(result: UpdateCheckResult): UpdatesPlatform & {
   };
 }
 
-function mount(updates: UpdatesPlatform | undefined) {
+function mount(updates: UpdatesPlatform | undefined, content = <UpdateScheduler />) {
   const platform: PlatformCapabilities = updates ? {updates} : {};
   return render(
     <I18nProvider>
       <PlatformCapabilitiesProvider value={platform}>
         <ConfirmProvider>
-          <UpdateScheduler />
+          {content}
         </ConfirmProvider>
       </PlatformCapabilitiesProvider>
     </I18nProvider>,
@@ -87,6 +91,7 @@ const flush = async (): Promise<void> => {
 beforeEach(() => {
   localStorage.clear();
   resetUpdateRunnerForTests();
+  resetMajorUpgradeForTests();
   showToastMock.mockClear();
 });
 
@@ -96,6 +101,14 @@ afterEach(() => {
 });
 
 describe('UpdateScheduler host', () => {
+  it('leaves the shared check time untouched when another window owns the scheduler', async () => {
+    const platform = makePlatform(PLAIN_UPDATE);
+    mount({...platform, backgroundChecks: false});
+    await flush();
+    expect(platform.check).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).toBeNull();
+  });
+
   it('runs a launch check when never attempted and installs + toasts a plain update', async () => {
     const platform = makePlatform(PLAIN_UPDATE);
     mount(platform);
@@ -188,6 +201,21 @@ describe('UpdateScheduler host', () => {
     // reads this to show "2.x is available" for anyone who missed the toast.
     expect(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)).toBe('2.3.0');
 
+    const toast = showToastMock.mock.calls[0][0];
+    expect(toast.actionLabel).toBe('Upgrade to OpenBook 2');
+    act(() => toast.onAction!());
+    await flush();
+    expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
+    // The download may end while someone is working, so it asks and stays up.
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    const ready = showToastMock.mock.lastCall![0];
+    expect(ready).toMatchObject({message: 'OpenBook 2 is ready', actionLabel: 'Restart', durationMs: Infinity});
+    act(() => ready.onAction!());
+    await flush();
+    expect(platform.relaunched).toHaveBeenCalledTimes(1);
+
+    expect(platform.check).toHaveBeenCalledTimes(2); // launch and explicit refresh
+
     // A later stale-again check sees the same major: no second announcement.
     cleanup();
     resetUpdateRunnerForTests();
@@ -195,8 +223,58 @@ describe('UpdateScheduler host', () => {
     showToastMock.mockClear();
     mount(platform);
     await flush();
-    expect(platform.check).toHaveBeenCalledTimes(2);
+    expect(platform.check).toHaveBeenCalledTimes(3);
     expect(showToastMock).not.toHaveBeenCalled();
+  });
+
+  it('Settings requests the displayed major and explains an unavailable upgrade without restarting', async () => {
+    localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
+    const platform = makePlatform(NEW_MAJOR);
+    platform.install.mockResolvedValue(false);
+    mount(platform, <UpdatesSection />);
+    await flush();
+    expect(platform.install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2'}));
+    await flush();
+    expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    expect(screen.getByTestId('install-note').textContent).toContain('isn’t available');
+  });
+
+  it('Settings installs only after Restart, and keeps it when unsaved work declines it', async () => {
+    localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
+    const platform = makePlatform(NEW_MAJOR);
+    const installed = vi.fn();
+    platform.install.mockImplementation(async (upgrade: {beforeInstall: (version: string) => Promise<void>}) => {
+      await upgrade.beforeInstall('2.3.0');
+      installed();
+      return true;
+    });
+    const press = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', {name}));
+      await flush();
+    };
+    setPageSaveStatus('editing', 'save failed');
+    try {
+      const view = mount(platform, <UpdatesSection />);
+      await flush();
+      await press('Upgrade to OpenBook 2');
+      expect(screen.getByText('Restart to finish the upgrade.')).toBeTruthy();
+      await press('Restart');
+      expect(screen.getByRole('dialog', {name: 'Restart now?'})).toBeTruthy();
+      await press('Cancel');
+      expect(installed).not.toHaveBeenCalled();
+      // Still there after Settings closes and opens again.
+      view.unmount();
+      mount(platform, <UpdatesSection />);
+      await flush();
+      setPageSaveStatus('editing', null);
+      await press('Restart');
+      expect(installed).toHaveBeenCalledOnce();
+      expect(platform.relaunched).toHaveBeenCalledOnce();
+    } finally {
+      setPageSaveStatus('editing', null);
+    }
   });
 
   it('a background check error is silent (no toast), attempt stamped', async () => {
@@ -206,6 +284,24 @@ describe('UpdateScheduler host', () => {
     expect(platform.check).toHaveBeenCalledTimes(1);
     expect(showToastMock).not.toHaveBeenCalled();
     expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).not.toBeNull();
+  });
+
+  it.each([PLAIN_UPDATE, NEW_MAJOR])('offers a retry when settings could not be saved (%#)', async (offer) => {
+    const platform = makePlatform(offer);
+    platform.install.mockRejectedValueOnce(new Error('OPENBOOK_SETTINGS_SAVE_FAILED'));
+    mount(platform);
+    await flush();
+    if (offer === NEW_MAJOR) {
+      act(() => showToastMock.mock.lastCall![0].onAction!());
+      await flush();
+    }
+    const retry = showToastMock.mock.lastCall![0];
+    expect(retry.message).toContain('couldn’t save your settings');
+    expect(retry.actionLabel).toBe('Retry');
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    act(() => retry.onAction!());
+    await flush();
+    expect(platform.install).toHaveBeenCalledTimes(2);
   });
 
   it('a failed download is silent — no "ready" toast', async () => {

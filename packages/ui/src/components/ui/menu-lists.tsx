@@ -86,7 +86,9 @@ interface Lists {
 export const MenuListsContext = /* @__PURE__ */ React.createContext<Lists | null>(null);
 
 /** Wraps a menu's rows. They stay mounted, only hidden, while one of their lists is shown.
- *  `always` is for a layout that has no room whatever the window's width. */
+ *  `always` is for a layout that has no room whatever the window's width.
+ *  The rows get a wrapper here, so a menu that lays its items out as a grid on its own
+ *  content would drop to one column on phones; put the grid on an element inside it. */
 export function MenuLists({always, children}: {always?: boolean; children: React.ReactNode}) {
   const [narrow] = React.useState(noRoomBeside);
   const [path, setPath] = React.useState<string[]>([]);

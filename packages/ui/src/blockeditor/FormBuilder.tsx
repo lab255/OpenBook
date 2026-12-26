@@ -1,3 +1,4 @@
+import {saveDatabaseSchema, subscribeSchema} from '@/components/database/saveDatabaseSchema';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -134,12 +135,18 @@ export async function createPlannedFormColumns(
   const plan = planColumnCreation(schema, latest.schema)
     .filter(({field}) => selectedFieldIds.has(field.id));
   if (plan.length === 0) return {schema, database: latest};
-  const updated = await client.updateDatabase(latest.id, {
-    schema: {
+  // Keep the offline viewer's compiled path unchanged.
+  const updated = __OB_SAFE_EXPORT_VIEWER__
+    ? await client.updateDatabase(latest.id, {
+      schema: {
+        ...latest.schema,
+        properties: [...latest.schema.properties, ...plan.map(({proposedProperty}) => proposedProperty)],
+      },
+    })
+    : await saveDatabaseSchema(client, latest, {
       ...latest.schema,
       properties: [...latest.schema.properties, ...plan.map(({proposedProperty}) => proposedProperty)],
-    },
-  });
+    });
   const columnByField = new Map(plan.map(({field, proposedProperty}) => [field.id, proposedProperty.id]));
   return {
     database: updated,
@@ -172,6 +179,12 @@ function useBoundDatabase(databaseId: string | undefined): {
       .catch(() => {
         if (!cancelled) setDatabase(null);
       });
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      const unsubscribe = subscribeSchema(client, (updated, id) => {
+        if (updated && id === databaseId) setDatabase(updated);
+      });
+      return () => { cancelled = true; unsubscribe(); };
+    }
     return () => { cancelled = true; };
   }, [client, databaseId]);
   return {database, setDatabase};

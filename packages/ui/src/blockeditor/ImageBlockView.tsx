@@ -218,7 +218,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
 
   const ingestFile = async (file: File | null | undefined): Promise<void> => {
     if (!isImageFile(file)) {
-      setNotice({message: 'That file isn’t an image.', soft: false});
+      setNotice({message: (__OB_SAFE_EXPORT_VIEWER__ ? 'That file isn’t an image.' : t('editor.edit.thatFileIsnTAnImage')), soft: false});
       return;
     }
     const res = await imageBlockFromFile(file, getPageIdForDoc(editor.doc) ?? undefined);
@@ -313,9 +313,9 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
   if (loading) {
     return (
       <figure className="obe-image obe-image-empty" contentEditable={false} data-block-image={id}>
-        <div className="obe-image-placeholder obe-image-placeholder-static" aria-label={alt || 'Loading image'} aria-busy>
+        <div className="obe-image-placeholder obe-image-placeholder-static" aria-label={alt || (__OB_SAFE_EXPORT_VIEWER__ ? 'Loading image' : t('editor.edit.loadingImageHint'))} aria-busy>
           <Loader2 className="obe-image-placeholder-icon animate-spin" aria-hidden />
-          <span>Loading image…</span>
+          <span>{__OB_SAFE_EXPORT_VIEWER__ ? 'Loading image…' : t('editor.edit.loadingImage')}</span>
         </div>
         {caption && <figcaption className="obe-image-caption" style={{width: width ?? '100%'}}>{caption}</figcaption>}
       </figure>
@@ -328,9 +328,9 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
     if (readOnly) {
       return (
         <figure className="obe-image obe-image-empty" contentEditable={false} data-block-image={id}>
-          <div className="obe-image-placeholder obe-image-placeholder-static" aria-label={alt || 'Image'}>
+          <div className="obe-image-placeholder obe-image-placeholder-static" aria-label={alt || (__OB_SAFE_EXPORT_VIEWER__ ? 'Image' : t('editor.edit.image'))}>
             <ImageOff className="obe-image-placeholder-icon" aria-hidden />
-            <span>{broken ? 'Image unavailable' : 'Image'}</span>
+            <span>{broken ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Image unavailable' : t('editor.edit.imageUnavailable')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Image' : t('editor.edit.image'))}</span>
           </div>
           {caption && <figcaption className="obe-image-caption" style={{width: width ?? '100%'}}>{caption}</figcaption>}
         </figure>
@@ -341,12 +341,12 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
         <button
           type="button"
           className="obe-image-placeholder"
-          aria-label={broken ? 'Image failed to load — choose another' : 'Upload an image'}
+          aria-label={broken ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Image failed to load — choose another' : t('editor.edit.imageFailedToLoadChooseAnother')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Upload an image' : t('editor.edit.uploadAnImage'))}
           onClick={pickFile}
         >
           {broken ? <ImageOff className="obe-image-placeholder-icon" aria-hidden /> : <ImagePlus className="obe-image-placeholder-icon" aria-hidden />}
-          <span className="obe-image-placeholder-title">{broken ? 'Image failed to load' : 'Add an image'}</span>
-          <span className="obe-image-placeholder-hint">Click to upload, or paste / drop an image</span>
+          <span className="obe-image-placeholder-title">{broken ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Image failed to load' : t('editor.edit.imageFailedToLoad')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Add an image' : t('editor.edit.addAnImage'))}</span>
+          <span className="obe-image-placeholder-hint">{__OB_SAFE_EXPORT_VIEWER__ ? 'Click to upload, or paste / drop an image' : t('editor.edit.clickToUploadOrPasteDrop')}</span>
         </button>
         {noticeEl}
         {__OB_SAFE_EXPORT_VIEWER__ ? (<input
@@ -354,7 +354,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           type="file"
           accept="image/*"
           className="obe-sr-only"
-          aria-label="Choose an image file"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose an image file' : t('editor.edit.chooseAnImageFile')}
           onChange={onFileInput}
         />) : (<input
           key="image-file"
@@ -362,7 +362,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           type="file"
           accept="image/*"
           className="obe-sr-only"
-          aria-label="Choose an image file"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose an image file' : t('editor.edit.chooseAnImageFile')}
           onChange={onFileInput}
         />)}
         {caption && <figcaption className="obe-image-caption" style={{width: width ?? '100%'}}>{caption}</figcaption>}
@@ -479,7 +479,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="obe-media-btn" data-chrome="author" aria-label="Image actions" title="Image actions"><MoreHorizontal className="h-3.5 w-3.5" /></button>
+                <button type="button" className="obe-media-btn" data-chrome="author" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Image actions' : t('editor.edit.imageActions')} title={__OB_SAFE_EXPORT_VIEWER__ ? 'Image actions' : t('editor.edit.imageActions')}><MoreHorizontal className="h-3.5 w-3.5" /></button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className={MENU_WIDTH_MD} onCloseAutoFocus={(e) => { if (altEditing) e.preventDefault(); }}>{menuItems(true)}</DropdownMenuContent>
             </DropdownMenu>
@@ -487,8 +487,8 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
         </div>
         {!readOnly && (['left', 'right'] as const).map((edge) => (
           <button key={edge} type="button" className="obe-image-resize" data-edge={edge}
-            aria-label={edge === 'right' ? 'Resize image' : 'Resize image from left'}
-            title="Drag to resize" onPointerDown={onResizeDown} />
+            aria-label={edge === 'right' ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Resize image' : t('editor.edit.resizeImage')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Resize image from left' : t('editor.edit.resizeImageFromLeft'))}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? 'Drag to resize' : t('editor.edit.dragToResize')} onPointerDown={onResizeDown} />
         ))}
       </div>
       {!readOnly && altEditing && (
@@ -496,8 +496,8 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           ref={__OB_SAFE_EXPORT_VIEWER__ ? altRef : focusAltInput}
           className="obe-image-alt"
           value={alt}
-          placeholder="Alt text (describe the image for accessibility)"
-          aria-label="Alt text"
+          placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Alt text (describe the image for accessibility)' : t('editor.edit.altTextDescribeTheImageFor')}
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Alt text' : t('editor.edit.altText')}
           spellCheck
           onBlur={() => setAltEditing(false)}
           onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
@@ -511,8 +511,8 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           className="obe-image-caption obe-image-caption-input"
           style={{width: width ?? '100%'}}
           value={caption}
-          placeholder="Add a caption…"
-          aria-label="Image caption"
+          placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Add a caption…' : t('editor.edit.addACaption')}
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Image caption' : t('editor.edit.imageCaption')}
           spellCheck
           onChange={(e) => set('caption', e.target.value || undefined)}
         />
@@ -523,7 +523,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           type="file"
           accept="image/*"
           className="obe-sr-only"
-          aria-label="Choose an image file"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose an image file' : t('editor.edit.chooseAnImageFile')}
           onChange={onFileInput}
         />) : (<input
           key="image-file"
@@ -531,7 +531,7 @@ export const ImageBlockView: React.FC<{block: BlockMap; editor: BlockEditorContr
           type="file"
           accept="image/*"
           className="obe-sr-only"
-          aria-label="Choose an image file"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose an image file' : t('editor.edit.chooseAnImageFile')}
           onChange={onFileInput}
         />)
       )}

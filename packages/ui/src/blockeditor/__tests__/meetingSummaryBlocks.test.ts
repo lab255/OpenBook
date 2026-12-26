@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {setLocale} from '@/i18n';
 import * as Y from 'yjs';
 import {describe, expect, it} from 'vitest';

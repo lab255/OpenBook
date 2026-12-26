@@ -8,6 +8,9 @@ import {
   type DatabaseView,
   type StoredDatabase,
 } from '@book.dev/sdk';
+import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
+import {SCHEMA_SAVE_TIMEOUT_MS} from '../saveDatabaseSchema';
+import {anyPageSavePending, pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {useDatabase} from '../useDatabase';
 
 const {client} = vi.hoisted(() => ({
@@ -92,6 +95,56 @@ describe('property groups across open row and table panels', () => {
     });
   });
 
+  it.each(['independent', 'same field', 'deleted', 'second conflict'])('handles concurrent edits (%s)', async (scenario) => {
+    const group = {id: 'g', name: 'Details'};
+    stored = {...database, rev: 1, schema: {...database.schema, propertyGroups: [group]}};
+    const {result} = await loadDatabase();
+    const race = async () => {
+      const propertyGroups = scenario === 'deleted' ? [] : [{...group, name: 'Shared'}];
+      stored = {...stored, rev: stored.rev! + 1, schema: {...stored.schema, propertyGroups}};
+      throw {status: 409, details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}};
+    };
+    client.updateDatabase.mockImplementationOnce(race);
+    if (scenario === 'second conflict') client.updateDatabase.mockImplementationOnce(race);
+
+    const add = scenario === 'independent' || scenario === 'second conflict';
+    if (add) await act(() => result.current.addProperty({name: 'Estimate', type: 'number', groupId: group.id}));
+    else await act(() => result.current.updatePropertyGroup(group.id, {name: 'Mine'}));
+
+    const patches = client.updateDatabase.mock.calls.map(([, patch]) => patch);
+    expect(patches.map((patch) => patch.expectedRev)).toEqual(add ? [1, 2] : [1]);
+    if (add) expect(patches[1].schema.properties[2].id).toBe(patches[0].schema.properties[2].id);
+    expect(result.current.database).toEqual(stored);
+    expect(stored.schema.propertyGroups?.[0]?.name).toBe(scenario === 'deleted' ? undefined : 'Shared');
+    expect(stored.schema.properties.length).toBe(scenario === 'independent' ? 3 : 2);
+    expect(pageSaveStatus('page-1')).toBe(scenario === 'independent' ? 'saved' : 'save failed');
+  });
+
+  it('isolates a late unverified failure when the inline database changes', async () => {
+    const other = {...database, id: 'other', pageId: 'other-host'};
+    client.getDatabase.mockImplementation(async (id) => id === other.id ? other : database);
+    const {result, rerender} = renderHook((id) => useDatabase('page-1', id), {initialProps: database.id});
+    await waitFor(() => expect(result.current.database).toEqual(database));
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      let save!: Promise<string | undefined>;
+      await act(async () => { save = result.current.addPropertyGroup('Old'); });
+      await act(async () => rerender(other.id));
+      expect(result.current.database).toEqual(other);
+      client.getDatabase.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(result.current.database).toEqual(other);
+      expect(pageSaveStatus('page-1')).toBe('idle');
+      expect(anyPageSavePending()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['reorder', 'add'])('keeps the row panel grouping on table %s', async (edit) => {
     const table = await loadDatabase();
     const row = await loadDatabase();
@@ -110,6 +163,26 @@ describe('property groups across open row and table panels', () => {
       ? ['Owner', 'Status'] : ['Status', 'Owner', 'Estimate']);
   });
 
+  it('moves a column into a group while someone else changes the same column and view', async () => {
+    stored = {...database, rev: 1, schema: {...database.schema, properties: [{...source, groupId: 'g'}, tail], propertyGroups: [{id: 'g', name: 'Details'}]}};
+    const {result} = await loadDatabase();
+    client.updateDatabase.mockImplementationOnce(async () => {
+      const {properties, views} = stored.schema;
+      stored = {...stored, rev: 2, schema: {
+        ...stored.schema,
+        properties: properties.map((p) => (p.id === tail.id ? {...p, name: 'Lead'} : p)),
+        views: views.map((v) => (v.id === pinnedView.id ? {...v, wrapCells: true} : v)),
+      }};
+      throw {status: 409, details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}};
+    });
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'before', groupId: 'g'}));
+    expect(stored.schema.properties).toEqual([{...source, groupId: 'g'}, {...tail, name: 'Lead', groupId: 'g'}]);
+    expect(stored.schema.views[0]).toEqual({...pinnedView, wrapCells: true, visiblePropertyIds: [tail.id, source.id]});
+    await act(() => result.current.placeColumn(pinnedView.id, tail.id, {id: source.id, side: 'after'}));
+    expect(stored.schema.properties[1]).toEqual({...tail, name: 'Lead'});
+    expect(stored.schema.properties[0].groupId).toBe('g');
+  });
+
   it('keeps both edits when adding inside a group and changing a view at the same time', async () => {
     stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Details'}]}};
     const table = await loadDatabase();
@@ -122,6 +195,232 @@ describe('property groups across open row and table panels', () => {
     });
     expect(stored.schema.views[0].name).toBe('Renamed');
     expect(stored.schema.properties[2]).toMatchObject({name: 'Estimate', groupId: 'g'});
+  });
+
+  it.each(['hide first', 'add first', 'initially unpinned'])('merges column visibility across panels (%s)', async (order) => {
+    if (order === 'initially unpinned') {
+      stored = {...database, schema: {...database.schema, views: [{...pinnedView, visiblePropertyIds: undefined}, otherView]}};
+    }
+    const hide = (await loadDatabase()).result.current;
+    const add = (await loadDatabase()).result.current;
+    await act(async () => {
+      const hideStatus = () => hide.updateView(pinnedView.id, {visiblePropertyIds: [tail.id]});
+      const addEstimate = () => add.addProperty({name: 'Estimate', type: 'number'});
+      await Promise.all(order === 'add first' ? [addEstimate(), hideStatus()] : [hideStatus(), addEstimate()]);
+    });
+    expect(stored.schema.views[0].visiblePropertyIds).toEqual([tail.id, stored.schema.properties[2].id]);
+    expect(stored.schema.views[1]).toEqual(otherView);
+  });
+
+  it.each(['getDatabase', 'updateDatabase'] as const)('rolls back on %s failure and keeps it visible through a body save', async (method) => {
+    const {result, unmount} = await loadDatabase();
+    client[method].mockRejectedValueOnce(new Error('offline'));
+    await act(() => result.current.addPropertyGroup('Details'));
+    expect(result.current.database).toEqual(database);
+    expect(anyPageSavePending()).toBe(false);
+    setPageSaveStatus('page-1', 'saved');
+    expect(pageSaveStatus('page-1')).toBe('save failed');
+    setPageSaveStatus('page-1', null);
+    await act(() => result.current.addPropertyGroup('Details'));
+    expect(stored.schema.propertyGroups).toHaveLength(1);
+    expect(pageSaveStatus('page-1')).toBe('saved');
+    unmount();
+    expect(pageSaveStatus('page-1')).toBe('idle');
+  });
+
+  it('keeps an inline failure visible through an already queued success without blocking restart', async () => {
+    const {result} = renderHook(() => useDatabase('page-1', database.id), {
+      wrapper: ({children}) => <MeetingPageContext.Provider value="host">{children}</MeetingPageContext.Provider>,
+    });
+    await waitFor(() => expect(result.current.database).toEqual(database));
+    client.updateDatabase.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await Promise.all([result.current.addPropertyGroup('Details'), result.current.renameView(pinnedView.id, 'Later')]);
+    });
+    expect(stored.schema.propertyGroups).toBeUndefined();
+    expect(stored.schema.views[0].name).toBe('Later');
+    expect(pageSaveStatus('host')).toBe('save failed');
+    expect(pageSaveStatus('page-1')).toBe('idle');
+    expect(anyPageSavePending()).toBe(false);
+    setPageSaveStatus('host', 'saving');
+    expect(anyPageSavePending()).toBe(true);
+    setPageSaveStatus('host', null);
+    await act(() => result.current.addPropertyGroup('Retry'));
+    expect(pageSaveStatus('host')).toBe('saved');
+  });
+
+  it('keeps a healthy five-second save in progress until it succeeds', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce((_id, patch) => new Promise((resolve) => {
+        setTimeout(() => resolve({...database, ...patch}), 5000);
+      }));
+      await act(async () => {
+        const save = result.current.addPropertyGroup('Details');
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(pageSaveStatus('page-1')).toBe('saving');
+        await vi.advanceTimersByTimeAsync(1);
+        await save;
+      });
+      expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+      expect(pageSaveStatus('page-1')).toBe('saved');
+      expect(client.getDatabase).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['absent', 'offline', 'stalled'])('checks an unanswered save before rollback (%s)', async (verification) => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      client.getDatabase.mockResolvedValueOnce(database);
+      if (verification === 'offline') client.getDatabase.mockRejectedValueOnce(new Error('offline'));
+      if (verification === 'stalled') client.getDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      await act(async () => {
+        const save = result.current.addPropertyGroup('Details');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        if (verification === 'stalled') await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(client.getDatabase).toHaveBeenCalledTimes(3);
+      expect(pageSaveStatus('page-1')).toBe('save failed');
+      if (verification === 'absent') {
+        expect(result.current.database).toEqual(database);
+        expect(anyPageSavePending()).toBe(false);
+      } else {
+        expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+        expect(anyPageSavePending()).toBe(true);
+        client.getDatabase.mockRejectedValueOnce(new Error('still offline'));
+        await act(() => result.current.renameView(pinnedView.id, 'Offline'));
+        expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+        expect(result.current.database?.schema.views[0].name).toBe(pinnedView.name);
+        expect(anyPageSavePending()).toBe(true);
+        // A fresh snapshot settles the unknown result, including when the
+        // next PATCH fails and the panel restores its successful preflight.
+        if (verification === 'offline') client.updateDatabase.mockRejectedValueOnce(new Error('rejected'));
+        await act(() => result.current.renameView(pinnedView.id, 'Later'));
+        expect(result.current.database).toEqual(stored);
+        expect(pageSaveStatus('page-1')).toBe(verification === 'offline' ? 'save failed' : 'saved');
+        expect(anyPageSavePending()).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes without waiting for a pending schema save', async () => {
+    const {result, unmount} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      let save!: Promise<string | undefined>;
+      await act(async () => { save = result.current.addPropertyGroup('Details'); });
+      expect(pageSaveStatus('page-1')).toBe('saving');
+      unmount();
+      expect(anyPageSavePending()).toBe(false);
+      await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+      await save;
+      expect(pageSaveStatus('page-1')).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepts the same group deletion on both sides', async () => {
+    stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Shared'}]}};
+    const {result} = await loadDatabase();
+    stored = {...database, rev: 2, schema: {...database.schema, propertyGroups: []}};
+    await act(() => result.current.deletePropertyGroup('g'));
+    expect(result.current.database?.schema.propertyGroups).toEqual([]);
+    expect(pageSaveStatus('page-1')).toBe('saved');
+  });
+
+  it('verifies a cleared database name when the response misses the deadline', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce((_id, patch) => {
+        stored = {...stored, ...patch};
+        return new Promise(() => {});
+      });
+      await act(async () => {
+        const save = result.current.renameDatabase('');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(result.current.database?.name).toBeNull();
+      expect(pageSaveStatus('page-1')).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not replay a late conflict after the save deadline and a newer edit', async () => {
+    stored = {...database, rev: 1};
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      let rejectLate!: () => void;
+      client.updateDatabase.mockImplementationOnce(() => new Promise((_, reject) => {
+        rejectLate = () => reject({details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}});
+      }));
+      await act(async () => {
+        const first = result.current.addPropertyGroup('Expired');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await first;
+      });
+      expect(pageSaveStatus('page-1')).toBe('save failed');
+      client.updateDatabase.mockImplementationOnce(async (_id, patch) => {
+        stored = {...stored, schema: patch.schema, rev: 2};
+        return stored;
+      });
+      await act(() => result.current.renameView(pinnedView.id, 'Newer'));
+      await act(async () => rejectLate());
+      expect(client.updateDatabase.mock.calls.map(([, patch]) => patch.expectedRev)).toEqual([1, 1]);
+      expect(stored.schema.views[0].name).toBe('Newer');
+      expect(result.current.database).toEqual(stored);
+      expect(pageSaveStatus('page-1')).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a stalled write and reads the late commit before applying the queued edit', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      client.updateDatabase.mockImplementationOnce((_id, patch) => new Promise((resolve) => {
+        finish = () => {
+          stored = {...stored, ...patch};
+          resolve(stored);
+        };
+      }));
+      client.getDatabase.mockResolvedValueOnce(database).mockImplementationOnce(async () => {
+        // The timed-out PATCH commits as the next GET reaches the server.
+        finish();
+        return structuredClone(stored);
+      });
+      await act(async () => {
+        const first = result.current.addPropertyGroup('Details');
+        const second = result.current.renameView(pinnedView.id, 'Later');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS - 1);
+        expect(client.updateDatabase).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(client.updateDatabase).toHaveBeenCalledTimes(2);
+        await Promise.all([first, second]);
+      });
+      expect(client.getDatabase).toHaveBeenCalledTimes(4); // load, preflight, verification, queued preflight
+      expect(stored.schema.propertyGroups?.[0].name).toBe('Details');
+      expect(stored.schema.views[0].name).toBe('Later');
+      expect(result.current.database).toEqual(stored);
+      expect(pageSaveStatus('page-1')).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('inherits the anchor group when inserting beside a grouped column', async () => {

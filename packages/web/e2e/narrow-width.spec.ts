@@ -50,16 +50,19 @@ test('narrow settings: Appearance color modes remain visible and clickable', {ta
   await expect(drawer).not.toBeInViewport();
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   await chooseLabel(page, settings.getByRole('combobox', {name: 'Settings', exact: true}), 'Appearance');
+  const modes = settings.getByRole('radiogroup', {name: 'Color mode', exact: true});
 
   for (const [label, value] of [
     ['Light', 'light'],
     ['Dark', 'dark'],
     ['System', 'system'],
   ] as const) {
-    const option = page.getByRole('button', {name: label, exact: true});
-    await expect(option).toBeVisible();
-    await expect(option).toBeInViewport();
-    await option.click();
+    // The radio itself is visually hidden: its label is the segment people see and tap.
+    const segment = modes.locator('label').filter({has: page.getByRole('radio', {name: label, exact: true})});
+    await expect(segment).toBeVisible();
+    await expect(segment).toBeInViewport({ratio: 1});
+    await segment.click();
+    await expect(segment.getByRole('radio')).toBeChecked();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('theme'))).toBe(value);
   }
 });
@@ -149,6 +152,15 @@ test('page header controls collapse by pane width without wrapping or overlap', 
   const splitPane = page.locator('[data-split-pane]');
   await expect(splitPane).toBeVisible();
   await expect(bar.locator('[data-page-header-item="add-cover"]')).toBeHidden();
+  // With a mouse too, the main page's own buttons fold into "…" beside a split, except
+  // the one that closes it. On a 1280px screen they still fit.
+  const header = page.locator('nav.sticky');
+  await page.setViewportSize({width: 1280, height: 800});
+  await expect(header.getByRole('button', {name: 'Copy link'})).toBeVisible();
+  await page.setViewportSize({width: 1100, height: 800});
+  await expect(header.getByRole('button', {name: 'Copy link'})).toBeHidden();
+  await expect(header.getByRole('button', {name: 'Close split'})).toBeVisible();
+  await page.setViewportSize({width: 1400, height: 800});
   await splitPane.getByRole('button', {name: 'Hide split pane'}).click();
   await expect(splitPane).toHaveCount(0);
   // Restore the wide primary-pane setup used by the viewport-only checks below.
@@ -226,5 +238,67 @@ test.describe('on a phone', () => {
     const panel = (await page.getByRole('menu').boundingBox())!;
     expect(panel.x).toBeGreaterThanOrEqual(0);
     expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+
+    // Holding a finger near the left edge opens the page menu, not the sidebar, which a
+    // mouse resting there shows.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 8, y: 500}]});
+    await expect(page.getByRole('menu')).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await page.waitForTimeout(300);
+    await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
+  });
+
+  test('Customise page covers the page, and gives it back', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    const response = await request.post(`${SERVER}/api/pages`, {data: {name: 'Phone pane', data: emptySnapshot}});
+    await page.goto(`/?page=${((await response.json()) as {id: string}).id}`);
+    const open = page.getByRole('button', {name: 'Customise page', exact: true});
+    await open.tap();
+    const pane = page.locator('[data-split-pane]');
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(300);
+    await expect(open).toBeHidden();
+    await expect(pane).toBeFocused();
+
+    // It does so up to the width where the sidebar docks, then sits beside the page.
+    await page.setViewportSize({width: 767, height: 800});
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(740);
+    await expect(open).toBeHidden();
+    await page.setViewportSize({width: 768, height: 800});
+    await expect(open).toBeVisible();
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(323);
+
+    await page.setViewportSize({width: 320, height: 640});
+    await pane.getByRole('button', {name: 'Hide split pane'}).tap();
+    await expect(open).toBeFocused();
+  });
+
+  test('the sidebar shows the pages first and scrolls as one', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    for (let n = 1; n <= 9; n += 1) {
+      await request.post(`${SERVER}/api/pages`, {data: {name: `Page ${n}`, data: emptySnapshot}});
+    }
+    await page.goto('/');
+    await page.getByRole('button', {name: 'Toggle sidebar'}).tap();
+    await expect(page.getByRole('treeitem').nth(4)).toBeInViewport({ratio: 1});
+    const suggested = page.locator('[data-sidebar-section="suggested"]');
+    await expect(suggested).not.toBeInViewport();
+    await page.locator('[data-sidebar-scroll]').evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await expect(page.locator('[data-onboarding-nudge]')).toBeInViewport({ratio: 1});
+    await expect(suggested).toBeInViewport();
+  });
+
+  test('every action for selected rows stays on the screen', {tag: ['@database']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    await page.goto(`/?page=${await seedDatabase(request)}`);
+    await page.locator('tbody input[type="checkbox"]').first().check();
+    for (const name of ['Set property', 'Duplicate', 'Delete', 'Clear']) {
+      const action = page.getByRole('button', {name, exact: true});
+      await expect(action).toBeInViewport({ratio: 1});
+      expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    }
   });
 });

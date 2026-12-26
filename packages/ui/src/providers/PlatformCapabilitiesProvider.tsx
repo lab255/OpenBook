@@ -182,13 +182,18 @@ export interface UpdateCheckResult {
  * a single check / install step on demand.
  */
 export interface UpdatesPlatform {
+  /** False when another window owns the shared background check cadence. */
+  backgroundChecks?: boolean;
   /** The running app's version string (e.g. "1.69.1"). */
   getAppVersion(): Promise<string>;
   /** Ask the update server whether a newer build exists. Never rejects — see
    *  {@link UpdateCheckResult}. */
   checkForUpdate(): Promise<UpdateCheckResult>;
   /**
-   * Download and stage the newest same-major update through the host's signed
+   * Stay on the current major unless the user explicitly selects a major.
+   * For upgrades, call beforeInstall after signature verification and before launching the
+   * installer (Windows exits the app at that point), with the downloaded version if known.
+   * Download and stage the newest matching build through the host's signed
    * update channel (the Tauri updater: pinned manifest endpoint + pinned
    * pubkey — NOT the `checkForUpdate` endpoint, which is informational).
    * Resolves `true` once an update is staged and a {@link relaunch} will apply
@@ -198,7 +203,17 @@ export interface UpdatesPlatform {
    * is ready. Rejects on download / signature-verification failure — callers
    * (the scheduler, the Settings action) surface that as their own error state.
    */
-  downloadAndInstall(): Promise<boolean>;
+  downloadAndInstall(upgrade?: {major: number; beforeInstall: (version?: string) => Promise<void>}): Promise<boolean>;
+  /**
+   * The version the signed update channel would give this machine now if it asked for
+   * that major, without downloading it. `null` when there is none. Rejects when the
+   * channel can't be reached.
+   *
+   * Optional, like the version passed to beforeInstall. Without both, a download that
+   * waits for a restart is compared by what {@link checkForUpdate} lists, which can't tell
+   * when only this machine's build was withdrawn or replaced.
+   */
+  offeredVersion?(major: number): Promise<string | null>;
   /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. */
   relaunch(): Promise<void>;
 }

@@ -17,6 +17,7 @@
  */
 
 import {getVersion} from '@tauri-apps/api/app';
+import {getCurrentWindow} from '@tauri-apps/api/window';
 import {invoke} from '@tauri-apps/api/core';
 import {check} from '@tauri-apps/plugin-updater';
 import {relaunch} from '@tauri-apps/plugin-process';
@@ -31,8 +32,41 @@ interface UpdateTarget {
   arch: string;
 }
 
-export function createDesktopUpdates(): UpdatesPlatform {
+type Update = NonNullable<Awaited<ReturnType<typeof check>>>;
+
+async function release(update: Update): Promise<void> {
+  // Releasing the native handle must not mask the outcome.
+  try { await update.close(); } catch (error) {
+    console.debug('OpenBook: updater cleanup failed:', error);
+  }
+}
+
+/** What the pinned manifest gives this machine, or null if there is nothing to install. */
+async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): Promise<Update | null> {
+  const update = upgradeMajor === undefined
+    ? await check()
+    : await check({...options, headers: {'X-OpenBook-Upgrade-Major': String(upgradeMajor)}});
+  if (!update) return null;
+  // An older service can ignore the header and return a minor. Also
+  // reject unsolicited major jumps, even from a signed manifest.
+  const current = Number(update.currentVersion.split('.')[0]);
+  const offered = Number(update.version.split('.')[0]);
+  if (
+    !update.version.includes('-') &&
+    (upgradeMajor === undefined || upgradeMajor > current) &&
+    offered === (upgradeMajor ?? current)
+  ) return update;
+  await release(update);
+  return null;
+}
+
+/** `Required`: this app always checks the exact build before it installs an upgrade. */
+export function createDesktopUpdates(): Required<UpdatesPlatform> {
   return {
+    // The cadence timestamp is shared across windows. Only the Mac writer
+    // can complete a marked install, and the mark arrives after the check.
+    backgroundChecks: typeof window === 'undefined' || !('__OPENBOOK_MAC_BRIDGE__' in window)
+      || getCurrentWindow().label === 'main',
     getAppVersion: () => getVersion(),
 
     // Never rejects: any failure to assemble params or reach the account
@@ -46,16 +80,47 @@ export function createDesktopUpdates(): UpdatesPlatform {
       }
     },
 
-    // Stage the newest same-major update via the pinned manifest + pubkey. The
+    // Only an explicit upgrade adds a header to the pinned manifest request. The
     // plugin's check() returns null when the manifest says we're current (its
     // 204 path) — that's a successful no-op (→ false), not an error, and the
     // caller must not relaunch on it. A staged update returns true. Download/
     // signature failures reject, per the contract; callers own that surface.
-    downloadAndInstall: async (): Promise<boolean> => {
-      const update = await check();
+    downloadAndInstall: async (upgrade): Promise<boolean> => {
+      const update = await findUpdate(upgrade?.major);
       if (!update) return false;
-      await update.downloadAndInstall();
-      return true;
+      try {
+        // Only this exact opt-in on the pinned manifest changes installation.
+        // For major upgrades beforeInstall waits for Restart and pending edits.
+        const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'
+          && (await invoke<UpdateTarget>('update_target')).target === 'darwin';
+        if (handoff && getCurrentWindow().label !== 'main') {
+          await invoke('focus_update_window').catch(() => undefined);
+          throw new Error('OPENBOOK_UPDATE_IN_MAIN');
+        }
+        if (upgrade || handoff) {
+          await update.download();
+          await upgrade?.beforeInstall(update.version);
+          if (handoff) {
+            const ready = await import('./storageBridge')
+              .then(({prepareSettingsHandoff}) => prepareSettingsHandoff())
+              .catch(() => false);
+            if (!ready) throw new Error('OPENBOOK_SETTINGS_SAVE_FAILED');
+          }
+          await update.install();
+        } else {
+          await update.downloadAndInstall();
+        }
+        return true;
+      } finally {
+        await release(update);
+      }
+    },
+
+    offeredVersion: async (major) => {
+      const update = await findUpdate(major, {timeout: 15_000});
+      if (!update) return null;
+      await release(update);
+      return update.version;
     },
 
     // Apply a staged update by relaunching (tauri-plugin-process).

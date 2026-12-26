@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import { OVERLAY_MOTION } from "./overlay-motion"
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
@@ -78,7 +79,7 @@ const DialogContent = React.forwardRef<
             : "absolute right-4 top-4 -m-1 rounded-md p-1 opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)] disabled:pointer-events-none data-[state=open]:bg-hover data-[state=open]:text-muted-foreground"
           }>
             <Cross2Icon className="h-4 w-4" />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{__OB_SAFE_EXPORT_VIEWER__ ? 'Close' : t('common.close')}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

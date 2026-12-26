@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {ConfirmProvider} from '@/providers/ConfirmProvider';
 import * as Y from 'yjs';
 import {setLocale, t} from '@/i18n';

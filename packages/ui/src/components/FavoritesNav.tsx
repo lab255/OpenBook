@@ -11,6 +11,7 @@ import {PageIcon} from '@/components/PageIcon';
 import {readFavorites, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
 import {SIDEBAR_HOVER, SIDEBAR_SELECTED_ROW} from '@/lib/sidebarStyles';
 import {cn} from '@/lib/utils';
+import {FAVORITE_REMOVE} from '@/screens/page-app-classes';
 import {t} from '@/i18n';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {HiddenPageBadge} from '@/components/HiddenPageBadge';
@@ -71,7 +72,7 @@ export default function FavoritesNav() {
                   <span className="grow truncate">{displayName(page.name)}</span>
                   {page.listed === false && <HiddenPageBadge />}
                   <span
-                    className="ml-1 flex shrink-0 items-center opacity-0 transition-opacity group-hover/fav:opacity-100 focus-within:opacity-100"
+                    className={cn('ml-1 flex shrink-0 items-center opacity-0 transition-opacity group-hover/fav:opacity-100 focus-within:opacity-100', FAVORITE_REMOVE)}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <IconButton

@@ -11,19 +11,32 @@ import {
   t,
 } from '@book.dev/ui';
 
+// Keep one surface from the initial response until both the active catalog
+// and the local or remote data client are ready.
+export function WorkspaceLoading() {
+  return (
+    <div className="flex h-screen items-center justify-center text-sm text-muted-foreground" role="status" aria-busy="true">
+      OpenBook
+    </div>
+  );
+}
+
 export default function AppShell({Component, pageProps}: AppProps) {
   const router = useRouter();
-  if (!(pageProps as {publicForm?: unknown}).publicForm && !router.isReady) return null;
+  // On statically rendered pages the router may already be ready on the
+  // first client render. Match the language provider's initial HTML either way.
+  if (!(pageProps as {publicForm?: unknown}).publicForm && !router.isReady) return <WorkspaceLoading />;
 
   // The public database-form query is a pre-auth shell route. Keep it outside
   // Library/Account/Hud providers so opening a fill capability cannot initialize
   // navigation, search, page lists, or sign-in chrome before rendering the form.
   const publicForm = Boolean(
     (pageProps as {publicForm?: unknown}).publicForm
-    || (typeof router.query.form === 'string' && typeof router.query.view === 'string')
+    || (typeof router.query.form === 'string' && router.query.form.trim()
+      && typeof router.query.view === 'string' && router.query.view.trim())
     || (typeof window !== 'undefined' && (() => {
       const params = new URLSearchParams(window.location.search);
-      return Boolean(params.get('form') && params.get('view'));
+      return Boolean(params.get('form')?.trim() && params.get('view')?.trim());
     })()),
   );
   if (publicForm) {
@@ -32,9 +45,7 @@ export default function AppShell({Component, pageProps}: AppProps) {
         errorComponent={() => <div role="alert">{t('database.publicForm.unavailableDescription')}</div>}
       >
         <ThemeProvider>
-          <I18nProvider>
-            <Component {...pageProps} />
-          </I18nProvider>
+          <Component {...pageProps} />
         </ThemeProvider>
       </ErrorBoundary>
     );
@@ -51,7 +62,7 @@ export default function AppShell({Component, pageProps}: AppProps) {
         )}
       >
         <ThemeProvider>
-          <I18nProvider>
+          <I18nProvider fallback={<WorkspaceLoading />}>
             <PreferencesProvider>
               <LibraryProvider>
                 <AccountProvider>

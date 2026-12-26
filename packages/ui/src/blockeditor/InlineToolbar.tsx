@@ -1,3 +1,4 @@
+import {t, type TKey} from '@/i18n';
 import React, {useLayoutEffect, useRef, useState} from 'react';
 import type {InlineAttrs} from './model';
 import {COLOR_TOKENS} from './colors';
@@ -19,12 +20,12 @@ export interface ToolbarState {
   active: Partial<Record<keyof InlineAttrs, boolean>>;
 }
 
-const BUTTONS: {key: keyof InlineAttrs; label: string; title: string; className?: string}[] = [
-  {key: 'b', label: 'B', title: 'Bold (⌘B)', className: 'obe-tb-bold'},
-  {key: 'i', label: 'i', title: 'Italic (⌘I)', className: 'obe-tb-italic'},
-  {key: 'u', label: 'U', title: 'Underline (⌘U)', className: 'obe-tb-underline'},
-  {key: 's', label: 'S', title: 'Strikethrough (⌘⇧S)', className: 'obe-tb-strike'},
-  {key: 'c', label: '</>', title: 'Code (⌘E)'},
+const BUTTONS: {key: keyof InlineAttrs; label: string; title: TKey; className?: string}[] = [
+  {key: 'b', label: 'B', title: 'editor.edit.boldB', className: 'obe-tb-bold'},
+  {key: 'i', label: 'i', title: 'editor.edit.italicI', className: 'obe-tb-italic'},
+  {key: 'u', label: 'U', title: 'editor.edit.underlineU', className: 'obe-tb-underline'},
+  {key: 's', label: 'S', title: 'editor.edit.strikethroughS', className: 'obe-tb-strike'},
+  {key: 'c', label: '</>', title: 'editor.edit.codeE'},
 ];
 
 export const InlineToolbar: React.FC<{
@@ -56,7 +57,7 @@ export const InlineToolbar: React.FC<{
       className="obe-toolbar"
       data-placement={position?.placement}
       role="toolbar"
-      aria-label="Text formatting"
+      aria-label={t('editor.edit.textFormatting')}
       style={
         position
           ? {left: position.left, top: position.top}
@@ -67,8 +68,8 @@ export const InlineToolbar: React.FC<{
         <button
           key={b.key}
           type="button"
-          title={b.title}
-          aria-label={b.title}
+          title={t(b.title)}
+          aria-label={t(b.title)}
           aria-pressed={Boolean(state.active[b.key])}
           className={`obe-tb-btn ${b.className ?? ''}${state.active[b.key] ? ' obe-tb-on' : ''}`}
           onMouseDown={(e) => {
@@ -82,8 +83,8 @@ export const InlineToolbar: React.FC<{
       <span className="obe-tb-sep" />
       <button
         type="button"
-        title="Link"
-        aria-label="Add link"
+        title={t('editor.edit.link')}
+        aria-label={t('editor.edit.addLink')}
         aria-pressed={Boolean(state.active.a)}
         className={`obe-tb-btn${state.active.a ? ' obe-tb-on' : ''}`}
         onMouseDown={(e) => {
@@ -107,8 +108,8 @@ export const InlineToolbar: React.FC<{
       <span className="obe-tb-sep" />
       <button
         type="button"
-        title="Colour & highlight"
-        aria-label="Text colour and highlight"
+        title={t('editor.edit.colourHighlight')}
+        aria-label={t('editor.edit.textColourAndHighlight')}
         aria-pressed={colorOpen}
         className={`obe-tb-btn obe-tb-color${colorOpen ? ' obe-tb-on' : ''}`}
         onMouseDown={(e) => {
@@ -119,19 +120,19 @@ export const InlineToolbar: React.FC<{
         A<span className="obe-tb-color-bar" aria-hidden />
       </button>
       {colorOpen && (
-        <div className="obe-tb-colors" role="menu" aria-label="Colours" onMouseDown={(e) => e.preventDefault()}>
-          <div className="obe-tb-colors-label">Text</div>
+        <div className="obe-tb-colors" role="menu" aria-label={t('editor.edit.colours')} onMouseDown={(e) => e.preventDefault()}>
+          <div className="obe-tb-colors-label">{t('slash.text.label')}</div>
           <div className="obe-tb-colors-row">
-            <button type="button" className="obe-sw obe-sw-reset" title="Default" aria-label="Default text colour" onMouseDown={(e) => {e.preventDefault(); pick('tc', null);}}>A</button>
+            <button type="button" className="obe-sw obe-sw-reset" title={t('menu.colour.default')} aria-label={t('editor.edit.defaultTextColour')} onMouseDown={(e) => {e.preventDefault(); pick('tc', null);}}>A</button>
             {COLOR_TOKENS.map((c) => (
-              <button key={c.id} type="button" className={`obe-sw obe-fg-${c.id}`} title={c.label} aria-label={`Text ${c.label}`} onMouseDown={(e) => {e.preventDefault(); pick('tc', c.id);}}>A</button>
+              <button key={c.id} type="button" className={`obe-sw obe-fg-${c.id}`} title={t(`menu.colour.${c.id}` as TKey)} aria-label={t('editor.edit.textColourHint', {colour: t(`menu.colour.${c.id}` as TKey)})} onMouseDown={(e) => {e.preventDefault(); pick('tc', c.id);}}>A</button>
             ))}
           </div>
-          <div className="obe-tb-colors-label">Highlight</div>
+          <div className="obe-tb-colors-label">{t('editor.edit.highlight')}</div>
           <div className="obe-tb-colors-row">
-            <button type="button" className="obe-sw obe-sw-fill obe-sw-reset" title="Default" aria-label="No highlight" onMouseDown={(e) => {e.preventDefault(); pick('hl', null);}} />
+            <button type="button" className="obe-sw obe-sw-fill obe-sw-reset" title={t('menu.colour.default')} aria-label={t('editor.edit.noHighlight')} onMouseDown={(e) => {e.preventDefault(); pick('hl', null);}} />
             {COLOR_TOKENS.map((c) => (
-              <button key={c.id} type="button" className={`obe-sw obe-sw-fill obe-hl-${c.id}`} title={c.label} aria-label={`Highlight ${c.label}`} onMouseDown={(e) => {e.preventDefault(); pick('hl', c.id);}} />
+              <button key={c.id} type="button" className={`obe-sw obe-sw-fill obe-hl-${c.id}`} title={t(`menu.colour.${c.id}` as TKey)} aria-label={t('editor.edit.highlightColour', {colour: t(`menu.colour.${c.id}` as TKey)})} onMouseDown={(e) => {e.preventDefault(); pick('hl', c.id);}} />
             ))}
           </div>
         </div>

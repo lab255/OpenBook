@@ -13,12 +13,26 @@
  * (what the Settings section shows as "Last checked").
  */
 
+import {t} from '../i18n';
+import type {useConfirm} from '../providers/ConfirmProvider';
+import {anyPageSavePending, pageSaveStatusVersion} from './pageSaveStatus';
+import {semverMajor} from './updateCheck';
 import type {UpdateCheckResult, UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
 import {setUpdateLastCheckAt, setUpdateLastCheckSuccessAt} from './updatePreferences';
 import {setLatestMajorSeen} from './updateScheduler';
 
+export function installErrorKey(error: unknown) {
+  if (error instanceof Error && error.message === 'OPENBOOK_UPDATE_IN_MAIN') return 'updates.inMainWindow';
+  return isSettingsSaveError(error) ? 'updates.settingsSaveError' : 'updates.installError';
+}
+
+export function isSettingsSaveError(error: unknown): boolean {
+  return error instanceof Error && error.message === 'OPENBOOK_SETTINGS_SAVE_FAILED';
+}
+
 let checkInFlight: Promise<UpdateCheckResult> | null = null;
-let installInFlight: Promise<boolean> | null = null;
+let installInFlight: {major?: number; work: Promise<boolean>} | null = null;
+let stagedMajor: number | undefined;
 let lastCheckResult: UpdateCheckResult | null = null;
 const checkResultListeners = new Set<(result: UpdateCheckResult) => void>();
 
@@ -79,18 +93,120 @@ export function runUpdateCheck(updates: UpdatesPlatform): Promise<UpdateCheckRes
  * sees the same rejection and owns its own surface (the scheduler stays silent,
  * Settings shows an inline error). A later call after settle starts fresh.
  */
-export function runDownloadAndInstall(updates: UpdatesPlatform): Promise<boolean> {
-  if (!installInFlight) {
-    installInFlight = updates.downloadAndInstall().finally(() => {
-      installInFlight = null;
-    });
+export async function runDownloadAndInstall(updates: UpdatesPlatform, upgrade?: Parameters<UpdatesPlatform['downloadAndInstall']>[0]): Promise<boolean> {
+  const major = upgrade?.major;
+  // Do not let a background patch satisfy an explicit upgrade or overwrite
+  // one that is waiting for restart. Only identical requests share results.
+  while (installInFlight) {
+    if (installInFlight.major === major) return installInFlight.work;
+    if (major === undefined) return false;
+    await installInFlight.work.catch(() => false);
   }
-  return installInFlight;
+  if (stagedMajor !== undefined) return stagedMajor === major;
+  const work = updates.downloadAndInstall(upgrade);
+  installInFlight = {major, work};
+  try {
+    const staged = await work;
+    if (staged) stagedMajor = major;
+    return staged;
+  } finally {
+    installInFlight = null;
+  }
+}
+
+// An installer can quit the app itself (Windows). Check after the potentially
+// long download, before installation. Cancellation is distinct from a 204.
+export class UpgradeCancelled extends Error {}
+
+let upgradeActive = false;
+
+/** Follows the upgrade, and lets the person choose when to restart. Without it, the
+ *  upgrade goes straight on. */
+interface UpgradeSteps {
+  /** The major is settled and its download begins. */
+  downloading: (major: number) => void;
+  /** The download of `version` is ready; settles once they choose to restart. Rejects with
+   *  {@link UpgradeCancelled} to drop it. */
+  ask: (version?: string) => Promise<void>;
+  /** They chose, and nothing unsaved is in the way. */
+  agreed: () => void;
+  /** The new version has replaced the old one on disk; only a restart is left. */
+  installed: () => void;
+}
+
+export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>, steps?: UpgradeSteps) {
+  // The toast and Settings can both be visible. Only one owns the prompts.
+  if (upgradeActive) return null;
+  upgradeActive = true;
+  try {
+    // A remembered offer may be several releases old. A click on one major
+    // does not authorize a different one, even when the new build is signed.
+    const result = await runUpdateCheck(updates);
+    const latest = result.latestMajor && semverMajor(result.latestMajor);
+    if (latest && latest > major) {
+      if (!await confirm({
+        title: t('updates.majorAvailable', {major: latest}),
+        description: t('updates.upgradeNewer', {major}),
+        confirmText: t('updates.upgradeAction', {major: latest}),
+        cancelText: t('common.cancel'),
+      })) return null;
+      major = latest;
+    }
+
+    let approvedVersion: number | undefined;
+    const guardRestart = async () => {
+      if (!anyPageSavePending() || approvedVersion === pageSaveStatusVersion()) return;
+      if (!await confirm({
+        title: t('updates.restartConfirmTitle'),
+        description: t('updates.restartConfirmBody'),
+        confirmText: t('updates.restartConfirmAction'),
+        destructive: true,
+      })) throw new UpgradeCancelled();
+      approvedVersion = pageSaveStatusVersion();
+    };
+
+    // Asked before the install, not after: the Windows installer quits the app, and
+    // elsewhere it replaces the bundle that a running app still starts its service from.
+    let asked = false;
+    const agreeToRestart = async (version?: string) => {
+      for (;;) {
+        if (steps && !asked) {
+          await steps.ask(version);
+          asked = true;
+        }
+        try {
+          await guardRestart();
+          steps?.agreed();
+          return;
+        } catch (error) {
+          // Keeping the unsaved work declines this restart, not the upgrade.
+          if (!steps || !(error instanceof UpgradeCancelled)) throw error;
+          asked = false;
+        }
+      }
+    };
+
+    steps?.downloading(major);
+    const staged = await runDownloadAndInstall(updates, {major, beforeInstall: agreeToRestart});
+    // On macOS and Linux the editor stays live during bundle replacement.
+    if (staged) {
+      steps?.installed();
+      await agreeToRestart();
+    }
+    return staged;
+  } catch (error) {
+    if (error instanceof UpgradeCancelled) return null;
+    throw error;
+  } finally {
+    upgradeActive = false;
+  }
 }
 
 /** Test-only: forget any in-flight promises (isolate unit tests). */
 export function resetUpdateRunnerForTests(): void {
+  upgradeActive = false;
   checkInFlight = null;
+  stagedMajor = undefined;
   installInFlight = null;
   lastCheckResult = null;
   checkResultListeners.clear();

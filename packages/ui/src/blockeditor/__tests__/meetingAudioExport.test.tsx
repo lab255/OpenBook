@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {ConfirmProvider} from '@/providers/ConfirmProvider';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';

@@ -71,7 +71,7 @@ import {
   explicitPropertyIds,
 } from '@book.dev/sdk';
 import {useNavigation, useTranslation} from '@/providers';
-import type {TKey} from '@/i18n';
+import {t as translate, type TKey} from '@/i18n';
 import {Popover, PopoverAnchor, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {
   menuItemClass,
@@ -102,89 +102,90 @@ import {NEW_PROPERTY_VALUE, setupPropertyInput} from './ViewSetupCard';
 import {canDeleteDatabaseView, type NewPropertyInput, type UseDatabase} from './useDatabase';
 import {ColumnMenuItems, popoverColumnComponents} from './databaseMenuItems';
 
+// Resolve static menu labels when read so switching languages updates existing lists.
 const PROPERTY_TYPES: {value: DatabasePropertyType; label: string}[] = [
-  {value: 'text', label: 'Text'},
-  {value: 'number', label: 'Number'},
-  {value: 'rating', label: 'Rating'},
-  {value: 'select', label: 'Select'},
-  {value: 'multi_select', label: 'Multi-select'},
-  {value: 'status', label: 'Status'},
-  {value: 'checkbox', label: 'Checkbox'},
-  {value: 'date', label: 'Date'},
+  {value: 'text', get label() { return translate('database.options.text'); }},
+  {value: 'number', get label() { return translate('database.options.number'); }},
+  {value: 'rating', get label() { return translate('database.options.rating'); }},
+  {value: 'select', get label() { return translate('database.options.select'); }},
+  {value: 'multi_select', get label() { return translate('database.options.multiSelect'); }},
+  {value: 'status', get label() { return translate('database.options.status'); }},
+  {value: 'checkbox', get label() { return translate('database.options.checkbox'); }},
+  {value: 'date', get label() { return translate('database.options.date'); }},
   {value: 'url', label: 'URL'},
-  {value: 'email', label: 'Email'},
-  {value: 'phone', label: 'Phone'},
-  {value: 'location', label: 'Location'},
-  {value: 'files', label: 'Files & media'},
-  {value: 'relation', label: 'Relation (link pages)'},
-  {value: 'dependency', label: 'Dependency (link rows)'},
-  {value: 'rollup', label: 'Rollup'},
-  {value: 'person', label: 'Person'},
-  {value: 'verification', label: 'Verification'},
-  {value: 'created_time', label: 'Created time'},
-  {value: 'last_edited_time', label: 'Last edited time'},
-  {value: 'unique_id', label: 'Unique ID'},
-  {value: 'formula', label: 'Formula'},
-  {value: 'expr', label: 'Expression (exported cell)'},
+  {value: 'email', get label() { return translate('database.options.email'); }},
+  {value: 'phone', get label() { return translate('database.options.phone'); }},
+  {value: 'location', get label() { return translate('database.options.location'); }},
+  {value: 'files', get label() { return translate('database.options.filesMedia'); }},
+  {value: 'relation', get label() { return translate('database.options.relationHint'); }},
+  {value: 'dependency', get label() { return translate('database.options.dependency'); }},
+  {value: 'rollup', get label() { return translate('database.options.rollup'); }},
+  {value: 'person', get label() { return translate('database.options.person'); }},
+  {value: 'verification', get label() { return translate('database.options.verification'); }},
+  {value: 'created_time', get label() { return translate('database.options.createdTime'); }},
+  {value: 'last_edited_time', get label() { return translate('database.options.lastEditedTime'); }},
+  {value: 'unique_id', get label() { return translate('database.options.uniqueId'); }},
+  {value: 'formula', get label() { return translate('database.options.formula'); }},
+  {value: 'expr', get label() { return translate('database.options.expression'); }},
 ];
 
 const ROLLUP_FUNCTIONS: {value: RollupFunction; label: string}[] = [
-  {value: 'show_original', label: 'Show original'},
-  {value: 'count', label: 'Count'},
-  {value: 'count_values', label: 'Count values'},
-  {value: 'count_unique', label: 'Count unique'},
-  {value: 'sum', label: 'Sum'},
-  {value: 'avg', label: 'Average'},
-  {value: 'min', label: 'Min'},
-  {value: 'max', label: 'Max'},
-  {value: 'range', label: 'Range'},
-  {value: 'median', label: 'Median'},
-  {value: 'checked', label: 'Checked'},
-  {value: 'percent_checked', label: 'Percent checked'},
+  {value: 'show_original', get label() { return translate('database.options.showOriginal'); }},
+  {value: 'count', get label() { return translate('database.board.count'); }},
+  {value: 'count_values', get label() { return translate('database.board.values'); }},
+  {value: 'count_unique', get label() { return translate('database.board.unique'); }},
+  {value: 'sum', get label() { return translate('database.board.sum'); }},
+  {value: 'avg', get label() { return translate('database.board.average'); }},
+  {value: 'min', get label() { return translate('database.board.min'); }},
+  {value: 'max', get label() { return translate('database.board.max'); }},
+  {value: 'range', get label() { return translate('database.board.range'); }},
+  {value: 'median', get label() { return translate('database.board.median'); }},
+  {value: 'checked', get label() { return translate('database.options.checked'); }},
+  {value: 'percent_checked', get label() { return translate('database.options.percentChecked'); }},
 ];
 
 const NUMBER_FORMATS: {value: NumberFormat; label: string}[] = [
-  {value: 'plain', label: 'Plain'},
-  {value: 'integer', label: 'Integer (1,234)'},
-  {value: 'decimal', label: 'Decimal (1,234.00)'},
-  {value: 'percent', label: 'Percent (12%)'},
-  {value: 'dollar', label: 'Dollar ($)'},
-  {value: 'euro', label: 'Euro (€)'},
-  {value: 'pound', label: 'Pound (£)'},
-  {value: 'yen', label: 'Yen (¥)'},
-  {value: 'rupee', label: 'Rupee (₹)'},
+  {value: 'plain', get label() { return translate('database.options.plain'); }},
+  {value: 'integer', get label() { return translate('database.options.integer'); }},
+  {value: 'decimal', get label() { return translate('database.options.decimal'); }},
+  {value: 'percent', get label() { return translate('database.options.percent'); }},
+  {value: 'dollar', get label() { return translate('database.options.dollar'); }},
+  {value: 'euro', get label() { return translate('database.options.euro'); }},
+  {value: 'pound', get label() { return translate('database.options.pound'); }},
+  {value: 'yen', get label() { return translate('database.options.yen'); }},
+  {value: 'rupee', get label() { return translate('database.options.rupee'); }},
 ];
 
 const NUMBER_DISPLAYS: {value: NumberDisplay; label: string}[] = [
-  {value: 'number', label: 'Number'},
-  {value: 'bar', label: 'Bar'},
-  {value: 'ring', label: 'Ring'},
+  {value: 'number', get label() { return translate('database.options.number'); }},
+  {value: 'bar', get label() { return translate('database.options.bar'); }},
+  {value: 'ring', get label() { return translate('database.options.ring'); }},
 ];
 
 const OPERATOR_LABEL: Record<FilterOperator, string> = {
-  equals: 'is',
-  not_equals: 'is not',
-  contains: 'contains',
-  not_contains: 'does not contain',
-  starts_with: 'starts with',
-  ends_with: 'ends with',
+  get equals() { return translate('database.options.is'); },
+  get not_equals() { return translate('database.options.isNot'); },
+  get contains() { return translate('database.options.contains'); },
+  get not_contains() { return translate('database.options.doesNotContain'); },
+  get starts_with() { return translate('database.options.startsWith'); },
+  get ends_with() { return translate('database.options.endsWith'); },
   gt: '>',
   lt: '<',
   gte: '≥',
   lte: '≤',
-  before: 'is before',
-  after: 'is after',
-  on_or_before: 'is on or before',
-  on_or_after: 'is on or after',
-  is_today: 'is today',
-  is_this_week: 'is this week',
-  is_past_week: 'is in the past week',
-  is_next_week: 'is in the next week',
-  is_this_month: 'is this month',
-  is_empty: 'is empty',
-  is_not_empty: 'is not empty',
-  is_checked: 'is checked',
-  is_unchecked: 'is unchecked',
+  get before() { return translate('database.options.isBefore'); },
+  get after() { return translate('database.options.isAfter'); },
+  get on_or_before() { return translate('database.options.isOnOrBefore'); },
+  get on_or_after() { return translate('database.options.isOnOrAfter'); },
+  get is_today() { return translate('database.options.isToday'); },
+  get is_this_week() { return translate('database.options.isThisWeek'); },
+  get is_past_week() { return translate('database.options.isInThePastWeek'); },
+  get is_next_week() { return translate('database.options.isInTheNextWeek'); },
+  get is_this_month() { return translate('database.options.isThisMonth'); },
+  get is_empty() { return translate('database.options.isEmpty'); },
+  get is_not_empty() { return translate('database.options.isNotEmpty'); },
+  get is_checked() { return translate('database.options.isChecked'); },
+  get is_unchecked() { return translate('database.options.isUnchecked'); },
 };
 
 const VALUELESS = new Set<FilterOperator>([
@@ -243,17 +244,17 @@ function operatorsFor(type: DatabasePropertyType | undefined): FilterOperator[] 
 
 /** Per-view-type display metadata (icon + label), shared by the toolbar + menus. */
 export const VIEW_TYPES: {value: DatabaseViewType; label: string; Icon: React.ComponentType<{className?: string}>}[] = [
-  {value: 'table', label: 'Table', Icon: Table2},
-  {value: 'board', label: 'Board', Icon: Columns3},
-  {value: 'gallery', label: 'Gallery', Icon: LayoutGrid},
-  {value: 'list', label: 'List', Icon: List},
-  {value: 'calendar', label: 'Calendar', Icon: Calendar},
-  {value: 'timeline', label: 'Timeline', Icon: GanttChartSquare},
-  {value: 'map', label: 'Map', Icon: MapPin},
-  {value: 'graph', label: 'Graph', Icon: Workflow},
-  {value: 'form', label: 'Form', Icon: ClipboardList},
-  {value: 'bar', label: 'Bar chart', Icon: BarChart3},
-  {value: 'pie', label: 'Pie chart', Icon: PieChart},
+  {value: 'table', get label() { return translate('database.options.table'); }, Icon: Table2},
+  {value: 'board', get label() { return translate('database.options.board'); }, Icon: Columns3},
+  {value: 'gallery', get label() { return translate('database.options.gallery'); }, Icon: LayoutGrid},
+  {value: 'list', get label() { return translate('database.options.list'); }, Icon: List},
+  {value: 'calendar', get label() { return translate('database.options.calendar'); }, Icon: Calendar},
+  {value: 'timeline', get label() { return translate('database.options.timeline'); }, Icon: GanttChartSquare},
+  {value: 'map', get label() { return translate('database.options.map'); }, Icon: MapPin},
+  {value: 'graph', get label() { return translate('database.options.graph'); }, Icon: Workflow},
+  {value: 'form', get label() { return translate('database.options.form'); }, Icon: ClipboardList},
+  {value: 'bar', get label() { return translate('database.options.barChart'); }, Icon: BarChart3},
+  {value: 'pie', get label() { return translate('database.options.pieChart'); }, Icon: PieChart},
 ];
 
 export const viewIcon = (type: DatabaseViewType): React.ComponentType<{className?: string}> =>
@@ -278,9 +279,9 @@ const fieldClass = inputVariants({inputSize: 'sm'});
 /** The `+` column header: add a new property to the database. */
 /** Relation cardinality choices (forward-side perspective). */
 const CARDINALITIES: {value: RelationCardinality; label: string}[] = [
-  {value: 'n:n', label: 'Many ↔ many (n:n)'},
-  {value: '1:n', label: 'One ↔ many (1:n)'},
-  {value: '1:1', label: 'One ↔ one (1:1)'},
+  {value: 'n:n', get label() { return translate('database.options.manyMany'); }},
+  {value: '1:n', get label() { return translate('database.options.oneMany'); }},
+  {value: '1:1', get label() { return translate('database.options.oneOne'); }},
 ];
 
 /** Target-database + cardinality pickers, shared by the add/edit property menus. */
@@ -295,15 +296,15 @@ const RelationConfigFields: React.FC<{
   const databases = pages.filter((p) => p.hostedDatabaseId);
   return (
     <>
-      <Select inputSize="sm" aria-label="Related database" value={databaseId ?? ''} disabled={lockDatabase} onChange={(e) => onDatabase(e.target.value)} className="w-full">
-        <option value="">Pick a database…</option>
+      <Select inputSize="sm" aria-label={translate('database.options.relatedDatabase')} value={databaseId ?? ''} disabled={lockDatabase} onChange={(e) => onDatabase(e.target.value)} className="w-full">
+        <option value="">{translate('database.options.pickADatabase')}</option>
         {databases.map((p) => (
           <option key={p.hostedDatabaseId!} value={p.hostedDatabaseId!}>
             {p.name?.trim() || pageLabel(p.id)}
           </option>
         ))}
       </Select>
-      <Select inputSize="sm" aria-label="Relation cardinality" value={cardinality} onChange={(e) => onCardinality(e.target.value as RelationCardinality)} className="w-full">
+      <Select inputSize="sm" aria-label={translate('database.options.relationCardinality')} value={cardinality} onChange={(e) => onCardinality(e.target.value as RelationCardinality)} className="w-full">
         {CARDINALITIES.map((c) => (
           <option key={c.value} value={c.value}>
             {c.label}
@@ -361,23 +362,23 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
       <PopoverTrigger asChild>
         <button
           className="flex h-full w-full items-center justify-center px-2 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-          aria-label={label ?? 'Add column'}
-          title={label ?? 'Add a column'}
+          aria-label={label ?? translate('database.options.addColumn')}
+          title={label ?? translate('database.options.addAColumn')}
         >
           <Plus className="h-4 w-4" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-2 p-3">
-        <div className={sectionLabel}>New property</div>
+        <div className={sectionLabel}>{translate('database.options.newProperty')}</div>
         <input
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && type !== 'formula' && submit()}
-          placeholder="Property name"
+          placeholder={translate('database.options.propertyName')}
           className={cn(fieldClass, 'w-full')}
         />
-        <Select inputSize="sm" aria-label="Property type" value={type} onChange={(e) => setType(e.target.value as DatabasePropertyType)} className="w-full">
+        <Select inputSize="sm" aria-label={translate('database.options.propertyType')} value={type} onChange={(e) => setType(e.target.value as DatabasePropertyType)} className="w-full">
           {PROPERTY_TYPES.map((t) => (
             <option key={t.value} value={t.value}>
               {t.label}
@@ -388,7 +389,7 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
           <input
             value={options}
             onChange={(e) => setOptions(e.target.value)}
-            placeholder="Options, comma separated"
+            placeholder={translate('database.options.optionsCommaSeparated')}
             className={cn(fieldClass, 'w-full')}
           />
         )}
@@ -399,7 +400,7 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
           <input
             value={cellName}
             onChange={(e) => setCellName(e.target.value)}
-            placeholder="Exported cell name (e.g. total)"
+            placeholder={translate('database.options.exportedCellName')}
             className={cn(fieldClass, 'w-full')}
           />
         )}
@@ -416,7 +417,7 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
           </>
         )}
         {numeric && (
-          <Select inputSize="sm" aria-label="Number format" value={numberFormat} onChange={(e) => setNumberFormat(e.target.value as NumberFormat)} className="w-full">
+          <Select inputSize="sm" aria-label={translate('database.options.numberFormat')} value={numberFormat} onChange={(e) => setNumberFormat(e.target.value as NumberFormat)} className="w-full">
             {NUMBER_FORMATS.map((f) => (
               <option key={f.value} value={f.value}>
                 {f.label}
@@ -427,17 +428,17 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
         {type === 'date' && (
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <input type="checkbox" checked={dateRange} onChange={(e) => setDateRange(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />
-            End date (range)
+            {translate('database.options.endDate')}
           </label>
         )}
         <input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="Description (optional)"
+          placeholder={translate('database.options.description')}
           className={cn(fieldClass, 'w-full')}
         />
         <Button size="sm" className="w-full" onClick={submit}>
-          Add property
+          {translate('database.options.addProperty')}
         </Button>
       </PopoverContent>
     </Popover>
@@ -446,7 +447,7 @@ export const AddPropertyMenu: React.FC<{onAdd: (input: NewPropertyInput) => void
 
 const FormulaHint: React.FC = () => (
   <div className="rounded bg-muted/50 px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
-    Reference other columns by name: <code>prop(&quot;Name&quot;)</code> or a bare word. Use <code>+ - * /</code>,{' '}
+    {translate('database.options.referenceOtherColumnsByName')} <code>prop(&quot;Name&quot;)</code> {translate('database.options.orABareWordUse')} <code>+ - * /</code>,{' '}
     <code>if(c, a, b)</code>, <code>round</code>, <code>concat</code>, <code>min</code>, <code>max</code>.
   </div>
 );
@@ -459,8 +460,8 @@ const ColorSwatch: React.FC<{value?: string; onChange: (color: string) => void}>
         type="button"
         className="h-5 w-5 shrink-0 rounded-full border border-foreground/10 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 dark:border-foreground/20"
         style={{backgroundColor: swatchColor(value ?? 'gray')}}
-        aria-label="Option color"
-        title={value ?? 'gray'}
+        aria-label={translate('database.options.optionColor')}
+        title={translate(`menu.colour.${SELECT_COLORS.find((c) => c === value) ?? 'gray'}`)}
       />
     </PopoverTrigger>
     <PopoverContent align="start" className="w-auto p-2">
@@ -470,8 +471,8 @@ const ColorSwatch: React.FC<{value?: string; onChange: (color: string) => void}>
             key={c}
             type="button"
             onClick={() => onChange(c)}
-            title={c}
-            aria-label={c}
+            title={translate(`menu.colour.${c}`)}
+            aria-label={translate(`menu.colour.${c}`)}
             className={cn(
               'h-5 w-5 rounded-full border border-foreground/10 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 dark:border-foreground/20',
               (value ?? 'gray') === c && 'ring-2 ring-foreground/50 ring-offset-1',
@@ -483,6 +484,12 @@ const ColorSwatch: React.FC<{value?: string; onChange: (color: string) => void}>
     </PopoverContent>
   </Popover>
 );
+
+const STATUS_LABEL: Record<(typeof STATUS_GROUPS)[number]['id'], TKey> = {
+  todo: 'database.options.toDo',
+  in_progress: 'database.options.inProgress',
+  complete: 'database.options.complete',
+};
 
 /** Inline editor for one `select`/`multi_select`/`status` property's options. */
 const OptionsEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = ({property, db}) => {
@@ -519,7 +526,7 @@ const OptionsEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = (
 
   return (
     <div className="space-y-1.5">
-      <div className={sectionLabel}>Options</div>
+      <div className={sectionLabel}>{translate('database.options.options')}</div>
       {options.map((option) => (
         <div
           key={option.id}
@@ -549,7 +556,7 @@ const OptionsEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = (
               setOverId(null);
             }}
             className="shrink-0 cursor-grab text-muted-foreground/80 transition-colors hover:text-muted-foreground active:cursor-grabbing"
-            aria-label="Reorder option"
+            aria-label={translate('database.options.reorderOption')}
           >
             <GripVertical className="h-3.5 w-3.5" />
           </span>
@@ -564,16 +571,16 @@ const OptionsEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = (
               value={option.group ?? 'todo'}
               onChange={(e) => setOption(option.id, {group: e.target.value as StatusGroup})}
               className="w-24"
-              aria-label="Status group"
+              aria-label={translate('database.options.statusGroup')}
             >
               {STATUS_GROUPS.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.label}
+                  {translate(STATUS_LABEL[g.id])}
                 </option>
               ))}
             </Select>
           )}
-          <IconButton size="sm" onClick={() => removeOption(option.id)} aria-label="Remove option">
+          <IconButton size="sm" onClick={() => removeOption(option.id)} aria-label={translate('database.options.removeOption')}>
             <Trash2 className="h-3.5 w-3.5" />
           </IconButton>
         </div>
@@ -583,10 +590,10 @@ const OptionsEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = (
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && addOption()}
-          placeholder="New option…"
+          placeholder={translate('database.options.newOption')}
           className={cn(fieldClass, 'min-w-0 flex-1')}
         />
-        <IconButton size="sm" onClick={addOption} aria-label="Add option">
+        <IconButton size="sm" onClick={addOption} aria-label={translate('database.options.addOption')}>
           <Plus className="h-3.5 w-3.5" />
         </IconButton>
       </div>
@@ -604,9 +611,9 @@ const RollupEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = ({
 
   return (
     <div className="space-y-1.5">
-      <div className={sectionLabel}>Rollup</div>
+      <div className={sectionLabel}>{translate('database.options.rollup')}</div>
       <label className="block">
-        <span className="text-xs text-muted-foreground">Relation</span>
+        <span className="text-xs text-muted-foreground">{translate('database.options.relation')}</span>
         <Select inputSize="sm" value={cfg.relationPropertyId} onChange={(e) => set({relationPropertyId: e.target.value})} className="mt-0.5 w-full">
           <option value="">—</option>
           {relations.map((p) => (
@@ -617,9 +624,9 @@ const RollupEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = ({
         </Select>
       </label>
       <label className="block">
-        <span className="text-xs text-muted-foreground">Property</span>
+        <span className="text-xs text-muted-foreground">{translate('database.board.property')}</span>
         <Select inputSize="sm" value={cfg.targetPropertyId} onChange={(e) => set({targetPropertyId: e.target.value})} className="mt-0.5 w-full">
-          <option value={TITLE_PROPERTY_ID}>Title</option>
+          <option value={TITLE_PROPERTY_ID}>{translate('database.options.title')}</option>
           {targets.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -628,7 +635,7 @@ const RollupEditor: React.FC<{property: DatabaseProperty; db: UseDatabase}> = ({
         </Select>
       </label>
       <label className="block">
-        <span className="text-xs text-muted-foreground">Calculate</span>
+        <span className="text-xs text-muted-foreground">{translate('database.board.calculate')}</span>
         <Select inputSize="sm" value={cfg.function} onChange={(e) => set({function: e.target.value as RollupFunction})} className="mt-0.5 w-full">
           {ROLLUP_FUNCTIONS.map((f) => (
             <option key={f.value} value={f.value}>
@@ -691,7 +698,7 @@ export const PropertyMenu = React.forwardRef<
         <IconButton
           size="inline"
           className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover:opacity-100 data-[state=open]:opacity-100"
-          aria-label="Property options"
+          aria-label={translate('database.options.propertyOptions')}
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </IconButton>
@@ -706,7 +713,7 @@ export const PropertyMenu = React.forwardRef<
           defaultValue={property.name}
           onBlur={(e) => e.target.value.trim() !== property.name && db.updateProperty(property.id, {name: e.target.value})}
           className={cn(fieldClass, 'w-full font-medium')}
-          aria-label="Property name"
+          aria-label={translate('database.options.propertyName')}
         />
         <Select inputSize="sm"
           value={property.type}
@@ -753,7 +760,7 @@ export const PropertyMenu = React.forwardRef<
               }
             />
             {property.reversePropertyId ? (
-              <p className="text-xs text-muted-foreground">Two-way link — edits sync to the related database.</p>
+              <p className="text-xs text-muted-foreground">{translate('database.options.twoWayLinkEditsSync')}</p>
             ) : (
               <button
                 type="button"
@@ -761,7 +768,7 @@ export const PropertyMenu = React.forwardRef<
                 onClick={() => void db.pairRelation(property.id)}
                 className={cn('flex w-full items-center justify-center gap-1.5 rounded border border-border px-2 py-1.5 text-xs transition-colors hover:bg-hover disabled:opacity-50')}
               >
-                <Link2 className="h-3.5 w-3.5" /> Add a two-way (reverse) link
+                <Link2 className="h-3.5 w-3.5" /> {translate('database.options.addATwoWay')}
               </button>
             )}
           </>
@@ -784,7 +791,7 @@ export const PropertyMenu = React.forwardRef<
           <input
             defaultValue={property.cellName ?? ''}
             onBlur={(e) => db.updateProperty(property.id, {cellName: e.target.value})}
-            placeholder="Exported cell name"
+            placeholder={translate('database.options.exportedCellNameHint')}
             className={cn(fieldClass, 'w-full')}
           />
         )}
@@ -798,7 +805,7 @@ export const PropertyMenu = React.forwardRef<
                 onChange={(e) => void db.updateProperty(property.id, {dateRange: e.target.checked})}
                 className="h-3.5 w-3.5 accent-primary"
               />
-              End date (range)
+              {translate('database.options.endDate')}
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
@@ -807,18 +814,18 @@ export const PropertyMenu = React.forwardRef<
                 onChange={(e) => void db.updateProperty(property.id, {includeTime: e.target.checked})}
                 className="h-3.5 w-3.5 accent-primary"
               />
-              Include time
+              {translate('database.options.includeTime')}
             </label>
             <label className="block">
-              <span className={sectionLabel}>Display</span>
+              <span className={sectionLabel}>{translate('database.options.display')}</span>
               <Select inputSize="sm"
                 value={property.dateDisplay ?? 'absolute'}
                 onChange={(e) => void db.updateProperty(property.id, {dateDisplay: e.target.value as 'absolute' | 'relative'})}
                 className="mt-1 w-full"
-                aria-label="Date display"
+                aria-label={translate('database.options.dateDisplay')}
               >
-                <option value="absolute">Absolute (Jun 12, 2026)</option>
-                <option value="relative">Relative (In 3 days)</option>
+                <option value="absolute">{translate('database.options.absolute')}</option>
+                <option value="relative">{translate('database.options.relative')}</option>
               </Select>
             </label>
           </>
@@ -828,15 +835,15 @@ export const PropertyMenu = React.forwardRef<
           <input
             defaultValue={property.idPrefix ?? ''}
             onBlur={(e) => e.target.value !== (property.idPrefix ?? '') && db.updateProperty(property.id, {idPrefix: e.target.value})}
-            placeholder="ID prefix (e.g. TASK)"
+            placeholder={translate('database.options.idPrefix')}
             className={cn(fieldClass, 'w-full')}
-            aria-label="ID prefix"
+            aria-label={translate('database.options.idPrefixHint')}
           />
         )}
 
         {numeric && (
           <Select inputSize="sm"
-            aria-label="Number format"
+            aria-label={translate('database.options.numberFormat')}
             value={property.numberFormat ?? 'plain'}
             onChange={(e) => void db.updateProperty(property.id, {numberFormat: e.target.value as NumberFormat})}
             className="w-full"
@@ -855,11 +862,11 @@ export const PropertyMenu = React.forwardRef<
               value={property.numberDisplay ?? 'number'}
               onChange={(e) => void db.updateProperty(property.id, {numberDisplay: e.target.value as NumberDisplay})}
               className="flex-1"
-              aria-label="Show number as"
+              aria-label={translate('database.options.showNumberAs')}
             >
               {NUMBER_DISPLAYS.map((d) => (
                 <option key={d.value} value={d.value}>
-                  Show as {d.label}
+                  {translate('database.options.showAs')} {d.label}
                 </option>
               ))}
             </Select>
@@ -869,8 +876,8 @@ export const PropertyMenu = React.forwardRef<
                 defaultValue={property.numberTarget ?? 100}
                 onBlur={(e) => void db.updateProperty(property.id, {numberTarget: Number(e.target.value) || 100})}
                 className={cn(fieldClass, 'w-20')}
-                aria-label="Bar target (100%)"
-                title="Value that fills the bar"
+                aria-label={translate('database.options.barTarget')}
+                title={translate('database.options.valueThatFillsTheBar')}
               />
             )}
           </div>
@@ -878,7 +885,7 @@ export const PropertyMenu = React.forwardRef<
 
         {property.type === 'rating' && (
           <label className="block">
-            <span className={sectionLabel}>Max stars</span>
+            <span className={sectionLabel}>{translate('database.options.maxStars')}</span>
             <input
               type="number"
               min={1}
@@ -886,7 +893,7 @@ export const PropertyMenu = React.forwardRef<
               defaultValue={property.numberTarget ?? 5}
               onBlur={(e) => void db.updateProperty(property.id, {numberTarget: Math.min(10, Math.max(1, Number(e.target.value) || 5))})}
               className={cn(fieldClass, 'mt-1 w-full')}
-              aria-label="Max stars"
+              aria-label={translate('database.options.maxStars')}
             />
           </label>
         )}
@@ -895,9 +902,9 @@ export const PropertyMenu = React.forwardRef<
           (property.syncedPropertyId ? (
             <p className="flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground">
               <Link2 className="h-3.5 w-3.5 shrink-0" />
-              Two-way · edits sync to{' '}
+              {translate('database.options.twoWayEditsSyncTo')}{' '}
               <span className="font-medium text-foreground">
-                {db.database?.schema.properties.find((p) => p.id === property.syncedPropertyId)?.name ?? 'related'}
+                {db.database?.schema.properties.find((p) => p.id === property.syncedPropertyId)?.name ?? translate('database.options.related')}
               </span>
             </p>
           ) : (
@@ -905,14 +912,14 @@ export const PropertyMenu = React.forwardRef<
               onClick={() => void db.makeDependencyTwoWay(property.id)}
               className={cn(menuItemClass, 'text-muted-foreground w-full justify-center')}
             >
-              <Link2 className="h-3.5 w-3.5" /> Make two-way
+              <Link2 className="h-3.5 w-3.5" /> {translate('database.options.makeTwoWay')}
             </button>
           ))}
 
         <input
           defaultValue={property.description ?? ''}
           onBlur={(e) => e.target.value !== (property.description ?? '') && db.updateProperty(property.id, {description: e.target.value})}
-          placeholder="Description"
+          placeholder={translate('database.options.descriptionHint')}
           className={cn(fieldClass, 'w-full')}
         />
 
@@ -922,14 +929,14 @@ export const PropertyMenu = React.forwardRef<
             onClick={() => void db.moveProperty(property.id, -1)}
             className={cn(menuItemClass, 'text-muted-foreground flex-1 justify-center disabled:opacity-30')}
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Left
+            <ArrowLeft className="h-3.5 w-3.5" /> {translate('database.options.left')}
           </button>
           <button
             disabled={index >= count - 1}
             onClick={() => void db.moveProperty(property.id, 1)}
             className={cn(menuItemClass, 'text-muted-foreground flex-1 justify-center disabled:opacity-30')}
           >
-            Right <ArrowRight className="h-3.5 w-3.5" />
+            {translate('database.options.right')} <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
         {/* The shared column action list (sort / filter / group / hide / insert /
@@ -963,7 +970,7 @@ interface MenuProps {
 
 /** Property picker options including the reserved Title pseudo-property. */
 const propertyChoices = (database: StoredDatabase) => [
-  {id: TITLE_PROPERTY_ID, name: 'Title'},
+  {id: TITLE_PROPERTY_ID, name: translate('database.options.title')},
   ...database.schema.properties.map((p) => ({id: p.id, name: p.name})),
 ];
 
@@ -1029,11 +1036,11 @@ const ConditionRow: React.FC<{
             type={DATE_OPS.has(operator) ? 'date' : 'text'}
             value={typeof filter.value === 'string' || typeof filter.value === 'number' ? String(filter.value) : ''}
             onChange={(e) => onChange({value: e.target.value})}
-            placeholder="value"
+            placeholder={translate('database.options.value')}
             className={cn(fieldClass, 'w-24')}
           />
         ))}
-      <IconButton size="sm" onClick={onRemove} aria-label="Remove condition">
+      <IconButton size="sm" onClick={onRemove} aria-label={translate('database.options.removeCondition')}>
         <Trash2 className="h-3.5 w-3.5" />
       </IconButton>
     </div>
@@ -1067,12 +1074,12 @@ const GroupEditor: React.FC<{
               onClick={() => onChange({...group, conjunction: c})}
               className={cn('px-2 py-0.5 transition-colors', group.conjunction === c ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover')}
             >
-              {c === 'and' ? 'All' : 'Any'}
+              {c === 'and' ? translate('database.board.all') : translate('database.options.any')}
             </button>
           ))}
         </div>
         {onRemove && (
-          <IconButton size="sm" onClick={onRemove} aria-label="Remove group">
+          <IconButton size="sm" onClick={onRemove} aria-label={translate('database.options.removeGroup')}>
             <Trash2 className="h-3.5 w-3.5" />
           </IconButton>
         )}
@@ -1091,11 +1098,11 @@ const GroupEditor: React.FC<{
       </div>
       <div className="mt-1.5 flex gap-1">
         <button onClick={addCondition} className={cn(menuItemClass, 'text-muted-foreground w-auto')}>
-          <Plus className="h-3.5 w-3.5" /> Condition
+          <Plus className="h-3.5 w-3.5" /> {translate('database.options.condition')}
         </button>
         {depth === 0 && (
           <button onClick={addGroup} className={cn(menuItemClass, 'text-muted-foreground w-auto')}>
-            <Plus className="h-3.5 w-3.5" /> Group
+            <Plus className="h-3.5 w-3.5" /> {translate('database.options.group')}
           </button>
         )}
       </div>
@@ -1114,13 +1121,13 @@ export const FilterMenu: React.FC<MenuProps> = ({database, view, onChange, open,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants(), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Filter${count > 0 ? ` (${count})` : ''}`}>
+              <button className={cn(iconButtonVariants(), count > 0 && 'text-foreground', count > 0 && 'w-auto gap-1 px-1.5')} aria-label={`${translate('database.options.filter')}${count > 0 ? ` (${count})` : ''}`}>
                 <Filter className="h-4 w-4" />
                 {count > 0 && <span className="text-xs tabular-nums">{count}</span>}
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent>Filter</TooltipContent>
+          <TooltipContent>{translate('database.options.filter')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
       <PopoverContent align="end" onOpenAutoFocus={focusPanelOnTouch} className="w-[24rem] p-3">
@@ -1153,13 +1160,13 @@ export const SortMenu: React.FC<MenuProps> = ({database, view, onChange, open, o
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants(), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`Sort${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
+              <button className={cn(iconButtonVariants(), sorts.length > 0 && 'text-foreground', sorts.length > 0 && 'w-auto gap-1 px-1.5')} aria-label={`${translate('database.options.sort')}${sorts.length > 0 ? ` (${sorts.length})` : ''}`}>
                 <ArrowUpDown className="h-4 w-4" />
                 {sorts.length > 0 && <span className="text-xs tabular-nums">{sorts.length}</span>}
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent>Sort</TooltipContent>
+          <TooltipContent>{translate('database.options.sort')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
       <PopoverContent align="end" className="w-80 space-y-2 p-3">
@@ -1178,17 +1185,17 @@ export const SortMenu: React.FC<MenuProps> = ({database, view, onChange, open, o
             <button
               onClick={() => setSort(index, {direction: sort.direction === 'asc' ? 'desc' : 'asc'})}
               className={cn(fieldClass, 'flex items-center gap-1')}
-              title={sort.direction === 'asc' ? 'Ascending' : 'Descending'}
+              title={sort.direction === 'asc' ? translate('database.options.ascending') : translate('database.options.descending')}
             >
               {sort.direction === 'asc' ? <ArrowDownAZ className="h-3.5 w-3.5" /> : <ArrowUpAZ className="h-3.5 w-3.5" />}
             </button>
-            <IconButton size="sm" onClick={() => removeSort(index)} aria-label="Remove sort">
+            <IconButton size="sm" onClick={() => removeSort(index)} aria-label={translate('database.options.removeSort')}>
               <Trash2 className="h-3.5 w-3.5" />
             </IconButton>
           </div>
         ))}
         <button onClick={addSort} className={cn(menuItemClass, 'text-muted-foreground w-full')}>
-          <Plus className="h-3.5 w-3.5" /> Add sort
+          <Plus className="h-3.5 w-3.5" /> {translate('database.options.addSort')}
         </button>
       </PopoverContent>
     </Popover>
@@ -1196,20 +1203,20 @@ export const SortMenu: React.FC<MenuProps> = ({database, view, onChange, open, o
 };
 
 const SUMMARY_TYPES: {value: SummaryType; label: string}[] = [
-  {value: 'none', label: 'None'},
-  {value: 'count_all', label: 'Count all'},
-  {value: 'count_values', label: 'Count values'},
-  {value: 'count_unique', label: 'Count unique'},
-  {value: 'count_empty', label: 'Count empty'},
-  {value: 'count_filled', label: 'Count filled'},
-  {value: 'percent_empty', label: 'Percent empty'},
-  {value: 'percent_filled', label: 'Percent filled'},
-  {value: 'sum', label: 'Sum'},
-  {value: 'avg', label: 'Average'},
-  {value: 'min', label: 'Min'},
-  {value: 'max', label: 'Max'},
-  {value: 'range', label: 'Range'},
-  {value: 'median', label: 'Median'},
+  {value: 'none', get label() { return translate('database.options.none'); }},
+  {value: 'count_all', get label() { return translate('database.options.countAll'); }},
+  {value: 'count_values', get label() { return translate('database.board.values'); }},
+  {value: 'count_unique', get label() { return translate('database.board.unique'); }},
+  {value: 'count_empty', get label() { return translate('database.options.countEmpty'); }},
+  {value: 'count_filled', get label() { return translate('database.options.countFilled'); }},
+  {value: 'percent_empty', get label() { return translate('database.options.percentEmpty'); }},
+  {value: 'percent_filled', get label() { return translate('database.options.percentFilled'); }},
+  {value: 'sum', get label() { return translate('database.board.sum'); }},
+  {value: 'avg', get label() { return translate('database.board.average'); }},
+  {value: 'min', get label() { return translate('database.board.min'); }},
+  {value: 'max', get label() { return translate('database.board.max'); }},
+  {value: 'range', get label() { return translate('database.board.range'); }},
+  {value: 'median', get label() { return translate('database.board.median'); }},
 ];
 
 /**
@@ -1227,7 +1234,7 @@ export const SummaryPicker: React.FC<{current: SummaryType; display: string; onC
       <button className="group/sum flex w-full items-center justify-end gap-1 px-2 py-1 text-right text-xs text-muted-foreground transition-colors hover:text-foreground">
         {current === 'none' ? (
           <span className="flex items-center gap-1 opacity-0 transition-opacity group-hover/sum:opacity-100">
-            <Sigma className="h-3 w-3" /> Calculate
+            <Sigma className="h-3 w-3" /> {translate('database.board.calculate')}
           </span>
         ) : (
           <span className="flex items-center gap-1 tabular-nums">
@@ -1271,7 +1278,7 @@ const ColorRuleRow: React.FC<{db: UseDatabase; view: DatabaseView; rule: ColorRu
           update({propertyId: e.target.value, operator: operatorsFor(next?.type)[0], value: undefined});
         }}
         className="min-w-0 flex-1"
-        aria-label="Rule property"
+        aria-label={translate('database.options.ruleProperty')}
       >
         {properties.map((p) => (
           <option key={p.id} value={p.id}>
@@ -1279,7 +1286,7 @@ const ColorRuleRow: React.FC<{db: UseDatabase; view: DatabaseView; rule: ColorRu
           </option>
         ))}
       </Select>
-      <Select inputSize="sm" value={rule.operator} onChange={(e) => update({operator: e.target.value as FilterOperator})} className="min-w-0" aria-label="Rule operator">
+      <Select inputSize="sm" value={rule.operator} onChange={(e) => update({operator: e.target.value as FilterOperator})} className="min-w-0" aria-label={translate('database.options.ruleOperator')}>
         {ops.map((o) => (
           <option key={o} value={o}>
             {OPERATOR_LABEL[o]}
@@ -1288,7 +1295,7 @@ const ColorRuleRow: React.FC<{db: UseDatabase; view: DatabaseView; rule: ColorRu
       </Select>
       {!VALUELESS.has(rule.operator) &&
         (isSelect ? (
-          <Select inputSize="sm" value={typeof rule.value === 'string' ? rule.value : ''} onChange={(e) => update({value: e.target.value})} className="min-w-0 flex-1" aria-label="Rule value">
+          <Select inputSize="sm" value={typeof rule.value === 'string' ? rule.value : ''} onChange={(e) => update({value: e.target.value})} className="min-w-0 flex-1" aria-label={translate('database.options.ruleValue')}>
             <option value="">—</option>
             {(prop?.options ?? []).map((o) => (
               <option key={o.id} value={o.id}>
@@ -1301,18 +1308,18 @@ const ColorRuleRow: React.FC<{db: UseDatabase; view: DatabaseView; rule: ColorRu
             value={typeof rule.value === 'string' || typeof rule.value === 'number' ? String(rule.value) : ''}
             onChange={(e) => update({value: prop?.type === 'number' || prop?.type === 'rating' ? Number(e.target.value) : e.target.value})}
             className={cn(fieldClass, 'min-w-0 flex-1')}
-            placeholder="value"
-            aria-label="Rule value"
+            placeholder={translate('database.options.value')}
+            aria-label={translate('database.options.ruleValue')}
           />
         ))}
-      <Select inputSize="sm" value={rule.color} onChange={(e) => update({color: e.target.value})} className="w-16" aria-label="Rule colour">
+      <Select inputSize="sm" value={rule.color} onChange={(e) => update({color: e.target.value})} className="w-16" aria-label={translate('database.options.ruleColour')}>
         {SELECT_COLORS.map((c) => (
           <option key={c} value={c}>
-            {c}
+            {translate(`menu.colour.${c}`)}
           </option>
         ))}
       </Select>
-      <IconButton size="inline" onClick={remove} aria-label="Remove rule" className="text-muted-foreground">
+      <IconButton size="inline" onClick={remove} aria-label={translate('database.options.removeRule')} className="text-muted-foreground">
         <X className="h-3.5 w-3.5" />
       </IconButton>
     </div>
@@ -1332,12 +1339,12 @@ export const ColorRulesEditor: React.FC<{db: UseDatabase; view: DatabaseView}> =
   };
   return (
     <div className="space-y-1.5">
-      <div className={sectionLabel}>Color rules</div>
+      <div className={sectionLabel}>{translate('database.options.colorRules')}</div>
       {rules.map((rule) => (
         <ColorRuleRow key={rule.id} db={db} view={view} rule={rule} properties={properties} />
       ))}
       <button onClick={add} className={cn(menuItemClass, 'text-muted-foreground w-full')}>
-        <Plus className="h-3.5 w-3.5" /> Add rule
+        <Plus className="h-3.5 w-3.5" /> {translate('database.options.addRule')}
       </button>
     </div>
   );
@@ -1346,7 +1353,7 @@ export const ColorRulesEditor: React.FC<{db: UseDatabase; view: DatabaseView}> =
 /** The label shown above a metric card (a custom label, or "<property> · <summary>"). */
 function metricLabel(metric: DatabaseMetric, properties: DatabaseProperty[]): string {
   if (metric.label?.trim()) return metric.label;
-  const name = metric.propertyId === TITLE_PROPERTY_ID ? 'Rows' : properties.find((p) => p.id === metric.propertyId)?.name ?? 'Rows';
+  const name = metric.propertyId === TITLE_PROPERTY_ID ? translate('database.options.rows') : properties.find((p) => p.id === metric.propertyId)?.name ?? translate('database.options.rows');
   return `${name} · ${METRIC_TYPES.find((t) => t.value === metric.type)?.label ?? metric.type}`;
 }
 
@@ -1389,13 +1396,13 @@ const MetricCard: React.FC<{db: UseDatabase; view: DatabaseView; metric: Databas
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 space-y-2 p-2.5">
         <label className="block">
-          <span className={sectionLabel}>Property</span>
+          <span className={sectionLabel}>{translate('database.board.property')}</span>
           <Select inputSize="sm"
             value={metric.propertyId}
             onChange={(e) => patch({propertyId: e.target.value})}
             className="mt-1 w-full"
           >
-            <option value={TITLE_PROPERTY_ID}>Rows (count)</option>
+            <option value={TITLE_PROPERTY_ID}>{translate('database.board.rows')}</option>
             {properties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -1404,7 +1411,7 @@ const MetricCard: React.FC<{db: UseDatabase; view: DatabaseView; metric: Databas
           </Select>
         </label>
         <label className="block">
-          <span className={sectionLabel}>Calculate</span>
+          <span className={sectionLabel}>{translate('database.board.calculate')}</span>
           <Select inputSize="sm" value={metric.type} onChange={(e) => patch({type: e.target.value as SummaryType})} className="mt-1 w-full">
             {METRIC_TYPES.map((t) => (
               <option key={t.value} value={t.value}>
@@ -1416,9 +1423,9 @@ const MetricCard: React.FC<{db: UseDatabase; view: DatabaseView; metric: Databas
         <input
           defaultValue={metric.label ?? ''}
           onBlur={(e) => e.target.value !== (metric.label ?? '') && patch({label: e.target.value || undefined})}
-          placeholder="Custom label (optional)"
+          placeholder={translate('database.options.customLabel')}
           className={cn(fieldClass, 'w-full')}
-          aria-label="Metric label"
+          aria-label={translate('database.options.metricLabel')}
         />
         <input
           type="number"
@@ -1427,12 +1434,12 @@ const MetricCard: React.FC<{db: UseDatabase; view: DatabaseView; metric: Databas
             const next = e.target.value === '' ? undefined : Number(e.target.value);
             if (next !== metric.target) patch({target: Number.isFinite(next as number) ? next : undefined});
           }}
-          placeholder="Target / goal (optional)"
+          placeholder={translate('database.options.targetGoal')}
           className={cn(fieldClass, 'w-full')}
-          aria-label="Metric target"
+          aria-label={translate('database.options.metricTarget')}
         />
         <button onClick={remove} className={cn(menuItemClass, 'text-muted-foreground w-full justify-center text-destructive hover:text-destructive')}>
-          <Trash2 className="h-3.5 w-3.5" /> Remove metric
+          <Trash2 className="h-3.5 w-3.5" /> {translate('database.options.removeMetric')}
         </button>
       </PopoverContent>
     </Popover>
@@ -1458,8 +1465,8 @@ export const MetricsBar: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db,
       <button
         onClick={add}
         className="flex min-w-[40px] items-center justify-center rounded-lg border border-dashed border-border text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-        aria-label="Add metric"
-        title="Add metric"
+        aria-label={translate('database.options.addMetric')}
+        title={translate('database.options.addMetric')}
       >
         <Plus className="h-4 w-4" />
       </button>
@@ -1474,7 +1481,7 @@ export function addFirstMetric(db: UseDatabase, view: DatabaseView): void {
 
 /** A human label for a filter condition, e.g. "Status is Done". */
 function filterChipText(filter: DatabaseFilter, properties: DatabaseProperty[]): string {
-  const name = filter.propertyId === TITLE_PROPERTY_ID ? 'Name' : properties.find((p) => p.id === filter.propertyId)?.name ?? 'Property';
+  const name = filter.propertyId === TITLE_PROPERTY_ID ? translate('database.options.name') : properties.find((p) => p.id === filter.propertyId)?.name ?? translate('database.board.property');
   const op = OPERATOR_LABEL[filter.operator] ?? filter.operator;
   if (VALUELESS.has(filter.operator)) return `${name} ${op}`;
   const prop = properties.find((p) => p.id === filter.propertyId);
@@ -1553,14 +1560,14 @@ export const FilterChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit:
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       {leaves.map((f, i) => (
         <React.Fragment key={f.id}>
-          {i > 0 && <span className="text-xs font-semibold text-muted-foreground">{root.conjunction === 'and' ? 'And' : 'Or'}</span>}
+          {i > 0 && <span className="text-xs font-semibold text-muted-foreground">{root.conjunction === 'and' ? translate('database.options.and') : translate('database.options.or')}</span>}
           <ChipContextMenu onEdit={onEdit} onRemove={() => removeLeaf(f.id)}>
             <span className="flex items-center gap-1 rounded-full border border-border bg-muted/50 py-0.5 pl-2 pr-1 text-xs">
               <Filter className="h-3 w-3 shrink-0 text-muted-foreground" />
               <span className="max-w-[16rem] truncate text-muted-foreground" title={filterChipText(f, properties)}>
                 {filterChipText(f, properties)}
               </span>
-              <button onClick={() => removeLeaf(f.id)} aria-label="Remove filter" className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
+              <button onClick={() => removeLeaf(f.id)} aria-label={translate('database.options.removeFilter')} className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
                 <X className="h-3 w-3" />
               </button>
             </span>
@@ -1569,12 +1576,12 @@ export const FilterChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit:
       ))}
       {groups > 0 && (
         <ChipContextMenu onEdit={onEdit} onRemove={removeGroups}>
-          <span className="rounded-full border border-dashed border-border px-2 py-0.5 text-xs text-muted-foreground">+{groups} advanced</span>
+          <span className="rounded-full border border-dashed border-border px-2 py-0.5 text-xs text-muted-foreground">+{groups} {translate('database.options.advanced')}</span>
         </ChipContextMenu>
       )}
       {leaves.length + groups > 1 && (
         <button onClick={clearAll} className="ml-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
-          Clear all
+          {translate('database.options.clearAll')}
         </button>
       )}
     </div>
@@ -1590,7 +1597,7 @@ export const SortChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit: (
   const properties = db.database!.schema.properties;
   const sorts = view.sorts ?? [];
   if (sorts.length === 0) return null;
-  const name = (id: string): string => (id === TITLE_PROPERTY_ID ? 'Name' : properties.find((p) => p.id === id)?.name ?? 'Property');
+  const name = (id: string): string => (id === TITLE_PROPERTY_ID ? translate('database.options.name') : properties.find((p) => p.id === id)?.name ?? translate('database.board.property'));
   const flip = (i: number): void =>
     void db.updateView(view.id, {sorts: sorts.map((s, j) => (j === i ? {...s, direction: s.direction === 'asc' ? 'desc' : 'asc'} : s))});
   const remove = (i: number): void => void db.updateView(view.id, {sorts: sorts.filter((_, j) => j !== i)});
@@ -1621,11 +1628,11 @@ export const SortChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit: (
           }
         >
           <span className="flex items-center gap-1 rounded-full border border-border bg-muted/50 py-0.5 pl-1.5 pr-1 text-xs text-muted-foreground">
-            <button onClick={() => flip(i)} className="flex items-center gap-1 transition-colors hover:text-foreground" title="Flip sort direction">
+            <button onClick={() => flip(i)} className="flex items-center gap-1 transition-colors hover:text-foreground" title={translate('database.options.flipSortDirection')}>
               <span className="max-w-[12rem] truncate">{name(sort.propertyId)}</span>
               {sort.direction === 'asc' ? <ArrowDownAZ className="h-3 w-3 shrink-0" /> : <ArrowUpAZ className="h-3 w-3 shrink-0" />}
             </button>
-            <button onClick={() => remove(i)} aria-label="Remove sort" className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
+            <button onClick={() => remove(i)} aria-label={translate('database.options.removeSort')} className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
               <X className="h-3 w-3" />
             </button>
           </span>
@@ -1671,7 +1678,7 @@ export const AddViewMenu: React.FC<{onAdd: (type: DatabaseViewType) => void}> = 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className={iconButtonVariants()} aria-label="Add view">
+        <button className={iconButtonVariants()} aria-label={translate('database.options.addView')}>
           <Plus className="h-4 w-4" />
         </button>
       </DropdownMenuTrigger>
@@ -1724,7 +1731,7 @@ const GroupByPicker: React.FC<{
       className="mt-1 w-full"
     >
       <option value="">—</option>
-      <option value={PARENT_GROUP_ID}>Sub-items (parent)</option>
+      <option value={PARENT_GROUP_ID}>{translate('database.options.subItems')}</option>
       {properties.map((p) => (
         <option key={p.id} value={p.id}>
           {p.name}
@@ -1783,7 +1790,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label="Group">
+              <button ref={triggerRef} className={cn(iconButtonVariants(), view.groupByPropertyId && 'text-foreground')} aria-label={translate('database.toolbar.group')}>
                 <Layers className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1793,7 +1800,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
       </TooltipProvider>
       <PopoverContent align="end" className="w-72 space-y-2.5 p-3" onCloseAutoFocus={returnFocus}>
         <GroupByPicker
-          label="Group by"
+          label={translate('database.options.groupBy')}
           value={view.groupByPropertyId}
           properties={properties}
           onChange={(id) => void db.updateView(view.id, {groupByPropertyId: id})}
@@ -1801,7 +1808,7 @@ export const GroupMenu: React.FC<{db: UseDatabase; view: DatabaseView; open?: bo
         />
         {view.type === 'board' && view.groupByPropertyId && (
           <GroupByPicker
-            label="Sub-group by"
+            label={translate('database.options.subGroupBy')}
             value={view.subGroupByPropertyId}
             properties={properties.filter((p) => p.id !== view.groupByPropertyId)}
             onChange={(id) => void db.updateView(view.id, {subGroupByPropertyId: id})}
@@ -1853,7 +1860,7 @@ export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db,
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants(), customized && 'text-foreground')} aria-label="Fields">
+              <button className={cn(iconButtonVariants(), customized && 'text-foreground')} aria-label={translate('database.options.fields')}>
                 <Eye className="h-4 w-4" />
               </button>
             </PopoverTrigger>
@@ -1862,7 +1869,7 @@ export const FieldsMenu: React.FC<{db: UseDatabase; view: DatabaseView}> = ({db,
         </Tooltip>
       </TooltipProvider>
       <PopoverContent align="end" className="w-64 space-y-1.5 p-3">
-        <div className={sectionLabel}>Properties</div>
+        <div className={sectionLabel}>{translate('database.options.properties')}</div>
         <PropertyVisibilityList db={db} view={view} />
       </PopoverContent>
     </Popover>
@@ -1883,7 +1890,7 @@ export const GroupChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit: 
   // layout (calendar/graph) must not leave a stray, inert grouping chip.
   if (!id || !GROUPABLE_VIEW_TYPES.has(view.type)) return null;
   const name =
-    id === PARENT_GROUP_ID ? 'Sub-items' : id === TITLE_PROPERTY_ID ? 'Name' : properties.find((p) => p.id === id)?.name ?? 'Property';
+    id === PARENT_GROUP_ID ? translate('database.options.subItemsHint') : id === TITLE_PROPERTY_ID ? translate('database.options.name') : properties.find((p) => p.id === id)?.name ?? translate('database.board.property');
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       <ChipContextMenu
@@ -1963,13 +1970,13 @@ export const ViewOptionsMenu: React.FC<{
         <Tooltip>
           <TooltipTrigger asChild>
             <PopoverTrigger asChild>
-              <button className={cn(iconButtonVariants())} data-view-options aria-label="View options">
+              <button className={cn(iconButtonVariants())} data-view-options aria-label={translate('database.options.viewOptions')}>
                 <Settings2 className={cn('h-4 w-4', TOOLBAR.optionsIcon)} />
                 <MoreHorizontal className={cn('h-4 w-4', TOOLBAR.moreIcon)} aria-hidden />
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent>View options</TooltipContent>
+          <TooltipContent>{translate('database.options.viewOptions')}</TooltipContent>
         </Tooltip>
       </TooltipProvider>
       {/* The panel can outgrow short windows (layout grid + grouping + colour
@@ -1986,11 +1993,11 @@ export const ViewOptionsMenu: React.FC<{
           defaultValue={view.name}
           onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== view.name && db.renameView(view.id, e.target.value)}
           className={cn(fieldClass, 'w-full font-medium')}
-          aria-label="View name"
+          aria-label={translate('database.options.viewName')}
         />
 
         <div>
-          <div className={cn(sectionLabel, 'mb-1')}>Layout</div>
+          <div className={cn(sectionLabel, 'mb-1')}>{translate('database.options.layout')}</div>
           <div className="grid grid-cols-4 gap-1">
             {VIEW_TYPES.map(({value, label, Icon}) => (
               <button
@@ -2004,7 +2011,7 @@ export const ViewOptionsMenu: React.FC<{
                 )}
               >
                 <Icon className="h-4 w-4" />
-                {label.split(' ')[0]}
+                {value === 'bar' ? translate('database.options.shortBar') : value === 'pie' ? translate('database.options.shortPie') : label}
               </button>
             ))}
           </div>
@@ -2012,7 +2019,7 @@ export const ViewOptionsMenu: React.FC<{
 
         {showGroup && (
           <GroupByPicker
-            label="Group by"
+            label={translate('database.options.groupBy')}
             value={view.groupByPropertyId}
             properties={groupable}
             onChange={(id) => db.updateView(view.id, {groupByPropertyId: id})}
@@ -2024,7 +2031,7 @@ export const ViewOptionsMenu: React.FC<{
           // The board's second dimension (horizontal swimlanes). Offered only once
           // the primary group exists, and never the same property as the primary.
           <GroupByPicker
-            label="Sub-group by"
+            label={translate('database.options.subGroupBy')}
             value={view.subGroupByPropertyId}
             properties={groupable.filter((p) => p.id !== view.groupByPropertyId)}
             onChange={(id) => db.updateView(view.id, {subGroupByPropertyId: id})}
@@ -2040,7 +2047,7 @@ export const ViewOptionsMenu: React.FC<{
               onChange={(e) => db.updateView(view.id, {collapseEmptyGroups: e.target.checked})}
               className="h-3.5 w-3.5 accent-primary"
             />
-            Collapse empty groups
+            {translate('database.options.collapseEmptyGroups')}
           </label>
         )}
 
@@ -2058,7 +2065,7 @@ export const ViewOptionsMenu: React.FC<{
 
         {showMap && (
           <label className="block">
-            <span className={sectionLabel}>Location property</span>
+            <span className={sectionLabel}>{translate('database.options.locationProperty')}</span>
             <Select inputSize="sm"
               value={view.geoPropertyId ?? ''}
               onChange={(e) => {
@@ -2080,13 +2087,13 @@ export const ViewOptionsMenu: React.FC<{
 
         {showMap && (
           <label className="block">
-            <span className={sectionLabel}>Geocode address (optional)</span>
+            <span className={sectionLabel}>{translate('database.options.geocodeAddress')}</span>
             <Select inputSize="sm"
               value={view.addressPropertyId ?? ''}
               onChange={(e) => db.updateView(view.id, {addressPropertyId: e.target.value || undefined})}
               className="mt-1 w-full"
             >
-              <option value="">None</option>
+              <option value="">{translate('database.options.none')}</option>
               {addressProps.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -2094,7 +2101,7 @@ export const ViewOptionsMenu: React.FC<{
               ))}
             </Select>
             <span className="mt-1 block text-xs text-muted-foreground">
-              Lets you look up coordinates from an address column on demand (a network call).
+              {translate('database.options.letsYouLookUpCoordinates')}
             </span>
           </label>
         )}
@@ -2107,14 +2114,14 @@ export const ViewOptionsMenu: React.FC<{
               onChange={(e) => db.updateView(view.id, {mapClustered: e.target.checked})}
               className="h-3.5 w-3.5 accent-primary"
             />
-            Cluster markers
+            {translate('database.options.clusterMarkers')}
           </label>
         )}
 
         {showChart && (
           <div className="flex gap-1">
             <label className="flex-1">
-              <span className={sectionLabel}>Measure</span>
+              <span className={sectionLabel}>{translate('database.options.measure')}</span>
               <Select inputSize="sm"
                 value={aggregate.type}
                 onChange={(e) => db.updateView(view.id, {aggregate: {...aggregate, type: e.target.value as ChartAggregate['type']}})}
@@ -2122,14 +2129,14 @@ export const ViewOptionsMenu: React.FC<{
               >
                 {(['count', 'sum', 'avg', 'min', 'max'] as const).map((t) => (
                   <option key={t} value={t}>
-                    {t}
+                    {translate(t === 'avg' ? 'database.board.average' : `database.board.${t}`)}
                   </option>
                 ))}
               </Select>
             </label>
             {aggregate.type !== 'count' && (
               <label className="flex-1">
-                <span className={sectionLabel}>Of</span>
+                <span className={sectionLabel}>{translate('database.options.of')}</span>
                 <Select inputSize="sm"
                   value={aggregate.propertyId ?? ''}
                   onChange={(e) => db.updateView(view.id, {aggregate: {...aggregate, propertyId: e.target.value || undefined}})}
@@ -2149,14 +2156,14 @@ export const ViewOptionsMenu: React.FC<{
 
         {showChart && (
           <label className="block">
-            <span className={sectionLabel}>Break down by</span>
+            <span className={sectionLabel}>{translate('database.options.breakDownBy')}</span>
             <Select inputSize="sm"
               value={view.breakdownPropertyId ?? ''}
               onChange={(e) => db.updateView(view.id, {breakdownPropertyId: e.target.value || undefined})}
               className="mt-1 w-full"
             >
-              <option value="">None</option>
-              {view.groupByPropertyId !== PARENT_GROUP_ID && <option value={PARENT_GROUP_ID}>Sub-items (parent)</option>}
+              <option value="">{translate('database.options.none')}</option>
+              {view.groupByPropertyId !== PARENT_GROUP_ID && <option value={PARENT_GROUP_ID}>{translate('database.options.subItems')}</option>}
               {groupable
                 .filter((p) => p.id !== view.groupByPropertyId)
                 .map((p) => (
@@ -2176,13 +2183,13 @@ export const ViewOptionsMenu: React.FC<{
               onChange={(e) => db.updateView(view.id, {chartStacked100: e.target.checked})}
               className="h-3.5 w-3.5 accent-primary"
             />
-            100% stacked
+            {translate('database.options.stacked')}
           </label>
         )}
 
         {showDate && (
           <label className="block">
-            <span className={sectionLabel}>{showTimeline ? 'Start date' : 'Date property'}</span>
+            <span className={sectionLabel}>{showTimeline ? translate('database.options.startDate') : translate('database.options.dateProperty')}</span>
             <Select inputSize="sm"
               value={view.datePropertyId ?? ''}
               onChange={(e) => {
@@ -2206,7 +2213,7 @@ export const ViewOptionsMenu: React.FC<{
 
         {showTimeline && (
           <label className="block">
-            <span className={sectionLabel}>End date</span>
+            <span className={sectionLabel}>{translate('database.options.endDateHint')}</span>
             <Select inputSize="sm"
               value={view.endDatePropertyId ?? ''}
               onChange={(e) => {
@@ -2215,7 +2222,7 @@ export const ViewOptionsMenu: React.FC<{
               }}
               className="mt-1 w-full"
             >
-              <option value="">Same as start (or range end)</option>
+              <option value="">{translate('database.options.sameAsStart')}</option>
               {dateProps
                 .filter((p) => p.id !== view.datePropertyId)
                 .map((p) => (
@@ -2230,7 +2237,7 @@ export const ViewOptionsMenu: React.FC<{
 
         {showDependency && (
           <label className="block">
-            <span className={sectionLabel}>Dependencies</span>
+            <span className={sectionLabel}>{translate('database.options.dependencies')}</span>
             <Select inputSize="sm"
               value={view.dependencyPropertyId ?? ''}
               onChange={(e) => {
@@ -2252,13 +2259,13 @@ export const ViewOptionsMenu: React.FC<{
 
         {showCover && (
           <label className="block">
-            <span className={sectionLabel}>Card cover</span>
+            <span className={sectionLabel}>{translate('database.options.cardCover')}</span>
             <Select inputSize="sm"
               value={view.coverPropertyId ?? ''}
               onChange={(e) => db.updateView(view.id, {coverPropertyId: e.target.value || undefined})}
               className="mt-1 w-full"
             >
-              <option value="">None</option>
+              <option value="">{translate('database.options.none')}</option>
               {coverProps.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -2270,29 +2277,29 @@ export const ViewOptionsMenu: React.FC<{
 
         {showCover && (
           <label className="block">
-            <span className={sectionLabel}>Card size</span>
+            <span className={sectionLabel}>{translate('database.options.cardSize')}</span>
             <Select inputSize="sm"
               value={view.cardSize ?? 'medium'}
               onChange={(e) => db.updateView(view.id, {cardSize: e.target.value as 'small' | 'medium' | 'large'})}
               className="mt-1 w-full"
-              aria-label="Card size"
+              aria-label={translate('database.options.cardSize')}
             >
-              <option value="small">Small</option>
-              <option value="medium">Medium</option>
-              <option value="large">Large</option>
+              <option value="small">{translate('database.options.small')}</option>
+              <option value="medium">{translate('database.options.medium')}</option>
+              <option value="large">{translate('database.options.large')}</option>
             </Select>
           </label>
         )}
 
         {showCardColor && colorProps.length > 0 && (
           <label className="block">
-            <span className={sectionLabel}>Color by</span>
+            <span className={sectionLabel}>{translate('database.options.colorBy')}</span>
             <Select inputSize="sm"
               value={view.cardColorPropertyId ?? ''}
               onChange={(e) => db.updateView(view.id, {cardColorPropertyId: e.target.value || undefined})}
               className="mt-1 w-full"
             >
-              <option value="">None</option>
+              <option value="">{translate('database.options.none')}</option>
               {colorProps.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -2306,7 +2313,7 @@ export const ViewOptionsMenu: React.FC<{
 
         {showColumns && properties.length > 0 && (
           <div>
-            <div className={cn(sectionLabel, 'mb-1')}>Properties</div>
+            <div className={cn(sectionLabel, 'mb-1')}>{translate('database.options.properties')}</div>
             <PropertyVisibilityList db={db} view={view} />
           </div>
         )}
@@ -2314,14 +2321,14 @@ export const ViewOptionsMenu: React.FC<{
         {view.type !== 'form' && (
           <div className="space-y-1.5 border-t border-border pt-2">
             <button onClick={() => addFirstMetric(db, view)} className={cn(menuItemClass, 'text-muted-foreground w-full justify-center')}>
-              <Sigma className="h-3.5 w-3.5" /> Add metric card
+              <Sigma className="h-3.5 w-3.5" /> {translate('database.options.addMetricCard')}
             </button>
             {((view.sorts?.length ?? 0) > 0 || (view.filters?.length ?? 0) > 0 || (view.filterRoot?.filters.length ?? 0) > 0) && (
               <button
                 onClick={() => void db.updateView(view.id, {filterRoot: undefined, filters: [], sorts: []})}
                 className={cn(menuItemClass, 'text-muted-foreground w-full justify-center')}
               >
-                <ListFilter className="h-3.5 w-3.5" /> Clear filters & sorts
+                <ListFilter className="h-3.5 w-3.5" /> {translate('database.options.clearFiltersSorts')}
               </button>
             )}
           </div>
@@ -2329,14 +2336,14 @@ export const ViewOptionsMenu: React.FC<{
 
         <div className="flex items-center gap-1 border-t border-border pt-2">
           <button onClick={() => void db.duplicateView(view.id)} className={cn(menuItemClass, 'text-muted-foreground flex-1 justify-center')}>
-            Duplicate
+            {translate('database.options.duplicate')}
           </button>
           <button
             onClick={() => void db.deleteView(view.id)}
             disabled={!canDeleteDatabaseView(db.database!.schema.views, view.id)}
             className={cn(menuItemClass, 'text-muted-foreground flex-1 justify-center text-destructive hover:text-destructive disabled:opacity-30')}
           >
-            <Trash2 className="h-3.5 w-3.5" /> Delete
+            <Trash2 className="h-3.5 w-3.5" /> {translate('common.delete')}
           </button>
         </div>
       </PopoverContent>

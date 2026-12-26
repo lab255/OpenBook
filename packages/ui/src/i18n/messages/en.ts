@@ -6,6 +6,136 @@
  */
 export const en = {
   blockEditor: {togglelistToggle: 'Expand or collapse toggle list', togglelistEmpty: 'Empty toggle. Click to add content.', togglelistSummary: 'Toggle', resizeColumn: 'Resize column {column}', accordionItem: 'Item {number}', accordionAddLabel: 'Item', accordionAdd: 'Add item', accordionItemLabel: 'Item label'},
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {workspace: {
+    breadcrumb: string;
+    home: string;
+    reload: string;
+    minimize: string;
+    restore: string;
+    maximize: string;
+    about: string;
+    title: string;
+    tagline: string;
+    description: string;
+    learn: string;
+    support: string;
+    slides: string;
+    open: string;
+    previous: string;
+    nextSlide: string;
+    exit: string;
+    escape: string;
+    next: string;
+    end: string;
+    notes: string;
+    empty: string;
+    elapsed: string;
+    loading: string;
+  }} : {
+    workspace: {
+      breadcrumb: 'Breadcrumb',
+      home: 'Go to Home',
+      reload: 'Reload',
+      minimize: 'Minimize',
+      restore: 'Restore',
+      maximize: 'Maximize',
+      about: 'About',
+      title: 'About OpenBook',
+      tagline: 'A second brain for thinking in public and in private.',
+      description: 'OpenBook is a notebook for writing, organizing, and connecting your ideas — with live, reactive blocks that turn notes into something you can compute with. Your pages are yours, stored locally and synced on your terms.',
+      learn: 'Learn more',
+      support: 'Get support',
+      slides: 'Slide presentation of the page',
+      open: 'Open the page to present it.',
+      previous: 'Previous slide',
+      nextSlide: 'Next slide',
+      exit: 'Exit present',
+      escape: 'Exit (Esc)',
+      next: 'Next',
+      end: 'End of deck',
+      notes: 'Speaker notes',
+      empty: 'No notes for this slide',
+      elapsed: 'Elapsed time',
+      loading: 'Loading…',
+    },
+  }),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {review: {
+    noPage: string;
+    open: string;
+    empty: string;
+    hint: string;
+    pending: string;
+    blocks: string;
+    thread: string;
+    resolved: string;
+    edit: string;
+    description: string;
+    current: string;
+    suggested: string;
+    text: string;
+    suggest: string;
+    add: string;
+    body: string;
+    comment: string;
+    suggestion: string;
+    comments: string;
+    replace: string;
+    set: string;
+    insert: string;
+    move: string;
+    theme: string;
+    table: string;
+    database: string;
+    page: string;
+    accepted: string;
+    rejected: string;
+    nothing: string;
+    removed: string;
+    accept: string;
+    reject: string;
+    discuss: string;
+    one: string;
+    many: string;
+  }} : {
+    review: {
+      noPage: 'No page selected',
+      open: 'Open a page to review its suggestions and comments.',
+      empty: 'No suggestions or comments yet.',
+      hint: 'Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.',
+      pending: 'Open suggestions',
+      blocks: 'Block comments',
+      thread: 'Comment thread',
+      resolved: 'Resolved',
+      edit: 'Suggest an edit',
+      description: 'Propose new text for this block. It is saved for review, not applied.',
+      current: 'Current',
+      suggested: 'Suggested',
+      text: 'Suggested text',
+      suggest: 'Suggest',
+      add: 'Add a comment…',
+      body: 'Comment body',
+      comment: 'Comment',
+      suggestion: 'Open suggestion',
+      comments: 'View comments',
+      replace: 'Replace text',
+      set: 'Set cell',
+      insert: 'Insert',
+      move: 'Move',
+      theme: 'Page theme',
+      table: 'Table structure',
+      database: 'Database change',
+      page: 'Page change',
+      accepted: 'Accepted',
+      rejected: 'Rejected',
+      nothing: '- (nothing)',
+      removed: '+ (removed)',
+      accept: 'Accept',
+      reject: 'Reject',
+      discuss: 'Discuss',
+      one: '{count} comment',
+      many: '{count} comments',
+    },
+  }),
   common: {
     cancel: 'Cancel',
     close: 'Close',
@@ -947,6 +1077,7 @@ export const en = {
     ready: 'Engine ready · {embeddings}',
     semantic: 'semantic search enabled',
     lexicalOnly: 'keyword search only',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string; saveHeld: string} : {saveLost: 'Couldn’t save your AI settings', saveHeld: 'Will save when you sign in again'}),
     notReady: 'Engine not ready.',
     model: 'Model',
     modelFile: 'Model file (GGUF)',
@@ -1077,8 +1208,9 @@ export const en = {
     permissionTitle: 'Apply changes directly?',
     permissionHint: 'The assistant is asking to {summary} for you, skipping the review step.',
     permissionAllow: 'Allow direct edits',
-    permissionKeepReview: 'Keep reviewing',
+    permissionKeepReview: __OB_SAFE_EXPORT_VIEWER__ ? 'Keep reviewing' : 'Don\'t allow',
     permissionAllowed: '✓ Direct edits allowed for this conversation.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {permissionExternalDeclined: string} : {permissionExternalDeclined: 'External tools not allowed.'}),
     permissionDeclined: 'Kept the review flow.',
     permissionGrantedMsg: 'Yes — you may apply changes directly, without the review step.',
     permissionDeniedMsg: 'No — please keep proposing changes for me to review.',
@@ -1514,7 +1646,7 @@ export const en = {
     pastedLabel: 'Pasted Markdown',
     pastedHtmlLabel: 'Pasted HTML',
     reading: 'Reading your content…',
-    summaryPage: '{count} page',
+    summaryPage: __OB_SAFE_EXPORT_VIEWER__ ? '{count} page' : '{count} pages',
     summaryPageOne: '{count} page',
     summaryDatabase: '{count} databases',
     summaryDatabaseOne: '{count} database',
@@ -1737,6 +1869,652 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: {
+      stepper: string;
+      slider: string;
+      value: string;
+      place: string;
+      removeTag: string;
+      insert: string;
+      label: string;
+      optionValue: string;
+      remove: string;
+      image: string;
+      upload: string;
+      icon: string;
+      colour: string;
+      peer: string;
+      peers: string;
+    }} : {
+      access: {
+        stepper: '{name} stepper',
+        slider: '{name} slider',
+        value: '{name} value',
+        place: '{name} place',
+        removeTag: 'Remove {tag}',
+        insert: 'Insert {name}',
+        label: 'Option {number} label',
+        optionValue: 'Option {number} value',
+        remove: 'Remove option {number}',
+        image: 'Option {number} image URL',
+        upload: 'Upload option {number} image',
+        icon: 'Option {number} icon',
+        colour: 'Option {number} colour',
+        peer: '{count} other person here',
+        peers: '{count} other people here',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {composer: {
+      link: string;
+      linkUrl: string;
+      comment: string;
+      bold: string;
+      italic: string;
+      underline: string;
+      type: string;
+      select: string;
+      addTag: string;
+      invalid: string;
+    }} : {
+      composer: {
+        link: 'link',
+        linkUrl: 'Link URL',
+        comment: 'Write a comment…',
+        bold: 'bold',
+        italic: 'italic',
+        underline: 'underline',
+        type: 'Type here…',
+        select: 'Select…',
+        addTag: 'Add a tag…',
+        invalid: 'Letters, digits and _ only — not published',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {plugin: {
+      unknown: string;
+      requires: string;
+      signed: string;
+      first: string;
+      notarised: string;
+      unreviewed: string;
+      installing: string;
+      install: string;
+      now: string;
+      verifying: string;
+      verify: string;
+      open: string;
+      missing: string;
+      checking: string;
+      publisher: string;
+      store: string;
+    }} : {
+      plugin: {
+        unknown: 'Unsupported block “{type}”',
+        requires: 'Requires the {name} plugin',
+        signed: 'Publisher-signed',
+        first: 'First-party',
+        notarised: 'Notarised by {name}',
+        unreviewed: 'Not reviewed by the store — it runs with the same access as your own live code',
+        installing: 'Installing…',
+        install: 'Install',
+        now: 'Install now',
+        verifying: 'Verifying…',
+        verify: 'Verify & install',
+        open: 'Open in OpenBook to install',
+        missing: 'Plugin not available',
+        checking: 'Checking your stores…',
+        publisher: 'by {name}',
+        store: 'via {name}',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {canvas: {
+      canvasProperties: string;
+      back: string;
+      canvasTools: string;
+      canvas: string;
+      help: string;
+      canvasHelp: string;
+      canvasShortcuts: string;
+      penDrawsFingersMoveTheView: string;
+      zoomFitActualSizeFExpand: string;
+      penEnterStartsAPathArrows: string;
+      selectionArrowsMoveUnitShiftCmd: string;
+      gridUnitsSnapWithinScreenPixels: string;
+      peersPointAndSelectWithoutLocking: string;
+      panArrowsMovePixelsShiftSpace: string;
+      closeHelp: string;
+      drawingViewport: string;
+      penPSelectVExpandF: string;
+      canvasText: string;
+      strokeWidth: string;
+      pressureWidth: string;
+      keepAspectRatio: string;
+      name: string;
+      objectName: string;
+      textSize: string;
+      deleteSelected: string;
+      arrange: string;
+      objects: string;
+      noObjects: string;
+      revealSelection: string;
+      editText: string;
+      eraseSelected: string;
+      grid: string;
+      snap: string;
+      zoomOut: string;
+      zoom: string;
+      zoomPercentage: string;
+      zoomIn: string;
+      fit: string;
+      actualSize: string;
+      canvasHeight: string;
+      resizeCanvasHeight: string;
+      canvasCollaborators: string;
+      canvasRequiresRecovery: string;
+      select: string;
+      pen: string;
+      rectangle: string;
+      ellipse: string;
+      arrow: string;
+      text: string;
+      erase: string;
+      pan: string;
+      stroke: string;
+      fill: string;
+      fillColorOrNone: string;
+      strokeColorValue: string;
+      returnToPageF: string;
+      expandCanvasF: string;
+      viewOnly: string;
+      emptyCanvasViewOnly: string;
+      drawHereOrChooseAShape: string;
+      sendToBack: string;
+      sendBackward: string;
+      bringForward: string;
+      bringToFront: string;
+      ink: string;
+      canvasCountObjectsMode: string;
+      editable: string;
+      viewOnlyHint: string;
+    }} : {
+      canvas: {
+        canvasProperties: 'Canvas properties',
+        back: 'Back',
+        canvasTools: 'Canvas tools',
+        canvas: 'Canvas',
+        help: 'Help (?)',
+        canvasHelp: 'Canvas help',
+        canvasShortcuts: 'Canvas shortcuts',
+        penDrawsFingersMoveTheView: 'Pen draws. Fingers move the view.',
+        zoomFitActualSizeFExpand: '+/− Zoom · 0 Fit · 1 Actual size · F Expand/return · ? Help.',
+        penEnterStartsAPathArrows: 'Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: Cmd/Ctrl+Enter finishes.',
+        selectionArrowsMoveUnitShiftCmd: 'Selection: arrows move 1 unit (Shift 10). Cmd/Ctrl+A selects all; D duplicates; [ / ] reorders (Shift sends to back/front); Z undoes; Shift+Z redoes; Ctrl+Y redoes. Delete erases.',
+        gridUnitsSnapWithinScreenPixels: 'Grid: 16 units. Snap: within 4 screen pixels; hold Alt to bypass. Keyboard nudges and numeric fields stay exact. Freehand ink never snaps.',
+        peersPointAndSelectWithoutLocking: 'Peers point and select without locking objects. Presence does not imply edit access.',
+        panArrowsMovePixelsShiftSpace: 'Pan: arrows move 40 pixels (Shift 160). Space temporarily selects Pan. Escape cancels, then clears selection, then leaves the canvas. Tab leaves naturally.',
+        closeHelp: 'Close help',
+        drawingViewport: 'Drawing viewport',
+        penPSelectVExpandF: 'Pen P · Select V · Expand F',
+        canvasText: 'Canvas text',
+        strokeWidth: 'Stroke width',
+        pressureWidth: 'Pressure width',
+        keepAspectRatio: 'Keep aspect ratio',
+        name: 'Name',
+        objectName: 'Object name',
+        textSize: 'Text size',
+        deleteSelected: 'Delete selected',
+        arrange: 'Arrange',
+        objects: 'Objects',
+        noObjects: 'No objects',
+        revealSelection: 'Reveal selection',
+        editText: 'Edit text',
+        eraseSelected: 'Erase selected',
+        grid: 'Grid',
+        snap: 'Snap',
+        zoomOut: 'Zoom out',
+        zoom: 'Zoom',
+        zoomPercentage: 'Zoom percentage',
+        zoomIn: 'Zoom in',
+        fit: 'Fit',
+        actualSize: 'Actual size',
+        canvasHeight: 'Canvas height',
+        resizeCanvasHeight: 'Resize canvas height',
+        canvasCollaborators: 'Canvas collaborators',
+        canvasRequiresRecovery: 'Canvas requires recovery',
+        select: 'Select',
+        pen: 'Pen',
+        rectangle: 'Rectangle',
+        ellipse: 'Ellipse',
+        arrow: 'Arrow',
+        text: 'Text',
+        erase: 'Erase',
+        pan: 'Pan',
+        stroke: 'Stroke',
+        fill: 'Fill',
+        fillColorOrNone: 'Fill color or none',
+        strokeColorValue: 'Stroke color value',
+        returnToPageF: 'Return to page (F)',
+        expandCanvasF: 'Expand canvas (F)',
+        viewOnly: 'View only',
+        emptyCanvasViewOnly: 'Empty canvas · View only',
+        drawHereOrChooseAShape: 'Draw here, or choose a shape',
+        sendToBack: 'Send to back',
+        sendBackward: 'Send backward',
+        bringForward: 'Bring forward',
+        bringToFront: 'Bring to front',
+        ink: 'Ink',
+        canvasCountObjectsMode: 'Canvas, {count} objects, {mode}',
+        editable: 'editable',
+        viewOnlyHint: 'view only',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {kit: {
+      action: string;
+      addADescription: string;
+      addATag: string;
+      addOption: string;
+      allowFreeEntry: string;
+      amount: string;
+      buttonAction: string;
+      buttonLabel: string;
+      cardUrl: string;
+      changeChartKind: string;
+      chartDataExpression: string;
+      chartDataSource: string;
+      chartKind: string;
+      chooseADatabase: string;
+      chooseAProperty: string;
+      compact: string;
+      copyValue: string;
+      crossFilterInput: string;
+      crossFilterProperty: string;
+      data: string;
+      database: string;
+      decrease: string;
+      description: string;
+      displayName: string;
+      dynamicOptions: string;
+      dynamicOptionsExpression: string;
+      dynamicSuggestions: string;
+      dynamicSuggestionsExpression: string;
+      expand: string;
+      expandToSidePanel: string;
+      filterByInput: string;
+      format: string;
+      groupBy: string;
+      increase: string;
+      input: string;
+      kind: string;
+      label: string;
+      labels: string;
+      labelsCommaSeparated: string;
+      latitude: string;
+      loadingVariables: string;
+      longitude: string;
+      max: string;
+      measure: string;
+      multipleSelection: string;
+      noFilter: string;
+      noNamedInputsOnThisPage: string;
+      noNamedInputsOnThisPageHint: string;
+      noNumericPropertyToMeasureAdd: string;
+      of: string;
+      okThreshold: string;
+      onProperty: string;
+      openMap: string;
+      options: string;
+      placeName: string;
+      placeholder: string;
+      progress: string;
+      progressExpression: string;
+      progressLabel: string;
+      scopeThisChartToAControl: string;
+      searchOptions: string;
+      search: string;
+      shownOnHoverOrFocus: string;
+      source: string;
+      status: string;
+      statusExpression: string;
+      statusLabel: string;
+      staysInteractiveWhenLocked: string;
+      subItemsParent: string;
+      suggestions: string;
+      suggestionsEditInOptions: string;
+      targetInputName: string;
+      term: string;
+      theSymbolFormulasAndChartsReference: string;
+      tip: string;
+      tooltipText: string;
+      uploadImage: string;
+      useMyLocation: string;
+      value: string;
+      variable: string;
+      variableName: string;
+      variables: string;
+      warnThreshold: string;
+      addOptions: string;
+      addSuggestionsInOptions: string;
+      flipToggle: string;
+      fraction: string;
+      incrementInput: string;
+      lat: string;
+      lng: string;
+      noColour: string;
+      ok: string;
+      openLink: string;
+      override: string;
+      percent: string;
+      setInput: string;
+      warn: string;
+    }} : {
+      kit: {
+        action: 'Action',
+        addADescription: 'Add a description…',
+        addATag: 'Add a tag',
+        addOption: 'Add option',
+        allowFreeEntry: 'Allow free entry',
+        amount: 'Amount',
+        buttonAction: 'Button action',
+        buttonLabel: 'Button label',
+        cardUrl: 'Card URL',
+        changeChartKind: 'Change chart kind',
+        chartDataExpression: 'Chart data expression',
+        chartDataSource: 'Chart data source',
+        chartKind: 'Chart kind',
+        chooseADatabase: 'Choose a database…',
+        chooseAProperty: 'Choose a property…',
+        compact: 'Compact',
+        copyValue: 'Copy value',
+        crossFilterInput: 'Cross-filter input',
+        crossFilterProperty: 'Cross-filter property',
+        data: 'Data',
+        database: 'Database',
+        decrease: 'Decrease',
+        description: 'Description',
+        displayName: 'Display name',
+        dynamicOptions: 'Dynamic options',
+        dynamicOptionsExpression: 'Dynamic options expression',
+        dynamicSuggestions: 'Dynamic suggestions',
+        dynamicSuggestionsExpression: 'Dynamic suggestions expression',
+        expand: 'Expand',
+        expandToSidePanel: 'Expand to side panel',
+        filterByInput: 'Filter by input',
+        format: 'Format',
+        groupBy: 'Group by',
+        increase: 'Increase',
+        input: 'Input',
+        kind: 'Kind',
+        label: 'Label',
+        labels: 'Labels',
+        labelsCommaSeparated: 'Labels (comma-separated)',
+        latitude: 'Latitude',
+        loadingVariables: 'Loading variables…',
+        longitude: 'Longitude',
+        max: 'Max',
+        measure: 'Measure',
+        multipleSelection: 'Multiple selection',
+        noFilter: 'No filter',
+        noNamedInputsOnThisPage: 'No named inputs on this page yet — add a dropdown or radio input to filter by.',
+        noNamedInputsOnThisPageHint: 'No named inputs on this page yet — add a slider, number, or other input block.',
+        noNumericPropertyToMeasureAdd: 'No numeric property to measure — add a number column to this database.',
+        of: 'Of',
+        okThreshold: 'Ok threshold',
+        onProperty: 'On property',
+        openMap: 'Open map',
+        options: 'Options',
+        placeName: 'Place name…',
+        placeholder: 'Placeholder',
+        progress: 'Progress',
+        progressExpression: 'Progress expression',
+        progressLabel: 'Progress label',
+        scopeThisChartToAControl: 'Scope this chart to a control’s value — reuse the same input across charts for a dashboard-wide filter.',
+        searchOptions: 'Search options',
+        search: 'Search…',
+        shownOnHoverOrFocus: 'Shown on hover or focus',
+        source: 'Source',
+        status: 'Status',
+        statusExpression: 'Status expression',
+        statusLabel: 'Status label',
+        staysInteractiveWhenLocked: 'Stays interactive when locked',
+        subItemsParent: 'Sub-items (parent)',
+        suggestions: 'Suggestions',
+        suggestionsEditInOptions: 'Suggestions (edit in Options)',
+        targetInputName: 'Target input name',
+        term: 'Term',
+        theSymbolFormulasAndChartsReference: 'The symbol formulas and charts reference',
+        tip: 'Tip',
+        tooltipText: 'Tooltip text',
+        uploadImage: 'Upload image',
+        useMyLocation: 'Use my location',
+        value: 'Value',
+        variable: 'Variable',
+        variableName: 'Variable name',
+        variables: 'Variables:',
+        warnThreshold: 'Warn threshold',
+        addOptions: 'add options ⚙',
+        addSuggestionsInOptions: 'add suggestions in Options ↓',
+        flipToggle: 'flip toggle',
+        fraction: 'fraction',
+        incrementInput: 'increment input',
+        lat: 'lat',
+        lng: 'lng',
+        noColour: 'no colour',
+        ok: 'ok ≥',
+        openLink: 'open link',
+        override: 'override',
+        percent: 'percent',
+        setInput: 'set input',
+        warn: 'warn ≥',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {edit: {
+      addABlockBelow: string;
+      dragToMoveClickForActions: string;
+      turnInto: string;
+      textColour: string;
+      background: string;
+      selectBlock: string;
+      section: string;
+      sectionName: string;
+      complete: string;
+      tabs: string;
+      tabLabel: string;
+      addTab: string;
+      thisBlockCouldnTBeDisplayed: string;
+      changeCalloutIcon: string;
+      speakerNote: string;
+      resizeLastColumn: string;
+      unsupportedCell: string;
+      addRow: string;
+      hideCode: string;
+      wrapCode: string;
+      live: string;
+      chooseCodeLanguage: string;
+      searchLanguages: string;
+      noLanguagesFound: string;
+      copyCode: string;
+      runCode: string;
+      codeHiddenClickToShow: string;
+      outputName: string;
+      fileName: string;
+      theSymbolLaterBlocksChartsAnd: string;
+      nameItOpenbookJsonToMake: string;
+      evaluateOverTheDocumentSInputs: string;
+      loadingImage: string;
+      loadingImageHint: string;
+      clickToUploadOrPasteDrop: string;
+      chooseAnImageFile: string;
+      imageActions: string;
+      dragToResize: string;
+      altTextDescribeTheImageFor: string;
+      altText: string;
+      addACaption: string;
+      imageCaption: string;
+      image: string;
+      imageUnavailable: string;
+      imageFailedToLoadChooseAnother: string;
+      uploadAnImage: string;
+      imageFailedToLoad: string;
+      addAnImage: string;
+      resizeImage: string;
+      resizeImageFromLeft: string;
+      thatFileIsnTAnImage: string;
+      textFormatting: string;
+      link: string;
+      addLink: string;
+      colourHighlight: string;
+      textColourAndHighlight: string;
+      colours: string;
+      defaultTextColour: string;
+      highlight: string;
+      noHighlight: string;
+      insertAMention: string;
+      insertABlock: string;
+      formulaSource: string;
+      boldB: string;
+      italicI: string;
+      underlineU: string;
+      strikethroughS: string;
+      codeE: string;
+      movedIntoColumns: string;
+      movedAbove: string;
+      movedBelow: string;
+      pastedCells: string;
+      thatFileIsnTAnImageHint: string;
+      deleted: string;
+      duplicated: string;
+      movedUp: string;
+      movedDown: string;
+      cut: string;
+      copied: string;
+      clearedCells: string;
+      pageContent: string;
+      syncThisSectionAcrossPages: string;
+      syncAcrossPages: string;
+      unlockSection: string;
+      lockSection: string;
+      gatingOnLaterTabsLockUntil: string;
+      gateTabsWizard: string;
+      gatingOnWizard: string;
+      gateLockLaterTabsUntilEarlier: string;
+      gatingOnLaterSectionsLockUntil: string;
+      gateSectionsWizard: string;
+      gateLockLaterSectionsUntilEarlier: string;
+      markAsNotDone: string;
+      markAsDone: string;
+      syncedAcrossPagesAsName: string;
+      syncedAcrossPagesAsNameHint: string;
+      doneOfTotalComplete: string;
+      countColumns: string;
+      resizeColumnsFirstAndSecond: string;
+      tabNumber: string;
+      textColourHint: string;
+      highlightColour: string;
+    }} : {
+      edit: {
+        addABlockBelow: 'Add a block below',
+        dragToMoveClickForActions: 'Drag to move, click for actions',
+        turnInto: 'Turn into',
+        textColour: 'Text colour',
+        background: 'Background',
+        selectBlock: 'Select block',
+        section: 'Section',
+        sectionName: 'Section name',
+        complete: 'Complete',
+        tabs: 'Tabs',
+        tabLabel: 'Tab label',
+        addTab: 'Add tab',
+        thisBlockCouldnTBeDisplayed: 'This block couldn’t be displayed.',
+        changeCalloutIcon: 'Change callout icon',
+        speakerNote: 'Speaker note',
+        resizeLastColumn: 'Resize last column',
+        unsupportedCell: 'Unsupported cell',
+        addRow: 'Add row',
+        hideCode: 'Hide code',
+        wrapCode: 'Wrap code',
+        live: 'Live',
+        chooseCodeLanguage: 'Choose code language',
+        searchLanguages: 'Search languages…',
+        noLanguagesFound: 'No languages found.',
+        copyCode: 'Copy code',
+        runCode: 'Run code',
+        codeHiddenClickToShow: 'Code hidden — click to show',
+        outputName: 'Output name',
+        fileName: 'File name',
+        theSymbolLaterBlocksChartsAnd: 'The symbol later blocks, charts and formulas reference.',
+        nameItOpenbookJsonToMake: 'Name it openbook.json to make the page an exportable plugin.',
+        evaluateOverTheDocumentSInputs: 'Evaluate over the document\'s inputs and publish the result.',
+        loadingImage: 'Loading image…',
+        loadingImageHint: 'Loading image',
+        clickToUploadOrPasteDrop: 'Click to upload, or paste / drop an image',
+        chooseAnImageFile: 'Choose an image file',
+        imageActions: 'Image actions',
+        dragToResize: 'Drag to resize',
+        altTextDescribeTheImageFor: 'Alt text (describe the image for accessibility)',
+        altText: 'Alt text',
+        addACaption: 'Add a caption…',
+        imageCaption: 'Image caption',
+        image: 'Image',
+        imageUnavailable: 'Image unavailable',
+        imageFailedToLoadChooseAnother: 'Image failed to load — choose another',
+        uploadAnImage: 'Upload an image',
+        imageFailedToLoad: 'Image failed to load',
+        addAnImage: 'Add an image',
+        resizeImage: 'Resize image',
+        resizeImageFromLeft: 'Resize image from left',
+        thatFileIsnTAnImage: 'That file isn’t an image.',
+        textFormatting: 'Text formatting',
+        link: 'Link',
+        addLink: 'Add link',
+        colourHighlight: 'Colour & highlight',
+        textColourAndHighlight: 'Text colour and highlight',
+        colours: 'Colours',
+        defaultTextColour: 'Default text colour',
+        highlight: 'Highlight',
+        noHighlight: 'No highlight',
+        insertAMention: 'Insert a mention',
+        insertABlock: 'Insert a block',
+        formulaSource: 'Formula source',
+        boldB: 'Bold (⌘B)',
+        italicI: 'Italic (⌘I)',
+        underlineU: 'Underline (⌘U)',
+        strikethroughS: 'Strikethrough (⌘⇧S)',
+        codeE: 'Code (⌘E)',
+        movedIntoColumns: 'Moved into columns',
+        movedAbove: 'Moved above',
+        movedBelow: 'Moved below',
+        pastedCells: 'Pasted cells',
+        thatFileIsnTAnImageHint: 'That file isn’t an image or an HTML file.',
+        deleted: 'Deleted',
+        duplicated: 'Duplicated',
+        movedUp: 'Moved up',
+        movedDown: 'Moved down',
+        cut: 'Cut',
+        copied: 'Copied',
+        clearedCells: 'Cleared cells',
+        pageContent: 'Page content',
+        syncThisSectionAcrossPages: 'Sync this section across pages',
+        syncAcrossPages: 'Sync across pages',
+        unlockSection: 'Unlock section',
+        lockSection: 'Lock section',
+        gatingOnLaterTabsLockUntil: 'Gating on — later tabs lock until earlier complete',
+        gateTabsWizard: 'Gate tabs (wizard)',
+        gatingOnWizard: 'Gating on (wizard)',
+        gateLockLaterTabsUntilEarlier: 'Gate: lock later tabs until earlier complete',
+        gatingOnLaterSectionsLockUntil: 'Gating on — later sections lock until earlier complete',
+        gateSectionsWizard: 'Gate sections (wizard)',
+        gateLockLaterSectionsUntilEarlier: 'Gate: lock later sections until earlier complete',
+        markAsNotDone: 'Mark as not done',
+        markAsDone: 'Mark as done',
+        syncedAcrossPagesAsName: 'Synced across pages as {name}',
+        syncedAcrossPagesAsNameHint: 'Synced across pages as “{name}”',
+        doneOfTotalComplete: '{done} of {total} complete',
+        countColumns: '{count} columns',
+        resizeColumnsFirstAndSecond: 'Resize columns {first} and {second}',
+        tabNumber: 'Tab {number}',
+        textColourHint: 'Text {colour}',
+        highlightColour: 'Highlight {colour}',
+      },
+    }),
     drag: {
       // Multi-block drag requires count > 1, so no singular form is needed.
       blockCount: '{count} blocks',
@@ -1748,6 +2526,7 @@ export const en = {
     description: 'Language and how the app behaves.',
     languageSection: 'Language',
     language: 'Language',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {languageLoadFailed: string; languageReload: string} : {languageReload: 'Could not load this language. Reopen OpenBook and try again.', languageLoadFailed: 'Could not load this language. OpenBook will retry when you reconnect or return to the app.'}),
     languageHint: 'Display language for the app.',
     behavior: 'Behavior',
     confirmTrash: 'Confirm before trashing pages',
@@ -1806,6 +2585,20 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeReplaced' | 'upgradeUnavailable' | 'upgradeError' | 'settingsSaveError' | 'inMainWindow', string> : {
+      upgradeAction: 'Upgrade to OpenBook {major}',
+      upgradeNewer: 'It’s newer than OpenBook {major}, the version you chose. Upgrade to it instead?',
+      upgradeHint: 'Upgrading restarts the app. It’s a good idea to back up first.',
+      upgradeReady: 'OpenBook {major} is ready',
+      upgradeRestart: 'Restart to finish the upgrade.',
+      upgradeUnchecked: 'Couldn’t check that this upgrade is still offered. Check your connection, then restart.',
+      upgradeReplaced: 'A newer version has come out since your download.',
+      upgradeWithdrawn: 'The version you downloaded is no longer offered, so it wasn’t installed.',
+      upgradeUnavailable: 'This upgrade isn’t available yet. Try again later.',
+      inMainWindow: 'To install this update, open Settings → Updates in the main window.',
+      settingsSaveError: 'OpenBook couldn’t save your settings. Try again in a minute from the main window.',
+      upgradeError: 'Couldn’t upgrade OpenBook. Try again.',
+    }),
     majorAvailable: 'OpenBook {major}.x is available',
     restartConfirmTitle: 'Restart now?',
     // Covers both anyPageSavePending states: a save mid-flight AND a failed
@@ -2363,6 +3156,573 @@ export const en = {
     saved: 'Saved',
   },
   database: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {options: {
+      shortBar: string;
+      shortPie: string;
+      relatedDatabase: string;
+      pickADatabase: string;
+      relationCardinality: string;
+      addColumn: string;
+      addAColumn: string;
+      newProperty: string;
+      propertyName: string;
+      propertyType: string;
+      optionsCommaSeparated: string;
+      exportedCellName: string;
+      numberFormat: string;
+      endDate: string;
+      description: string;
+      addPropertyToGroup: string;
+      addProperty: string;
+      referenceOtherColumnsByName: string;
+      orABareWordUse: string;
+      optionColor: string;
+      options: string;
+      reorderOption: string;
+      statusGroup: string;
+      removeOption: string;
+      newOption: string;
+      addOption: string;
+      rollup: string;
+      relation: string;
+      title: string;
+      propertyOptions: string;
+      twoWayLinkEditsSync: string;
+      addATwoWay: string;
+      exportedCellNameHint: string;
+      includeTime: string;
+      display: string;
+      dateDisplay: string;
+      absolute: string;
+      relative: string;
+      idPrefix: string;
+      idPrefixHint: string;
+      showNumberAs: string;
+      showAs: string;
+      barTarget: string;
+      valueThatFillsTheBar: string;
+      maxStars: string;
+      twoWayEditsSyncTo: string;
+      related: string;
+      makeTwoWay: string;
+      descriptionHint: string;
+      left: string;
+      right: string;
+      value: string;
+      removeCondition: string;
+      removeGroup: string;
+      condition: string;
+      group: string;
+      filter: string;
+      sort: string;
+      removeSort: string;
+      addSort: string;
+      ruleProperty: string;
+      ruleOperator: string;
+      ruleValue: string;
+      ruleColour: string;
+      removeRule: string;
+      colorRules: string;
+      addRule: string;
+      customLabel: string;
+      metricLabel: string;
+      targetGoal: string;
+      metricTarget: string;
+      removeMetric: string;
+      addMetric: string;
+      removeFilter: string;
+      advanced: string;
+      clearAll: string;
+      flipSortDirection: string;
+      addView: string;
+      subItems: string;
+      groupBy: string;
+      subGroupBy: string;
+      fields: string;
+      properties: string;
+      viewOptions: string;
+      viewName: string;
+      layout: string;
+      collapseEmptyGroups: string;
+      locationProperty: string;
+      geocodeAddress: string;
+      none: string;
+      letsYouLookUpCoordinates: string;
+      clusterMarkers: string;
+      measure: string;
+      of: string;
+      breakDownBy: string;
+      stacked: string;
+      endDateHint: string;
+      sameAsStart: string;
+      dependencies: string;
+      cardCover: string;
+      cardSize: string;
+      small: string;
+      medium: string;
+      large: string;
+      colorBy: string;
+      addMetricCard: string;
+      clearFiltersSorts: string;
+      duplicate: string;
+      any: string;
+      ascending: string;
+      descending: string;
+      rows: string;
+      name: string;
+      and: string;
+      or: string;
+      subItemsHint: string;
+      startDate: string;
+      dateProperty: string;
+      text: string;
+      number: string;
+      rating: string;
+      select: string;
+      multiSelect: string;
+      status: string;
+      checkbox: string;
+      date: string;
+      email: string;
+      phone: string;
+      location: string;
+      filesMedia: string;
+      relationHint: string;
+      dependency: string;
+      person: string;
+      verification: string;
+      createdTime: string;
+      lastEditedTime: string;
+      uniqueId: string;
+      formula: string;
+      expression: string;
+      showOriginal: string;
+      checked: string;
+      percentChecked: string;
+      plain: string;
+      integer: string;
+      decimal: string;
+      percent: string;
+      dollar: string;
+      euro: string;
+      pound: string;
+      yen: string;
+      rupee: string;
+      bar: string;
+      ring: string;
+      table: string;
+      board: string;
+      gallery: string;
+      list: string;
+      calendar: string;
+      timeline: string;
+      map: string;
+      graph: string;
+      form: string;
+      manyMany: string;
+      oneMany: string;
+      oneOne: string;
+      countAll: string;
+      countEmpty: string;
+      countFilled: string;
+      percentEmpty: string;
+      percentFilled: string;
+      is: string;
+      isNot: string;
+      contains: string;
+      doesNotContain: string;
+      startsWith: string;
+      endsWith: string;
+      isBefore: string;
+      isAfter: string;
+      isOnOrBefore: string;
+      isOnOrAfter: string;
+      isToday: string;
+      isThisWeek: string;
+      isInThePastWeek: string;
+      isInTheNextWeek: string;
+      isThisMonth: string;
+      isEmpty: string;
+      isNotEmpty: string;
+      isChecked: string;
+      isUnchecked: string;
+      toDo: string;
+      inProgress: string;
+      complete: string;
+      barChart: string;
+      pieChart: string;
+    }} : {
+      options: {
+        shortBar: 'Bar',
+        shortPie: 'Pie',
+        relatedDatabase: 'Related database',
+        pickADatabase: 'Pick a database…',
+        relationCardinality: 'Relation cardinality',
+        addColumn: 'Add column',
+        addAColumn: 'Add a column',
+        newProperty: 'New property',
+        propertyName: 'Property name',
+        propertyType: 'Property type',
+        optionsCommaSeparated: 'Options, comma separated',
+        exportedCellName: 'Exported cell name (e.g. total)',
+        numberFormat: 'Number format',
+        endDate: 'End date (range)',
+        description: 'Description (optional)',
+        addPropertyToGroup: 'Add property to {group}',
+        addProperty: 'Add property',
+        referenceOtherColumnsByName: 'Reference other columns by name:',
+        orABareWordUse: 'or a bare word. Use',
+        optionColor: 'Option color',
+        options: 'Options',
+        reorderOption: 'Reorder option',
+        statusGroup: 'Status group',
+        removeOption: 'Remove option',
+        newOption: 'New option…',
+        addOption: 'Add option',
+        rollup: 'Rollup',
+        relation: 'Relation',
+        title: 'Title',
+        propertyOptions: 'Property options',
+        twoWayLinkEditsSync: 'Two-way link — edits sync to the related database.',
+        addATwoWay: 'Add a two-way (reverse) link',
+        exportedCellNameHint: 'Exported cell name',
+        includeTime: 'Include time',
+        display: 'Display',
+        dateDisplay: 'Date display',
+        absolute: 'Absolute (Jun 12, 2026)',
+        relative: 'Relative (In 3 days)',
+        idPrefix: 'ID prefix (e.g. TASK)',
+        idPrefixHint: 'ID prefix',
+        showNumberAs: 'Show number as',
+        showAs: 'Show as',
+        barTarget: 'Bar target (100%)',
+        valueThatFillsTheBar: 'Value that fills the bar',
+        maxStars: 'Max stars',
+        twoWayEditsSyncTo: 'Two-way · edits sync to',
+        related: 'related',
+        makeTwoWay: 'Make two-way',
+        descriptionHint: 'Description',
+        left: 'Left',
+        right: 'Right',
+        value: 'value',
+        removeCondition: 'Remove condition',
+        removeGroup: 'Remove group',
+        condition: 'Condition',
+        group: 'Group',
+        filter: 'Filter',
+        sort: 'Sort',
+        removeSort: 'Remove sort',
+        addSort: 'Add sort',
+        ruleProperty: 'Rule property',
+        ruleOperator: 'Rule operator',
+        ruleValue: 'Rule value',
+        ruleColour: 'Rule colour',
+        removeRule: 'Remove rule',
+        colorRules: 'Color rules',
+        addRule: 'Add rule',
+        customLabel: 'Custom label (optional)',
+        metricLabel: 'Metric label',
+        targetGoal: 'Target / goal (optional)',
+        metricTarget: 'Metric target',
+        removeMetric: 'Remove metric',
+        addMetric: 'Add metric',
+        removeFilter: 'Remove filter',
+        advanced: 'advanced',
+        clearAll: 'Clear all',
+        flipSortDirection: 'Flip sort direction',
+        addView: 'Add view',
+        subItems: 'Sub-items (parent)',
+        groupBy: 'Group by',
+        subGroupBy: 'Sub-group by',
+        fields: 'Fields',
+        properties: 'Properties',
+        viewOptions: 'View options',
+        viewName: 'View name',
+        layout: 'Layout',
+        collapseEmptyGroups: 'Collapse empty groups',
+        locationProperty: 'Location property',
+        geocodeAddress: 'Geocode address (optional)',
+        none: 'None',
+        letsYouLookUpCoordinates: 'Lets you look up coordinates from an address column on demand (a network call).',
+        clusterMarkers: 'Cluster markers',
+        measure: 'Measure',
+        of: 'Of',
+        breakDownBy: 'Break down by',
+        stacked: '100% stacked',
+        endDateHint: 'End date',
+        sameAsStart: 'Same as start (or range end)',
+        dependencies: 'Dependencies',
+        cardCover: 'Card cover',
+        cardSize: 'Card size',
+        small: 'Small',
+        medium: 'Medium',
+        large: 'Large',
+        colorBy: 'Color by',
+        addMetricCard: 'Add metric card',
+        clearFiltersSorts: 'Clear filters & sorts',
+        duplicate: 'Duplicate',
+        any: 'Any',
+        ascending: 'Ascending',
+        descending: 'Descending',
+        rows: 'Rows',
+        name: 'Name',
+        and: 'And',
+        or: 'Or',
+        subItemsHint: 'Sub-items',
+        startDate: 'Start date',
+        dateProperty: 'Date property',
+        text: 'Text',
+        number: 'Number',
+        rating: 'Rating',
+        select: 'Select',
+        multiSelect: 'Multi-select',
+        status: 'Status',
+        checkbox: 'Checkbox',
+        date: 'Date',
+        email: 'Email',
+        phone: 'Phone',
+        location: 'Location',
+        filesMedia: 'Files & media',
+        relationHint: 'Relation (link pages)',
+        dependency: 'Dependency (link rows)',
+        person: 'Person',
+        verification: 'Verification',
+        createdTime: 'Created time',
+        lastEditedTime: 'Last edited time',
+        uniqueId: 'Unique ID',
+        formula: 'Formula',
+        expression: 'Expression (exported cell)',
+        showOriginal: 'Show original',
+        checked: 'Checked',
+        percentChecked: 'Percent checked',
+        plain: 'Plain',
+        integer: 'Integer (1,234)',
+        decimal: 'Decimal (1,234.00)',
+        percent: 'Percent (12%)',
+        dollar: 'Dollar ($)',
+        euro: 'Euro (€)',
+        pound: 'Pound (£)',
+        yen: 'Yen (¥)',
+        rupee: 'Rupee (₹)',
+        bar: 'Bar',
+        ring: 'Ring',
+        table: 'Table',
+        board: 'Board',
+        gallery: 'Gallery',
+        list: 'List',
+        calendar: 'Calendar',
+        timeline: 'Timeline',
+        map: 'Map',
+        graph: 'Graph',
+        form: 'Form',
+        manyMany: 'Many ↔ many (n:n)',
+        oneMany: 'One ↔ many (1:n)',
+        oneOne: 'One ↔ one (1:1)',
+        countAll: 'Count all',
+        countEmpty: 'Count empty',
+        countFilled: 'Count filled',
+        percentEmpty: 'Percent empty',
+        percentFilled: 'Percent filled',
+        is: 'is',
+        isNot: 'is not',
+        contains: 'contains',
+        doesNotContain: 'does not contain',
+        startsWith: 'starts with',
+        endsWith: 'ends with',
+        isBefore: 'is before',
+        isAfter: 'is after',
+        isOnOrBefore: 'is on or before',
+        isOnOrAfter: 'is on or after',
+        isToday: 'is today',
+        isThisWeek: 'is this week',
+        isInThePastWeek: 'Today and the previous 7 days',
+        isInTheNextWeek: 'Next 7 days starting tomorrow',
+        isThisMonth: 'is this month',
+        isEmpty: 'is empty',
+        isNotEmpty: 'is not empty',
+        isChecked: 'is checked',
+        isUnchecked: 'is unchecked',
+        toDo: 'To-do',
+        inProgress: 'In progress',
+        complete: 'Complete',
+        barChart: 'Bar chart',
+        pieChart: 'Pie chart',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {views: {
+      empty: string;
+      matches: string;
+      back: string;
+      link: string;
+      linkTitle: string;
+      add: string;
+      unlinked: string;
+      none: string;
+      noData: string;
+      close: string;
+      noRows: string;
+      bar: string;
+      pie: string;
+      sunburst: string;
+      measure: string;
+      depends: string;
+      dependsOne: string;
+      coordinates: string;
+      loadingMap: string;
+      unplaced: string;
+      placed: string;
+      noAddresses: string;
+      lookUp: string;
+      geocode: string;
+      geocoding: string;
+      scale: string;
+      day: string;
+      week: string;
+      month: string;
+      quarter: string;
+      year: string;
+      reorder: string;
+      expand: string;
+      collapse: string;
+      move: string;
+      place: string;
+      addItem: string;
+      undated: string;
+      reschedule: string;
+    }} : {
+      views: {
+        empty: 'No databases yet — create one first.',
+        matches: 'No matching databases.',
+        back: '← Back',
+        link: 'Link existing database',
+        linkTitle: 'Link an existing database',
+        add: 'Add a database',
+        unlinked: 'No database linked',
+        none: 'No properties',
+        noData: 'No data to chart.',
+        close: 'Close drill-down',
+        noRows: 'No rows.',
+        bar: 'Bar chart',
+        pie: 'Pie chart',
+        sunburst: 'Sunburst chart',
+        measure: '{verb} of {name}',
+        depends: 'depends on {count} rows',
+        dependsOne: 'depends on {count} row',
+        coordinates: 'No rows have coordinates yet. Set the {name} property on a row (or geocode an address below) to place it on the map.',
+        loadingMap: 'Loading map',
+        unplaced: 'Unplaced ({count})',
+        placed: 'Placed {placed} of {count}.',
+        noAddresses: 'No addresses could be resolved.',
+        lookUp: 'Look up coordinates from {name} (a network call)',
+        geocode: 'Geocode {name}',
+        geocoding: 'Geocoding…',
+        scale: 'Timeline scale',
+        day: 'Daily',
+        week: 'Weekly',
+        month: 'Monthly',
+        quarter: 'Quarterly',
+        year: 'Yearly',
+        reorder: 'Reorder {name} band',
+        expand: 'Expand {name} band',
+        collapse: 'Collapse {name} band',
+        move: 'Drag {name} to another band',
+        place: 'Click to schedule',
+        addItem: 'Click to add a new item here',
+        undated: 'No rows have a date yet — click anywhere on the timeline to add one.',
+        reschedule: '{name} — drag to reschedule',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {board: {
+      name: string;
+      rename: string;
+      empty: string;
+      noParent: string;
+      all: string;
+      renameHint: string;
+      pageHint: string;
+      renamePage: string;
+      noColour: string;
+      colourHint: string;
+      colour: string;
+      expand: string;
+      collapse: string;
+      collapseAll: string;
+      expandAll: string;
+      delete: string;
+      row: string;
+      add: string;
+      newGroup: string;
+      newName: string;
+      count: string;
+      values: string;
+      unique: string;
+      sum: string;
+      average: string;
+      min: string;
+      max: string;
+      range: string;
+      median: string;
+      property: string;
+      summaryProperty: string;
+      rows: string;
+      calculate: string;
+      calculation: string;
+      expandColumn: string;
+      collapseColumn: string;
+      reorderLane: string;
+      expandLane: string;
+      collapseLane: string;
+      today: string;
+      previous: string;
+      next: string;
+      addOn: string;
+    }} : {
+      board: {
+        name: 'Group name…',
+        rename: 'Rename group',
+        empty: 'No value',
+        noParent: 'No parent',
+        all: 'All',
+        renameHint: 'Only option or linked-page groups can be renamed',
+        pageHint: 'Renames the linked page everywhere',
+        renamePage: 'Rename page',
+        noColour: 'Linked page groups have no colour',
+        colourHint: 'Only option groups have a colour',
+        colour: 'Change colour',
+        expand: 'Expand group',
+        collapse: 'Collapse group',
+        collapseAll: 'Collapse all',
+        expandAll: 'Expand all',
+        delete: 'Delete group',
+        row: 'New row',
+        add: 'New',
+        newGroup: 'New group',
+        newName: 'New group name',
+        count: 'Count',
+        values: 'Count values',
+        unique: 'Count unique',
+        sum: 'Sum',
+        average: 'Average',
+        min: 'Min',
+        max: 'Max',
+        range: 'Range',
+        median: 'Median',
+        property: 'Property',
+        summaryProperty: 'Summary property',
+        rows: 'Rows (count)',
+        calculate: 'Calculate',
+        calculation: 'Summary calculation',
+        expandColumn: 'Expand {name} column',
+        collapseColumn: 'Collapse {name} column',
+        reorderLane: 'Reorder {name} lane',
+        expandLane: 'Expand {name} lane',
+        collapseLane: 'Collapse {name} lane',
+        today: 'Today',
+        previous: 'Previous month',
+        next: 'Next month',
+        addOn: 'Add on {date}',
+      },
+    }),
     empty: {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noRows: string; addRow: string; noMatches: string; hiddenBySearch: string; hiddenByFilters: string; hiddenByBoth: string; clearSearch: string; clearFilters: string; clearBoth: string; filtersCleared: string} : {
         noRows: 'No rows yet',
@@ -2453,8 +3813,8 @@ export const en = {
         today: 'Today',
         thisWeek: 'This week',
         thisMonth: 'This month',
-        pastWeek: 'Past week',
-        nextWeek: 'Next week',
+        pastWeek: __OB_SAFE_EXPORT_VIEWER__ ? 'Past week' : 'Today and the previous 7 days',
+        nextWeek: __OB_SAFE_EXPORT_VIEWER__ ? 'Next week' : 'Next 7 days starting tomorrow',
       },
     },
     addView: {

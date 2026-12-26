@@ -1660,6 +1660,20 @@ export class HttpDataClient implements DataClient {
   }
 
   async updateDatabase(id: string, patch: DatabaseUpdate): Promise<StoredDatabase> {
+    if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && patch.expectedRev !== undefined) {
+      // A rebased edit is a new logical write. Fresh key per guarded PATCH,
+      // including on LAN origins where crypto.randomUUID isn't available.
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64;
+      bytes[8] = (bytes[8] & 63) | 128;
+      const key = Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+      const res = await this.authFetch(this.baseUrl + API.database(id), {
+        method: 'PATCH', headers: {'Content-Type': 'application/json', 'Idempotency-Key': key},
+        body: JSON.stringify(patch), cache: 'no-store',
+      });
+      await throwIfNotOk(res);
+      return res.json();
+    }
     return this.request<StoredDatabase>('PATCH', API.database(id), patch);
   }
 
@@ -2391,6 +2405,12 @@ async function throwIfNotOk(res: Response): Promise<void> {
   // The standalone viewer never writes pages. Keep its byte-for-byte transport
   // footprint unchanged; editing clients decode the typed conflict response.
   if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__)) {
+    if (res.status === 409 && body?.code === 'rev-conflict') {
+      const details = body as import('./types.js').DatabaseConflict;
+      throw Object.assign(new Error(details.error), {
+        kind: 'conflict', status: 409, retryable: false, code: details.code, details,
+      });
+    }
     if (res.status === 409 && body?.code === 'page-revision-conflict' && body.page) throw new PageRevisionConflictError(body.page as StoredPage, body.reason);
   }
   if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError(body.containing);

@@ -1,10 +1,11 @@
-import AppShell from '@/components/AppShell';
+import AppShell, {WorkspaceLoading} from '@/components/AppShell';
 import {useEffect, useMemo, useState} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
 import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, getIdentityCredential, onIdentityChange, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
 import {
   DataProvider,
+  I18nProvider,
   DefaultLayout,
   DocumentArea,
   NavigationProvider,
@@ -167,6 +168,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       getAppVersion: async () => '1.69.1',
       checkForUpdate: async () => {
         count('__updateCheckCalls');
+        // `__updateOffline` makes a later check fail.
+        if (mode === 'error' || (window as unknown as {__updateOffline?: boolean}).__updateOffline) return {status: 'error', error: 'mock'};
         if (mode === 'available') return {status: 'update-available', latestVersion: '1.72.0', latestForCurrentMajor: '1.72.0'};
         if (mode === 'security')
           return {
@@ -182,18 +185,28 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
             status: 'up-to-date',
             latestVersion: '1.69.1',
             latestForCurrentMajor: '1.69.1',
-            latestMajor: '2.3.0',
+            // `__updateLatestMajor` stands in for one released since the notice.
+            latestMajor: (window as unknown as {__updateLatestMajor?: string}).__updateLatestMajor ?? '2.3.0',
           };
-        if (mode === 'error') return {status: 'error', error: 'mock'};
         return {status: 'up-to-date'};
       },
       // Install/relaunch are inert in the browser preview — there's no Tauri
       // updater to drive (the real ones only run in the desktop shell) — but
       // they count their calls so the scheduler e2e can observe them. Report a
       // staged update (true) so the scheduler's "ready → relaunch" path runs.
-      downloadAndInstall: async () => {
+      // `__updateDownloadMs` holds the download, so its progress can be seen.
+      downloadAndInstall: async (upgrade) => {
         count('__updateInstallCalls');
+        const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
+        if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+        await upgrade?.beforeInstall(`${upgrade.major}.0.0`);
         return true;
+      },
+      // `__updateOffered` stands in for what the update channel gives by then.
+      offeredVersion: async (major) => {
+        const w = window as unknown as {__updateOffline?: boolean; __updateOffered?: string | null};
+        if (w.__updateOffline) throw new Error('mock');
+        return w.__updateOffered === undefined ? `${major}.0.0` : w.__updateOffered;
       },
       relaunch: async () => count('__updateRelaunchCalls'),
     };
@@ -207,14 +220,38 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
 // in-browser store. Absent on the canonical app.book.pub, so that stays local-first.
 const PREFIX_HEADER = 'x-openbook-prefix';
 
-type PublicFormRoute = {databaseId: string; viewId: string};
+// Only the public shell can render before the browser reads the fragment.
+// Serialize just its request-specific copy so hydration uses the same text,
+// even when the visitor has a different language saved on this device.
+function formShell(header = '') {
+  const copy = {
+    en: {title: 'Form', loading: 'Loading form…'},
+    de: {title: 'Formular', loading: 'Formular wird geladen…'},
+    ja: {title: 'フォーム', loading: 'フォームを読み込んでいます…'},
+    zh: {title: '表单', loading: '正在加载表单…'},
+  };
+  let lang: keyof typeof copy = 'en';
+  let best = 0;
+  for (const entry of header.toLowerCase().split(',')) {
+    const [tag, weight] = entry.trim().split(/\s*;\s*q=/);
+    const base = tag.split('-')[0];
+    const quality = weight === undefined ? 1 : Number(weight);
+    if (Object.hasOwn(copy, base) && quality > best && quality <= 1) {
+      lang = base as keyof typeof copy;
+      best = quality;
+    }
+  }
+  return {lang, ...copy[lang]};
+}
+
+type PublicFormRoute = {databaseId: string; viewId: string; shell?: ReturnType<typeof formShell>};
 type HomeProps = {
   forwardedPrefix: string | null;
   forwardedHost: string | null;
   publicForm: PublicFormRoute | null;
 };
 
-const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) => {
+const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, res, query}) => {
   const raw = req.headers[PREFIX_HEADER];
   const forwardedPrefix = (Array.isArray(raw) ? raw[0] : raw) || null;
   // On a forwarded site the request host is the `<prefix>.book.cloud` origin the
@@ -222,11 +259,27 @@ const forwardedPrefixGssp: GetServerSideProps<HomeProps> = async ({req, query}) 
   const forwardedHost = forwardedPrefix ? req.headers.host || null : null;
   const databaseId = typeof query.form === 'string' ? query.form.trim() : '';
   const viewId = typeof query.view === 'string' ? query.view.trim() : '';
+  if (databaseId && viewId) {
+    res.appendHeader('Vary', 'Accept-Language');
+    res.setHeader('Cache-Control', 'private, no-store');
+    // Next dev replaces Cache-Control after getServerSideProps. Preserve its
+    // revalidation directives and enforce privacy at the final write, only
+    // for this form response. Production already respects the header above.
+    if (process.env.NODE_ENV === 'development') {
+      const writeHead = res.writeHead;
+      res.writeHead = function (this: typeof res, ...args) {
+        this.appendHeader('Cache-Control', 'private, no-store');
+        return Reflect.apply(writeHead, this, args);
+      };
+    }
+  }
   return {
     props: {
       forwardedPrefix,
       forwardedHost,
-      publicForm: databaseId && viewId ? {databaseId, viewId} : null,
+      publicForm: databaseId && viewId
+        ? {databaseId, viewId, shell: formShell(req.headers['accept-language'])}
+        : null,
     },
   };
 };
@@ -271,7 +324,7 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
         <link rel="icon" href="/favicon.ico" />
       </Head>
       <PlatformCapabilitiesProvider value={platform}>
-        {client && (
+        {client ? (
           // Key the data subtree on the active connection so a no-reload library
           // switch (a re-pointed server override) remounts the nav providers fresh
           // against the new client — its one-shot init re-lists the new library.
@@ -283,7 +336,7 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
               </DefaultLayout>
             </NavigationProvider>
           </DataProvider>
-        )}
+        ) : <WorkspaceLoading />}
       </PlatformCapabilitiesProvider>
     </>
   );
@@ -353,29 +406,39 @@ function PublicFormPage({route, forwardedPrefix}: {
       window.navigation?.removeEventListener('navigate', onNavigate);
     };
   }, [route.databaseId, route.viewId]);
+  const shell = route.shell;
+  const loading = shell ? (
+    <main lang={shell.lang} className="min-h-screen bg-background px-4 py-10 text-foreground sm:px-6" data-public-database-form-surface>
+      <div className="mx-auto max-w-2xl py-16 text-center text-sm text-muted-foreground" role="status">
+        {shell.loading}
+      </div>
+    </main>
+  ) : <WorkspaceLoading />;
   return (
     <>
       <Head>
-        <title>Form</title>
+        <title>{shell?.title ?? 'Form'}</title>
         <meta name="robots" content="noindex,nofollow" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
-      {client && publicLocation.capability !== null && (
-        <PublicDatabaseForm
-          key={`${publicLocation.capability}:${publicLocation.revision}`}
-          client={client}
-          databaseId={route.databaseId}
-          viewId={route.viewId}
-          capability={publicLocation.capability}
-        />
-      )}
+      <I18nProvider fallback={loading}>
+        {client && publicLocation.capability !== null ? (
+          <PublicDatabaseForm
+            key={`${publicLocation.capability}:${publicLocation.revision}`}
+            client={client}
+            databaseId={route.databaseId}
+            viewId={route.viewId}
+            capability={publicLocation.capability}
+          />
+        ) : loading}
+      </I18nProvider>
     </>
   );
 }
 
 export default function Home(props: Partial<HomeProps> = {}) {
   // A static sidecar build cannot run getServerSideProps. Keep its first render
-  // blank, resolve the query immediately after mount, and only then choose the
+  // neutral, resolve the query immediately after mount, and only then choose the
   // public form or workspace tree. That prevents a form link from briefly
   // initializing navigation/page/database chrome before the query is known.
   const [clientRoute, setClientRoute] = useState<PublicFormRoute | null | undefined>(props.publicForm);
@@ -383,7 +446,7 @@ export default function Home(props: Partial<HomeProps> = {}) {
     if (props.publicForm !== undefined) return;
     setClientRoute(routeFromLocation());
   }, [props.publicForm]);
-  if (clientRoute === undefined) return null;
+  if (clientRoute === undefined) return <WorkspaceLoading />;
   if (clientRoute) {
     return <PublicFormPage route={clientRoute} forwardedPrefix={props.forwardedPrefix ?? null} />;
   }

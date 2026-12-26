@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {
   Dialog,
   DialogContent,
@@ -24,7 +25,7 @@ export default function AboutDialog({open, onOpenChange, opener}: {opener?: Reac
         <DialogTrigger asChild>
           <Button variant="ghost" className="flex grow">
             <InformationCircleIcon className="h-4 w-4"/>
-            About
+            {t('workspace.about')}
           </Button>
         </DialogTrigger>
       )}
@@ -34,23 +35,21 @@ export default function AboutDialog({open, onOpenChange, opener}: {opener?: Reac
           <OpenBookLogo size={104} />
         </div>
         <DialogHeader className={DIALOG_HEADER_CENTERED}>
-          <DialogTitle>About OpenBook</DialogTitle>
-          <DialogDescription>A second brain for thinking in public and in private.</DialogDescription>
+          <DialogTitle>{t('workspace.title')}</DialogTitle>
+          <DialogDescription>{t('workspace.tagline')}</DialogDescription>
         </DialogHeader>
         <DialogDescription>
-          OpenBook is a notebook for writing, organizing, and connecting your ideas — with live,
-          reactive blocks that turn notes into something you can compute with. Your pages are yours,
-          stored locally and synced on your terms.
+          {t('workspace.description')}
         </DialogDescription>
         <DialogFooter>
           <Button variant="ghost" asChild>
             <a href="https://github.com/lab255/OpenBook" target="_blank" rel="noreferrer noopener">
-              Learn more
+              {t('workspace.learn')}
             </a>
           </Button>
           <Button variant="ghost" asChild>
             <a href="https://github.com/lab255/OpenBook/issues" target="_blank" rel="noreferrer noopener">
-              Get support
+              {t('workspace.support')}
             </a>
           </Button>
         </DialogFooter>

@@ -12,7 +12,7 @@ import {
   setUpdateAdvisorySnooze,
 } from '../../lib/updatePreferences';
 import {resetUpdateRunnerForTests, runUpdateCheck} from '../../lib/updateRunner';
-import {UpdateAdvisoryHost, UpdateAdvisoryWarning} from '../UpdateAdvisoryWarning';
+import {matchesAdvisoryAcknowledgement, UpdateAdvisoryHost, UpdateAdvisoryWarning} from '../UpdateAdvisoryWarning';
 
 const ADVISORY: UpdateAdvisory = {
   id: 'cm4advisory01',
@@ -35,6 +35,7 @@ function makePlatform(result?: UpdateCheckResult): UpdatesPlatform & {
     getAppVersion: async () => '1.71.0',
     checkForUpdate: check,
     downloadAndInstall: install,
+    offeredVersion: async (major) => `${major}.3.0`,
     relaunch,
     check,
     install,
@@ -227,4 +228,10 @@ describe('UpdateAdvisoryHost', () => {
     });
     expect(screen.getByRole('alertdialog', {name: 'Critical update warning'})).toBeTruthy();
   });
+});
+
+it('accepts the localized or English acknowledgement with compatibility characters', () => {
+  expect(matchesAdvisoryAcknowledgement('  Ｉ　ＵＮＤＥＲＳＴＡＮＤ ', 'わかりました')).toBe(true);
+  expect(matchesAdvisoryAcknowledgement(' ﾜｶﾘﾏｼﾀ ', 'ワカリマシタ')).toBe(true);
+  expect(matchesAdvisoryAcknowledgement('I understand!', 'わかりました')).toBe(false);
 });

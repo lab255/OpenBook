@@ -53,6 +53,11 @@ describe('mapUpdateCheckResponse', () => {
     expect(r.latestMajor).toBe('2.1.0'); // still surfaced for an explicit action
   });
 
+  it('uses the full release version for a numeric major without offering it as a patch', () => {
+    const result = mapUpdateCheckResponse('4.4.0', {latestVersion: '5.2.0', latestMajor: 5, latestForCurrentMajor: null});
+    expect(result).toMatchObject({status: 'up-to-date', latestMajor: '5.2.0'});
+  });
+
   it('surfaces a security fix', () => {
     const r = mapUpdateCheckResponse('1.69.1', {
       ...CHECK_OK,

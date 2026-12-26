@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {useReducer, useState} from 'react';
 import {Check, Copy, Play} from 'lucide-react';
 import {blockId, blockProp, setBlockProp, type BlockMap} from './model';
@@ -70,8 +71,8 @@ export const CodeBlockView: React.FC<{
   const config = (
     <div className="flex flex-col gap-3">
       <ConfigField
-        label={live ? 'Output name' : 'File name'}
-        hint={live ? 'The symbol later blocks, charts and formulas reference.' : 'Name it openbook.json to make the page an exportable plugin.'}
+        label={live ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Output name' : t('editor.edit.outputName')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'File name' : t('editor.edit.fileName'))}
+        hint={live ? (__OB_SAFE_EXPORT_VIEWER__ ? 'The symbol later blocks, charts and formulas reference.' : t('editor.edit.theSymbolLaterBlocksChartsAnd')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Name it openbook.json to make the page an exportable plugin.' : t('editor.edit.nameItOpenbookJsonToMake'))}
       >
         <ConfigInput
           mono
@@ -79,7 +80,7 @@ export const CodeBlockView: React.FC<{
           placeholder={live ? 'result' : 'filename'}
           readOnly={editor.readOnly}
           spellCheck={false}
-          aria-label={live ? 'Output name' : 'File name'}
+          aria-label={live ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Output name' : t('editor.edit.outputName')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'File name' : t('editor.edit.fileName'))}
           onChange={(e) => set('name', e.target.value)}
           onBlur={(e) => set('name', e.target.value.trim())}
           onKeyDown={(e) => {
@@ -87,11 +88,11 @@ export const CodeBlockView: React.FC<{
           }}
         />
       </ConfigField>
-      <ConfigToggle label="Hide code" checked={collapsed} disabled={editor.readOnly} onChange={(next) => set('collapsed', next)} />
-      <ConfigToggle label="Wrap code" checked={wrap} disabled={editor.readOnly} onChange={(next) => set('wrap', next)} />
+      <ConfigToggle label={__OB_SAFE_EXPORT_VIEWER__ ? 'Hide code' : t('editor.edit.hideCode')} checked={collapsed} disabled={editor.readOnly} onChange={(next) => set('collapsed', next)} />
+      <ConfigToggle label={__OB_SAFE_EXPORT_VIEWER__ ? 'Wrap code' : t('editor.edit.wrapCode')} checked={wrap} disabled={editor.readOnly} onChange={(next) => set('wrap', next)} />
       <ConfigToggle
-        label="Live"
-        hint="Evaluate over the document's inputs and publish the result."
+        label={__OB_SAFE_EXPORT_VIEWER__ ? 'Live' : t('editor.edit.live')}
+        hint={__OB_SAFE_EXPORT_VIEWER__ ? 'Evaluate over the document\'s inputs and publish the result.' : t('editor.edit.evaluateOverTheDocumentSInputs')}
         checked={live}
         disabled={editor.readOnly}
         onChange={(next) => set('live', next || undefined)}
@@ -105,13 +106,13 @@ export const CodeBlockView: React.FC<{
         {!editor.readOnly && (
           <Popover open={languageOpen} onOpenChange={setLanguageOpen}>
             <PopoverTrigger asChild>
-              <button type="button" className="obe-media-btn obe-code-lang" data-chrome="author" aria-label="Choose code language" title="Choose code language">{codeLanguageName(language)}</button>
+              <button type="button" className="obe-media-btn obe-code-lang" data-chrome="author" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose code language' : t('editor.edit.chooseCodeLanguage')} title={__OB_SAFE_EXPORT_VIEWER__ ? 'Choose code language' : t('editor.edit.chooseCodeLanguage')}>{codeLanguageName(language)}</button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-56 p-0">
               <Command>
-                <CommandInput placeholder="Search languages…" />
+                <CommandInput placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Search languages…' : t('editor.edit.searchLanguages')} />
                 <CommandList>
-                  <CommandEmpty>No languages found.</CommandEmpty>
+                  <CommandEmpty>{__OB_SAFE_EXPORT_VIEWER__ ? 'No languages found.' : t('editor.edit.noLanguagesFound')}</CommandEmpty>
                   {CODE_LANGUAGES.map(([value, label]) => (
                     <CommandItem key={value} onSelect={() => { set('language', value); setLanguageOpen(false); }}>{label}</CommandItem>
                   ))}
@@ -124,8 +125,8 @@ export const CodeBlockView: React.FC<{
           type="button"
           className="obe-media-btn"
           data-chrome="view"
-          aria-label="Copy code"
-          title="Copy code"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Copy code' : t('editor.edit.copyCode')}
+          title={__OB_SAFE_EXPORT_VIEWER__ ? 'Copy code' : t('editor.edit.copyCode')}
           onClick={onCopy}
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -135,14 +136,14 @@ export const CodeBlockView: React.FC<{
             type="button"
             className="obe-media-btn"
             data-chrome="view"
-            aria-label="Run code"
-            title="Run code"
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Run code' : t('editor.edit.runCode')}
+            title={__OB_SAFE_EXPORT_VIEWER__ ? 'Run code' : t('editor.edit.runCode')}
             onClick={onRun}
           >
             <Play className="h-3.5 w-3.5" />
           </button>
         )}
-        {!editor.readOnly && <KitSettings media blockId={id} title={name || 'Code'}>
+        {!editor.readOnly && <KitSettings media blockId={id} title={name || (__OB_SAFE_EXPORT_VIEWER__ ? 'Code' : t('slash.code.label'))}>
           {config}
         </KitSettings>}
       </div>
@@ -154,7 +155,7 @@ export const CodeBlockView: React.FC<{
           contentEditable={false}
           onClick={() => set('collapsed', undefined)}
         >
-          Code hidden — click to show
+          {__OB_SAFE_EXPORT_VIEWER__ ? 'Code hidden — click to show' : t('editor.edit.codeHiddenClickToShow')}
         </button>
       ) : (
         <TextBlockView block={block} editor={editor} ui={ui} />

@@ -392,6 +392,12 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    // If ps was unavailable, don't unlink a live listener. A failed launch
+    // uses the normal bounded supervision path and the UI can still open.
+    #[cfg(target_os = "macos")]
+    if std::os::unix::net::UnixStream::connect(&state.socket_path).is_ok() {
+        return Err("The server socket is still active".into());
+    }
     #[cfg(unix)]
     match remove_stale_socket(&state.socket_path) {
         Ok(true) => eprintln!("[sidecar] removed stale socket before spawn"),
@@ -881,8 +887,21 @@ fn read_dir_recursive(base: &Path, dir: &Path, out: &mut Vec<BookFile>) -> std::
 // name. The desktop KeyStore stores the site identity (incl. the Ed25519 private
 // key) here so it never touches disk in the clear.
 
+fn check_public_key(_key: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if _key.starts_with("web-settings.") {
+        return Err("Reserved Keychain entry".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn keychain_set(key: String, value: String) -> Result<(), String> {
+    check_public_key(&key)?;
+    write_keychain(key, value)
+}
+
+fn write_keychain(key: String, value: String) -> Result<(), String> {
     keyring::Entry::new(KEYCHAIN_SERVICE, &key)
         .and_then(|e| e.set_password(&value))
         .map_err(|e| e.to_string())
@@ -890,6 +909,11 @@ fn keychain_set(key: String, value: String) -> Result<(), String> {
 
 #[tauri::command]
 fn keychain_get(key: String) -> Result<Option<String>, String> {
+    check_public_key(&key)?;
+    read_keychain(key)
+}
+
+fn read_keychain(key: String) -> Result<Option<String>, String> {
     match keyring::Entry::new(KEYCHAIN_SERVICE, &key).and_then(|e| e.get_password()) {
         Ok(value) => Ok(Some(value)),
         // Only a confirmed "no such entry" may read as absent.
@@ -908,6 +932,7 @@ fn keychain_get(key: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 fn keychain_delete(key: String) -> Result<(), String> {
+    check_public_key(&key)?;
     match keyring::Entry::new(KEYCHAIN_SERVICE, &key).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -1059,8 +1084,11 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[cfg(target_os = "macos")]
+mod storage_bridge;
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Single-instance guard (registered first): a second launch focuses the
         // running window instead of starting a competing PGlite owner.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -1069,7 +1097,10 @@ fn main() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(storage_bridge::plugin());
+    builder
         // Navigation backstop for every window (STAB-4): refuse any navigation
         // off the app's own origin so a stray file drop / window.open / redirect
         // can never strand the webview on a file://… page.
@@ -1091,6 +1122,9 @@ fn main() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let _ = app.deep_link().register_all();
             }
+            #[cfg(target_os = "macos")]
+            let data_dir_pb = app.state::<storage_bridge::Bridge>().root.clone();
+            #[cfg(not(target_os = "macos"))]
             let data_dir_pb = app
                 .path()
                 .app_data_dir()
@@ -1143,7 +1177,9 @@ fn main() {
                 // (Force Quit / crash / kill -9) before spawning — it still holds
                 // the single-owner PGlite/mirror lock, which our fresh spawn would
                 // otherwise collide with. Pid-reuse-guarded (see reap_orphan_sidecar).
-                reap_orphan_sidecar(&data_dir);
+                // macOS already handled this in the pre-window launch decision.
+                #[cfg(not(target_os = "macos"))]
+                reap_orphan_sidecar(&data_dir)?;
                 if let Err(error) = respawn(&handle, &app.state::<AppState>()) {
                     // Keep the host alive: supervision will retry and surface a
                     // bounded dead state instead of bricking the whole launch.
@@ -1180,6 +1216,14 @@ fn main() {
             keychain_set,
             keychain_get,
             keychain_delete,
+            #[cfg(target_os = "macos")]
+            storage_bridge::focus_update_window,
+            #[cfg(target_os = "macos")]
+            storage_bridge::save_web_settings,
+            #[cfg(target_os = "macos")]
+            storage_bridge::web_settings_status,
+            #[cfg(target_os = "macos")]
+            storage_bridge::load_web_settings,
             update_target,
             ipc::api_request,
             ipc::api_request_stream,
@@ -1251,10 +1295,22 @@ fn begin_shutdown(app: &AppHandle) {
     if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
         return; // a drain is already in flight; it will exit(0) when done
     }
+    #[cfg(target_os = "macos")]
+    let flush = storage_bridge::request_flush(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         stop_managed_server(&app);
+        #[cfg(target_os = "macos")]
+        if let Some(ack) = flush {
+            let remaining = Duration::from_millis(1500).saturating_sub(started.elapsed());
+            use storage_bridge::FlushResult;
+            match ack.recv_timeout(remaining) {
+                Ok(FlushResult::Saved | FlushResult::Unchanged) => {}
+                Ok(FlushResult::Failed) => eprintln!("[settings] could not save before shutdown"),
+                Err(_) => eprintln!("[settings] no flush acknowledgement before shutdown"),
+            }
+        }
         eprintln!(
             "[shutdown] sidecar drain complete in {}ms — exiting",
             started.elapsed().as_millis()
@@ -1366,10 +1422,10 @@ fn stop_server_child(child: CommandChild) {
 // can leave the `openbook-server` sidecar running. That orphan still holds the
 // single-owner PGlite/mirror `DirLock`, so the next launch's fresh spawn collides
 // (the lock correctly DECLINES against the live orphan rather than corrupt PGlite).
-// The single-instance plugin guarantees we are the only host, so any leftover
-// sidecar is genuinely abandoned and safe to stop. The parent-death watch in the
-// sidecar (layer A) prevents *new* orphans; this reaps ones from before the fix or
-// from a path where that watch didn't fire.
+// Same-ID launches use the single-instance plugin. On macOS we also guard
+// against a different ID sharing our data and pre-lock hosts with live children.
+// The sidecar's parent-death watch prevents new orphans. This reaps ones from
+// before the fix or from a path where that watch didn't fire.
 
 /// A prior run's pid, parsed from a lock/discovery file. Both
 /// `.openbook-pglite.lock` (`{pid,host,startedAt}`) and `server.json`
@@ -1471,6 +1527,18 @@ fn pid_is_openbook_server(pid: i32) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sidecar_parent(pid: i32) -> Option<u32> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "ppid="])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    std::str::from_utf8(&out.stdout).ok()?.trim().parse().ok()
+}
+
 /// Stop a sidecar orphaned by a prior non-graceful host exit, before we spawn a
 /// fresh one. SIGTERMs the orphan ONLY after confirming (a) the recorded pid is
 /// alive and (b) it is genuinely an `openbook-server` — the pid-reuse guard, a
@@ -1481,16 +1549,16 @@ fn pid_is_openbook_server(pid: i32) -> bool {
 /// recorded pid has its stale PGlite lock removed here so bootstrap does not rely
 /// on the sidecar getting far enough to reclaim it itself.
 #[cfg(unix)]
-fn reap_orphan_sidecar(data_dir: &str) {
+fn reap_orphan_sidecar(data_dir: &str) -> Result<(), &'static str> {
     let Some(pid) = prior_sidecar_pid(data_dir) else {
-        return;
+        return Ok(());
     };
     if pid <= 1 {
-        return; // never touch pid 0/1 (a malformed/sentinel body)
+        return Ok(()); // never touch pid 0/1 (a malformed/sentinel body)
     }
     if !pid_is_alive(pid) {
         remove_stale_pglite_lock(data_dir, pid);
-        return;
+        return Ok(());
     }
     if !pid_is_openbook_server(pid) {
         // The process can disappear between the kill(0) probe and `ps`. Re-probe
@@ -1498,12 +1566,29 @@ fn reap_orphan_sidecar(data_dir: &str) {
         // while the recorded pid is still alive.
         if !pid_is_alive(pid) {
             remove_stale_pglite_lock(data_dir, pid);
-            return;
+            return Ok(());
         }
         eprintln!(
             "[reaper] pid {pid} from a prior run is alive but is not an openbook-server (pid reuse) — not signalling"
         );
-        return;
+        return Ok(());
+    }
+    // Builds predating the shared host lock may still own a server. Only
+    // launchd adoption proves the parent exited. Never signal on uncertainty.
+    #[cfg(target_os = "macos")]
+    match sidecar_parent(pid) {
+        Some(1) => {}
+        Some(parent) if parent > 1 && pid_is_alive(pid) => {
+            return Err("Quit the other copy of OpenBook before opening this one");
+        }
+        _ => {
+            if !pid_is_alive(pid) {
+                remove_stale_pglite_lock(data_dir, pid);
+            } else {
+                eprintln!("[reaper] could not verify parent of {pid} — not signalling");
+            }
+            return Ok(());
+        }
     }
     eprintln!("[reaper] stopping orphaned openbook-server pid {pid} from a prior run");
     // SAFETY: plain kill(2) with a pid we've confirmed is our abandoned sidecar.
@@ -1526,13 +1611,15 @@ fn reap_orphan_sidecar(data_dir: &str) {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    Ok(())
 }
 
 #[cfg(not(unix))]
-fn reap_orphan_sidecar(_data_dir: &str) {
+fn reap_orphan_sidecar(_data_dir: &str) -> Result<(), &'static str> {
     // Windows orphan reaping (tasklist/taskkill) is a follow-up. The sidecar's
     // stdin-EOF parent-death watch (layer A) covers host death cross-platform, so
     // new orphans shouldn't occur there either.
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1811,7 +1898,7 @@ mod reaper_tests {
             ),
         )
         .unwrap();
-        reap_orphan_sidecar(dir.to_str().unwrap());
+        reap_orphan_sidecar(dir.to_str().unwrap()).unwrap();
         assert!(!lock.exists());
 
         fs::remove_dir_all(&dir).ok();

@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import type {AwarenessState} from '@/blockeditor';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {initialsOf} from '@/components/ProfileAvatar';
@@ -29,7 +30,7 @@ export function PresenceAvatars({pageId}: {pageId: string}) {
   return (
     <div
       className="flex shrink-0 items-center -space-x-1.5 print:hidden"
-      aria-label={`${peers.length} other ${peers.length === 1 ? 'person' : 'people'} here`}
+      aria-label={t(peers.length === 1 ? 'editor.access.peer' : 'editor.access.peers', {count: peers.length})}
     >
       {shown.map((peer) => (
         <Tooltip key={peer.clientId}>

@@ -208,7 +208,18 @@ The left column covers [components/ui](../../packages/ui/src/components/ui). The
 | toast | Toast and ToastQueue offer focus navigation, status and announcements | React Aria APIs here are unstable. Actions persist indefinitely. Preserve singleton calls, permanent region, pause on hover/focus and seven-second Undo policy pending a decision. |
 | tree | Tree adds lazy children and keyboard reorder | Only before/after drops. Preserve nesting, expanded ancestors, page icons, badges, context actions and trailing controls. |
 
-Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup would add group validation. Editor todos still need native check state, undo and the export mirror. Keep that boundary.
+Checkbox lives outside this primitive directory. Able Checkbox and CheckboxGroup would add group validation. Editor todos still need native check state, undo and the export mirror. Keep that boundary. Settings and the export dialog now use Able's Checkbox: see [First Able controls](#first-able-controls).
+
+## First Able controls
+
+Able 0.4.0 draws three controls, behind [ui/choice-controls.tsx](../../packages/ui/src/components/ui/choice-controls.tsx): `Segmented` (Settings › Appearance), `RadioCards` (Settings › AI, default engine) and `Checkbox` (the restore dialog in Settings › Backup, and Export books). Database rows, forms and editor to-dos keep native boxes.
+
+- **They load on demand.** The three controls and their CSS are about 60 KB gzip, over the 45 KB budget, so the first screen that needs one fetches them. They are the one dependency `@book.dev/ui` bundles: left external, Next keeps React Aria parts these controls never use, and web fetches 159 KB. The licences ship in `dist/THIRD-PARTY-LICENSES.txt`. First load grows by about 2.5 KB on both. Until they arrive, or if they can't be fetched, a native control with the same size and colours does the job. Settings starts the fetch as it opens, and an export with books does while it checks access. If a swap still happens on screen, focus moves across and a press in progress finishes first. The page's Customise panel keeps native segments: a command can open it at once, before anything could load.
+- **The colours are OpenBook's, for every accent.** `ui/able/controls.css` maps every colour the three controls read to the variables the app composes for the accent, scheme and Mix. A kit generated per accent would darken 10 of the 17 light accents (Amber `#eb980a` becomes `#a56700`), against the ruling on named accents, and a checkbox would stop matching the switch beside it. A test fails if Able starts reading a colour that isn't mapped.
+- **The kit carries shape, type and motion:** 14px InterVariable, 28px with a mouse and 36px with a finger, 160ms for the sliding segment, none with Reduce Motion.
+- **Able's `core.css` is left out.** Its rules for textured pages use a bare `:has()`, which makes the browser restyle the whole page after any change, and the stylesheet stays once loaded. In a page of 3,900 elements, one choice restyled 11,970 elements with it and 4,032 without (native: 3,814), and ten small edits elsewhere restyled 39,775 against 20. `controls.css` carries the few rules the controls need. The app build fails if a bare `:has()` returns, or if the compiled colours lose their light or dark scheme. A test pins `core.css` by hash to the Able version, so an update that changes it has to be read before it lands.
+- **They stay out of documents.** `scripts/ableBoundary.mjs` runs in the app and viewer builds. It fails if Able or React Aria reaches the viewer, the export code or the stylesheet exports share, or if anything outside `ui/able/` imports Able.
+- **In tests, load them first:** `beforeAll(loadChoiceControls)`. Otherwise a query can meet the native control or the Able one, depending on timing.
 
 ## Migration order
 

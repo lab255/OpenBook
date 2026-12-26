@@ -78,7 +78,8 @@ function PageNode({id, data}: NodeProps<GraphFlowNode>) {
   const {hovered, connected, setHovered} = useContext(HoverContext);
   const activate = useContext(ActivateContext);
   const dimmed = hovered !== null && !connected.has(id);
-  const label = node.name?.trim() || 'Untitled';
+  const {t} = useTranslation();
+  const label = node.name?.trim() || t('common.untitled');
   return (
     <div
       data-graph-node={isCurrent ? 'current' : 'page'}

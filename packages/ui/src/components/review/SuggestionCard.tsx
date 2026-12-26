@@ -1,3 +1,4 @@
+import type {TKey} from '@/i18n';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useState} from 'react';
 import {Bot, Check, ChevronDown, ChevronRight, Copy, User, X} from 'lucide-react';
@@ -29,16 +30,16 @@ export interface SuggestionCardProps {
   onDeleteComment: (id: string) => Promise<void> | void;
 }
 
-const KIND_LABEL: Record<StoredSuggestion['kind'], string> = {
-  'replace-text': 'Replace text',
-  'set-cell': 'Set cell',
-  insert: 'Insert',
-  move: 'Move',
-  delete: 'Delete',
-  'set-theme': 'Page theme',
-  'table-op': 'Table structure',
-  'database-op': 'Database change',
-  'page-op': 'Page change',
+const KIND_LABEL: Record<StoredSuggestion['kind'], TKey> = {
+  'replace-text': 'review.replace',
+  'set-cell': 'review.set',
+  insert: 'review.insert',
+  move: 'review.move',
+  delete: 'common.delete',
+  'set-theme': 'review.theme',
+  'table-op': 'review.table',
+  'database-op': 'review.database',
+  'page-op': 'review.page',
 };
 
 export function SuggestionCard({
@@ -80,12 +81,12 @@ export function SuggestionCard({
             )}
             <span className="text-xs font-medium">{s.authorName}</span>
             <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {KIND_LABEL[s.kind]}
+              {t(KIND_LABEL[s.kind])}
             </span>
             <span className="flex-1" />
             {!open && (
               <span className={cn('text-[11px] font-medium', s.status === 'accepted' ? STATUS_INK_CLASS.ok : 'text-muted-foreground')}>
-                {s.status === 'accepted' ? 'Accepted' : 'Rejected'}
+                {s.status === 'accepted' ? t('review.accepted') : t('review.rejected')}
               </span>
             )}
           </div>
@@ -95,12 +96,12 @@ export function SuggestionCard({
             {s.before ? (
               <p className="break-words text-[var(--data-red-chip-fg)]">- {s.before}</p>
             ) : (
-              <p className="break-words text-muted-foreground">- (nothing)</p>
+              <p className="break-words text-muted-foreground">{t('review.nothing')}</p>
             )}
             {s.after ? (
               <p className="break-words text-[var(--data-green-chip-fg)]">+ {s.after}</p>
             ) : (
-              <p className="break-words text-muted-foreground">+ (removed)</p>
+              <p className="break-words text-muted-foreground">{t('review.removed')}</p>
             )}
           </div>
 
@@ -108,11 +109,11 @@ export function SuggestionCard({
             <div className="flex items-center gap-2">
               <Button size="sm" data-suggestion-accept disabled={busy} onClick={() => void onAccept(s)}>
                 <Check className="size-3.5" />
-                Accept
+                {t('review.accept')}
               </Button>
               <Button size="sm" variant="outline" data-suggestion-reject disabled={busy} onClick={() => void onReject(s)}>
                 <X className="size-3.5" />
-                Reject
+                {t('review.reject')}
               </Button>
             </div>
           )}
@@ -124,7 +125,7 @@ export function SuggestionCard({
             aria-expanded={showThread}
           >
             <Chevron className="size-3" aria-hidden />
-            {comments.length > 0 ? `${comments.length} comment${comments.length === 1 ? '' : 's'}` : 'Discuss'}
+            {comments.length > 0 ? t(comments.length === 1 ? 'review.one' : 'review.many', {count: comments.length}) : t('review.discuss')}
           </button>
 
           {showThread && (

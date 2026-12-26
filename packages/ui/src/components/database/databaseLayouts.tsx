@@ -41,6 +41,7 @@ import {hydratePageIcons, readPageIcon, subscribePageIcon} from '@/lib/pageIcon'
 import {PageIcon} from '@/components/PageIcon';
 import {pageLinks, subscribePageLinks} from '@/lib/pageLinks';
 import {useData} from '@/data';
+import {getLocale, t} from '@/i18n';
 import {useNavigation} from '@/providers';
 import type {UseDatabase} from './useDatabase';
 import {RowMenuItems} from './databaseMenuItems';
@@ -71,7 +72,9 @@ export const groupGlyph = (group: RowGroup, prop: DatabaseProperty | undefined, 
  *  SDK label is the raw page id), otherwise the group's own label (parent-item
  *  groups already carry the row name). */
 export const groupHeading = (group: RowGroup, prop: DatabaseProperty | undefined): string =>
-  prop?.type === 'relation' && !GROUP_SENTINELS.has(group.key) ? pageLinks.label(group.key) : group.label;
+  group.key === '__all__' ? t('database.board.all')
+    : group.key === '__none__' ? t(group.label === 'No parent' ? 'database.board.noParent' : 'database.board.empty')
+      : prop?.type === 'relation' ? pageLinks.label(group.key) : group.label;
 
 /**
  * Whether a group reads as collapsed. Empty groups fold by default (the view's
@@ -118,7 +121,7 @@ export function useRelationGroupTitles(...props: Array<DatabaseProperty | undefi
         .listRows(dbId)
         .then((rows) => {
           if (!alive) return;
-          rows.forEach((r) => setPageHint(r.id, r.name?.trim() || 'Untitled'));
+          rows.forEach((r) => setPageHint(r.id, r.name?.trim() || t('common.untitled')));
           hydratePageIcons(rows.map((r) => ({id: r.id, icon: (r.properties[ICON_PROPERTY_ID] as string | undefined) ?? null})));
         })
         .catch(() => {});
@@ -269,8 +272,8 @@ const GroupRenameField: React.FC<{initial: string; onCommit: (value: string) => 
         }}
         onBlur={(e) => finish(true, e.target.value)}
         onClick={(e) => e.stopPropagation()}
-        placeholder="Group name…"
-        aria-label="Rename group"
+        placeholder={t('database.board.name')}
+        aria-label={t('database.board.rename')}
         className="w-full rounded-sm bg-accent/40 px-1.5 py-1 text-sm outline-hidden placeholder:text-muted-foreground-strong"
       />
     </div>
@@ -358,26 +361,26 @@ export const GroupContextMenu: React.FC<{
         ) : (
           <>
             <ContextMenuLabel className="truncate text-xs font-medium text-muted-foreground">
-              {groupHeading(group, prop) || 'No value'}
+              {groupHeading(group, prop) || t('database.board.empty')}
             </ContextMenuLabel>
             <ContextMenuItem
               disabled={!canRename}
               // A page group's "rename" reaches the linked page app-wide, so name
               // the action + its scope; the sentinel groups say why they're inert.
-              title={!canRename ? 'Only option or linked-page groups can be renamed' : isPage ? 'Renames the linked page everywhere' : undefined}
+              title={!canRename ? t('database.board.renameHint') : isPage ? t('database.board.pageHint') : undefined}
               onSelect={(e) => {
                 e.preventDefault();
                 setRenaming(true);
               }}
             >
-              <Pencil className="mr-2 h-3.5 w-3.5" /> {isPage ? 'Rename page' : 'Rename group'}
+              <Pencil className="mr-2 h-3.5 w-3.5" /> {isPage ? t('database.board.renamePage') : t('database.board.rename')}
             </ContextMenuItem>
             <ContextMenuSub>
               <ContextMenuSubTrigger
                 disabled={!isOptionGroup}
-                title={isOptionGroup ? undefined : isPage ? 'Linked page groups have no colour' : 'Only option groups have a colour'}
+                title={isOptionGroup ? undefined : isPage ? t('database.board.noColour') : t('database.board.colourHint')}
               >
-                <Palette className="mr-2 h-3.5 w-3.5" /> Change colour
+                <Palette className="mr-2 h-3.5 w-3.5" /> {t('database.board.colour')}
               </ContextMenuSubTrigger>
               <ContextMenuSubContent className="p-2">
                 {/* Swatches are ContextMenuItems (not raw buttons) so Radix's
@@ -388,8 +391,8 @@ export const GroupContextMenu: React.FC<{
                     <ContextMenuItem
                       key={c}
                       onSelect={() => patchOption({color: c})}
-                      aria-label={c}
-                      title={c}
+                      aria-label={t(`menu.colour.${c}`)}
+                      title={t(`menu.colour.${c}`)}
                       className={cn(
                         'h-5 w-5 justify-center rounded-full border border-foreground/10 p-0 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 focus:ring-2 focus:ring-foreground/30 focus:ring-offset-1 dark:border-foreground/20',
                         !__OB_SAFE_EXPORT_VIEWER__ && APP_SWATCH,
@@ -404,13 +407,13 @@ export const GroupContextMenu: React.FC<{
             <ContextMenuSeparator />
             <ContextMenuItem onSelect={onToggle}>
               <ChevronRight className={cn('mr-2 h-3.5 w-3.5 transition-transform', !collapsed && 'rotate-90')} />
-              {collapsed ? 'Expand group' : 'Collapse group'}
+              {collapsed ? t('database.board.expand') : t('database.board.collapse')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={onCollapseAll}>
-              <ChevronsDownUp className="mr-2 h-3.5 w-3.5" /> Collapse all
+              <ChevronsDownUp className="mr-2 h-3.5 w-3.5" /> {t('database.board.collapseAll')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={onExpandAll}>
-              <ChevronsUpDown className="mr-2 h-3.5 w-3.5" /> Expand all
+              <ChevronsUpDown className="mr-2 h-3.5 w-3.5" /> {t('database.board.expandAll')}
             </ContextMenuItem>
             {/* Copy link (COPYLINK-AUDIT): dropped from the group header — a link
                 to a swimlane/section is niche noise. Copy link stays on the row
@@ -420,7 +423,7 @@ export const GroupContextMenu: React.FC<{
               <>
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={deleteGroup} className={MENU_DESTRUCTIVE_CLASS}>
-                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete group
+                  <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.board.delete')}
                 </ContextMenuItem>
               </>
             )}
@@ -431,7 +434,7 @@ export const GroupContextMenu: React.FC<{
   );
 };
 
-const NewRowButton: React.FC<{onClick: () => void; label?: string; className?: string}> = ({onClick, label, className}) => (
+const NewRowButton: React.FC<{onClick: () => void; label: string; className?: string}> = ({onClick, label, className}) => (
   <button
     onClick={onClick}
     className={cn(
@@ -439,7 +442,7 @@ const NewRowButton: React.FC<{onClick: () => void; label?: string; className?: s
       className,
     )}
   >
-    <Plus className="h-4 w-4" /> {label ?? 'New row'}
+    <Plus className="h-4 w-4" /> {label}
   </button>
 );
 
@@ -501,7 +504,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
           <div className={cn('flex flex-col gap-2', view.coverPropertyId ? 'px-3 pb-3' : 'p-3')}>
             <div className="flex items-center gap-1.5">
               {!view.coverPropertyId && <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />}
-              <span className="truncate text-sm font-medium">{row.name?.trim() || 'Untitled'}</span>
+              <span className="truncate text-sm font-medium">{row.name?.trim() || t('common.untitled')}</span>
             </div>
             <RowChips row={row} properties={cardProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />
           </div>
@@ -543,7 +546,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
             </section>
           );
         })}
-        <NewRowButton onClick={() => void db.addRow()} label="New row" className="mt-3" />
+        <NewRowButton onClick={() => void db.addRow()} label={t('database.board.row')} className="mt-3" />
       </div>
     );
   }
@@ -554,23 +557,23 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
       {db.visibleRows.length === 0 && (
         <DatabaseEmpty db={db} view={view} className="rounded-lg border border-dashed border-border" />
       )}
-      <NewRowButton onClick={() => void db.addRow()} label="New row" className="mt-3" />
+      <NewRowButton onClick={() => void db.addRow()} label={t('database.board.row')} className="mt-3" />
     </div>
   );
 };
 
 const fieldClass = cn(inputVariants({inputSize: 'sm'}), 'text-xs');
-const BOARD_CALCS: {value: SummaryType; label: string}[] = [
-  {value: 'count_all', label: 'Count'},
-  {value: 'count_values', label: 'Count values'},
-  {value: 'count_unique', label: 'Count unique'},
-  {value: 'sum', label: 'Sum'},
-  {value: 'avg', label: 'Average'},
-  {value: 'min', label: 'Min'},
-  {value: 'max', label: 'Max'},
-  {value: 'range', label: 'Range'},
-  {value: 'median', label: 'Median'},
-];
+const BOARD_CALCS = [
+  {value: 'count_all', label: 'database.board.count'},
+  {value: 'count_values', label: 'database.board.values'},
+  {value: 'count_unique', label: 'database.board.unique'},
+  {value: 'sum', label: 'database.board.sum'},
+  {value: 'avg', label: 'database.board.average'},
+  {value: 'min', label: 'database.board.min'},
+  {value: 'max', label: 'database.board.max'},
+  {value: 'range', label: 'database.board.range'},
+  {value: 'median', label: 'database.board.median'},
+] as const;
 
 /** A board column's footer calculation: shows the value, click to pick property + calc
  *  (shared by every column via the view's `boardSummary`). */
@@ -582,8 +585,8 @@ const BoardColumnFooter: React.FC<{db: UseDatabase; view: DbView; properties: Da
   // Resolve against the rollup rows/properties so a footer over a
   // cross-database rollup folds real foreign rows (matches the cells).
   const value = summarizeColumn(rows, prop, summary.type, db.rollupProperties, db.rollupRows);
-  const calc = BOARD_CALCS.find((c) => c.value === summary.type)?.label ?? summary.type;
-  const label = summary.propertyId === TITLE_PROPERTY_ID ? 'Count' : `${calc} · ${(prop as DatabaseProperty).name}`;
+  const calc = BOARD_CALCS.find((c) => c.value === summary.type);
+  const label = summary.propertyId === TITLE_PROPERTY_ID ? t('database.board.count') : `${calc ? t(calc.label) : summary.type} · ${(prop as DatabaseProperty).name}`;
   const update = (patch: Partial<typeof summary>): void => void db.updateView(view.id, {boardSummary: {...summary, ...patch}});
 
   return (
@@ -596,9 +599,9 @@ const BoardColumnFooter: React.FC<{db: UseDatabase; view: DbView; properties: Da
       </PopoverTrigger>
       <PopoverContent align="start" className="w-48 space-y-2 p-2.5">
         <label className="block">
-          <span className="text-xs font-semibold text-muted-foreground">Property</span>
-          <Select inputSize="sm" aria-label="Summary property" value={summary.propertyId} onChange={(e) => update({propertyId: e.target.value})} className={cn(fieldClass, 'mt-1')}>
-            <option value={TITLE_PROPERTY_ID}>Rows (count)</option>
+          <span className="text-xs font-semibold text-muted-foreground">{t('database.board.property')}</span>
+          <Select inputSize="sm" aria-label={t('database.board.summaryProperty')} value={summary.propertyId} onChange={(e) => update({propertyId: e.target.value})} className={cn(fieldClass, 'mt-1')}>
+            <option value={TITLE_PROPERTY_ID}>{t('database.board.rows')}</option>
             {properties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -607,11 +610,11 @@ const BoardColumnFooter: React.FC<{db: UseDatabase; view: DbView; properties: Da
           </Select>
         </label>
         <label className="block">
-          <span className="text-xs font-semibold text-muted-foreground">Calculate</span>
-          <Select inputSize="sm" aria-label="Summary calculation" value={summary.type} onChange={(e) => update({type: e.target.value as SummaryType})} className={cn(fieldClass, 'mt-1')}>
+          <span className="text-xs font-semibold text-muted-foreground">{t('database.board.calculate')}</span>
+          <Select inputSize="sm" aria-label={t('database.board.calculation')} value={summary.type} onChange={(e) => update({type: e.target.value as SummaryType})} className={cn(fieldClass, 'mt-1')}>
             {BOARD_CALCS.map((c) => (
               <option key={c.value} value={c.value}>
-                {c.label}
+                {t(c.label)}
               </option>
             ))}
           </Select>
@@ -688,7 +691,7 @@ const BoardColumnCards: React.FC<{
               )}
               <div className="mb-1 flex items-center gap-1.5">
                 <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate text-sm font-medium">{row.name?.trim() || 'Untitled'}</span>
+                <span className="truncate text-sm font-medium">{row.name?.trim() || t('common.untitled')}</span>
                 <PanelRightOpen className="ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground/0 transition group-hover:text-muted-foreground/80" />
               </div>
               <RowChips row={row} properties={cardProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />
@@ -698,7 +701,7 @@ const BoardColumnCards: React.FC<{
       })}
     </div>
     {rows.length > 0 && <BoardColumnFooter db={db} view={view} properties={properties} rows={rows} />}
-    <NewRowButton onClick={newInCell} label="New" className="px-1 py-1" />
+    <NewRowButton onClick={newInCell} label={t('database.board.add')} className="px-1 py-1" />
   </>
 );
 
@@ -899,7 +902,7 @@ export const BoardView: React.FC<{
               <IconButton
                 size="inline"
                 onClick={() => toggleCol(group.key)}
-                aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${heading} column`}
+                aria-label={t(isCollapsed ? 'database.board.expandColumn' : 'database.board.collapseColumn', {name: heading})}
                 className={cn('text-muted-foreground/80', !isCollapsed && 'ml-auto')}
               >
                 {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
@@ -1010,7 +1013,7 @@ export const BoardView: React.FC<{
                           setDragLane(null);
                           setOverLane(null);
                         }}
-                        aria-label={`Reorder ${laneHeading} lane`}
+                        aria-label={t('database.board.reorderLane', {name: laneHeading})}
                         className="flex cursor-grab items-center self-stretch rounded-l-md px-1 text-muted-foreground/80 opacity-0 transition-opacity group-hover/lane:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-muted-foreground active:cursor-grabbing"
                       >
                         <GripVertical className="h-3.5 w-3.5" />
@@ -1018,7 +1021,7 @@ export const BoardView: React.FC<{
                     )}
                     <button
                       onClick={() => toggleLane(lane.key)}
-                      aria-label={`${laneCollapsed ? 'Expand' : 'Collapse'} ${laneHeading} lane`}
+                      aria-label={t(laneCollapsed ? 'database.board.expandLane' : 'database.board.collapseLane', {name: laneHeading})}
                       className={cn(
                         'flex flex-1 items-center gap-1.5 min-h-7 py-1 pr-2.5 text-left transition-colors hover:bg-hover',
                         isLaneOption(lane.key) ? 'rounded-r-md' : 'rounded-md pl-2.5',
@@ -1058,7 +1061,7 @@ export const BoardView: React.FC<{
             className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
           >
             <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !allCollapsed && 'rotate-90')} />
-            {allCollapsed ? 'Expand all' : 'Collapse all'}
+            {allCollapsed ? t('database.board.expandAll') : t('database.board.collapseAll')}
           </button>
         </div>
       )}
@@ -1100,7 +1103,7 @@ export const BoardView: React.FC<{
                   <button
                     data-col-key={group.key}
                     onClick={() => toggleCol(group.key)}
-                    aria-label={`Expand ${heading} column`}
+                    aria-label={t('database.board.expandColumn', {name: heading})}
                     className="flex flex-1 flex-col items-center gap-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -1147,7 +1150,7 @@ export const BoardView: React.FC<{
                       <IconButton
                         size="inline"
                         onClick={() => toggleCol(group.key)}
-                        aria-label={`Collapse ${heading} column`}
+                        aria-label={t('database.board.collapseColumn', {name: heading})}
                         className="ml-auto text-muted-foreground/80"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
@@ -1216,7 +1219,7 @@ const NewGroupColumn: React.FC<{onAdd: (label: string) => void}> = ({onAdd}) => 
         onClick={() => setAdding(true)}
         className="flex h-9 w-44 shrink-0 items-center gap-1 rounded-lg border border-dashed border-border/70 px-3 text-sm text-muted-foreground transition-colors hover:border-border hover:bg-muted/30 hover:text-foreground"
       >
-        <Plus className="h-4 w-4" /> New group
+        <Plus className="h-4 w-4" /> {t('database.board.newGroup')}
       </button>
     );
   }
@@ -1234,8 +1237,8 @@ const NewGroupColumn: React.FC<{onAdd: (label: string) => void}> = ({onAdd}) => 
           }
         }}
         onBlur={commit}
-        placeholder="Group name…"
-        aria-label="New group name"
+        placeholder={t('database.board.name')}
+        aria-label={t('database.board.newName')}
         className="w-full bg-transparent py-0.5 text-sm outline-hidden placeholder:text-placeholder-foreground"
       />
     </div>
@@ -1244,8 +1247,6 @@ const NewGroupColumn: React.FC<{onAdd: (label: string) => void}> = ({onAdd}) => 
 
 // ── Calendar ──────────────────────────────────────────────────────────────────
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Normalise a cell value to a local `YYYY-MM-DD` day key, or null if undated. */
 const dayKey = (value: unknown): string | null => {
@@ -1336,30 +1337,32 @@ export const CalendarView: React.FC<{
     setCursor({year: cursor.year + Math.floor(m / 12), month: ((m % 12) + 12) % 12});
   };
 
+  const locale = getLocale();
+  const weekday = new Intl.DateTimeFormat(locale, {weekday: 'short'});
   const todayKey = ymd(today.getFullYear(), today.getMonth(), today.getDate());
 
   return (
     <div className="rounded-lg border border-border">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <div className="text-sm font-medium">
-          {MONTHS[cursor.month]} {cursor.year}
+          {new Date(cursor.year, cursor.month).toLocaleDateString(locale, {month: 'long', year: 'numeric'})}
         </div>
         <div className="flex items-center gap-1">
           <button onClick={() => setCursor({year: today.getFullYear(), month: today.getMonth()})} className="rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
-            Today
+            {t('database.board.today')}
           </button>
-          <IconButton size="sm" onClick={() => shift(-1)} aria-label="Previous month">
+          <IconButton size="sm" onClick={() => shift(-1)} aria-label={t('database.board.previous')}>
             <ChevronLeft className="h-4 w-4" />
           </IconButton>
-          <IconButton size="sm" onClick={() => shift(1)} aria-label="Next month">
+          <IconButton size="sm" onClick={() => shift(1)} aria-label={t('database.board.next')}>
             <ChevronRight className="h-4 w-4" />
           </IconButton>
         </div>
       </div>
       <div className="grid grid-cols-7 border-b border-border bg-muted/20 text-center text-xs font-medium text-muted-foreground">
-        {WEEKDAYS.map((w) => (
+        {Array.from({length: 7}, (_, w) => (
           <div key={w} className="py-1">
-            {w}
+            {weekday.format(new Date(2023, 0, 1 + w))}
           </div>
         ))}
       </div>
@@ -1390,7 +1393,7 @@ export const CalendarView: React.FC<{
                     <IconButton
                       size="inline"
                       onClick={() => createOn(key!)}
-                      aria-label={`Add on ${key}`}
+                      aria-label={t('database.board.addOn', {date: key!})}
                       className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover/day:opacity-100"
                     >
                       <Plus className="h-3 w-3" />
@@ -1417,11 +1420,11 @@ export const CalendarView: React.FC<{
                           editable && 'cursor-grab active:cursor-grabbing',
                           dragRow === row.id && 'opacity-40',
                         )}
-                        title={row.name ?? 'Untitled'}
+                        title={row.name ?? t('common.untitled')}
                       >
                         <span className="flex items-center gap-1 truncate">
                           <PageIcon value={readPageIcon(row.id)} className="shrink-0 leading-none" />
-                          <span className="truncate">{row.name?.trim() || 'Untitled'}</span>
+                          <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
                         </span>
                         {tileProps.length > 0 && <RowChips row={row} properties={tileProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />}
                       </button>
