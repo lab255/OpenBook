@@ -44,6 +44,8 @@ export const de: PartialMessages = {
       minutesAgo: 'vor {n} Min.',
       hoursAgo: 'vor {n} Std.',
       daysAgo: 'vor {n} Tagen',
+      upgradeAction: 'Auf OpenBook {major} aktualisieren',
+      upgradeUnavailable: 'Dieses Upgrade ist noch nicht verfügbar. Versuche es später erneut.',
       majorAvailable: 'OpenBook {major}.x ist verfügbar',
       restartConfirmTitle: 'Jetzt neu starten?',
       restartConfirmBody: 'Einige Änderungen sind noch nicht gespeichert und könnten beim Neustart verloren gehen.',

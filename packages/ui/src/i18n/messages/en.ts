@@ -1806,6 +1806,10 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {upgradeAction: string; upgradeUnavailable: string} : {
+      upgradeAction: 'Upgrade to OpenBook {major}',
+      upgradeUnavailable: 'This upgrade isn’t available through the updater yet. Try again later.',
+    }),
     majorAvailable: 'OpenBook {major}.x is available',
     restartConfirmTitle: 'Restart now?',
     // Covers both anyPageSavePending states: a save mid-flight AND a failed

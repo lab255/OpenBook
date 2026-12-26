@@ -11,12 +11,11 @@
  *      means literally zero requests; a manual Settings check still works.)
  *   2. {@link decideUpdateAction} — given a completed check, what do we do?
  *      Install the same-major update (security updates always qualify; other
- *      updates only when "security only" is off), and/or announce — once per
- *      major, informationally, never installing — that a newer MAJOR exists.
+ *      updates only when "security only" is off), and/or announce the next
+ *      major once so the user can choose whether to upgrade.
  *
- * Majors are never crossed automatically: `downloadAndInstall` goes through
- * the Tauri manifest which only serves the current major line, and the
- * decision here mirrors that (a newer major is a toast, not a download).
+ * Automatic checks never request a major upgrade. Only the user action
+ * can supply the target major to the pinned updater.
  */
 
 import type {UpdateCheckResult} from '../providers/PlatformCapabilitiesProvider';
@@ -87,8 +86,8 @@ export interface UpdateAction {
   /** Download + stage the same-major update: `'security'` (persistent toast)
    *  or `'update'` (normal toast). `null` = don't install anything. */
   install: 'security' | 'update' | null;
-  /** A newer major to announce informationally (e.g. `2`), or `null`. Never
-   *  installed; announced at most once per major (see `announcedMajor`). */
+  /** A newer major to offer (e.g. `2`), or `null`. Never
+   *  installed automatically; announced at most once per major (see `announcedMajor`). */
   announceMajor: number | null;
 }
 
@@ -116,7 +115,7 @@ const NO_ACTION: UpdateAction = {install: null, announceMajor: null};
  * - security-only OFF → install any newer same-major (a security flag just
  *   upgrades the toast to persistent).
  * A security fix that only exists on a *newer major* is not installable here
- * (the pinned manifest never crosses majors) — it surfaces as the major
+ * (the default manifest stays within the current major) — it surfaces as the major
  * announcement instead.
  *
  * Announce rules: `latestMajor` strictly above the running major AND strictly
