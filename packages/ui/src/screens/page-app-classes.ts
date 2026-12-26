@@ -16,6 +16,10 @@ export const CRUMB_WIDE = 'hidden @md:flex';
  *  is only spoken there, and a problem shows as an icon. The messages for a trashed
  *  page and a conflict are long, so they need a wider header than the rest. */
 export const HEADER_BAR = '@container/header';
+/** The page's own header also has a title, which needs room with a mouse too. With window
+ *  tabs, Back and Forward are in the title bar, so it runs out of room later. */
+export const PAGE_HEADER_BAR = '[container:header_page-header/inline-size]';
+export const TABBED_HEADER_BAR = '[container:header_tabbed-header/inline-size]';
 export const SAVE_STATUS = {
   short: '@max-lg/header:sr-only',
   shortIcon: 'hidden @max-lg/header:inline-flex',
@@ -29,10 +33,15 @@ export const SAVE_STATUS = {
 /** In a narrow header a problem takes Present's place and the globe takes Share's, so
  *  neither pushes the title or moves a button. */
 export const HEADER_GIVES_WAY = '@max-lg/header:hidden';
-/** On touch those buttons are 36px and leave the title no room, so a narrow header keeps
- *  only the sidebar button, Back, the title and "…". The rest are in "…". */
-export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden';
-export const HEADER_TITLE = 'pointer-coarse:@max-lg/header:max-w-none';
+/** A narrow header keeps only the sidebar button, Back, the title and "…"; the rest are
+ *  in "…". It folds just before a full-length title (200px) would start to shrink. A
+ *  split pane's header has no title, so it folds only on touch, where buttons are 36px. */
+export const HEADER_FOLDS_ON_TOUCH = 'pointer-coarse:@max-lg/header:hidden';
+export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden @max-lg/page-header:hidden @max-md/tabbed-header:hidden';
+/** The title's limit goes on its bar and is inherited. Set on the title itself, inside
+ *  the bar's own container, Chromium keeps the old one while the window is resized. */
+export const HEADER_TITLE_ROOM = '[--title-max:200px] pointer-coarse:@max-lg/header:[--title-max:none] @max-lg/page-header:[--title-max:none] @max-md/tabbed-header:[--title-max:none]';
+export const HEADER_TITLE = 'max-w-(--title-max)';
 export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
 /** The rows that replace a menu's contents fade in. */

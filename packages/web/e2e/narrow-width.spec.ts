@@ -149,6 +149,14 @@ test('page header controls collapse by pane width without wrapping or overlap', 
   const splitPane = page.locator('[data-split-pane]');
   await expect(splitPane).toBeVisible();
   await expect(bar.locator('[data-page-header-item="add-cover"]')).toBeHidden();
+  // With a mouse too, the main page's own buttons fold into "…" beside a split, except
+  // the one that closes it. The window is still wide.
+  const header = page.locator('nav.sticky');
+  await expect(header.getByRole('button', {name: 'Copy link'})).toBeVisible();
+  await page.setViewportSize({width: 1200, height: 800});
+  await expect(header.getByRole('button', {name: 'Copy link'})).toBeHidden();
+  await expect(header.getByRole('button', {name: 'Close split'})).toBeVisible();
+  await page.setViewportSize({width: 1400, height: 800});
   await splitPane.getByRole('button', {name: 'Hide split pane'}).click();
   await expect(splitPane).toHaveCount(0);
   // Restore the wide primary-pane setup used by the viewport-only checks below.
