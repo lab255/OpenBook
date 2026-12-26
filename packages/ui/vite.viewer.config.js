@@ -16,6 +16,7 @@ import {standaloneRuntime} from "../sdk/src/viewerRuntime.ts";
 import {viewerProjection} from "./scripts/viewerProjection.mjs";
 import {motionGraph} from "./scripts/motionGraph.mjs";
 import {motionBoundary} from "./scripts/motionBoundary.mjs";
+import {ableBoundary} from "./scripts/ableBoundary.mjs";
 import { resolve } from "path";
 import { fileURLToPath, URL } from "url";
 import { defineConfig } from "vite";
@@ -60,6 +61,8 @@ const inlineCssPlugin = () => ({
  *  files' app branches; skip them in its scan only. */
 const APP_ONLY_CLASSES = [
   "components/ui/button-app-classes.ts",
+  "components/ui/choice-controls.tsx",
+  "components/ui/able",
   "components/settings/settings-app-classes.ts",
   "components/ui/danger-app-classes.ts",
   "components/ui/dialog-app-classes.ts",
@@ -107,7 +110,7 @@ const skipAppOnlyClasses = () => ({
 });
 
 export default defineConfig({
-  plugins: [skipAppOnlyClasses(), viewerProjection(), inlineCssPlugin(), motionBoundary("viewer"), motionGraph()],
+  plugins: [skipAppOnlyClasses(), viewerProjection(), inlineCssPlugin(), motionBoundary("viewer"), ableBoundary("viewer"), motionGraph()],
   define: {
     // Inlined React et al. read NODE_ENV; the IIFE must carry a production
     // value itself (lib builds don't substitute it by default).

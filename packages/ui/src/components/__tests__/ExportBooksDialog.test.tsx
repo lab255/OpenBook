@@ -33,7 +33,7 @@ afterEach(() => cleanup());
 describe('ExportBooksDialog', () => {
   it('owner: toggle visible, DEFAULT ON, warning shown; confirm resolves includeBooks: true', () => {
     const onClose = mount(true);
-    const toggle = screen.getByTestId('export-books-toggle') as HTMLInputElement;
+    const toggle = screen.getByRole('checkbox') as HTMLInputElement;
     expect(toggle.checked).toBe(true); // the owner default
     expect(screen.getByTestId('export-books-warning').textContent).toContain('financial records');
     expect(screen.queryByTestId('export-books-excluded')).toBeNull();
@@ -45,7 +45,7 @@ describe('ExportBooksDialog', () => {
 
   it('unchecking shows the excluded notice and resolves includeBooks: false', () => {
     const onClose = mount(true);
-    fireEvent.click(screen.getByTestId('export-books-toggle'));
+    fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.getByTestId('export-books-excluded').textContent).toContain('not be included');
     expect(screen.queryByTestId('export-books-warning')).toBeNull();
     // Toggle OFF: a plain "Export" — the file carries no books.
@@ -56,7 +56,7 @@ describe('ExportBooksDialog', () => {
 
   it('non-owner reader (defaultOn false): toggle available but starts OFF, no warning until opted in', () => {
     const onClose = mount(true, false);
-    const toggle = screen.getByTestId('export-books-toggle') as HTMLInputElement;
+    const toggle = screen.getByRole('checkbox') as HTMLInputElement;
     expect(toggle.checked).toBe(false); // owner/admin only get default-ON
     expect(screen.queryByTestId('export-books-warning')).toBeNull();
     expect(screen.getByTestId('export-books-excluded')).toBeDefined();
@@ -66,7 +66,7 @@ describe('ExportBooksDialog', () => {
 
   it('non-owner reader can still opt in explicitly (checking shows the warning)', () => {
     const onClose = mount(true, false);
-    fireEvent.click(screen.getByTestId('export-books-toggle'));
+    fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.getByTestId('export-books-warning').textContent).toContain('financial records');
     fireEvent.click(screen.getByTestId('export-books-confirm'));
     expect(onClose).toHaveBeenCalledWith({includeBooks: true});
@@ -74,7 +74,7 @@ describe('ExportBooksDialog', () => {
 
   it('reader without access: no toggle, only the excluded notice; confirm can never include', () => {
     const onClose = mount(false);
-    expect(screen.queryByTestId('export-books-toggle')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByTestId('export-books-excluded').textContent).toContain('can’t be included');
     fireEvent.click(screen.getByTestId('export-books-confirm'));
     expect(onClose).toHaveBeenCalledWith({includeBooks: false});

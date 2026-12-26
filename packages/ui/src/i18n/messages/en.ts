@@ -947,6 +947,7 @@ export const en = {
     ready: 'Engine ready · {embeddings}',
     semantic: 'semantic search enabled',
     lexicalOnly: 'keyword search only',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string; saveHeld: string} : {saveLost: 'Couldn’t save your AI settings', saveHeld: 'Will save when you sign in again'}),
     notReady: 'Engine not ready.',
     model: 'Model',
     modelFile: 'Model file (GGUF)',

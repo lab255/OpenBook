@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   getServerUrlOverride,
   parseBookFolder,
@@ -10,6 +10,7 @@ import {
   type LibrarySnapshot,
 } from '@book.dev/sdk';
 import {CalendarClock, Database, Download, FileUp, FolderDown, FolderUp, Upload} from 'lucide-react';
+import {Checkbox} from '@/components/ui/choice-controls';
 import {Button} from '@/components/ui/button';
 import {
   Dialog,
@@ -517,6 +518,24 @@ function ScheduledBackupsSection() {
   );
 }
 
+/** Memoised, so ticking one page in a long list doesn't redraw the rest. */
+const PageRow = memo(function PageRow({id, name, icon, checked, onToggle}: {
+  id: string;
+  name: string;
+  icon: string;
+  checked: boolean;
+  onToggle: (id: string) => void;
+}) {
+  return (
+    <Checkbox row checked={checked} onChange={() => onToggle(id)}>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="text-base leading-none">{icon}</span>
+        <span className="truncate">{name}</span>
+      </span>
+    </Checkbox>
+  );
+});
+
 function RestoreDialog({
   bundle,
   onClose,
@@ -555,13 +574,14 @@ function RestoreDialog({
     targetInstanceId !== undefined &&
     (!bundle.instanceId || !targetInstanceId || bundle.instanceId !== targetInstanceId);
 
-  const toggle = (id: string) =>
+  const toggle = useCallback((id: string) => {
     setChecked((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  }, []);
 
   const onRestore = useCallback(async () => {
     const sel = closure(bundle, checked);
@@ -668,11 +688,13 @@ function RestoreDialog({
         <ul className="max-h-64 overflow-y-auto rounded-md border border-border">
           {roots.map((p) => (
             <li key={p.id}>
-              <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-hover">
-                <input type="checkbox" className="cursor-pointer" checked={checked.has(p.id)} onChange={() => toggle(p.id)} />
-                <span className="text-base leading-none">{bundle.icons?.[p.id] ?? DEFAULT_PAGE_ICON}</span>
-                <span className="truncate">{displayName(p.name)}</span>
-              </label>
+              <PageRow
+                id={p.id}
+                name={displayName(p.name)}
+                icon={bundle.icons?.[p.id] ?? DEFAULT_PAGE_ICON}
+                checked={checked.has(p.id)}
+                onToggle={toggle}
+              />
             </li>
           ))}
         </ul>
@@ -688,36 +710,22 @@ function RestoreDialog({
         )}
 
         {foreignPageAccess && (
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5 cursor-pointer"
-              checked={installForeignPageAccess}
-              onChange={(e) => setInstallForeignPageAccess(e.target.checked)}
-            />
-            <span>
-              <span className="font-medium">{t('backup.dialog.installForeignAccess')}</span>
-              <span className="block text-xs text-muted-foreground">
-                {t('backup.dialog.installForeignAccessHint')}
-              </span>
-            </span>
-          </label>
+          <Checkbox
+            checked={installForeignPageAccess}
+            onChange={setInstallForeignPageAccess}
+            description={t('backup.dialog.installForeignAccessHint')}
+          >
+            <span className="font-medium">{t('backup.dialog.installForeignAccess')}</span>
+          </Checkbox>
         )}
 
-        <label className="flex cursor-pointer items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 cursor-pointer"
-            checked={mode === 'overwrite'}
-            onChange={(e) => setMode(e.target.checked ? 'overwrite' : 'copy')}
-          />
-          <span>
-            <span className="font-medium">{t('backup.dialog.overwrite')}</span>
-            <span className="block text-xs text-muted-foreground">
-              {t('backup.dialog.overwriteHint')}
-            </span>
-          </span>
-        </label>
+        <Checkbox
+          checked={mode === 'overwrite'}
+          onChange={(overwrite) => setMode(overwrite ? 'overwrite' : 'copy')}
+          description={t('backup.dialog.overwriteHint')}
+        >
+          <span className="font-medium">{t('backup.dialog.overwrite')}</span>
+        </Checkbox>
 
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
