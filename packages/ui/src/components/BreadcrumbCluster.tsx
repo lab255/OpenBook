@@ -208,7 +208,7 @@ export default function BreadcrumbCluster() {
     // Narrow bars show only the current-page crumb: the library name (often
     // a server URL) and ancestors don't fit, and an unshrinkable crumb row
     // collided with the save-status cluster on the right.
-    <nav className={CRUMB_BAR} aria-label="Breadcrumb">
+    <nav className={CRUMB_BAR} aria-label={t('workspace.breadcrumb')}>
       <div className="flex min-w-0 items-center text-sm">
         <span className={`min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 text-foreground/75 ${CRUMB_WIDE}`}>
           <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>

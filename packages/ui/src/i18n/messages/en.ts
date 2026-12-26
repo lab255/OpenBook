@@ -6,6 +6,136 @@
  */
 export const en = {
   blockEditor: {togglelistToggle: 'Expand or collapse toggle list', togglelistEmpty: 'Empty toggle. Click to add content.', togglelistSummary: 'Toggle', resizeColumn: 'Resize column {column}', accordionItem: 'Item {number}', accordionAddLabel: 'Item', accordionAdd: 'Add item', accordionItemLabel: 'Item label'},
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {workspace: {
+    breadcrumb: string;
+    home: string;
+    reload: string;
+    minimize: string;
+    restore: string;
+    maximize: string;
+    about: string;
+    title: string;
+    tagline: string;
+    description: string;
+    learn: string;
+    support: string;
+    slides: string;
+    open: string;
+    previous: string;
+    nextSlide: string;
+    exit: string;
+    escape: string;
+    next: string;
+    end: string;
+    notes: string;
+    empty: string;
+    elapsed: string;
+    loading: string;
+  }} : {
+    workspace: {
+      breadcrumb: 'Breadcrumb',
+      home: 'Go to Home',
+      reload: 'Reload',
+      minimize: 'Minimize',
+      restore: 'Restore',
+      maximize: 'Maximize',
+      about: 'About',
+      title: 'About OpenBook',
+      tagline: 'A second brain for thinking in public and in private.',
+      description: 'OpenBook is a notebook for writing, organizing, and connecting your ideas — with live, reactive blocks that turn notes into something you can compute with. Your pages are yours, stored locally and synced on your terms.',
+      learn: 'Learn more',
+      support: 'Get support',
+      slides: 'Slide presentation of the page',
+      open: 'Open the page to present it.',
+      previous: 'Previous slide',
+      nextSlide: 'Next slide',
+      exit: 'Exit present',
+      escape: 'Exit (Esc)',
+      next: 'Next',
+      end: 'End of deck',
+      notes: 'Speaker notes',
+      empty: 'No notes for this slide',
+      elapsed: 'Elapsed time',
+      loading: 'Loading…',
+    },
+  }),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {review: {
+    noPage: string;
+    open: string;
+    empty: string;
+    hint: string;
+    pending: string;
+    blocks: string;
+    thread: string;
+    resolved: string;
+    edit: string;
+    description: string;
+    current: string;
+    suggested: string;
+    text: string;
+    suggest: string;
+    add: string;
+    body: string;
+    comment: string;
+    suggestion: string;
+    comments: string;
+    replace: string;
+    set: string;
+    insert: string;
+    move: string;
+    theme: string;
+    table: string;
+    database: string;
+    page: string;
+    accepted: string;
+    rejected: string;
+    nothing: string;
+    removed: string;
+    accept: string;
+    reject: string;
+    discuss: string;
+    one: string;
+    many: string;
+  }} : {
+    review: {
+      noPage: 'No page selected',
+      open: 'Open a page to review its suggestions and comments.',
+      empty: 'No suggestions or comments yet.',
+      hint: 'Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.',
+      pending: 'Open suggestions',
+      blocks: 'Block comments',
+      thread: 'Comment thread',
+      resolved: 'Resolved',
+      edit: 'Suggest an edit',
+      description: 'Propose new text for this block. It is saved for review, not applied.',
+      current: 'Current',
+      suggested: 'Suggested',
+      text: 'Suggested text',
+      suggest: 'Suggest',
+      add: 'Add a comment…',
+      body: 'Comment body',
+      comment: 'Comment',
+      suggestion: 'Open suggestion',
+      comments: 'View comments',
+      replace: 'Replace text',
+      set: 'Set cell',
+      insert: 'Insert',
+      move: 'Move',
+      theme: 'Page theme',
+      table: 'Table structure',
+      database: 'Database change',
+      page: 'Page change',
+      accepted: 'Accepted',
+      rejected: 'Rejected',
+      nothing: '- (nothing)',
+      removed: '+ (removed)',
+      accept: 'Accept',
+      reject: 'Reject',
+      discuss: 'Discuss',
+      one: '{count} comment',
+      many: '{count} comments',
+    },
+  }),
   common: {
     cancel: 'Cancel',
     close: 'Close',

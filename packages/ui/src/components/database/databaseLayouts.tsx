@@ -1393,7 +1393,7 @@ export const CalendarView: React.FC<{
                     <IconButton
                       size="inline"
                       onClick={() => createOn(key!)}
-                      aria-label={t('database.board.addOn', {date: key})}
+                      aria-label={t('database.board.addOn', {date: key!})}
                       className="text-muted-foreground/80 opacity-0 transition-[opacity,background-color,color] group-hover/day:opacity-100"
                     >
                       <Plus className="h-3 w-3" />
