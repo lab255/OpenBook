@@ -14,7 +14,7 @@ import {
   setUpdateSecurityOnly,
   type UpdateCadence,
 } from '@/lib/updatePreferences';
-import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {runDownloadAndInstall, runMajorUpgrade, runUpdateCheck} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
 import {semverMajor} from '@/lib/updateCheck';
 import {cn} from '@/lib/utils';
@@ -59,7 +59,7 @@ export function UpdatesSection() {
   // update is fetched+staged (runDownloadAndInstall), `installing` while the
   // relaunch that applies it is invoked. On desktop the process ends during
   // `installing`; on web the stub resolves and the button just stays inert.
-  const [installPhase, setInstallPhase] = useState<'downloading' | 'installing' | null>(null);
+  const [installPhase, setInstallPhase] = useState<{major?: number; phase: 'downloading' | 'installing'} | null>(null);
   // A download / signature-verification / relaunch failure, surfaced inline
   // (assertively — an action the user just took failed) rather than swallowed.
   const [installError, setInstallError] = useState<string | null>(null);
@@ -133,23 +133,29 @@ export function UpdatesSection() {
   // save mid-flight (or failed) is the only case that risks data loss, so confirm
   // only then; the debounced autosave means the common path restarts without
   // ceremony.
-  const install = useCallback(async () => {
+  const install = useCallback(async (major?: number) => {
     if (!updates || installPhase) return;
     setInstallError(null);
     setInstallNote(null);
-    setInstallPhase('downloading');
+    setInstallPhase({major, phase: 'downloading'});
     try {
-      const staged = await runDownloadAndInstall(updates);
+      const staged = major === undefined
+        ? await runDownloadAndInstall(updates)
+        : await runMajorUpgrade(updates, major, confirm);
+      if (staged === null) {
+        setInstallPhase(null);
+        return;
+      }
       if (!staged) {
         // The pinned manifest had nothing to stage (its 204 path) even though
         // the informational check found a newer version — e.g. no signed build
         // for this platform/arch yet. Relaunching would just restart onto the
         // same version, so say why nothing happened instead of restarting.
         setInstallPhase(null);
-        setInstallNote(t('updates.installNoop'));
+        setInstallNote(major === undefined ? t('updates.installNoop') : t('updates.upgradeUnavailable'));
         return;
       }
-      if (anyPageSavePending()) {
+      if (major === undefined && anyPageSavePending()) {
         const ok = await confirm({
           title: t('updates.restartConfirmTitle'),
           description: t('updates.restartConfirmBody'),
@@ -161,7 +167,7 @@ export function UpdatesSection() {
           return;
         }
       }
-      setInstallPhase('installing');
+      setInstallPhase({major, phase: 'installing'});
       await updates.relaunch(); // on desktop the process ends here
     } catch (e) {
       console.error('OpenBook: update install failed:', e);
@@ -179,7 +185,7 @@ export function UpdatesSection() {
       // A manual check reports the true state; the "security only" preference
       // governs what the background scheduler acts on, not what we surface here.
       const security = result.security?.updateAvailable;
-      const v = (security && result.security?.fixedIn) || result.latestVersion || '';
+      const v = (security && result.security?.fixedIn) || result.latestForCurrentMajor || result.latestVersion || '';
       return {
         text: security
           ? t('updates.securityUpdateAvailable', {version: v})
@@ -187,11 +193,11 @@ export function UpdatesSection() {
         tone: 'available',
       };
     }
+    if (newerMajor !== null) return null;
     const when = relativeWhen(t, lastSuccessAt ?? Date.now());
     return {text: `${t('updates.upToDate')} · ${t('updates.checkedWhen', {when})}`, tone: 'ok'};
   };
 
-  const outcome = describe();
   const lastChecked =
     lastSuccessAt == null ? t('updates.neverChecked') : t('updates.lastChecked', {when: relativeWhen(t, lastSuccessAt)});
   // Show the newer-major line only when it IS newer than the running build —
@@ -200,6 +206,25 @@ export function UpdatesSection() {
   const seenMajorNum = majorSeen ? semverMajor(majorSeen) : null;
   const currentMajorNum = version ? semverMajor(version) : null;
   const newerMajor = seenMajorNum !== null && currentMajorNum !== null && seenMajorNum > currentMajorNum ? seenMajorNum : null;
+  const outcome = describe();
+
+  const installButton = (major?: number) => {
+    const phase = installPhase?.major === major ? installPhase?.phase : undefined;
+    const Icon = phase ? Loader2 : Download;
+    const label = major === undefined ? t('updates.installAction') : t('updates.upgradeAction', {major});
+    return (
+      <Button
+        size="sm"
+        onClick={() => void install(major)}
+        disabled={installPhase !== null}
+        aria-busy={!!phase}
+        data-testid={major === undefined ? 'install-update' : 'install-major-upgrade'}
+      >
+        <Icon className={cn('h-3.5 w-3.5', phase && 'animate-spin')} aria-hidden />
+        {phase === 'downloading' ? t('updates.downloading') : phase === 'installing' ? t('updates.installing') : label}
+      </Button>
+    );
+  };
 
   return (
     <SettingsSection title={t('updates.section')} description={t('updates.sectionHint')}>
@@ -244,27 +269,7 @@ export function UpdatesSection() {
         {/* One-click download+install+relaunch, offered only once a check has
             found something to install. Primary tone so it reads as the action
             to take when an update is waiting. */}
-        {result?.status === 'update-available' && (
-          <Button
-            variant="default"
-            size="sm"
-            onClick={install}
-            disabled={installPhase !== null}
-            aria-busy={installPhase !== null}
-            data-testid="install-update"
-          >
-            {installPhase ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : (
-              <Download className="h-3.5 w-3.5" aria-hidden />
-            )}
-            {installPhase === 'downloading'
-              ? t('updates.downloading')
-              : installPhase === 'installing'
-                ? t('updates.installing')
-                : t('updates.installAction')}
-          </Button>
-        )}
+        {result?.status === 'update-available' && installButton()}
         {/* Always mounted so the live region exists before its first
             announcement — a region inserted with its content is often skipped. */}
         <span
@@ -282,13 +287,13 @@ export function UpdatesSection() {
         </span>
       </div>
 
-      {/* Durable major-availability surface (advisory M1): informational, same
-          styling as the "available" check outcome. Never an install control —
-          majors are an explicit, user-driven move. */}
       {newerMajor !== null && (
-        <p data-testid="major-available" className="text-sm font-medium text-foreground">
-          {t('updates.majorAvailable', {major: newerMajor})}
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p data-testid="major-available" className="text-sm font-medium text-foreground">
+            {t('updates.majorAvailable', {major: newerMajor})}
+          </p>
+          {installButton(newerMajor)}
+        </div>
       )}
 
       {installError && (

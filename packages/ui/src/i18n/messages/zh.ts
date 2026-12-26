@@ -44,6 +44,8 @@ export const zh: PartialMessages = {
       minutesAgo: '{n} 分钟前',
       hoursAgo: '{n} 小时前',
       daysAgo: '{n} 天前',
+      upgradeAction: '升级到 OpenBook {major}',
+      upgradeUnavailable: '暂时无法通过更新程序升级，请稍后重试。',
       majorAvailable: 'OpenBook {major}.x 已发布',
       restartConfirmTitle: '立即重启？',
       restartConfirmBody: '部分更改尚未保存，现在重启可能会丢失这些更改。',

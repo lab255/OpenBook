@@ -2,7 +2,8 @@ import {describe, it, expect, beforeEach, vi} from 'vitest';
 import type {UpdateCheckResult, UpdatesPlatform} from '../../providers/PlatformCapabilitiesProvider';
 import {UPDATE_PREFERENCE_KEYS} from '../updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY} from '../updateScheduler';
-import {resetUpdateRunnerForTests, runDownloadAndInstall, runUpdateCheck} from '../updateRunner';
+import {setPageSaveStatus} from '../pageSaveStatus';
+import {resetUpdateRunnerForTests, runDownloadAndInstall, runMajorUpgrade, runUpdateCheck} from '../updateRunner';
 
 const OK: UpdateCheckResult = {status: 'up-to-date', latestVersion: '1.69.1'};
 const ERR: UpdateCheckResult = {status: 'error', error: 'boom'};
@@ -110,6 +111,35 @@ describe('runDownloadAndInstall', () => {
     // Every joined caller sees the same staged result.
     expect(ra).toBe(true);
     expect(rb).toBe(true);
+  });
+
+  it('queues an explicit upgrade behind a patch and protects it until restart', async () => {
+    const install = vi.fn(async () => true);
+    const platform = makePlatform({downloadAndInstall: install});
+    const patch = runDownloadAndInstall(platform);
+    const upgrade = runDownloadAndInstall(platform, {major: 5, beforeInstall: vi.fn()});
+    expect(install).toHaveBeenCalledTimes(1);
+    await patch;
+    await expect(upgrade).resolves.toBe(true);
+    expect(install).toHaveBeenLastCalledWith(expect.objectContaining({major: 5}));
+    await expect(runDownloadAndInstall(platform)).resolves.toBe(false);
+    expect(install).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows cancellation when a save fails during a major download', async () => {
+    const install = vi.fn();
+    const platform = makePlatform({downloadAndInstall: async upgrade => {
+      setPageSaveStatus('editing', 'save failed');
+      await upgrade!.beforeInstall();
+      install();
+      return true;
+    }});
+    try {
+      await expect(runMajorUpgrade(platform, 5, async () => false)).resolves.toBeNull();
+      expect(install).not.toHaveBeenCalled();
+    } finally {
+      setPageSaveStatus('editing', null);
+    }
   });
 
   it('propagates the no-op (false) result — a 204 stages nothing', async () => {

@@ -46,16 +46,35 @@ export function createDesktopUpdates(): UpdatesPlatform {
       }
     },
 
-    // Stage the newest same-major update via the pinned manifest + pubkey. The
+    // Only an explicit upgrade adds a header to the pinned manifest request. The
     // plugin's check() returns null when the manifest says we're current (its
     // 204 path) — that's a successful no-op (→ false), not an error, and the
     // caller must not relaunch on it. A staged update returns true. Download/
     // signature failures reject, per the contract; callers own that surface.
-    downloadAndInstall: async (): Promise<boolean> => {
-      const update = await check();
+    downloadAndInstall: async (upgrade): Promise<boolean> => {
+      const upgradeMajor = upgrade?.major;
+      const update = upgradeMajor === undefined
+        ? await check()
+        : await check({headers: {'X-OpenBook-Upgrade-Major': String(upgradeMajor)}});
       if (!update) return false;
-      await update.downloadAndInstall();
-      return true;
+      try {
+        // An older service can ignore the header and return a minor. Also
+        // reject unsolicited major jumps, even from a signed manifest.
+        const current = Number(update.currentVersion.split('.')[0]);
+        const offered = Number(update.version.split('.')[0]);
+        if (upgradeMajor !== undefined && !(upgradeMajor > current)) return false;
+        if (offered !== (upgradeMajor ?? current)) return false;
+        if (upgrade) {
+          await update.download();
+          await upgrade.beforeInstall();
+          await update.install();
+        } else {
+          await update.downloadAndInstall();
+        }
+        return true;
+      } finally {
+        await update.close();
+      }
     },
 
     // Apply a staged update by relaunching (tauri-plugin-process).

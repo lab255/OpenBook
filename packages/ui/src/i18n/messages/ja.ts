@@ -44,6 +44,8 @@ export const ja: PartialMessages = {
       minutesAgo: '{n} 分前',
       hoursAgo: '{n} 時間前',
       daysAgo: '{n} 日前',
+      upgradeAction: 'OpenBook {major} にアップグレード',
+      upgradeUnavailable: 'このアップグレードはまだ利用できません。後でもう一度お試しください。',
       majorAvailable: 'OpenBook {major}.x を利用できます',
       restartConfirmTitle: '今すぐ再起動しますか？',
       restartConfirmBody: '保存していない変更があります。今再起動すると失われる可能性があります。',
