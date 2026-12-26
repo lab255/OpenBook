@@ -21,10 +21,12 @@ const quickJSPackageRoot = realpathSync(resolve(__dirname, "node_modules/@jitl/q
 // Bundled here, the on-demand controls are 59 KB gzip on web instead of 159 KB. Next 16.2
 // has no setting that does it: turbopackTreeShaking crashes, optimizePackageImports does
 // nothing. Try again after an upgrade.
-const BUNDLED = /^(?:@able\.online|react-aria|react-stately|@internationalized|@react-types|@swc\/helpers|use-sync-external-store|client-only)(?:$|[/-])/;
+const BUNDLED = /^(?:@able\.online|react-aria|react-stately|@internationalized)(?:$|[/-])/;
+// What that brings in. The build fails if this changes, so a new copy is always a decision.
+const BUNDLED_PACKAGES = ["@able.online/design", "@internationalized/date", "react-aria", "react-aria-components", "react-stately"];
 
 export default defineConfig ({
-  plugins: [motionBoundary("app"), ableBoundary("app"), bundledLicences()],
+  plugins: [motionBoundary("app"), ableBoundary("app"), bundledLicences(BUNDLED_PACKAGES)],
   define: {
     __OB_SAFE_EXPORT_VIEWER__: 'false',
   },

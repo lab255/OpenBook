@@ -52,7 +52,6 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@able.online/design": "0.4.0",
     "@book.dev/sdk": "workspace:*",
     "@heroicons/react": "^2.1.5",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
@@ -86,7 +85,6 @@
     "node-emoji": "^2.2.0",
     "parse5": "7.3.0",
     "quickjs-emscripten-core": "0.32.0",
-    "react-aria-components": "1.23.0",
     "react-leaflet": "^5.0.0",
     "sucrase": "^3.35.1",
     "svg2pdf.js": "^2.7.0",
@@ -98,6 +96,7 @@
     "yjs": "^13.6.31"
   },
   "devDependencies": {
+    "@able.online/design": "0.4.0",
     "@book.dev/verify": "workspace:*",
     "@tailwindcss/cli": "^4.3.0",
     "@tailwindcss/postcss": "^4.3.0",
@@ -110,6 +109,7 @@
     "happy-dom": "^20.9.0",
     "postcss": "^8.4.47",
     "react": "^19.0.0",
+    "react-aria-components": "1.23.0",
     "react-dom": "^19.0.0",
     "stylelint": "^17.14.1",
     "tailwindcss": "^4.3.0",

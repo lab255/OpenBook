@@ -271,9 +271,6 @@ importers:
 
   packages/ui:
     dependencies:
-      '@able.online/design':
-        specifier: 0.4.0
-        version: 0.4.0(@types/react@19.2.15)(react-aria-components@1.23.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@book.dev/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -376,9 +373,6 @@ importers:
       quickjs-emscripten-core:
         specifier: 0.32.0
         version: 0.32.0
-      react-aria-components:
-        specifier: 1.23.0
-        version: 1.23.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react-leaflet:
         specifier: ^5.0.0
         version: 5.0.0(leaflet@1.9.4)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -407,6 +401,9 @@ importers:
         specifier: ^13.6.31
         version: 13.6.31
     devDependencies:
+      '@able.online/design':
+        specifier: 0.4.0
+        version: 0.4.0(@types/react@19.2.15)(react-aria-components@1.23.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@book.dev/verify':
         specifier: workspace:*
         version: link:../verify
@@ -443,6 +440,9 @@ importers:
       react:
         specifier: ^19.0.0
         version: 19.2.6
+      react-aria-components:
+        specifier: 1.23.0
+        version: 1.23.0(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react-dom:
         specifier: ^19.0.0
         version: 19.2.6(react@19.2.6)
