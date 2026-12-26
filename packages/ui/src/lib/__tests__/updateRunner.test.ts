@@ -166,7 +166,10 @@ describe('runDownloadAndInstall', () => {
     });
     const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await expect(runMajorUpgrade(platform, 4, confirm)).resolves.toBeNull();
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({confirmText: 'Upgrade to OpenBook 5'}));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'It’s newer than OpenBook 4, the version you chose. Upgrade to it instead?',
+      confirmText: 'Upgrade to OpenBook 5',
+    }));
     expect(install).not.toHaveBeenCalled();
     await expect(runMajorUpgrade(platform, 4, confirm)).resolves.toBe(true);
     expect(install).toHaveBeenCalledWith(expect.objectContaining({major: 5}));

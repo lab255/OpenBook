@@ -111,7 +111,18 @@ class UpgradeCancelled extends Error {}
 
 let upgradeActive = false;
 
-export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>) {
+/** Follows the upgrade, and lets the person choose when to restart. Without it, the
+ *  upgrade goes straight on. */
+interface UpgradeSteps {
+  /** The major is settled and its download begins. */
+  downloading: (major: number) => void;
+  /** The download is ready; settles once they choose to restart. */
+  ask: () => Promise<void>;
+  /** They chose, and nothing unsaved is in the way. */
+  agreed: () => void;
+}
+
+export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>, steps?: UpgradeSteps) {
   // The toast and Settings can both be visible. Only one owns the prompts.
   if (upgradeActive) return null;
   upgradeActive = true;
@@ -123,7 +134,9 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
     if (latest && latest > major) {
       if (!await confirm({
         title: t('updates.majorAvailable', {major: latest}),
+        description: t('updates.upgradeNewer', {major}),
         confirmText: t('updates.upgradeAction', {major: latest}),
+        cancelText: t('common.cancel'),
       })) return null;
       major = latest;
     }
@@ -140,9 +153,31 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
       approvedVersion = pageSaveStatusVersion();
     };
 
-    const staged = await runDownloadAndInstall(updates, {major, beforeInstall: guardRestart});
+    // Asked before the install, not after: the Windows installer quits the app, and
+    // elsewhere it replaces the bundle that a running app still starts its service from.
+    let asked = false;
+    const agreeToRestart = async () => {
+      for (;;) {
+        if (steps && !asked) {
+          await steps.ask();
+          asked = true;
+        }
+        try {
+          await guardRestart();
+          steps?.agreed();
+          return;
+        } catch (error) {
+          // Keeping the unsaved work declines this restart, not the upgrade.
+          if (!steps || !(error instanceof UpgradeCancelled)) throw error;
+          asked = false;
+        }
+      }
+    };
+
+    steps?.downloading(major);
+    const staged = await runDownloadAndInstall(updates, {major, beforeInstall: agreeToRestart});
     // On macOS and Linux the editor stays live during bundle replacement.
-    if (staged) await guardRestart();
+    if (staged) await agreeToRestart();
     return staged;
   } catch (error) {
     if (error instanceof UpgradeCancelled) return null;

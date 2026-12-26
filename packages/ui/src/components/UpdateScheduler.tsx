@@ -8,7 +8,14 @@ import {
   isUpdateAdvisorySnoozed,
   readUpdatePreferences,
 } from '@/lib/updatePreferences';
-import {runDownloadAndInstall, runMajorUpgrade, runUpdateCheck} from '@/lib/updateRunner';
+import {
+  isUpgradeInSettings,
+  majorUpgrade,
+  restartToUpgrade,
+  startMajorUpgrade,
+  subscribeMajorUpgrade,
+} from '@/lib/majorUpgrade';
+import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -127,18 +134,7 @@ export default function UpdateScheduler() {
           showToast({
             message: t('updates.majorAvailable', {major}),
             actionLabel: t('updates.upgradeAction', {major}),
-            onAction: async () => {
-              const progress = showToast({message: t('updates.downloading'), durationMs: Infinity});
-              try {
-                const staged = await runMajorUpgrade(updates, major, confirmRef.current);
-                if (staged) await updates.relaunch();
-                else if (staged === false) showToast({message: t('updates.upgradeUnavailable')});
-              } catch {
-                showToast({message: t('updates.installError')});
-              } finally {
-                dismissToast(progress);
-              }
-            },
+            onAction: () => void startMajorUpgrade(updates, major, confirmRef.current),
           });
         }
 
@@ -172,6 +168,33 @@ export default function UpdateScheduler() {
     void tick();
     const interval = setInterval(() => void tick(), SCHEDULER_TICK_MS);
     return () => clearInterval(interval);
+  }, [updates]);
+
+  // The notice follows an upgrade to its end, wherever it was started. It closes with
+  // each step, so it never offers a restart that is already under way.
+  useEffect(() => {
+    if (!updates) return;
+    let shown: number | null = null;
+    const show = (): void => {
+      if (shown !== null) dismissToast(shown);
+      shown = null;
+      const upgrade = majorUpgrade();
+      if (!upgrade || isUpgradeInSettings()) return;
+      const {major, phase} = upgrade;
+      if (phase === 'ready') {
+        shown = showToast({
+          message: t('updates.upgradeReady', {major}),
+          actionLabel: t('updates.restartConfirmAction'),
+          onAction: restartToUpgrade,
+          durationMs: Infinity,
+        });
+      } else if (phase === 'checking' || phase === 'downloading' || phase === 'installing') {
+        shown = showToast({message: t(`updates.${phase}`), durationMs: Infinity});
+      } else {
+        showToast({message: t(phase === 'failed' ? 'updates.upgradeError' : 'updates.upgradeUnavailable')});
+      }
+    };
+    return subscribeMajorUpgrade(show);
   }, [updates]);
 
   return updates ? <UpdateAdvisoryHost updates={updates} /> : null;

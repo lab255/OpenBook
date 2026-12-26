@@ -5,7 +5,7 @@ import {IconButton} from '@/components/ui/icon-button';
 import {cn} from '@/lib/utils';
 import {exitFallbackMs, spring} from '@/lib/springs';
 import {t} from '@/i18n';
-import {TOAST, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
+import {TOAST, TOAST_BODY, TOAST_ENTER, TOAST_LEAVE} from './toast-app-classes';
 
 /**
  * A minimal toast layer: a module-singleton queue (the same bridge pattern as
@@ -133,20 +133,23 @@ function Toast({item}: {item: ToastItem}) {
       className={cn(TOAST, item.leaving ? TOAST_LEAVE : TOAST_ENTER)}
       style={item.leaving ? {animationDuration: `${spring.moderate.exit.duration}s`} : undefined}
     >
-      <span className="min-w-0 flex-1 pr-2">{item.message}</span>
-      {item.actionLabel && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={() => {
-            item.onAction?.();
-            dismissToast(item.id);
-          }}
-        >
-          {item.actionLabel}
-        </Button>
-      )}
+      <div className={TOAST_BODY}>
+        {/* The least width before the action moves below; a short message needs less. */}
+        <span className="flex-1 pr-2" style={{minWidth: `min(8rem, ${item.message.length / 2}em)`}}>{item.message}</span>
+        {item.actionLabel && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              item.onAction?.();
+              dismissToast(item.id);
+            }}
+          >
+            {item.actionLabel}
+          </Button>
+        )}
+      </div>
       <IconButton aria-label={t('common.close')} onClick={() => dismissToast(item.id)}>
         <X className="h-4 w-4" />
       </IconButton>

@@ -7,6 +7,8 @@ import {I18nProvider} from '../../providers/I18nProvider';
 import {UPDATE_PREFERENCE_KEYS} from '../../lib/updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY, MAJOR_ANNOUNCED_KEY} from '../../lib/updateScheduler';
 import {resetUpdateRunnerForTests} from '../../lib/updateRunner';
+import {resetMajorUpgradeForTests} from '../../lib/majorUpgrade';
+import {setPageSaveStatus} from '../../lib/pageSaveStatus';
 import UpdateScheduler from '../UpdateScheduler';
 import {UpdatesSection} from '../settings/UpdatesSection';
 import {showToast} from '../ui/toast';
@@ -88,6 +90,7 @@ const flush = async (): Promise<void> => {
 beforeEach(() => {
   localStorage.clear();
   resetUpdateRunnerForTests();
+  resetMajorUpgradeForTests();
   showToastMock.mockClear();
 });
 
@@ -191,8 +194,15 @@ describe('UpdateScheduler host', () => {
 
     const toast = showToastMock.mock.calls[0][0];
     expect(toast.actionLabel).toBe('Upgrade to OpenBook 2');
-    await act(async () => { await toast.onAction!(); });
+    act(() => toast.onAction!());
+    await flush();
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
+    // The download may end while someone is working, so it asks and stays up.
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    const ready = showToastMock.mock.lastCall![0];
+    expect(ready).toMatchObject({message: 'OpenBook 2 is ready', actionLabel: 'Restart', durationMs: Infinity});
+    act(() => ready.onAction!());
+    await flush();
     expect(platform.relaunched).toHaveBeenCalledTimes(1);
 
     expect(platform.check).toHaveBeenCalledTimes(2); // launch and explicit refresh
@@ -220,6 +230,42 @@ describe('UpdateScheduler host', () => {
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     expect(platform.relaunched).not.toHaveBeenCalled();
     expect(screen.getByTestId('install-note').textContent).toContain('isn’t available');
+  });
+
+  it('Settings installs only after Restart, and keeps it when unsaved work declines it', async () => {
+    localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
+    const platform = makePlatform(NEW_MAJOR);
+    const installed = vi.fn();
+    platform.install.mockImplementation(async (upgrade: {beforeInstall: () => Promise<void>}) => {
+      await upgrade.beforeInstall();
+      installed();
+      return true;
+    });
+    const press = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', {name}));
+      await flush();
+    };
+    setPageSaveStatus('editing', 'save failed');
+    try {
+      const view = mount(platform, <UpdatesSection />);
+      await flush();
+      await press('Upgrade to OpenBook 2');
+      expect(screen.getByText('Restart to finish the upgrade.')).toBeTruthy();
+      await press('Restart');
+      expect(screen.getByRole('dialog', {name: 'Restart now?'})).toBeTruthy();
+      await press('Cancel');
+      expect(installed).not.toHaveBeenCalled();
+      // Still there after Settings closes and opens again.
+      view.unmount();
+      mount(platform, <UpdatesSection />);
+      await flush();
+      setPageSaveStatus('editing', null);
+      await press('Restart');
+      expect(installed).toHaveBeenCalledOnce();
+      expect(platform.relaunched).toHaveBeenCalledOnce();
+    } finally {
+      setPageSaveStatus('editing', null);
+    }
   });
 
   it('a background check error is silent (no toast), attempt stamped', async () => {

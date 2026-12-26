@@ -182,7 +182,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
             status: 'up-to-date',
             latestVersion: '1.69.1',
             latestForCurrentMajor: '1.69.1',
-            latestMajor: '2.3.0',
+            // `__updateLatestMajor` stands in for one released since the notice.
+            latestMajor: (window as unknown as {__updateLatestMajor?: string}).__updateLatestMajor ?? '2.3.0',
           };
         if (mode === 'error') return {status: 'error', error: 'mock'};
         return {status: 'up-to-date'};
@@ -191,8 +192,12 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       // updater to drive (the real ones only run in the desktop shell) — but
       // they count their calls so the scheduler e2e can observe them. Report a
       // staged update (true) so the scheduler's "ready → relaunch" path runs.
-      downloadAndInstall: async () => {
+      // `__updateDownloadMs` holds the download, so its progress can be seen.
+      downloadAndInstall: async (upgrade) => {
         count('__updateInstallCalls');
+        const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
+        if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+        await upgrade?.beforeInstall();
         return true;
       },
       relaunch: async () => count('__updateRelaunchCalls'),

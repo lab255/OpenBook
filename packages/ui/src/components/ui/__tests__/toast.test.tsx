@@ -18,10 +18,10 @@ describe('toast', () => {
     const undo = screen.getByRole('button', {name: 'Undo'});
     fireEvent.click(undo);
     expect(onAction).toHaveBeenCalledOnce();
-    expect(screen.getByText('Moved to trash').parentElement?.hasAttribute('inert')).toBe(true);
+    expect(screen.getByText('Moved to trash').closest<HTMLElement>('[data-toast-id]')?.hasAttribute('inert')).toBe(true);
     // Still there when the fade ends, so a late frame can't cut it short.
     act(() => void vi.advanceTimersByTime(spring.moderate.exit.duration * 1000));
-    expect(screen.getByText('Moved to trash').parentElement?.style.animationDuration).toBe('0.12s');
+    expect(screen.getByText('Moved to trash').closest<HTMLElement>('[data-toast-id]')?.style.animationDuration).toBe('0.12s');
     act(() => void vi.advanceTimersByTime(100));
     expect(screen.queryByText('Moved to trash')).toBeNull();
   });

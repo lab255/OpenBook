@@ -81,6 +81,8 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 ## Toasts, trash and dialogs
 
 - Toasts have 8px corners, rise 4px as they fade in over 160ms, and fade out in place over 120ms, the exit of the same tier. A leaving toast can't be used.
+- A toast's button moves to a line of its own when it would leave the message less than 8rem.
+- The app never restarts for an upgrade by itself. The download ends with "OpenBook 5 is ready" and Restart, in the notice and in Settings, and waits. Nothing is installed until Restart is pressed. The word is "upgrade" for a new major version and "update" for the rest.
 - Solid red is only for the step that deletes. "Empty trash" is outlined, because it opens a confirmation. Row icons are muted and turn red on hover or keyboard focus.
 - Red text uses `--danger-ink`, never the button red, which is too faint to read. Its hover is a faint red wash with deeper ink, so contrast never drops below the resting state.
 - Small outlined buttons use 12px text, including Undo in a toast.
