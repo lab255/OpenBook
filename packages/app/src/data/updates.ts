@@ -59,7 +59,8 @@ async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): P
   return null;
 }
 
-export function createDesktopUpdates(): UpdatesPlatform {
+/** `Required`: this app always checks the exact build before it installs an upgrade. */
+export function createDesktopUpdates(): Required<UpdatesPlatform> {
   return {
     getAppVersion: () => getVersion(),
 

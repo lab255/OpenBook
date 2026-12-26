@@ -71,16 +71,36 @@ export function startMajorUpgrade(updates: UpdatesPlatform, major: number, confi
 interface Offer { major: number | null; newer: boolean }
 
 /**
+ * For a platform that can't say what this machine would get: whether the service lists
+ * something else than `before`, when the download began.
+ */
+async function newListing(updates: UpdatesPlatform, before: string | null, listed?: string | null): Promise<Offer | null> {
+  if (listed === undefined) {
+    const result = await runUpdateCheck(updates);
+    if (result.status === 'error') throw new Error(result.error);
+    listed = result.latestMajor ?? null;
+  }
+  if (listed === before) return null;
+  const next = listed && semverMajor(listed);
+  const running = semverMajor(await updates.getAppVersion());
+  return {
+    major: next && running !== null && next > running ? next : null,
+    newer: !!listed && !!before && compareSemver(listed, before) > 0,
+  };
+}
+
+/**
  * Whether this machine would still get exactly `version`, by the signed channel that it
  * came from; null if so. The service can list a release that has no build for this machine,
  * so its list only says which majors to ask about: `listed`, or without it a fresh check.
  */
-async function newOffer(updates: UpdatesPlatform, major: number, version: string, listed?: string | null): Promise<Offer | null> {
+async function newOffer(updates: UpdatesPlatform, major: number, version: string | undefined, before: string | null, listed?: string | null): Promise<Offer | null> {
+  if (version === undefined || !updates.offeredVersion) return newListing(updates, before, listed);
   const newest = async (list: string | null): Promise<number | null> => {
     const other = list && semverMajor(list);
     const running = semverMajor(await updates.getAppVersion());
     if (!other || other === major || running === null || other <= running) return null;
-    return await updates.offeredVersion(other) ? other : null;
+    return await updates.offeredVersion?.(other) ? other : null;
   };
   const offered = await updates.offeredVersion(major);
   if (offered === version && listed === undefined) return null;
@@ -107,15 +127,21 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
       let stop = (): void => {};
       const chosen = new Promise<void>((resolve, reject) => {
         restart = resolve;
-        if (installed || version === undefined) return;
+        if (installed) return;
         drop = () => reject(new UpgradeCancelled());
         // A check that lists something else than before may mean this download is out of
         // date. The last check may already have, during the download.
         stop = subscribeUpdateCheckResults((result) => {
           const now = result.latestMajor ?? null;
           if (result.status === 'error' || now === listed) return;
-          rechecking = newOffer(updates, major, version, now).then((offer) => {
-            if (!waiting || !offer) return; // a build may still come: later checks ask again
+          rechecking = newOffer(updates, major, version, listed, now).then((offer) => {
+            if (!waiting) return;
+            if (!offer) {
+              // Still current, so this listing needs no second look. A newer major that has
+              // no build for this machine yet does: later checks ask again.
+              if ((now && semverMajor(now)) === major) listed = now;
+              return;
+            }
             withdrawn = offer;
             dropping = true;
             drop?.();
@@ -132,10 +158,10 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
         restart = null;
         drop = null;
       }
-      if (installed || version === undefined) return;
+      if (installed) return;
       set({major, phase: 'rechecking'});
       try {
-        withdrawn = await newOffer(updates, major, version);
+        withdrawn = await newOffer(updates, major, version, listed);
       } catch (error) {
         // Without an answer it stays downloaded but isn't installed: a withdrawn major may
         // be one that harms data, and there is no way back from it.
