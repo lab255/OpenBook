@@ -30,14 +30,14 @@ const SliderBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   const step = Number(blockProp<number>(block, 'step') ?? 1);
 
   const control = (
-    <div className="obe-kit-range" role="group" aria-label={`${name} slider`}>
+    <div className="obe-kit-range" role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} slider` : t('editor.access.slider', {name})}>
       <input
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
-        aria-label={`${name} value`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
         disabled={editor.readOnly}
         onChange={(e) => kitSet(editor, block, 'value', Number(e.target.value))}
       />

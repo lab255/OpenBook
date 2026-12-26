@@ -1946,6 +1946,25 @@ export const de: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      access: {
+        stepper: 'Schrittregler {name}',
+        slider: 'Schieberegler {name}',
+        value: 'Wert für {name}',
+        place: 'Ort für {name}',
+        removeTag: '{tag} entfernen',
+        insert: '{name} einfügen',
+        label: 'Beschriftung für Option {number}',
+        optionValue: 'Wert für Option {number}',
+        remove: 'Option {number} entfernen',
+        image: 'Bild-URL für Option {number}',
+        upload: 'Bild für Option {number} hochladen',
+        icon: 'Symbol für Option {number}',
+        colour: 'Farbe für Option {number}',
+        peer: '{count} weitere Person hier',
+        peers: '{count} weitere Personen hier',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       composer: {
         link: 'Link',
         linkUrl: 'Link-Adresse',

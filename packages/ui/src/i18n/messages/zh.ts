@@ -1942,6 +1942,25 @@ export const zh: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      access: {
+        stepper: '{name} 步进器',
+        slider: '{name} 滑块',
+        value: '{name} 的值',
+        place: '{name} 的地点',
+        removeTag: '移除 {tag}',
+        insert: '插入 {name}',
+        label: '选项 {number} 的标签',
+        optionValue: '选项 {number} 的值',
+        remove: '移除选项 {number}',
+        image: '选项 {number} 的图片网址',
+        upload: '上传选项 {number} 的图片',
+        icon: '选项 {number} 的图标',
+        colour: '选项 {number} 的颜色',
+        peer: '另有 {count} 人在线',
+        peers: '另有 {count} 人在线',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       composer: {
         link: '链接',
         linkUrl: '链接地址',

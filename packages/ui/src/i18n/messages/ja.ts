@@ -1945,6 +1945,25 @@ export const ja: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      access: {
+        stepper: '{name} ステッパー',
+        slider: '{name} スライダー',
+        value: '{name} の値',
+        place: '{name} の場所',
+        removeTag: '{tag} を削除',
+        insert: '{name} を挿入',
+        label: '選択肢 {number} のラベル',
+        optionValue: '選択肢 {number} の値',
+        remove: '選択肢 {number} を削除',
+        image: '選択肢 {number} の画像 URL',
+        upload: '選択肢 {number} の画像をアップロード',
+        icon: '選択肢 {number} のアイコン',
+        colour: '選択肢 {number} の色',
+        peer: '他に {count} 人が参加中',
+        peers: '他に {count} 人が参加中',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       composer: {
         link: 'リンク',
         linkUrl: 'リンク先の URL',

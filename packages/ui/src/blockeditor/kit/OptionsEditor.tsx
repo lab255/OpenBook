@@ -177,7 +177,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
               <ConfigInput
                 value={row.label}
                 readOnly={editor.readOnly}
-                aria-label={`Option ${i + 1} label`}
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Option ${i + 1} label` : translate('editor.access.label', {number: i + 1})}
                 placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Label' : translate('editor.kit.label')}
                 onChange={(e) => update(i, {label: e.target.value})}
               />
@@ -188,7 +188,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
                 mono
                 value={row.value}
                 readOnly={editor.readOnly}
-                aria-label={`Option ${i + 1} value`}
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Option ${i + 1} value` : translate('editor.access.optionValue', {number: i + 1})}
                 placeholder={slugify(row.label) || 'value'}
                 onChange={(e) => update(i, {value: e.target.value})}
                 onBlur={(e) => update(i, {value: e.target.value.trim()})}
@@ -200,7 +200,7 @@ export const OptionsEditor: React.FC<{block: BlockMap; editor: BlockEditorContro
                 <IconButton
                   size="sm"
                   type="button"
-                  aria-label={`Remove option ${i + 1}`}
+                  aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Remove option ${i + 1}` : translate('editor.access.remove', {number: i + 1})}
                   onClick={() => remove(i)}
                 >
                   <X className="h-3.5 w-3.5" />
@@ -238,7 +238,7 @@ const MediaRow: React.FC<{
         className="flex-1"
         value={row.image && !row.image.startsWith('data:') ? row.image : ''}
         readOnly={editor.readOnly}
-        aria-label={`Option ${index + 1} image URL`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Option ${index + 1} image URL` : translate('editor.access.image', {number: index + 1})}
         placeholder={row.image?.startsWith('data:') ? 'uploaded image' : 'Image URL…'}
         spellCheck={false}
         onChange={(e) => onChange({image: e.target.value || undefined})}
@@ -254,7 +254,7 @@ const MediaRow: React.FC<{
             type="file"
             accept="image/*"
             className="hidden"
-            aria-label={`Upload option ${index + 1} image`}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Upload option ${index + 1} image` : translate('editor.access.upload', {number: index + 1})}
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (file) void fileToImageDataUrl(file).then((url) => onChange({image: url})).catch(() => undefined);
@@ -264,7 +264,7 @@ const MediaRow: React.FC<{
           <IconButton
             size="sm"
             type="button"
-            aria-label={`Upload option ${index + 1} image`}
+            aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Upload option ${index + 1} image` : translate('editor.access.upload', {number: index + 1})}
             title={__OB_SAFE_EXPORT_VIEWER__ ? 'Upload image' : translate('editor.kit.uploadImage')}
             onClick={() => fileRef.current?.click()}
           >
@@ -276,7 +276,7 @@ const MediaRow: React.FC<{
         className="w-12 text-center"
         value={row.icon ?? ''}
         readOnly={editor.readOnly}
-        aria-label={`Option ${index + 1} icon`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Option ${index + 1} icon` : translate('editor.access.icon', {number: index + 1})}
         placeholder="🙂"
         onChange={(e) => onChange({icon: e.target.value || undefined})}
         onBlur={(e) => onChange({icon: e.target.value.trim() || undefined})}
@@ -288,7 +288,7 @@ const MediaRow: React.FC<{
         className="rounded-md border border-border bg-card px-1.5 py-1 text-sm"
         value={row.color ?? ''}
         disabled={editor.readOnly}
-        aria-label={`Option ${index + 1} colour`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Option ${index + 1} colour` : translate('editor.access.colour', {number: index + 1})}
         onChange={(e) => onChange({color: e.target.value || undefined})}
       >
         <option value="">{__OB_SAFE_EXPORT_VIEWER__ ? 'no colour' : translate('editor.kit.noColour')}</option>

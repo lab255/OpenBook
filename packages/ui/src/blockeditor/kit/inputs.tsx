@@ -32,14 +32,14 @@ const NumberBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   };
 
   const control = (
-    <div className="obe-kit-stepper" role="group" aria-label={`${name} stepper`}>
+    <div className="obe-kit-stepper" role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} stepper` : translate('editor.access.stepper', {name})}>
       <button type="button" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Decrease' : translate('editor.kit.decrease')} disabled={editor.readOnly} onClick={() => kitSet(editor, block, 'value', clamp(value - step))}>
         −
       </button>
       <input
         inputMode="decimal"
         value={String(value)}
-        aria-label={`${name} value`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
         readOnly={editor.readOnly}
         onChange={(e) => {
           const v = Number(e.target.value);
@@ -84,7 +84,7 @@ const TextFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       className="obe-kit-textinput"
       value={blockProp<string>(block, 'value') ?? ''}
       placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
-      aria-label={`${name} value`}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
       readOnly={editor.readOnly}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
     />
@@ -203,7 +203,7 @@ const DropdownBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       className="obe-kit-select obe-kit-dropdown-select"
       wrapperClassName={wide ? 'w-full' : undefined}
       value={known ? value : ''}
-      aria-label={`${name} value`}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
       disabled={editor.readOnly}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
     >
@@ -282,7 +282,7 @@ const LocationBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         className="obe-kit-textinput"
         value={blockProp<string>(block, 'labeltext') ?? ''}
         placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Place name…' : translate('editor.kit.placeName')}
-        aria-label={`${name} place`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} place` : translate('editor.access.place', {name})}
         readOnly={editor.readOnly}
         onChange={(e) => kitSet(editor, block, 'labeltext', e.target.value)}
       />

@@ -79,7 +79,7 @@ export const ScopeHints: React.FC<{editor: BlockEditorController; onPick: (name:
           // preventDefault on mousedown keeps focus in the expression input.
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(name)}
-          title={`Insert ${name}`}
+          title={__OB_SAFE_EXPORT_VIEWER__ ? `Insert ${name}` : translate('editor.access.insert', {name})}
         >
           {name}
         </button>

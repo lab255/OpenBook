@@ -1867,6 +1867,41 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: {
+      stepper: string;
+      slider: string;
+      value: string;
+      place: string;
+      removeTag: string;
+      insert: string;
+      label: string;
+      optionValue: string;
+      remove: string;
+      image: string;
+      upload: string;
+      icon: string;
+      colour: string;
+      peer: string;
+      peers: string;
+    }} : {
+      access: {
+        stepper: '{name} stepper',
+        slider: '{name} slider',
+        value: '{name} value',
+        place: '{name} place',
+        removeTag: 'Remove {tag}',
+        insert: 'Insert {name}',
+        label: 'Option {number} label',
+        optionValue: 'Option {number} value',
+        remove: 'Remove option {number}',
+        image: 'Option {number} image URL',
+        upload: 'Upload option {number} image',
+        icon: 'Option {number} icon',
+        colour: 'Option {number} colour',
+        peer: '{count} other person here',
+        peers: '{count} other people here',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {composer: {
       link: string;
       linkUrl: string;

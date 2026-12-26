@@ -109,7 +109,7 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       className="obe-kit-longtext"
       value={value}
       placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
-      aria-label={`${name} value`}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
       readOnly={editor.readOnly}
       rows={Math.max(3, value.split('\n').length)}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
@@ -199,7 +199,7 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         suppressContentEditableWarning
         role="textbox"
         aria-multiline
-        aria-label={`${name} value`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : t('editor.access.value', {name})}
         data-placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
         onInput={sync}
         onBlur={sync}
@@ -376,7 +376,7 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         <span key={tag} className="obe-kit-tag">
           {labelOf(options, tag)}
           {!editor.readOnly && (
-            <button type="button" className="obe-kit-tag-x" aria-label={`Remove ${tag}`} onClick={() => remove(tag)}>
+            <button type="button" className="obe-kit-tag-x" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `Remove ${tag}` : t('editor.access.removeTag', {tag})} onClick={() => remove(tag)}>
               <X className="h-3 w-3" />
             </button>
           )}
