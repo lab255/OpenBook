@@ -53,6 +53,8 @@ export const de: PartialMessages = {
       upgradeReplaced: 'Seit dem Download ist eine neuere Version erschienen.',
       upgradeWithdrawn: 'Die geladene Version wird nicht mehr angeboten und wurde deshalb nicht installiert.',
       upgradeUnavailable: 'Dieses Upgrade ist noch nicht verfügbar. Versuche es später erneut.',
+      inMainWindow: 'Öffne im Hauptfenster Einstellungen → Updates, um dieses Update zu installieren.',
+      settingsSaveError: 'OpenBook konnte deine Einstellungen nicht speichern. Versuche es in einer Minute im Hauptfenster erneut.',
       upgradeError: 'Das Upgrade ist fehlgeschlagen. Versuche es erneut.',
       majorAvailable: 'OpenBook {major}.x ist verfügbar',
       restartConfirmTitle: 'Jetzt neu starten?',

@@ -2,6 +2,7 @@ import {afterEach, expect, it, vi} from 'vitest';
 import {importSettingsOnce, watchSettings} from './storageBridge';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -84,8 +85,26 @@ it('serializes refreshes, includes opaque library settings and omits tokens, tra
   expect(saved).toHaveLength(3);
   expect(JSON.parse(saved[2]).values.theme).toBe('dark');
   localStorage.clear();
-  await quit();
+  await expect(quit()).resolves.toBe('saved');
+  await expect(quit()).resolves.toBe('unchanged');
   expect(saved).toHaveLength(4);
   expect(vi.getTimerCount()).toBe(0);
   expect(JSON.parse(saved[3]).values).toEqual({});
+});
+
+it('forces a fresh handoff but reports failure during a denied save and its cooldown', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('Storage', class {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const save = vi.fn(async () => {});
+  const flush = watchSettings({length: 0} as Storage, save);
+  await expect(flush()).resolves.toBe('unchanged'); // initial export already completed
+  save.mockRejectedValueOnce(new Error('denied'));
+  await expect(flush(true)).resolves.toBe('failed');
+  await expect(flush(true)).resolves.toBe('failed');
+  expect(save).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await expect(flush(true)).resolves.toBe('saved');
+  expect(save).toHaveBeenCalledTimes(3);
 });
