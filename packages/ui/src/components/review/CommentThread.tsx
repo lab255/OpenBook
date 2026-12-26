@@ -105,11 +105,11 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
           value={draft}
           onChange={setDraft}
           seed={seed}
-          placeholder="Add a comment…"
-          ariaLabel="Comment body"
+          placeholder={t('review.add')}
+          ariaLabel={t('review.body')}
         />
         <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting} onClick={() => void post()}>
-          Comment
+          {t('review.comment')}
         </Button>
       </div>
     </div>

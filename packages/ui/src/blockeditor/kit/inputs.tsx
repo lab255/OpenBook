@@ -6,6 +6,7 @@ import {setNamedNumber} from './scope';
 import {resolveOptions} from './options';
 import {ConfigField, ConfigInput, KitFrame, kitSet, kitWide} from './KitFrame';
 import {OptionsEditor} from './OptionsEditor';
+import {t as translate} from '@/i18n';
 
 /**
  * The artifact kit's input blocks: named, CRDT-synced values the whole document
@@ -31,21 +32,21 @@ const NumberBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   };
 
   const control = (
-    <div className="obe-kit-stepper" role="group" aria-label={`${name} stepper`}>
-      <button type="button" aria-label="Decrease" disabled={editor.readOnly} onClick={() => kitSet(editor, block, 'value', clamp(value - step))}>
+    <div className="obe-kit-stepper" role="group" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} stepper` : translate('editor.access.stepper', {name})}>
+      <button type="button" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Decrease' : translate('editor.kit.decrease')} disabled={editor.readOnly} onClick={() => kitSet(editor, block, 'value', clamp(value - step))}>
         −
       </button>
       <input
         inputMode="decimal"
         value={String(value)}
-        aria-label={`${name} value`}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
         readOnly={editor.readOnly}
         onChange={(e) => {
           const v = Number(e.target.value);
           if (Number.isFinite(v)) kitSet(editor, block, 'value', clamp(v));
         }}
       />
-      <button type="button" aria-label="Increase" disabled={editor.readOnly} onClick={() => kitSet(editor, block, 'value', clamp(value + step))}>
+      <button type="button" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Increase' : translate('editor.kit.increase')} disabled={editor.readOnly} onClick={() => kitSet(editor, block, 'value', clamp(value + step))}>
         +
       </button>
     </div>
@@ -83,18 +84,18 @@ const TextFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       className="obe-kit-textinput"
       value={blockProp<string>(block, 'value') ?? ''}
       placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
-      aria-label={`${name} value`}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
       readOnly={editor.readOnly}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
     />
   );
 
   const config = (
-    <ConfigField label="Placeholder">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : translate('editor.kit.placeholder')}>
       <ConfigInput
         value={blockProp<string>(block, 'placeholder') ?? ''}
         readOnly={editor.readOnly}
-        aria-label="Placeholder"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Placeholder' : translate('editor.kit.placeholder')}
         onChange={(e) => kitSet(editor, block, 'placeholder', e.target.value)}
       />
     </ConfigField>
@@ -145,7 +146,7 @@ const RadioBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           {opt.label}
         </button>
       ))}
-      {options.length === 0 && <span className="obe-kit-empty">add options ⚙</span>}
+      {options.length === 0 && <span className="obe-kit-empty">{__OB_SAFE_EXPORT_VIEWER__ ? 'add options ⚙' : translate('editor.kit.addOptions')}</span>}
     </div>
   );
 
@@ -179,7 +180,7 @@ const ChecklistBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           <span>{opt.label}</span>
         </label>
       ))}
-      {options.length === 0 && <span className="obe-kit-empty">add options ⚙</span>}
+      {options.length === 0 && <span className="obe-kit-empty">{__OB_SAFE_EXPORT_VIEWER__ ? 'add options ⚙' : translate('editor.kit.addOptions')}</span>}
     </div>
   );
 
@@ -202,7 +203,7 @@ const DropdownBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       className="obe-kit-select obe-kit-dropdown-select"
       wrapperClassName={wide ? 'w-full' : undefined}
       value={known ? value : ''}
-      aria-label={`${name} value`}
+      aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} value` : translate('editor.access.value', {name})}
       disabled={editor.readOnly}
       onChange={(e) => kitSet(editor, block, 'value', e.target.value)}
     >
@@ -280,20 +281,20 @@ const LocationBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       <input
         className="obe-kit-textinput"
         value={blockProp<string>(block, 'labeltext') ?? ''}
-        placeholder="Place name…"
-        aria-label={`${name} place`}
+        placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Place name…' : translate('editor.kit.placeName')}
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? `${name} place` : translate('editor.access.place', {name})}
         readOnly={editor.readOnly}
         onChange={(e) => kitSet(editor, block, 'labeltext', e.target.value)}
       />
-      <input className="obe-kit-num" inputMode="decimal" value={lat ?? ''} placeholder="lat" aria-label="Latitude" readOnly={editor.readOnly} onChange={(e) => setCoord('lat', e.target.value)} />
-      <input className="obe-kit-num" inputMode="decimal" value={lng ?? ''} placeholder="lng" aria-label="Longitude" readOnly={editor.readOnly} onChange={(e) => setCoord('lng', e.target.value)} />
+      <input className="obe-kit-num" inputMode="decimal" value={lat ?? ''} placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'lat' : translate('editor.kit.lat')} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Latitude' : translate('editor.kit.latitude')} readOnly={editor.readOnly} onChange={(e) => setCoord('lat', e.target.value)} />
+      <input className="obe-kit-num" inputMode="decimal" value={lng ?? ''} placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'lng' : translate('editor.kit.lng')} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Longitude' : translate('editor.kit.longitude')} readOnly={editor.readOnly} onChange={(e) => setCoord('lng', e.target.value)} />
       {!editor.readOnly && (
-        <button type="button" className="obe-kit-mini" onClick={locate} disabled={locating} aria-label="Use my location" title="Use my location">
+        <button type="button" className="obe-kit-mini" onClick={locate} disabled={locating} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Use my location' : translate('editor.kit.useMyLocation')} title={__OB_SAFE_EXPORT_VIEWER__ ? 'Use my location' : translate('editor.kit.useMyLocation')}>
           {locating ? '…' : '◎'}
         </button>
       )}
       {hasCoords && (
-        <a className="obe-kit-mini" href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=14/${lat}/${lng}`} target="_blank" rel="noreferrer" aria-label="Open map" title="Open map">
+        <a className="obe-kit-mini" href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=14/${lat}/${lng}`} target="_blank" rel="noreferrer" aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Open map' : translate('editor.kit.openMap')} title={__OB_SAFE_EXPORT_VIEWER__ ? 'Open map' : translate('editor.kit.openMap')}>
           ↗
         </a>
       )}
@@ -332,21 +333,21 @@ const ButtonBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
 
   const config = (
     <>
-      <ConfigField label="Button label">
-        <ConfigInput value={label} readOnly={editor.readOnly} aria-label="Button label" onChange={(e) => kitSet(editor, block, 'btnlabel', e.target.value)} />
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Button label' : translate('editor.kit.buttonLabel')}>
+        <ConfigInput value={label} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Button label' : translate('editor.kit.buttonLabel')} onChange={(e) => kitSet(editor, block, 'btnlabel', e.target.value)} />
       </ConfigField>
-      <ConfigField label="Action">
+      <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Action' : translate('editor.kit.action')}>
         <Select unstyled
           className="cursor-pointer w-full rounded-md border border-border bg-card px-2 py-1 text-sm"
           value={action}
           disabled={editor.readOnly}
-          aria-label="Button action"
+          aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Button action' : translate('editor.kit.buttonAction')}
           onChange={(e) => kitSet(editor, block, 'action', e.target.value)}
         >
-          <option value="increment">increment input</option>
-          <option value="set">set input</option>
-          <option value="toggle">flip toggle</option>
-          <option value="link">open link</option>
+          <option value="increment">{__OB_SAFE_EXPORT_VIEWER__ ? 'increment input' : translate('editor.kit.incrementInput')}</option>
+          <option value="set">{__OB_SAFE_EXPORT_VIEWER__ ? 'set input' : translate('editor.kit.setInput')}</option>
+          <option value="toggle">{__OB_SAFE_EXPORT_VIEWER__ ? 'flip toggle' : translate('editor.kit.flipToggle')}</option>
+          <option value="link">{__OB_SAFE_EXPORT_VIEWER__ ? 'open link' : translate('editor.kit.openLink')}</option>
         </Select>
       </ConfigField>
       {action === 'link' ? (
@@ -355,12 +356,12 @@ const ButtonBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         </ConfigField>
       ) : (
         <div className="flex gap-2">
-          <ConfigField label="Input">
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Input' : translate('editor.kit.input')}>
             <ConfigInput
               mono
               value={target}
               readOnly={editor.readOnly}
-              aria-label="Target input name"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Target input name' : translate('editor.kit.targetInputName')}
               placeholder="x"
               onChange={(e) => kitSet(editor, block, 'target', e.target.value)}
               onBlur={(e) => kitSet(editor, block, 'target', e.target.value.trim())}
@@ -375,7 +376,7 @@ const ButtonBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
                 inputMode="decimal"
                 value={blockProp<number>(block, 'amount') ?? 1}
                 readOnly={editor.readOnly}
-                aria-label="Amount"
+                aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Amount' : translate('editor.kit.amount')}
                 onChange={(e) => {
                   const v = Number(e.target.value);
                   if (Number.isFinite(v)) kitSet(editor, block, 'amount', v);

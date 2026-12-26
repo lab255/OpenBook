@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {useEffect, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MessageSquare, PencilLine} from 'lucide-react';
@@ -92,8 +93,8 @@ export function BlockReviewMarkers({pageId, containerRef}: {pageId: string; cont
           key={row.blockId}
           type="button"
           data-review-indicator={row.blockId}
-          title={row.suggestionId ? 'Open suggestion' : 'View comments'}
-          aria-label={row.suggestionId ? 'Open suggestion' : 'View comments'}
+          title={row.suggestionId ? t('review.suggestion') : t('review.comments')}
+          aria-label={row.suggestionId ? t('review.suggestion') : t('review.comments')}
           onClick={() => {
             setReviewTarget(pageId, {suggestionId: row.suggestionId ?? null, blockId: row.suggestionId ? null : row.blockId});
             openInSplit(REVIEW_PANE_ID);

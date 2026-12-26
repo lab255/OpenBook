@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {useEffect, useRef, useState} from 'react';
 import {MessageSquare} from 'lucide-react';
 import {getReviewTarget, subscribeReviewPane} from '@/lib/reviewPane';
@@ -89,23 +90,23 @@ export function ReviewPaneBody() {
   return (
     <div className="flex h-full flex-col">
       <div className="shrink-0 border-b border-border px-4 py-2.5">
-        <p className="truncate text-sm font-semibold">Review</p>
-        <p className="truncate text-xs text-muted-foreground">{pageId ? pageLabel(pageId) : 'No page selected'}</p>
+        <p className="truncate text-sm font-semibold">{t('pane.review')}</p>
+        <p className="truncate text-xs text-muted-foreground">{pageId ? pageLabel(pageId) : t('review.noPage')}</p>
       </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-4">
-        {!pageId && <p className="text-xs text-muted-foreground">Open a page to review its suggestions and comments.</p>}
+        {!pageId && <p className="text-xs text-muted-foreground">{t('review.open')}</p>}
 
         {pageId && loading && suggestions.length === 0 && comments.length === 0 && (
-          <p className="text-xs text-muted-foreground">Loading…</p>
+          <p className="text-xs text-muted-foreground">{t('workspace.loading')}</p>
         )}
 
         {pageId && !loading && open.length === 0 && resolved.length === 0 && blockIds.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <MessageSquare className="size-5 text-muted-foreground" aria-hidden />
-            <p className="text-xs text-muted-foreground">No suggestions or comments yet.</p>
+            <p className="text-xs text-muted-foreground">{t('review.empty')}</p>
             <p className="max-w-[16rem] text-[11px] text-muted-foreground">
-              Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.
+              {t('review.hint')}
             </p>
           </div>
         )}
@@ -117,7 +118,7 @@ export function ReviewPaneBody() {
         {open.length > 0 && (
           <section className="mb-4 flex flex-col gap-2">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              Open suggestions · {open.length}
+              {t('review.pending')} · {open.length}
             </h3>
             {open.map((s) => (
               <SuggestionCard
@@ -139,7 +140,7 @@ export function ReviewPaneBody() {
         {pageId && blockIds.length > 0 && (
           <section className="mb-4 flex flex-col gap-3">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              Block comments · {blockIds.length}
+              {t('review.blocks')} · {blockIds.length}
             </h3>
             {blockIds.map((blockId) => (
               <div
@@ -147,7 +148,7 @@ export function ReviewPaneBody() {
                 data-block-thread={blockId}
                 className="flex flex-col gap-2 rounded-lg border border-border bg-background/60 px-3 py-2.5"
               >
-                <p className="text-[11px] text-muted-foreground">Comment thread</p>
+                <p className="text-[11px] text-muted-foreground">{t('review.thread')}</p>
                 <CommentThread
                   compact
                   comments={commentsForBlock(blockId)}
@@ -164,7 +165,7 @@ export function ReviewPaneBody() {
         {resolved.length > 0 && (
           <section className="flex flex-col gap-2">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              Resolved · {resolved.length}
+              {t('review.resolved')} · {resolved.length}
             </h3>
             {resolved.map((s) => (
               <SuggestionCard

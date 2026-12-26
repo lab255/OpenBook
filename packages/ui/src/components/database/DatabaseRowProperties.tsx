@@ -130,7 +130,7 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
                 aria-label="Group name"
               />
               <div className="size-7 shrink-0">
-                <AddPropertyMenu label={`Add property to ${g.name}`} onAdd={(input) => void db.addProperty({...input, groupId: g.id})} />
+                <AddPropertyMenu label={t('database.options.addPropertyToGroup', {group: g.name})} onAdd={(input) => void db.addProperty({...input, groupId: g.id})} />
               </div>
               <button
                 onClick={() => void db.deletePropertyGroup(g.id)}

@@ -7,6 +7,7 @@ import {varNameFromLabel} from './options';
 import {useCachedInputScope} from './useCachedEval';
 import {NAME_RE} from './scope';
 import {cn} from '@/lib/utils';
+import {t as translate} from '@/i18n';
 
 /**
  * The shared chrome for every artifact-kit input: a quiet header (display name
@@ -61,14 +62,14 @@ export const ScopeHints: React.FC<{editor: BlockEditorController; onPick: (name:
   const cached = useCachedInputScope(editor);
   const names = Object.keys(cached.value ?? {}).sort();
   if (cached.pending && !cached.value) {
-    return <span className="text-xs text-muted-foreground">Loading variables…</span>;
+    return <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'Loading variables…' : translate('editor.kit.loadingVariables')}</span>;
   }
   if (names.length === 0) {
-    return <span className="text-xs text-muted-foreground">No named inputs on this page yet — add a slider, number, or other input block.</span>;
+    return <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'No named inputs on this page yet — add a slider, number, or other input block.' : translate('editor.kit.noNamedInputsOnThisPageHint')}</span>;
   }
   return (
     <div className="flex flex-wrap items-center gap-1 pt-0.5">
-      <span className="text-xs text-muted-foreground">Variables:</span>
+      <span className="text-xs text-muted-foreground">{__OB_SAFE_EXPORT_VIEWER__ ? 'Variables:' : translate('editor.kit.variables')}</span>
       {names.map((name) => (
         <button
           key={name}
@@ -78,7 +79,7 @@ export const ScopeHints: React.FC<{editor: BlockEditorController; onPick: (name:
           // preventDefault on mousedown keeps focus in the expression input.
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onPick(name)}
-          title={`Insert ${name}`}
+          title={__OB_SAFE_EXPORT_VIEWER__ ? `Insert ${name}` : translate('editor.access.insert', {name})}
         >
           {name}
         </button>
@@ -189,18 +190,18 @@ const VariableNameField: React.FC<{block: BlockMap; editor: BlockEditorControlle
         className="obe-kit-symbol-hint"
         onClick={() => !editor.readOnly && setEditing(true)}
         disabled={editor.readOnly}
-        title="The symbol formulas and charts reference"
+        title={__OB_SAFE_EXPORT_VIEWER__ ? 'The symbol formulas and charts reference' : translate('editor.kit.theSymbolFormulasAndChartsReference')}
       >
-        <span>Variable</span>
+        <span>{__OB_SAFE_EXPORT_VIEWER__ ? 'Variable' : translate('editor.kit.variable')}</span>
         <code className="obe-kit-symbol-code">{shown}</code>
-        {!editor.readOnly && <span className="obe-kit-symbol-edit">override</span>}
+        {!editor.readOnly && <span className="obe-kit-symbol-edit">{__OB_SAFE_EXPORT_VIEWER__ ? 'override' : translate('editor.kit.override')}</span>}
       </button>
     );
   }
   return (
     <ConfigField
-      label="Variable name"
-      hint={invalid ? 'Letters, digits and _ only — not published' : 'The symbol formulas and charts reference.'}
+      label={__OB_SAFE_EXPORT_VIEWER__ ? 'Variable name' : translate('editor.kit.variableName')}
+      hint={__OB_SAFE_EXPORT_VIEWER__ ? (invalid ? 'Letters, digits and _ only — not published' : 'The symbol formulas and charts reference.') : translate(invalid ? 'editor.composer.invalid' : 'editor.kit.theSymbolFormulasAndChartsReference')}
     >
       <ConfigInput
         mono
@@ -209,7 +210,7 @@ const VariableNameField: React.FC<{block: BlockMap; editor: BlockEditorControlle
         placeholder={derived || defaultName}
         readOnly={editor.readOnly}
         spellCheck={false}
-        aria-label="Variable name"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Variable name' : translate('editor.kit.variableName')}
         onChange={(e) => kitSet(editor, block, 'name', e.target.value)}
         onBlur={(e) => kitSet(editor, block, 'name', e.target.value.trim())}
         onKeyDown={(e) => {
@@ -241,21 +242,21 @@ export const NameDescriptionFields: React.FC<{
   defaultName?: string;
 }> = ({block, editor, nameKey = 'label', namePlaceholder, descKey = 'description', symbol = false, defaultName = ''}) => (
   <div className="flex flex-col gap-2">
-    <ConfigField label="Display name">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Display name' : translate('editor.kit.displayName')}>
       <ConfigInput
         value={blockProp<string>(block, nameKey) ?? ''}
         placeholder={namePlaceholder}
         readOnly={editor.readOnly}
-        aria-label="Display name"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Display name' : translate('editor.kit.displayName')}
         onChange={(e) => kitSet(editor, block, nameKey, e.target.value)}
       />
     </ConfigField>
-    <ConfigField label="Description">
+    <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Description' : translate('editor.kit.description')}>
       <ConfigTextarea
         value={blockProp<string>(block, descKey) ?? ''}
-        placeholder="Add a description…"
+        placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Add a description…' : translate('editor.kit.addADescription')}
         readOnly={editor.readOnly}
-        aria-label="Description"
+        aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Description' : translate('editor.kit.description')}
         onChange={(e) => kitSet(editor, block, descKey, e.target.value)}
       />
     </ConfigField>
@@ -274,7 +275,7 @@ const CommonFields: React.FC<{block: BlockMap; editor: BlockEditorController; de
     <NameDescriptionFields block={block} editor={editor} symbol defaultName={defaultName} namePlaceholder={defaultName} />
     {supportsWide && (
       <ConfigToggle
-        label="Compact"
+        label={__OB_SAFE_EXPORT_VIEWER__ ? 'Compact' : translate('editor.kit.compact')}
         hint="Lay the control out on one row."
         checked={Boolean(blockProp<boolean>(block, 'compact'))}
         disabled={editor.readOnly}
@@ -282,7 +283,7 @@ const CommonFields: React.FC<{block: BlockMap; editor: BlockEditorController; de
       />
     )}
     <ConfigToggle
-      label="Stays interactive when locked"
+      label={__OB_SAFE_EXPORT_VIEWER__ ? 'Stays interactive when locked' : translate('editor.kit.staysInteractiveWhenLocked')}
       hint="On by default — readers can still change it inside a locked group."
       checked={blockProp<boolean>(block, 'interactive') ?? true}
       disabled={editor.readOnly}
@@ -368,7 +369,7 @@ export const KitFrame: React.FC<KitFrameProps> = ({
             value={displayLabel}
             placeholder={headerPlaceholder ?? name}
             readOnly={editor.readOnly}
-            ariaLabel={headerPlaceholder ?? 'Display name'}
+            ariaLabel={headerPlaceholder ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Display name' : translate('editor.kit.displayName'))}
             onCommit={(v) => kitSet(editor, block, labelKey, v)}
           />
           {/* Only render the inline description when it HAS content — an empty
@@ -379,7 +380,7 @@ export const KitFrame: React.FC<KitFrameProps> = ({
               className="obe-kit-desc obe-kit-desc-edit"
               value={description}
               readOnly={editor.readOnly}
-              ariaLabel="Description"
+              ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Description' : translate('editor.kit.description')}
               onCommit={(v) => kitSet(editor, block, 'description', v)}
             />
           )}

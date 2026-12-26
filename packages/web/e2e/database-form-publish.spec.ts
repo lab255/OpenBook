@@ -253,7 +253,12 @@ test(
 
       anonymousContext = await appContext(browser, instance, instance.anonymousHeaders);
       const visitor = await anonymousContext.newPage();
-      await visitor.goto(fillUrl);
+      const response = await visitor.goto(fillUrl);
+      // Inspect the actual server response before relying on the hydrated DOM.
+      expect(await response?.text()).toContain('data-public-database-form-surface');
+      expect(response?.headers().vary).toMatch(/\baccept-language\b/i);
+      expect(response?.headers()['cache-control']).toContain('private');
+      expect(response?.headers()['cache-control']).toContain('no-store');
       await expect(visitor.locator('[data-public-database-form-surface]')).toBeVisible();
       await expect(visitor.locator('[data-public-form]')).toBeVisible();
       await expect(visitor.getByRole('heading', {name: 'Apply here'})).toBeVisible();

@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {useLayoutEffect, useRef, useState} from 'react';
 import {X} from 'lucide-react';
 import {
@@ -44,14 +45,14 @@ const CHART_H = 240;
 /** Human label for the view's measure, e.g. `Count` or `Sum of Cost`. */
 const measureLabel = (view: DbView, properties: DatabaseProperty[]): string => {
   const agg = view.aggregate ?? {type: 'count'};
-  if (agg.type === 'count' || !agg.propertyId) return 'Count';
-  const verb = {sum: 'Sum', avg: 'Average', min: 'Min', max: 'Max'}[agg.type] ?? 'Count';
+  if (agg.type === 'count' || !agg.propertyId) return t('database.board.count');
+  const verb = {sum: t('database.board.sum'), avg: t('database.board.average'), min: t('database.board.min'), max: t('database.board.max')}[agg.type] ?? t('database.board.count');
   const prop = properties.find((p) => p.id === agg.propertyId);
-  return prop ? `${verb} of ${prop.name}` : verb;
+  return prop ? t('database.views.measure', {verb, name: prop.name}) : verb;
 };
 
 const NoData: React.FC<{bare?: boolean}> = ({bare = false}) => (
-  <div className={cn('px-4 py-10 text-center text-sm text-muted-foreground', !bare && 'rounded-lg border border-border')}>No data to chart.</div>
+  <div className={cn('px-4 py-10 text-center text-sm text-muted-foreground', !bare && 'rounded-lg border border-border')}>{t('database.views.noData')}</div>
 );
 
 /** What the user clicked into: a label and the rows behind a bar/slice/segment. */
@@ -105,14 +106,14 @@ const DrillPanel: React.FC<{db: UseDatabase; drill: NonNullable<Drill>; onClose:
       <IconButton
         size="inline"
         onClick={onClose}
-        aria-label="Close drill-down"
+        aria-label={t('database.views.close')}
         className="cursor-pointer"
       >
         <X className="h-3.5 w-3.5" />
       </IconButton>
     </div>
     <div className="max-h-56 overflow-y-auto">
-      {drill.rows.length === 0 && <div className="px-3 py-3 text-center text-xs text-muted-foreground">No rows.</div>}
+      {drill.rows.length === 0 && <div className="px-3 py-3 text-center text-xs text-muted-foreground">{t('database.views.noRows')}</div>}
       {drill.rows.map((row) => (
         <button
           key={row.id}
@@ -120,7 +121,7 @@ const DrillPanel: React.FC<{db: UseDatabase; drill: NonNullable<Drill>; onClose:
           className="flex w-full cursor-pointer items-center gap-2 border-b border-border/60 px-3 py-1.5 text-left text-sm last:border-0 hover:bg-hover"
         >
           <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-base leading-none" />
-          <span className="truncate">{row.name?.trim() || 'Untitled'}</span>
+          <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
         </button>
       ))}
     </div>
@@ -174,7 +175,7 @@ export const BarChartView: React.FC<{db: UseDatabase; view: DbView; properties: 
               kind="bar"
               matrix={matrix}
               palette={paletteFor(scheme)}
-              ariaLabel="Bar chart"
+              ariaLabel={t('database.views.bar')}
               frameless
               mode="action"
               highlightKey={legendKey}
@@ -282,7 +283,7 @@ export const PieChartView: React.FC<{db: UseDatabase; view: DbView; properties: 
             kind="pie"
             matrix={matrix}
             palette={paletteFor(scheme)}
-            ariaLabel={stacked ? 'Sunburst chart' : 'Pie chart'}
+            ariaLabel={stacked ? t('database.views.sunburst') : t('database.views.pie')}
             viewW={PIE_SIZE}
             viewH={PIE_SIZE}
             frameless

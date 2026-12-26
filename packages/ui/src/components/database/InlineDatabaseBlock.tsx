@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React from 'react';
 import {blockProp} from '@/blockeditor/model';
 import {registerCustomBlock, type CustomBlockProps} from '@/blockeditor/registry';
@@ -17,7 +18,7 @@ const DbViewBlock: React.FC<CustomBlockProps> = ({block}) => {
   if (!pageId) {
     return (
       <div className="obe-unknown" contentEditable={false}>
-        No database linked
+        {t('database.views.unlinked')}
       </div>
     );
   }

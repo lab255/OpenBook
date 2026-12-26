@@ -7,6 +7,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {setLocale} from '@/i18n';
 import {GroupContextMenu} from '../databaseLayouts';
 import type {UseDatabase} from '../useDatabase';
 
@@ -26,6 +27,7 @@ vi.mock('@/lib/useCopyPageLink', () => ({
 }));
 
 afterEach(() => {
+  setLocale('en');
   cleanup();
   renamePage.mockClear();
   copyLink.mockClear();
@@ -120,6 +122,14 @@ describe('GroupContextMenu', () => {
     expect(screen.queryByText('Rename view')).toBeNull();
   });
 
+  it('translates group actions without translating the option name', () => {
+    setLocale('ja');
+    renderMenu(optionGroup, makeDb());
+    expect(screen.getByText('グループ名を変更')).toBeTruthy();
+    expect(screen.getByText('色を変更')).toBeTruthy();
+    expect(screen.getAllByText('Todo')).toHaveLength(2);
+  });
+
   it('deletes an option group by removing its option from the property', () => {
     const db = makeDb();
     renderMenu(optionGroup, db);
@@ -134,7 +144,7 @@ describe('GroupContextMenu', () => {
     const subTrigger = screen.getByText('Change colour').closest('[role="menuitem"]') as HTMLElement;
     subTrigger.focus();
     fireEvent.keyDown(subTrigger, {key: 'ArrowRight'});
-    fireEvent.click(screen.getByLabelText('orange'));
+    fireEvent.click(screen.getByLabelText('Orange'));
     expect(db.updateProperty).toHaveBeenCalledWith('status', {
       options: [{id: 'opt1', label: 'Todo', color: 'orange'}, prop.options![1]],
     });

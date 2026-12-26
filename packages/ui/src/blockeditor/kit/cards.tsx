@@ -5,6 +5,7 @@ import type {CustomBlockProps} from '../registry';
 import {formatValue, statusOf} from './scope';
 import {useCachedEval} from './useCachedEval';
 import {appendVar, ConfigField, ConfigInput, KitFrame, KitInlineText, NameDescriptionFields, ScopeHints} from './KitFrame';
+import {t as translate} from '@/i18n';
 
 /**
  * The kit's display blocks: a status light driven by an expression, a term
@@ -37,36 +38,36 @@ const StatusLightBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         <KitInlineText
           className="obe-kit-status-label"
           value={label}
-          placeholder="Status"
+          placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Status' : translate('editor.kit.status')}
           readOnly={editor.readOnly}
-          ariaLabel="Status label"
+          ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Status label' : translate('editor.kit.statusLabel')}
           onCommit={(v) => set(editor, block, 'label', v)}
         />
         <span className="obe-kit-status-value" data-error={error ? true : undefined}>{error ? `⚠ ${error}` : formatValue(value)}</span>
       </>}
       config={
         <div className="flex flex-col gap-3">
-          <ConfigField label="Label">
-            <ConfigInput value={label} readOnly={editor.readOnly} aria-label="Status label" onChange={(e) => set(editor, block, 'label', e.target.value)} />
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Label' : translate('editor.kit.label')}>
+            <ConfigInput value={label} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Status label' : translate('editor.kit.statusLabel')} onChange={(e) => set(editor, block, 'label', e.target.value)} />
           </ConfigField>
-          <ConfigField label="Value" hint="An expression — boolean, number, or 'ok' / 'warn' / 'bad'.">
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Value' : translate('editor.kit.value')} hint="An expression — boolean, number, or 'ok' / 'warn' / 'bad'.">
             <ConfigInput
               mono
               value={source}
               readOnly={editor.readOnly}
               spellCheck={false}
-              aria-label="Status expression"
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Status expression' : translate('editor.kit.statusExpression')}
               placeholder="x > 10  ·  errors  ·  'warn'"
               onChange={(e) => set(editor, block, 'source', e.target.value)}
             />
             <ScopeHints editor={editor} onPick={(name) => set(editor, block, 'source', appendVar(source, name))} />
           </ConfigField>
           <div className="flex gap-2">
-            <ConfigField label="ok ≥">
-              <ConfigInput inputMode="decimal" value={blockProp<number>(block, 'okAt') ?? 1} readOnly={editor.readOnly} aria-label="Ok threshold" onChange={(e) => Number.isFinite(Number(e.target.value)) && set(editor, block, 'okAt', Number(e.target.value))} />
+            <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'ok ≥' : translate('editor.kit.ok')}>
+              <ConfigInput inputMode="decimal" value={blockProp<number>(block, 'okAt') ?? 1} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Ok threshold' : translate('editor.kit.okThreshold')} onChange={(e) => Number.isFinite(Number(e.target.value)) && set(editor, block, 'okAt', Number(e.target.value))} />
             </ConfigField>
-            <ConfigField label="warn ≥">
-              <ConfigInput inputMode="decimal" value={blockProp<number>(block, 'warnAt') ?? 0} readOnly={editor.readOnly} aria-label="Warn threshold" onChange={(e) => Number.isFinite(Number(e.target.value)) && set(editor, block, 'warnAt', Number(e.target.value))} />
+            <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'warn ≥' : translate('editor.kit.warn')}>
+              <ConfigInput inputMode="decimal" value={blockProp<number>(block, 'warnAt') ?? 0} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Warn threshold' : translate('editor.kit.warnThreshold')} onChange={(e) => Number.isFinite(Number(e.target.value)) && set(editor, block, 'warnAt', Number(e.target.value))} />
             </ConfigField>
           </div>
         </div>
@@ -88,9 +89,9 @@ const TooltipCardBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           <KitInlineText
             className="obe-kit-term-text"
             value={term}
-            placeholder="Term"
+            placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Term' : translate('editor.kit.term')}
             readOnly={editor.readOnly}
-            ariaLabel="Term"
+            ariaLabel={__OB_SAFE_EXPORT_VIEWER__ ? 'Term' : translate('editor.kit.term')}
             onCommit={(v) => set(editor, block, 'term', v)}
           />
           <span className="obe-kit-term-mark" aria-hidden>
@@ -105,11 +106,11 @@ const TooltipCardBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
       </>}
       config={
         <div className="flex flex-col gap-3">
-          <ConfigField label="Term">
-            <ConfigInput value={term} readOnly={editor.readOnly} aria-label="Term" onChange={(e) => set(editor, block, 'term', e.target.value)} />
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Term' : translate('editor.kit.term')}>
+            <ConfigInput value={term} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Term' : translate('editor.kit.term')} onChange={(e) => set(editor, block, 'term', e.target.value)} />
           </ConfigField>
-          <ConfigField label="Tip">
-            <ConfigInput value={tip} readOnly={editor.readOnly} aria-label="Tooltip text" placeholder="Shown on hover or focus" onChange={(e) => set(editor, block, 'tip', e.target.value)} />
+          <ConfigField label={__OB_SAFE_EXPORT_VIEWER__ ? 'Tip' : translate('editor.kit.tip')}>
+            <ConfigInput value={tip} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Tooltip text' : translate('editor.kit.tooltipText')} placeholder={__OB_SAFE_EXPORT_VIEWER__ ? 'Shown on hover or focus' : translate('editor.kit.shownOnHoverOrFocus')} onChange={(e) => set(editor, block, 'tip', e.target.value)} />
           </ConfigField>
         </div>
       }
@@ -138,7 +139,7 @@ const LinkCardBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         <div className="flex flex-col gap-3">
           <NameDescriptionFields block={block} editor={editor} nameKey="title" namePlaceholder="Untitled" />
           <ConfigField label="URL">
-            <ConfigInput value={url} readOnly={editor.readOnly} aria-label="Card URL" placeholder="https://…" spellCheck={false} onChange={(e) => set(editor, block, 'url', e.target.value)} />
+            <ConfigInput value={url} readOnly={editor.readOnly} aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Card URL' : translate('editor.kit.cardUrl')} placeholder="https://…" spellCheck={false} onChange={(e) => set(editor, block, 'url', e.target.value)} />
           </ConfigField>
         </div>
       }

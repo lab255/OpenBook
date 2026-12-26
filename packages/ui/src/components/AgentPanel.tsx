@@ -570,7 +570,9 @@ export function AgentPanel() {
                       ? item.permKind === 'external_tools'
                         ? t('agent.permissionExternalAllowed')
                         : t('agent.permissionAllowed')
-                      : t('agent.permissionDeclined')}
+                      : item.permKind === 'external_tools'
+                        ? t('agent.permissionExternalDeclined')
+                        : t('agent.permissionDeclined')}
                   </p>
                 ) : (
                   <div className="flex gap-2">

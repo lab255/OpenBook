@@ -336,7 +336,8 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
   viewId,
   capability,
 }) => {
-  const {t} = useTranslation();
+  const {t, locale} = useTranslation();
+  useEffect(() => { document.title = t('database.options.form'); }, [locale, t]);
   const [descriptor, setDescriptor] = useState<DatabaseFormDescriptor | null>(null);
   const [surface, setSurface] = useState<SurfaceState>('loading');
   const [values, setValues] = useState<Record<string, unknown>>({});

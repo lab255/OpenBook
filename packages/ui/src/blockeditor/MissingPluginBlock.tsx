@@ -12,6 +12,7 @@ import {
   type VerifiedStoreDownload,
 } from '@/plugins';
 import {describeUnknownBlock} from './unknownBlock';
+import {t} from '@/i18n';
 
 /**
  * Displayed when a block's type is `{pluginId}/{blockName}` but the plugin
@@ -111,9 +112,15 @@ export const MissingPluginBlock: React.FC<{type: string}> = ({type}) => {
   // No `/` — not a plugin-contributed type; show a plain unknown-block fallback.
   if (!pluginId) {
     return (
-      <div className="obe-unknown" contentEditable={false}>
-        Unsupported block &ldquo;{type}&rdquo;
-      </div>
+      __OB_SAFE_EXPORT_VIEWER__ ? (
+        <div className="obe-unknown" contentEditable={false}>
+          Unsupported block &ldquo;{type}&rdquo;
+        </div>
+      ) : (
+        <div className="obe-unknown" contentEditable={false}>
+          {t('editor.plugin.unknown', {type})}
+        </div>
+      )
     );
   }
 
@@ -128,33 +135,45 @@ export const MissingPluginBlock: React.FC<{type: string}> = ({type}) => {
         <p className="obe-missing-plugin-title">
           <strong>{label}</strong>
         </p>
-        <p className="obe-missing-plugin-title">
-          Requires the <strong>{displayName}</strong> plugin
-        </p>
+        {__OB_SAFE_EXPORT_VIEWER__ ? (
+          <p className="obe-missing-plugin-title">
+            Requires the <strong>{displayName}</strong> plugin
+          </p>
+        ) : (
+          <p className="obe-missing-plugin-title">
+            {t('editor.plugin.requires', {name: displayName})}
+          </p>
+        )}
         <p className="obe-missing-plugin-meta">
           {pluginId}
           {blockName ? ` / ${blockName}` : ''}
-          {resolution?.entry.publisher ? ` · by ${resolution.entry.publisher}` : ''}
-          {resolution ? ` · v${resolution.entry.latestVersion} via ${resolution.store.name}` : ''}
+          {__OB_SAFE_EXPORT_VIEWER__ ? (resolution?.entry.publisher ? ` · by ${resolution.entry.publisher}` : '') : (resolution?.entry.publisher ? ` · ${t('editor.plugin.publisher', {name: resolution.entry.publisher})}` : '')}
+          {__OB_SAFE_EXPORT_VIEWER__ ? (resolution ? ` · v${resolution.entry.latestVersion} via ${resolution.store.name}` : '') : (resolution ? ` · v${resolution.entry.latestVersion} ${t('editor.plugin.store', {name: resolution.store.name})}` : '')}
         </p>
         {verified && (
           <p className="obe-missing-plugin-trust" data-missing-plugin-trust>
             <span className="obe-missing-plugin-badge" data-trust-signed>
-              <BadgeCheck className="h-3 w-3" /> Publisher-signed
+              <BadgeCheck className="h-3 w-3" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Publisher-signed' : ` ${t('editor.plugin.signed')}`}
             </span>
             {verified.trust.firstParty && (
               <span className="obe-missing-plugin-badge" data-trust-first-party>
-                <Building2 className="h-3 w-3" /> First-party
+                <Building2 className="h-3 w-3" />{__OB_SAFE_EXPORT_VIEWER__ ? ' First-party' : ` ${t('editor.plugin.first')}`}
               </span>
             )}
             {verified.trust.notarised && (
-              <span className="obe-missing-plugin-badge" data-trust-notarised>
-                <ShieldCheck className="h-3 w-3" /> Notarised by {resolution?.store.name}
-              </span>
+              __OB_SAFE_EXPORT_VIEWER__ ? (
+                <span className="obe-missing-plugin-badge" data-trust-notarised>
+                  <ShieldCheck className="h-3 w-3" /> Notarised by {resolution?.store.name}
+                </span>
+              ) : (
+                <span className="obe-missing-plugin-badge" data-trust-notarised>
+                  <ShieldCheck className="h-3 w-3" />{` ${t('editor.plugin.notarised', {name: resolution?.store.name ?? ''})}`}
+                </span>
+              )
             )}
             {!verified.trust.notarised && !verified.trust.firstParty && (
               <span className="obe-missing-plugin-badge obe-missing-plugin-badge-warn" data-trust-unreviewed>
-                <ShieldAlert className="h-3 w-3" /> Not reviewed by the store — it runs with the same access as your own live code
+                <ShieldAlert className="h-3 w-3" />{__OB_SAFE_EXPORT_VIEWER__ ? ' Not reviewed by the store — it runs with the same access as your own live code' : ` ${t('editor.plugin.unreviewed')}`}
               </span>
             )}
           </p>
@@ -164,28 +183,28 @@ export const MissingPluginBlock: React.FC<{type: string}> = ({type}) => {
       {bundled && client ? (
         <button type="button" className="obe-missing-plugin-install" disabled={busy} onClick={() => void installBundled()}>
           <Download className="h-3.5 w-3.5" />
-          {busy ? 'Installing…' : 'Install'}
+          {busy ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Installing…' : t('editor.plugin.installing')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Install' : t('editor.plugin.install'))}
         </button>
       ) : verified ? (
         <button type="button" className="obe-missing-plugin-install" disabled={busy} onClick={() => void install()} data-missing-plugin-install>
           <Download className="h-3.5 w-3.5" />
-          {busy ? 'Installing…' : 'Install now'}
+          {busy ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Installing…' : t('editor.plugin.installing')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Install now' : t('editor.plugin.now'))}
         </button>
       ) : resolution ? (
         <button type="button" className="obe-missing-plugin-install" disabled={busy} onClick={() => void verify()} data-missing-plugin-verify>
           <ShieldCheck className="h-3.5 w-3.5" />
-          {busy ? 'Verifying…' : 'Verify & install'}
+          {busy ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Verifying…' : t('editor.plugin.verifying')) : (__OB_SAFE_EXPORT_VIEWER__ ? 'Verify & install' : t('editor.plugin.verify'))}
         </button>
       ) : (
         <span className="obe-missing-plugin-hint">
           {/* No client (the exported page's viewer) — there is nowhere to install to. */}
           {!client
             ? bundled
-              ? 'Open in OpenBook to install'
-              : 'Plugin not available'
+              ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Open in OpenBook to install' : t('editor.plugin.open'))
+              : (__OB_SAFE_EXPORT_VIEWER__ ? 'Plugin not available' : t('editor.plugin.missing'))
             : resolving
-              ? 'Checking your stores…'
-              : 'Plugin not available'}
+              ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Checking your stores…' : t('editor.plugin.checking'))
+              : (__OB_SAFE_EXPORT_VIEWER__ ? 'Plugin not available' : t('editor.plugin.missing'))}
         </span>
       )}
     </div>
