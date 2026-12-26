@@ -1,6 +1,6 @@
 import {useEffect, useRef} from 'react';
 import {UpdateAdvisoryHost} from '@/components/UpdateAdvisoryWarning';
-import {showToast} from '@/components/ui/toast';
+import {dismissToast, showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {anyPageSavePending} from '@/lib/pageSaveStatus';
 import {
@@ -8,7 +8,7 @@ import {
   isUpdateAdvisorySnoozed,
   readUpdatePreferences,
 } from '@/lib/updatePreferences';
-import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {runDownloadAndInstall, runMajorUpgrade, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -121,14 +121,25 @@ export default function UpdateScheduler() {
           announcedMajor: getAnnouncedMajor(),
         });
 
-        // A newer major is informational only — announced at most once per
-        // major, never downloaded. Recorded before showing so a toast hiccup
-        // can't cause a re-announcement loop. The durable counterpart lives in
-        // the Updates section ("N.x is available", from updates.latestMajorSeen
-        // which the runner records) — this toast is just the nudge.
-        if (action.announceMajor !== null) {
-          setAnnouncedMajor(action.announceMajor);
-          showToast({message: t('updates.majorAvailable', {major: action.announceMajor})});
+        const major = action.announceMajor;
+        if (major !== null) {
+          setAnnouncedMajor(major);
+          showToast({
+            message: t('updates.majorAvailable', {major}),
+            actionLabel: t('updates.upgradeAction', {major}),
+            onAction: async () => {
+              const progress = showToast({message: t('updates.downloading'), durationMs: Infinity});
+              try {
+                const staged = await runMajorUpgrade(updates, major, confirmRef.current);
+                if (staged) await updates.relaunch();
+                else if (staged === false) showToast({message: t('updates.upgradeUnavailable')});
+              } catch {
+                showToast({message: t('updates.installError')});
+              } finally {
+                dismissToast(progress);
+              }
+            },
+          });
         }
 
         if (action.install !== null) {

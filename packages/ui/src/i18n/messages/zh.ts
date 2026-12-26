@@ -1,6 +1,19 @@
 import type {PartialMessages} from './en';
 
 export const zh: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    updates: {
+      downloading: '正在下载…',
+      installing: '正在安装…',
+      installError: '无法安装更新，请重试。',
+      upgradeAction: '升级到 OpenBook {major}',
+      upgradeUnavailable: '暂时无法通过更新程序升级，请稍后重试。',
+      majorAvailable: 'OpenBook {major}.x 已发布',
+      restartConfirmTitle: '立即重启？',
+      restartConfirmBody: '部分更改尚未保存，现在重启可能会丢失这些更改。',
+      restartConfirmAction: '重启',
+    },
+  }),
   blockEditor: {togglelistToggle: '展开或折叠列表', togglelistEmpty: '空折叠列表。点击添加内容。', togglelistSummary: '折叠列表', resizeColumn: '调整列 {column} 的宽度', accordionItem: '项目 {number}', accordionAddLabel: '项目', accordionAdd: '添加项目', accordionItemLabel: '项目标签'},
   navigation: {
     loadError: {

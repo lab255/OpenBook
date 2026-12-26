@@ -1,6 +1,19 @@
 import type {PartialMessages} from './en';
 
 export const ja: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    updates: {
+      downloading: 'ダウンロード中…',
+      installing: 'インストール中…',
+      installError: 'インストールできませんでした。もう一度お試しください。',
+      upgradeAction: 'OpenBook {major} にアップグレード',
+      upgradeUnavailable: 'このアップグレードはまだ利用できません。後でもう一度お試しください。',
+      majorAvailable: 'OpenBook {major}.x を利用できます',
+      restartConfirmTitle: '今すぐ再起動しますか？',
+      restartConfirmBody: '保存していない変更があります。今再起動すると失われる可能性があります。',
+      restartConfirmAction: '再起動',
+    },
+  }),
   blockEditor: {togglelistToggle: 'トグルリストを開閉', togglelistEmpty: '空のトグル。クリックして内容を追加。', togglelistSummary: 'トグル', resizeColumn: '列 {column} の幅を変更', accordionItem: '項目 {number}', accordionAddLabel: '項目', accordionAdd: '項目を追加', accordionItemLabel: '項目のラベル'},
   navigation: {
     loadError: {

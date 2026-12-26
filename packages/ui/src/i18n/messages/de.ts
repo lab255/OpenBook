@@ -1,6 +1,19 @@
 import type {PartialMessages} from './en';
 
 export const de: PartialMessages = {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    updates: {
+      downloading: 'Wird geladen…',
+      installing: 'Wird installiert…',
+      installError: 'Update konnte nicht installiert werden. Versuche es erneut.',
+      upgradeAction: 'Auf OpenBook {major} aktualisieren',
+      upgradeUnavailable: 'Dieses Upgrade ist noch nicht verfügbar. Versuche es später erneut.',
+      majorAvailable: 'OpenBook {major}.x ist verfügbar',
+      restartConfirmTitle: 'Jetzt neu starten?',
+      restartConfirmBody: 'Einige Änderungen sind noch nicht gespeichert und könnten beim Neustart verloren gehen.',
+      restartConfirmAction: 'Neu starten',
+    },
+  }),
   blockEditor: {togglelistToggle: 'Aufklappbare Liste öffnen oder schließen', togglelistEmpty: 'Leer. Klicken, um Inhalt hinzuzufügen.', togglelistSummary: 'Aufklappbare Liste', resizeColumn: 'Spalte {column} vergrößern oder verkleinern', accordionItem: 'Element {number}', accordionAddLabel: 'Element', accordionAdd: 'Element hinzufügen', accordionItemLabel: 'Elementbeschriftung'},
   navigation: {
     loadError: {

@@ -127,7 +127,10 @@ export function mapUpdateCheckResponse(currentVersion: string, body: unknown): U
   }
   const r = body as Record<string, unknown>;
   const latestVersion = asVersionString(r.latestVersion);
-  const latestMajor = asVersionString(r.latestMajor);
+  // The service reports a major number alongside the full latest version.
+  // Older fixtures and self-hosted services can supply the version directly.
+  const latestMajor = typeof r.latestMajor === 'number' && latestVersion && semverMajor(latestVersion) === r.latestMajor
+    ? latestVersion : asVersionString(r.latestMajor);
   const latestForCurrentMajor = asVersionString(r.latestForCurrentMajor);
   if (!latestVersion && !latestForCurrentMajor) {
     return {status: 'error', error: 'update check returned an unrecognized response'};
@@ -141,7 +144,7 @@ export function mapUpdateCheckResponse(currentVersion: string, body: unknown): U
   }
 
   const candidate = latestForCurrentMajor ?? latestVersion!;
-  const available = compareSemver(candidate, currentVersion) > 0;
+  const available = semverMajor(candidate) === semverMajor(currentVersion) && compareSemver(candidate, currentVersion) > 0;
   return {
     status: available ? 'update-available' : 'up-to-date',
     latestVersion,

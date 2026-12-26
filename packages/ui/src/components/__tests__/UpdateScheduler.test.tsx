@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
-import {render, cleanup, act, screen} from '@testing-library/react';
+import {render, cleanup, act, screen, fireEvent} from '@testing-library/react';
 import type {UpdateCheckResult, UpdatesPlatform, PlatformCapabilities} from '../../providers/PlatformCapabilitiesProvider';
 import {PlatformCapabilitiesProvider} from '../../providers/PlatformCapabilitiesProvider';
 import {ConfirmProvider} from '../../providers/ConfirmProvider';
@@ -8,11 +8,12 @@ import {UPDATE_PREFERENCE_KEYS} from '../../lib/updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY, MAJOR_ANNOUNCED_KEY} from '../../lib/updateScheduler';
 import {resetUpdateRunnerForTests} from '../../lib/updateRunner';
 import UpdateScheduler from '../UpdateScheduler';
+import {UpdatesSection} from '../settings/UpdatesSection';
 import {showToast} from '../ui/toast';
 
 // The scheduler's observable output is toasts; mock the singleton so tests
 // assert calls instead of DOM (ToastHost isn't mounted here).
-vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1)}));
+vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1), dismissToast: vi.fn()}));
 
 const showToastMock = vi.mocked(showToast);
 
@@ -63,13 +64,13 @@ function makePlatform(result: UpdateCheckResult): UpdatesPlatform & {
   };
 }
 
-function mount(updates: UpdatesPlatform | undefined) {
+function mount(updates: UpdatesPlatform | undefined, content = <UpdateScheduler />) {
   const platform: PlatformCapabilities = updates ? {updates} : {};
   return render(
     <I18nProvider>
       <PlatformCapabilitiesProvider value={platform}>
         <ConfirmProvider>
-          <UpdateScheduler />
+          {content}
         </ConfirmProvider>
       </PlatformCapabilitiesProvider>
     </I18nProvider>,
@@ -188,6 +189,14 @@ describe('UpdateScheduler host', () => {
     // reads this to show "2.x is available" for anyone who missed the toast.
     expect(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)).toBe('2.3.0');
 
+    const toast = showToastMock.mock.calls[0][0];
+    expect(toast.actionLabel).toBe('Upgrade to OpenBook 2');
+    await act(async () => { await toast.onAction!(); });
+    expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
+    expect(platform.relaunched).toHaveBeenCalledTimes(1);
+
+    expect(platform.check).toHaveBeenCalledTimes(2); // launch and explicit refresh
+
     // A later stale-again check sees the same major: no second announcement.
     cleanup();
     resetUpdateRunnerForTests();
@@ -195,8 +204,22 @@ describe('UpdateScheduler host', () => {
     showToastMock.mockClear();
     mount(platform);
     await flush();
-    expect(platform.check).toHaveBeenCalledTimes(2);
+    expect(platform.check).toHaveBeenCalledTimes(3);
     expect(showToastMock).not.toHaveBeenCalled();
+  });
+
+  it('Settings requests the displayed major and explains an unavailable upgrade without restarting', async () => {
+    localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
+    const platform = makePlatform(NEW_MAJOR);
+    platform.install.mockResolvedValue(false);
+    mount(platform, <UpdatesSection />);
+    await flush();
+    expect(platform.install).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2'}));
+    await flush();
+    expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    expect(screen.getByTestId('install-note').textContent).toContain('isn’t available');
   });
 
   it('a background check error is silent (no toast), attempt stamped', async () => {
