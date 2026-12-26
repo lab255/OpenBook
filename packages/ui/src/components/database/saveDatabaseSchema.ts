@@ -62,6 +62,7 @@ function editedList<T extends {id: string}>(
   const changes = new Map(edit.map((item) => [item.id, item]));
   const live = new Map(current.map((item) => [item.id, item]));
   for (const item of base) {
+    if (!changes.has(item.id) && !live.has(item.id)) continue;
     if (!changes.has(item.id) && !same(item, live.get(item.id))) conflict();
     if (!live.has(item.id) && !same(item, changes.get(item.id))) conflict();
   }
@@ -162,7 +163,9 @@ function mergeSchema(base: DatabaseSchema, edit: DatabaseSchema, current: Databa
   return schema;
 }
 
-export async function saveDatabaseSchema(client: SchemaClient, database: StoredDatabase, edit: DatabaseSchema | string | null, insertion?: ColumnInsertion) {
+type ReviewedSchema = Pick<StoredDatabase, 'id' | 'schema'> & {requiredPropertyId: string | undefined};
+
+export async function saveDatabaseSchema(client: SchemaClient, database: StoredDatabase | ReviewedSchema, edit: DatabaseSchema | string | null, insertion?: ColumnInsertion) {
   const {id, schema: base} = database;
   const queue = pending.get(client) ?? new Map<string, Promise<StoredDatabase>>();
   pending.set(client, queue);
@@ -183,11 +186,14 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     // resend a stale replacement with the new revision.
     for (let attempt = 0; ; attempt++) {
       rollback = snapshot;
+      // Even a reviewed rename to the original name needs a live target.
+      if ('requiredPropertyId' in database && database.requiredPropertyId &&
+        !snapshot.schema.properties.some((p) => p.id === database.requiredPropertyId)) conflict();
       const guard = snapshot.rev === undefined ? {} : {expectedRev: snapshot.rev};
       const patch = typeof edit === 'object' && edit !== null
         ? {schema: mergeSchema(base, edit, snapshot.schema, insertion)}
         : {name: edit};
-      if ('name' in patch && database.name !== snapshot.name && patch.name !== snapshot.name) conflict();
+      if ('name' in patch && (!('name' in database) || (database.name !== snapshot.name && patch.name !== snapshot.name))) conflict();
       submitted = patch.schema;
       try {
         return await client.updateDatabase(id, {...guard, ...patch});
@@ -213,7 +219,7 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     if (await waitForSave(read, Date.now() + SCHEMA_SAVE_TIMEOUT_MS)) {
       const stored = await read;
       if (stored) {
-        if (typeof edit === 'string' && stored.name === edit) return stored;
+        if ((typeof edit === 'string' || edit === null) && stored.name === edit) return stored;
         if (submitted && editPresent(rollback?.schema, submitted, stored.schema)) return stored;
         rollback = stored;
         unverified = false;

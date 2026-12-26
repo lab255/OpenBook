@@ -1966,7 +1966,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       if ((await resolveWritePolicy(pageId)) !== 'direct') {
         const summary = `Add property "${property.name}"`;
         const suggestion = await recordSuggestion({kind: 'create_property', pageId, summary, target: {databaseId: database.id},
-          after: JSON.stringify(property), payload: {databaseId: database.id, patch: {schema}}});
+          after: JSON.stringify(property), payload: {databaseId: database.id, patch: {schema, expectedRev: database.rev}}});
         return suggested(`${summary} [${property.id}]`, suggestion);
       }
       const result = await createPropertyTool(client, {pageId, name, type, options});
@@ -1995,7 +1995,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       if ((await resolveWritePolicy(pageId)) !== 'direct') {
         const summary = `Update property "${property.name}"`;
         const suggestion = await recordSuggestion({kind: 'update_property', pageId, summary, target: {databaseId: database.id, propertyId},
-          before: JSON.stringify(database.schema.properties[index]), after: JSON.stringify(property), payload: {databaseId: database.id, patch: {schema}}});
+          before: JSON.stringify(database.schema.properties[index]), after: JSON.stringify(property), payload: {databaseId: database.id, patch: {schema, expectedRev: database.rev}}});
         return suggested(summary, suggestion);
       }
       const result = await updatePropertyTool(client, {pageId, propertyId, name, options});

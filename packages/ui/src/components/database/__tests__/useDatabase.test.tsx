@@ -309,6 +309,35 @@ describe('property groups across open row and table panels', () => {
     }
   });
 
+  it('accepts the same group deletion on both sides', async () => {
+    stored = {...database, schema: {...database.schema, propertyGroups: [{id: 'g', name: 'Shared'}]}};
+    const {result} = await loadDatabase();
+    stored = {...database, rev: 2, schema: {...database.schema, propertyGroups: []}};
+    await act(() => result.current.deletePropertyGroup('g'));
+    expect(result.current.database?.schema.propertyGroups).toEqual([]);
+    expect(pageSaveStatus('page-1')).toBe('saved');
+  });
+
+  it('verifies a cleared database name when the response misses the deadline', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce((_id, patch) => {
+        stored = {...stored, ...patch};
+        return new Promise(() => {});
+      });
+      await act(async () => {
+        const save = result.current.renameDatabase('');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(result.current.database?.name).toBeNull();
+      expect(pageSaveStatus('page-1')).toBe('saved');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not replay a late conflict after the save deadline and a newer edit', async () => {
     stored = {...database, rev: 1};
     const {result} = await loadDatabase();
