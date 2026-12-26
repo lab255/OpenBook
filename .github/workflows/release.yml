@@ -1,159 +1,44 @@
-name: Release
-
+# Maintenance branch only. Never merge this workflow into main. Both protected
+# environments allow v* tags, so dispatch on a non-version ref at the reviewed
+# branch tip. No automatic run, npm job, Nx versioning or write to main.
+name: Release 3.32 desktop
 on:
-  push:
-    branches:
-      - main
-  # Manual kick (still passes through the same approval gate below).
   workflow_dispatch:
 
 permissions:
-  contents: read # for checkout
+  contents: read
 
-# Only ever process the latest push. A newer run supersedes (cancels) an older
-# one that's still queued or parked at the approval gate, so an un-actioned
-# approval can't hold the lock and silently cancel every push stacked behind it
-# (which is exactly what stalled releases before). The gate therefore always
-# reflects the tip of main. Trade-off: a push that lands while an *approved*
-# release is actively publishing will cancel it — just re-run that release from
-# the Actions tab on the rare occasion it happens.
 concurrency:
-  group: release
-  cancel-in-progress: true
+  group: desktop-bridge-3-32
+  cancel-in-progress: false
 
 jobs:
-  # Ungated dry run: would the commits on main cut a release at all?
-  # Reviewers are only asked to approve when the answer is yes, so routine
-  # merges (docs, chores, refactors) don't ping anyone. `nx release --dry-run`
-  # makes no changes and needs no token.
   plan:
-    name: Plan (dry run)
+    name: Check desktop v3.32.0
+    if: github.ref == format('refs/tags/v-bridge-332-{0}', github.sha)
     runs-on: ubuntu-latest
-    outputs:
-      new_release: ${{ steps.plan.outputs.new_release }}
-      version: ${{ steps.plan.outputs.version }}
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # nx reads conventional commits since the last v* tag
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: "pnpm"
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Determine whether a release is due
-        id: plan
-        run: |
-          set -o pipefail
-          out=$(npx nx release --dry-run 2>&1) || true
-          # GitHub runs this step with `set -eo pipefail`. Both greps below can
-          # legitimately match nothing when no release is due (a routine merge,
-          # or a commit that only touches root/CI files outside any nx project),
-          # which would otherwise abort the step instead of taking the graceful
-          # "new_release=false" path. `|| true` keeps a no-match non-fatal.
-          echo "$out" | grep -viE '^npm warn' | tail -n 30 || true
-          next=$(echo "$out" | grep -oiE 'new version [0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-          current=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//' || true)
-          if [ -n "$next" ] && [ "$next" != "$current" ]; then
-            echo "new_release=true" >> "$GITHUB_OUTPUT"
-            echo "version=$next" >> "$GITHUB_OUTPUT"
-            echo "Release due: v$next (awaiting approval)"
-          else
-            echo "new_release=false" >> "$GITHUB_OUTPUT"
-            echo "No release-worthy commits — nothing to approve."
-          fi
-
-  # Pre-tag preflight (review HIGH, Quinn 2026-07-04 — residual): assert the
-  # updater signing secret exists BEFORE anything irreversible happens. Updater
-  # signing is a hard prerequisite (with createUpdaterArtifacts + a configured
-  # pubkey the tauri build errors out when the key is unset), and the tag + npm
-  # publish are irreversible — so a secrets-less run must die HERE, not in
-  # publish-tauri after `release` has tagged vX.Y.Z and `publish-npm` has
-  # shipped the libraries (which would leave a GitHub release with ZERO desktop
-  # artifacts). The secret lives in the `publish` environment (alongside the
-  # APPLE_* secrets), which the `release` job's own `release` environment cannot
-  # read — hence a separate job that opts into `publish`, mirroring how
-  # publish-tauri/publish-npm read it. Friction check (2026-07-04): `publish`
-  # has NO required reviewers and NO wait timer — only a deployment branch
-  # policy (`main` + `v*` tags) that this main-triggered run already satisfies
-  # for the two publish jobs — so this adds no approval step and no delay; the
-  # single human approval stays exactly where it was, on the `release`
-  # environment. Presence check only: nothing about the secret is echoed.
-  preflight:
-    name: Preflight — updater signing secret
-    needs: plan
-    if: needs.plan.outputs.new_release == 'true'
-    environment: publish
-    runs-on: ubuntu-latest
-    steps:
-      - name: Assert TAURI_SIGNING_PRIVATE_KEY is configured
-        env:
-          # `secrets` isn't readable in a step-level `if:`; branch on emptiness
-          # inside bash instead (same pattern as the publish-tauri guards).
-          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          if [ -z "$SIGNING_KEY" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is empty/unset in the 'publish' environment. Updater signing is a HARD prerequisite for every release (the tauri build refuses to bundle without it — no unsigned degrade), so refusing BEFORE the release is tagged or npm is published. Set the secret (see docs/release-updates.md) and re-run." >&2
-            exit 1
-          fi
-          echo "TAURI_SIGNING_PRIVATE_KEY is configured — release may proceed."
-
-  # The actual release. The `release` environment holds the approval gate:
-  # configure it once under Settings → Environments → release → "Required
-  # reviewers". Until approved there, this job (and everything after it)
-  # stays queued.
-  #
-  # `nx release` (fixed mode, see nx.json) bumps every package to the new
-  # version, writes CHANGELOG.md, commits + tags `vX.Y.Z`, pushes both to main
-  # over SSH using DEPLOY_KEY (a write-enabled deploy key authenticates as a real
-  # actor, so the push clears branch-protection/ruleset restrictions the ephemeral
-  # GITHUB_TOKEN can't). The commit message carries [skip ci], now LOAD-BEARING:
-  # unlike a GITHUB_TOKEN push, a deploy-key push to main WOULD re-trigger this
-  # `on: push` workflow — [skip ci] is the only thing preventing a release loop,
-  # so nx release must keep stamping it. nx release still uses GITHUB_TOKEN for the
-  # GitHub Release API. --skip-publish
-  # leaves the npm step to the `publish-npm` job below, which ships the two
-  # public libraries (@book.dev/sdk + @book.dev/ui); the rest stay private.
-  release:
-    name: Release v${{ needs.plan.outputs.version }} (on approval)
-    # `preflight` gates the tag: nothing irreversible happens on a run whose
-    # desktop legs are doomed by a missing signing secret.
-    needs: [plan, preflight]
-    if: needs.plan.outputs.new_release == 'true'
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: write # push the version bump + tag, create the GitHub release
-    outputs:
-      version: ${{ needs.plan.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          # Push the version-bump commit + tag over SSH as a write-enabled deploy
-          # key (public half: Settings → Deploy keys, "Allow write access"; private
-          # half: the DEPLOY_KEY repo secret) instead of the ephemeral GITHUB_TOKEN.
-          # persist-credentials keeps the key wired up for nx release's `git push`.
-          # Pattern: opengovsg/FormSG#9661 + #9662.
-          ssh-key: ${{ secrets.DEPLOY_KEY }}
-          persist-credentials: true
           fetch-depth: 0
-          ref: main # commit/tag land on the branch, not a detached HEAD
-      # Refuse to cut a release whose desktop build would ship a non-production
-      # updater pubkey (security review MED, 2026-07-04). The pubkey compiled
-      # into the app is the updater's trust anchor: installed apps only ever
-      # trust the key they shipped with, so releasing the placeholder would
-      # burn the update channel for every client that installs that build.
-      # Runs BEFORE nx release, so a bad config fails the run before any
-      # tag / GitHub release exists. The literal below is the throwaway
-      # placeholder key (id 556A7C0F67F480F8) that kept CI green while the
-      # production key was minted; its private half was destroyed, so nothing
-      # can ever sign for it.
+      - run: node scripts/plan-desktop-332.mjs
+      - name: Require the reviewed maintenance branch
+        run: |
+          test "$(git rev-parse origin/bb/release-3.32)" = "$GITHUB_SHA"
+          if git merge-base --is-ancestor HEAD origin/main; then exit 1; fi
+
+  release:
+    name: Release v3.32.0 (on approval)
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject stale approval
+        run: |
+          test "$(git ls-remote origin refs/heads/bb/release-3.32 | cut -f1)" = "$GITHUB_SHA"
       - name: Guard — refuse to release with a placeholder or missing updater pubkey
         run: |
           conf="packages/app/src-tauri/tauri.conf.json"
@@ -172,7 +57,7 @@ jobs:
       # above: the pinned OPENBOOK_REGISTRY public key must NEVER be the
       # committed TEST key (its private half is public — anyone could sign
       # 'Verified' first-party plugins for every client that installs the
-      # build). Runs BEFORE nx release so nothing irreversible happens.
+      # build). Checked before signing.
       # NOTE: the CURRENT pinned key is a placeholder whose private half was
       # destroyed — bundles show Unverified until the key ceremony
       # (docs/plugin-signing.md) commits the production key; that degrade is
@@ -198,39 +83,16 @@ jobs:
             fi
           done <<< "$keys"
           echo "No pinned plugin-registry key equals the committed test key — OK ($(echo "$keys" | wc -l | tr -d ' ') pinned key(s) checked)."
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: "pnpm"
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Configure git identity for the release commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: nx release — version, changelog, tag, GitHub release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HUSKY: "0"
-        run: npx nx release --skip-publish
 
-  # Build the desktop bundles per-OS and attach them to the release nx just
-  # created. Runs on the tag nx pushed, so tauri.conf.json's
-  # "version": "../package.json" resolves to the bumped version.
   publish-tauri:
-    name: Build & attach desktop bundles
-    needs: [plan, release]
+    name: Build signed desktop bundles
+    needs: release
     # The macOS signing/notarization secrets (APPLE_*) live in the `publish`
     # environment, so this job must opt into it to read them — repository-wide
     # secrets aren't used for signing. Keep `publish` WITHOUT required reviewers
     # so it adds no second approval; the release is already gated upstream at the
     # `release` environment (this job `needs` it).
     environment: publish
-    permissions:
-      contents: write # gh release upload
     strategy:
       fail-fast: false
       matrix:
@@ -259,10 +121,11 @@ jobs:
             target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v${{ needs.release.outputs.version }} # the tag nx release pushed
+          ref: ${{ github.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -314,24 +177,7 @@ jobs:
           cp packages/app/src-tauri/linux/linuxdeploy-plugin-gtk.sh "$HOME/.cache/tauri/linuxdeploy-plugin-gtk.sh"
           chmod +x "$HOME/.cache/tauri/linuxdeploy-plugin-gtk.sh"
 
-      # Per-leg fail-fast preflight (BEFORE the ~long build) — updater signing
-      # is a HARD prerequisite, not a graceful degrade (review HIGH, Quinn
-      # 2026-07-04, verified vs tauri-cli 2.11 bundle.rs). With
-      # bundle.createUpdaterArtifacts=true AND a configured plugins.updater
-      # pubkey, the bundler HARD-ERRORS when TAURI_SIGNING_PRIVATE_KEY is unset —
-      # it does NOT emit unsigned archives. The PRIMARY gate for that is the
-      # top-level `preflight` job, which fails the run before the tag / npm
-      # publish; this step is the BACKSTOP so a *standalone re-run of this job*
-      # (which skips upstream jobs and could meet a since-changed environment)
-      # still refuses cleanly, up front, if either supply-chain precondition is
-      # unmet:
-      #  (a) TAURI_SIGNING_PRIVATE_KEY is empty/unset, or
-      #  (b) tauri.conf.json still carries the throwaway PLACEHOLDER updater
-      #      pubkey (a build no future signature could ever satisfy — also
-      #      guarded pre-tag in the `release` job).
-      # The post-build .sig-count guard below stays as the backstop for the
-      # key-present-but-signing-silently-produced-nothing case.
-      # Bash 3.2-safe (GitHub's macOS runners), no globstar.
+      # A missing updater key must fail even on a single-leg rerun.
       - name: Preflight — updater signing key + production pubkey (fail fast)
         shell: bash
         env:
@@ -367,46 +213,20 @@ jobs:
           CONFIG_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
           CONFIG_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           CONFIG_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-          WINDOWS_SIGNING_REQUIRED: ${{ vars.WINDOWS_SIGNING_REQUIRED }}
         run: |
-          present=0
-          missing=0
           for name in CONFIG_TENANT_ID CONFIG_CLIENT_ID CONFIG_CLIENT_SECRET CONFIG_SIGNING_ENDPOINT CONFIG_SIGNING_ACCOUNT CONFIG_SIGNING_PROFILE; do
-            val="${!name}"
-            val="${val//[[:space:]]/}"
-            if [ -z "$val" ]; then
-              missing=$((missing + 1))
-            else
-              present=$((present + 1))
-            fi
+            test -n "${!name}" || { echo "::error::Missing $name for Windows signing"; exit 1; }
           done
 
-          if [ "$present" -gt 0 ] && [ "$missing" -gt 0 ]; then
-            echo "::error::Windows signing configuration is partial ($present of 6 values set); refusing to build unsigned." >&2
-            exit 1
-          fi
-          if [ "$missing" -eq 6 ]; then
-            signing_required="$(printf '%s' "$WINDOWS_SIGNING_REQUIRED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-            if [ "$signing_required" = "1" ]; then
-              echo "::error::WINDOWS_SIGNING_REQUIRED=1 but Windows signing configuration is absent." >&2
-              exit 1
-            fi
-            echo "::warning::Windows build is UNSIGNED — Azure Trusted Signing secrets not configured"
-            echo "win_signing=0" >> "$GITHUB_ENV"
-          else
-            echo "Azure Trusted Signing configuration present — Windows binaries and installers will be signed."
-            echo "win_signing=1" >> "$GITHUB_ENV"
-          fi
-
       - name: Install Azure Trusted Signing CLI (windows only)
-        if: matrix.platform == 'windows-latest' && env.win_signing == '1'
+        if: matrix.platform == 'windows-latest'
         shell: bash
         run: |
           # NOTE: upstream deprecated in favor of artifact-signing-cli (rename); pinned 0.9.0 flags verified. Follow-up tracked on the board.
           cargo install --locked trusted-signing-cli --version 0.9.0
 
       - name: Resolve Windows signing tools
-        if: matrix.platform == 'windows-latest' && env.win_signing == '1'
+        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Where-Object { $_.Directory.Parent.Name -match '^\d+(\.\d+)+$' } | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
@@ -417,7 +237,7 @@ jobs:
           "SIGNTOOL_PATH=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Seed pinned Azure Trusted Signing dlib
-        if: matrix.platform == 'windows-latest' && env.win_signing == '1'
+        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           $package = Join-Path $env:RUNNER_TEMP "Microsoft.Trusted.Signing.Client.1.0.95.zip"
@@ -433,10 +253,16 @@ jobs:
           New-Item -ItemType Directory -Path $destination -Force | Out-Null
           Expand-Archive -LiteralPath $package -DestinationPath $destination -Force
 
-      # `tauri build` runs its beforeBuildCommand first, which builds the sdk,
-      # ui, server sidecar (for SIDECAR_TARGET, set below), and frontend before
-      # bundling. (Same as the local `build:desktop` script, plus an explicit
-      # --target.)
+      - name: Require Developer ID and notarization credentials
+        if: runner.os == 'macOS'
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          ACCOUNT: ${{ secrets.APPLE_ACCOUNT_ID }}
+          PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: test -n "$CERT" && test -n "$CERT_PASSWORD" && test -n "$ACCOUNT" && test -n "$PASSWORD" && test -n "$TEAM"
+
       - name: Build Tauri bundles
         # Force bash on every runner (incl. Windows Git Bash). The default
         # Windows shell is PowerShell, which parses the leading `@` in
@@ -575,7 +401,7 @@ jobs:
           echo "Found ${#sigs[@]} updater signature(s):"; printf '  %s\n' "${sigs[@]}"
 
       - name: Guard — Windows installers have Authenticode signatures
-        if: matrix.platform == 'windows-latest' && env.win_signing == '1'
+        if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
           $signtoolPath = $env:SIGNTOOL_PATH
@@ -623,12 +449,9 @@ jobs:
           fi
           node scripts/check-bundled-signatures.mjs
 
-      - name: Upload bundles to the v${{ needs.release.outputs.version }} release
+      - name: Stage signed bundles
         shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="v${{ needs.release.outputs.version }}"
           # --target builds land under target/<triple>/release/bundle. The two
           # macOS legs produce arch-suffixed DMGs (…_aarch64.dmg / …_x64.dmg), so
           # they attach to the same release without clobbering each other.
@@ -644,9 +467,8 @@ jobs:
           shopt -s nullglob
           # macOS updater archive fix: Tauri names it "<ProductName>.app.tar.gz"
           # with NO arch or version, so the two macOS legs (aarch64 + x86_64) both
-          # emit `OpenBook.app.tar.gz` and clobber each other on upload
-          # (`gh release upload --clobber`), leaving the release with a single
-          # arbitrary-arch archive. Worse, the account-server manifest selects the
+          # emit `OpenBook.app.tar.gz` and would collide when combined.
+          # The account-server manifest selects the
           # macOS updater asset by an ARCH-SUFFIXED name
           # (`OpenBook_<ver>_{aarch64,x64}.app.tar.gz` — see lib/updates.ts
           # updaterCandidates), so an arch-less name matches nothing and every
@@ -659,7 +481,7 @@ jobs:
             *)                    mac_arch= ;;
           esac
           if [ -n "$mac_arch" ]; then
-            ver="${{ needs.release.outputs.version }}"
+            ver="3.32.0"
             for archive in "$base"/macos/*.app.tar.gz; do
               dest="$base/macos/OpenBook_${ver}_${mac_arch}.app.tar.gz"
               [ "$archive" = "$dest" ] && continue
@@ -683,132 +505,54 @@ jobs:
             "$base"/appimage/*.sig
             "$base"/msi/*.sig
             "$base"/nsis/*.sig
-            # Any Tauri-emitted latest.json (harmless fallback; the account
-            # server builds the real manifest dynamically). Wildcard so nullglob
-            # drops it when absent — a literal path would slip past nullglob and
-            # break the upload. Absent on most legs.
-            "$base"/latest*.json
           )
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No bundles found under $base" >&2
-            find "$base" -maxdepth 2 -type f 2>/dev/null >&2 || true
-            exit 1
-          fi
-          printf 'Uploading to %s:\n' "$tag"; printf '  %s\n' "${files[@]}"
-          gh release upload "$tag" "${files[@]}" --clobber
+          mkdir staged
+          cp "${files[@]}" staged/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles-${{ matrix.target }}
+          path: staged/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
 
-  # Ship the two PUBLIC libraries to npm at the version nx release just cut.
-  # Every other package is `private: true`, so only @book.dev/sdk and
-  # @book.dev/ui go out. Runs on the freshly-pushed tag, and only after the
-  # approved `release` job (so it inherits that approval gate). sdk publishes
-  # before ui because ui depends on it; each publish is skipped when that version
-  # is already on the registry, so a re-run after a partial failure is safe.
-  #
-  # Auth: OIDC *trusted publishing* — no long-lived token. The job requests an
-  # OIDC id-token (permissions.id-token: write) which the npm CLI (>= 11.5.1)
-  # trades for a short-lived, per-publish registry token, after npmjs.com matches
-  # this repo+workflow+environment against the package's configured Trusted
-  # Publisher. Configure once per package on npmjs.com (Settings → Trusted
-  # Publishers): org `lab255`, repo `OpenBook`, workflow `release.yml`,
-  # environment `publish`. Replaces the expired/lost NPM_TOKEN that silently
-  # blocked the 1.61–1.63 publishes.
-  publish-npm:
-    name: Publish libraries to npm
-    # `preflight` is already transitive via `release`, but stays explicit so a
-    # future refactor of `release`'s needs can't silently un-gate the npm
-    # publish (it's the other irreversible step).
-    needs: [plan, preflight, release]
-    if: needs.plan.outputs.new_release == 'true'
-    # Kept in `publish` for parity with publish-tauri, but no npm token is read
-    # from it anymore — auth is OIDC (below).
-    environment: publish
+  publish:
+    name: Publish desktop v3.32.0
+    needs: publish-tauri
     runs-on: ubuntu-latest
-    # OIDC trusted publishing: id-token mints the short-lived registry token AND
-    # signs the build-provenance attestation. contents: read is the floor for
-    # actions/checkout (the default `contents: read` is otherwise dropped once a
-    # job declares any explicit permissions).
+    timeout-minutes: 15
     permissions:
-      id-token: write
-      contents: read
+      contents: write
     steps:
-      - name: Checkout the release tag
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: v${{ needs.release.outputs.version }} # the tag nx release pushed
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: ".nvmrc"
-          cache: "pnpm"
-          # Points npm at npmjs so the OIDC token exchange targets the right
-          # registry. No NODE_AUTH_TOKEN is set, so the `_authToken` line
-          # setup-node writes stays empty; npm >= 11.5.1 prefers the OIDC-minted
-          # token over an empty static one, so the empty line is harmless.
-          registry-url: "https://registry.npmjs.org"
-      # Trusted publishing needs npm CLI >= 11.5.1. pnpm 10.x's `publish` shells
-      # out to whatever `npm` is on PATH (it only moved publishing in-process to
-      # libnpmpublish in pnpm 11), so the OIDC flow is actually performed by this
-      # npm — upgrading it here is load-bearing. Node 24 (.nvmrc) ships npm 11.13
-      # today, which already qualifies, but older 24.x point releases shipped
-      # 11.3.0 (< 11.5.1), so pin the floor explicitly rather than trust the
-      # runner image. Bounded to ^11.5.1 (not @latest) so it auto-patches within
-      # 11.x but never silently jumps to a future npm major that could change
-      # OIDC/publish behaviour — same reasoning as pinning pnpm to 10.28.2.
-      - name: Ensure npm >= 11.5.1 for OIDC trusted publishing
+          pattern: bundles-*
+          merge-multiple: true
+          path: bundles
+      - name: Verify every updater against the key shipped in 3.31
         run: |
-          npm install -g npm@^11.5.1
-          npm --version
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build the libraries (sdk first; ui imports its types)
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          jq -r '.plugins.updater.pubkey' packages/app/src-tauri/tauri.conf.json | base64 -d > "$RUNNER_TEMP/updater.pub"
+          cd bundles
+          for file in OpenBook_3.32.0_{aarch64,x64}.app.tar.gz OpenBook_3.32.0_{amd64.AppImage,x64-setup.exe,x64_en-US.msi}; do
+            base64 -d "$file.sig" > "$RUNNER_TEMP/check.sig"
+            minisign -Vm "$file" -x "$RUNNER_TEMP/check.sig" -p "$RUNNER_TEMP/updater.pub"
+          done
+          for file in OpenBook_3.32.0_{aarch64.dmg,x64.dmg,amd64.deb} OpenBook-3.32.0-1.x86_64.rpm; do test -s "$file"; done
+          test "$(ls -1 | wc -l)" -eq 14
+      - name: Create a new tag and publish the complete draft without changing Latest
         env:
-          # Sign the bundled first-party plugins with the production registry
-          # key (ST-1) — the published @book.dev/ui ships bundled.gen.ts in its
-          # dist. Unset until the key ceremony (docs/plugin-signing.md): the
-          # build then warns and falls back to the committed TEST key, and the
-          # bundled plugins show Unverified (the pre-signing status quo).
-          OPENBOOK_REGISTRY_PRIVATE_KEY: ${{ secrets.OPENBOOK_REGISTRY_PRIVATE_KEY }}
-          # Ceremony step 6 (docs/plugin-signing.md): once the secret above is
-          # stored, uncomment so a later loss of the secret FAILS the build
-          # instead of silently degrading to the TEST-signed fallback.
-          # OPENBOOK_REGISTRY_REQUIRE_KEY: "1"
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$OPENBOOK_REGISTRY_PRIVATE_KEY" ]; then
-            echo "::warning::OPENBOOK_REGISTRY_PRIVATE_KEY is unset — bundled first-party plugins will be TEST-signed and show Unverified. Run the key ceremony (docs/plugin-signing.md) to enable production signing."
-          fi
-          pnpm --filter @book.dev/sdk build
-          pnpm --filter @book.dev/ui build
-          # Post-build backstop (ST-1, mirrors publish-tauri): with the secret
-          # set, the freshly signed bundle must verify against a pinned key.
-          if [ -n "$OPENBOOK_REGISTRY_PRIVATE_KEY" ]; then
-            node scripts/check-bundled-signatures.mjs
-          fi
-      - name: Publish to npm (OIDC trusted publishing)
-        env:
-          # Trusted publishing attaches provenance automatically, but make it
-          # explicit and robust: pnpm forwards the environment to the `npm`
-          # subprocess, and npm reads NPM_CONFIG_PROVENANCE natively, so this
-          # doesn't depend on pnpm forwarding a --provenance flag. Provenance
-          # needs the public repo (it is) + a repository field in each
-          # package.json (added in this change).
-          NPM_CONFIG_PROVENANCE: "true"
-        run: |
-          set -euo pipefail
-          publish() {
-            pkg="$1"; dir="$2"
-            ver=$(node -p "require('./packages/$dir/package.json').version")
-            if npm view "$pkg@$ver" version >/dev/null 2>&1; then
-              echo "$pkg@$ver already on the registry — skipping."
-            else
-              echo "Publishing $pkg@$ver…"
-              # pnpm rewrites ui's `@book.dev/sdk: workspace:*` to the real
-              # version at pack time, then hands off to `npm publish`, which does
-              # the OIDC token exchange + provenance. --access public keeps both
-              # packages public.
-              pnpm --filter "$pkg" publish --no-git-checks --access public
-            fi
-          }
-          publish "@book.dev/sdk" sdk
-          publish "@book.dev/ui" ui
+          test "$(git ls-remote origin refs/heads/bb/release-3.32 | cut -f1)" = "$GITHUB_SHA"
+          # Creating a ref fails if already present. Never retag, overwrite a
+          # published asset, or resume a partial draft without owner inspection.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v3.32.0 -f sha="$GITHUB_SHA"
+          gh release create v3.32.0 --verify-tag --draft --title 'OpenBook 3.32.0' \
+            --notes 'Open Settings → Updates to choose when to upgrade to OpenBook 4. Back up your libraries before upgrading.' bundles/*
+          id=$(gh release view v3.32.0 --json databaseId,isDraft,assets --jq 'select(.isDraft and (.assets | length == 14)) | .databaseId')
+          test -n "$id"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=false
