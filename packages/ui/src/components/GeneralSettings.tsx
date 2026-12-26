@@ -15,7 +15,7 @@ const RESETTABLE_KEYS = ['hud', 'theme', 'openbook.theme', 'openbook.locale', 'o
 
 /** General app settings — display language + basic editor/behavior toggles. */
 export default function GeneralSettings() {
-  const {t, locale, setLocale, locales} = useTranslation();
+  const {t, locale, setLocale, locales, languageLoadFailed} = useTranslation();
   const {preferences, update} = usePreferences();
   const confirm = useConfirm();
 
@@ -54,6 +54,7 @@ export default function GeneralSettings() {
             </option>
           ))}
         </Select>
+        {languageLoadFailed && <p role="alert">{t('general.languageLoadFailed')}</p>}
       </SettingsSection>
 
       <SettingsSection id={SETTINGS_SECTION_GENERAL_BEHAVIOR} title={t('general.behavior')}>

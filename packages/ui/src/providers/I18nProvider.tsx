@@ -1,11 +1,12 @@
-import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
-import {LOCALES, getLocale, resolveLocale, setLocale, t, type Locale, type TKey} from '@/i18n';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {LOCALES, getLocale, loadLocale, resolveLocale, setLocale, t, type Locale, type TKey} from '@/i18n';
 
 interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   t: (key: TKey, vars?: Record<string, string | number>) => string;
   locales: typeof LOCALES;
+  languageLoadFailed: boolean;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -38,10 +39,37 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
   const [choice, setLocaleState] = useState<Locale | null>(null);
   const locale = choice ?? 'en';
 
-  // Adopt the persisted / browser locale once we're on the client.
-  useEffect(() => {
-    setLocaleState(storedLocale());
+  const [languageLoadFailed, setLanguageLoadFailed] = useState(false);
+  const request = useRef(0);
+
+  const select = useCallback(async (next: Locale, persist: boolean) => {
+    const id = ++request.current;
+    setLanguageLoadFailed(false);
+    try {
+      if (next !== 'en') await loadLocale(next);
+    } catch {
+      if (id !== request.current) return;
+      // Keep the previous choice during a switch. On cold start fall back to
+      // English without losing the saved preference for the next launch.
+      setLocaleState(previous => previous ?? 'en');
+      setLanguageLoadFailed(true);
+      return;
+    }
+    if (id !== request.current) return;
+    setLocaleState(next);
+    if (persist) {
+      try {
+        localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // The selection still works when browser storage is unavailable.
+      }
+    }
   }, []);
+
+  useEffect(() => {
+    void select(storedLocale(), false);
+    return () => { request.current++; };
+  }, [select]);
 
   // Sync the singleton synchronously (cheap, idempotent) so `t()` called during
   // this render — here or in non-context consumers — uses the right locale.
@@ -52,18 +80,11 @@ export const I18nProvider: React.FC<React.PropsWithChildren<{fallback?: React.Re
     if (typeof document !== 'undefined') document.documentElement.lang = locale;
   }, [locale]);
 
-  const changeLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const changeLocale = useCallback((next: Locale) => select(next, true), [select]);
 
   const value = useMemo<I18nContextValue>(
-    () => ({locale, setLocale: changeLocale, t, locales: LOCALES}),
-    [locale, changeLocale],
+    () => ({locale, setLocale: changeLocale, t, locales: LOCALES, languageLoadFailed}),
+    [locale, changeLocale, languageLoadFailed],
   );
 
   if (!choice) return fallback;

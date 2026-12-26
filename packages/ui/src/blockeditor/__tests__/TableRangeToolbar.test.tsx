@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import React, {useRef} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';

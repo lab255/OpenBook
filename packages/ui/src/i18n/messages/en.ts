@@ -2526,6 +2526,7 @@ export const en = {
     description: 'Language and how the app behaves.',
     languageSection: 'Language',
     language: 'Language',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {languageLoadFailed: string} : {languageLoadFailed: 'Could not load this language. Reconnect and reload the app.'}),
     languageHint: 'Display language for the app.',
     behavior: 'Behavior',
     confirmTrash: 'Confirm before trashing pages',

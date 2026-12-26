@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import type {DatabaseProperty, DatabaseRow, DatabaseView} from '@book.dev/sdk';

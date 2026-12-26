@@ -2300,6 +2300,7 @@ export const de: PartialMessages = {
     description: 'Sprache und das Verhalten der App.',
     languageSection: 'Sprache',
     language: 'Sprache',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageLoadFailed: 'Sprache konnte nicht geladen werden. Prüfe die Verbindung und lade die App neu.'}),
     languageHint: 'Anzeigesprache der App.',
     behavior: 'Verhalten',
     confirmTrash: 'Vor dem Papierkorb nachfragen',

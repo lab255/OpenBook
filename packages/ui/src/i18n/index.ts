@@ -36,12 +36,25 @@ function flatten(obj: Tree, prefix = '', out: Record<string, string> = {}): Reco
   return out;
 }
 
+// The self-contained viewer keeps its original, fully embedded catalogs.
+const unloaded: Record<string, string> = {};
 const FLAT: Record<Locale, Record<string, string>> = {
   en: flatten(en as Tree),
-  de: flatten(de as Tree),
-  ja: flatten(ja as Tree),
-  zh: flatten(zh as Tree),
+  de: __OB_SAFE_EXPORT_VIEWER__ ? flatten(de as Tree) : unloaded,
+  ja: __OB_SAFE_EXPORT_VIEWER__ ? flatten(ja as Tree) : unloaded,
+  zh: __OB_SAFE_EXPORT_VIEWER__ ? flatten(zh as Tree) : unloaded,
 };
+
+// Only publish a complete catalog. Concurrent requests share the module loader,
+// and an unsuccessful import never replaces the active language.
+export async function loadLocale(locale: Locale): Promise<void> {
+  if (__OB_SAFE_EXPORT_VIEWER__ || locale === 'en' || FLAT[locale] !== unloaded) return;
+  switch (locale) {
+  case 'de': FLAT.de = flatten((await import('./messages/de')).de); break;
+  case 'ja': FLAT.ja = flatten((await import('./messages/ja')).ja); break;
+  case 'zh': FLAT.zh = flatten((await import('./messages/zh')).zh); break;
+  }
+}
 
 function interpolate(str: string, vars: Record<string, string | number>): string {
   return str.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));

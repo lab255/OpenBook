@@ -2296,6 +2296,7 @@ export const zh: PartialMessages = {
     description: '语言以及应用的行为。',
     languageSection: '语言',
     language: '语言',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {languageLoadFailed: '无法加载此语言。请检查网络连接并重新加载应用。'}),
     languageHint: '应用的显示语言。',
     behavior: '行为',
     confirmTrash: '移到回收站前确认',

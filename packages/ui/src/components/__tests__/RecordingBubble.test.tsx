@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {setLocale, t} from '@/i18n';

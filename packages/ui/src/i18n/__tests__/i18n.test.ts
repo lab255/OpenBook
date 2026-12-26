@@ -1,3 +1,4 @@
+import '@/i18n/__tests__/loadCatalogs';
 import {afterEach, describe, it, expect} from 'vitest';
 import {PAGE_TEMPLATES} from '@book.dev/sdk';
 import {t, setLocale, resolveLocale, type TKey} from '../index';
