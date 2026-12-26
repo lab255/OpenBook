@@ -9,10 +9,11 @@ import {
 } from '@book.dev/sdk';
 import {cn} from '@/lib/utils';
 
-/** One column of the table. A folded group keeps a single column with no property. */
+/** One column of the table. A folded group keeps a single column, with the group in place of a property. */
 export interface ColumnTrack {
   key: string;
   property?: DatabaseProperty;
+  folded?: PropertyGroup;
 }
 
 /** Neighbouring columns of one group, or of none. */
@@ -35,17 +36,18 @@ export function layoutColumns(columns: DatabaseProperty[], groups: PropertyGroup
   const groupById = new Map(groups.map((g) => [g.id, g]));
   const tracks: ColumnTrack[] = [];
   const bands: ColumnBand[] = [];
-  for (const property of columns) {
+  for (const [index, property] of columns.entries()) {
     const group = property.groupId ? groupById.get(property.groupId) : undefined;
     const isFolded = !!group && folded.has(group.id);
     const own = bands.filter((b) => b.group === group);
     const last = bands[bands.length - 1];
     if (isFolded && own[0]) {
       own[0].foldedCount += 1;
-      own[0].lastId = property.id;
+      // A drop on the folded band stays beside the stretch it stands for.
+      if (columns[index - 1].id === own[0].lastId) own[0].lastId = property.id;
       continue;
     }
-    tracks.push(isFolded ? {key: `folded:${group.id}`} : {key: property.id, property});
+    tracks.push(isFolded ? {key: `folded:${group.id}`, folded: group} : {key: property.id, property});
     if (last && last.group === group) {
       last.span += 1;
       last.lastId = property.id;
@@ -60,13 +62,15 @@ export function layoutColumns(columns: DatabaseProperty[], groups: PropertyGroup
 export interface ColumnTarget {
   id: string;
   side: 'before' | 'after';
-  /** The group it joins there. Without one it leaves its group. */
+  /** The group of the place it lands in, if any. */
   groupId?: string;
 }
 
 /**
  * Moves a column and sets its group in one edit. A view with its own column order
  * keeps the move to itself; the group belongs to the property, so it changes everywhere.
+ * Only a group that exists can be joined or left. Otherwise the table shows no group to
+ * move between, and the column keeps the one it names.
  */
 export function placeColumn(schema: DatabaseSchema, viewId: string, propertyId: string, target: ColumnTarget): DatabaseSchema {
   const move = (ids: string[]): string[] => {
@@ -76,8 +80,9 @@ export function placeColumn(schema: DatabaseSchema, viewId: string, propertyId: 
     rest.splice(target.side === 'after' ? at + 1 : at, 0, propertyId);
     return rest;
   };
+  const exists = (groupId?: string): boolean => !!schema.propertyGroups?.some((g) => g.id === groupId);
   const properties = schema.properties.map((p) =>
-    p.id === propertyId && p.groupId !== target.groupId ? {...p, groupId: target.groupId} : p);
+    p.id === propertyId && p.groupId !== target.groupId && exists(target.groupId ?? p.groupId) ? {...p, groupId: target.groupId} : p);
   const pinned = explicitPropertyIds(schema.views.find((v) => v.id === viewId));
   if (pinned) {
     const visiblePropertyIds = encodeVisiblePropertyIds(move(pinned));

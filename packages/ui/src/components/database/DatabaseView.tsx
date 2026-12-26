@@ -747,8 +747,8 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   Name
                 </span>
               </th>
-              {tracks.map(({key, property}) => {
-                if (!property) return <td key={key} className="border-l border-border bg-muted/20" />;
+              {tracks.map(({key, property, folded}) => {
+                if (!property) return <th key={key} scope="col" className="border-l border-border bg-muted/20 p-0"><span className="sr-only">{folded?.name}</span></th>;
                 const sortDir = view.sorts?.find((s) => s.propertyId === property.id)?.direction;
                 return (
                   <th

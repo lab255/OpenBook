@@ -22,7 +22,7 @@ describe('layoutColumns', () => {
   it('folds every stretch of a group into one column', () => {
     expect(summary(scattered, ['g'])).toEqual({
       tracks: ['folded:g', 'c', 'e'],
-      bands: [['G', 1, 3, 'd'], ['-', 2, 0, 'e']],
+      bands: [['G', 1, 3, 'b'], ['-', 2, 0, 'e']],
     });
   });
 
@@ -34,6 +34,7 @@ describe('layoutColumns', () => {
 describe('placeColumn', () => {
   const schema = (pinned?: string[]) => ({
     properties: scattered,
+    propertyGroups: groups,
     views: [{id: 'v', visiblePropertyIds: pinned}, {id: 'other', visiblePropertyIds: ['c', 'a']}],
   }) as unknown as DatabaseSchema;
   const result = (next: DatabaseSchema) => ({
@@ -56,5 +57,16 @@ describe('placeColumn', () => {
     const next = placeColumn(schema(), 'v', 'd', {id: 'd', side: 'after'});
     expect(next.properties.map((p) => p.id).join('')).toBe('abcde');
     expect(next.properties[3].groupId).toBeUndefined();
+  });
+
+  it.each([
+    ['onto a column whose group is gone', groups, 'a', {id: 'e', groupId: 'gone'}, 'g'],
+    ['when its own group is gone', groups, 'e', {id: 'c'}, 'gone'],
+    ['when the list of groups is missing', undefined, 'a', {id: 'c'}, 'g'],
+    ['onto a grouped column when the list is missing', undefined, 'c', {id: 'a', groupId: 'g'}, undefined],
+  ])('keeps the group a column names %s', (_, propertyGroups, id, target, groupId) => {
+    const next = placeColumn({...schema(), propertyGroups}, 'v', id, {side: 'before', ...target});
+    expect(next.properties.map((p) => p.id).join('')).not.toBe('abcde');
+    expect(next.properties.find((p) => p.id === id)?.groupId).toBe(groupId);
   });
 });
