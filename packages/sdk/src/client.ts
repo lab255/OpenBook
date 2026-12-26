@@ -2391,6 +2391,12 @@ async function throwIfNotOk(res: Response): Promise<void> {
   // The standalone viewer never writes pages. Keep its byte-for-byte transport
   // footprint unchanged; editing clients decode the typed conflict response.
   if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__)) {
+    if (res.status === 409 && body?.code === 'rev-conflict') {
+      const details = body as import('./types.js').DatabaseConflict;
+      throw Object.assign(new Error(details.error), {
+        kind: 'conflict', status: 409, retryable: false, code: details.code, details,
+      });
+    }
     if (res.status === 409 && body?.code === 'page-revision-conflict' && body.page) throw new PageRevisionConflictError(body.page as StoredPage, body.reason);
   }
   if (res.status === 409 && body?.code === 'page-trashed') throw new PageTrashedError(body.containing);

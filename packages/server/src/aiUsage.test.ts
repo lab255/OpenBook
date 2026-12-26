@@ -423,6 +423,22 @@ describe('seeded auto-expiry + admin retention', () => {
     expect(seeded!.schema.managed).toBe(true);
   });
 
+  it('retries a concurrent retention edit against the latest database revision', async () => {
+    const usage = await seededUsage();
+    const update = store.updateDatabase.bind(store);
+    const spy = vi.spyOn(store, 'updateDatabase').mockImplementationOnce(async (id, patch) => {
+      await update(id, {name: 'Concurrent edit'});
+      return update(id, patch);
+    });
+    try {
+      await usage.setRetentionDays(14);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(await store.getDatabase(usage.databaseId!)).toMatchObject({
+        name: 'Concurrent edit', schema: {autoExpiry: {days: 14}},
+      });
+    } finally { spy.mockRestore(); }
+  });
+
   it('an admin retention edit updates the days (non-admin denied)', async () => {
     await claim();
     const usage = await seededUsage();

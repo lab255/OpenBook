@@ -914,6 +914,30 @@ const MIGRATIONS: Migration[] = [
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS capture_class SMALLINT NOT NULL DEFAULT 0',
     'UPDATE page_versions SET capture_class=2 WHERE protected_until IS NOT NULL AND capture_class=0',
   ]},
+
+  {name: '0040_database_revisions', statements: [
+    'ALTER TABLE databases ADD COLUMN rev BIGINT NOT NULL DEFAULT 1',
+    // A legacy backup has no revision, and even a recent one can predate
+    // the last edit. Keep only the ID and last token until that ID returns.
+    'CREATE TABLE purged_database_revisions (id UUID PRIMARY KEY, rev BIGINT NOT NULL)',
+    // Include legacy writers and restore upserts. JSONB equality ignores key order.
+    `CREATE FUNCTION bump_database_revision() RETURNS trigger AS $$
+     DECLARE last_rev BIGINT;
+     BEGIN
+       IF TG_OP = 'DELETE' THEN
+         INSERT INTO purged_database_revisions VALUES (OLD.id, OLD.rev);
+         RETURN OLD;
+       ELSIF TG_OP = 'INSERT' THEN
+         DELETE FROM purged_database_revisions WHERE id = NEW.id RETURNING rev INTO last_rev;
+         NEW.rev := GREATEST(NEW.rev, last_rev + 1);
+       ELSIF ROW(NEW.page_id, NEW.name, NEW.schema) IS DISTINCT FROM ROW(OLD.page_id, OLD.name, OLD.schema) THEN
+         NEW.rev := OLD.rev + 1;
+       END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE TRIGGER database_revision BEFORE INSERT OR UPDATE OR DELETE ON databases
+     FOR EACH ROW EXECUTE FUNCTION bump_database_revision()`,
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */
