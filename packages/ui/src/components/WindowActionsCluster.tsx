@@ -1,5 +1,5 @@
 import {Columns2, PanelRightClose} from 'lucide-react';
-import {useNavigation} from '@/providers';
+import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
@@ -11,6 +11,8 @@ import {suppressContextMenu} from '@/lib/suppressContextMenu';
 export default function WindowActionsCluster() {
   const {splitOpen, openInSplit, closeSplit, currentPageId} = useNavigation();
 
+  const {t} = useTranslation();
+  const label = t(splitOpen ? 'command.closeSplit' : 'command.splitView');
   const buttonClass =
     'ob-compact flex h-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:text-muted-foreground/35';
 
@@ -20,8 +22,8 @@ export default function WindowActionsCluster() {
         type="button"
         onClick={() => (splitOpen ? closeSplit() : currentPageId && openInSplit(currentPageId))}
         disabled={!splitOpen && !currentPageId}
-        aria-label={splitOpen ? 'Close split' : 'Split view'}
-        title={splitOpen ? 'Close split' : 'Split view'}
+        aria-label={label}
+        title={label}
         className={cn(buttonClass, 'w-7', splitOpen && 'bg-accent text-foreground')}
       >
         {splitOpen ? <PanelRightClose className="h-4 w-4" /> : <Columns2 className="h-4 w-4" />}
