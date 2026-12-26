@@ -1,3 +1,4 @@
+import {en} from '@/i18n/messages/en';
 import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {Bug, Loader2, ShieldAlert} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -29,7 +30,9 @@ import type {UpdateAdvisory, UpdatesPlatform} from '@/providers';
 
 /** Typed acknowledgement comparison: exact words, ignoring case and edge whitespace. */
 export function matchesAdvisoryAcknowledgement(value: string, phrase: string): boolean {
-  return value.trim().toLocaleLowerCase() === phrase.trim().toLocaleLowerCase();
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
+  const typed = normalize(value);
+  return typed !== '' && (typed === normalize(phrase) || typed === normalize(en.updates.advisory.acknowledgement));
 }
 
 interface WarningProps {
