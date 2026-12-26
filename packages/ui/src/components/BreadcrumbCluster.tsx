@@ -16,7 +16,7 @@ import {
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/ui/context-menu';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
-import {CRUMB_BAR, CRUMB_WIDE, HEADER_TITLE} from '@/screens/page-app-classes';
+import {CRUMB_BAR, CRUMB_WIDE, HEADER_TITLE, HEADER_TITLE_ROOM} from '@/screens/page-app-classes';
 
 /**
  * Past this many crumbs the middle of the chain collapses to a "…" menu
@@ -208,7 +208,7 @@ export default function BreadcrumbCluster() {
     // Narrow bars show only the current-page crumb: the library name (often
     // a server URL) and ancestors don't fit, and an unshrinkable crumb row
     // collided with the save-status cluster on the right.
-    <nav className={CRUMB_BAR} aria-label={t('workspace.breadcrumb')}>
+    <nav className={`${CRUMB_BAR} ${HEADER_TITLE_ROOM}`} aria-label={t('workspace.breadcrumb')}>
       <div className="flex min-w-0 items-center text-sm">
         <span className={`min-w-0 max-w-[180px] items-center gap-1.5 rounded-md px-1.5 py-0.5 text-foreground/75 ${CRUMB_WIDE}`}>
           <span className="shrink-0 text-[0.95em] leading-none">{library?.icon ?? '🗂️'}</span>
@@ -229,8 +229,8 @@ export default function BreadcrumbCluster() {
 }
 
 const cnCrumb = (last: boolean): string =>
-  `flex min-w-0 max-w-[200px] items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover ${
-    last ? `text-foreground ${HEADER_TITLE}` : 'text-foreground/60'
+  `flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover ${
+    last ? `text-foreground ${HEADER_TITLE}` : 'max-w-[200px] text-foreground/60'
   }`;
 
 // The jump-menu chevron: hidden until its crumb is hovered/focused (or the
