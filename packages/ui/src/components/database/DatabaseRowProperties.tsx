@@ -142,6 +142,7 @@ const ConfigMenu: React.FC<{db: UseDatabase; properties: DatabaseProperty[]; gro
             </div>
           ))}
         </div>
+        {groups.some((g) => g.hidden) && <p className="mt-1.5 text-xs text-muted-foreground">{t('database.table.groupStillInTables')}</p>}
       </div>
     </PopoverContent>
   </Popover>;

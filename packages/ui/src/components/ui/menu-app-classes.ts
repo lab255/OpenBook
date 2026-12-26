@@ -11,6 +11,7 @@
 // to 3.5:1 there in dark.
 export const APP_LIT = 'data-highlighted:[--color-muted-foreground:hsl(var(--foreground)/0.88)] data-highlighted:[--color-muted-foreground-strong:hsl(var(--foreground))]';
 export const APP_OPTION = 'hover:[--color-muted-foreground:hsl(var(--foreground)/0.88)] focus-visible:[--color-muted-foreground:hsl(var(--foreground)/0.88)] flex min-h-control-sm w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm leading-4 outline-hidden';
+export const APP_DIVIDER = '-mx-1 my-1 h-px bg-border';
 export const APP_COMMAND_ROW = 'aria-selected:[--color-muted-foreground:hsl(var(--foreground)/0.88)] aria-selected:[--color-muted-foreground-strong:hsl(var(--foreground))] relative flex min-h-control-sm cursor-pointer select-none items-center rounded-md px-2 py-1.5 text-sm leading-4 outline-hidden aria-[current=page]:font-medium aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_*]:pointer-events-none';
 
 /** The travelling fill; it steps back on a parent row while its submenu has focus. */

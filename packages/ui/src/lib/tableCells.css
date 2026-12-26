@@ -82,6 +82,9 @@ html.ob-app .ob-cell-scroll > div > :is(button, a):last-child {
 html.ob-app .ob-cell-scroll > div > a:last-child { display: flex; align-items: center; }
 html.ob-app .ob-cell-scroll > div > button:last-child:hover { --ob-cell-hover: var(--hover); }
 
+/* A one-line value is shorter than the cell, so a button as high as the cell keeps it centred. */
+html.ob-app .ob-db-table td[data-label] button[aria-haspopup='menu'] { min-height: 1.75rem; }
+
 /* The browser's date fields can't shrink, so the column makes room for them. */
 html.ob-app [data-cell='date']:not(:has(> .ob-cell-scroll > button)) { display: block; }
 html.ob-app [data-cell='date']:not(:has(> .ob-cell-scroll > button))::after { content: none; }
@@ -95,4 +98,15 @@ html.ob-app .ob-cell-line:has(> .ob-cell-scroll > button:focus-visible)::after {
   background-position: right;
   background-repeat: no-repeat;
   background-size: var(--ob-cell-fade) 100%;
+}
+
+/* The full text of a cell that is cut off (see CutOffTip.tsx), up to twelve lines. */
+html.ob-app .ob-cut-off-tip { max-width: 20rem; }
+html.ob-app .ob-cut-off-tip > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }

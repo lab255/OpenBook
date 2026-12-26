@@ -263,6 +263,37 @@ test('header property editor: unregressed and shares the column action list', {t
   // An action from the editor works end-to-end (sort marks the header).
   await page.getByText('Sort ascending').click();
   await expect(page.locator('th[data-sort="asc"]')).toHaveCount(1);
+
+  // Enter names a new group and leaves focus on the picker, with its list shut.
+  const nameGroup = async (column: string, group: string) => {
+    await page.getByRole('columnheader').filter({hasText: column}).getByLabel('Property options').click();
+    const picker = page.getByRole('combobox', {name: 'Property group'});
+    await picker.click();
+    await page.getByRole('option', {name: 'New group…'}).click();
+    await page.getByRole('textbox', {name: 'Group name'}).fill(group);
+    await page.keyboard.press('Enter');
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveText(group);
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+  };
+  await nameGroup('Status', 'Fresh');
+  await page.getByRole('button', {name: 'Add column'}).click();
+  await page.getByPlaceholder('Property name').fill('Due');
+  await page.getByRole('button', {name: 'Add property'}).click();
+  await nameGroup('Due', 'Later');
+
+  // Deleting a group hands focus to the next one, then to the column names.
+  const deleteGroup = async (group: string) => {
+    await page.getByRole('columnheader').filter({hasText: group}).getByLabel('Group options').press('Enter');
+    await page.getByRole('menuitem', {name: 'Delete group, keep properties'}).press('Enter');
+    await expect(page.getByRole('button', {name: group, exact: true})).toHaveCount(0);
+  };
+  await deleteGroup('Fresh');
+  await expect(page.getByRole('button', {name: 'Later', exact: true})).toBeFocused();
+  await deleteGroup('Later');
+  await expect(page.getByLabel('Select all rows')).toBeFocused();
 });
 
 test('context menu focus handoff to rename, icon picker and block settings', {tag: ['@database']}, async ({page, request}) => {

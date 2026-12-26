@@ -233,7 +233,8 @@ export interface UseDatabase {
   pairRelation: (propertyId: string, opts?: {name?: string; reverseSingle?: boolean}) => Promise<void>;
 
   // Schema mutations — property groups (page-view organisation)
-  addPropertyGroup: (name?: string) => Promise<string | undefined>;
+  /** Adds a group, and puts a property in it when one is given. */
+  addPropertyGroup: (name?: string, propertyId?: string) => Promise<string | undefined>;
   updatePropertyGroup: (groupId: string, patch: Partial<PropertyGroup>) => Promise<void>;
   deletePropertyGroup: (groupId: string) => Promise<void>;
 
@@ -548,8 +549,8 @@ export function useDatabase(
 
   // Persist a schema edit and adopt the returned database.
   const persistSchema = useCallback(
-    async (next: StoredDatabase['schema'], insertion?: ColumnInsertion): Promise<void> => {
-      if (!database) return;
+    async (next: StoredDatabase['schema'], insertion?: ColumnInsertion, base = database?.schema): Promise<void> => {
+      if (!database || !base) return;
       // Optimistic: adopt the new schema at once so rapid successive edits (e.g.
       // adding two filter conditions, or editing several options) each read the
       // latest schema instead of racing the server round-trip and clobbering one
@@ -557,7 +558,7 @@ export function useDatabase(
       const optimistic = {...database, schema: next};
       setDatabase(optimistic);
       try {
-        await trackSave(saveDatabaseSchema(client, database, next, insertion));
+        await trackSave(saveDatabaseSchema(client, {...database, schema: base}, next, insertion));
       } catch (error) {
         // A second offline edit can fail before even reading the server.
         // Roll back only that edit until we can verify the first one.
@@ -571,8 +572,8 @@ export function useDatabase(
   // Menu actions are fire-and-forget. Failure is shown in page status and
   // rolled back by the subscription. Skip dependent actions on failure.
   const saveSchema = useCallback(
-    (next: StoredDatabase['schema'], insertion?: ColumnInsertion) =>
-      persistSchema(next, insertion).then(() => true, () => false),
+    (next: StoredDatabase['schema'], insertion?: ColumnInsertion, base?: StoredDatabase['schema']) =>
+      persistSchema(next, insertion, base).then(() => true, () => false),
     [persistSchema],
   );
 
@@ -1201,11 +1202,19 @@ export function useDatabase(
   );
 
   const addPropertyGroup = useCallback(
-    async (name?: string): Promise<string | undefined> => {
+    async (name?: string, propertyId?: string): Promise<string | undefined> => {
       if (!database) return undefined;
       const group: PropertyGroup = {id: shortId('grp'), name: name?.trim() || 'New group'};
-      const saved = await saveSchema({...database.schema, propertyGroups: [...(database.schema.propertyGroups ?? []), group]});
-      return saved ? group.id : undefined;
+      const grouped = {...database.schema, propertyGroups: [...(database.schema.propertyGroups ?? []), group]};
+      const added = saveSchema(grouped);
+      // A save of its own: if someone else has just moved the property, the new group is still kept.
+      if (propertyId) {
+        void saveSchema({
+          ...grouped,
+          properties: grouped.properties.map((p) => (p.id === propertyId ? {...p, groupId: group.id} : p)),
+        }, undefined, grouped);
+      }
+      return await added ? group.id : undefined;
     },
     [database, saveSchema],
   );
