@@ -22,7 +22,8 @@ jobs:
   # blob report; `nightly-report` merges them into one HTML report.
   e2e:
     name: Nightly Playwright e2e (shard ${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.60 can't install on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 16
     strategy:
       # Keep every shard running even if one fails — we want the full report and
