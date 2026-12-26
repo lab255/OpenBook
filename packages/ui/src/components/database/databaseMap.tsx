@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import React, {Suspense, lazy, useState} from 'react';
 import {MapPin} from 'lucide-react';
 import {
@@ -79,7 +80,7 @@ export const MapView: React.FC<{
         lat: loc.lat,
         lng: loc.lng,
         color: colorByRow.get(row.id) ?? defaultPin,
-        label: row.name?.trim() || 'Untitled',
+        label: row.name?.trim() || t('common.untitled'),
       });
     } else {
       unplaced.push(row);
@@ -90,7 +91,7 @@ export const MapView: React.FC<{
     <div className="space-y-3">
       {placed.length === 0 ? (
         <Hint>
-          No rows have coordinates yet. Set the {geoProp.name} property on a row (or geocode an address below) to place it on the map.
+          {t('database.views.coordinates', {name: geoProp.name})}
         </Hint>
       ) : (
         // `.ob-leaflet` + `contain: paint` keep Leaflet's absolutely-positioned
@@ -98,7 +99,7 @@ export const MapView: React.FC<{
         // the rounded border. (Leaflet's sheet is `.leaflet-*`-namespaced, so it
         // doesn't bleed into the app — see the import note in databaseMapLeaflet.)
         <div className="ob-leaflet h-120 overflow-hidden rounded-lg border border-border" style={{contain: 'paint'}}>
-          <Suspense fallback={<div className="ob-skeleton h-full w-full" aria-label="Loading map" />}>
+          <Suspense fallback={<div className="ob-skeleton h-full w-full" aria-label={t('database.views.loadingMap')} />}>
             <LeafletMap markers={placed} clustered={view.mapClustered !== false} onOpen={(id) => db.openRow(id)} />
           </Suspense>
         </div>
@@ -167,7 +168,7 @@ const UnplacedRows: React.FC<{
       }
     }
     setBusy(false);
-    setNote(placed > 0 ? `Placed ${placed} of ${rows.length}.` : 'No addresses could be resolved.');
+    setNote(placed > 0 ? t('database.views.placed', {placed, count: rows.length}) : t('database.views.noAddresses'));
   };
 
   return (
@@ -179,7 +180,7 @@ const UnplacedRows: React.FC<{
           aria-expanded={open}
         >
           <MapPin className="h-3.5 w-3.5" />
-          Unplaced ({rows.length})
+          {t('database.views.unplaced', {count: rows.length})}
         </button>
         {note && <span className="text-xs text-muted-foreground">{note}</span>}
         {addressProp && geoProp && (
@@ -187,9 +188,9 @@ const UnplacedRows: React.FC<{
             onClick={() => void runGeocode()}
             disabled={busy || geocodable.length === 0}
             className="ml-auto inline-flex h-control-xs items-center rounded-md border border-border px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-50"
-            title={`Look up coordinates from ${addressProp.name} (a network call)`}
+            title={t('database.views.lookUp', {name: addressProp.name})}
           >
-            {busy ? 'Geocoding…' : `Geocode ${addressProp.name}`}
+            {busy ? t('database.views.geocoding') : t('database.views.geocode', {name: addressProp.name})}
           </button>
         )}
       </div>
@@ -202,7 +203,7 @@ const UnplacedRows: React.FC<{
                 className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-sm transition-colors hover:bg-hover"
               >
                 <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                <span className="truncate">{row.name?.trim() || 'Untitled'}</span>
+                <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
                 {chipProps.length > 0 && (
                   <span className="ml-1 min-w-0 flex-1 overflow-hidden">
                     <RowChips row={row} properties={chipProps} rows={db.rollupRows} resolveProperties={db.rollupProperties} pending={db.pendingRollups} />

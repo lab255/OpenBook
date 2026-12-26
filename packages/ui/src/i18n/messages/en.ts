@@ -2493,6 +2493,89 @@ export const en = {
     saved: 'Saved',
   },
   database: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {views: {
+      empty: string;
+      matches: string;
+      back: string;
+      link: string;
+      linkTitle: string;
+      add: string;
+      unlinked: string;
+      none: string;
+      noData: string;
+      close: string;
+      noRows: string;
+      bar: string;
+      pie: string;
+      sunburst: string;
+      measure: string;
+      depends: string;
+      dependsOne: string;
+      coordinates: string;
+      loadingMap: string;
+      unplaced: string;
+      placed: string;
+      noAddresses: string;
+      lookUp: string;
+      geocode: string;
+      geocoding: string;
+      scale: string;
+      day: string;
+      week: string;
+      month: string;
+      quarter: string;
+      year: string;
+      reorder: string;
+      expand: string;
+      collapse: string;
+      move: string;
+      place: string;
+      addItem: string;
+      undated: string;
+      reschedule: string;
+    }} : {
+      views: {
+        empty: 'No databases yet — create one first.',
+        matches: 'No matching databases.',
+        back: '← Back',
+        link: 'Link existing database',
+        linkTitle: 'Link an existing database',
+        add: 'Add a database',
+        unlinked: 'No database linked',
+        none: 'No properties',
+        noData: 'No data to chart.',
+        close: 'Close drill-down',
+        noRows: 'No rows.',
+        bar: 'Bar chart',
+        pie: 'Pie chart',
+        sunburst: 'Sunburst chart',
+        measure: '{verb} of {name}',
+        depends: 'depends on {count} rows',
+        dependsOne: 'depends on {count} row',
+        coordinates: 'No rows have coordinates yet. Set the {name} property on a row (or geocode an address below) to place it on the map.',
+        loadingMap: 'Loading map',
+        unplaced: 'Unplaced ({count})',
+        placed: 'Placed {placed} of {count}.',
+        noAddresses: 'No addresses could be resolved.',
+        lookUp: 'Look up coordinates from {name} (a network call)',
+        geocode: 'Geocode {name}',
+        geocoding: 'Geocoding…',
+        scale: 'Timeline scale',
+        day: 'Daily',
+        week: 'Weekly',
+        month: 'Monthly',
+        quarter: 'Quarterly',
+        year: 'Yearly',
+        reorder: 'Reorder {name} band',
+        expand: 'Expand {name} band',
+        collapse: 'Collapse {name} band',
+        move: 'Drag {name} to another band',
+        place: 'Click to schedule',
+        addItem: 'Click to add a new item here',
+        undated: 'No rows have a date yet — click anywhere on the timeline to add one.',
+        reschedule: '{name} — drag to reschedule',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {board: {
       name: string;
       rename: string;

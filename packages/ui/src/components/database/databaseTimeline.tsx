@@ -19,6 +19,7 @@ import type {UseDatabase} from './useDatabase';
 import {dotStyle, swatchColor} from './databaseColors';
 import {groupCollapsed, GroupContextMenu, groupGlyph, groupHeading, RowChips, RowContextMenu, setAllGroupsCollapsed, useRelationGroupTitles} from './databaseLayouts';
 import {ViewSetupCard} from './ViewSetupCard';
+import {getLocale} from '@/i18n';
 import {useTranslation} from '@/providers';
 
 const DAY_MS = 86_400_000;
@@ -44,20 +45,12 @@ const startOfToday = (): Date => {
   const n = new Date();
   return new Date(n.getFullYear(), n.getMonth(), n.getDate());
 };
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // ── Zoom scales ──────────────────────────────────────────────────────────────
 
 /** The timeline's zoom level. Drives the day width and the header granularity. */
 export type TimelineScale = 'day' | 'week' | 'month' | 'quarter' | 'year';
 const SCALES: TimelineScale[] = ['day', 'week', 'month', 'quarter', 'year'];
-const SCALE_LABEL: Record<TimelineScale, string> = {
-  day: 'Daily',
-  week: 'Weekly',
-  month: 'Monthly',
-  quarter: 'Quarterly',
-  year: 'Yearly',
-};
 /** Pixels per day at each zoom (coarser scales fit more time per screen). */
 const SCALE_DAY_W: Record<TimelineScale, number> = {
   day: 30,
@@ -101,7 +94,7 @@ const monthTicks = (min: Date, max: Date, xOf: (d: Date) => number, dayW: number
     const segEnd = mEnd > max ? max : mEnd;
     out.push({
       key: `m${c.getFullYear()}-${c.getMonth()}`,
-      label: withYear ? `${MONTHS[c.getMonth()]} ${c.getFullYear()}` : MONTHS[c.getMonth()],
+      label: c.toLocaleDateString(getLocale(), {month: 'short', year: withYear ? 'numeric' : undefined}),
       left: xOf(segStart),
       width: (diffDays(segStart, segEnd) + 1) * dayW,
     });
@@ -156,7 +149,7 @@ const weekTicks = (min: Date, max: Date, xOf: (d: Date) => number, dayW: number)
     const segEnd = wEnd > max ? max : wEnd;
     out.push({
       key: `w${i}`,
-      label: `${MONTHS[segStart.getMonth()]} ${segStart.getDate()}`,
+      label: segStart.toLocaleDateString(getLocale(), {month: 'short', day: 'numeric'}),
       left: xOf(segStart),
       width: (diffDays(segStart, segEnd) + 1) * dayW,
     });
@@ -619,7 +612,7 @@ const TimelineCanvas: React.FC<{
       {/* Toolbar: zoom + recentre on today. */}
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          aria-label="Timeline scale"
+          aria-label={t('database.views.scale')}
           value={scale}
           onChange={(e) => setScale(e.target.value as TimelineScale)}
           inputSize="sm"
@@ -627,7 +620,7 @@ const TimelineCanvas: React.FC<{
         >
           {SCALES.map((s) => (
             <option key={s} value={s}>
-              {SCALE_LABEL[s]}
+              {t(`database.views.${s}`)}
             </option>
           ))}
         </Select>
@@ -635,7 +628,7 @@ const TimelineCanvas: React.FC<{
           onClick={centreToday}
           className="inline-flex h-control-sm items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
         >
-          <CalendarCheck className="h-3.5 w-3.5" /> Today
+          <CalendarCheck className="h-3.5 w-3.5" /> {t('database.board.today')}
         </button>
       </div>
 
@@ -698,7 +691,7 @@ const TimelineCanvas: React.FC<{
                             setDragBand(null);
                             setOverBand(null);
                           }}
-                          aria-label={`Reorder ${heading} band`}
+                          aria-label={t('database.views.reorder', {name: heading})}
                           className="flex h-full cursor-grab items-center pl-1 text-muted-foreground/80 opacity-0 transition-opacity group-hover/band:opacity-100 focus-visible:opacity-100 hover:text-muted-foreground active:cursor-grabbing"
                         >
                           <GripVertical className="h-3.5 w-3.5" />
@@ -706,7 +699,7 @@ const TimelineCanvas: React.FC<{
                       )}
                       <button
                         onClick={() => toggleBand(g.key)}
-                        aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${heading} band`}
+                        aria-label={t(collapsed ? 'database.views.expand' : 'database.views.collapse', {name: heading})}
                         className={cn(
                           'flex h-full flex-1 items-center gap-1 px-2 text-left transition-colors hover:bg-hover hover:text-foreground',
                           isBandOption(g.key) && 'pl-1',
@@ -739,7 +732,7 @@ const TimelineCanvas: React.FC<{
                               setDragRow(null);
                               setOverRowBand(null);
                             }}
-                            aria-label={`Drag ${row.name?.trim() || 'Untitled'} to another band`}
+                            aria-label={t('database.views.move', {name: row.name?.trim() || t('common.untitled')})}
                             className="flex h-full cursor-grab items-center pl-1 text-muted-foreground/80 opacity-0 transition group-hover/row:opacity-100 active:cursor-grabbing"
                           >
                             <GripVertical className="h-3.5 w-3.5" />
@@ -754,7 +747,7 @@ const TimelineCanvas: React.FC<{
                         >
                           <span className="flex w-full items-center gap-1.5">
                             <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
-                            <span className="truncate">{row.name?.trim() || 'Untitled'}</span>
+                            <span className="truncate">{row.name?.trim() || t('common.untitled')}</span>
                           </span>
                           {railProps.length > 0 && (
                             <span className="flex h-[18px] items-center overflow-hidden">
@@ -801,13 +794,13 @@ const TimelineCanvas: React.FC<{
                 className="pointer-events-none absolute z-raised -translate-x-1/2 rounded-b-sm bg-primary px-1.5 py-0.5 text-xs font-medium leading-none text-primary-foreground"
                 style={{left: todayX, top: 0}}
               >
-                Today
+                {t('database.board.today')}
               </div>
             </div>
 
             <div ref={bodyRef} className="relative isolate" style={{height: bodyH}}>
               {/* Background: clicking empty canvas (no row lane) adds a new row here. */}
-              <div className="absolute inset-0" onClick={onCreateClick} title="Click to add a new item here" />
+              <div className="absolute inset-0" onClick={onCreateClick} title={t('database.views.addItem')} />
               {gridTicks.map((t) => (
                 <div key={t.key} className="pointer-events-none absolute top-0 h-full border-l border-border/25" style={{left: t.left}} />
               ))}
@@ -818,16 +811,16 @@ const TimelineCanvas: React.FC<{
                   style={{top: b.top, width: bodyW, height: BAND_H}}
                 />
               ))}
-              <div className="pointer-events-none absolute top-0 z-pane-overlay h-full w-0.5 -translate-x-1/2 bg-primary/70" style={{left: todayX}} title="Today" />
+              <div className="pointer-events-none absolute top-0 z-pane-overlay h-full w-0.5 -translate-x-1/2 bg-primary/70" style={{left: todayX}} title={t('database.board.today')} />
 
               {laid.length === 0 && (
                 <div className="pointer-events-none absolute inset-0 z-raised flex items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                  No rows have a date yet — click anywhere on the timeline to add one.
+                  {t('database.views.undated')}
                 </div>
               )}
 
               {laid.map((l) => {
-                const name = l.row.name?.trim() || 'Untitled';
+                const name = l.row.name?.trim() || t('common.untitled');
                 // Unscheduled row: an empty lane spanning the width — click anywhere
                 // on it to give this row a date (place its bar there).
                 if (!l.span) {
@@ -847,7 +840,7 @@ const TimelineCanvas: React.FC<{
                       style={{top: l.top + BAR_PAD, height: rowH - BAR_PAD * 2, width: bodyW}}
                     >
                       <span className="sticky left-2 rounded-sm border border-dashed border-border bg-background/70 px-2 py-0.5 text-xs text-muted-foreground transition-colors group-hover/lane:border-brand group-hover/lane:text-brand">
-                        Click to schedule
+                        {t('database.views.place')}
                       </span>
                     </button>
                   );
@@ -891,7 +884,7 @@ const TimelineCanvas: React.FC<{
                       borderLeft: `3px solid ${swatchColor(barToken(l.row))}`,
                       touchAction: 'none',
                     }}
-                    title={`${name} — drag to reschedule`}
+                    title={t('database.views.reschedule', {name})}
                   >
                     {canResize && (
                       <span
