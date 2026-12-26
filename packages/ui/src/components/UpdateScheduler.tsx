@@ -1,6 +1,6 @@
 import {useEffect, useRef} from 'react';
 import {UpdateAdvisoryHost} from '@/components/UpdateAdvisoryWarning';
-import {dismissToast, showToast} from '@/components/ui/toast';
+import {dismissToast, isToastOpen, showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 import {anyPageSavePending} from '@/lib/pageSaveStatus';
 import {
@@ -10,10 +10,15 @@ import {
 } from '@/lib/updatePreferences';
 import {
   isUpgradeInSettings,
+  isUpgrading,
   majorUpgrade,
   restartToUpgrade,
+  runSecurityUpdate,
   startMajorUpgrade,
   subscribeMajorUpgrade,
+  upgradeSettled,
+  UPGRADE_PROGRESS,
+  type MajorUpgrade,
 } from '@/lib/majorUpgrade';
 import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
@@ -25,6 +30,9 @@ import {
 } from '@/lib/updateScheduler';
 import {useConfirm} from '@/providers/ConfirmProvider';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
+
+/** The least time between two notices that an upgrade is waiting. */
+const REMIND_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The background update scheduler (desktop only — inert without
@@ -60,6 +68,7 @@ export default function UpdateScheduler() {
   // the runner's single-flight already covers that; this ref just keeps a
   // single mount from stacking ticks.
   const busyRef = useRef(false);
+  const remindRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!updates) return;
@@ -108,6 +117,7 @@ export default function UpdateScheduler() {
           console.debug('OpenBook: background update check failed:', result.error);
           return;
         }
+        await upgradeSettled();
 
         // An unacknowledged advisory owns the foreground decision. Do not race
         // its Update now / Snooze / Dismiss choices with a background install.
@@ -129,7 +139,10 @@ export default function UpdateScheduler() {
         });
 
         const major = action.announceMajor;
-        if (major !== null) {
+        const upgrade = majorUpgrade();
+        if (major !== null && upgrade?.phase === 'withdrawn' && upgrade.major === major) {
+          setAnnouncedMajor(major); // its notice already offers this one
+        } else if (major !== null && !isUpgrading(upgrade)) {
           setAnnouncedMajor(major);
           showToast({
             message: t('updates.majorAvailable', {major}),
@@ -141,7 +154,7 @@ export default function UpdateScheduler() {
         if (action.install !== null) {
           let staged: boolean;
           try {
-            staged = await runDownloadAndInstall(updates);
+            staged = await (action.install === 'security' ? runSecurityUpdate : runDownloadAndInstall)(updates);
           } catch (e) {
             console.debug('OpenBook: background update download failed:', e);
             return;
@@ -160,6 +173,7 @@ export default function UpdateScheduler() {
             durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
           });
         }
+        remindRef.current();
       } finally {
         busyRef.current = false;
       }
@@ -175,26 +189,47 @@ export default function UpdateScheduler() {
   useEffect(() => {
     if (!updates) return;
     let shown: number | null = null;
-    const show = (): void => {
+    let shownAt = 0;
+    let told: MajorUpgrade | null = null;
+    const show = (quietly = false): void => {
       if (shown !== null) dismissToast(shown);
       shown = null;
       const upgrade = majorUpgrade();
+      const news = upgrade !== told;
+      told = upgrade;
       if (!upgrade || isUpgradeInSettings()) return;
-      const {major, phase} = upgrade;
-      if (phase === 'ready') {
+      if (upgrade.phase === 'ready') {
+        shownAt = Date.now();
         shown = showToast({
-          message: t('updates.upgradeReady', {major}),
+          message: upgrade.unchecked ? t('updates.upgradeUnchecked') : t('updates.upgradeReady', {major: upgrade.major}),
           actionLabel: t('updates.restartConfirmAction'),
           onAction: restartToUpgrade,
+          durationMs: quietly ? undefined : Infinity,
+        });
+      } else if (isUpgrading(upgrade)) {
+        shown = showToast({message: t(UPGRADE_PROGRESS[upgrade.phase]!), durationMs: Infinity});
+      } else if (!news) {
+        // Settings has already said how it ended.
+      } else if (upgrade.phase === 'withdrawn') {
+        const {major} = upgrade;
+        shown = showToast({
+          message: t('updates.upgradeWithdrawn'),
+          ...(major !== null && {
+            actionLabel: t('updates.upgradeAction', {major}),
+            onAction: () => void startMajorUpgrade(updates, major, confirmRef.current),
+          }),
           durationMs: Infinity,
         });
-      } else if (phase === 'checking' || phase === 'downloading' || phase === 'installing') {
-        shown = showToast({message: t(`updates.${phase}`), durationMs: Infinity});
       } else {
-        showToast({message: t(phase === 'failed' ? 'updates.upgradeError' : 'updates.upgradeUnavailable')});
+        showToast({message: t(upgrade.phase === 'failed' ? 'updates.upgradeError' : 'updates.upgradeUnavailable')});
       }
     };
-    return subscribeMajorUpgrade(show);
+    // Closed, the notice comes back for a moment after a scheduled check.
+    remindRef.current = () => {
+      if (majorUpgrade()?.phase !== 'ready' || (shown !== null && isToastOpen(shown))) return;
+      if (Date.now() - shownAt >= REMIND_MS) show(true);
+    };
+    return subscribeMajorUpgrade(() => show());
   }, [updates]);
 
   return updates ? <UpdateAdvisoryHost updates={updates} /> : null;

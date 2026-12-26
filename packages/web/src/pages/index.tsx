@@ -167,6 +167,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       getAppVersion: async () => '1.69.1',
       checkForUpdate: async () => {
         count('__updateCheckCalls');
+        // `__updateOffline` makes a later check fail.
+        if (mode === 'error' || (window as unknown as {__updateOffline?: boolean}).__updateOffline) return {status: 'error', error: 'mock'};
         if (mode === 'available') return {status: 'update-available', latestVersion: '1.72.0', latestForCurrentMajor: '1.72.0'};
         if (mode === 'security')
           return {
@@ -185,7 +187,6 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
             // `__updateLatestMajor` stands in for one released since the notice.
             latestMajor: (window as unknown as {__updateLatestMajor?: string}).__updateLatestMajor ?? '2.3.0',
           };
-        if (mode === 'error') return {status: 'error', error: 'mock'};
         return {status: 'up-to-date'};
       },
       // Install/relaunch are inert in the browser preview — there's no Tauri

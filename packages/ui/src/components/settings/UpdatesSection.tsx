@@ -19,16 +19,18 @@ import {
   isUpgrading,
   majorUpgrade,
   restartToUpgrade,
+  runSecurityUpdate,
   showUpgradeInSettings,
   startMajorUpgrade,
   subscribeMajorUpgrade,
-  type MajorUpgrade,
+  UPGRADE_PROGRESS,
 } from '@/lib/majorUpgrade';
 import {runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
 import {semverMajor} from '@/lib/updateCheck';
 import {UPGRADE_ROW} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
+import type {TKey} from '@/i18n';
 
 /** Compact relative time ("just now", "5m ago", "2h ago", "3d ago"). */
 function relativeWhen(t: ReturnType<typeof useTranslation>['t'], ms: number): string {
@@ -155,7 +157,7 @@ export function UpdatesSection() {
     setInstallNote(null);
     setInstallPhase('downloading');
     try {
-      const staged = await runDownloadAndInstall(updates);
+      const staged = await (result?.security?.updateAvailable ? runSecurityUpdate : runDownloadAndInstall)(updates);
       if (!staged) {
         // The pinned manifest had nothing to stage (its 204 path) even though
         // the informational check found a newer version — e.g. no signed build
@@ -184,7 +186,7 @@ export function UpdatesSection() {
       setInstallError(t('updates.installError'));
       setInstallPhase(null);
     }
-  }, [updates, installPhase, confirm, t]);
+  }, [updates, installPhase, result, confirm, t]);
 
   if (!updates) return null;
 
@@ -220,23 +222,27 @@ export function UpdatesSection() {
 
   const upgrading = isUpgrading(upgrade);
   const upgradeReady = upgrade?.phase === 'ready';
-  const upgradeMajor = upgradeReady ? upgrade.major : newerMajor;
+  // Once downloaded it is no longer just available, also while Restart checks it again.
+  const downloaded = upgradeReady || upgrade?.phase === 'rechecking';
+  const upgradeMajor = downloaded ? upgrade.major : newerMajor;
+  const upgradeProgress = upgrade && UPGRADE_PROGRESS[upgrade.phase];
+  // A security fix doesn't wait for an upgrade, unless that is being installed.
+  const updateBlocked = upgrading && !(result?.security?.updateAvailable && upgrade?.phase !== 'installing');
 
-  const installButton = (kind: 'update' | 'upgrade', label: string, phase: MajorUpgrade['phase'] | null | undefined, onClick: () => void) => {
-    const busy = phase === 'checking' || phase === 'downloading' || phase === 'installing';
-    const Icon = busy ? Loader2 : upgradeReady && kind === 'upgrade' ? RefreshCw : Download;
+  const installButton = (kind: 'update' | 'upgrade', label: string, progress: TKey | null | undefined, onClick: () => void) => {
+    const Icon = progress ? Loader2 : upgradeReady && kind === 'upgrade' ? RefreshCw : Download;
     return (
       <Button
         variant={kind === 'upgrade' ? 'secondary' : undefined}
         size="sm"
         onClick={onClick}
-        disabled={installPhase !== null || (upgrading && !(upgradeReady && kind === 'upgrade'))}
-        aria-busy={busy}
+        disabled={installPhase !== null || (kind === 'upgrade' ? upgrading && !upgradeReady : updateBlocked)}
+        aria-busy={!!progress}
         className="shrink-0"
         data-testid={kind === 'update' ? 'install-update' : 'install-major-upgrade'}
       >
-        <Icon className={cn('h-3.5 w-3.5', busy && 'animate-spin')} aria-hidden />
-        {busy ? t(`updates.${phase}`) : label}
+        <Icon className={cn('h-3.5 w-3.5', progress && 'animate-spin')} aria-hidden />
+        {progress ? t(progress) : label}
       </Button>
     );
   };
@@ -284,7 +290,7 @@ export function UpdatesSection() {
         {/* One-click download+install+relaunch, offered only once a check has
             found something to install. Primary tone so it reads as the action
             to take when an update is waiting. */}
-        {result?.status === 'update-available' && installButton('update', t('updates.installAction'), installPhase, () => void install())}
+        {result?.status === 'update-available' && installButton('update', t('updates.installAction'), installPhase && UPGRADE_PROGRESS[installPhase], () => void install())}
         {/* Always mounted so the live region exists before its first
             announcement — a region inserted with its content is often skipped. */}
         <span
@@ -306,15 +312,15 @@ export function UpdatesSection() {
         <div className={UPGRADE_ROW}>
           <div className="flex min-w-0 flex-col gap-0.5" aria-live="polite">
             <p data-testid="major-available" className="text-sm font-medium text-foreground">
-              {t(upgradeReady ? 'updates.upgradeReady' : 'updates.majorAvailable', {major: upgradeMajor})}
+              {t(downloaded ? 'updates.upgradeReady' : 'updates.majorAvailable', {major: upgradeMajor})}
             </p>
             <p data-testid="upgrade-hint" className="text-xs text-muted-foreground">
-              {t(upgradeReady ? 'updates.upgradeRestart' : 'updates.upgradeHint')}
+              {t(upgradeReady && upgrade.unchecked ? 'updates.upgradeUnchecked' : downloaded ? 'updates.upgradeRestart' : 'updates.upgradeHint')}
             </p>
           </div>
           {upgradeReady
             ? installButton('upgrade', t('updates.restartConfirmAction'), null, restartToUpgrade)
-            : installButton('upgrade', t('updates.upgradeAction', {major: upgradeMajor}), upgrade?.phase, () => {
+            : installButton('upgrade', t('updates.upgradeAction', {major: upgradeMajor}), upgradeProgress, () => {
               setInstallError(null);
               setInstallNote(null);
               void startMajorUpgrade(updates, upgradeMajor, confirm);
@@ -328,9 +334,9 @@ export function UpdatesSection() {
         </p>
       )}
 
-      {(installNote || upgrade?.phase === 'unavailable') && (
+      {(installNote || upgrade?.phase === 'unavailable' || upgrade?.phase === 'withdrawn') && (
         <p role="status" data-testid="install-note" className="text-sm text-muted-foreground">
-          {installNote ?? t('updates.upgradeUnavailable')}
+          {installNote ?? t(upgrade?.phase === 'withdrawn' ? 'updates.upgradeWithdrawn' : 'updates.upgradeUnavailable')}
         </p>
       )}
 

@@ -107,7 +107,7 @@ export async function runDownloadAndInstall(updates: UpdatesPlatform, upgrade?: 
 
 // An installer can quit the app itself (Windows). Check after the potentially
 // long download, before installation. Cancellation is distinct from a 204.
-class UpgradeCancelled extends Error {}
+export class UpgradeCancelled extends Error {}
 
 let upgradeActive = false;
 
@@ -116,10 +116,13 @@ let upgradeActive = false;
 interface UpgradeSteps {
   /** The major is settled and its download begins. */
   downloading: (major: number) => void;
-  /** The download is ready; settles once they choose to restart. */
+  /** The download is ready; settles once they choose to restart. Rejects with
+   *  {@link UpgradeCancelled} to drop it. */
   ask: () => Promise<void>;
   /** They chose, and nothing unsaved is in the way. */
   agreed: () => void;
+  /** The new version has replaced the old one on disk; only a restart is left. */
+  installed: () => void;
 }
 
 export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, confirm: ReturnType<typeof useConfirm>, steps?: UpgradeSteps) {
@@ -177,7 +180,10 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
     steps?.downloading(major);
     const staged = await runDownloadAndInstall(updates, {major, beforeInstall: agreeToRestart});
     // On macOS and Linux the editor stays live during bundle replacement.
-    if (staged) await agreeToRestart();
+    if (staged) {
+      steps?.installed();
+      await agreeToRestart();
+    }
     return staged;
   } catch (error) {
     if (error instanceof UpgradeCancelled) return null;
@@ -189,6 +195,7 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
 
 /** Test-only: forget any in-flight promises (isolate unit tests). */
 export function resetUpdateRunnerForTests(): void {
+  upgradeActive = false;
   checkInFlight = null;
   stagedMajor = undefined;
   installInFlight = null;

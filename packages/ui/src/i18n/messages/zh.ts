@@ -50,6 +50,8 @@ export const zh: PartialMessages = {
       upgradeReady: 'OpenBook {major} 已准备就绪',
       upgradeRestart: '重启即可完成升级。',
       upgradeError: '升级失败，请重试。',
+      upgradeUnchecked: '无法确认此升级是否仍然可用。请检查网络连接，然后重启。',
+      upgradeWithdrawn: '你下载的版本已不再提供，因此未安装。',
       upgradeUnavailable: '此升级暂不可用，请稍后重试。',
       majorAvailable: 'OpenBook {major}.x 已发布',
       restartConfirmTitle: '立即重启？',

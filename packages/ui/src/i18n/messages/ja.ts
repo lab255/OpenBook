@@ -50,6 +50,8 @@ export const ja: PartialMessages = {
       upgradeReady: 'OpenBook {major} の準備ができました',
       upgradeRestart: '再起動するとアップグレードが完了します。',
       upgradeError: 'アップグレードできませんでした。もう一度お試しください。',
+      upgradeUnchecked: 'このアップグレードがまだ提供されているか確認できませんでした。接続を確認してから再起動してください。',
+      upgradeWithdrawn: 'ダウンロードしたバージョンは提供が終了したため、インストールしませんでした。',
       upgradeUnavailable: 'このアップグレードはまだ利用できません。後でもう一度お試しください。',
       majorAvailable: 'OpenBook {major}.x を利用できます',
       restartConfirmTitle: '今すぐ再起動しますか？',

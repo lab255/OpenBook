@@ -84,6 +84,9 @@ export function dismissToast(id: number): void {
   }, exitFallbackMs(spring.moderate));
 }
 
+/** Whether it is still up, rather than closed or timed out. */
+export const isToastOpen = (id: number): boolean => items.some((item) => item.id === id && !item.leaving);
+
 const arm = (item: ToastItem): void => {
   // Persistent toast: no timer at all (setTimeout would coerce Infinity to 0
   // and dismiss immediately). Dismissal is the close button or the action.
@@ -134,8 +137,9 @@ function Toast({item}: {item: ToastItem}) {
       style={item.leaving ? {animationDuration: `${spring.moderate.exit.duration}s`} : undefined}
     >
       <div className={TOAST_BODY}>
-        {/* The least width before the action moves below; a short message needs less. */}
-        <span className="flex-1 pr-2" style={{minWidth: `min(8rem, ${item.message.length / 2}em)`}}>{item.message}</span>
+        {/* The least width before the action moves below: 8rem, or enough for two lines.
+            A short message needs less. */}
+        <span className="flex-1 pr-2" style={{minWidth: `min(100%, max(${item.message.length / 4}em, min(8rem, ${item.message.length / 2}em)))`}}>{item.message}</span>
         {item.actionLabel && (
           <Button
             variant="outline"

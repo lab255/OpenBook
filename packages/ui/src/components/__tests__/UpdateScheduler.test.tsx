@@ -15,7 +15,7 @@ import {showToast} from '../ui/toast';
 
 // The scheduler's observable output is toasts; mock the singleton so tests
 // assert calls instead of DOM (ToastHost isn't mounted here).
-vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1), dismissToast: vi.fn()}));
+vi.mock('@/components/ui/toast', () => ({showToast: vi.fn(() => 1), dismissToast: vi.fn(), isToastOpen: vi.fn(() => false)}));
 
 const showToastMock = vi.mocked(showToast);
 

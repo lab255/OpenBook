@@ -1806,12 +1806,14 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnavailable' | 'upgradeError', string> : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeUnavailable' | 'upgradeError', string> : {
       upgradeAction: 'Upgrade to OpenBook {major}',
       upgradeNewer: 'It’s newer than OpenBook {major}, the version you chose. Upgrade to it instead?',
       upgradeHint: 'Upgrading restarts the app. It’s a good idea to back up first.',
       upgradeReady: 'OpenBook {major} is ready',
       upgradeRestart: 'Restart to finish the upgrade.',
+      upgradeUnchecked: 'Couldn’t check that this upgrade is still offered. Check your connection, then restart.',
+      upgradeWithdrawn: 'The version you downloaded is no longer offered, so it wasn’t installed.',
       upgradeUnavailable: 'This upgrade isn’t available yet. Try again later.',
       upgradeError: 'Couldn’t upgrade OpenBook. Try again.',
     }),
