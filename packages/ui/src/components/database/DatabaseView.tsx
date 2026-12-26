@@ -645,12 +645,12 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   return (
     <div>
       {selected.size > 0 && (
-        <div className="mb-2 flex items-center gap-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm">
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm">
           <span className="font-medium">{selected.size} selected</span>
           {bulkSetProps.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
+                <button className="ob-compact flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
                   Set property <ChevronDown className="h-3.5 w-3.5" />
                 </button>
               </DropdownMenuTrigger>
@@ -674,13 +674,13 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <button onClick={bulkDuplicate} className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
+          <button onClick={bulkDuplicate} className="ob-compact flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
             <Copy className="h-3.5 w-3.5" /> Duplicate
           </button>
-          <button onClick={bulkDelete} className="flex items-center gap-1 text-destructive transition-colors hover:text-destructive/80">
+          <button onClick={bulkDelete} className="ob-compact flex items-center gap-1 text-destructive transition-colors hover:text-destructive/80">
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
-          <button onClick={() => setSelected(new Set())} className="text-muted-foreground transition-colors hover:text-foreground">
+          <button onClick={() => setSelected(new Set())} className="ob-compact text-muted-foreground transition-colors hover:text-foreground">
             Clear
           </button>
         </div>

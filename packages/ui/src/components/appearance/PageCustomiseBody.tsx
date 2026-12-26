@@ -5,6 +5,7 @@ import {useHud, useNavigation, useTheme, useTranslation} from '@/providers';
 import {useOptionalData} from '@/data/DataProvider';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {cn} from '@/lib/utils';
+import {PANE_CHOICES, PANE_TILE, PANE_TILE_NAME} from '@/screens/page-app-classes';
 import {Switch} from '@/components/ui/switch';
 import {Select} from '@/components/ui/select';
 import {usePageFullWidth, writePageFullWidth} from '@/lib/pageFullWidth';
@@ -129,6 +130,7 @@ function TypefacePicker({label, value, onChange}: {label: string; value: string 
     <div className="flex flex-col gap-1.5">
       <Segmented
         native // A command can open this pane at once, and a control must not change under the pointer.
+        className={PANE_CHOICES}
         label={label}
         options={options}
         value={selected}
@@ -173,10 +175,10 @@ function PresetPicker({pageId, scheme}: {pageId: string; scheme: 'light' | 'dark
             key={preset.id}
             type="button"
             onClick={() => apply(preset)}
-            className="flex cursor-pointer flex-col gap-1.5 rounded-md border border-border p-1.5 text-xs transition-colors hover:bg-hover"
+            className={cn('flex cursor-pointer flex-col gap-1.5 rounded-md border border-border p-1.5 text-xs transition-colors hover:bg-hover', PANE_TILE)}
           >
             <span className="h-8 w-full rounded-[4px]" style={{background: wash}} aria-hidden />
-            <span className="flex items-center gap-1.5">
+            <span className={cn('flex items-center gap-1.5', PANE_TILE_NAME)}>
               <span className="h-3 w-3 shrink-0 rounded-full border border-border" style={{backgroundColor: `hsl(${swatch})`}} aria-hidden />
               <span className="truncate">{t(preset.labelKey as Parameters<typeof t>[0])}</span>
             </span>

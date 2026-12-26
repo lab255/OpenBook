@@ -67,7 +67,7 @@ export default function OnboardingNudge() {
         aria-label={t('account.nudge.dismiss')}
         title={t('account.nudge.dismiss')}
         onClick={dismiss}
-        className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+        className="ob-compact absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
         <XMarkIcon className="h-3.5 w-3.5" />
       </button>

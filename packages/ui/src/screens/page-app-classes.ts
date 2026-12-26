@@ -70,5 +70,26 @@ export const TOOLBAR = {
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
 
+/** In a narrow window the side pane covers the page instead of squeezing it. The page keeps its
+ *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */
+export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible';
+export const PANE_COVERS =
+  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden!';
+export const PANE_DIVIDER = 'max-md:hidden';
+/** Long names, as in German, fit whole on the smallest phone. */
+export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
+export const PANE_TILE = 'max-sm:px-1';
+export const PANE_TILE_NAME = 'max-sm:gap-1';
+
+/** Below the width that docks the sidebar, its lists share one scroll area, so a short
+ *  screen isn't split between three. Wider sidebars keep the page tree's own. */
+export const SIDEBAR_SCROLL = 'max-md:min-h-0 max-md:flex-1 max-md:overflow-y-auto md:contents';
+export const SIDEBAR_SHELF = 'max-md:max-h-none max-md:overflow-visible max-md:pb-0';
+export const SIDEBAR_PAGES = 'max-md:overflow-visible max-md:border-t-0';
+export const SIDEBAR_TREE = 'max-md:h-auto!';
+/** Touch has no hover to reveal the star, and unseen it would still take taps. A long press
+ *  offers the same action. */
+export const FAVORITE_REMOVE = 'pointer-coarse:hidden';
+
 /** Settings: on a phone the upgrade button has a row of its own, whatever its label. */
 export const UPGRADE_ROW = 'flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4';
