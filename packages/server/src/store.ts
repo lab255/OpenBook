@@ -2404,10 +2404,11 @@ export class PageStore {
       const exists = await tx.query('SELECT id FROM databases WHERE id = $1', [d.id]);
       if (!exists.length && d.pageId) newHosts.push(d.pageId);
       await tx.query(
-        `INSERT INTO databases (id, page_id, name, schema, updated_at)
-         VALUES ($1, $2, $3, $4::jsonb, now())
+        `INSERT INTO databases (id, page_id, name, schema, updated_at, rev)
+         VALUES ($1, $2, $3, $4::jsonb, now(), $5)
          ON CONFLICT (id) DO UPDATE SET page_id = EXCLUDED.page_id, name = EXCLUDED.name, schema = EXCLUDED.schema, updated_at = now()`,
-        [d.id, d.pageId, d.name, JSON.stringify(d.schema)],
+        [d.id, d.pageId, d.name, JSON.stringify(d.schema),
+          d.rev && Number.isSafeInteger(d.rev) && d.rev > 0 && d.rev < Number.MAX_SAFE_INTEGER ? d.rev + 1 : 2],
       );
     }
     for (const p of pages) {
@@ -3959,23 +3960,26 @@ export class PageStore {
       }
       // Hold the same lock as form publication across comparison, revision
       // increment and capability cleanup, including when the patch is a no-op.
-      const [prior] = await tx.query<DatabaseRowRecord>(
-        'SELECT id, page_id, name, schema, created_at, updated_at, rev FROM databases WHERE id = $1 FOR UPDATE',
-        [id],
+      const values = [id, patch.name !== undefined, patch.name ?? null, patch.schema === undefined ? null : JSON.stringify(patch.schema)];
+      const [prior] = await tx.query<DatabaseRowRecord & {unchanged: boolean}>(
+        `SELECT id, page_id, name, schema, created_at, updated_at, rev,
+                (NOT $2 OR name IS NOT DISTINCT FROM $3) AND
+                schema IS NOT DISTINCT FROM COALESCE($4::jsonb, schema) AS unchanged
+           FROM databases WHERE id = $1 FOR UPDATE`,
+        values,
       );
       if (!prior) return null;
+      if (prior.unchanged) return databaseFromRow(prior);
       if (expectedRev !== undefined && expectedRev !== Number(prior.rev)) {
         throw new DatabaseRevisionConflictError(databaseFromRow(prior), expectedRev);
       }
       const rows = await tx.query<DatabaseRowRecord>(
         `UPDATE databases
-            SET name = COALESCE($2, name), schema = COALESCE($3::jsonb, schema), updated_at = now()
-          WHERE id = $1 AND (name IS DISTINCT FROM COALESCE($2, name)
-                         OR schema IS DISTINCT FROM COALESCE($3::jsonb, schema))
+            SET name = CASE WHEN $2 THEN $3 ELSE name END, schema = COALESCE($4::jsonb, schema), updated_at = now()
+          WHERE id = $1
           RETURNING id, page_id, name, schema, created_at, updated_at, rev`,
-        [id, patch.name ?? null, patch.schema === undefined ? null : JSON.stringify(patch.schema)],
+        values,
       );
-      if (!rows.length) return databaseFromRow(prior);
 
       // F-4: publication state is separate from the schema, but deleting a form
       // view (or retyping it away from `form`) revokes that view's capability in

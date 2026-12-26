@@ -39,5 +39,20 @@ export async function databaseRevisionRace(first: Db, second: Db) {
   expect(await store.getDatabaseFormCapabilityHash(db.id, 'form')).toBe('published');
   expect(await remote.getDatabase(db.id)).toEqual(current);
   expect(await remote.updateDatabase(db.id, {expectedRev: 2, schema: current!.schema})).toEqual(current);
+  expect(await remote.updateDatabase(db.id, {expectedRev: 1, schema: current!.schema})).toEqual(current);
   expect((await remote.updateDatabase(db.id, {name: 'Legacy'})).rev).toBe(3);
+  const cleared = await remote.updateDatabase(db.id, {expectedRev: 3, name: null});
+  expect(cleared).toMatchObject({name: null, rev: 4});
+
+  // A restored ID must not accept a token from before the purge, even
+  // when the backup predates revision support or the final local edit.
+  for (const rev of [7, undefined]) {
+    const prior = await store.getDatabase(db.id);
+    await store.deletePage(page.id);
+    expect(await store.purgePage(page.id)).toBe(true);
+    await store.importBundle({mode: 'overwrite', pages: [page], databases: [{...db, rev, name: rev ? 'Recent' : 'Legacy'}]});
+    const restored = await store.getDatabase(db.id);
+    expect(restored!.rev).toBeGreaterThan(Math.max(prior!.rev!, rev ?? 0));
+    await expect(local.updateDatabase(db.id, {expectedRev: prior!.rev, name: 'Late'})).rejects.toMatchObject({status: 409});
+  }
 }
