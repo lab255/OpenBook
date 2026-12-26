@@ -9,7 +9,7 @@ import {
   type StoredDatabase,
 } from '@book.dev/sdk';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
-import {SAVE_FLUSH_TIMEOUT_MS} from '@/lib/saveDeadline';
+import {SCHEMA_SAVE_TIMEOUT_MS} from '../saveDatabaseSchema';
 import {anyPageSavePending, pageSaveStatus, setPageSaveStatus} from '@/lib/pageSaveStatus';
 import {useDatabase} from '../useDatabase';
 
@@ -179,6 +179,69 @@ describe('property groups across open row and table panels', () => {
     expect(pageSaveStatus('host')).toBe('saved');
   });
 
+  it('keeps a healthy five-second save in progress until it succeeds', async () => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce((_id, patch) => new Promise((resolve) => {
+        setTimeout(() => resolve({...database, ...patch}), 5000);
+      }));
+      await act(async () => {
+        const save = result.current.addPropertyGroup('Details');
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(pageSaveStatus('page-1')).toBe('saving');
+        await vi.advanceTimersByTimeAsync(1);
+        await save;
+      });
+      expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+      expect(pageSaveStatus('page-1')).toBe('saved');
+      expect(client.getDatabase).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['absent', 'offline', 'stalled'])('checks an unanswered save before rollback (%s)', async (verification) => {
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      client.getDatabase.mockResolvedValueOnce(database);
+      if (verification === 'offline') client.getDatabase.mockRejectedValueOnce(new Error('offline'));
+      if (verification === 'stalled') client.getDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      await act(async () => {
+        const save = result.current.addPropertyGroup('Details');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        if (verification === 'stalled') await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(client.getDatabase).toHaveBeenCalledTimes(3);
+      expect(pageSaveStatus('page-1')).toBe('save failed');
+      if (verification === 'absent') expect(result.current.database).toEqual(database);
+      else expect(result.current.database?.schema.propertyGroups?.[0].name).toBe('Details');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes without waiting for a pending schema save', async () => {
+    const {result, unmount} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      let save!: Promise<string | undefined>;
+      await act(async () => { save = result.current.addPropertyGroup('Details'); });
+      expect(pageSaveStatus('page-1')).toBe('saving');
+      unmount();
+      expect(anyPageSavePending()).toBe(false);
+      await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+      await save;
+      expect(pageSaveStatus('page-1')).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('releases a stalled write and reads the late commit before applying the queued edit', async () => {
     const {result} = await loadDatabase();
     vi.useFakeTimers();
@@ -198,16 +261,17 @@ describe('property groups across open row and table panels', () => {
       await act(async () => {
         const first = result.current.addPropertyGroup('Details');
         const second = result.current.renameView(pinnedView.id, 'Later');
-        await vi.advanceTimersByTimeAsync(SAVE_FLUSH_TIMEOUT_MS - 1);
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS - 1);
         expect(client.updateDatabase).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
         expect(client.updateDatabase).toHaveBeenCalledTimes(2);
         await Promise.all([first, second]);
       });
+      expect(client.getDatabase).toHaveBeenCalledTimes(4); // load, preflight, verification, queued preflight
       expect(stored.schema.propertyGroups?.[0].name).toBe('Details');
       expect(stored.schema.views[0].name).toBe('Later');
       expect(result.current.database).toEqual(stored);
-      expect(pageSaveStatus('page-1')).toBe('save failed');
+      expect(pageSaveStatus('page-1')).toBe('saved');
     } finally {
       vi.useRealTimers();
     }

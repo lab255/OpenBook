@@ -1,5 +1,31 @@
-import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from '@/lib/saveDeadline';
+import {waitForSave} from '@/lib/saveDeadline';
 import {encodeVisiblePropertyIds, explicitPropertyIds, type DataClient, type DatabaseSchema, type StoredDatabase} from '@book.dev/sdk';
+
+// Independent of the short best-effort flush used when leaving a page.
+export const SCHEMA_SAVE_TIMEOUT_MS = 15_000;
+
+// Compare only what we sent that differed from the preflight read. Another
+// panel may have changed unrelated fields before the verification GET.
+function editPresent(before: unknown, sent: unknown, actual: unknown): boolean {
+  if (before === sent || sent === actual) return true;
+  if (!sent || typeof sent !== 'object' || !actual || typeof actual !== 'object') return false;
+  if (Array.isArray(sent)) {
+    if (!Array.isArray(actual)) return false;
+    const prior = Array.isArray(before) ? before : [];
+    if (sent.every((item) => typeof item?.id === 'string') && prior.every((item) => typeof item?.id === 'string')) {
+      const old = new Map(prior.map((item) => [item.id, item]));
+      const current = new Map(actual.map((item) => [item?.id, item]));
+      const ids = new Set(sent.map((item) => item.id));
+      if (prior.some((item) => !ids.has(item.id) && current.has(item.id))) return false;
+      const ordered = actual.filter((item) => ids.has(item?.id));
+      return sent.every((item, i) => item.id === ordered[i]?.id && editPresent(old.get(item.id), item, current.get(item.id)));
+    }
+    return sent.length === actual.length && sent.every((item, i) => editPresent(undefined, item, actual[i]));
+  }
+  const old = (before ?? {}) as Record<string, unknown>;
+  return Object.keys({...old, ...sent}).every((key) =>
+    editPresent(old[key], (sent as Record<string, unknown>)[key], (actual as Record<string, unknown>)[key]));
+}
 
 // The row stream doesn't carry schema changes. Replay the fields this panel
 // actually edited over the current record, including explicit clears.
@@ -75,6 +101,8 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
   const previous = queue.get(id);
   let rollback: StoredDatabase | undefined;
   let expired = false;
+  let submitted: DatabaseSchema | undefined;
+  let unverified = false;
   const write = async (prior?: StoredDatabase) => {
     rollback = prior;
     // A timed-out PATCH may have landed. Always read again, including
@@ -120,16 +148,26 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
       if (anchor) schema.properties = schema.properties.map((p) =>
         p.id === insertion.propertyId ? {...p, groupId: anchor.groupId} : p);
     }
+    submitted = schema;
     return client.updateDatabase(id, {schema});
   };
   const run = async (prior?: StoredDatabase) => {
-    const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS;
     const work = write(prior);
-    if (!await waitForSave(work, deadline)) {
-      expired = true;
-      throw new Error('Database save timed out');
+    if (await waitForSave(work, Date.now() + SCHEMA_SAVE_TIMEOUT_MS)) return work;
+    expired = true;
+    // Neither database transport supports cancellation. A missing PATCH
+    // response can mean a successful commit, so verify before rolling back.
+    unverified = true;
+    const read = client.getDatabase(id);
+    if (await waitForSave(read, Date.now() + SCHEMA_SAVE_TIMEOUT_MS)) {
+      const stored = await read;
+      if (stored) {
+        if (submitted && editPresent(rollback?.schema, submitted, stored.schema)) return stored;
+        rollback = stored;
+        unverified = false;
+      }
     }
-    return work;
+    throw new Error('Database save timed out');
   };
   const task = previous ? previous.then(run, () => run()) : run();
   queue.set(id, task);
@@ -139,7 +177,7 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(updated, id));
     return updated;
   } catch (error) {
-    if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
+    if (!unverified && queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
     throw error;
   } finally {
     if (queue.get(id) === task) queue.delete(id);
