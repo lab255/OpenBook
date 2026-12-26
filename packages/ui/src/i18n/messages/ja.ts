@@ -1945,6 +1945,26 @@ export const ja: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      plugin: {
+        unknown: '未対応のブロック「{type}」',
+        requires: 'プラグイン「{name}」が必要です',
+        signed: '提供元の署名あり',
+        first: '公式',
+        notarised: '{name} による公証済み',
+        unreviewed: 'ストア未審査です。自分のライブコードと同じ権限で実行されます。',
+        installing: 'インストール中…',
+        install: 'インストール',
+        now: '今すぐインストール',
+        verifying: '検証中…',
+        verify: '検証してインストール',
+        open: 'OpenBook で開いてインストール',
+        missing: 'プラグインを利用できません',
+        checking: 'ストアを確認中…',
+        publisher: '提供元：{name}',
+        store: '配信元：{name}',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       canvas: {
         canvasProperties: 'キャンバスの設定',
         back: '戻る',

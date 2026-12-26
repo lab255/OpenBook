@@ -1942,6 +1942,26 @@ export const zh: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      plugin: {
+        unknown: '不支持的块“{type}”',
+        requires: '需要 {name} 插件',
+        signed: '发布者已签名',
+        first: '第一方',
+        notarised: '已由 {name} 公证',
+        unreviewed: '未经商店审查，运行时拥有与你自己的实时代码相同的权限',
+        installing: '正在安装…',
+        install: '安装',
+        now: '立即安装',
+        verifying: '正在验证…',
+        verify: '验证并安装',
+        open: '在 OpenBook 中打开以安装',
+        missing: '插件不可用',
+        checking: '正在检查商店…',
+        publisher: '作者：{name}',
+        store: '来自 {name}',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       canvas: {
         canvasProperties: '画布属性',
         back: '返回',

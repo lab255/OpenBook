@@ -1867,6 +1867,43 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {plugin: {
+      unknown: string;
+      requires: string;
+      signed: string;
+      first: string;
+      notarised: string;
+      unreviewed: string;
+      installing: string;
+      install: string;
+      now: string;
+      verifying: string;
+      verify: string;
+      open: string;
+      missing: string;
+      checking: string;
+      publisher: string;
+      store: string;
+    }} : {
+      plugin: {
+        unknown: 'Unsupported block “{type}”',
+        requires: 'Requires the {name} plugin',
+        signed: 'Publisher-signed',
+        first: 'First-party',
+        notarised: 'Notarised by {name}',
+        unreviewed: 'Not reviewed by the store — it runs with the same access as your own live code',
+        installing: 'Installing…',
+        install: 'Install',
+        now: 'Install now',
+        verifying: 'Verifying…',
+        verify: 'Verify & install',
+        open: 'Open in OpenBook to install',
+        missing: 'Plugin not available',
+        checking: 'Checking your stores…',
+        publisher: 'by {name}',
+        store: 'via {name}',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {canvas: {
       canvasProperties: string;
       back: string;

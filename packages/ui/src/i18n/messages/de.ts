@@ -1946,6 +1946,26 @@ export const de: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      plugin: {
+        unknown: 'Nicht unterstützter Block „{type}“',
+        requires: 'Benötigt das Plugin {name}',
+        signed: 'Vom Anbieter signiert',
+        first: 'Vom Store selbst',
+        notarised: 'Beglaubigt von {name}',
+        unreviewed: 'Vom Store nicht geprüft. Das Plugin hat dieselben Zugriffsrechte wie dein eigener Live-Code.',
+        installing: 'Wird installiert…',
+        install: 'Installieren',
+        now: 'Jetzt installieren',
+        verifying: 'Wird geprüft…',
+        verify: 'Prüfen und installieren',
+        open: 'Zum Installieren in OpenBook öffnen',
+        missing: 'Plugin nicht verfügbar',
+        checking: 'Stores werden geprüft…',
+        publisher: 'von {name}',
+        store: 'über {name}',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       canvas: {
         canvasProperties: 'Zeichenflächeneinstellungen',
         back: 'Zurück',
