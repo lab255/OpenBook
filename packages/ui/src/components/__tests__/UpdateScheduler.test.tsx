@@ -101,6 +101,14 @@ afterEach(() => {
 });
 
 describe('UpdateScheduler host', () => {
+  it('leaves the shared check time untouched when another window owns the scheduler', async () => {
+    const platform = makePlatform(PLAIN_UPDATE);
+    mount({...platform, backgroundChecks: false});
+    await flush();
+    expect(platform.check).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).toBeNull();
+  });
+
   it('runs a launch check when never attempted and installs + toasts a plain update', async () => {
     const platform = makePlatform(PLAIN_UPDATE);
     mount(platform);

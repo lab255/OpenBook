@@ -17,6 +17,7 @@
  */
 
 import {getVersion} from '@tauri-apps/api/app';
+import {getCurrentWindow} from '@tauri-apps/api/window';
 import {invoke} from '@tauri-apps/api/core';
 import {check} from '@tauri-apps/plugin-updater';
 import {relaunch} from '@tauri-apps/plugin-process';
@@ -62,6 +63,10 @@ async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): P
 /** `Required`: this app always checks the exact build before it installs an upgrade. */
 export function createDesktopUpdates(): Required<UpdatesPlatform> {
   return {
+    // The cadence timestamp is shared across windows. Only the Mac writer
+    // can complete a marked install, and the mark arrives after the check.
+    backgroundChecks: typeof window === 'undefined' || !('__OPENBOOK_MAC_BRIDGE__' in window)
+      || getCurrentWindow().label === 'main',
     getAppVersion: () => getVersion(),
 
     // Never rejects: any failure to assemble params or reach the account
@@ -88,6 +93,10 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
         // For major upgrades beforeInstall waits for Restart and pending edits.
         const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'
           && (await invoke<UpdateTarget>('update_target')).target === 'darwin';
+        if (handoff && getCurrentWindow().label !== 'main') {
+          await invoke('focus_update_window').catch(() => undefined);
+          throw new Error('OPENBOOK_UPDATE_IN_MAIN');
+        }
         if (upgrade || handoff) {
           await update.download();
           await upgrade?.beforeInstall(update.version);

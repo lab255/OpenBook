@@ -25,7 +25,7 @@ import {
   subscribeMajorUpgrade,
   UPGRADE_PROGRESS,
 } from '@/lib/majorUpgrade';
-import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {installErrorKey, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
 import {semverMajor} from '@/lib/updateCheck';
 import {UPGRADE_ROW} from '@/screens/page-app-classes';
@@ -183,7 +183,7 @@ export function UpdatesSection() {
       await updates.relaunch(); // on desktop the process ends here
     } catch (e) {
       console.error('OpenBook: update install failed:', e);
-      setInstallError(t(isSettingsSaveError(e) ? 'updates.settingsSaveError' : 'updates.installError'));
+      setInstallError(t(installErrorKey(e)));
       setInstallPhase(null);
     }
   }, [updates, installPhase, result, confirm, t]);
@@ -224,7 +224,7 @@ export function UpdatesSection() {
   const upgradeReady = upgrade?.phase === 'ready';
   // Once downloaded it is no longer just available, also while Restart checks it again.
   const downloaded = upgradeReady || upgrade?.phase === 'rechecking';
-  const settingsFailed = upgrade?.phase === 'failed' && upgrade.settingsFailed;
+  const settingsFailed = upgrade?.phase === 'failed' && upgrade.reason === 'updates.settingsSaveError';
   const upgradeMajor = downloaded || settingsFailed ? upgrade.major : newerMajor;
   const upgradeProgress = upgrade && UPGRADE_PROGRESS[upgrade.phase];
   // A security fix doesn't wait for an upgrade, unless that is being installed.
@@ -331,7 +331,7 @@ export function UpdatesSection() {
 
       {(installError || upgrade?.phase === 'failed') && (
         <p role="alert" data-testid="install-error" className="text-sm text-destructive">
-          {installError ?? t(settingsFailed ? 'updates.settingsSaveError' : 'updates.upgradeError')}
+          {installError ?? t(upgrade?.phase === 'failed' && upgrade.reason !== 'updates.installError' ? upgrade.reason : 'updates.upgradeError')}
         </p>
       )}
 

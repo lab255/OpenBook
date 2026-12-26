@@ -9,12 +9,12 @@
 import type {useConfirm} from '../providers/ConfirmProvider';
 import type {UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
 import {compareSemver, semverMajor} from './updateCheck';
-import {isSettingsSaveError, runDownloadAndInstall, runMajorUpgrade, runUpdateCheck, subscribeUpdateCheckResults, UpgradeCancelled} from './updateRunner';
+import {installErrorKey, runDownloadAndInstall, runMajorUpgrade, runUpdateCheck, subscribeUpdateCheckResults, UpgradeCancelled} from './updateRunner';
 import {getLatestMajorSeen} from './updateScheduler';
 
 export type MajorUpgrade =
   | {major: number; phase: 'checking' | 'downloading' | 'rechecking' | 'installing' | 'unavailable'}
-  | {major: number; phase: 'failed'; settingsFailed: boolean}
+  | {major: number; phase: 'failed'; reason: ReturnType<typeof installErrorKey>}
   /** Waits for {@link restartToUpgrade}. `unchecked`: the last try couldn't reach the service. */
   | {major: number; phase: 'ready'; unchecked?: boolean}
   /** The download is no longer on offer and was dropped. `major` is what is offered now. */
@@ -197,7 +197,7 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
     }
   } catch (error) {
     console.error('OpenBook: upgrade failed:', error);
-    set({major, phase: 'failed', settingsFailed: isSettingsSaveError(error)});
+    set({major, phase: 'failed', reason: installErrorKey(error)});
   }
 }
 

@@ -93,10 +93,19 @@ impl Bridge {
         read_key: impl FnOnce() -> Result<String, String>,
     ) -> Result<SettingsStatus, String> {
         const BUSY: &str = "Settings check unavailable. Try again in a minute.";
-        let mut last = self.last_status.try_lock().map_err(|_| BUSY)?;
+        let mut last = match self.last_status.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return Err(BUSY.into()),
+            Err(std::sync::TryLockError::Poisoned(error)) => {
+                // A panicking Keychain call left only a timestamp behind.
+                self.last_status.clear_poison();
+                error.into_inner()
+            }
+        };
         if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
             return Err(BUSY.into());
         }
+        *last = Some(Instant::now()); // Keep the cooldown even if Keychain unwinds.
         let encoded = read_key();
         *last = Some(Instant::now());
         let bytes = STANDARD.decode(encoded?).map_err(|_| UNREADABLE)?;
@@ -109,7 +118,13 @@ impl Bridge {
         create: bool,
         run: impl FnOnce(&LessSafeKey) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut slot = self.key.lock().map_err(|_| UNREADABLE)?;
+        let mut slot = self.key.lock().unwrap_or_else(|error| {
+            // Re-read the persisted key after a panic. Never replace an existing snapshot.
+            let mut slot = error.into_inner();
+            *slot = None;
+            self.key.clear_poison();
+            slot
+        });
         if slot.is_none() {
             let encoded = match super::read_keychain(KEY.into())? {
                 Some(value) => value,
@@ -266,6 +281,18 @@ fn load(root: &Path, key: &LessSafeKey) -> Result<(String, u64), String> {
 }
 
 #[tauri::command]
+pub fn focus_update_window(app: AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("Main window unavailable")?;
+    main.unminimize().map_err(|e| e.to_string())?;
+    main.show().map_err(|e| e.to_string())?;
+    main.set_focus().map_err(|e| e.to_string())?;
+    main.emit_to("main", "update-in-main", ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn save_web_settings(
     window: WebviewWindow,
     state: State<'_, Bridge>,
@@ -419,16 +446,24 @@ mod tests {
     }
 
     #[test]
-    fn updater_accepts_the_marked_dynamic_manifest() {
+    fn updater_accepts_marked_dynamic_and_static_manifests() {
         // tauri-plugin-updater 2.10.1 clones this JSON into raw_json before
         // deserializing the same response as RemoteRelease (updater.rs).
         let response = serde_json::json!({
             "version": "5.0.0", "url": "https://example.org/OpenBook.app.tar.gz",
             "signature": "fixture", "openbookMacBundleId": "pub.book.open"
         });
-        let release: tauri_plugin_updater::RemoteRelease =
-            serde_json::from_value(response).unwrap();
-        assert_eq!(release.version.to_string(), "5.0.0");
+        let platforms = serde_json::json!({
+            "version": "5.0.0", "openbookMacBundleId": "pub.book.open",
+            "platforms": {"darwin-aarch64": {
+                "url": "https://example.org/OpenBook.app.tar.gz", "signature": "fixture"
+            }}
+        });
+        for manifest in [response, platforms] {
+            let release: tauri_plugin_updater::RemoteRelease =
+                serde_json::from_value(manifest).unwrap();
+            assert_eq!(release.version.to_string(), "5.0.0");
+        }
     }
 
     #[test]
@@ -436,6 +471,14 @@ mod tests {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let bridge = Bridge::launch(root.clone(), false, |_| unreachable!()).unwrap();
         let unexpected = || panic!("repeated Keychain prompt");
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = bridge.check_status(None, || panic!("Keychain interrupted"));
+        }));
+        assert!(panic.is_err());
+        assert!(bridge.check_status(None, unexpected).is_err());
+        assert!(!bridge.last_status.is_poisoned());
+        *bridge.last_status.lock().unwrap() = None;
+
         let denied = bridge.check_status(None, || {
             assert!(bridge.check_status(None, unexpected).is_err());
             Err("denied".into())

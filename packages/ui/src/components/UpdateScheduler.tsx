@@ -187,6 +187,7 @@ export default function UpdateScheduler() {
       }
     };
 
+    if (updates.backgroundChecks === false) return;
     // The reminder needs no check, so it comes also when one fails or none is due.
     const run = () => void tick().finally(() => remindRef.current());
     run();
@@ -211,13 +212,15 @@ export default function UpdateScheduler() {
       told = upgrade;
       if (upgrade?.phase === 'checking') closed = false; // a new upgrade
       if (!upgrade || isUpgradeInSettings()) return;
-      if (upgrade.phase === 'failed' && upgrade.settingsFailed) {
+      if (upgrade.phase === 'failed' && upgrade.reason === 'updates.settingsSaveError') {
         shown = showToast({
           message: t('updates.settingsSaveError'),
           actionLabel: t('navigation.loadError.retry'),
           onAction: () => void startMajorUpgrade(updates, upgrade.major, confirmRef.current),
           durationMs: Infinity,
         });
+      } else if (upgrade.phase === 'failed' && upgrade.reason === 'updates.inMainWindow') {
+        shown = showToast({message: t(upgrade.reason)});
       } else if (upgrade.phase === 'ready') {
         const recent = Date.now() - seenAt < REMIND_MS;
         // Settings has closed, but so has the person closed this.

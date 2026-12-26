@@ -70,9 +70,20 @@ On macOS, route older clients through a signed release containing this gate
 under `dev.book.open` first. This includes clients crossing a major version.
 Only for the update that replaces that bundle with `pub.book.open`, send
 `"openbookMacBundleId": "pub.book.open"` at the **top level** of the pinned
-Tauri manifest, alongside `version`. The account check response cannot set
+Tauri manifest, alongside `version` in both formats (outside `platforms`
+for a static manifest). The account check response cannot set
 this flag. Omitted and unknown values leave installation unchanged. Windows
 and Linux ignore the flag. Stop sending it after the transition.
+
+The updater signature covers the downloaded package only. The manifest
+flag is unsigned. Removing it skips the settings check while package
+verification still applies. On an existing installation the renamed app
+must offer recovery for missing or stale settings before opening the editor.
+
+On release Macs only the main window schedules checks because all windows
+share the last-check time. Manual checks still work everywhere. A secondary
+window receiving the mark brings the main window forward before downloading
+anything. Continue in Settings → Updates there.
 
 Tauri updater 2.10.1 preserves the original JSON before parsing RemoteRelease
 and exposes it as `Update.rawJson`. After download (and the Restart choice

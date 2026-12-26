@@ -11,6 +11,12 @@ export function startSettingsExport() {
   if (main.label === 'main') {
     const flush = watchSettings(localStorage, (settings) => invoke('save_web_settings', {settings}));
     mainFlush = flush;
+    let notice: number | undefined;
+    void main.listen('update-in-main', async () => {
+      const {isToastOpen, showToast, t} = await import('@book.dev/ui');
+      if (notice !== undefined && isToastOpen(notice)) return;
+      notice = showToast({message: t('updates.inMainWindow'), durationMs: Infinity});
+    });
     void main.listen<{force: boolean} | null>('flush-web-settings', async ({payload}) => {
       const result = await flush(payload?.force === true);
       await emit('web-settings-flushed', result);

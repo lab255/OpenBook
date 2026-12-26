@@ -1217,6 +1217,8 @@ fn main() {
             keychain_get,
             keychain_delete,
             #[cfg(target_os = "macos")]
+            storage_bridge::focus_update_window,
+            #[cfg(target_os = "macos")]
             storage_bridge::save_web_settings,
             #[cfg(target_os = "macos")]
             storage_bridge::web_settings_status,

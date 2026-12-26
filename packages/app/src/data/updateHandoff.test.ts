@@ -13,11 +13,12 @@ afterEach(() => {
 
 // Use the installed updater's check(), Update.rawJson, download and install.
 // Only the native IPC boundary is simulated. No real storage or Keychain.
-async function desktop(target: string, marker: unknown, version = '4.5.0') {
+async function desktop(target: string, marker: unknown, version = '4.5.0', label = 'main') {
   vi.stubGlobal('window', Object.assign(new EventTarget(), {crypto}));
   vi.stubGlobal('Storage', class {});
   vi.stubGlobal('localStorage', {length: 0});
-  mockWindows('main');
+  if (target === 'darwin') Object.assign(window, {__OPENBOOK_MAC_BRIDGE__: true});
+  mockWindows(label);
   const calls: string[] = [];
   const state = {failWrite: false, readable: true};
   let saved: unknown;
@@ -25,7 +26,10 @@ async function desktop(target: string, marker: unknown, version = '4.5.0') {
     calls.push(cmd);
     switch (cmd) {
     case 'plugin:updater|check':
-      return {rid: 1, currentVersion: '4.4.0', version, rawJson: {version, openbookMacBundleId: marker}};
+      return {rid: 1, currentVersion: '4.4.0', version, rawJson: {
+        version, openbookMacBundleId: marker,
+        platforms: {'darwin-aarch64': {url: 'https://example.org/OpenBook.app.tar.gz', signature: 'fixture'}},
+      }};
     case 'update_target': return {target, arch: 'aarch64'};
     case 'plugin:updater|download': return 2;
     case 'save_web_settings':
@@ -38,9 +42,10 @@ async function desktop(target: string, marker: unknown, version = '4.5.0') {
   }, {shouldMockEvents: true});
   startSettingsExport();
   await Promise.resolve();
-  expect(saved).toBe('{"version":1,"values":{}}');
+  if (label === 'main') expect(saved).toBe('{"version":1,"values":{}}');
   calls.length = 0;
-  return {state, calls, install: createDesktopUpdates().downloadAndInstall};
+  const {backgroundChecks, downloadAndInstall: install} = createDesktopUpdates();
+  return {state, calls, install, backgroundChecks};
 }
 
 it.each([
@@ -52,6 +57,15 @@ it.each([
   expect(calls).toContain('plugin:updater|download_and_install');
   expect(calls).not.toContain('save_web_settings');
   expect(calls).not.toContain('web_settings_status');
+});
+
+it('redirects a marked secondary window before download and leaves scheduling to main', async () => {
+  const {calls, install, backgroundChecks} = await desktop('darwin', 'pub.book.open', '5.0.0', 'win-2');
+  expect(backgroundChecks).toBe(false);
+  const beforeInstall = vi.fn();
+  await expect(install({major: 5, beforeInstall})).rejects.toThrow('OPENBOOK_UPDATE_IN_MAIN');
+  expect(beforeInstall).not.toHaveBeenCalled();
+  expect(calls).toEqual(['plugin:updater|check', 'update_target', 'focus_update_window', 'plugin:resources|close']);
 });
 
 it('forces a fresh write after Restart and checks that snapshot before installing', async () => {

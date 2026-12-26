@@ -21,6 +21,11 @@ import type {UpdateCheckResult, UpdatesPlatform} from '../providers/PlatformCapa
 import {setUpdateLastCheckAt, setUpdateLastCheckSuccessAt} from './updatePreferences';
 import {setLatestMajorSeen} from './updateScheduler';
 
+export function installErrorKey(error: unknown) {
+  if (error instanceof Error && error.message === 'OPENBOOK_UPDATE_IN_MAIN') return 'updates.inMainWindow';
+  return isSettingsSaveError(error) ? 'updates.settingsSaveError' : 'updates.installError';
+}
+
 export function isSettingsSaveError(error: unknown): boolean {
   return error instanceof Error && error.message === 'OPENBOOK_SETTINGS_SAVE_FAILED';
 }
