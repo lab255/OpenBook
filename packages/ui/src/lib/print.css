@@ -56,11 +56,10 @@
   html.ob-app .obe-image-img { max-height: 90vh; object-fit: contain; }
   html.ob-app .obe-codeblock .obe-text { overflow: visible; orphans: 5; widows: 5; overflow-wrap: anywhere; white-space: pre-wrap; }
 
-  /* What is folded on screen prints open, and every tab under its own name. */
+  /* What is folded on screen prints open, and every tab under its own name. A meeting prints only the tab that is open. */
   html.ob-app .obe-tabs > .obe-cnt-head,
-  html.ob-app .obe-meeting-tabs-strip,
+  html.ob-app .obe-meeting-tabs-strip > :not(.obe-tab-on),
   html.ob-app main .lucide-chevron-right:not([class*='obe-']) { display: none; }
-  html.ob-app .obe-meeting-tabs [role='tabpanel'][hidden] { display: block; }
   html.ob-app .ob-print-note { font-size: var(--obe-small-size); color: hsl(var(--muted-foreground)); }
   html.ob-app .obe-print-label {
     display: flex;
@@ -114,7 +113,7 @@
   html.ob-app .ob-cell-scroll > * > * { flex-shrink: 1; }
   html.ob-app .ob-cell-scroll > * { width: auto; padding-right: 0.5rem; flex-wrap: wrap; }
   html.ob-app .ob-cell-scroll > button > svg { display: none; }
-  html.ob-app td[data-text] > *,
+  html.ob-app td[data-text] > :not(.ob-print-group),
   html.ob-app [data-title] > input { display: none; }
   html.ob-app td[data-text]::after { content: attr(data-text); display: block; padding: 0.25rem 0.5rem; overflow-wrap: anywhere; white-space: pre-wrap; }
   html.ob-app [data-title]::after { content: attr(data-title); overflow-wrap: anywhere; }
@@ -133,7 +132,6 @@
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
       height: auto;
-      row-gap: 0.25rem;
       padding-block: 0.375rem;
       font-size: 11px;
     }
@@ -150,16 +148,25 @@
       text-align: left;
       color: hsl(var(--muted-foreground));
     }
-    tr > .ob-print-group {
+    /* A line of fields shares three rows: group names, labels, values. The first is
+       empty, and takes no room, where no group starts. */
+    tr[data-row-anchor] > td[data-label] {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      align-items: start;
+    }
+    td[data-label] > .ob-print-group {
       display: block;
-      grid-column: 1 / -1;
-      padding: 0.25rem 0.5rem 0;
-      border-top: 1px solid hsl(var(--border));
+      grid-row: 1;
+      padding-inline: 0.5rem;
+      font-size: 10px;
       font-weight: 600;
       color: hsl(var(--muted-foreground));
     }
-    .ob-print-group:empty { padding: 0; }
-    td:first-child + .ob-print-group:empty { display: none; }
+    tr[data-row-anchor] > td[data-label]::before { grid-row: 2; }
+    tr[data-row-anchor] > td[data-label] > :not(.ob-print-group),
+    tr[data-row-anchor] > td[data-text]::after { grid-row: 3; padding-bottom: 0.25rem; }
   }
 }
 @media print and (min-width: 900px) {
@@ -170,7 +177,6 @@
       display: grid;
       grid-template-columns: repeat(7, minmax(0, 1fr));
       height: auto;
-      row-gap: 0.25rem;
       padding-block: 0.375rem;
       font-size: 11px;
     }
@@ -187,15 +193,24 @@
       text-align: left;
       color: hsl(var(--muted-foreground));
     }
-    tr > .ob-print-group {
+    /* A line of fields shares three rows: group names, labels, values. The first is
+       empty, and takes no room, where no group starts. */
+    tr[data-row-anchor] > td[data-label] {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      align-items: start;
+    }
+    td[data-label] > .ob-print-group {
       display: block;
-      grid-column: 1 / -1;
-      padding: 0.25rem 0.5rem 0;
-      border-top: 1px solid hsl(var(--border));
+      grid-row: 1;
+      padding-inline: 0.5rem;
+      font-size: 10px;
       font-weight: 600;
       color: hsl(var(--muted-foreground));
     }
-    .ob-print-group:empty { padding: 0; }
-    td:first-child + .ob-print-group:empty { display: none; }
+    tr[data-row-anchor] > td[data-label]::before { grid-row: 2; }
+    tr[data-row-anchor] > td[data-label] > :not(.ob-print-group),
+    tr[data-row-anchor] > td[data-text]::after { grid-row: 3; padding-bottom: 0.25rem; }
   }
 }

@@ -36,7 +36,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cn} from '@/lib/utils';
-import {useFolds, useOpenInPrint} from '@/lib/printing';
+import {useFolds, useOpenInPrint, usePrintOnly} from '@/lib/printing';
 import {chipBgVar} from '@/lib/dataColorVars';
 import {hydratePageIcons, readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
@@ -460,7 +460,8 @@ const GALLERY_COVER = {small: 'h-20', medium: 'h-28', large: 'h-44'} as const;
  *  when it isn't a loadable image (extension-less URLs are attempted on faith). */
 const CardCover: React.FC<{src: string | null; heightClass: string; icon: string}> = ({src, heightClass, icon}) => {
   const [failed, setFailed] = useState(false);
-  if (!src || failed) {
+  const printOnly = usePrintOnly();
+  if (!src || failed || printOnly) {
     return (
       <div className="flex h-16 items-center justify-center bg-muted text-3xl">
         <PageIcon value={icon} />

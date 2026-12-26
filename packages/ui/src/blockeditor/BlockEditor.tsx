@@ -102,7 +102,7 @@ import {imageBlockFromFile} from './imageBlock';
 import {HtmlArtifactBlockView} from './HtmlArtifactBlockView';
 import {editorFilesFromTransfer, htmlArtifactBlockFromFile, isHtmlFile} from './htmlArtifactBlock';
 import {pageLinks} from '@/lib/pageLinks';
-import {usePrinting} from '@/lib/printing';
+import {usePrinting, usePrintOnly} from '@/lib/printing';
 import {PrintLabel} from './PrintLabel';
 import {pageIconToText} from '@/lib/iconValue';
 import {
@@ -1818,7 +1818,7 @@ export const BlockRow: React.FC<RowShared & {block: BlockMap}> = ({block, ...sha
       )}
       <div className={bodyClass}>
         <BlockErrorBoundary key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(block) : blockRenderKey(block)}>
-          <BlockBody block={block} {...shared} />
+          {__OB_SAFE_EXPORT_VIEWER__ ? <BlockBody block={block} {...shared} /> : <PrintableBody block={block} {...shared} />}
         </BlockErrorBoundary>
       </div>
     </div>
@@ -2510,6 +2510,30 @@ class BlockErrorBoundary extends React.Component<{children: React.ReactNode}, {f
     return this.props.children;
   }
 }
+
+/** Blocks that only show what the page already holds. Anything else may load, write or run when it mounts. */
+const PLAIN_BLOCKS: ReadonlySet<string> = /* @__PURE__ */ new Set([
+  'paragraph', 'heading', 'list', 'todo', 'togglelist', 'quote', 'callout', 'code', 'notes', 'divider', 'columns', 'table', 'group', 'tabs', 'accordion',
+]);
+
+/** What a closed toggle or a hidden tab holds is mounted only to print, so just plain blocks are. The rest print a line. */
+const PrintableBody: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) => {
+  const type: string = blockType(block);
+  const prop = (key: string): string => String(blockProp(block, key) ?? '').trim();
+  // Live code runs, and a synced group writes to the page.
+  const plain = PLAIN_BLOCKS.has(type) && !(type === 'code' && blockProp(block, 'live')) && !(type === 'group' && prop('sync'));
+  if (!usePrintOnly() || plain) return <BlockBody block={block} {...shared} />;
+  if (type === 'image' && !prop('assetId') && prop('src').startsWith('data:image/')) {
+    return (
+      <figure className="obe-image" contentEditable={false}>
+        <img className="obe-image-img" src={prop('src')} alt={prop('alt')} style={{width: prop('width') || '100%'}} />
+        {prop('caption') && <figcaption className="obe-image-caption">{prop('caption')}</figcaption>}
+      </figure>
+    );
+  }
+  const name = type === 'dbview' ? pageLinks.label(prop('pageId')) : prop('title') || prop('label') || prop('alt');
+  return <p className="ob-print-note" contentEditable={false}>{name && <strong>{name}: </strong>}{t('editor.edit.closedNotPrinted')}</p>;
+};
 
 /** Type dispatch for a block's content. */
 const VARIANT_ICON: Record<string, string> = {info: '💡', warn: '⚠️', success: '✅', danger: '🚫'};

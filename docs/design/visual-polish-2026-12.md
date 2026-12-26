@@ -115,8 +115,10 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - Paper is white, so a dark page prints with its light theme. `ThemeProvider` switches for the length of the print.
 - Images, callouts, quotes and table rows move to the next sheet whole when they fit on one. A heading or a table's title stays with what follows. Code does the same up to about half a sheet, and splits when it is longer.
 - A table's heading row repeats on every sheet. Every value wraps and shows in full, without a fade.
-- A database table prints as a table up to 6 columns upright, or 10 on its side (A4). Both limits count Name. With more, each row prints as a record: its name, then every value under its column's name, with the names of property groups above theirs. Smaller type or turned sheets would be harder to read, or go against the paper someone chose.
-- What is folded on screen prints open: toggles, accordion sections, every tab under its name, and groups. Afterwards the page is as it was, and nothing is saved. Locked steps stay locked, and code hidden by its author stays hidden. A table inside something closed isn't loaded, so a line says it wasn't printed.
+- A database table prints as a table up to 6 columns upright, or 10 on its side (A4). Both limits count Name. With more, each row prints as a record: its name, then every value under its column's name, with the names of property groups above the first of theirs. One rule separates records, and nothing separates groups. Smaller type or turned sheets would be harder to read, or go against the paper someone chose.
+- What is folded on screen prints open: toggles, accordion sections, every tab under its name, and groups. Afterwards the page is as it was, and nothing is saved. Locked steps stay locked, and code hidden by its author stays hidden.
+- Printing never writes, uploads, loads or starts anything. Inside something closed only plain blocks print (text, lists, code, tables of text, images held in the page). Anything else, and any block the app doesn't know, prints a line saying it was closed (`usePrintOnly`).
+- A meeting prints only the tab that is open, so a printed summary never carries the transcript.
 - Speaker notes don't print, as in exports.
 
 ## Toasts, trash and dialogs

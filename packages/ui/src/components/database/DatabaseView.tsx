@@ -453,14 +453,12 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
           />
         );
         return (
-          <React.Fragment key={property.id}>
-            {headings?.has(key) && <td className="ob-print-group">{headings.get(key)}</td>}
-            <td data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
-              <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
-                {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
-              </CellContextMenu>
-            </td>
-          </React.Fragment>
+          <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
+            {headings?.has(key) && <span className="ob-print-group">{headings.get(key)}</span>}
+            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
+              {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
+            </CellContextMenu>
+          </td>
         );
       })}
       <td className="border-l border-border/70" />
@@ -624,7 +622,9 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   // On paper a wide row prints as a record, with each group's name above its values.
   const printing = usePrinting();
   const headings = printing && bands.length > 0
-    ? new Map(bands.map((band, i) => [tracks[bands.slice(0, i).reduce((at, b) => at + b.span, 0)].key, band.group?.name ?? '']))
+    ? new Map(bands.flatMap((band, i): [string, string][] => band.group || i > 0
+      ? [[tracks[bands.slice(0, i).reduce((at, b) => at + b.span, 0)].key, band.group?.name ?? t('database.table.noGroup')]]
+      : []))
     : undefined;
   const colSpan = tracks.length + 2;
   // A column joins the group it is dropped in, and leaves its own anywhere else.
@@ -1691,9 +1691,6 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const addView = (type: DatabaseViewType): void => {
     void db.addView(type);
   };
-  const printing = usePrinting();
-  // Opened for the print just now, so its rows aren't here yet. Say so rather than leave a gap.
-  if (printing && inline && db.loading) return <p className="ob-print-note">{t('database.views.notPrinted')}</p>;
   if (!db.database || !db.activeView) return null;
 
   const schema = db.database.schema.properties;

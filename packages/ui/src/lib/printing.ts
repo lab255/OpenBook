@@ -4,6 +4,17 @@ import {createContext, useContext, useState, type Dispatch, type SetStateAction}
 export const PrintingContext = /* @__PURE__ */ createContext(false);
 export const usePrinting = (): boolean => useContext(PrintingContext);
 
+/**
+ * True in anything that mounted because the page prints, such as what a closed
+ * toggle holds. Printing must never write, upload, load or start anything, so
+ * whatever does that when it mounts has to ask this first.
+ */
+export function usePrintOnly(): boolean {
+  const printing = usePrinting();
+  const [mountedToPrint] = useState(printing);
+  return printing && mountedToPrint;
+}
+
 /** Half a sheet of A4, less its margins. */
 const HALF_SHEET = 520;
 

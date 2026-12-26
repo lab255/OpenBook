@@ -1,4 +1,5 @@
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
+import {usePrintOnly} from '@/lib/printing';
 import {sectionLabel} from './databaseRecipes';
 import React, {useRef, useState} from 'react';
 import {BadgeCheck, Check, ChevronDown, ExternalLink, MapPin, Plus, X} from 'lucide-react';
@@ -737,6 +738,7 @@ const fileName = (url: string): string => {
  */
 const FilesCell: React.FC<Pick<PropertyValueCellProps, 'value' | 'onChange' | 'controlProps'>> = ({value, onChange, controlProps}) => {
   const urls = Array.isArray(value) ? (value as string[]) : [];
+  const printOnly = __OB_SAFE_EXPORT_VIEWER__ ? false : usePrintOnly();
   const [draft, setDraft] = useState('');
   const add = () => {
     const u = draft.trim();
@@ -749,7 +751,7 @@ const FilesCell: React.FC<Pick<PropertyValueCellProps, 'value' | 'onChange' | 'c
   return (
     <div className="flex min-h-[28px] flex-wrap items-center gap-1 px-2 py-1" role="group" {...controlProps}>
       {urls.map((url, i) =>
-        isImageUrl(url) ? (
+        isImageUrl(url) && !printOnly ? (
           <span key={i} className="group/file relative inline-block">
             <a href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
               <img src={url} alt="" className="h-7 w-7 rounded border border-border object-cover" />
@@ -1024,6 +1026,7 @@ const RelationCell: React.FC<{property: DatabaseProperty; value: unknown; onChan
   const [targetRows, setTargetRows] = useState<{id: string; label: string; icon: string}[] | null>(null);
   const client = useData();
   const {setPageHint} = useNavigation();
+  const printOnly = __OB_SAFE_EXPORT_VIEWER__ ? false : usePrintOnly();
   const targetDb = property.relationDatabaseId;
   const single = Boolean(property.relationSingle);
   // Page titles/icons resolve through the live bridge; refresh on change.
@@ -1034,7 +1037,7 @@ const RelationCell: React.FC<{property: DatabaseProperty; value: unknown; onChan
   // to label (a cross-db fetch). The titles are also registered as nav hints so
   // the same rows resolve in board/gallery chips and exports.
   React.useEffect(() => {
-    if (!targetDb || targetRows !== null || (!open && ids.length === 0)) return;
+    if (printOnly || !targetDb || targetRows !== null || (!open && ids.length === 0)) return;
     let alive = true;
     void client
       .listRows(targetDb)
