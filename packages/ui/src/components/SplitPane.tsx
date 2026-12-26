@@ -14,7 +14,8 @@ import {HistoryPaneBody} from '@/components/history/HistoryPaneBody';
 import {AgentPanel} from '@/components/AgentPanel';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
-import {HEADER_BAR} from '@/screens/page-app-classes';
+import {HEADER_BAR, PANE_DIVIDER, PANE_ON_PHONE} from '@/screens/page-app-classes';
+import {PHONE, useMediaQuery} from '@/lib/useMediaQuery';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
 /**
@@ -53,11 +54,13 @@ function KitConfigPaneBody() {
  * right edge (alongside the assistant panel), sliding in like a side peek
  * rather than carving the document area in two. Its left edge drags to
  * resize; the header closes it. The primary document keeps the NavBar and
- * the full editing surface.
+ * the full editing surface. On a phone the pane covers the page instead.
  */
 export function SplitPane() {
   const {t} = useTranslation();
-  const {panes, focusedPaneId, splitOpen, focusPane, closeSplit, closePane} = useNavigation();
+  const {panes, focusedPaneId, splitOpen, focusPane, closeSplit, closePane, activeTabId, primaryPageId} = useNavigation();
+  const phone = useMediaQuery(PHONE);
+  const paneRef = useRef<HTMLElement>(null);
   // Pane width in px; the drag clamps it between a readable minimum and most
   // of the window, so the primary document never collapses entirely.
   const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 480 : Math.min(560, Math.round(window.innerWidth * 0.42))));
@@ -91,6 +94,27 @@ export function SplitPane() {
     document.body.style.removeProperty('user-select');
   }, []);
 
+  // On a phone the pane hides the page, so going somewhere in the page has to uncover it.
+  const shown = useRef({activeTabId, primaryPageId});
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = {activeTabId, primaryPageId};
+    const moved = before.activeTabId === activeTabId && before.primaryPageId && before.primaryPageId !== primaryPageId;
+    if (phone && splitOpen && moved) closeSplit();
+  }, [activeTabId, closeSplit, phone, primaryPageId, splitOpen]);
+
+  // Focus can't stay in the hidden page. It returns to the button that opened the pane.
+  const covering = phone && splitOpen;
+  useEffect(() => {
+    const pane = paneRef.current;
+    const opener = document.activeElement;
+    if (!covering || !pane || pane.contains(opener)) return;
+    pane.focus({preventScroll: true});
+    return () => {
+      if (opener instanceof HTMLButtonElement && opener.isConnected) opener.focus({preventScroll: true});
+    };
+  }, [covering]);
+
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
   const focused = pane.id === focusedPaneId;
@@ -106,6 +130,8 @@ export function SplitPane() {
 
   return (
     <aside
+      ref={paneRef}
+      tabIndex={covering ? -1 : undefined}
       data-split-pane
       aria-label={t('pane.splitView')}
       style={{width}}
@@ -114,6 +140,7 @@ export function SplitPane() {
         'ob-sheet relative flex shrink-0 flex-col',
         'animate-in fade-in slide-in-from-right-4 duration-(--motion-slow) print:hidden',
         focused && 'ring-1 ring-inset ring-primary/15',
+        PANE_ON_PHONE,
       )}
     >
       {/* The drag handle: a slim hit area straddling the left border. */}
@@ -125,7 +152,7 @@ export function SplitPane() {
         onContextMenu={suppressContextMenu}
         role="separator"
         aria-orientation="vertical"
-        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-primary/30"
+        className={cn('absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-primary/30', PANE_DIVIDER)}
       />
       {/* The split pane owns its page's chrome: hide / expand on the left, and
           the page-actions cluster ("…" menu + status/copy/star) on the right.

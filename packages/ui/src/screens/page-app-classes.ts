@@ -60,3 +60,14 @@ export const TOOLBAR = {
   optionsIcon: 'sm:@max-lg/dbbar:hidden',
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
+
+/** On a phone the side pane covers the page instead of squeezing it. The page keeps its
+ *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */
+export const PAGE_UNDER_PANE = 'not-print:max-sm:has-[+[data-split-pane]]:invisible';
+export const PANE_ON_PHONE =
+  'outline-hidden max-sm:-ml-[100%] max-sm:w-full! max-sm:[border-radius:var(--ob-page-radius)]! max-sm:ring-0 max-sm:before:hidden!';
+export const PANE_DIVIDER = 'max-sm:hidden';
+/** Long names, as in German, fit whole on the smallest phone. */
+export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
+export const PANE_TILE = 'max-sm:px-1';
+export const PANE_TILE_NAME = 'max-sm:gap-1';

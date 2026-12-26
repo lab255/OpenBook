@@ -1,0 +1,42 @@
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {cleanup, render} from '@testing-library/react';
+import {SplitPane} from '@/components/SplitPane';
+
+const nav = vi.hoisted(() => ({activeTabId: 'one', primaryPageId: 'home', closeSplit: vi.fn()}));
+
+vi.mock('@/providers', () => ({
+  useNavigation: () => ({
+    ...nav,
+    panes: [{id: 'primary', pageId: nav.primaryPageId}, {id: 'secondary', pageId: 'customise'}],
+    focusedPaneId: 'secondary',
+    splitOpen: true,
+  }),
+  useTranslation: () => ({t: (key: string) => key}),
+}));
+vi.mock('@/screens', () => ({ConnectedPageDocument: () => null, DataflowView: () => null, HomeScreen: () => null}));
+vi.mock('@/components/PageActionsCluster', () => ({default: () => null}));
+vi.mock('@/components/appearance/PageCustomiseBody', () => ({PageCustomiseBody: () => null}));
+vi.mock('@/components/review/ReviewPaneBody', () => ({ReviewPaneBody: () => null}));
+vi.mock('@/components/links/LinksPaneBody', () => ({LinksPaneBody: () => null}));
+vi.mock('@/components/graph/GraphPaneBody', () => ({GraphPaneBody: () => null}));
+vi.mock('@/components/history/HistoryPaneBody', () => ({HistoryPaneBody: () => null}));
+vi.mock('@/components/AgentPanel', () => ({AgentPanel: () => null}));
+
+const screenIs = (phone: boolean) => vi.stubGlobal('matchMedia', () => ({
+  matches: phone, addEventListener: () => {}, removeEventListener: () => {},
+}));
+
+beforeEach(() => Object.assign(nav, {activeTabId: 'one', primaryPageId: 'home'}));
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); nav.closeSplit.mockClear(); });
+
+it.each([
+  ['closes on a phone when the page it covers changes', true, {primaryPageId: 'recipes'}, 1],
+  ['stays open on a phone when another tab is chosen', true, {activeTabId: 'two', primaryPageId: 'recipes'}, 0],
+  ['stays open beside the page on a wide screen', false, {primaryPageId: 'recipes'}, 0],
+] as const)('%s', (_name, phone, change, closed) => {
+  screenIs(phone);
+  const {rerender} = render(<SplitPane />);
+  Object.assign(nav, change);
+  rerender(<SplitPane />);
+  expect(nav.closeSplit).toHaveBeenCalledTimes(closed);
+});

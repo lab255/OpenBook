@@ -240,4 +240,19 @@ test.describe('on a phone', () => {
     await page.waitForTimeout(300);
     await expect(page.locator('[data-sidebar-drawer]')).not.toBeInViewport();
   });
+
+  test('Customise page covers the page, and gives it back', {tag: ['@shell']}, async ({page, request}) => {
+    await page.setViewportSize({width: 320, height: 640});
+    const response = await request.post(`${SERVER}/api/pages`, {data: {name: 'Phone pane', data: emptySnapshot}});
+    await page.goto(`/?page=${((await response.json()) as {id: string}).id}`);
+    const open = page.getByRole('button', {name: 'Customise page', exact: true});
+    await open.tap();
+    const pane = page.locator('[data-split-pane]');
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(300);
+    await expect(open).toBeHidden();
+    await expect(pane).toBeFocused();
+    await pane.getByRole('button', {name: 'Hide split pane'}).tap();
+    await expect(open).toBeFocused();
+  });
 });

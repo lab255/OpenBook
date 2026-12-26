@@ -38,6 +38,7 @@ import {useData} from '@/data';
 import {useNavigation, useTheme, useTranslation} from '@/providers';
 import {EmptyState} from '@/components/ui/empty-state';
 import {cn} from '@/lib/utils';
+import {PHONE} from '@/lib/useMediaQuery';
 
 /**
  * The dataflow view — the page's reactive wiring as a live node graph in the
@@ -177,7 +178,7 @@ function useOutlets(pageId: string | undefined): {outlets: DataflowOutlet[]; par
 export default function DataflowView() {
   const {t} = useTranslation();
   const {colorScheme} = useTheme();
-  const {selectPage, focusPane} = useNavigation();
+  const {selectPage, focusPane, closeSplit} = useNavigation();
   const {pageId, doc} = usePrimaryDoc();
   const {outlets, parentPageId} = useOutlets(pageId);
 
@@ -275,6 +276,8 @@ export default function DataflowView() {
     }
     const el = document.querySelector(`[data-block-row="${id}"]`);
     if (!el) return;
+    // On a phone this pane covers the block.
+    if (window.matchMedia?.(PHONE).matches) closeSplit();
     el.scrollIntoView({behavior: 'smooth', block: 'center'});
     el.classList.add('obe-locate-flash');
     setTimeout(() => el.classList.remove('obe-locate-flash'), 1300);
