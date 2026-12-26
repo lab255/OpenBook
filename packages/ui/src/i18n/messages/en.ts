@@ -2493,6 +2493,397 @@ export const en = {
     saved: 'Saved',
   },
   database: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {options: {
+      shortBar: string;
+      shortPie: string;
+      relatedDatabase: string;
+      pickADatabase: string;
+      relationCardinality: string;
+      addColumn: string;
+      addAColumn: string;
+      newProperty: string;
+      propertyName: string;
+      propertyType: string;
+      optionsCommaSeparated: string;
+      exportedCellName: string;
+      numberFormat: string;
+      endDate: string;
+      description: string;
+      addProperty: string;
+      referenceOtherColumnsByName: string;
+      orABareWordUse: string;
+      optionColor: string;
+      options: string;
+      reorderOption: string;
+      statusGroup: string;
+      removeOption: string;
+      newOption: string;
+      addOption: string;
+      rollup: string;
+      relation: string;
+      title: string;
+      propertyOptions: string;
+      twoWayLinkEditsSync: string;
+      addATwoWay: string;
+      exportedCellNameHint: string;
+      includeTime: string;
+      display: string;
+      dateDisplay: string;
+      absolute: string;
+      relative: string;
+      idPrefix: string;
+      idPrefixHint: string;
+      showNumberAs: string;
+      showAs: string;
+      barTarget: string;
+      valueThatFillsTheBar: string;
+      maxStars: string;
+      twoWayEditsSyncTo: string;
+      related: string;
+      makeTwoWay: string;
+      descriptionHint: string;
+      left: string;
+      right: string;
+      value: string;
+      removeCondition: string;
+      removeGroup: string;
+      condition: string;
+      group: string;
+      filter: string;
+      sort: string;
+      removeSort: string;
+      addSort: string;
+      ruleProperty: string;
+      ruleOperator: string;
+      ruleValue: string;
+      ruleColour: string;
+      removeRule: string;
+      colorRules: string;
+      addRule: string;
+      customLabel: string;
+      metricLabel: string;
+      targetGoal: string;
+      metricTarget: string;
+      removeMetric: string;
+      addMetric: string;
+      removeFilter: string;
+      advanced: string;
+      clearAll: string;
+      flipSortDirection: string;
+      addView: string;
+      subItems: string;
+      groupBy: string;
+      subGroupBy: string;
+      fields: string;
+      properties: string;
+      viewOptions: string;
+      viewName: string;
+      layout: string;
+      collapseEmptyGroups: string;
+      locationProperty: string;
+      geocodeAddress: string;
+      none: string;
+      letsYouLookUpCoordinates: string;
+      clusterMarkers: string;
+      measure: string;
+      of: string;
+      breakDownBy: string;
+      stacked: string;
+      endDateHint: string;
+      sameAsStart: string;
+      dependencies: string;
+      cardCover: string;
+      cardSize: string;
+      small: string;
+      medium: string;
+      large: string;
+      colorBy: string;
+      addMetricCard: string;
+      clearFiltersSorts: string;
+      duplicate: string;
+      any: string;
+      ascending: string;
+      descending: string;
+      rows: string;
+      name: string;
+      and: string;
+      or: string;
+      subItemsHint: string;
+      startDate: string;
+      dateProperty: string;
+      text: string;
+      number: string;
+      rating: string;
+      select: string;
+      multiSelect: string;
+      status: string;
+      checkbox: string;
+      date: string;
+      email: string;
+      phone: string;
+      location: string;
+      filesMedia: string;
+      relationHint: string;
+      dependency: string;
+      person: string;
+      verification: string;
+      createdTime: string;
+      lastEditedTime: string;
+      uniqueId: string;
+      formula: string;
+      expression: string;
+      showOriginal: string;
+      checked: string;
+      percentChecked: string;
+      plain: string;
+      integer: string;
+      decimal: string;
+      percent: string;
+      dollar: string;
+      euro: string;
+      pound: string;
+      yen: string;
+      rupee: string;
+      bar: string;
+      ring: string;
+      table: string;
+      board: string;
+      gallery: string;
+      list: string;
+      calendar: string;
+      timeline: string;
+      map: string;
+      graph: string;
+      form: string;
+      manyMany: string;
+      oneMany: string;
+      oneOne: string;
+      countAll: string;
+      countEmpty: string;
+      countFilled: string;
+      percentEmpty: string;
+      percentFilled: string;
+      is: string;
+      isNot: string;
+      contains: string;
+      doesNotContain: string;
+      startsWith: string;
+      endsWith: string;
+      isBefore: string;
+      isAfter: string;
+      isOnOrBefore: string;
+      isOnOrAfter: string;
+      isToday: string;
+      isThisWeek: string;
+      isInThePastWeek: string;
+      isInTheNextWeek: string;
+      isThisMonth: string;
+      isEmpty: string;
+      isNotEmpty: string;
+      isChecked: string;
+      isUnchecked: string;
+      toDo: string;
+      inProgress: string;
+      complete: string;
+      barChart: string;
+      pieChart: string;
+    }} : {
+      options: {
+        shortBar: 'Bar',
+        shortPie: 'Pie',
+        relatedDatabase: 'Related database',
+        pickADatabase: 'Pick a database…',
+        relationCardinality: 'Relation cardinality',
+        addColumn: 'Add column',
+        addAColumn: 'Add a column',
+        newProperty: 'New property',
+        propertyName: 'Property name',
+        propertyType: 'Property type',
+        optionsCommaSeparated: 'Options, comma separated',
+        exportedCellName: 'Exported cell name (e.g. total)',
+        numberFormat: 'Number format',
+        endDate: 'End date (range)',
+        description: 'Description (optional)',
+        addProperty: 'Add property',
+        referenceOtherColumnsByName: 'Reference other columns by name:',
+        orABareWordUse: 'or a bare word. Use',
+        optionColor: 'Option color',
+        options: 'Options',
+        reorderOption: 'Reorder option',
+        statusGroup: 'Status group',
+        removeOption: 'Remove option',
+        newOption: 'New option…',
+        addOption: 'Add option',
+        rollup: 'Rollup',
+        relation: 'Relation',
+        title: 'Title',
+        propertyOptions: 'Property options',
+        twoWayLinkEditsSync: 'Two-way link — edits sync to the related database.',
+        addATwoWay: 'Add a two-way (reverse) link',
+        exportedCellNameHint: 'Exported cell name',
+        includeTime: 'Include time',
+        display: 'Display',
+        dateDisplay: 'Date display',
+        absolute: 'Absolute (Jun 12, 2026)',
+        relative: 'Relative (In 3 days)',
+        idPrefix: 'ID prefix (e.g. TASK)',
+        idPrefixHint: 'ID prefix',
+        showNumberAs: 'Show number as',
+        showAs: 'Show as',
+        barTarget: 'Bar target (100%)',
+        valueThatFillsTheBar: 'Value that fills the bar',
+        maxStars: 'Max stars',
+        twoWayEditsSyncTo: 'Two-way · edits sync to',
+        related: 'related',
+        makeTwoWay: 'Make two-way',
+        descriptionHint: 'Description',
+        left: 'Left',
+        right: 'Right',
+        value: 'value',
+        removeCondition: 'Remove condition',
+        removeGroup: 'Remove group',
+        condition: 'Condition',
+        group: 'Group',
+        filter: 'Filter',
+        sort: 'Sort',
+        removeSort: 'Remove sort',
+        addSort: 'Add sort',
+        ruleProperty: 'Rule property',
+        ruleOperator: 'Rule operator',
+        ruleValue: 'Rule value',
+        ruleColour: 'Rule colour',
+        removeRule: 'Remove rule',
+        colorRules: 'Color rules',
+        addRule: 'Add rule',
+        customLabel: 'Custom label (optional)',
+        metricLabel: 'Metric label',
+        targetGoal: 'Target / goal (optional)',
+        metricTarget: 'Metric target',
+        removeMetric: 'Remove metric',
+        addMetric: 'Add metric',
+        removeFilter: 'Remove filter',
+        advanced: 'advanced',
+        clearAll: 'Clear all',
+        flipSortDirection: 'Flip sort direction',
+        addView: 'Add view',
+        subItems: 'Sub-items (parent)',
+        groupBy: 'Group by',
+        subGroupBy: 'Sub-group by',
+        fields: 'Fields',
+        properties: 'Properties',
+        viewOptions: 'View options',
+        viewName: 'View name',
+        layout: 'Layout',
+        collapseEmptyGroups: 'Collapse empty groups',
+        locationProperty: 'Location property',
+        geocodeAddress: 'Geocode address (optional)',
+        none: 'None',
+        letsYouLookUpCoordinates: 'Lets you look up coordinates from an address column on demand (a network call).',
+        clusterMarkers: 'Cluster markers',
+        measure: 'Measure',
+        of: 'Of',
+        breakDownBy: 'Break down by',
+        stacked: '100% stacked',
+        endDateHint: 'End date',
+        sameAsStart: 'Same as start (or range end)',
+        dependencies: 'Dependencies',
+        cardCover: 'Card cover',
+        cardSize: 'Card size',
+        small: 'Small',
+        medium: 'Medium',
+        large: 'Large',
+        colorBy: 'Color by',
+        addMetricCard: 'Add metric card',
+        clearFiltersSorts: 'Clear filters & sorts',
+        duplicate: 'Duplicate',
+        any: 'Any',
+        ascending: 'Ascending',
+        descending: 'Descending',
+        rows: 'Rows',
+        name: 'Name',
+        and: 'And',
+        or: 'Or',
+        subItemsHint: 'Sub-items',
+        startDate: 'Start date',
+        dateProperty: 'Date property',
+        text: 'Text',
+        number: 'Number',
+        rating: 'Rating',
+        select: 'Select',
+        multiSelect: 'Multi-select',
+        status: 'Status',
+        checkbox: 'Checkbox',
+        date: 'Date',
+        email: 'Email',
+        phone: 'Phone',
+        location: 'Location',
+        filesMedia: 'Files & media',
+        relationHint: 'Relation (link pages)',
+        dependency: 'Dependency (link rows)',
+        person: 'Person',
+        verification: 'Verification',
+        createdTime: 'Created time',
+        lastEditedTime: 'Last edited time',
+        uniqueId: 'Unique ID',
+        formula: 'Formula',
+        expression: 'Expression (exported cell)',
+        showOriginal: 'Show original',
+        checked: 'Checked',
+        percentChecked: 'Percent checked',
+        plain: 'Plain',
+        integer: 'Integer (1,234)',
+        decimal: 'Decimal (1,234.00)',
+        percent: 'Percent (12%)',
+        dollar: 'Dollar ($)',
+        euro: 'Euro (€)',
+        pound: 'Pound (£)',
+        yen: 'Yen (¥)',
+        rupee: 'Rupee (₹)',
+        bar: 'Bar',
+        ring: 'Ring',
+        table: 'Table',
+        board: 'Board',
+        gallery: 'Gallery',
+        list: 'List',
+        calendar: 'Calendar',
+        timeline: 'Timeline',
+        map: 'Map',
+        graph: 'Graph',
+        form: 'Form',
+        manyMany: 'Many ↔ many (n:n)',
+        oneMany: 'One ↔ many (1:n)',
+        oneOne: 'One ↔ one (1:1)',
+        countAll: 'Count all',
+        countEmpty: 'Count empty',
+        countFilled: 'Count filled',
+        percentEmpty: 'Percent empty',
+        percentFilled: 'Percent filled',
+        is: 'is',
+        isNot: 'is not',
+        contains: 'contains',
+        doesNotContain: 'does not contain',
+        startsWith: 'starts with',
+        endsWith: 'ends with',
+        isBefore: 'is before',
+        isAfter: 'is after',
+        isOnOrBefore: 'is on or before',
+        isOnOrAfter: 'is on or after',
+        isToday: 'is today',
+        isThisWeek: 'is this week',
+        isInThePastWeek: 'is in the past week',
+        isInTheNextWeek: 'is in the next week',
+        isThisMonth: 'is this month',
+        isEmpty: 'is empty',
+        isNotEmpty: 'is not empty',
+        isChecked: 'is checked',
+        isUnchecked: 'is unchecked',
+        toDo: 'To-do',
+        inProgress: 'In progress',
+        complete: 'Complete',
+        barChart: 'Bar chart',
+        pieChart: 'Pie chart',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {views: {
       empty: string;
       matches: string;
