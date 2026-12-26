@@ -51,9 +51,9 @@ describe('the menu of a group name', () => {
     expect(on.onToggle).not.toHaveBeenCalled();
   });
 
-  it('deletes the group', () => {
+  it('deletes the group', async () => {
     const {on} = setup();
     fireEvent.click(screen.getByRole('menuitem', {name: 'Delete group, keep properties'}));
-    expect(on.onDelete).toHaveBeenCalledWith('g');
+    await waitFor(() => expect(on.onDelete).toHaveBeenCalledWith('g'));
   });
 });

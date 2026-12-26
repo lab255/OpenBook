@@ -111,7 +111,7 @@ const GroupNameItems: React.FC<{menu: 'context' | 'dropdown'; onRename: () => vo
         <Pencil className="mr-2 h-3.5 w-3.5" /> {t('database.board.rename')}
       </C.Item>
       <C.Separator />
-      <C.Item onSelect={onDelete} className={MENU_DESTRUCTIVE_CLASS}>
+      <C.Item onSelectAfterClose={onDelete} className={MENU_DESTRUCTIVE_CLASS}>
         <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.deletePropertyGroup')}
       </C.Item>
     </>
@@ -132,6 +132,7 @@ export const ColumnGroupRow: React.FC<{
   const {t} = useTranslation();
   /** The band whose name is being edited, as a group in two places has two, and the name it had then. */
   const [renaming, setRenaming] = React.useState<{key: string; from: string} | null>(null);
+  const row = React.useRef<HTMLTableRowElement>(null);
   const focusAfterRename = React.useRef<string | null>(null);
   const [over, setOver] = React.useState<string | null>(null);
   const dropProps = (key: string, target: ColumnTarget): React.HTMLAttributes<HTMLElement> => onDrop ? {
@@ -145,14 +146,27 @@ export const ColumnGroupRow: React.FC<{
       onDrop(target);
     },
   } : {};
+  /** Focus leaves a group before it goes: to the next group's name, or the first control of the column names. */
+  const focusPast = (index: number, groupId: string): void => {
+    const next = bands.findIndex((b, i) => i > index && b.group && b.group.id !== groupId);
+    // The first cell of the row stands over the frozen column.
+    const from = next < 0 ? row.current?.nextElementSibling : row.current?.cells[next + 1];
+    from?.querySelector<HTMLElement>('button, input')?.focus({preventScroll: true});
+  };
   const lit = (key: string): boolean => !!onDrop && over === key;
   return (
-    <tr className="text-left text-xs text-muted-foreground">
+    <tr ref={row} className="text-left text-xs text-muted-foreground">
       <td className="sticky left-0 z-sticky border-r border-border bg-background" />
-      {bands.map(({key, group, span, foldedCount, lastId}) => {
+      {bands.map(({key, group, span, foldedCount, lastId}, index) => {
         const target: ColumnTarget = {id: lastId, side: 'after', groupId: group?.id};
         if (!group) return <td key={key} colSpan={span} className={cn('border-l border-border', lit(key) && 'bg-hover')} {...dropProps(key, target)} />;
-        const actions = {onRename: () => setRenaming({key, from: group.name}), onDelete: () => onDelete(group.id)};
+        const actions = {
+          onRename: () => setRenaming({key, from: group.name}),
+          onDelete: () => {
+            focusPast(index, group.id);
+            onDelete(group.id);
+          },
+        };
         return (
           <ContextMenu key={key}>
             <ContextMenuTrigger asChild>

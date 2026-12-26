@@ -686,7 +686,10 @@ const PropertyGroupPicker: React.FC<{
           autoFocus
           onBlur={(e) => create(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+            if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+            // Focus moves to the picker, which this same Enter would open.
+            e.preventDefault();
+            e.currentTarget.blur();
           }}
           placeholder={tr('database.table.groupName')}
           className={cn(fieldClass, 'mt-1 w-full')}
