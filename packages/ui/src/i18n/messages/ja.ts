@@ -1945,6 +1945,20 @@ export const ja: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      composer: {
+        link: 'リンク',
+        linkUrl: 'リンク先の URL',
+        comment: 'コメントを入力…',
+        bold: '太字',
+        italic: '斜体',
+        underline: '下線',
+        type: 'ここに入力…',
+        select: '選択…',
+        addTag: 'タグを追加…',
+        invalid: '英数字と _ のみ使用できます。公開されていません。',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       plugin: {
         unknown: '未対応のブロック「{type}」',
         requires: 'プラグイン「{name}」が必要です',

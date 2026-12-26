@@ -1946,6 +1946,20 @@ export const de: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      composer: {
+        link: 'Link',
+        linkUrl: 'Link-Adresse',
+        comment: 'Kommentar schreiben…',
+        bold: 'Fett',
+        italic: 'Kursiv',
+        underline: 'Unterstrichen',
+        type: 'Hier eingeben…',
+        select: 'Auswählen…',
+        addTag: 'Tag hinzufügen…',
+        invalid: 'Nur Buchstaben, Ziffern und _ erlaubt. Nicht publiziert.',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       plugin: {
         unknown: 'Nicht unterstützter Block „{type}“',
         requires: 'Benötigt das Plugin {name}',

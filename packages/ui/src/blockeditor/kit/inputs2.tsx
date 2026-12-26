@@ -108,7 +108,7 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
     <textarea
       className="obe-kit-longtext"
       value={value}
-      placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
+      placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
       aria-label={`${name} value`}
       readOnly={editor.readOnly}
       rows={Math.max(3, value.split('\n').length)}
@@ -141,7 +141,7 @@ const LongTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
 // execCommand, which is enough for an inline-formatting field without pulling
 // in the full block-editor text pipeline.
 
-const FORMATS: Array<{cmd: string; label: string; mark: string}> = [
+const FORMATS: Array<{cmd: 'bold' | 'italic' | 'underline'; label: string; mark: string}> = [
   {cmd: 'bold', label: 'B', mark: 'b'},
   {cmd: 'italic', label: 'I', mark: 'i'},
   {cmd: 'underline', label: 'U', mark: 'u'},
@@ -179,8 +179,8 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
               key={f.cmd}
               type="button"
               className={`obe-kit-richtext-btn obe-kit-richtext-${f.mark}`}
-              aria-label={f.cmd}
-              title={f.cmd}
+              aria-label={__OB_SAFE_EXPORT_VIEWER__ ? f.cmd : t(`editor.composer.${f.cmd}`)}
+              title={__OB_SAFE_EXPORT_VIEWER__ ? f.cmd : t(`editor.composer.${f.cmd}`)}
               onMouseDown={(e) => {
                 e.preventDefault(); // keep the selection in the editable surface
                 document.execCommand(f.cmd);
@@ -200,7 +200,7 @@ const RichTextBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
         role="textbox"
         aria-multiline
         aria-label={`${name} value`}
-        data-placeholder={blockProp<string>(block, 'placeholder') ?? 'Type here…'}
+        data-placeholder={blockProp<string>(block, 'placeholder') ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Type here…' : t('editor.composer.type'))}
         onInput={sync}
         onBlur={sync}
         onKeyDown={(e) => e.stopPropagation()}
@@ -256,11 +256,11 @@ const SearchSelectBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
 
   const summary = multi
     ? selected.length === 0
-      ? 'Select…'
+      ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select'))
       : selected.map((v) => labelOf(options, v)).join(', ')
     : value
       ? labelOf(options, value)
-      : 'Select…';
+      : (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select'));
 
   const config = (
     <>
@@ -363,7 +363,7 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
   const control = !freeEntry ? (
     <SearchPicker
       ariaLabel={name}
-      summary={selected.length === 0 ? 'Select…' : selected.map((v) => labelOf(options, v)).join(', ')}
+      summary={selected.length === 0 ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Select…' : t('editor.composer.select')) : selected.map((v) => labelOf(options, v)).join(', ')}
       options={options}
       selected={new Set(selected)}
       multi
@@ -387,7 +387,7 @@ const TagFieldBlock: React.FC<CustomBlockProps> = ({block, editor}) => {
           <input
             className="obe-kit-tag-input"
             value={draft}
-            placeholder={selected.length === 0 ? 'Add a tag…' : '+'}
+            placeholder={selected.length === 0 ? (__OB_SAFE_EXPORT_VIEWER__ ? 'Add a tag…' : t('editor.composer.addTag')) : '+'}
             aria-label={__OB_SAFE_EXPORT_VIEWER__ ? 'Add a tag' : t('editor.kit.addATag')}
             list={`obe-tags-${name}`}
             onChange={(e) => setDraft(e.target.value)}

@@ -201,7 +201,7 @@ const VariableNameField: React.FC<{block: BlockMap; editor: BlockEditorControlle
   return (
     <ConfigField
       label={__OB_SAFE_EXPORT_VIEWER__ ? 'Variable name' : translate('editor.kit.variableName')}
-      hint={invalid ? 'Letters, digits and _ only — not published' : 'The symbol formulas and charts reference.'}
+      hint={__OB_SAFE_EXPORT_VIEWER__ ? (invalid ? 'Letters, digits and _ only — not published' : 'The symbol formulas and charts reference.') : translate(invalid ? 'editor.composer.invalid' : 'editor.kit.theSymbolFormulasAndChartsReference')}
     >
       <ConfigInput
         mono
@@ -369,7 +369,7 @@ export const KitFrame: React.FC<KitFrameProps> = ({
             value={displayLabel}
             placeholder={headerPlaceholder ?? name}
             readOnly={editor.readOnly}
-            ariaLabel={headerPlaceholder ?? 'Display name'}
+            ariaLabel={headerPlaceholder ?? (__OB_SAFE_EXPORT_VIEWER__ ? 'Display name' : translate('editor.kit.displayName'))}
             onCommit={(v) => kitSet(editor, block, labelKey, v)}
           />
           {/* Only render the inline description when it HAS content — an empty

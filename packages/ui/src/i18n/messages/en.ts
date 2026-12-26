@@ -1867,6 +1867,31 @@ export const en = {
     },
   },
   editor: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {composer: {
+      link: string;
+      linkUrl: string;
+      comment: string;
+      bold: string;
+      italic: string;
+      underline: string;
+      type: string;
+      select: string;
+      addTag: string;
+      invalid: string;
+    }} : {
+      composer: {
+        link: 'link',
+        linkUrl: 'Link URL',
+        comment: 'Write a comment…',
+        bold: 'bold',
+        italic: 'italic',
+        underline: 'underline',
+        type: 'Type here…',
+        select: 'Select…',
+        addTag: 'Add a tag…',
+        invalid: 'Letters, digits and _ only — not published',
+      },
+    }),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {plugin: {
       unknown: string;
       requires: string;

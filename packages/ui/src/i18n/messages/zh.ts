@@ -1942,6 +1942,20 @@ export const zh: PartialMessages = {
   },
   editor: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      composer: {
+        link: '链接',
+        linkUrl: '链接地址',
+        comment: '撰写评论…',
+        bold: '粗体',
+        italic: '斜体',
+        underline: '下划线',
+        type: '在此输入…',
+        select: '选择…',
+        addTag: '添加标签…',
+        invalid: '仅允许字母、数字和下划线，尚未发布。',
+      },
+    }),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       plugin: {
         unknown: '不支持的块“{type}”',
         requires: '需要 {name} 插件',
