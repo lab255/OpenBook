@@ -798,3 +798,26 @@ it('acknowledges a durable 204 without expecting a JSON body', async () => {
     : new Response(null, {status: 204})});
   expect(await client.applyPageUpdate('p', 'AA==', 1)).toBe(true);
 });
+
+it('guards collaborative tool edits only on revisioned reads and keys each attempt separately', async () => {
+  const {updateDatabaseTool} = await import('./databaseTools');
+  const writes: RequestInit[] = [];
+  let rev: number | undefined;
+  const client = new HttpDataClient('http://localhost', undefined, {fetchImpl: async (_url, init) => {
+    if (init?.method === 'PATCH') writes.push(init);
+    return Response.json({id: 'db', rev});
+  }});
+  await updateDatabaseTool(client, {pageId: 'host', name: 'Legacy'});
+  rev = 1;
+  await updateDatabaseTool(client, {pageId: 'host', name: 'First'});
+  rev = 2;
+  await updateDatabaseTool(client, {pageId: 'host', name: 'Second'});
+  expect(writes.map((w) => JSON.parse(String(w.body)))).toEqual([
+    {name: 'Legacy'}, {name: 'First', expectedRev: 1}, {name: 'Second', expectedRev: 2},
+  ]);
+  const keys = writes.map((w) => new Headers(w.headers).get('Idempotency-Key'));
+  expect(keys[0]).toBeNull();
+  expect(keys[1]).toBeTruthy();
+  expect(keys[2]).toBeTruthy();
+  expect(keys[1]).not.toBe(keys[2]);
+});

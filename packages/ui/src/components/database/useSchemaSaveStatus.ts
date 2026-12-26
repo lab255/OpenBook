@@ -4,8 +4,8 @@ import {setPageSaveStatus} from '@/lib/pageSaveStatus';
 
 // Keep the rollback message independent of work still in flight. Only a save
 // started after the failure can acknowledge it, even within the same panel.
-export function useSchemaSaveStatus(pageId: string | null) {
-  const source = `schema:${useId()}` as const;
+export function useSchemaSaveStatus(pageId: string | null, databaseId?: string | null) {
+  const source = `schema:${useId()}:${databaseId ?? pageId}` as const;
   const failure = `${source}:rollback` as const;
   const unverified = `${source}:unverified` as const;
   const settle = useCallback(() => setPageSaveStatus(pageId, null, unverified), [pageId, unverified]);
