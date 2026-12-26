@@ -4,7 +4,7 @@
   /* The app fills the window and each part scrolls. Paper needs all of it laid out. */
   html.ob-app, html.ob-app body, html.ob-app #__next, html.ob-app #root,
   html.ob-app :is(.ob-app-root, .ob-desk-row, .ob-desk, .ob-sheet, main),
-  html.ob-app main :is(section, [data-radix-scroll-area-viewport], div:has(> [data-radix-scroll-area-viewport])) {
+  html.ob-app main :is(section:not(.hidden, [hidden]), [data-radix-scroll-area-viewport], div:has(> [data-radix-scroll-area-viewport])) {
     display: block;
     height: auto;
     min-height: 0;
@@ -39,6 +39,9 @@
   html.ob-app :is(.obe-gutter, .obe-shared-gutter, .obe-media-bar, .obe-kit-gear, .obe-image-resize, .obe-artifact-resize),
   html.ob-app :is(.obe-table-add, .obe-table-row-grip-host, .obe-table-grip-host-col, .obe-table-col-grip, .obe-table-grip-anchor, .obe-table-col-resizer, .obe-table-range),
   html.ob-app :is(.obe-rcursor-layer, .ob-review-indicator, .obe-row-selected::before),
+  html.ob-app :is(.obe-togglelist-hint, .obe-acc-foot, .obe-cnt-add, .obe-group-btn),
+  html.ob-app main [data-radix-scroll-area-viewport] ~ *,
+  html.ob-app .obe-row[data-block-type='notes'],
   html.ob-app .obe-text:empty::before,
   html.ob-app .obe-image-caption-input:placeholder-shown { display: none !important; }
 
@@ -47,11 +50,27 @@
 
   /* Keep things together where a sheet has room for them. */
   html.ob-app .obe-row[data-block-type='heading'] { break-after: avoid; }
-  html.ob-app :is(.obe-codeblock, .obe-image, .obe-callout, .obe-quote, .obe-kit, .obe-ui-frame),
+  html.ob-app :is(.obe-codeblock:not([data-long]), .obe-image, .obe-callout, .obe-quote, .obe-kit, .obe-ui-frame),
   html.ob-app tr { break-inside: avoid; }
   html.ob-app .obe-text { orphans: 2; widows: 2; }
   html.ob-app .obe-image-img { max-height: 90vh; object-fit: contain; }
-  html.ob-app .obe-codeblock .obe-text { overflow: visible; overflow-wrap: anywhere; white-space: pre-wrap; }
+  html.ob-app .obe-codeblock .obe-text { overflow: visible; orphans: 5; widows: 5; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  /* What is folded on screen prints open, and every tab under its own name. */
+  html.ob-app .obe-tabs > .obe-cnt-head,
+  html.ob-app .obe-meeting-tabs-strip,
+  html.ob-app main .lucide-chevron-right:not([class*='obe-']) { display: none; }
+  html.ob-app .obe-meeting-tabs [role='tabpanel'][hidden] { display: block; }
+  html.ob-app .ob-print-note { font-size: var(--obe-small-size); color: hsl(var(--muted-foreground)); }
+  html.ob-app .obe-print-label {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin: 0.5rem 0 0;
+    font-size: var(--obe-small-size);
+    font-weight: 600;
+    break-after: avoid;
+  }
 
   /* Tables in the page. The heading row is a row like the others, so it is lifted
      out of the body to repeat on each sheet. Columns share the paper's width. */
@@ -73,6 +92,10 @@
   html.ob-app .ob-db-table tr > :first-child { min-width: 6.5rem; }
   html.ob-app .ob-db-table tr > :last-child:not([colspan]) { display: none; }
   html.ob-app .ob-db-table tr:has(> td[colspan]) { break-after: avoid; }
+  /* A button's text is missing where the headings repeat, so a group's name prints as plain text. */
+  html.ob-app .ob-db-table thead th:has(> button) { padding: 0.25rem 0.5rem; }
+  html.ob-app .ob-db-table thead th > button { display: contents; }
+  html.ob-app .ob-print-group { display: none; }
   html.ob-app .ob-db-table tfoot { display: table-row-group; }
   html.ob-app .ob-db-table :is(th, td) * { font-size: inherit; }
   html.ob-app .ob-db-table :is(th, td) :not(input) {
@@ -99,38 +122,80 @@
 }
 
 /* More columns than the paper holds at a readable size: each row prints as a
-   record, with every value under its column's name. A4 upright holds eight
-   columns, and on its side twelve. */
+   record, with every value under its column's name. A4 upright holds six
+   columns with Name, and on its side ten. The two blocks differ only in that
+   limit and in how many values share a line. */
 @media print and (max-width: 899px) {
-  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(10)) { --ob-record: 1; --ob-record-columns: 5; }
-}
-@media print and (min-width: 900px) {
-  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(14)) { --ob-record: 1; --ob-record-columns: 7; }
-}
-@media print {
-  @container style(--ob-record: 1) {
-    html.ob-app .ob-db-table thead { display: none; }
-    html.ob-app .ob-db-table :is(tbody, tfoot) { display: block; }
-    html.ob-app .ob-db-table tr {
+  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(8)) {
+    thead { display: none; }
+    tbody, tfoot { display: block; }
+    tr {
       display: grid;
-      grid-template-columns: repeat(var(--ob-record-columns), minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       height: auto;
       row-gap: 0.25rem;
       padding-block: 0.375rem;
       font-size: 11px;
     }
-    html.ob-app .ob-db-table tr > td { min-width: 0; border: 0; overflow-wrap: anywhere; }
-    html.ob-app .ob-db-table td[data-label] * { min-height: 0; padding-block: 0; }
-    html.ob-app .ob-db-table td[data-text]::after { padding-block: 0; }
-    html.ob-app .ob-db-table tr > td:first-child { min-width: 0; grid-column: 1 / -1; font-weight: 600; }
-    html.ob-app .ob-db-table td[data-label]::before {
+    tr > td { min-width: 0; border: 0; overflow-wrap: anywhere; }
+    tr > td:first-child { min-width: 0; grid-column: 1 / -1; font-weight: 600; }
+    td[data-label] * { min-height: 0; padding-block: 0; }
+    td[data-text]::after { padding-block: 0; }
+    td[data-label]::before {
       content: attr(data-label);
       display: block;
       padding-inline: 0.5rem;
-      font-size: 9px;
+      font-size: 10px;
       font-weight: 400;
       text-align: left;
       color: hsl(var(--muted-foreground));
     }
+    tr > .ob-print-group {
+      display: block;
+      grid-column: 1 / -1;
+      padding: 0.25rem 0.5rem 0;
+      border-top: 1px solid hsl(var(--border));
+      font-weight: 600;
+      color: hsl(var(--muted-foreground));
+    }
+    .ob-print-group:empty { padding: 0; }
+    td:first-child + .ob-print-group:empty { display: none; }
+  }
+}
+@media print and (min-width: 900px) {
+  html.ob-app .ob-db-table:has(> thead > tr > th:nth-child(12)) {
+    thead { display: none; }
+    tbody, tfoot { display: block; }
+    tr {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      height: auto;
+      row-gap: 0.25rem;
+      padding-block: 0.375rem;
+      font-size: 11px;
+    }
+    tr > td { min-width: 0; border: 0; overflow-wrap: anywhere; }
+    tr > td:first-child { min-width: 0; grid-column: 1 / -1; font-weight: 600; }
+    td[data-label] * { min-height: 0; padding-block: 0; }
+    td[data-text]::after { padding-block: 0; }
+    td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      padding-inline: 0.5rem;
+      font-size: 10px;
+      font-weight: 400;
+      text-align: left;
+      color: hsl(var(--muted-foreground));
+    }
+    tr > .ob-print-group {
+      display: block;
+      grid-column: 1 / -1;
+      padding: 0.25rem 0.5rem 0;
+      border-top: 1px solid hsl(var(--border));
+      font-weight: 600;
+      color: hsl(var(--muted-foreground));
+    }
+    .ob-print-group:empty { padding: 0; }
+    td:first-child + .ob-print-group:empty { display: none; }
   }
 }

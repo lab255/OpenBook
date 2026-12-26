@@ -3,6 +3,7 @@ import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {setLocale} from '@/i18n';
 import {BlockEditor} from '../BlockEditor';
+import {PrintingContext} from '@/lib/printing';
 import {blockChildren, blockProp, createDoc, findBlock} from '../model';
 
 afterEach(() => { cleanup(); setLocale('en'); });
@@ -39,5 +40,32 @@ describe('container presentation', () => {
     fireEvent.click(toggle);
     expect(container.querySelector('.obe-acc-body')).toBeTruthy();
     expect(blockProp(findBlock(doc, 'item')!.block, 'label')).toBe('Existing section');
+  });
+
+  it('opens toggles, sections and tabs on paper, and leaves the page as it was', () => {
+    const body = (t: string) => [{type: 'paragraph' as const, text: [{t}]}];
+    const doc = createDoc([
+      {type: 'togglelist', props: {collapsed: true}, text: [{t: 'Toggle'}], children: body('In toggle')},
+      {type: 'accordion', children: [{type: 'accordionsection', props: {label: 'Section', collapsed: true}, children: body('In section')}]},
+      {type: 'tabs', props: {active: 1}, children: ['One', 'Two', 'Three'].map((label) => ({type: 'tab' as const, props: {label}, children: body(`In ${label}`)}))},
+      {type: 'tabs', props: {gated: true}, children: [
+        {type: 'tab', props: {label: 'First'}, children: [{type: 'todo', text: [{t: 'To do'}]}]},
+        {type: 'tab', props: {label: 'Locked'}, children: body('In locked')},
+      ]},
+    ]);
+    let edits = 0;
+    doc.on('update', () => { edits += 1; });
+    const page = (printing: boolean) => <PrintingContext.Provider value={printing}><BlockEditor doc={doc} /></PrintingContext.Provider>;
+    const {container, rerender} = render(page(false));
+    const before = container.textContent;
+    const shown = container.querySelector('.obe-cnt-panel');
+    expect(before).not.toMatch(/In (toggle|section|One|Three)/);
+    rerender(page(true));
+    expect(container.textContent).toMatch(/In toggle.*In section.*OneIn One.*TwoIn Two.*ThreeIn Three.*Locked/);
+    expect(container.textContent).not.toContain('In locked');
+    expect(container.querySelector('.obe-cnt-panel')).toBe(shown);
+    rerender(page(false));
+    expect(container.textContent).toBe(before);
+    expect(edits).toBe(0);
   });
 });

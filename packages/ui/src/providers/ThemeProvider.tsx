@@ -23,6 +23,7 @@ import sidebarColours from '@/lib/sidebarColours.css?raw';
 import tableCells from '@/lib/tableCells.css?raw';
 import print from '@/lib/print.css?raw';
 import steppers from '@/lib/steppers.css?raw';
+import {markLongCode, PrintingContext} from '@/lib/printing';
 import {applyDataColors} from '@/lib/dataColorVars';
 import {DataSchemeProvider} from '@/lib/dataScheme';
 import {useAppStates} from '@/lib/useAppStates';
@@ -109,11 +110,24 @@ export function ThemeProvider({
   // taken as soon as the event returns, hence flushSync.
   const [printing, setPrinting] = React.useState(false);
   React.useEffect(() => {
-    const start = () => flushSync(() => setPrinting(true));
-    const end = () => setPrinting(false);
+    const start = () => {
+      flushSync(() => setPrinting(true));
+      markLongCode(true);
+      window.addEventListener('focus', missed);
+      window.addEventListener('pointerdown', missed);
+    };
+    const end = () => {
+      setPrinting(false);
+      markLongCode(false);
+      window.removeEventListener('focus', missed);
+      window.removeEventListener('pointerdown', missed);
+    };
+    // Some browsers never say that a print has ended.
+    const missed = () => { if (!window.matchMedia('print').matches) end(); };
     window.addEventListener('beforeprint', start);
     window.addEventListener('afterprint', end);
     return () => {
+      end();
       window.removeEventListener('beforeprint', start);
       window.removeEventListener('afterprint', end);
     };
@@ -220,7 +234,9 @@ export function ThemeProvider({
   return (
     <ThemeProviderContext.Provider {...props} value={value}>
       {able && <style>{ableControls + (able.keepFieldEdges ? mixFields : ableFields)}</style>}
-      <DataSchemeProvider value={appearance.dataColors}>{children}</DataSchemeProvider>
+      <DataSchemeProvider value={appearance.dataColors}>
+        <PrintingContext.Provider value={printing}>{children}</PrintingContext.Provider>
+      </DataSchemeProvider>
     </ThemeProviderContext.Provider>
   );
 }

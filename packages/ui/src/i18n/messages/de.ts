@@ -3006,6 +3006,7 @@ export const de: PartialMessages = {
         linkTitle: 'Datenbank verknüpfen',
         add: 'Datenbank hinzufügen',
         unlinked: 'Keine Datenbank verknüpft',
+        notPrinted: 'Diese Tabelle war zugeklappt und konnte nicht gedruckt werden.',
         none: 'Keine Eigenschaften',
         noData: 'Keine Daten für das Diagramm.',
         close: 'Details schließen',

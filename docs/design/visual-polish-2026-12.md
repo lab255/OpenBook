@@ -113,10 +113,11 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 
 - The document alone prints, on as many sheets as it needs. The app around it, and controls for editing, don't.
 - Paper is white, so a dark page prints with its light theme. `ThemeProvider` switches for the length of the print.
-- Code, images, callouts, quotes and table rows move to the next sheet whole when they fit on one. A heading or a table's title stays with what follows.
+- Images, callouts, quotes and table rows move to the next sheet whole when they fit on one. A heading or a table's title stays with what follows. Code does the same up to about half a sheet, and splits when it is longer.
 - A table's heading row repeats on every sheet. Every value wraps and shows in full, without a fade.
-- A database table prints as a table up to 8 columns upright, or 12 on its side (A4). With more, each row prints as a record: its name, then every value under its column's name. Smaller type or turned sheets would be harder to read, or go against the paper someone chose.
-- What is closed on screen, such as a toggle, a tab or a group, prints closed.
+- A database table prints as a table up to 6 columns upright, or 10 on its side (A4). Both limits count Name. With more, each row prints as a record: its name, then every value under its column's name, with the names of property groups above theirs. Smaller type or turned sheets would be harder to read, or go against the paper someone chose.
+- What is folded on screen prints open: toggles, accordion sections, every tab under its name, and groups. Afterwards the page is as it was, and nothing is saved. Locked steps stay locked, and code hidden by its author stays hidden. A table inside something closed isn't loaded, so a line says it wasn't printed.
+- Speaker notes don't print, as in exports.
 
 ## Toasts, trash and dialogs
 

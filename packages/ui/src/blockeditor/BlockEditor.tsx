@@ -102,6 +102,8 @@ import {imageBlockFromFile} from './imageBlock';
 import {HtmlArtifactBlockView} from './HtmlArtifactBlockView';
 import {editorFilesFromTransfer, htmlArtifactBlockFromFile, isHtmlFile} from './htmlArtifactBlock';
 import {pageLinks} from '@/lib/pageLinks';
+import {usePrinting} from '@/lib/printing';
+import {PrintLabel} from './PrintLabel';
 import {pageIconToText} from '@/lib/iconValue';
 import {
   DropdownMenu,
@@ -2229,7 +2231,8 @@ const GroupView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) 
 /** Rich-text disclosure: reader navigation stays live in the hydrated viewer. */
 const ToggleListView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) => {
   const {editor, ui} = shared;
-  const collapsed = Boolean(blockProp(block, 'collapsed'));
+  const printing = __OB_SAFE_EXPORT_VIEWER__ ? false : usePrinting();
+  const collapsed = (__OB_SAFE_EXPORT_VIEWER__ || !printing) && Boolean(blockProp(block, 'collapsed'));
   const children = blockChildren(block)!;
   const addChild = (): void => {
     const id = shortId('b');
@@ -2271,6 +2274,21 @@ const CompletionBadge: React.FC<{stat: CompletionStat}> = ({stat}) => {
       {stat.done}/{stat.total}
     </span>
   );
+};
+
+/** The tabs that aren't showing. Paper has no strip to pick from, so they print one under the other. */
+const PrintedTabs: React.FC<RowShared & {tabs: Y.Array<BlockMap>; from?: number; to?: number; locked: boolean; reachable: (i: number) => boolean}> = ({tabs, from = 0, to, locked, reachable, ...shared}) => {
+  if (!usePrinting()) return null;
+  return visibleBlocks(tabs).slice(from, to).map((tab, i) => (
+    <React.Fragment key={blockRenderKey(tab)}>
+      <PrintLabel locked={!reachable(from + i)}>{blockProp<string>(tab, 'label')}</PrintLabel>
+      {reachable(from + i) && (
+        <KitLockContext.Provider value={{locked}}>
+          <BlockList list={blockChildren(tab)!} {...shared} depth={shared.depth + 1} container="group" />
+        </KitLockContext.Provider>
+      )}
+    </React.Fragment>
+  ));
 };
 
 /**
@@ -2359,7 +2377,12 @@ const TabsView: React.FC<RowShared & {block: BlockMap}> = ({block, ...shared}) =
       {activeTab && (
         <KitLockContext.Provider value={{locked: activeLocked}}>
           <div className={`obe-cnt-panel${activeLocked ? ' obe-cnt-locked' : ''}`} role="tabpanel">
-            <BlockList list={blockChildren(activeTab)!} {...shared} depth={shared.depth + 1} container="group" />
+            {__OB_SAFE_EXPORT_VIEWER__ ? <BlockList list={blockChildren(activeTab)!} {...shared} depth={shared.depth + 1} container="group" /> : <>
+              <PrintedTabs {...shared} tabs={tabs} to={active} locked={parentLocked} reachable={reachable} />
+              <PrintLabel locked={activeLocked}>{blockProp<string>(activeTab, 'label')}</PrintLabel>
+              <BlockList list={blockChildren(activeTab)!} {...shared} depth={shared.depth + 1} container="group" />
+              <PrintedTabs {...shared} tabs={tabs} from={active + 1} locked={parentLocked} reachable={reachable} />
+            </>}
           </div>
         </KitLockContext.Provider>
       )}
@@ -2380,6 +2403,7 @@ const AccordionView: React.FC<RowShared & {block: BlockMap}> = ({block, ...share
   const gated = Boolean(blockProp<boolean>(block, 'gated'));
   const parentLocked = useKitLock();
   const pageLocked = useKitPageLock();
+  const printing = __OB_SAFE_EXPORT_VIEWER__ ? false : usePrinting();
 
   const set = (key: string, value: unknown): void => doc.transact(() => setBlockProp(block, key, value), 'local');
   const addSection = (): void => {
@@ -2401,7 +2425,7 @@ const AccordionView: React.FC<RowShared & {block: BlockMap}> = ({block, ...share
         // keeps them navigable — expanding a section is reader navigation,
         // not an edit (its contents stay locked either way).
         const forceCollapsed = gateLocked || (parentLocked && !pageLocked);
-        const collapsed = forceCollapsed || Boolean(blockProp<boolean>(section, 'collapsed'));
+        const collapsed = forceCollapsed || (__OB_SAFE_EXPORT_VIEWER__ || !printing) && Boolean(blockProp<boolean>(section, 'collapsed'));
         return (
           <div key={__OB_SAFE_EXPORT_VIEWER__ ? blockId(section) : blockRenderKey(section)} className={`obe-acc-section${locked ? ' obe-cnt-locked' : ''}`}>
             <header className="obe-acc-head" contentEditable={false}>

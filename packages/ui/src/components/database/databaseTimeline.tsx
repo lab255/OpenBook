@@ -1,4 +1,5 @@
 import {chipBgVar, chipFgVar} from '@/lib/dataColorVars';
+import {useOpenInPrint} from '@/lib/printing';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {CalendarCheck, ChevronRight, GripVertical} from 'lucide-react';
 import {
@@ -253,7 +254,7 @@ const TimelineCanvas: React.FC<{
 }> = ({db, view, properties, startProp, cardProperties}) => {
   const {t} = useTranslation();
   // Collapsed swimlane bands persist per view (mirrors the board's lane folds).
-  const [collapsedBands, setCollapsedBands] = useState<Set<string>>(() => readBandFolds(view.id));
+  const [bandFolds, setCollapsedBands] = useState<Set<string>>(() => readBandFolds(view.id));
   const toggleBand = (key: string): void =>
     setCollapsedBands((prev) => {
       const next = new Set(prev);
@@ -338,6 +339,7 @@ const TimelineCanvas: React.FC<{
   const groups = grouped
     ? groupRowsBy(db.visibleRows, view.groupByPropertyId, properties)
     : [{key: '__all__', label: t('database.board.all'), color: undefined, rows: db.visibleRows}];
+  const collapsedBands = useOpenInPrint(bandFolds);
   const bandCollapsed = (g: RowGroup): boolean => grouped && groupCollapsed(g, collapsedBands, collapseEmpty);
 
   const laid: Laid[] = [];

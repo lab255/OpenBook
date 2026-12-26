@@ -2995,6 +2995,7 @@ export const zh: PartialMessages = {
         linkTitle: '链接已有数据库',
         add: '添加数据库',
         unlinked: '未链接数据库',
+        notPrinted: '此表格处于收起状态，因此无法打印。',
         none: '无属性',
         noData: '没有可绘制图表的数据。',
         close: '关闭明细',

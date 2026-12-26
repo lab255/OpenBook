@@ -36,6 +36,7 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {cn} from '@/lib/utils';
+import {useFolds, useOpenInPrint} from '@/lib/printing';
 import {chipBgVar} from '@/lib/dataColorVars';
 import {hydratePageIcons, readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
@@ -480,7 +481,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
   // it as a chip on every card underneath is noise (the board does the same).
   const cardProps = properties.filter((p) => p.id !== groupProp?.id);
   const collapseEmpty = view.collapseEmptyGroups ?? true;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -735,10 +736,11 @@ export const BoardView: React.FC<{
   // Swimlane (sub-group) reorder, mirroring the column dragCol/overKey pair.
   const [dragLane, setDragLane] = useState<string | null>(null);
   const [overLane, setOverLane] = useState<string | null>(null);
-  const [collapsedCols, setCollapsedCols] = useState<Set<string>>(new Set());
+  const [collapsedCols, setCollapsedCols] = useFolds();
   // Collapsed lanes persist per view (a board with many swimlanes is unwieldy
   // until folded — remember the fold across reloads), mirroring activeViewKey.
-  const [collapsedLanes, setCollapsedLanes] = usePersistedSet(`ob.board.lanes.${view.id}`);
+  const [laneFolds, setCollapsedLanes] = usePersistedSet(`ob.board.lanes.${view.id}`);
+  const collapsedLanes = useOpenInPrint(laneFolds);
   const dnd: BoardDnd = {dragRow, setDragRow, dragCol, setDragCol, overKey, setOverKey};
 
   const toggleCol = (key: string): void =>
@@ -1058,7 +1060,7 @@ export const BoardView: React.FC<{
         <div className="mb-2 flex justify-end">
           <button
             onClick={() => setCollapsedCols(setAllGroupsCollapsed(groups, !allCollapsed, collapseEmpty))}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground print:hidden"
           >
             <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !allCollapsed && 'rotate-90')} />
             {allCollapsed ? t('database.board.expandAll') : t('database.board.collapseAll')}

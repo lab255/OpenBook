@@ -1,5 +1,6 @@
 import {useId, useState, type ReactNode} from 'react';
 import {t} from '@/i18n';
+import {PrintLabel} from './PrintLabel';
 
 const tabs = ['summary', 'notes', 'transcript'] as const;
 export type MeetingTab = typeof tabs[number];
@@ -34,7 +35,7 @@ export function MeetingTabs({status, attention, hasSummary, summary, notes, tran
     </div>
     {tabs.map((tab) => <div key={tab} role="tabpanel" id={`${id}-${tab}-panel`}
       aria-labelledby={`${id}-${tab}-tab`} hidden={active !== tab} tabIndex={0} onFocus={() => select(selected ?? tab)}>
-      {panes[tab]}
+      {__OB_SAFE_EXPORT_VIEWER__ ? panes[tab] : <><PrintLabel>{t(`meetingBlock.${tab}`)}</PrintLabel>{panes[tab]}</>}
     </div>)}
   </div>;
 }

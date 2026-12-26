@@ -3003,6 +3003,7 @@ export const ja: PartialMessages = {
         linkTitle: '既存のデータベースにリンク',
         add: 'データベースを追加',
         unlinked: 'データベース未接続',
+        notPrinted: 'このテーブルは閉じられていたため、印刷できませんでした。',
         none: 'プロパティなし',
         noData: 'グラフに表示するデータがありません。',
         close: '詳細を閉じる',

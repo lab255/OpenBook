@@ -3671,6 +3671,7 @@ export const en = {
       linkTitle: string;
       add: string;
       unlinked: string;
+      notPrinted: string;
       none: string;
       noData: string;
       close: string;
@@ -3712,6 +3713,7 @@ export const en = {
         linkTitle: 'Link an existing database',
         add: 'Add a database',
         unlinked: 'No database linked',
+        notPrinted: "This table was closed, so it couldn't be printed.",
         none: 'No properties',
         noData: 'No data to chart.',
         close: 'Close drill-down',

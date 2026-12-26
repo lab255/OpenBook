@@ -35,6 +35,10 @@ describe('printing', () => {
     expect(root.className).not.toContain('dark');
     fireEvent(window, new Event('afterprint'));
     expect(root.className).toContain('dark');
+    // A browser that never says the print has ended.
+    fireEvent(window, new Event('beforeprint'));
+    fireEvent.focus(window);
+    expect(root.className).toContain('dark');
     unmount();
   });
 });

@@ -58,6 +58,7 @@ import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
+import {useFolds, usePrinting} from '@/lib/printing';
 import {TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
@@ -340,7 +341,7 @@ const ColumnContextMenu: React.FC<{
   );
 };
 
-const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, tree, selection, bulk}) => {
+const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: Map<string, string>; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
@@ -452,11 +453,14 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
           />
         );
         return (
-          <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
-            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
-              {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
-            </CellContextMenu>
-          </td>
+          <React.Fragment key={property.id}>
+            {headings?.has(key) && <td className="ob-print-group">{headings.get(key)}</td>}
+            <td data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
+              <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
+                {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
+              </CellContextMenu>
+            </td>
+          </React.Fragment>
         );
       })}
       <td className="border-l border-border/70" />
@@ -528,12 +532,12 @@ const GroupSummaryRow: React.FC<{
 const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, view}) => {
   const [dragRow, setDragRow] = useState<string | null>(null);
   const [overRow, setOverRow] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [collapsedRows, setCollapsedRows] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useFolds();
+  const [collapsedRows, setCollapsedRows] = useFolds();
   const [dragCol, setDragCol] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   // Folding property groups is for this visit, like folding groups of rows.
-  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(new Set());
+  const [foldedGroups, setFoldedGroups] = useFolds();
   const {tracks, bands} = layoutColumns(columns, db.database?.schema.propertyGroups, foldedGroups);
   // Right-clicking a column header opens its quick-actions ColumnContextMenu;
   // the trailing "Edit property…" item opens that column's PropertyMenu at the
@@ -617,6 +621,11 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     },
   };
 
+  // On paper a wide row prints as a record, with each group's name above its values.
+  const printing = usePrinting();
+  const headings = printing && bands.length > 0
+    ? new Map(bands.map((band, i) => [tracks[bands.slice(0, i).reduce((at, b) => at + b.span, 0)].key, band.group?.name ?? '']))
+    : undefined;
   const colSpan = tracks.length + 2;
   // A column joins the group it is dropped in, and leaves its own anywhere else.
   const dropColumn = (target: ColumnTarget): void => {
@@ -850,7 +859,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   </tr>
                   {!isCollapsed &&
                   group.rows.map((row) => (
-                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
+                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
                   {!isCollapsed && (
                     <NewRowRow
@@ -870,7 +879,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           ) : (
             <tbody>
               {treeRows.map((node) => (
-                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
+                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
@@ -935,7 +944,7 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
   const groupProp = !groupByParent && view.groupByPropertyId ? schema.find((p) => p.id === view.groupByPropertyId) : undefined;
   const collapseEmpty = view.collapseEmptyGroups ?? true;
   useRelationGroupTitles(groupProp);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string) =>
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -1682,6 +1691,9 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const addView = (type: DatabaseViewType): void => {
     void db.addView(type);
   };
+  const printing = usePrinting();
+  // Opened for the print just now, so its rows aren't here yet. Say so rather than leave a gap.
+  if (printing && inline && db.loading) return <p className="ob-print-note">{t('database.views.notPrinted')}</p>;
   if (!db.database || !db.activeView) return null;
 
   const schema = db.database.schema.properties;
@@ -1724,7 +1736,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
           />
           {rowAware && (
             <>
-              <div className="flex flex-wrap items-center gap-x-3">
+              <div className="flex flex-wrap items-center gap-x-3 print:hidden">
                 <FilterChips db={db} view={view} onEdit={() => setChipEditor('filter')} />
                 <SortChips db={db} view={view} onEdit={() => setChipEditor('sort')} />
                 <GroupChips db={db} view={view} onEdit={() => setChipEditor('group')} />
