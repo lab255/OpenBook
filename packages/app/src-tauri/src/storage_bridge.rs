@@ -24,6 +24,7 @@ pub struct Bridge {
     pub root: PathBuf,
     _owner: Option<File>,
     key: Mutex<Option<LessSafeKey>>,
+    last_status: Mutex<Option<Instant>>,
 }
 
 impl Bridge {
@@ -79,7 +80,27 @@ impl Bridge {
             root,
             _owner: owner,
             key: Mutex::new(None),
+            last_status: Mutex::new(None),
         })
+    }
+
+    // The status check deliberately reopens Keychain. Limit the actual read
+    // in the host, including failures and callers arriving during a prompt.
+    // Never reuse a successful result for a later snapshot.
+    fn check_status(
+        &self,
+        read_key: impl FnOnce() -> Result<String, String>,
+    ) -> Result<SettingsStatus, String> {
+        const BUSY: &str = "Settings check unavailable. Try again in a minute.";
+        let mut last = self.last_status.try_lock().map_err(|_| BUSY)?;
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return Err(BUSY.into());
+        }
+        let encoded = read_key();
+        *last = Some(Instant::now());
+        let bytes = STANDARD.decode(encoded?).map_err(|_| UNREADABLE)?;
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| UNREADABLE)?);
+        Ok(snapshot_status(&self.root, &key))
     }
 
     fn with_key<T>(
@@ -142,15 +163,24 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlushResult {
+    Saved,
+    Unchanged,
+    Failed,
+}
+
 // The webview remains alive during the normal sidecar drain. Wait off the
 // event loop, bounded even if the page failed to load or Keychain is locked.
-pub fn request_flush(app: &AppHandle) -> Option<std::sync::mpsc::Receiver<()>> {
+pub fn request_flush(app: &AppHandle) -> Option<std::sync::mpsc::Receiver<FlushResult>> {
     if cfg!(debug_assertions) || app.config().identifier != ORIGINAL {
         return None;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    app.once("web-settings-flushed", move |_| {
-        let _ = tx.send(());
+    app.once("web-settings-flushed", move |event| {
+        let result = serde_json::from_str(event.payload()).unwrap_or(FlushResult::Failed);
+        let _ = tx.send(result);
     });
     app.emit_to("main", "flush-web-settings", ()).ok()?;
     Some(rx)
@@ -275,10 +305,7 @@ pub async fn web_settings_status(
     {
         return Err("Not the settings exporter".into());
     }
-    let encoded = super::read_keychain(KEY.into())?.ok_or(UNREADABLE)?;
-    let bytes = STANDARD.decode(encoded).map_err(|_| UNREADABLE)?;
-    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| UNREADABLE)?);
-    Ok(snapshot_status(&state.root, &key))
+    state.check_status(|| super::read_keychain(KEY.into())?.ok_or_else(|| UNREADABLE.into()))
 }
 
 // Reserved for step 2's same-origin bootstrap window, before opening index.html.
@@ -382,6 +409,34 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
         assert!(result.is_none() && alive);
         assert!(warning.contains("Quit the other copy"));
+    }
+
+    #[test]
+    fn status_limits_simultaneous_checks_and_denials_without_reusing_success() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let bridge = Bridge::launch(root.clone(), false, |_| unreachable!()).unwrap();
+        let unexpected = || panic!("repeated Keychain prompt");
+        let denied = bridge.check_status(|| {
+            assert!(bridge.check_status(unexpected).is_err());
+            Err("denied".into())
+        });
+        assert!(denied.is_err());
+        assert!(bridge.check_status(unexpected).is_err());
+
+        let expire = || {
+            *bridge.last_status.lock().unwrap() =
+                Instant::now().checked_sub(Duration::from_secs(61));
+        };
+        expire();
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[7; 32]).unwrap());
+        let read = || Ok(STANDARD.encode([7; 32]));
+        save(&root, &key, "first".into()).unwrap();
+        assert!(bridge.check_status(read).unwrap().decryptable);
+        fs::remove_file(root.join(SNAPSHOT)).unwrap();
+        assert!(bridge.check_status(unexpected).is_err());
+        expire();
+        assert!(!bridge.check_status(read).unwrap().decryptable);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

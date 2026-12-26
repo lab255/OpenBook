@@ -10,6 +10,11 @@ Only the main window exports, on startup and after successful localStorage
 mutations. Storage events cover other windows. Changes are batched at 1.5 s
 intervals. Blur and ordinary quit flush pending changes immediately. Shutdown
 waits up to 1.5 s for the acknowledgement alongside the server drain.
+The main window answers `flush-web-settings` with `web-settings-flushed`.
+Its payload is `saved` after an atomic write, `unchanged` when no write was
+needed, or `failed` on error or during the one-minute failure cooldown.
+Requesting `{"force":true}` writes even unchanged values. Only `saved`
+confirms a fresh write. A quit acknowledgement alone cannot authorize an upgrade.
 The last completed snapshot survives an interrupted write. Reopen
 this version to refresh after a crash or a Keychain or disk error.
 
@@ -25,6 +30,8 @@ The generic Keychain commands reserve `web-settings.*` for native use.
 The main window can call `web_settings_status` to re-read the key and verify
 the snapshot. It returns `decryptable` and `lastSavedAtMs` (file modification
 time in Unix milliseconds for the authenticated file, otherwise null).
+The native host rejects overlapping checks and allows one Keychain read
+per minute, including denied attempts. It never returns a cached success.
 Treat rejection or failed decryption as unavailable. The time is a freshness
 hint. An updater must still await a successful save before installing a build
 with the new identity. A restart can bypass ordinary quit handling.

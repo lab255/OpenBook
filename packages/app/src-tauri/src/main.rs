@@ -1302,8 +1302,11 @@ fn begin_shutdown(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         if let Some(ack) = flush {
             let remaining = Duration::from_millis(1500).saturating_sub(started.elapsed());
-            if ack.recv_timeout(remaining).is_err() {
-                eprintln!("[settings] no flush acknowledgement before shutdown");
+            use storage_bridge::FlushResult;
+            match ack.recv_timeout(remaining) {
+                Ok(FlushResult::Saved | FlushResult::Unchanged) => {}
+                Ok(FlushResult::Failed) => eprintln!("[settings] could not save before shutdown"),
+                Err(_) => eprintln!("[settings] no flush acknowledgement before shutdown"),
             }
         }
         eprintln!(
