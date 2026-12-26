@@ -22,19 +22,19 @@ vi.mock('@/components/graph/GraphPaneBody', () => ({GraphPaneBody: () => null}))
 vi.mock('@/components/history/HistoryPaneBody', () => ({HistoryPaneBody: () => null}));
 vi.mock('@/components/AgentPanel', () => ({AgentPanel: () => null}));
 
-const screenIs = (phone: boolean) => vi.stubGlobal('matchMedia', () => ({
-  matches: phone, addEventListener: () => {}, removeEventListener: () => {},
+const screenIs = (narrow: boolean) => vi.stubGlobal('matchMedia', () => ({
+  matches: narrow, addEventListener: () => {}, removeEventListener: () => {},
 }));
 
 beforeEach(() => Object.assign(nav, {activeTabId: 'one', primaryPageId: 'home'}));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); nav.closeSplit.mockClear(); });
 
 it.each([
-  ['closes on a phone when the page it covers changes', true, {primaryPageId: 'recipes'}, 1],
-  ['stays open on a phone when another tab is chosen', true, {activeTabId: 'two', primaryPageId: 'recipes'}, 0],
+  ['closes in a narrow window when the page it covers changes', true, {primaryPageId: 'recipes'}, 1],
+  ['stays open in a narrow window when another tab is chosen', true, {activeTabId: 'two', primaryPageId: 'recipes'}, 0],
   ['stays open beside the page on a wide screen', false, {primaryPageId: 'recipes'}, 0],
-] as const)('%s', (_name, phone, change, closed) => {
-  screenIs(phone);
+] as const)('%s', (_name, narrow, change, closed) => {
+  screenIs(narrow);
   const {rerender} = render(<SplitPane />);
   Object.assign(nav, change);
   rerender(<SplitPane />);

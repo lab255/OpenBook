@@ -252,6 +252,17 @@ test.describe('on a phone', () => {
     expect((await pane.boundingBox())!.width).toBeGreaterThan(300);
     await expect(open).toBeHidden();
     await expect(pane).toBeFocused();
+
+    // It does so up to the width where the sidebar docks, then sits beside the page.
+    await page.setViewportSize({width: 767, height: 800});
+    await expect(pane).toBeInViewport({ratio: 1});
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(740);
+    await expect(open).toBeHidden();
+    await page.setViewportSize({width: 768, height: 800});
+    await expect(open).toBeVisible();
+    await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(320);
+
+    await page.setViewportSize({width: 320, height: 640});
     await pane.getByRole('button', {name: 'Hide split pane'}).tap();
     await expect(open).toBeFocused();
   });

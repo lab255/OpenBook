@@ -11,7 +11,7 @@ import LibraryNavigationTree from '@/components/LibraryNavigationTree';
 import CommandToggle from '@/components/CommandToggle';
 import OnboardingNudge from '@/components/OnboardingNudge';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
-import {DRAWER, useMediaQuery} from '@/lib/useMediaQuery';
+import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
 import {cn} from '@/lib/utils';
 import {SIDEBAR_PAGES, SIDEBAR_SCROLL, SIDEBAR_SHELF} from '@/screens/page-app-classes';
 
@@ -23,7 +23,7 @@ export default function SideNav() {
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
   const {servedSameOrigin} = usePlatformCapabilities();
-  const drawer = useMediaQuery(DRAWER);
+  const drawer = useMediaQuery(NARROW);
   return (
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
       <div className="flex h-full flex-col">
@@ -43,7 +43,7 @@ export default function SideNav() {
         <div className="mx-3 border-t border-border/60" />
         <div className={SIDEBAR_SCROLL} data-sidebar-scroll>
           {/* Favourites + recent — scrollable, so a long list never crowds out the
-              page tree (which keeps the remaining space). On a phone everything
+              page tree (which keeps the remaining space). In a drawer everything
               scrolls together, and the pages come before our suggestions. */}
           <div className={cn('min-h-0 max-h-[42%] shrink-0 overflow-y-auto pb-1', SIDEBAR_SHELF)}>
             <FavoritesNav />
