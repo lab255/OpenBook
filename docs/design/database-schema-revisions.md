@@ -1,12 +1,10 @@
-# Proposal for guarding database edits across devices
+# Better collaboration on database setup
 
-**Owner decision requested.** Adopt the database portion of the [write contract](../write-contract.md) in the server, desktop store and first-party writers. Keep unversioned writes available during upgrades. Decide separately whether to require a revision for every schema replacement after older clients have had time to upgrade.
-
-**Estimate** — Medium, about 3–5 days for the store, API, app and focused concurrency tests. MCP and AI are the open-ended part, especially deferred approvals.
+The approved design follows the database portion of the [write contract](../write-contract.md). Unversioned writes remain available during upgrades. Requiring a revision for every schema replacement remains a separate owner decision.
 
 ## Why a server check is needed
 
-Two devices can both read revision 17, then submit different schemas. A local queue cannot see the other device's pending request. Today the store replaces the entire schema and both writes succeed. The SDK already defines optional `StoredDatabase.rev`, `DatabaseUpdate.expectedRev` and `DatabaseConflict`. The database store still needs to enforce them.
+Two devices can both read revision 17, then submit different schemas. A local queue cannot see the other device's pending request. Without a revision check, both writes succeed and one setup disappears. Guarded writes use the existing SDK types `StoredDatabase.rev`, `DatabaseUpdate.expectedRev` and `DatabaseConflict`.
 
 ## Read and write
 
@@ -21,7 +19,7 @@ Send `expectedRev` only when the database read used to prepare the edit returned
 ## Compatibility and rollout
 
 - **Older clients** can omit the token under the current contract. Their writes still increment the revision, so newer writers detect them. An old client can still overwrite newer work. Full protection requires owner approval to reject unversioned schema replacements in a future contract.
-- **Mixed versions.** The current server already advertises `writeContract: 1` but returns no database revision. That flag alone cannot establish support. Without a database `rev`, omit the guard and keep the app queue and fresh reads. A timed-out write can arrive after a newer edit and overwrite it while the panel still says “Saved”. Only a server-side revision check can prevent that late write from replacing the newer edit.
-- **MCP and AI** should pass the revision from the read that informed the tool call through SDK helpers to the store. Today the AI bridge receives an approved replacement schema without the original snapshot or a field-level edit. The app cannot distinguish an intentional removal from a group added after approval. It must preserve the approved patch until proposals carry the base revision and edit intent. Return a conflict for review when intent is ambiguous or the base is missing. Require fresh approval for a changed proposal. Apply the same check to server-managed schema updates.
+- **Mixed versions.** Servers before this change can advertise `writeContract: 1` but return no database revision. That flag alone cannot establish support. Without a database `rev`, omit the guard and keep the app queue and fresh reads. On a legacy server a timed-out write can arrive after a newer edit and overwrite it while the panel still says “Saved”. Only a server-side revision check can prevent that late write from replacing the newer edit.
+- **MCP and AI** pass the revision from the read that informed the tool call through SDK helpers to the store. Today the AI bridge receives an approved replacement schema without the original snapshot or a field-level edit. The app cannot distinguish an intentional removal from a group added after approval. The app leaves unversioned schema proposals unapplied for review. A proposal with a base revision sends the approved patch exactly once. A changed proposal requires fresh approval. Apply the same check to server-managed schema updates.
 
-Before rollout, race two writers against one revision in both stores. Verify one success, one conflict, unchanged publication on rejection, bounded replay, and legacy compatibility.
+To verify collaboration, race two writers against one revision in both stores. Verify one success, one conflict, unchanged publication on rejection, bounded replay, and legacy compatibility.

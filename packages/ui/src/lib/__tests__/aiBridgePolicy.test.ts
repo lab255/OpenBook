@@ -86,11 +86,18 @@ describe('database suggestions: accept replays the recorded operation payload', 
     target: {}, before: '', after: '', status: 'open', payload: {applyKind, ...payload}, createdAt: '', updatedAt: '',
   });
 
+  it('keeps an unversioned setup proposal for review', async () => {
+    const client = makeClient({pagePolicy: () => 'inherit'});
+    const patch = {schema: {properties: [], views: []}};
+    await expect(applyProposal(client, suggestionToProposal(suggestion('update_property', {databaseId: 'db', patch})))).rejects.toThrow();
+    expect(client.updateDatabase).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['create_database', 'createDatabase', {pageId: 'host', title: 'Tasks', schema: {properties: [], views: []}}, [{pageId: 'host', name: 'Tasks', schema: {properties: [], views: []}}]],
     ['update_database', 'updateDatabase', {databaseId: 'db', patch: {name: 'Renamed'}}, ['db', {name: 'Renamed'}]],
-    ['create_property', 'updateDatabase', {databaseId: 'db', patch: {schema: {properties: [{id: 'p1'}]}}}, ['db', {schema: {properties: [{id: 'p1'}]}}]],
-    ['update_property', 'updateDatabase', {databaseId: 'db', patch: {schema: {properties: [{id: 'p1', name: 'New'}]}}}, ['db', {schema: {properties: [{id: 'p1', name: 'New'}]}}]],
+    ['create_property', 'updateDatabase', {databaseId: 'db', patch: {expectedRev: 7, schema: {properties: [{id: 'p1'}]}}}, ['db', {expectedRev: 7, schema: {properties: [{id: 'p1'}]}}]],
+    ['update_property', 'updateDatabase', {databaseId: 'db', patch: {expectedRev: 7, schema: {properties: [{id: 'p1', name: 'New'}]}}}, ['db', {expectedRev: 7, schema: {properties: [{id: 'p1', name: 'New'}]}}]],
     ['update_row', 'updateRow', {databaseId: 'db', rowId: 'row', patch: {name: 'Done', properties: {p1: 3}}}, ['db', 'row', {name: 'Done', properties: {p1: 3}}]],
     ['delete_row', 'deletePage', {databaseId: 'db', rowId: 'row'}, ['row']],
   ] as const)('%s calls %s with the recorded payload', async (kind, method, payload, expectedArgs) => {

@@ -335,7 +335,10 @@ export async function gatherSite(
       ]);
       if (db) {
         page.database = {schema: db.schema, rows};
-        spaceDatabases.set(db.id, db);
+        // A live collaboration token has no meaning in the portable source.
+        const portable = {...db};
+        delete portable.rev;
+        spaceDatabases.set(db.id, portable);
         for (const r of rows) if (!pages.has(r.id)) queue.push(r.id);
       }
     }

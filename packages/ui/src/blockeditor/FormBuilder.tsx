@@ -1,4 +1,4 @@
-import {saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
+import {saveDatabaseSchema, subscribeSchema} from '@/components/database/saveDatabaseSchema';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -179,6 +179,12 @@ function useBoundDatabase(databaseId: string | undefined): {
       .catch(() => {
         if (!cancelled) setDatabase(null);
       });
+    if (!__OB_SAFE_EXPORT_VIEWER__) {
+      const unsubscribe = subscribeSchema(client, (updated, id) => {
+        if (updated && id === databaseId) setDatabase(updated);
+      });
+      return () => { cancelled = true; unsubscribe(); };
+    }
     return () => { cancelled = true; };
   }, [client, databaseId]);
   return {database, setDatabase};

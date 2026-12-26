@@ -91,7 +91,7 @@ function fixtureClient({
       getPageVisibility ?? (async (id: string) => ({visibility: 'inherit', listed: !hidden.has(id)})),
     getDatabase: async (id: string) =>
       id === ids.database
-        ? {id, pageId: ids.root, name: 'UP4 Tasks', schema: {properties: [], views: []}, createdAt: '', updatedAt: ''}
+        ? {id, rev: 3, pageId: ids.root, name: 'UP4 Tasks', schema: {properties: [], views: []}, createdAt: '', updatedAt: ''}
         : null,
     listRows: async (id: string) =>
       id === ids.database
@@ -127,6 +127,7 @@ describe('gatherSite — unlisted export leak fence (UP-4)', () => {
       icon: '',
     });
 
+    expect(bundle.space.databases[0]).not.toHaveProperty('rev');
     expect(bundle.hiddenPagesSkipped).toBe(3);
     expect(bundle.pages.map((page) => page.id).sort()).toEqual(
       [ids.root, ids.visibleChild, ids.visibleRow].sort(),

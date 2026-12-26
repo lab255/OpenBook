@@ -95,6 +95,56 @@ describe('property groups across open row and table panels', () => {
     });
   });
 
+  it.each(['independent', 'same field', 'deleted', 'second conflict'])('handles concurrent edits (%s)', async (scenario) => {
+    const group = {id: 'g', name: 'Details'};
+    stored = {...database, rev: 1, schema: {...database.schema, propertyGroups: [group]}};
+    const {result} = await loadDatabase();
+    const race = async () => {
+      const propertyGroups = scenario === 'deleted' ? [] : [{...group, name: 'Shared'}];
+      stored = {...stored, rev: stored.rev! + 1, schema: {...stored.schema, propertyGroups}};
+      throw {status: 409, details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}};
+    };
+    client.updateDatabase.mockImplementationOnce(race);
+    if (scenario === 'second conflict') client.updateDatabase.mockImplementationOnce(race);
+
+    const add = scenario === 'independent' || scenario === 'second conflict';
+    if (add) await act(() => result.current.addProperty({name: 'Estimate', type: 'number', groupId: group.id}));
+    else await act(() => result.current.updatePropertyGroup(group.id, {name: 'Mine'}));
+
+    const patches = client.updateDatabase.mock.calls.map(([, patch]) => patch);
+    expect(patches.map((patch) => patch.expectedRev)).toEqual(add ? [1, 2] : [1]);
+    if (add) expect(patches[1].schema.properties[2].id).toBe(patches[0].schema.properties[2].id);
+    expect(result.current.database).toEqual(stored);
+    expect(stored.schema.propertyGroups?.[0]?.name).toBe(scenario === 'deleted' ? undefined : 'Shared');
+    expect(stored.schema.properties.length).toBe(scenario === 'independent' ? 3 : 2);
+    expect(pageSaveStatus('page-1')).toBe(scenario === 'independent' ? 'saved' : 'save failed');
+  });
+
+  it('isolates a late unverified failure when the inline database changes', async () => {
+    const other = {...database, id: 'other', pageId: 'other-host'};
+    client.getDatabase.mockImplementation(async (id) => id === other.id ? other : database);
+    const {result, rerender} = renderHook((id) => useDatabase('page-1', id), {initialProps: database.id});
+    await waitFor(() => expect(result.current.database).toEqual(database));
+    vi.useFakeTimers();
+    try {
+      client.updateDatabase.mockImplementationOnce(() => new Promise(() => {}));
+      let save!: Promise<string | undefined>;
+      await act(async () => { save = result.current.addPropertyGroup('Old'); });
+      await act(async () => rerender(other.id));
+      expect(result.current.database).toEqual(other);
+      client.getDatabase.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await save;
+      });
+      expect(result.current.database).toEqual(other);
+      expect(pageSaveStatus('page-1')).toBe('idle');
+      expect(anyPageSavePending()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['reorder', 'add'])('keeps the row panel grouping on table %s', async (edit) => {
     const table = await loadDatabase();
     const row = await loadDatabase();
@@ -254,6 +304,36 @@ describe('property groups across open row and table panels', () => {
       await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
       await save;
       expect(pageSaveStatus('page-1')).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not replay a late conflict after the save deadline and a newer edit', async () => {
+    stored = {...database, rev: 1};
+    const {result} = await loadDatabase();
+    vi.useFakeTimers();
+    try {
+      let rejectLate!: () => void;
+      client.updateDatabase.mockImplementationOnce(() => new Promise((_, reject) => {
+        rejectLate = () => reject({details: {code: 'rev-conflict', entity: {kind: 'database', id: stored.id}, current: stored}});
+      }));
+      await act(async () => {
+        const first = result.current.addPropertyGroup('Expired');
+        await vi.advanceTimersByTimeAsync(SCHEMA_SAVE_TIMEOUT_MS);
+        await first;
+      });
+      expect(pageSaveStatus('page-1')).toBe('save failed');
+      client.updateDatabase.mockImplementationOnce(async (_id, patch) => {
+        stored = {...stored, schema: patch.schema, rev: 2};
+        return stored;
+      });
+      await act(() => result.current.renameView(pinnedView.id, 'Newer'));
+      await act(async () => rejectLate());
+      expect(client.updateDatabase.mock.calls.map(([, patch]) => patch.expectedRev)).toEqual([1, 1]);
+      expect(stored.schema.views[0].name).toBe('Newer');
+      expect(result.current.database).toEqual(stored);
+      expect(pageSaveStatus('page-1')).toBe('saved');
     } finally {
       vi.useRealTimers();
     }

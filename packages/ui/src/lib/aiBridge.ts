@@ -1,3 +1,4 @@
+import {t} from '@/i18n';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import * as Y from 'yjs';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
@@ -495,7 +496,11 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     return;
   }
   if (p.kind === 'update_database' || p.kind === 'create_property' || p.kind === 'update_property') {
-    await client.updateDatabase(String(payload.databaseId), payload.patch as DatabaseUpdate);
+    // A deferred replacement without its original revision cannot be
+    // distinguished from removal of newer columns. Leave it for review.
+    const patch = payload.patch as DatabaseUpdate;
+    if (patch.schema && patch.expectedRev === undefined) throw new Error(t('page.saveFailed'));
+    await client.updateDatabase(String(payload.databaseId), patch);
     return;
   }
   if (p.kind === 'update_row') {

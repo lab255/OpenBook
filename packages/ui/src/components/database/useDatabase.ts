@@ -274,7 +274,7 @@ export function useDatabase(
   const client = useData();
   // An inline table loads the linked database but belongs to the open editor.
   const hostPageId = useContext(MeetingPageContext);
-  const {trackSave, settle} = useSchemaSaveStatus(hostPageId ?? pageId);
+  const {trackSave, settle} = useSchemaSaveStatus(hostPageId ?? pageId, databaseIdHint ?? pageId);
   const fallback = useRef<StoredDatabase | null>(null);
   const {openInSplit, openInNew, setPageHint, primaryPageId, activeViewParam, setActiveViewParam} = useNavigation();
 
@@ -1294,10 +1294,9 @@ export function useDatabase(
   const renameDatabase = useCallback(
     async (name: string): Promise<void> => {
       if (!database) return;
-      const updated = await client.updateDatabase(database.id, {name: name.trim() || null});
-      setDatabase(updated);
+      await trackSave(saveDatabaseSchema(client, database, name.trim() || null)).catch(() => undefined);
     },
-    [client, database],
+    [client, database, trackSave],
   );
 
   return {
