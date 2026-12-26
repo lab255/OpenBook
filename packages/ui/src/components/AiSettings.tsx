@@ -1,36 +1,21 @@
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {ChevronDown, ChevronRight, Trash2} from 'lucide-react';
 import {providerSettings, type AiConfig, type AiEffort, type AiProvider, type AiProviderSettings, type AiSkill, type AiStatus, type AiTranscriptionConfig} from '@book.dev/sdk';
 import {ScopeChip, SettingsField, SettingsScreen, SettingsSection, SettingsToggle, SETTINGS_CONTROL_CLASS} from '@/components/settings/primitives';
 import {LocalTranscription} from './LocalTranscription';
+import {RadioCards} from '@/components/ui/choice-controls';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
+import {aiConfigQueue, rebase} from '@/lib/aiConfigQueue';
+import {watchPerson} from '@/lib/person';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {AI_FEATURES, type FeatureVisibility} from '@/lib/aiFeatures';
 import {cn} from '@/lib/utils';
 
 /** Providers that carry connection settings (everything except off/mock). */
 const CONFIGURABLE: AiProvider[] = ['llama', 'mlx', 'openai', 'claude'];
-
-/**
- * Migrate a legacy single-provider config (flat model/baseUrl/apiKey, which
- * belonged to the then-active provider) into the per-provider `providers` map,
- * so the UI always edits the new shape and switching the default can't lose a
- * provider's settings.
- */
-function normalize(c: AiConfig): AiConfig {
-  const providers: Partial<Record<AiProvider, AiProviderSettings>> = {...(c.providers ?? {})};
-  const hasLegacy =
-    c.model !== undefined || c.baseUrl !== undefined || c.apiKey != null || c.apiKeySet !== undefined || c.autoStart !== undefined;
-  if (hasLegacy && !providers[c.provider]) {
-    // The status config is redacted, so `apiKey` is never a real value here; carry
-    // the `apiKeySet` signal so the form knows a key is stored without holding it.
-    providers[c.provider] = {model: c.model, baseUrl: c.baseUrl, apiKeySet: c.apiKeySet, autoStart: c.autoStart};
-  }
-  return {provider: c.provider, providers, effort: c.effort, thinking: c.thinking, transcription: c.transcription};
-}
 
 /**
  * Settings → AI: the optional local model engine. Everything here talks to
@@ -40,15 +25,16 @@ function normalize(c: AiConfig): AiConfig {
  */
 export default function AiSettings() {
   const client = useData();
+  const queue = aiConfigQueue(client);
   const {t} = useTranslation();
   const confirm = useConfirm();
   const {preferences, update: updatePreferences} = usePreferences();
   const [status, setStatus] = useState<AiStatus | null>(null);
-  const [draft, setDraft] = useState<AiConfig | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Reopened during a save: carry on from the form being saved.
+  const [draft, setDraft] = useState<AiConfig | null>(queue.form);
+  const [busy, setBusy] = useState(queue.form !== null);
+  const held = useSyncExternalStore(queue.onHeld, () => queue.held);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const saving = useRef(false);
-  const lastGoodConfig = useRef<AiConfig | null>(null);
   const transcriptionPicker = useRef<HTMLButtonElement>(null);
   const [indexing, setIndexing] = useState(false);
   const [skills, setSkills] = useState<AiSkill[]>([]);
@@ -58,14 +44,13 @@ export default function AiSettings() {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await client.aiStatus();
-      lastGoodConfig.current = normalize(next.config);
-      setStatus(next);
-      setDraft((d) => d ?? normalize(next.config));
+      const next = await queue.read();
+      setStatus(next.status);
+      setDraft((d) => d ?? next.config);
     } catch {
       setStatus(null);
     }
-  }, [client]);
+  }, [queue]);
 
   const refreshSkills = useCallback(async () => {
     try {
@@ -96,28 +81,36 @@ export default function AiSettings() {
     return () => clearTimeout(timer);
   }, [status, refresh]);
 
-  const apply = async (config: AiConfig): Promise<void> => {
-    if (saving.current) return;
-    saving.current = true;
+  // Keep whatever changed after the save began, and reset the rest. That also clears
+  // a typed key once it is sent.
+  useLayoutEffect(() => {
+    const unsubscribe = queue.onSettled(({sent, truth, status: next, error, saving}) => {
+      setDraft((d) => (d ? rebase(sent, d, truth) : truth));
+      if (next) setStatus(next);
+      if (error) setSaveError(error);
+      setBusy(saving);
+    });
+    // The save may have ended between the first render and now.
+    setDraft((d) => d && queue.current);
+    setBusy(queue.form !== null);
+    return unsubscribe;
+  }, [queue]);
+
+  // Someone else's form, and any key typed in it, must not be saved as the new person.
+  useEffect(() => watchPerson((changed) => {
+    if (!changed) return;
+    setDraft(null);
+    setStatus(null);
+    setBusy(false);
+    setSaveError(null);
+    void refresh();
+  }), [refresh]);
+
+  const apply = (form: AiConfig) => {
+    setDraft(form);
     setBusy(true);
     setSaveError(null);
-    try {
-      await client.aiSetConfig(config);
-      // Re-read the redacted config: neither new keys nor explicit-clear nulls
-      // should be replayed by a later save in the other settings section.
-      const next = await client.aiStatus();
-      lastGoodConfig.current = normalize(next.config);
-      setStatus(next);
-      setDraft(lastGoodConfig.current);
-    } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error));
-      // Roll back rejected edits and scrub typed keys even when the post-save
-      // status read fails. Only server-redacted, last-known-good state survives.
-      setDraft(lastGoodConfig.current);
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
+    queue.save(form);
   };
 
   if (!draft) {
@@ -160,7 +153,7 @@ export default function AiSettings() {
         value={providerSettings(draft, p).model ?? ''}
         placeholder={placeholder}
         onChange={(e) => setDraft(set(p, {model: e.target.value}))}
-        onBlur={() => void apply(draft)}
+        onBlur={() => apply(draft)}
       />
     </SettingsField>
   );
@@ -185,7 +178,7 @@ export default function AiSettings() {
                 value={s.model ?? ''}
                 placeholder="qwen2.5-1.5b-instruct-q4_k_m.gguf"
                 onChange={(e) => setDraft(set(p, {model: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <div className="flex items-center gap-3">
@@ -209,7 +202,7 @@ export default function AiSettings() {
                 value={s.baseUrl ?? ''}
                 placeholder="http://127.0.0.1:8080"
                 onChange={(e) => setDraft(set(p, {baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             {modelInput(p, 'mlx-community/Qwen2.5-1.5B-Instruct-4bit', t('ai.mlxModelHint'))}
@@ -223,7 +216,7 @@ export default function AiSettings() {
                 value={s.baseUrl ?? ''}
                 placeholder="http://127.0.0.1:11434"
                 onChange={(e) => setDraft(set(p, {baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             {modelInput(p, 'qwen2.5:1.5b', t('ai.openaiModelHint'))}
@@ -252,15 +245,14 @@ export default function AiSettings() {
                     value={typed}
                     placeholder={showKeySet ? t('ai.apiKeySet') : 'sk-ant-…'}
                     onChange={(e) => setDraft(set(p, {apiKey: e.target.value}))}
-                    onBlur={() => void apply(draft)}
+                    onBlur={() => apply(draft)}
                   />
                   {showKeySet && (
                     <Button
                       size="xs"
                       variant="outline"
                       className="shrink-0"
-                      disabled={busy}
-                      onClick={() => void apply(set(p, {apiKey: null, apiKeySet: false}))}
+                      onClick={() => apply(set(p, {apiKey: null, apiKeySet: false}))}
                     >
                       {t('ai.apiKeyClear')}
                     </Button>
@@ -285,7 +277,7 @@ export default function AiSettings() {
 
   return (
     <SettingsScreen title={t('ai.title')} description={t('ai.description')} scope="library">
-      <SettingsSection title={t('ai.transcription.title')} description={t('ai.transcription.description')} aria-busy={busy}>
+      <SettingsSection title={t('ai.transcription.title')} description={t('ai.transcription.description')} aria-busy={busy && !held}>
         <SettingsField label={t('ai.transcription.provider')} htmlFor="ai-transcription-provider">
           <Select
             id="ai-transcription-provider"
@@ -293,7 +285,7 @@ export default function AiSettings() {
             value={audio.provider}
             onChange={(e) => {
               transcriptionPicker.current?.focus();
-              void apply(setAudio({provider: e.target.value as AiTranscriptionConfig['provider']}));
+              apply(setAudio({provider: e.target.value as AiTranscriptionConfig['provider']}));
             }}
           >
             <option value="local">{t('ai.transcription.local')}</option>
@@ -311,7 +303,7 @@ export default function AiSettings() {
                 value={audio.baseUrl ?? ''}
                 placeholder="https://api.openai.com"
                 onChange={(e) => setDraft(setAudio({baseUrl: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <SettingsField label={t('ai.modelName')} htmlFor="ai-transcription-model">
@@ -321,7 +313,7 @@ export default function AiSettings() {
                 value={audio.model ?? ''}
                 placeholder="whisper-1"
                 onChange={(e) => setDraft(setAudio({model: e.target.value}))}
-                onBlur={() => void apply(draft)}
+                onBlur={() => apply(draft)}
               />
             </SettingsField>
             <SettingsField label={t('ai.apiKey')} hint={t('ai.apiKeyHint')} htmlFor="ai-transcription-apikey">
@@ -336,11 +328,11 @@ export default function AiSettings() {
                   value={typeof audio.apiKey === 'string' ? audio.apiKey : ''}
                   placeholder={showAudioKeySet ? t('ai.apiKeySet') : 'sk-…'}
                   onChange={(e) => setDraft(setAudio({apiKey: e.target.value}))}
-                  onBlur={() => void apply(draft)}
+                  onBlur={() => apply(draft)}
                 />
                 {showAudioKeySet && (
-                  <Button size="xs" variant="outline" className="shrink-0" disabled={busy}
-                    onClick={() => void apply(setAudio({apiKey: null, apiKeySet: false}))}>
+                  <Button size="xs" variant="outline" className="shrink-0"
+                    onClick={() => apply(setAudio({apiKey: null, apiKeySet: false}))}>
                     {t('ai.apiKeyClear')}
                   </Button>
                 )}
@@ -355,36 +347,21 @@ export default function AiSettings() {
         )}
         {audio.provider === 'local' && status?.transcription && <LocalTranscription status={status} refresh={refresh} />}
         {audio.provider !== 'local' && <p className="text-xs text-muted-foreground">{t('ai.transcription.localInactive')}</p>}
+        {/* Always there, so a screen reader announces the text when it arrives. */}
+        <p role="status" className={held ? 'text-xs text-muted-foreground' : 'sr-only'}>{held && t('ai.saveHeld')}</p>
         {saveError && <p role="alert" className="text-xs text-destructive">{saveError}</p>}
       </SettingsSection>
       <SettingsSection title={t('ai.defaultEngine')} description={t('ai.defaultEngineHint')}>
-        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={t('ai.providerLabel')}>
-          {providers.map((p) => (
-            <label
-              key={p.id}
-              className={cn(
-                'flex cursor-pointer items-center justify-between gap-6 rounded-md border px-3.5 py-3',
-                provider === p.id ? 'border-ring bg-accent/40' : 'border-border hover:bg-hover',
-              )}
-            >
-              <span className="flex min-w-0 flex-col">
-                <span className="text-sm font-medium">{p.label}</span>
-                <span className="text-xs text-muted-foreground">{p.hint}</span>
-              </span>
-              <input
-                type="radio"
-                name="ai-provider"
-                className="h-4 w-4 accent-primary"
-                checked={provider === p.id}
-                onChange={() => void apply({...draft, provider: p.id})}
-                disabled={busy}
-              />
-            </label>
-          ))}
-        </div>
+        <RadioCards
+          label={t('ai.providerLabel')}
+          options={providers.map((p) => ({value: p.id, label: p.label, hint: p.hint}))}
+          value={provider}
+          onChange={(id) => apply({...draft, provider: id})}
+          busy={busy && !held}
+        />
 
         {/* Engine status line */}
-        {provider !== 'off' && status && (
+        {provider !== 'off' && status?.config.provider === provider && (
           <p className={cn('text-xs', status.ready ? 'text-muted-foreground' : 'text-destructive')} data-ai-status>
             {status.ready
               ? t('ai.ready', {embeddings: status.embeddings ? t('ai.semantic') : t('ai.lexicalOnly')})
@@ -403,8 +380,7 @@ export default function AiSettings() {
               value={draft.effort ?? 'med'}
               wrapperClassName="w-[180px]"
               data-ai-effort
-              onChange={(e) => void apply({...draft, effort: e.target.value as AiEffort})}
-              disabled={busy}
+              onChange={(e) => apply({...draft, effort: e.target.value as AiEffort})}
             >
               <option value="low">{t('ai.effortLow')}</option>
               <option value="med">{t('ai.effortMed')}</option>
@@ -415,8 +391,7 @@ export default function AiSettings() {
             label={t('ai.thinking')}
             hint={t('ai.thinkingHint')}
             checked={draft.thinking ?? true}
-            disabled={busy}
-            onCheckedChange={(checked) => void apply({...draft, thinking: checked})}
+            onCheckedChange={(checked) => apply({...draft, thinking: checked})}
           />
         </SettingsSection>
       )}

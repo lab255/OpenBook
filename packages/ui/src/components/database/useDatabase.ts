@@ -1,5 +1,6 @@
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {
   applyView,
   defaultStatusOptions,
@@ -34,7 +35,8 @@ import {
 import {useData} from '@/data';
 import {useNavigation} from '@/providers';
 import {hydratePageIcons, ICON_PROPERTY_ID} from '@/lib/pageIcon';
-import {saveDatabaseSchema, subscribeSchema, type ColumnInsertion} from './saveDatabaseSchema';
+import {useSchemaSaveStatus} from './useSchemaSaveStatus';
+import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type ColumnInsertion} from './saveDatabaseSchema';
 import {parseCsv} from './databaseCells';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
@@ -270,6 +272,10 @@ export function useDatabase(
   },
 ): UseDatabase {
   const client = useData();
+  // An inline table loads the linked database but belongs to the open editor.
+  const hostPageId = useContext(MeetingPageContext);
+  const {trackSave, settle} = useSchemaSaveStatus(hostPageId ?? pageId);
+  const fallback = useRef<StoredDatabase | null>(null);
   const {openInSplit, openInNew, setPageHint, primaryPageId, activeViewParam, setActiveViewParam} = useNavigation();
 
   // `?view=` is scoped to the primary (`?page='d`) page: only that page's
@@ -315,6 +321,7 @@ export function useDatabase(
   // Resolve the database for this page.
   useEffect(() => {
     let cancelled = false;
+    fallback.current = null;
     setDatabase(null);
     setRows([]);
     if (databaseIdHint === null) {
@@ -326,6 +333,8 @@ export function useDatabase(
     void lookup
       .then((db) => {
         if (cancelled) return;
+        settle();
+        fallback.current = db;
         setDatabase(db);
         if (db) {
           const has = (id: string | null): boolean => !!id && db.schema.views.some((v) => v.id === id);
@@ -342,11 +351,14 @@ export function useDatabase(
     return () => {
       cancelled = true;
     };
-  }, [client, pageId, databaseIdHint]);
+  }, [client, pageId, databaseIdHint, settle]);
 
-  useEffect(() => subscribeSchema(client, (updated) => {
-    setDatabase((current) => current?.id === updated.id ? updated : current);
-  }), [client]);
+  useEffect(() => subscribeSchema(client, (updated, id) => {
+    if (fallback.current?.id !== id) return;
+    if (updated) settle();
+    fallback.current = updated ?? fallback.current;
+    setDatabase(fallback.current);
+  }), [client, settle]);
 
   // Seed rows once, then keep them live. The live stream is a firehose that
   // only carries *updates*, so the initial row set is fetched over REST.
@@ -532,17 +544,33 @@ export function useDatabase(
   }, [rows, database, activeView, search, rollupProperties, rollupRows, rowBlind]);
 
   // Persist a schema edit and adopt the returned database.
-  const saveSchema = useCallback(
+  const persistSchema = useCallback(
     async (next: StoredDatabase['schema'], insertion?: ColumnInsertion): Promise<void> => {
       if (!database) return;
       // Optimistic: adopt the new schema at once so rapid successive edits (e.g.
       // adding two filter conditions, or editing several options) each read the
       // latest schema instead of racing the server round-trip and clobbering one
       // another. The server response then reconciles (e.g. updatedAt).
-      setDatabase({...database, schema: next});
-      await saveDatabaseSchema(client, database, next, insertion);
+      const optimistic = {...database, schema: next};
+      setDatabase(optimistic);
+      try {
+        await trackSave(saveDatabaseSchema(client, database, next, insertion));
+      } catch (error) {
+        // A second offline edit can fail before even reading the server.
+        // Roll back only that edit until we can verify the first one.
+        if (error instanceof UnverifiedSchemaSaveError && fallback.current?.id === database.id) fallback.current = optimistic;
+        throw error;
+      }
     },
-    [client, database],
+    [client, database, trackSave],
+  );
+
+  // Menu actions are fire-and-forget. Failure is shown in page status and
+  // rolled back by the subscription. Skip dependent actions on failure.
+  const saveSchema = useCallback(
+    (next: StoredDatabase['schema'], insertion?: ColumnInsertion) =>
+      persistSchema(next, insertion).then(() => true, () => false),
+    [persistSchema],
   );
 
   const addRow = useCallback(
@@ -672,7 +700,7 @@ export function useDatabase(
         return created;
       });
       if (newProps.length > 0) {
-        await saveSchema({...database.schema, properties: [...database.schema.properties, ...newProps]});
+        await persistSchema({...database.schema, properties: [...database.schema.properties, ...newProps]});
       }
 
       for (const cells of dataRows) {
@@ -687,7 +715,7 @@ export function useDatabase(
       setRows(await client.listRows(database.id));
       return dataRows.length;
     },
-    [client, database, saveSchema],
+    [client, database, persistSchema],
   );
 
   const renameRow = useCallback(
@@ -862,7 +890,8 @@ export function useDatabase(
         ? database.schema.views.map((view) =>
           view.id === activeView?.id ? {...view, visiblePropertyIds: [...ids, property.id]} : view)
         : database.schema.views;
-      await saveSchema({...database.schema, properties: [...database.schema.properties, property], views});
+      await saveSchema({...database.schema, properties: [...database.schema.properties, property], views},
+        {propertyId: property.id, viewId: activeView?.id});
     },
     [database, activeView, saveSchema],
   );
@@ -874,12 +903,12 @@ export function useDatabase(
       // One atomic write: creating the property and pointing the view at it as
       // two sequential saves would have the second spread a stale schema closure
       // and drop the first's property.
-      await saveSchema({
+      const saved = await saveSchema({
         ...database.schema,
         properties: [...database.schema.properties, property],
         views: database.schema.views.map((v) => (v.id === viewId ? {...v, [field]: property.id} : v)),
       });
-      return property.id;
+      return saved ? property.id : undefined;
     },
     [database, saveSchema],
   );
@@ -895,7 +924,7 @@ export function useDatabase(
       if (target?.type !== 'form') return undefined;
       const property = buildProperty(input, database.schema.properties);
       if (opts?.pageHidden) property.pageHidden = true;
-      await saveSchema({
+      const saved = await saveSchema({
         ...database.schema,
         properties: [...database.schema.properties, property],
         views: database.schema.views.map((view) => {
@@ -908,7 +937,7 @@ export function useDatabase(
           };
         }),
       });
-      return property.id;
+      return saved ? property.id : undefined;
     },
     [database, saveSchema],
   );
@@ -939,7 +968,7 @@ export function useDatabase(
         ids.splice(vat < 0 ? ids.length : vat + 1, 0, copy.id);
         return {...v, visiblePropertyIds: ids};
       });
-      await saveSchema({...database.schema, properties: next, views}, {anchorId: propertyId, propertyId: copy.id});
+      await saveSchema({...database.schema, properties: next, views}, {anchorId: propertyId, propertyId: copy.id, viewId: activeView?.id});
     },
     [database, activeView?.id, saveSchema],
   );
@@ -994,8 +1023,8 @@ export function useDatabase(
         ids.splice(vat < 0 ? ids.length : side === 'left' ? vat : vat + 1, 0, property.id);
         return {...v, visiblePropertyIds: ids};
       });
-      await saveSchema({...database.schema, properties: props, views}, {anchorId, propertyId: property.id});
-      return property.id;
+      const saved = await saveSchema({...database.schema, properties: props, views}, {anchorId, propertyId: property.id, viewId});
+      return saved ? property.id : undefined;
     },
     [database, saveSchema],
   );
@@ -1023,7 +1052,7 @@ export function useDatabase(
         .map((view) => view.id);
       // `removeProperty` scrubs every dangling reference (filters incl. the nested
       // tree, sorts, summaries, group-by/date/cover config, and rollups).
-      await saveSchema(removeProperty(database.schema, propertyId));
+      if (!await saveSchema(removeProperty(database.schema, propertyId))) return;
       if (property && affectedFormIds.length > 0) {
         setRemovedFormFieldNotices((current) => {
           const next = {...current};
@@ -1087,15 +1116,16 @@ export function useDatabase(
       };
       // Add the reverse column to the TARGET database (a cross-database schema
       // write), then pair this database's forward property to it.
-      await saveDatabaseSchema(client, target, {
+      const paired = await trackSave(saveDatabaseSchema(client, target, {
         ...target.schema, properties: [...target.schema.properties, reverse],
-      });
+      })).catch(() => null);
+      if (!paired) return;
       await saveSchema({
         ...database.schema,
         properties: database.schema.properties.map((p) => (p.id === propertyId ? {...p, reversePropertyId: reverseId} : p)),
       });
     },
-    [database, client, saveSchema],
+    [database, client, saveSchema, trackSave],
   );
 
   const saveAsTemplate = useCallback(
@@ -1147,13 +1177,13 @@ export function useDatabase(
         label: trimmed,
         color: SELECT_COLORS[existing.length % SELECT_COLORS.length],
       };
-      await saveSchema({
+      const saved = await saveSchema({
         ...database.schema,
         properties: database.schema.properties.map((p) =>
           p.id === propertyId ? {...p, options: [...existing, option]} : p,
         ),
       });
-      return option;
+      return saved ? option : null;
     },
     [database, saveSchema],
   );
@@ -1162,8 +1192,8 @@ export function useDatabase(
     async (name?: string): Promise<string | undefined> => {
       if (!database) return undefined;
       const group: PropertyGroup = {id: shortId('grp'), name: name?.trim() || 'New group'};
-      await saveSchema({...database.schema, propertyGroups: [...(database.schema.propertyGroups ?? []), group]});
-      return group.id;
+      const saved = await saveSchema({...database.schema, propertyGroups: [...(database.schema.propertyGroups ?? []), group]});
+      return saved ? group.id : undefined;
     },
     [database, saveSchema],
   );
@@ -1209,7 +1239,7 @@ export function useDatabase(
       const count = database.schema.views.filter((v) => v.type === type).length;
       const label = name?.trim() || `${VIEW_TYPE_LABEL[type]}${count > 0 ? ` ${count + 1}` : ''}`;
       const view = defaultView(type, label, database.schema.properties);
-      await saveSchema({...database.schema, views: [...database.schema.views, view]});
+      if (!await saveSchema({...database.schema, views: [...database.schema.views, view]})) return;
       setActiveViewId(view.id);
       return view;
     },
@@ -1227,7 +1257,7 @@ export function useDatabase(
       const src = database.schema.views.find((v) => v.id === viewId);
       if (!src) return;
       const copy: DatabaseView = {...src, id: shortId('view'), name: `${src.name} copy`};
-      await saveSchema({...database.schema, views: [...database.schema.views, copy]});
+      if (!await saveSchema({...database.schema, views: [...database.schema.views, copy]})) return;
       setActiveViewId(copy.id);
     },
     [database, saveSchema, setActiveViewId],
@@ -1241,7 +1271,7 @@ export function useDatabase(
       // row stream, so keep at least one non-form view from which submissions
       // can be inspected and managed.
       if (!canDeleteDatabaseView(database.schema.views, viewId)) return;
-      await saveSchema({...database.schema, views: remaining});
+      if (!await saveSchema({...database.schema, views: remaining})) return;
       if (activeViewId === viewId) setActiveViewId(remaining[0].id);
     },
     [database, saveSchema, activeViewId, setActiveViewId],
@@ -1326,7 +1356,7 @@ export function useDatabase(
     duplicateView,
     deleteView,
     renameDatabase,
-    saveSchema,
+    saveSchema: persistSchema,
   };
 }
 

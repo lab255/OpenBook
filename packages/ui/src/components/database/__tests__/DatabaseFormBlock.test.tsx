@@ -79,6 +79,26 @@ describe('database form block', () => {
     expect(getCustomBlock('form')?.type).not.toBe('dbform');
   });
 
+  it('keeps newer groups and choices when an embedded form adds an option', async () => {
+    const field = {...email, type: 'select' as const, options: []};
+    const loaded = {...database, schema: {...database.schema, properties: [field]}};
+    const group = {id: 'details', name: 'Details'};
+    const latest = {...loaded, schema: {...loaded.schema, propertyGroups: [group],
+      properties: [{...field, groupId: group.id, options: [{id: 'a', label: 'Existing', color: 'blue'}]}]}};
+    const data = client({getDatabase: vi.fn().mockResolvedValueOnce(loaded).mockResolvedValue(latest)});
+    const {block, editor, Render} = harness();
+    render(<DataProvider client={data}><Render block={block} editor={editor} pageReadOnly={false} /></DataProvider>);
+    fireEvent.keyDown(await screen.findByRole('button', {name: /Email/}), {key: 'Enter'});
+    const input = await screen.findByPlaceholderText('New option…');
+    fireEvent.change(input, {target: {value: 'New'}});
+    fireEvent.keyDown(input, {key: 'Enter'});
+    await waitFor(() => expect(data.updateDatabase).toHaveBeenCalledOnce());
+    const schema = vi.mocked(data.updateDatabase).mock.calls[0][1].schema!;
+    expect(schema.propertyGroups).toEqual([group]);
+    expect(schema.properties[0].groupId).toBe(group.id);
+    expect(schema.properties[0].options?.map((o) => o.label).sort()).toEqual(['Existing', 'New']);
+  });
+
   it('passes the mapped title through as the embedded submission row name', async () => {
     const titledView: DatabaseView = {
       ...formView,

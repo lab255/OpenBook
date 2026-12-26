@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
+import {Checkbox} from '@/components/ui/choice-controls';
 import {useTranslation} from '@/providers';
 
 /** What the dialog resolves to: proceed with/without records, or cancel. */
@@ -78,16 +79,9 @@ export function ExportBooksDialog({
             </div>
           )}
           {canInclude ? (
-            <label className="flex cursor-pointer items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-primary"
-                checked={include}
-                onChange={(e) => setInclude(e.target.checked)}
-                data-testid="export-books-toggle"
-              />
+            <Checkbox checked={include} onChange={setInclude}>
               <span className="font-medium">{t('page.exportBooksInclude')}</span>
-            </label>
+            </Checkbox>
           ) : null}
           {(!canInclude || !include) && (
             <p className="text-sm text-muted-foreground" data-testid="export-books-excluded">

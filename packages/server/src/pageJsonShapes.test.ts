@@ -1,6 +1,6 @@
-import {expect, test} from 'vitest';
+import {afterAll, beforeAll, describe, expect, test} from 'vitest';
 import * as Y from 'yjs';
-import {BLOCK_TYPE_CATALOGUE, emptyPageSnapshot, type PageSnapshot} from '@book.dev/sdk';
+import {BLOCK_TYPE_CATALOGUE, emptyPageSnapshot, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 
@@ -51,21 +51,47 @@ function shapeCorpus(rounds: number): {label:string; data:PageSnapshot}[] {
   return cases;
 }
 
-test('JSON shape acceptance matches extracted main on create and update for every catalogue type',async()=>{
-  const {PageStore:MainStore}=await import('virtual:revision-main-store');
-  const dbs=[await PgliteDb.create('memory://'),await PgliteDb.create('memory://')];
-  const stores=[new MainStore(dbs[0]),new PageStore(dbs[1])];
-  const cases=shapeCorpus(process.env.OPENBOOK_VERIFY_LARGE?8:1);
-  let mainAccepted=0,headAccepted=0;
-  try {
-    await Promise.all(stores.map(store=>store.migrate()));
-    for(const item of cases)for(const mode of ['create','legacy-update','revision-update'] as const) {
+describe('JSON shape acceptance matches extracted main for every catalogue type', () => {
+  const cases = shapeCorpus(process.env.OPENBOOK_VERIFY_LARGE ? 8 : 1);
+  const batchSize = 128;
+  const fixtures: {db: PgliteDb; store: PageStore; bases: StoredPage[]}[] = [];
+
+  beforeAll(async () => {
+    const {PageStore: MainStore} = await import('virtual:revision-main-store');
+    for (const Store of [MainStore, PageStore]) {
+      const db = await PgliteDb.create('memory://');
+      const store = new Store(db);
+      const bases: StoredPage[] = [];
+      fixtures.push({db, store, bases});
+      await store.migrate();
+      // Capture each store's own real fixtures, including the IDs used to
+      // seed Yjs. Both update paths start from the same prior paragraph.
+      for (let i = 0; i < batchSize; i++) {
+        bases.push(await store.upsertPage({data: snapshot([{id:'item',type:'paragraph',text:[{t:'prior'}]}])}));
+      }
+      await db.query('CREATE TEMP TABLE prior_pages AS SELECT * FROM pages');
+    }
+  });
+  afterAll(async () => { await Promise.all(fixtures.map(({db}) => db.close())); });
+
+  test.each(['create', 'legacy-update', 'revision-update'] as const)('%s', async mode => {
+    let mainAccepted=0,headAccepted=0;
+    for (const [i, item] of cases.entries()) {
+      const slot = i % batchSize;
+      if (slot === 0) {
+        // Reset pages and dependent history between batches. This bounds the
+        // sibling scans for MAX(position) and keeps real commits and reloads.
+        for (const {db} of fixtures) {
+          await db.query('TRUNCATE pages CASCADE');
+          if (mode !== 'create') await db.query('INSERT INTO pages SELECT * FROM prior_pages');
+        }
+      }
       const outcomes=[];
-      for(const store of stores) {
+      for (const [index, {store, bases}] of fixtures.entries()) {
         try {
-          const base=mode!=='create'?await store.upsertPage({data:snapshot([{id:'item',type:'paragraph',text:[{t:'prior'}]}])}):undefined;
+          const base = mode === 'create' ? undefined : bases[slot];
           const saved=await store.upsertPage({id:base?.id,data:structuredClone(item.data),expectedRev:mode==='revision-update'?base?.rev:undefined});
-          if (store === stores[1] && (saved.data.blockdoc as {update?:string}|undefined)?.update) {
+          if (index === 1 && (saved.data.blockdoc as {update?:string}|undefined)?.update) {
             const doc=new Y.Doc();
             try {
               Y.applyUpdate(doc,Uint8Array.from(atob((saved.data.blockdoc as {update:string}).update),c=>c.charCodeAt(0)));
@@ -81,11 +107,11 @@ test('JSON shape acceptance matches extracted main on create and update for ever
       mainAccepted+=Number(outcomes[0].accepted);headAccepted+=Number(outcomes[1].accepted);
       if(outcomes[0].accepted)expect(outcomes[1],`${item.label} ${mode}`).toEqual({accepted:true,error:''});
     }
-    expect(mainAccepted).toBe(cases.length*3);
+    expect(mainAccepted).toBe(cases.length);
     expect(headAccepted).toBe(mainAccepted);
-    process.stdout.write(JSON.stringify({probe:'JSON shape acceptance vs extracted main',catalogueTypes:BLOCK_TYPE_CATALOGUE.length,shapes:cases.length,paths:3,mainAccepted,headAccepted,regressions:0})+'\n');
-  } finally {await Promise.all(dbs.map(db=>db.close()));}
-},240_000);
+    process.stdout.write(JSON.stringify({probe:'JSON shape acceptance vs extracted main',catalogueTypes:BLOCK_TYPE_CATALOGUE.length,shapes:cases.length,mode,mainAccepted,headAccepted,regressions:0})+'\n');
+  }, 240_000);
+});
 
 // Actual pre-revision replacement path: the late first binary capture erases
 // the tool's EditorJS append. The upgraded path fences it (review scenarios).

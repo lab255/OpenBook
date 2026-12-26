@@ -989,6 +989,7 @@ export const ja: PartialMessages = {
     ready: 'エンジン準備完了 · {embeddings}',
     semantic: 'セマンティック検索が有効',
     lexicalOnly: 'キーワード検索のみ',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveLost: string; saveHeld: string} : {saveLost: 'AI設定を保存できませんでした', saveHeld: 'もう一度サインインすると保存されます'}),
     notReady: 'エンジンが準備できていません。',
     model: 'モデル',
     modelFile: 'モデルファイル (GGUF)',
