@@ -15,11 +15,15 @@
  * tool, then answer), mirroring the harness in aiGating.test.ts.
  */
 
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {getRequestListener} from '@hono/node-server';
+import {createApp} from '../app';
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
@@ -567,16 +571,15 @@ describe('changes to databases and the page tree ask first', () => {
     create_property: [{pageId: host, name: 'Owner', type: 'text'}, {op: 'add_column', database: 'Tasks', column: {name: 'Owner', type: 'text'}}],
     update_property: [{pageId: host, propertyId: 'state', options: ['Todo', 'Later']}, {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo', 'Later'], removed: [{name: 'Done', rows: 3}]}],
     update_database: [{pageId: host, name: 'Jobs'}, {op: 'rename_database', from: 'Tasks', to: 'Jobs'}],
-    create_database: [{title: 'Books', properties: [{name: 'Kind', type: 'select', options: ['Novel']}]}, {op: 'create_database', name: 'Books', columns: [{name: 'Kind', type: 'select', options: ['Novel']}]}],
-    create_page: [{title: 'Ideas', content: 'First'}, {op: 'create_page', name: 'Ideas', content: 'First'}],
     move_page: [{pageId: plan, parentId: archive}, {op: 'move_page', page: 'Alpha plan', parent: {name: 'Archive'}}],
   });
-  const asking = ['create_database', 'create_page', 'create_property', 'delete_row', 'move_page', 'update_database', 'update_property'];
+  const asking = ['create_property', 'delete_row', 'move_page', 'update_database', 'update_property'];
 
   it('puts every tool on one side', () => {
     const tools = (new AgentRunner(null as never, store) as unknown as {tools: Array<{name: string; prepare?: unknown; effect?: string}>}).tools;
     const names = (keep: (tool: (typeof tools)[number]) => boolean) => tools.filter(keep).map((tool) => tool.name).sort();
-    expect(names((tool) => Boolean(tool.prepare))).toEqual(asking);
+    expect(names((tool) => Boolean(tool.prepare))).toEqual(['create_database', 'create_page', ...asking]);
+    expect(Object.keys(ASKS_FIRST).filter((name) => !ASKS_FIRST[name]).sort()).toEqual(['create_database', 'create_page']);
     expect(Object.keys(ASKS_FIRST).filter((name) => ASKS_FIRST[name]).sort()).toEqual(asking);
     expect(names((tool) => tool.effect === 'now')).toEqual(['create_row', 'update_row', 'upload_asset']);
     // These only read, ask, or leave a page edit to its own approval. A new tool has to be placed too.
@@ -610,15 +613,22 @@ describe('changes to databases and the page tree ask first', () => {
     expect(await library()).toBe(after);
   });
 
-  it('adds and edits rows without asking, unless the user has just said no', async () => {
+  it('adds pages, databases and rows, and edits rows, without asking, unless the user has just said no', async () => {
     const steps = [{tool: 'create_row', args: {pageId: host, name: 'Four'}}, {tool: 'update_row', args: {pageId: host, rowId: rows[0], name: 'Uno'}}];
+    const create = [{tool: 'create_page', args: {title: 'Ideas'}}, {tool: 'create_database', args: {title: 'Books'}}];
     const before = await library();
     for (const no of [{denied: true}, {answering: 'approval' as const, directEditPageId: host}]) {
       await runSeq(steps, {principal: guestPrincipal(), ...no});
       expect(await library()).toBe(before);
     }
-    await runSeq(steps, {principal: guestPrincipal()});
+    await runSeq(create, {principal: guestPrincipal(), denied: true});
+    expect(await library()).toBe(before);
+    // The app that can't ask makes them too.
+    expect(kinds(await runSeq([...create, ...steps], {principal: guestPrincipal()}))).not.toContain('error');
     expect((await store.listRows(tasks)).map((row) => row.name).sort()).toEqual(['Four', 'Three', 'Two', 'Uno']);
+    const books = (await store.listPages()).find((page) => page.name === 'Books')!;
+    expect((await store.listPages()).map((page) => page.name)).toContain('Ideas');
+    expect((await store.getDatabaseByPage(books.id))?.name).toBe('Books');
   });
 
   it('runs no external tool, upload or direct edit once the user has said no', async () => {
@@ -654,8 +664,9 @@ describe('changes to databases and the page tree ask first', () => {
     ['its new parent is gone', 'move_page', () => store.deletePage(archive)],
   ])('changes nothing at all when %s', async (_, tool, meanwhile) => {
     let before = '';
+    const other = await makePage('Beta plan');
     const {allowed} = await askThen(
-      [{tool: 'create_page', args: {title: 'Ideas'}}, {tool, args: calls()[tool][0]}],
+      [{tool: 'move_page', args: {pageId: other, beforePageId: host}}, {tool, args: calls()[tool][0]}],
       async () => { await meanwhile(); before = await library(); },
     );
     expect(allowed).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
@@ -669,19 +680,6 @@ describe('changes to databases and the page tree ask first', () => {
       {tool: 'move_page', args: {pageId: plan, parentId: archive}},
     ]);
     expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 1, failed: 1});
-  });
-
-  it('can let a tool go ahead without asking, but not after the user said no', async () => {
-    ASKS_FIRST.create_database = false;
-    try {
-      const make = [{tool: 'create_database', args: calls().create_database[0]}];
-      const before = await library();
-      await runSeq(make, {principal: guestPrincipal(), denied: true});
-      expect(await library()).toBe(before);
-      expect(resultOf(await runSeq(make, {principal: guestPrincipal()}), 'create_database')).toContain('Created database');
-    } finally {
-      ASKS_FIRST.create_database = true;
-    }
   });
 
   it('makes the changes even when no model can be reached', async () => {
@@ -750,6 +748,34 @@ describe('changes to databases and the page tree ask first', () => {
     await runSeq([], answer);
     expect(await store.listRows(tasks)).toHaveLength(2);
     await again('approval_used');
+  });
+
+  it('Stop leaves out the approved changes that have not begun', async () => {
+    const asked = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+    const [request] = await runSeq([
+      {tool: 'move_page', args: calls().move_page[0]}, ...rows.map((rowId) => ({tool: 'delete_row', args: {pageId: host, rowId}})),
+    ], asked);
+    const answer = {...asked, answering: 'question' as const, approvalId: (request as {id: string}).id};
+    // Stopped while everything was still being checked: nothing is made, and the same answer can be given again.
+    const before = await library();
+    const early = new AbortController();
+    const readable = store.getPageFor.bind(store);
+    vi.spyOn(store, 'getPageFor').mockImplementationOnce(async (who, id) => { early.abort(); return readable(who, id); });
+    await runSeq([], {...answer, signal: early.signal});
+    expect(early.signal.aborted).toBe(true);
+    expect(await library()).toBe(before);
+
+    // Stopped during the second change: that one finishes, and the rest stay.
+    const halfway = new AbortController();
+    const onPagesChanged = vi.fn(async () => {});
+    const remove = store.deletePage.bind(store);
+    vi.spyOn(store, 'deletePage').mockImplementationOnce(async (id) => { halfway.abort(); return remove(id); });
+    await runSeq([], {...answer, signal: halfway.signal, onPagesChanged});
+    expect((await store.getPage(plan))?.parentId).toBe(archive);
+    expect((await store.listRows(tasks)).map((row) => row.name).sort()).toEqual(['Three', 'Two']);
+    expect(onPagesChanged).toHaveBeenCalledOnce();
+    expect(await runSeq([], answer)).toMatchObject([{type: 'error', code: 'approval_used'}]);
+    expect(await store.listRows(tasks)).toHaveLength(2);
   });
 
   it('says so when one move undoes the place of the next', async () => {
@@ -853,4 +879,91 @@ describe('update_block_props (should-fix 3.1/3.2): the suggestion `after` is the
     expect(suggestion!.after).not.toContain('bg');
     expect(suggestion!.after).not.toContain('null');
   });
+});
+
+it('Stop before dispatch prevents an immediate page write', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  ai.scripted = scriptEngine('create_page', {title: 'Cancelled'});
+  const abort = new AbortController();
+  const options = {principal: guestPrincipal(), signal: abort.signal};
+  await new AgentRunner(ai, store, options).run([{role: 'user', content: 'go'}], (event) => {
+    if (event.type === 'tool') abort.abort();
+  });
+  expect(abort.signal.aborted).toBe(true);
+  expect((await store.listPages()).map(p => p.name)).not.toContain('Cancelled');
+});
+
+it('Stop after permission lookup or between tools preserves only started writes', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  const turns = [{role: 'user' as const, content: 'go'}];
+  const first = new AbortController();
+  const decide = store.decideCreateAccess.bind(store);
+  vi.spyOn(store, 'decideCreateAccess').mockImplementationOnce(async (who) => {
+    const access = await decide(who);
+    first.abort();
+    return access;
+  });
+  ai.scripted = scriptEngine('create_page', {title: 'Too late'});
+  await new AgentRunner(ai, store, {principal: guestPrincipal(), signal: first.signal}).run(turns, () => {});
+  expect(first.signal.aborted).toBe(true);
+
+  const second = new AbortController();
+  ai.scripted = seqEngine(['Started', 'Skipped'].map(title => ({tool: 'create_page', args: {title}})));
+  await new AgentRunner(ai, store, {principal: guestPrincipal(), signal: second.signal}).run(turns, event => {
+    if (event.type === 'tool_result') second.abort();
+  });
+  expect((await store.listPages()).map(p => p.name)).toEqual(['Started']);
+});
+
+it('Stop during an external tool cancels only that call and skips the next tool', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  const abort = new AbortController();
+  const external: ExternalAgentTool = {
+    name: 'mcp__test__slow', description: 'slow', schema: {}, external: true,
+    run: async (_, signal) => {
+      const cancelled = once(signal!, 'abort');
+      queueMicrotask(() => abort.abort());
+      await cancelled;
+      return 'cancelled';
+    },
+  };
+  const run = vi.spyOn(external, 'run');
+  ai.scripted = seqEngine([{tool: external.name}, {tool: 'create_page', args: {title: 'Skipped'}}]);
+  const runner = new AgentRunner(ai, store, {principal: guestPrincipal(), signal: abort.signal, allowExternalTools: true, externalTools: [external]});
+  await runner.run([{role: 'user', content: 'go'}], () => {});
+  expect(run).toHaveBeenCalledWith({}, abort.signal);
+  expect(await store.listPages()).toEqual([]);
+});
+
+it('disconnect during model generation aborts the provider even before its first token', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  let begin!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>(resolve => { begin = resolve; });
+  const run = vi.spyOn(AgentRunner.prototype, 'run');
+  ai.scripted.generate = async (_, opts) => {
+    begin(opts.signal!);
+    await once(opts.signal!, 'abort');
+    return JSON.stringify({tool: 'create_page', args: {title: 'Too late'}});
+  };
+  const server = createServer(getRequestListener(createApp(store, ai).fetch, {overrideGlobalObjects: false}));
+  const abort = new AbortController();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing listener');
+    const response = fetch(`http://127.0.0.1:${address.port}${API.agentChat}`, {
+      signal: abort.signal, method: 'POST', headers: {[CLIENT_HEADER]: '1', 'Content-Type': 'application/json'},
+      body: JSON.stringify({messages: [{role: 'user', content: 'go'}]}),
+    }).then(res => res.text()).catch(() => undefined);
+    const signal = await started;
+    expect(signal.aborted).toBe(false);
+    const cancelled = once(signal, 'abort');
+    abort.abort();
+    await Promise.all([cancelled, response, run.mock.results[0].value]);
+    expect(await store.listPages()).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

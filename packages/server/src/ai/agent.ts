@@ -80,8 +80,8 @@ import {ReasoningSplitter, SCRATCHPAD_INSTRUCTION, splitReasoning} from './think
  *
  * Tools that change databases or the page tree have no suggestion to review. They
  * have no `run`, only `prepare`: the run ends by asking about the exact changes,
- * and a later run makes them once the user allows it. Only adding a row and editing
- * a row's cells happen at once.
+ * and a later run makes them once the user allows it. Adding a row, editing a row's
+ * cells, and making a new page or database happen at once.
  */
 
 export interface AgentMessage {
@@ -127,6 +127,7 @@ export type AgentEvent =
   | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used' | 'approval_busy'};
 
 export interface AgentRunOptions {
+  signal?: AbortSignal;
   effort?: AiEffort;
   /** Per-conversation provider/model override (else the configured default). */
   engineOverride?: {provider?: AiProvider; model?: string};
@@ -482,7 +483,7 @@ export class AgentRunner {
           // amortising the roster lookup across the candidates — same gate as the
           // /api/ai/search route, so the agent can't surface restricted snippets.
           const base = await this.store.accessBase(principal);
-          const res = await this.ai.search(String(args.query ?? ''), 5, (pageId) => this.store.canListPage(principal, pageId, base));
+          const res = await this.ai.search(String(args.query ?? ''), 5, (pageId) => this.store.canListPage(principal, pageId, base), this.options.signal);
           if (res.results.length === 0) return 'No matching notes.';
           return res.results.map((r) => `- [${r.pageId}] ${r.title}: ${r.snippet}`).join('\n');
         },
@@ -612,16 +613,24 @@ export class AgentRunner {
     ];
   }
 
-  // ── Database tools (rows at once, everything else after approval) ─────
+  // ── Database tools (rows and new databases at once, the rest after approval) ─────
+
+  // Check after asynchronous permission/target lookups. Never interrupt a
+  // store operation that has already begun.
+  private writableStore(): PageStore {
+    this.options.signal?.throwIfAborted();
+    return this.store;
+  }
 
   private databaseToolStore(): DatabaseToolStore {
     return {
       getPageDatabase: (pageId) => this.store.getDatabaseByPage(pageId),
       listRows: (databaseId) => this.store.listRows(databaseId),
+      // Finish the same creation once its host page write has started.
       createDatabase: (input) => this.store.createDatabase(input),
-      updateDatabase: (id, patch) => this.store.updateDatabase(id, patch),
-      updateRow: (databaseId, rowId, patch) => this.store.updateRow(databaseId, rowId, patch),
-      deletePage: (rowId) => this.store.deletePage(rowId),
+      updateDatabase: (id, patch) => this.writableStore().updateDatabase(id, patch),
+      updateRow: (databaseId, rowId, patch) => this.writableStore().updateRow(databaseId, rowId, patch),
+      deletePage: (rowId) => this.writableStore().deletePage(rowId),
     };
   }
 
@@ -629,8 +638,8 @@ export class AgentRunner {
    * Tools that create and edit databases, their columns, and their rows. Unlike
    * the document write tools (which persist reviewable suggestions), these are
    * structural store operations with no inline-suggestion representation. Adding
-   * and editing rows applies immediately; the rest waits for the user's approval,
-   * like `create_page`. Rows/columns are always
+   * and editing rows, and creating a database on a page of its own, apply
+   * immediately; the rest waits for the user's approval. Rows/columns are always
    * addressed by their host **page id** (the same handle the read tools use), and
    * cell values may be given by column id or name (and select values by option
    * label) — they are resolved against the live schema before writing.
@@ -647,7 +656,7 @@ export class AgentRunner {
       {
         name: 'create_database',
         description:
-          'Create a new database on a brand-new page, optionally seeding its columns. Waits for the user\'s approval. Returns the new page id — pass it to create_row / describe_database. Add rows with create_row afterwards.',
+          'Create a new database on a brand-new page, optionally seeding its columns. Applied immediately. Returns the new page id — pass it to create_row / describe_database. Add rows with create_row afterwards.',
         args: '{"title": string, "properties"?: [{"name": string, "type": string, "options"?: string[]}]}',
         schema: obj(
           {
@@ -676,7 +685,7 @@ export class AgentRunner {
           return {
             changes: [{op: 'create_database', name: title, columns}],
             apply: async () => {
-              const page = await this.store.upsertPage({name: title, data: textSnapshot('', 'agent')});
+              const page = await this.writableStore().upsertPage({name: title, data: textSnapshot('', 'agent')});
               this.created.add(page.id);
               this.pagesTouched = true;
               const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs});
@@ -803,7 +812,7 @@ export class AgentRunner {
           const input = args.properties && typeof args.properties === 'object' ? (args.properties as Record<string, unknown>) : {};
           const {values, unknown} = resolveRowValues(db.schema, input);
           try {
-            const row = await this.store.createRow(db.id, {name, properties: values});
+            const row = await this.writableStore().createRow(db.id, {name, properties: values});
             const warn = unknown.length ? ` (ignored unknown column(s): ${unknown.join(', ')})` : '';
             return `Added row "${name ?? 'Untitled'}" [${row.id}] to "${db.name ?? 'Untitled'}".${warn}`;
           } catch (e) {
@@ -916,7 +925,7 @@ export class AgentRunner {
             }, {
               pageExists: async (id) => Boolean(await this.readablePage(id)),
               canWrite: (id) => this.canWritePage(id),
-              put: async (bytes, mime, id) => this.store.putAssetAndRef(bytes, mime, id),
+              put: async (bytes, mime, id) => this.writableStore().putAssetAndRef(bytes, mime, id),
             });
             return JSON.stringify(result);
           } catch (err) {
@@ -927,7 +936,7 @@ export class AgentRunner {
       },
       {
         name: 'create_page',
-        description: 'Create a new page with a title and optional text content (one paragraph per line). Waits for the user\'s approval.',
+        description: 'Create a new page with a title and optional text content (one paragraph per line). Applied immediately.',
         args: '{"title": string, "content"?: string}',
         schema: obj({title: str('The page title.'), content: str('Optional plain-text body.')}, ['title']),
         prepare: async (args) => {
@@ -938,7 +947,7 @@ export class AgentRunner {
           return {
             changes: [{op: 'create_page', name: title, content}],
             apply: async () => {
-              const page = await this.store.upsertPage({name: title, data: textSnapshot(content, 'agent')});
+              const page = await this.writableStore().upsertPage({name: title, data: textSnapshot(content, 'agent')});
               this.created.add(page.id);
               this.pagesTouched = true;
               return `Created page "${title}" with id ${page.id}.`;
@@ -1290,15 +1299,15 @@ export class AgentRunner {
 
   /**
    * Rearrange pages in the sidebar tree: `move_page` reparents a page and/or
-   * positions it among its siblings. A structural store operation (like
-   * create_page / the database tools), so it waits for the user's approval.
+   * positions it among its siblings. A structural store operation, so
+   * it waits for the user's approval.
    */
   private pageTools(): ToolDef[] {
     const pageStore = () => ({
       listPages: () => this.store.listPages(),
       getPage: (id: string) => this.store.getPage(id),
-      setPageProperties: (id: string, properties: Record<string, unknown>) => this.store.setPageProperties(id, properties),
-      movePage: (id: string, move: {parentId: string | null; orderedIds: string[]}) => this.store.movePage(id, move.parentId, move.orderedIds),
+      setPageProperties: (id: string, properties: Record<string, unknown>) => this.writableStore().setPageProperties(id, properties),
+      movePage: (id: string, move: {parentId: string | null; orderedIds: string[]}) => this.writableStore().movePage(id, move.parentId, move.orderedIds),
     });
     return [
       {
@@ -1485,7 +1494,7 @@ export class AgentRunner {
       schema: tool.schema ?? obj({}),
       write: false,
       external: true,
-      run: (args) => tool.run(args),
+      run: (args) => tool.run(args, this.options.signal),
     }));
   }
 
@@ -1509,6 +1518,7 @@ export class AgentRunner {
       // suggestion path below only needs READ (the tool already read the page),
       // matching the human "Suggest edit" route (read may propose, never apply).
       if (!(await this.canWritePage(pageId))) return 'You do not have write access to that page.';
+      this.options.signal?.throwIfAborted();
       this.pendingApply.push({...proposal, id: shortId('chg')});
       return `Applying directly (you granted edit access): ${proposal.summary}. Do not repeat it; continue or answer.`;
     }
@@ -1525,7 +1535,7 @@ export class AgentRunner {
     const pageId = proposal.pageId ?? String(proposal.payload.pageId ?? '');
     if (!pageId) return 'Could not record the suggestion: no target page.';
     try {
-      const suggestion = await this.store.createSuggestion({
+      const suggestion = await this.writableStore().createSuggestion({
         pageId,
         authorKind: 'ai',
         authorName: AI_AUTHOR_NAME,
@@ -1564,8 +1574,8 @@ export class AgentRunner {
     const lines = [
       'You are the OpenBook assistant. You work inside the user\'s private note library and help them find, read, edit, and organise their notes and databases.',
       'You have TOOLS to search and read pages, to propose edits, and to build databases. Use a tool to get facts from the library — never invent note contents, page titles, database columns, or ids.',
-      'Two kinds of change: edits to existing note text, inputs, blocks, and cells (update_block for text, update_block_props for a block\'s type/format, delete_block, append_to_page, add_blocks, set_kit_value, set_db_cell) are PROPOSED for the user to review and approve. Adding a row and editing a row (create_row, update_row) APPLY IMMEDIATELY, so do them deliberately and only when asked.',
-      'Every other change to a database or to the page tree (create_page, move_page, create_database, update_database, create_property, update_property, delete_row) WAITS FOR THE USER\'S APPROVAL. Don\'t ask for it in words: call the tool for every such change the request needs, then stop. The app shows the user exactly what would change, and you carry on once they answer. Until then none of it has happened, so never say that it has.',
+      'Two kinds of change: edits to existing note text, inputs, blocks, and cells (update_block for text, update_block_props for a block\'s type/format, delete_block, append_to_page, add_blocks, set_kit_value, set_db_cell) are PROPOSED for the user to review and approve. Creating a page or a database, adding a row and editing a row (create_page, create_database, create_row, update_row) APPLY IMMEDIATELY, so do them deliberately and only when asked.',
+      'Every other change to a database or to the page tree (move_page, update_database, create_property, update_property, delete_row) WAITS FOR THE USER\'S APPROVAL. Don\'t ask for it in words: call the tool for every such change the request needs, then stop. The app shows the user exactly what would change, and you carry on once they answer. Until then none of it has happened, so never say that it has.',
       this.directEdits
         ? `The user has GRANTED you DIRECT EDIT ACCESS to the page with id ${this.options.directEditPageId}, so on that page those edit tools now apply IMMEDIATELY (no review) — make changes confidently, and remove blocks with delete_block when asked. This covers the page's content only. Edits to any other page are queued for their review.`
         : 'If the user wants you to make edits FOR them (rather than just suggestions to review), call request_edit_access ONCE to ask permission to apply edits directly; otherwise your edits are queued for their review.',
@@ -1710,7 +1720,9 @@ export class AgentRunner {
     try {
       return await this.handleAnswer(approval, toolTrace, emit, () => { made = true; });
     } finally {
-      this.options.approvals?.settle(id, made);
+      // Stopped before the first change: the same answer can be given again.
+      const again = !made && !this.denied && this.options.signal?.aborted;
+      this.options.approvals?.settle(id, made, again ? approval : null);
     }
   }
 
@@ -1730,6 +1742,8 @@ export class AgentRunner {
     }
     const failed: AgentChange[] = [];
     for (const {call, prepared} of ready) {
+      // Stop leaves out every change that has not begun.
+      if (this.options.signal?.aborted) return null;
       await emit({type: 'tool', name: call.tool, args: call.args});
       let result: string;
       try {
@@ -1754,6 +1768,8 @@ export class AgentRunner {
   // ── Run loop ────────────────────────────────────────────────────────────────
 
   async run(messages: AgentMessage[], emit: (event: AgentEvent) => void | Promise<void>): Promise<void> {
+    const {signal} = this.options;
+    if (signal?.aborted) return;
     const {maxSteps, maxTokens, temperature, thinkingBudget} = effortProfile(this.options.effort);
     const showThinking = this.options.thinking !== false;
     const toolTrace: string[] = [];
@@ -1795,10 +1811,12 @@ export class AgentRunner {
     let engine: AiEngine;
     let transient = false;
     try {
-      const resolved = await this.ai.engineForRequest(this.options.engineOverride);
+      if (signal?.aborted) return;
+      const resolved = await this.ai.engineForRequest(this.options.engineOverride, signal);
       engine = resolved.engine;
       transient = resolved.transient;
     } catch (err) {
+      if (signal?.aborted) return;
       await emit({type: 'error', error: err instanceof Error ? err.message : String(err)});
       return;
     }
@@ -1809,7 +1827,7 @@ export class AgentRunner {
     // whereas the JSON-protocol answer is a `{"final": …}` object surfaced once.
     let useNative = false;
     try {
-      useNative = engine.supportsTools ? await engine.supportsTools() : false;
+      useNative = !signal?.aborted && engine.supportsTools ? await engine.supportsTools(signal) : false;
     } catch {
       useNative = false;
     }
@@ -1819,11 +1837,12 @@ export class AgentRunner {
     // synchronous onToken, so chain every emit to preserve SSE frame order.
     let emitChain: Promise<void> = Promise.resolve();
     const emitSeq = (event: AgentEvent): Promise<void> => {
-      emitChain = emitChain.then(() => emit(event)).catch(() => undefined);
+      emitChain = emitChain.then(() => signal?.aborted ? undefined : emit(event)).catch(() => undefined);
       return emitChain;
     };
 
     const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      signal?.throwIfAborted();
       const tool = this.tools.find((t) => t.name === name);
       if (!tool) return `unknown tool "${name}". Use one of: ${this.tools.map((t) => t.name).join(', ')}.`;
       const asks = Boolean(tool.prepare) && ASKS_FIRST[tool.name] !== false;
@@ -1855,6 +1874,7 @@ export class AgentRunner {
         return refusal;
       }
       await emitSeq({type: 'tool', name: tool.name, args});
+      signal?.throwIfAborted();
       // TAINT (Q2): an external tool is about to receive this run's data — mark the
       // run so subsequent document writes go back through review (see `propose`).
       if (tool.external) this.tainted = true;
@@ -1877,6 +1897,7 @@ export class AgentRunner {
         const message = err instanceof Error ? err.message : String(err);
         result = `Error: the "${tool.name}" tool failed — ${message}. Check the arguments and try again or take a different approach.`;
       }
+      signal?.throwIfAborted();
       await emitSeq({type: 'tool_result', name: tool.name, result: clip(result, tool.fullResult ? FULL_RESULT_CLIP : 400)});
       return result;
     };
@@ -1929,12 +1950,14 @@ export class AgentRunner {
     // the promises so the run drains them before it resolves (drained in `finally`).
     const pendingUsageLogs: Promise<void>[] = [];
     const logTurnUsage = (usage: TokenUsage | undefined): void => {
-      if (!usage || !usageLog || !usagePrincipal || !usageProvider) return;
-      pendingUsageLogs.push(usageLog.log({provider: usageProvider, model: usageModel, kind: 'agent', usage, principal: usagePrincipal}).catch(() => undefined));
+      const cancelled = signal?.aborted;
+      if ((!usage && !cancelled) || !usageLog || !usagePrincipal || !usageProvider) return;
+      pendingUsageLogs.push(usageLog.log({provider: usageProvider, model: usageModel, kind: 'agent', usage, cancelled, principal: usagePrincipal}).catch(() => undefined));
     };
 
     try {
       for (let step = 0; step < maxSteps; step += 1) {
+        if (signal?.aborted) return;
         const calls: NativeToolCall[] = [];
         // When streaming, route tokens live: answer text → `token` events,
         // reasoning (think tags / scratchpad) → `reasoning` events. The splitter
@@ -1951,6 +1974,7 @@ export class AgentRunner {
           : null;
         let turnUsage: TokenUsage | undefined;
         const genOpts = {
+          signal,
           system: this.systemPrompt(useNative),
           maxTokens,
           temperature,
@@ -1962,9 +1986,14 @@ export class AgentRunner {
             turnUsage = u;
           },
         };
-        const raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
-        // One usage-attribution row per model turn (best-effort).
-        logTurnUsage(turnUsage);
+        let raw: string;
+        try {
+          raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
+        } finally {
+          // Providers may throw on abort or return a partial result.
+          logTurnUsage(turnUsage);
+        }
+        if (signal?.aborted) return;
         splitter?.flush();
         const {answer, reasoning} = splitReasoning(raw);
         // Non-streaming path surfaces reasoning once, after the turn (the

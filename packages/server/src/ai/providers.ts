@@ -1,7 +1,13 @@
 import {spawn, type ChildProcess} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {providerSettings, type AiConfig, type AiProvider, type AiTranscriptionResult} from '@book.dev/sdk';
+
+function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
+  const timer = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timer]) : timer;
+}
 
 /**
  * Inference engines behind one interface. Generation streams tokens;
@@ -75,7 +81,7 @@ export interface GenerateOptions {
   onToolCalls?: (calls: NativeToolCall[]) => void;
   onToken: (token: string) => void;
   /**
-   * Called once, after the turn completes, with the turn's token accounting
+   * Called once, when the turn ends (including cancellation), with the turn's token accounting
    * (input/output, plus cache tokens where the provider reports them). The
    * routes + agent loop use this to log a usage-attribution row per model call.
    * Best-effort: an engine that can't surface counts simply never calls it.
@@ -99,7 +105,7 @@ export interface AiEngine {
   transcribe?: TranscriptionEngine['transcribe'];
   readonly kind: string;
   /** Throws (with a user-readable message) when the engine can't run. */
-  ensureReady(): Promise<void>;
+  ensureReady(signal?: AbortSignal): Promise<void>;
   generate(prompt: string, opts: GenerateOptions): Promise<string>;
   /**
    * Whether this engine can do native (OpenAI-style) function-calling. The
@@ -107,9 +113,9 @@ export interface AiEngine {
    * protocol otherwise — so every local endpoint stays usable. Best-effort:
    * probes the endpoint's capabilities; never throws.
    */
-  supportsTools?(): Promise<boolean>;
+  supportsTools?(signal?: AbortSignal): Promise<boolean>;
   /** Undefined when the engine cannot embed. */
-  embed?(texts: string[]): Promise<number[][]>;
+  embed?(texts: string[], signal?: AbortSignal): Promise<number[][]>;
   dispose(): Promise<void>;
 }
 
@@ -152,8 +158,9 @@ export class MockEngine implements AiEngine {
         });
       } else if (/edit directly/i.test(lastUser)) {
         out = JSON.stringify({tool: 'request_edit_access', args: {summary: 'edit this page'}});
-      } else if (/create the page/i.test(lastUser) && !prompt.includes('TOOL RESULT')) {
-        out = JSON.stringify({tool: 'create_page', args: {title: lastUser.replace(/^.*create the page /i, '')}});
+      } else if (/move this page to the top/i.test(lastUser) && !prompt.includes('TOOL RESULT')) {
+        const pageId = /\(id ([^)]+)\)/.exec(opts.system ?? '')?.[1] ?? '';
+        out = JSON.stringify({tool: 'move_page', args: {pageId, parentId: null}});
       } else if (/append via agent/i.test(lastUser) && !prompt.includes('TOOL RESULT')) {
         // AGED-6 policy-matrix e2e hook: emit a genuine document write so the
         // built-in AI's write path (append_to_page → a persisted suggestion →
@@ -179,6 +186,7 @@ export class MockEngine implements AiEngine {
       out = `Mock response to: ${prompt.slice(0, 60)}`;
     }
     for (const token of out.split(/(?<=\s)/)) {
+      opts.signal?.throwIfAborted();
       opts.onToken(token);
       await new Promise((r) => setTimeout(r, 2));
     }
@@ -253,8 +261,8 @@ export class OpenAiCompatEngine implements AiEngine {
     return {text: data.text, ...(segments ? {segments} : {}), durationMs: Math.round(duration * 1000)};
   }
 
-  async ensureReady(): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/v1/models`, {signal: AbortSignal.timeout(3000)}).catch(() => null);
+  async ensureReady(signal?: AbortSignal): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/v1/models`, {signal: deadline(signal, 3000)}).catch(() => null);
     if (!res?.ok) {
       throw new Error(`No OpenAI-compatible server at ${this.baseUrl} — is it running?`);
     }
@@ -272,7 +280,7 @@ export class OpenAiCompatEngine implements AiEngine {
    * request with a trivial tool and see whether the server accepts the `tools`
    * field (a 4xx means "not supported"; a stream means it does). Cached.
    */
-  async supportsTools(): Promise<boolean> {
+  async supportsTools(signal?: AbortSignal): Promise<boolean> {
     if (this.toolsSupported !== undefined) return this.toolsSupported;
     try {
       const res = await fetch(`${this.baseUrl}/v1/chat/completions`, {
@@ -285,11 +293,12 @@ export class OpenAiCompatEngine implements AiEngine {
           messages: [{role: 'user', content: 'ping'}],
           tools: [{type: 'function', function: {name: 'noop', description: 'noop', parameters: {type: 'object', properties: {}}}}],
         }),
-        signal: AbortSignal.timeout(4000),
+        signal: deadline(signal, 4000),
       });
       // 200 → the server understood `tools`. 4xx (esp. 400) → it rejected them.
       this.toolsSupported = res.ok;
     } catch {
+      signal?.throwIfAborted();
       this.toolsSupported = false;
     }
     return this.toolsSupported;
@@ -335,7 +344,10 @@ export class OpenAiCompatEngine implements AiEngine {
     const decoder = new TextDecoder();
     let buffer = '';
     for (;;) {
-      const {done, value} = await reader.read();
+      const {done, value} = await reader.read().catch(error => {
+        if (opts.signal?.aborted && usage) opts.onUsage?.(usage);
+        throw error;
+      });
       if (done) break;
       buffer += decoder.decode(value, {stream: true});
       const lines = buffer.split('\n');
@@ -404,10 +416,11 @@ export class OpenAiCompatEngine implements AiEngine {
     return full;
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
     const res = await fetch(`${this.baseUrl}/v1/embeddings`, {
       method: 'POST',
       headers: {'content-type': 'application/json'},
+      signal,
       body: JSON.stringify({model: this.model || 'default', input: texts}),
     });
     if (!res.ok) throw new Error(`Embeddings failed: HTTP ${res.status}`);
@@ -430,16 +443,18 @@ export class MlxEngine extends OpenAiCompatEngine {
     baseUrl: string,
     private readonly mlxModel: string,
     private readonly autoStart: boolean,
+    private readonly requestOwned = false,
   ) {
     super(baseUrl, mlxModel, 'mlx');
     this.startedUrl = baseUrl;
   }
 
-  override async ensureReady(): Promise<void> {
+  override async ensureReady(signal?: AbortSignal): Promise<void> {
     try {
-      await super.ensureReady();
+      await super.ensureReady(signal);
       return;
     } catch (err) {
+      signal?.throwIfAborted();
       if (!this.autoStart || process.platform !== 'darwin' || process.arch !== 'arm64') {
         throw new Error(
           `MLX server not reachable at ${this.startedUrl}. Install it with \`pip install mlx-lm\` and run \`mlx_lm.server --model ${this.mlxModel || '<model>'}\`.`,
@@ -447,23 +462,24 @@ export class MlxEngine extends OpenAiCompatEngine {
       }
       void err;
     }
-    await this.spawnServer();
+    await this.spawnServer(signal);
     // Model loading can take a while on first run — poll up to 60s.
     const deadline = Date.now() + 60_000;
     for (;;) {
       try {
-        await super.ensureReady();
+        await super.ensureReady(signal);
         return;
       } catch (e) {
+        signal?.throwIfAborted();
         if (Date.now() > deadline || this.child?.exitCode !== null) {
           throw new Error(`mlx_lm.server did not come up: ${e instanceof Error ? e.message : String(e)}`);
         }
-        await new Promise((r) => setTimeout(r, 1000));
+        await delay(1000, undefined, {signal});
       }
     }
   }
 
-  private async spawnServer(): Promise<void> {
+  private async spawnServer(signal?: AbortSignal): Promise<void> {
     if (this.child) return;
     const port = Number(new URL(this.startedUrl).port || 8080);
     // `mlx_lm.server` if on PATH; fall back to `python3 -m mlx_lm server`.
@@ -472,8 +488,11 @@ export class MlxEngine extends OpenAiCompatEngine {
       ['python3', ['-m', 'mlx_lm', 'server', '--model', this.mlxModel, '--port', String(port)]],
     ];
     for (const [cmd, args] of attempts) {
+      signal?.throwIfAborted();
       try {
-        const child = spawn(cmd, args, {stdio: 'ignore', detached: false});
+        // A transient override owns its launcher. The default server belongs
+        // to the service and may already be serving other conversations.
+        const child = spawn(cmd, args, {stdio: 'ignore', detached: false, signal: this.requestOwned ? signal : undefined});
         const failedFast = await new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => resolve(false), 1500);
           child.once('error', () => {
@@ -532,7 +551,8 @@ export class LlamaEngine implements AiEngine {
     return path.join(this.modelsDir, this.modelFile);
   }
 
-  async ensureReady(): Promise<void> {
+  async ensureReady(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (this.model) return;
     if (this.loadError) throw new Error(this.loadError);
     if (!this.modelFile) throw new Error('No model selected — download one in Settings → AI.');
@@ -547,19 +567,23 @@ export class LlamaEngine implements AiEngine {
       this.modules = mod;
       this.llama = await mod.getLlama();
       const llamaApi = this.llama as {loadModel: (o: Record<string, unknown>) => Promise<unknown>};
-      this.model = await llamaApi.loadModel({modelPath: this.modelPath()});
+      signal?.throwIfAborted();
+      this.model = await llamaApi.loadModel({modelPath: this.modelPath(), loadSignal: signal});
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
+      signal?.throwIfAborted();
       this.loadError = `llama.cpp engine unavailable: ${detail}`;
       throw new Error(this.loadError);
     }
   }
 
   async generate(prompt: string, opts: GenerateOptions): Promise<string> {
-    await this.ensureReady();
+    await this.ensureReady(opts.signal);
+    opts.signal?.throwIfAborted();
     const model = this.model as {createContext: () => Promise<{getSequence: () => unknown; dispose: () => Promise<void>}>};
     const context = await model.createContext();
     try {
+      opts.signal?.throwIfAborted();
       const session = new this.modules!.LlamaChatSession({
         contextSequence: context.getSequence(),
         systemPrompt: opts.system,
@@ -593,14 +617,16 @@ export class LlamaEngine implements AiEngine {
     }
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
-    await this.ensureReady();
+  async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+    await this.ensureReady(signal);
+    signal?.throwIfAborted();
     if (!this.embedContext) {
       const model = this.model as {createEmbeddingContext: () => Promise<EmbeddingContextLike>};
       this.embedContext = await model.createEmbeddingContext();
     }
     const out: number[][] = [];
     for (const text of texts) {
+      signal?.throwIfAborted();
       const {vector} = await this.embedContext!.getEmbeddingFor(text);
       out.push([...vector]);
     }
@@ -686,7 +712,7 @@ export class AnthropicEngine implements AiEngine {
     return {'content-type': 'application/json', 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01'};
   }
 
-  async ensureReady(): Promise<void> {
+  async ensureReady(signal?: AbortSignal): Promise<void> {
     if (!this.apiKey) throw new Error('Set an Anthropic API key in AI settings.');
     // `claude setup-token` mints a Claude Code OAuth token (`sk-ant-oat…`) — it
     // authenticates as Claude Code (Bearer + an OAuth beta), NOT via the Messages
@@ -698,7 +724,7 @@ export class AnthropicEngine implements AiEngine {
       );
     }
     // The Models API is a cheap key check — it bills no tokens.
-    const res = await fetch(`${this.baseUrl}/v1/models?limit=1`, {headers: this.headers(), signal: AbortSignal.timeout(5000)}).catch(
+    const res = await fetch(`${this.baseUrl}/v1/models?limit=1`, {headers: this.headers(), signal: deadline(signal, 5000)}).catch(
       () => null,
     );
     if (!res) throw new Error(`Can't reach the Anthropic API at ${this.baseUrl}.`);
@@ -769,13 +795,25 @@ export class AnthropicEngine implements AiEngine {
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
     let sawUsage = false;
+    const reportUsage = () => {
+      if (!sawUsage) return;
+      opts.onUsage?.({
+        inputTokens,
+        outputTokens,
+        ...(cacheReadTokens ? {cacheReadTokens} : {}),
+        ...(cacheWriteTokens ? {cacheWriteTokens} : {}),
+      });
+    };
     // Tool-use blocks accumulate their streamed JSON input by block index.
     const toolAcc = new Map<number, {id: string; name: string; args: string}>();
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     for (;;) {
-      const {done, value} = await reader.read();
+      const {done, value} = await reader.read().catch(error => {
+        if (opts.signal?.aborted) reportUsage();
+        throw error;
+      });
       if (done) break;
       buffer += decoder.decode(value, {stream: true});
       const lines = buffer.split('\n');
@@ -845,14 +883,7 @@ export class AnthropicEngine implements AiEngine {
     }
     // A mid-stream error with nothing produced is a real failure; surface it.
     if (streamError && !full && toolAcc.size === 0) throw new Error(`Anthropic: ${streamError}`);
-    if (sawUsage) {
-      opts.onUsage?.({
-        inputTokens,
-        outputTokens,
-        ...(cacheReadTokens ? {cacheReadTokens} : {}),
-        ...(cacheWriteTokens ? {cacheWriteTokens} : {}),
-      });
-    }
+    reportUsage();
     return full;
   }
 
@@ -882,7 +913,7 @@ export function createEngine(
   case 'openai':
     return new OpenAiCompatEngine(s.baseUrl || 'http://127.0.0.1:11434', model || 'default');
   case 'mlx':
-    return new MlxEngine(s.baseUrl || 'http://127.0.0.1:8080', model, s.autoStart ?? true);
+    return new MlxEngine(s.baseUrl || 'http://127.0.0.1:8080', model, s.autoStart ?? true, override !== undefined);
   case 'llama':
     return new LlamaEngine(modelsDir, model);
   case 'claude':

@@ -3,6 +3,12 @@
   "release": {
     "projects": ["*"],
     "releaseTagPattern": "v{version}",
+    "conventionalCommits": {
+      "useCommitScope": false,
+      "types": {
+        "perf": { "semverBump": "patch" }
+      }
+    },
     "version": {
       "conventionalCommits": true
     },

@@ -1218,8 +1218,9 @@ export const en = {
     permissionHint: 'The assistant is asking to {summary} for you, skipping the review step.',
     permissionAllow: 'Allow direct edits',
     permissionKeepReview: __OB_SAFE_EXPORT_VIEWER__ ? 'Keep reviewing' : 'Don’t allow',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {permissionScope: string; permissionHintElsewhere: string; permissionNoPage: string; permissionPage: string; pageUnavailable: string} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {stopped: string; permissionScope: string; permissionHintElsewhere: string; permissionNoPage: string; permissionPage: string; pageUnavailable: string} : {
       permissionScope: 'This covers the page’s content only.',
+      stopped: 'Stopped. Changes already made are kept. A step in progress may still finish.',
       permissionHintElsewhere: 'The assistant is asking to edit a page for you, skipping the review step.',
       permissionNoPage: 'Nothing was changed. Open the page you want changed, then ask again.',
       permissionPage: 'For “{page}”, not the page you have open.',

@@ -5,6 +5,7 @@ import {API, isPaidProvider, providerSettings, snapshotText, type AgentChatMessa
 import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import type {AppEnv} from '../appEnv';
 import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
+import {ReplyCancellation} from './replyCancellation';
 import {AgentRunner, type AgentMessage} from './agent';
 import {PendingApprovals} from './approvals';
 import {ModelDownloadConfigError, TranscriptionConfigError, type AiService} from './service';
@@ -27,7 +28,7 @@ const LOCAL_TRANSCRIPTION_RATE_WINDOW_MS = 60_000;
  * generate / complete / agent-turn writes ONE row through it. Best-effort — a
  * logging failure never breaks the request.
  */
-export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager): void {
+export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager, shutdown?: AbortSignal): void {
   const localTranscriptionLimiter = new FixedWindowLimiter(LOCAL_TRANSCRIPTION_RATE_LIMIT, LOCAL_TRANSCRIPTION_RATE_WINDOW_MS);
   /**
    * Log a single generate/complete usage row against the effective provider/model.
@@ -235,12 +236,14 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
   });
 
   const approvals = new PendingApprovals();
-
+  const repliesByKind = {user: new ReplyCancellation(), guest: new ReplyCancellation()};
   // The agent harness: runs the tool loop against the library and streams
   // each step (tool call, tool result, reasoning, proposals, final answer) as
   // its own SSE frame.
   app.post(API.agentChat, async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
+      replyId?: string;
+      cancelReplyId?: string;
       messages?: AgentChatMessage[];
       provider?: AiProvider;
       model?: string;
@@ -261,8 +264,10 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     const turns = (body.messages ?? []).filter(
       (m): m is AgentMessage => (m?.role === 'user' || m?.role === 'assistant') && typeof m?.content === 'string',
     );
-    if (turns.length === 0) return c.json({error: 'messages are required'}, 400);
+    if (body.cancelReplyId === undefined && turns.length === 0) return c.json({error: 'messages are required'}, 400);
 
+    const abort = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, abort.signal, ...(shutdown ? [shutdown] : [])]);
     // Fall back to the configured defaults when the request omits them.
     const config = await ai.getConfig();
     // Paid-inference gate (N6): an anonymous guest must not drive a paid/hosted
@@ -270,57 +275,81 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // per-conversation override if present, else the configured default — so an
     // override to openai/claude is fenced too, while a free override stays open.
     await requirePaidInferenceAccess(c, store, body.provider ?? config.provider);
-    const effort = body.effort ?? config.effort ?? 'med';
-    const thinking = body.thinking ?? config.thinking ?? true;
-    const skills = await ai.skills.resolve(body.skills ?? []);
-    const pluginTools = await collectPluginTools(store);
-    // External MCP tools (AGENT-3), gathered beside the plugin tools under a short
-    // deadline (a slow/unreachable server contributes nothing, the run proceeds).
-    // Q3: offered ONLY to a WRITER-GATED principal (`decideCreateAccess` — the same
-    // floor `create_page` uses). Within that set, stdio entries are filtered unless
-    // this exact request carries trusted local-owner proof; HTTP tools retain the
-    // existing writer policy.
+    // Reuse the chat POST so the library, identity and provider gates above
+    // are identical. Old servers simply reject a request with no messages.
     const principal = c.get('principal');
-    let externalTools: ExternalAgentTool[] = [];
-    if (mcp) {
-      const canUseExternal = (await store.decideCreateAccess(principal)).canWrite;
-      if (canUseExternal) {
-        externalTools = await mcp.toolsForRun(3000, {allowStdio: isLocalInstanceOwner(c)}).catch(() => []);
-      }
+    const replies = repliesByKind[principal.kind];
+    const peer = clientIpKey(c);
+    if (body.cancelReplyId !== undefined) {
+      const key = replies.key(principal, body.cancelReplyId, peer);
+      if (key) replies.cancel(key);
+      return c.body(null, 204);
     }
-
-    // Ambient context: the page the user is viewing (fetched here so we don't
-    // ship its body over the wire twice) + their current selection.
-    const selection = body.selection?.trim() || undefined;
-    let context: {pageTitle?: string; pageId?: string; pageText?: string; selection?: string} | undefined;
-    if (body.pageId || selection) {
-      // Access-gate the ambient page so the agent can't be handed a page this
-      // caller can't read (getPageFor → null for a non-member on a restricted/
-      // members page); a non-reader just gets no page context.
-      const page = body.pageId ? await store.getPageFor(c.get('principal'), body.pageId).catch(() => null) : null;
-      const pageText = page ? snapshotText(page.data).slice(0, 4000) || undefined : undefined;
-      if (pageText || selection) {
-        context = {pageTitle: page?.name ?? undefined, pageId: body.pageId, pageText, selection};
-      }
-    }
-
-    // Per-conversation engine override (the agent drawer's provider/model pickers).
-    const engineOverride = body.provider || body.model ? {provider: body.provider, model: body.model} : undefined;
-    const answering = body.answering === 'approval' || body.answering === 'question' ? body.answering : undefined;
-    // An older app names no page: its permission covers the one it is about, not every page.
-    const directEditPageId = body.directEditPageId ?? (answering ? undefined : body.pageId);
-    // Thread the request principal so the agent's autonomous read/write tools are
-    // bounded by the SAME per-page/ACL decisions the content routes enforce — the
-    // runner can't be driven to read/edit pages this caller can't (OB-190 follow-up).
-    const runner = new AgentRunner(ai, store, {effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, approvals, asksFirst: body.asksFirst === true, approvalId: typeof body.approvalId === 'string' ? body.approvalId : undefined, denied: body.denied === true, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
+    const key = replies.key(principal, body.replyId, peer);
+    if (body.replyId !== undefined && !key) return c.json({error: 'Invalid reply ID'}, 400);
+    // A full registry falls back to disconnect-only, like an older client.
+    // Never run a second copy of a live request under the same ID.
+    const registration = key && replies.register(key, abort);
+    if (registration === 'duplicate') return c.json({error: 'Reply unavailable'}, 429);
     return streamSSE(c, async (stream) => {
-      const abort = new AbortController();
       stream.onAbort(() => abort.abort());
-      await runner.run(turns, async (event) => {
-        if (abort.signal.aborted) return;
-        await stream.writeSSE({data: JSON.stringify(event)});
-      });
-      await stream.writeSSE({data: JSON.stringify({done: true})});
+      try {
+        if (signal.aborted) return;
+        const effort = body.effort ?? config.effort ?? 'med';
+        const thinking = body.thinking ?? config.thinking ?? true;
+        const skills = await ai.skills.resolve(body.skills ?? []);
+        const pluginTools = await collectPluginTools(store);
+        // External MCP tools (AGENT-3), gathered beside the plugin tools under a short
+        // deadline (a slow/unreachable server contributes nothing, the run proceeds).
+        // Q3: offered ONLY to a WRITER-GATED principal (`decideCreateAccess` — the same
+        // floor `create_page` uses). Within that set, stdio entries are filtered unless
+        // this exact request carries trusted local-owner proof; HTTP tools retain the
+        // existing writer policy.
+        let externalTools: ExternalAgentTool[] = [];
+        if (mcp) {
+          const canUseExternal = (await store.decideCreateAccess(principal)).canWrite;
+          if (canUseExternal) {
+            externalTools = await mcp.toolsForRun(3000, {allowStdio: isLocalInstanceOwner(c)}, signal).catch(() => []);
+          }
+        }
+
+        // Ambient context: the page the user is viewing (fetched here so we don't
+        // ship its body over the wire twice) + their current selection.
+        const selection = body.selection?.trim() || undefined;
+        let context: {pageTitle?: string; pageId?: string; pageText?: string; selection?: string} | undefined;
+        if (body.pageId || selection) {
+          // Access-gate the ambient page so the agent can't be handed a page this
+          // caller can't read (getPageFor → null for a non-member on a restricted/
+          // members page); a non-reader just gets no page context.
+          const page = body.pageId ? await store.getPageFor(c.get('principal'), body.pageId).catch(() => null) : null;
+          const pageText = page ? snapshotText(page.data).slice(0, 4000) || undefined : undefined;
+          if (pageText || selection) {
+            context = {pageTitle: page?.name ?? undefined, pageId: body.pageId, pageText, selection};
+          }
+        }
+
+        // Per-conversation engine override (the agent drawer's provider/model pickers).
+        const engineOverride = body.provider || body.model ? {provider: body.provider, model: body.model} : undefined;
+        const answering = body.answering === 'approval' || body.answering === 'question' ? body.answering : undefined;
+        // An older app names no page: its permission covers the one it is about, not every page.
+        const directEditPageId = body.directEditPageId ?? (answering ? undefined : body.pageId);
+        // Thread the request principal so the agent's autonomous read/write tools are
+        // bounded by the SAME per-page/ACL decisions the content routes enforce — the
+        // runner can't be driven to read/edit pages this caller can't (OB-190 follow-up).
+        const runner = new AgentRunner(ai, store, {signal, effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, approvals, asksFirst: body.asksFirst === true, approvalId: typeof body.approvalId === 'string' ? body.approvalId : undefined, denied: body.denied === true, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
+        await runner.run(turns, async (event) => {
+          if (signal.aborted) return;
+          await stream.writeSSE({data: JSON.stringify(event)});
+        });
+      } catch (err) {
+        if (!signal.aborted) {
+          console.error('Assistant reply failed', err);
+          await stream.writeSSE({data: JSON.stringify({type: 'error', error: 'The assistant could not reply. Please try again.'})});
+        }
+      } finally {
+        if (key && registration === 'registered') replies.finish(key, abort);
+      }
+      if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({done: true})});
     });
   });
 

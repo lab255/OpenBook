@@ -94,6 +94,8 @@ export interface AgentConversationState {
   /** The message being typed. */
   draft: string;
   busy: boolean;
+  /** Published with the busy → idle transition, even while the panel is closed. */
+  outcome: 'finished' | 'failed' | 'stopped' | null;
   /** Pages where the person let the agent apply changes directly, until the panel closes. */
   directPages: string[];
   /** The person let the agent use external tools, until the panel closes. */
@@ -112,6 +114,7 @@ const EMPTY: AgentConversationState = {
   turns: [],
   draft: '',
   busy: false,
+  outcome: null,
   directPages: [],
   externalTools: false,
   engineReady: true,
@@ -137,7 +140,11 @@ interface Run extends Asked {
   from: number;
   /** The server has begun to answer. */
   heard?: boolean;
+  /** It did something, or said something other than an error. */
+  started?: boolean;
+  failed?: boolean;
   abort: AbortController;
+  edits: Promise<void>[];
   chat: object;
   person: object;
 }
@@ -204,15 +211,23 @@ export class AgentConversation {
   }
 
   stop(): void {
-    this.run?.abort.abort();
-    if (this.run) this.reopen(this.run);
+    if (this.run) this.interrupt(this.run);
+  }
+
+  private interrupt(run: Run, failure?: string): void {
     this.run = null;
-    this.set({busy: false});
+    run.abort.abort();
+    if (!run.heard) this.reopen(run);
+    const thread = settle(this.state.thread).map(item =>
+      item.kind === 'tool' && item.running ? {...item, running: false} : item);
+    if (failure === undefined || run.started) thread.push({kind: 'assistant', text: t('agent.stopped')});
+    if (failure !== undefined) thread.push({kind: 'error', text: t('agent.error', {error: failure})});
+    this.set({busy: false, outcome: failure === undefined ? 'stopped' : 'failed', thread});
   }
 
   /** An answer that never got through can be given again. */
   private reopen(run: Run): void {
-    if (!run.approvalId || run.heard) return;
+    if (!run.approvalId) return;
     this.set({
       turns: this.state.turns.slice(0, -1),
       thread: this.state.thread.map((it) => (it.kind === 'changes' && it.id === run.approvalId ? {...it, resolved: undefined} : it)),
@@ -225,7 +240,7 @@ export class AgentConversation {
     this.chat = {};
     this.externalUsed = false;
     this.scrollTop = null;
-    this.set({thread: [], turns: [], directPages: [], externalTools: false});
+    this.set({thread: [], turns: [], outcome: null, directPages: [], externalTools: false});
   }
 
   /** Someone signed in: the text stays, but nothing allowed or started before may go on as them. */
@@ -264,7 +279,7 @@ export class AgentConversation {
     const turns = [...asked.turns, message];
     this.scrollTop = null;
     const approvalId = answer?.to === 'question' ? answer.approvalId : undefined;
-    this.set({turns: [...this.state.turns, message], busy: true,
+    this.set({turns: [...this.state.turns, message], busy: true, outcome: null,
       // A card for changes already shows the answer.
       ...(!approvalId && {thread: [...this.state.thread, {kind: 'user', text}]})});
     const {provider, model, effort, thinking, directPages, externalTools} = this.state;
@@ -272,7 +287,7 @@ export class AgentConversation {
     const denied = answer?.denied === true;
     const direct = !denied && editPage !== undefined && directPages.includes(editPage);
     const run: Run = {
-      abort: new AbortController(), chat: this.chat, person: this.person, context, turns,
+      abort: new AbortController(), edits: [], chat: this.chat, person: this.person, context, turns,
       directPage: direct ? editPage : undefined, answerPage: answer && editPage,
       denied, approvalId, from: this.state.thread.length,
     };
@@ -299,13 +314,13 @@ export class AgentConversation {
       })
       .catch((err: unknown) => {
         if (this.run !== run) return;
-        this.reopen(run);
-        this.setThread((items) => [...items, {kind: 'error', text: t('agent.error', {error: err instanceof Error ? err.message : String(err)})}]);
+        this.interrupt(run, err instanceof Error ? err.message : String(err));
       })
-      .finally(() => {
+      .finally(async () => {
+        await Promise.allSettled(run.edits);
         if (this.run !== run) return;
         this.run = null;
-        this.set({busy: false});
+        this.set({busy: false, outcome: run.failed ? 'failed' : 'finished'});
       });
   }
 
@@ -366,7 +381,7 @@ export class AgentConversation {
 
   /** Report on edits, unless New chat has since started another thread. */
   private report(run: Run, ...items: ThreadItem[]): void {
-    if (run.chat === this.chat && items.length > 0) this.setThread((thread) => [...thread, ...items]);
+    if (run.chat === this.chat && run.person === this.person && items.length > 0) this.setThread((thread) => [...thread, ...items]);
   }
 
   // AGED-4: route AI-authored suggestions through the resolved agent-edits policy.
@@ -380,12 +395,13 @@ export class AgentConversation {
     // One at a time: the rest must not be applied as the next person.
     for (const suggestion of suggestions) {
       if (run.person !== this.person) return;
+      if (run.abort.signal.aborted) break;
       if (run.denied || run.answerPage && ![suggestion.pageId, suggestion.target.rowId].includes(run.answerPage)) {
         suggested.push(suggestion);
         continue;
       }
       try {
-        const routing = await routeAiSuggestions(this.client, [suggestion]);
+        const routing = await routeAiSuggestions(this.client, [suggestion], run.abort.signal);
         applied += routing.applied;
         failed += routing.failed.length;
         suggested.push(...routing.suggested);
@@ -409,16 +425,18 @@ export class AgentConversation {
     try {
       for (const proposal of proposals) {
         if (run.person !== this.person) return;
+        if (run.abort.signal.aborted) break;
         // The server keeps to the approved page too, but an older one may not.
         const pages = [proposal.payload.pageId ?? proposal.pageId, proposal.payload.rowId];
         if (!run.directPage || !pages.includes(run.directPage)) {
           failed += 1;
           continue;
         }
-        const result = await aiBridge.applyProposals([proposal]);
+        const result = await aiBridge.applyProposals([proposal], run.abort.signal);
         applied += result.applied;
         failed += result.failed.length;
       }
+      if (run.abort.signal.aborted && !applied) return;
       this.report(run, {
         kind: 'applied',
         text: failed > 0 ? t('agent.appliedPartial', {applied, failed}) : appliedText(applied),
@@ -429,6 +447,8 @@ export class AgentConversation {
   }
 
   private handle(event: AgentChatEvent, run: Run): void {
+    if (event.type === 'error') run.failed = true;
+    else run.started = true;
     if (event.type === 'token') {
       // A live answer chunk — append to the streaming assistant bubble.
       this.setThread((items) => appendStream(items, 'assistant', event.text));
@@ -459,7 +479,7 @@ export class AgentConversation {
       // direct choice is enforced HERE on the client (the server can't tell an AI
       // write from a human one). Under `direct` the change is applied at once and
       // its review row dropped; under `suggest` the review card shows unchanged.
-      if (event.suggestions.length > 0) void this.routeSuggestions(event.suggestions, run);
+      if (event.suggestions.length > 0) run.edits.push(this.routeSuggestions(event.suggestions, run));
     } else if (event.type === 'permission_request') {
       const {context, turns} = run;
       this.setThread((items) => [...settle(items), {
@@ -480,7 +500,7 @@ export class AgentConversation {
       const {context, turns} = run;
       this.setThread((items) => [...settle(items), {kind: 'interview', title: event.title, steps: event.steps, draft, asked: {context, turns}}]);
     } else if (event.type === 'apply') {
-      void this.applyProposals(event.proposals, run);
+      run.edits.push(this.applyProposals(event.proposals, run));
     } else if (event.type === 'final') {
       // Replace the streamed answer with the authoritative final text (it was
       // streamed live on the native path; on the JSON path it arrives only now).
@@ -510,6 +530,8 @@ export class AgentConversation {
         {kind: 'error', text: t(event.code === 'page_unavailable' ? 'agent.pageUnavailable' : event.code === 'approval_used' ? 'agent.changesAnswered' : event.code === 'approval_busy' ? 'agent.changesBusy' : 'agent.changesUnavailable')},
       ]);
     } else {
+      // It failed before it got to the answer.
+      if (!run.started && !run.denied) this.reopen(run);
       this.setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);
     }
   }

@@ -20,10 +20,10 @@ default has ever been set, the safe **Suggest** applies.
 The policy covers the **content** of a page. Changes to databases and to the page
 tree are separate, and work the same in every mode. For the built-in AI:
 
-- **Adding a row and editing a row's cells** apply immediately.
+- **Creating a page or a database, adding a row, and editing a row's cells** apply
+  immediately.
 - **Everything else asks you first**: moving rows to the trash, adding, renaming or
-  changing a column, creating or renaming a database, creating a page, and moving a
-  page. The assistant shows exactly what will change, and your answer covers only
+  changing a column, renaming a database, and moving a page. The assistant shows exactly what will change, and your answer covers only
   that. If something it showed has changed by the time you allow it, or an hour has
   passed, nothing is done.
 - **Don’t allow** stops every immediate change for the rest of that reply, on every

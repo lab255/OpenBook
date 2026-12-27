@@ -228,7 +228,7 @@ export class AiService {
    * snippets. Filtering happens during per-page dedup so the caller still gets
    * up to `limit` eligible hits, with no existence oracle.
    */
-  async search(query: string, limit = 8, canInclude?: (pageId: string) => Promise<boolean>): Promise<AiSearchResponse> {
+  async search(query: string, limit = 8, canInclude?: (pageId: string) => Promise<boolean>, signal?: AbortSignal): Promise<AiSearchResponse> {
     const index = await this.ensureIndex();
     const lexical = bm25Scores(index, query).slice(0, limit * 4);
 
@@ -238,9 +238,11 @@ export class AiService {
     // Hybrid: embed the query + the lexical candidates and blend the scores.
     if (this.engine?.embed && lexical.length > 0) {
       try {
-        await this.engine.ensureReady();
+        signal?.throwIfAborted();
+        await this.engine.ensureReady(signal);
+        signal?.throwIfAborted();
         const texts = [query, ...lexical.map(({i}) => index.docs[i].text)];
-        const vectors = await this.engine.embed(texts);
+        const vectors = await this.engine.embed(texts, signal);
         const queryVec = vectors[0];
         const maxLex = lexical[0]?.score || 1;
         ranked = lexical
@@ -261,10 +263,11 @@ export class AiService {
 
   // ── Generation ─────────────────────────────────────────────────────────────
 
-  private async readyEngine(): Promise<AiEngine> {
+  private async readyEngine(signal?: AbortSignal): Promise<AiEngine> {
     await this.loadConfig();
     if (!this.engine) throw new Error('AI is turned off — pick a provider in Settings → AI.');
-    await this.engine.ensureReady();
+    signal?.throwIfAborted();
+    await this.engine.ensureReady(signal);
     return this.engine;
   }
 
@@ -275,19 +278,25 @@ export class AiService {
    * the caller must `dispose()` it when `transient` is true. Either way the
    * engine is readied (so a bad key / unreachable endpoint surfaces here).
    */
-  async engineForRequest(override?: {provider?: AiProvider; model?: string}): Promise<{engine: AiEngine; transient: boolean}> {
+  async engineForRequest(override?: {provider?: AiProvider; model?: string}, signal?: AbortSignal): Promise<{engine: AiEngine; transient: boolean}> {
     await this.loadConfig();
     const provider = override?.provider;
     const model = override?.model;
     const defaultModel = providerSettings(this.config, this.config.provider).model ?? '';
     const usesDefault = (!provider || provider === this.config.provider) && (!model || model === defaultModel);
     if (usesDefault) {
-      return {engine: await this.readyEngine(), transient: false};
+      return {engine: await this.readyEngine(signal), transient: false};
     }
     const engine = createEngine(this.config, this.modelsDir, {provider, model});
     if (!engine) throw new Error('That AI provider is turned off — configure it in Settings → AI.');
-    await engine.ensureReady();
-    return {engine, transient: true};
+    try {
+      signal?.throwIfAborted();
+      await engine.ensureReady(signal);
+      return {engine, transient: true};
+    } catch (error) {
+      await engine.dispose().catch(() => undefined);
+      throw error;
+    }
   }
 
   async generate(prompt: string, opts: GenerateOptions): Promise<string> {

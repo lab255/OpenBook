@@ -1268,6 +1268,7 @@ export const ja: PartialMessages = {
       permissionAllow: '直接編集を許可',
       permissionKeepReview: '許可しない',
       permissionScope: '対象はページの内容だけです。',
+      stopped: '停止しました。すでに行った変更は残ります。処理中の操作は完了する場合があります。',
       permissionHintElsewhere: 'アシスタントが、レビューを省略してページを編集する許可を求めています。',
       permissionNoPage: '変更は行われていません。変更したいページを開いてから、もう一度依頼してください。',
       permissionPage: '開いているページではなく、「{page}」に対する許可です。',

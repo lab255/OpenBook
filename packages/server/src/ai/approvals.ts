@@ -11,9 +11,9 @@ export const ASKS_FIRST: Record<string, boolean> = {
   update_property: true,
   move_page: true,
   update_database: true,
-  create_page: true,
+  create_page: false,
   // Always on a new page of its own, never inside an existing one.
-  create_database: true,
+  create_database: false,
 };
 
 /** A change that waits for approval, worked out from what the library holds now. */
@@ -100,10 +100,13 @@ export class PendingApprovals {
     return approval;
   }
 
-  /** The answer has been handled. `made` when anything at all was changed. */
-  settle(id: string, made: boolean): void {
+  /** The answer has been handled. `made` when anything at all was changed; `again` puts
+   *  the request back. */
+  settle(id: string, made: boolean, again: PendingApproval | null = null): void {
     const item = this.open.get(id);
-    if (item) item.state = made ? 'made' : undefined;
+    if (!item) return;
+    item.state = made ? 'made' : undefined;
+    item.approval = again;
   }
 
   /** Whether an earlier answer changed something, or may be doing so now. */

@@ -14,8 +14,8 @@ const setProvider = async (request: import('@playwright/test').APIRequestContext
 };
 
 /** Open the assistant side panel via the command palette. */
-async function openAssistant(page: import('@playwright/test').Page) {
-  await page.goto('/');
+async function openAssistant(page: import('@playwright/test').Page, path = '/') {
+  await page.goto(path);
   await expect(page.getByRole('button', {name: 'Page actions'})).toBeVisible();
   return reopenAssistant(page);
 }
@@ -282,20 +282,24 @@ test('assistant panel: granting direct edit access resumes the agent', {tag: ['@
   await expect(panel.locator('[data-agent-item="assistant"]').last()).toContainText('I have what I need');
 });
 
-test('assistant panel: a new page waits until it is allowed', {tag: ['@ai']}, async ({page, request, ownerRequest}) => {
+test('assistant panel: moving a page waits until it is allowed', {tag: ['@ai']}, async ({page, request, ownerRequest}) => {
   await setProvider(ownerRequest, 'mock');
   const name = `Asked first ${Date.now()}`;
-  const exists = async () => ((await (await request.get(`${SERVER}/api/pages`)).json()) as Array<{name: string | null}>).some((p) => p.name === name);
-  const panel = await openAssistant(page);
-  await panel.locator('[data-agent-input]').fill(`create the page ${name}`);
+  const text = {editor: 'blocks', blockdoc: {blocks: [{id: 'b1', type: 'paragraph', text: [{t: 'Plan'}]}]}, editorjs: {blocks: []}, values: [], names: []};
+  const make = async (data: object) => ((await (await request.post(`${SERVER}/api/pages`, {data})).json()) as {id: string}).id;
+  const parentId = await make({name: `${name} parent`, data: text});
+  const id = await make({name, data: text, parentId});
+  const parent = async () => ((await (await request.get(`${SERVER}/api/pages/${id}`)).json()) as {parentId: string | null}).parentId;
+  const panel = await openAssistant(page, `/?page=${id}`);
+  await panel.locator('[data-agent-input]').fill('move this page to the top');
   await panel.locator('[data-agent-send]').click();
 
   const card = panel.locator('[data-agent-permission]');
   await expect(card).toContainText(name);
-  expect(await exists()).toBe(false);
+  expect(await parent()).toBe(parentId);
   await card.locator('[data-agent-permission-allow]').click();
   await expect(panel.locator('[data-agent-applied]')).toBeVisible();
-  expect(await exists()).toBe(true);
+  expect(await parent()).toBeNull();
 });
 
 test('with AI off, the slash menu hides AI actions but search stays lexical', {tag: ['@ai']}, async ({page, request, ownerRequest}) => {

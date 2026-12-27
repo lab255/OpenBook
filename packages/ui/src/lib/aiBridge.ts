@@ -103,7 +103,7 @@ export interface AiBridgeImpl {
   generate?: DataClient['aiGenerate'];
   tasks: (goal: string, context?: string) => Promise<string[]>;
   /** Apply an approved set of agent proposals. */
-  applyProposals: (proposals: AgentProposal[]) => Promise<ProposalApplyResult>;
+  applyProposals: (proposals: AgentProposal[], signal?: AbortSignal) => Promise<ProposalApplyResult>;
   /**
    * Apply one accepted suggestion to the document — the same CRDT-first /
    * savePage-fallback path as {@link applyProposals}, keyed off the suggestion's
@@ -471,9 +471,14 @@ const applyPageAppearance = (pageId: string, payload: Record<string, unknown>): 
 };
 
 /** Off-page path: fetch, mutate, and persist only the CRDT delta when supported. */
-const applyToStoredPage = async (client: ApplyClient, pageId: string, p: AgentProposal): Promise<void> => {
-  const {doc, page} = await saveStoredPageUpdate(client, pageId, (doc) => applyProposalToDoc(doc, p));
+const applyToStoredPage = async (client: ApplyClient, pageId: string, p: AgentProposal, signal?: AbortSignal): Promise<void> => {
+  const {doc, page} = await saveStoredPageUpdate({
+    getPage: id => client.getPage(id),
+    savePage: input => { signal?.throwIfAborted(); return client.savePage(input); },
+    applyPageUpdate: client.applyPageUpdate && ((...args) => { signal?.throwIfAborted(); return client.applyPageUpdate!(...args); }),
+  }, pageId, (doc) => applyProposalToDoc(doc, p));
   try {
+    if (signal?.aborted) return;
     const reopened = getBlockEditorDoc(pageId);
     if (reopened && (page.data.blockdoc as BlockDocSnapshot | undefined)?.update) {
       Y.applyUpdate(reopened, Y.encodeStateAsUpdate(doc), 'local');
@@ -487,7 +492,8 @@ const applyToStoredPage = async (client: ApplyClient, pageId: string, p: AgentPr
  * preference; everything else mutates the block doc — live when the page's
  * editor is mounted, otherwise the stored snapshot.
  */
-export const applyProposal = async (client: ApplyClient, p: AgentProposal): Promise<void> => {
+export const applyProposal = async (client: ApplyClient, p: AgentProposal, signal?: AbortSignal): Promise<void> => {
+  signal?.throwIfAborted();
   const payload = p.payload;
   if (p.kind === 'create_database') {
     await client.createDatabase({
@@ -515,7 +521,7 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     const properties = schema.properties.flatMap((item) => item.id !== after.id ? [item] : before ? [before] : []);
     const edit = {...schema, properties: schema.properties.map((item) => item.id === after.id ? after : item)};
     await saveDatabaseSchema(client, {
-      id: String(payload.databaseId), schema: {...schema, properties}, requiredPropertyId: before?.id,
+      id: String(payload.databaseId), schema: {...schema, properties}, requiredPropertyId: before?.id, signal,
     }, edit);
     return;
   }
@@ -524,7 +530,7 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     return;
   }
   if (p.kind === 'delete_row') {
-    await trashAfterSaving(String(payload.rowId), () => client.deletePage(String(payload.rowId)));
+    await trashAfterSaving(String(payload.rowId), () => { signal?.throwIfAborted(); return client.deletePage(String(payload.rowId)); });
     return;
   }
   if (p.kind === 'set_db_cell') {
@@ -551,7 +557,9 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
   if (p.kind === 'move_page') {
     const move = payload.move as {parentId: string | null; afterId?: string; index?: number};
     const position = move.afterId !== undefined ? {afterId: move.afterId} : move.index !== undefined ? {index: move.index} : undefined;
-    await client.movePage(pageId, buildMovePlan(await client.listPages(), {pageId, parentId: move.parentId, position}));
+    const plan = buildMovePlan(await client.listPages(), {pageId, parentId: move.parentId, position});
+    signal?.throwIfAborted();
+    await client.movePage(pageId, plan);
     return;
   }
 
@@ -561,7 +569,7 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal): Prom
     return;
   }
   // No live editor — mutate the stored snapshot and save (merged on reopen).
-  await applyToStoredPage(client, pageId, p);
+  await applyToStoredPage(client, pageId, p, signal);
 };
 
 // ── Agent-edits policy router (AGED-4) ──────────────────────────────────────────
@@ -599,6 +607,7 @@ export type PolicyClient = Pick<DataClient, 'getInstanceInfo' | 'getPageAgentEdi
 export async function routeAiSuggestions(
   client: ApplyClient & PolicyClient,
   suggestions: StoredSuggestion[],
+  signal?: AbortSignal,
 ): Promise<AiSuggestionRouting> {
   let instanceMode: AgentEditsMode | undefined;
   try {
@@ -612,12 +621,14 @@ export async function routeAiSuggestions(
   let applied = 0;
 
   for (const s of suggestions) {
+    if (signal?.aborted) break;
     let mode: AgentEditsMode;
     try {
       mode = resolveAgentEdits(await client.getPageAgentEdits(s.pageId), instanceMode);
     } catch {
       mode = 'suggest'; // fail safe: keep for review if the page policy can't be read
     }
+    if (signal?.aborted) break;
     if (mode !== 'direct') {
       suggested.push(s);
       continue;
@@ -628,13 +639,14 @@ export async function routeAiSuggestions(
       // separate principal, and the server can't distinguish its write from a
       // human's. Acceptable for v1; the per-page override to 'suggest' is the
       // user's recourse if they want AI edits held for review.
-      await applyProposal(client, suggestionToProposal(s));
+      await applyProposal(client, suggestionToProposal(s), signal);
       // The edit has LANDED (live doc mutated or savePage done). Commit the
       // applied count NOW — before touching the review row — so a failure while
       // cleaning up the row can never flip an already-applied edit to `failed`
       // (which would drop the count AND leave the row re-acceptable → duplicate
       // content on a re-accept of an `append_blocks` suggestion).
       applied += 1;
+      if (signal?.aborted) break;
       // Direct mode leaves NO shadow suggestion. The server persisted this row
       // before the client resolved the policy (it can't know the resolution), so
       // remove it now — best-effort: if the delete fails, fall back to marking it
@@ -643,7 +655,7 @@ export async function routeAiSuggestions(
         await client.deleteSuggestion(s.id);
       } catch {
         try {
-          await client.updateSuggestion(s.id, {status: 'accepted'});
+          if (!signal?.aborted) await client.updateSuggestion(s.id, {status: 'accepted'});
         } catch {
           // Both row-cleanup paths failed. The edit already landed, so we do NOT
           // fail the apply; the row may briefly re-surface but the audit trail
@@ -679,8 +691,11 @@ export const aiBridge = {
     bridge ? bridge.complete(text, onToken) : Promise.reject(new Error('AI not available')),
   tasks: (goal: string, context?: string): Promise<string[]> =>
     bridge ? bridge.tasks(goal, context) : Promise.reject(new Error('AI not available')),
-  applyProposals: (proposals: AgentProposal[]): Promise<ProposalApplyResult> =>
-    bridge ? bridge.applyProposals(proposals) : Promise.reject(new Error('AI not available')),
+  applyProposals: __OB_SAFE_EXPORT_VIEWER__
+    ? (proposals: AgentProposal[]): Promise<ProposalApplyResult> =>
+      bridge ? bridge.applyProposals(proposals) : Promise.reject(new Error('AI not available'))
+    : (proposals: AgentProposal[], signal?: AbortSignal): Promise<ProposalApplyResult> =>
+      bridge ? bridge.applyProposals(proposals, signal) : Promise.reject(new Error('AI not available')),
   applySuggestion: (suggestion: StoredSuggestion): Promise<void> =>
     bridge ? bridge.applySuggestion(suggestion) : Promise.reject(new Error('editor bridge not available')),
 };
