@@ -34,7 +34,7 @@
   - The header's own width decides, not the window's, so a page beside a split folds too. With a mouse, Close split stays in the header, because opening the split is what narrowed it.
   - A split pane's header has no title, so it folds only on touch. With a mouse its 28px buttons fit.
 - The assistant's button sits left of Split view. It is there only when the server answers this person and an engine is chosen, so a signed-out visitor never sees it.
-  - While the panel is closed, a dot on the button shows a reply in progress (grey), one finished and not yet seen (blue) or an approval waiting (orange). An approval outranks the rest and stays until it is answered. The dot never moves. The button's name and tooltip say the same in words, and a screen reader hears of an approval once.
+  - While the panel is closed, a dot on the button shows a reply in progress (grey), one that finished or failed and is not yet seen (blue) or an approval waiting (orange). An approval outranks the rest and stays until it is answered. The dot never moves. The button's name and tooltip say the same in words, and a screen reader hears of an approval once.
   - Open, the button is filled and takes Split view's place, since both would close the pane.
   - It leaves for the top of "…" first, below 32rem with a mouse and 37rem on touch, so the title loses no room. The dot and the words are then on "…", and at the right of its "Ask the assistant" row.
   - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.

@@ -163,7 +163,7 @@ function mergeSchema(base: DatabaseSchema, edit: DatabaseSchema, current: Databa
   return schema;
 }
 
-type ReviewedSchema = Pick<StoredDatabase, 'id' | 'schema'> & {requiredPropertyId: string | undefined};
+type ReviewedSchema = Pick<StoredDatabase, 'id' | 'schema'> & {requiredPropertyId: string | undefined; signal?: AbortSignal};
 
 export async function saveDatabaseSchema(client: SchemaClient, database: StoredDatabase | ReviewedSchema, edit: DatabaseSchema | string | null, insertion?: ColumnInsertion) {
   const {id, schema: base} = database;
@@ -196,6 +196,7 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
       if ('name' in patch && (!('name' in database) || (database.name !== snapshot.name && patch.name !== snapshot.name))) conflict();
       submitted = patch.schema;
       try {
+        if ('signal' in database) database.signal?.throwIfAborted();
         return await client.updateDatabase(id, {...guard, ...patch});
       } catch (error) {
         const details = (error as {details?: DatabaseConflict})?.details;

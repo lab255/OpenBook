@@ -753,6 +753,35 @@ describe('provider usage parsers surface onUsage exactly once', () => {
     vi.unstubAllGlobals();
   });
 
+  it('logs cancelled turns once, retaining only counts received before the stream broke', async () => {
+    await claim();
+    const usage = await seededUsage();
+    const engine = new AnthropicEngine('test', 'claude-opus-4-8');
+    const ai = new UsageAi(db, join(dir, 'models'), engine);
+    await ai.setConfig({provider: 'claude', providers: {claude: {apiKey: 'test', model: 'claude-opus-4-8'}}});
+    for (const partial of [false, true]) {
+      const abort = new AbortController();
+      vi.stubGlobal('fetch', async () => new Response(new ReadableStream({
+        start(controller) {
+          if (partial) controller.enqueue(new TextEncoder().encode('data: {"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}\n\n'));
+        },
+        pull(controller) {
+          abort.abort();
+          controller.error(abort.signal.reason);
+        },
+      })));
+      const runner = new AgentRunner(ai, store, {principal: principal('owner'), usage, signal: abort.signal});
+      await runner.run([{role: 'user', content: 'go'}], () => undefined);
+    }
+    const rows = await rowsOf(usage);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.name).toBe('claude-opus-4-8 (cancelled)');
+    expect(rows.find(r => r.properties.p_input === 100)?.properties).toMatchObject({p_output: 1, p_kind: 'agent'});
+    const unknown = rows.find(r => r.properties.p_input === undefined);
+    expect(unknown?.properties.p_kind).toBe('agent');
+    expect(unknown?.properties.p_cost).toBeUndefined();
+  });
+
   it('AnthropicEngine folds message_start (+cache) and the cumulative message_delta output', async () => {
     const sse = [
       'event: message_start',

@@ -41,14 +41,14 @@ export function AiBridgeHost() {
     const onFocus = (): void => void probe();
     window.addEventListener('focus', onFocus);
 
-    const applyProposals = async (proposals: AgentProposal[]): Promise<ProposalApplyResult> => {
+    const applyProposals = async (proposals: AgentProposal[], signal?: AbortSignal): Promise<ProposalApplyResult> => {
       const failed: Array<{id: string; error: string}> = [];
       let applied = 0;
       // Each applyProposal wraps a single CRDT transaction; one approval = a
       // tight batch the user can undo step by step.
       for (const p of proposals) {
         try {
-          await applyProposal(client, p);
+          await applyProposal(client, p, signal);
           applied += 1;
         } catch (err) {
           failed.push({id: p.id, error: err instanceof Error ? err.message : String(err)});

@@ -31,13 +31,14 @@ import WindowActionsCluster from '../WindowActionsCluster';
 
 let emit: (event: AgentChatEvent) => void;
 let finish: () => void;
+let fail: (error: Error) => void;
 let renders: number;
 const library = (provider: AiProvider | 'missing' | null) => ({
   aiStatus: async () => {
     if (!provider) throw new Error('403');
     return {ready: true, ...(provider !== 'missing' && {config: {provider}})};
   },
-  agentChat: (_: unknown, onEvent: typeof emit) => new Promise<void>((resolve) => { emit = onEvent; finish = resolve; }),
+  agentChat: (_: unknown, onEvent: typeof emit) => new Promise<void>((resolve, reject) => { emit = onEvent; finish = resolve; fail = reject; }),
 }) as unknown as DataClient;
 
 /** Stands in for the panel, which marks the conversation as looked at. */
@@ -93,6 +94,23 @@ it('says nothing of a reply that ends in view', async () => {
   fireEvent.click(button());
   ask();
   await end();
+  fireEvent.click(button());
+  expect(dot()).toBeNull();
+});
+
+it.each([
+  ['breaks off', () => fail(new Error('offline')), 'finished'],
+  ['reports an error', () => { emit({type: 'error', error: 'overloaded'}); finish(); }, 'finished'],
+  ['is stopped', () => agentConversation(world.client as DataClient).stop(), null],
+])('with the panel closed, a reply that %s leaves the right dot', async (_, finishBy, left) => {
+  await start();
+  fireEvent.click(button());
+  ask();
+  fireEvent.click(button());
+  expect(dot()).toBe('running');
+  await act(async () => finishBy());
+  expect(dot()).toBe(left);
+  fireEvent.click(button());
   fireEvent.click(button());
   expect(dot()).toBeNull();
 });

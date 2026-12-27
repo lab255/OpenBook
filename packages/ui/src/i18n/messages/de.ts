@@ -1270,6 +1270,7 @@ export const de: PartialMessages = {
       permissionHint: 'Der Assistent bittet um Erlaubnis, diesen Schritt ohne deine Überprüfung auszuführen: {summary}.',
       permissionAllow: 'Erlauben',
       permissionKeepReview: 'Nicht erlauben',
+      stopped: 'Gestoppt. Bereits vorgenommene Änderungen bleiben erhalten. Ein laufender Schritt kann noch abgeschlossen werden.',
       permissionHintElsewhere: 'Der Assistent bittet um Erlaubnis, eine Seite ohne deine Überprüfung zu bearbeiten.',
       permissionNoPage: 'Es wurde nichts geändert. Öffne die Seite, die geändert werden soll, und frag noch einmal.',
       permissionPage: 'Für „{page}“, nicht für die geöffnete Seite.',

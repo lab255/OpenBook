@@ -1,6 +1,6 @@
 import {Channel, invoke} from '@tauri-apps/api/core';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
-import type {FetchLike, LiveSourceLike} from '@book.dev/sdk';
+import {API, FORWARDED_HEADER, type FetchLike, type LiveSourceLike} from '@book.dev/sdk';
 
 /**
  * The desktop's IPC transport for {@link HttpDataClient}. The local server is
@@ -18,6 +18,8 @@ interface ApiResponse {
 
 /** A `fetch` that tunnels one request to the local server over host IPC. */
 export const tauriFetch: FetchLike = async (input, init = {}) => {
+  // Chat needs live events and a cancellable socket even on the local desktop.
+  if (input === API.agentChat) return tauriStreamFetch(input, init);
   const method = init.method ?? 'GET';
   // Normalise the body to a string for the single-shot IPC bridge. The data client
   // sends JSON strings; the forwarding tunnel sends a ReadableStream — `String()`
@@ -98,6 +100,16 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
   // A globally-unique id (across windows) so the JS→Rust abort can't collide with
   // another webview's in-flight stream — the Channel itself needs no id.
   const streamId = globalThis.crypto.randomUUID();
+  // A relay abort can arrive without the browser's keepalive POST. Replay
+  // only the cancellation, with the original forwarded headers and identity.
+  const cancelForwarded = () => {
+    if (input !== API.agentChat || !body || !new Headers(headers).has(FORWARDED_HEADER)) return;
+    try {
+      const {replyId, provider} = JSON.parse(body);
+      if (typeof replyId !== 'string') return;
+      void invoke('api_request', {method: 'POST', path: input, headers, body: JSON.stringify({cancelReplyId: replyId, provider})}).catch(() => undefined);
+    } catch { /* not a chat request */ }
+  };
   const signal = init.signal;
 
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -106,12 +118,14 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
 
   // Abort the Rust stream (idempotent): close its socket + drop the task.
   const abortRust = (): void => {
+    cancelForwarded();
     void invoke('api_request_abort', {streamId}).catch(() => undefined);
   };
 
   return await new Promise<Response>((resolve, reject) => {
     const channel = new Channel<StreamMessage>();
     channel.onmessage = (msg): void => {
+      if (closed) return;
       if (msg.kind === 'head') {
         // A null-body status (204/304) must carry no body, or `new Response` throws;
         // there'll be no chunks, just a terminal `end`.
@@ -163,8 +177,7 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
       signal.addEventListener('abort', onAbort, {once: true});
     }
 
-    // Kick off the streaming request; the response arrives over the channel (the
-    // command resolves only when the stream ends), so we don't await it here.
+    // The response arrives over the channel.
     void invoke('api_request_stream', {streamId, method, path: input, headers, body, channel}).catch((err) => {
       if (!settled && !closed) reject(err instanceof Error ? err : new Error(String(err)));
     });
