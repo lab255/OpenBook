@@ -1,3 +1,24 @@
+## 4.6.0 (2026-12-27)
+
+### 🚀 Features
+
+- **ai:** keep the assistant's conversation when its panel closes ([#538](https://github.com/lab255/OpenBook/pull/538))
+- **ai:** ask before bigger database and page changes ([#540](https://github.com/lab255/OpenBook/pull/540))
+- **database:** read cut-off cells and manage property groups from the table ([#533](https://github.com/lab255/OpenBook/pull/533))
+- **ui:** open the assistant from the page header ([#542](https://github.com/lab255/OpenBook/pull/542))
+
+### 🩹 Fixes
+
+- **ai:** stop the assistant's work when you press Stop ([#541](https://github.com/lab255/OpenBook/pull/541))
+- **release:** count features and breaking changes across every package ([#539](https://github.com/lab255/OpenBook/pull/539))
+- **ui:** print whole pages and tables ([#532](https://github.com/lab255/OpenBook/pull/532))
+- **ui:** steadier side panels, clearer printed tables and the last translated labels ([#534](https://github.com/lab255/OpenBook/pull/534))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.5.0 (2026-12-26)
 
 ### 🚀 Features
