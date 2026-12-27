@@ -6,7 +6,6 @@ import type {
   DatabaseSelectOption,
   StoredDatabase,
 } from './database.js';
-import {randomUUID} from './uuid.js';
 
 export const DATABASE_TOOL_PROPERTY_TYPES = [
   'text', 'number', 'rating', 'select', 'multi_select', 'status', 'checkbox',
@@ -14,7 +13,7 @@ export const DATABASE_TOOL_PROPERTY_TYPES = [
 ] as const satisfies readonly DatabasePropertyType[];
 
 const PROPERTY_TYPES = new Set<DatabasePropertyType>(DATABASE_TOOL_PROPERTY_TYPES);
-const id = (prefix: string): string => `${prefix}_${randomUUID().slice(0, 8)}`;
+const id = (prefix: string): string => `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
 
 export type DatabaseToolErrorCode =
   | 'database_not_found'

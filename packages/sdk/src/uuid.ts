@@ -1,8 +1,10 @@
 /**
- * A random UUID (version 4). Use this instead of `crypto.randomUUID()` in
- * anything that runs in a browser: browsers leave that one out on plain http,
- * which is how OpenBook is opened from another device on the same network.
- * `getRandomValues` is there on every address.
+ * A random UUID (version 4) for places without `crypto.randomUUID`. Browsers leave
+ * that out on plain http, which is how OpenBook is opened from another device on
+ * the same network. `getRandomValues` is there on every address.
+ *
+ * App code can call `crypto.randomUUID()`: `installRandomUUID.ts` fills the gap.
+ * The HTTP client calls this directly, because other pages use it on its own.
  */
 export function randomUUID(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));

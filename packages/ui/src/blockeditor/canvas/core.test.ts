@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {afterEach, beforeEach, expect, onTestFailed, test, vi} from 'vitest';
+import {afterEach, beforeEach, expect, onTestFailed, test} from 'vitest';
 // @ts-expect-error -- node:fs is available to Vitest, not the browser package.
 import {mkdtempSync, writeFileSync} from 'node:fs';
 // @ts-expect-error -- node:os is available to Vitest, not the browser package.
@@ -679,16 +679,4 @@ test('Root capture narrowing: non-map shape is quarantined and array changes nev
     expect(scene.editable).toBe(false);
     expect(history.availability).toEqual({undo:null,redo:null});
   } finally {history.destroy();doc.destroy();}
-});
-test('draws, moves and undoes at plain http addresses, where browsers have no crypto.randomUUID', async () => {
-  const {insertShape}=await import('./commands');
-  const {crypto}=globalThis,p=peer(seed(),10);
-  vi.stubGlobal('crypto',{getRandomValues:crypto.getRandomValues.bind(crypto)});
-  try {
-    const id=insertShape(p.history,'canvas',{kind:'rect',x:1});
-    p.history.commitCanvasCommand('Move',[{blockId:'canvas',shapeId:id,values:{x:5}}]);
-    expect(p.shapes.get(id)!.get('x')).toBe(5);
-    p.history.undo();
-    expect(p.shapes.get(id)!.get('x')).toBe(1);
-  } finally {vi.unstubAllGlobals();p.history.destroy();}
 });

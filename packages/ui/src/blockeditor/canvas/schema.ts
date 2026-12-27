@@ -3,7 +3,7 @@
  * selected point's q and pressure extrema (architecture §7). Binary arity is
  * derived from creation-fixed pressureMode; JSON alone carries pointArity. */
 import * as Y from 'yjs';
-import {isOrderKey, keyBetween, randomUUID} from '@book.dev/sdk';
+import {isOrderKey, keyBetween} from '@book.dev/sdk';
 
 export type Scalar = string | number;
 export const shapeDefaults: Readonly<Record<string, Scalar>> = Object.freeze({
@@ -38,7 +38,7 @@ export function scalarValue(key: string, value: unknown, canvas = false): Scalar
 }
 export function createShape(input: Record<string, unknown> = {}): Y.Map<unknown> {
   const shape = new Y.Map<unknown>();
-  for (const [key, value] of Object.entries({...shapeDefaults, id: randomUUID(), ...input})) {
+  for (const [key, value] of Object.entries({...shapeDefaults, id: crypto.randomUUID(), ...input})) {
     if (key in shapeDefaults) shape.set(key, scalarValue(key, value));
     else if (key !== 'points' && key !== 'pointArity' && !key.startsWith('op:')) shape.set(key, value);
   }

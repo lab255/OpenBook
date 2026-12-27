@@ -1,5 +1,4 @@
 import * as Y from 'yjs';
-import {randomUUID} from '@book.dev/sdk';
 import {findBlock, rootBlocks} from '../model';
 import {registerLocalHistory} from '../localHistoryOrigin';
 import {canvasDefaults, fixedFields, isEditableCanvas, isEditableShape, scalarValue, shapeDefaults, type Scalar} from './schema';
@@ -171,7 +170,7 @@ export class CanvasHistory {
         const beforeValue = scalarValue(key, target.get(key) ?? defaults[key], change.shapeId === undefined);
         if (Object.is(beforeValue, afterValue)) { fields.delete(name); continue; }
         fields.set(name, Object.freeze({blockId: change.blockId, shapeId: change.shapeId, key, target, beforeValue,
-          beforeToken: rawToken as string | undefined ?? SEED_TOKEN, afterValue, writtenToken: randomUUID()}));
+          beforeToken: rawToken as string | undefined ?? SEED_TOKEN, afterValue, writtenToken: crypto.randomUUID()}));
       }
     }
     if (!fields.size) return {label, appliedKeys: [], skippedKeys, reason: 'no-op'};

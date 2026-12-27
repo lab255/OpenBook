@@ -7,7 +7,7 @@ import React, {
   useState,
   useRef,
 } from 'react';
-import {randomUUID, type DataClient, type PageSnapshot} from '@book.dev/sdk';
+import type {DataClient, PageSnapshot} from '@book.dev/sdk';
 
 const DataContext = createContext<DataClient | null>(null);
 
@@ -83,7 +83,7 @@ export const getOrCreateCurrentPageId = (): string => {
   }
   let id = localStorage.getItem(CURRENT_PAGE_KEY);
   if (!id) {
-    id = randomUUID();
+    id = crypto.randomUUID();
     localStorage.setItem(CURRENT_PAGE_KEY, id);
   }
   return id;

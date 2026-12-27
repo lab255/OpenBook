@@ -22,6 +22,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./install-random-uuid": {
+      "types": "./dist/installRandomUUID.d.ts",
+      "import": "./dist/installRandomUUID.js"
+    },
     "./viewer-runtime": {
       "types": "./dist/viewerRuntime.d.ts",
       "import": "./dist/viewerRuntime.js"
