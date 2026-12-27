@@ -3,6 +3,7 @@ import type {PageSnapshot, StoredPage} from './types.js';
 import type {DatabaseSchema} from './database.js';
 import {TITLE_PROPERTY_ID} from './database.js';
 import {buildSampleDocument} from './sampleDocument.js';
+import {randomUUID} from './uuid.js';
 import type {LedgerAccountInput, LedgerDraftInput} from './ledger.js';
 
 /**
@@ -918,8 +919,8 @@ const productHqTasksSchema = (initiativesDbId: string): DatabaseSchema => ({
 const createProductHq = async (client: DataClient, name: string, guidance: string = GUIDANCE.productHq): Promise<StoredPage> => {
   // Pre-minted ids let each schema reference the OTHER database with no
   // second-pass schema update (createDatabase honours a client-supplied id).
-  const initiativesDbId = globalThis.crypto.randomUUID();
-  const tasksDbId = globalThis.crypto.randomUUID();
+  const initiativesDbId = randomUUID();
+  const tasksDbId = randomUUID();
   const tasksName = `${name} Tasks`;
 
   // The guidance callout leads the Initiatives host page; the Tasks sub-page
@@ -1128,7 +1129,7 @@ const dashboardBlocks = (dbId: string, guidance: string): object[] => {
  *  The dashboard host page is saved FIRST (so its charts' `dbId` is the minted
  *  sample-db id), and the sample database lands on a sub-page. */
 const createDashboard = async (client: DataClient, name: string, guidance: string = GUIDANCE.dashboard): Promise<StoredPage> => {
-  const dataDbId = globalThis.crypto.randomUUID();
+  const dataDbId = randomUUID();
   const dataName = `${name} data`;
   const page = await client.savePage({
     name,

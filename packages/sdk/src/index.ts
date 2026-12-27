@@ -820,6 +820,7 @@ export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './
 export type {TrashPurgeResult} from './pageTrash.js';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
+export {randomUUID} from './uuid.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
 export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';

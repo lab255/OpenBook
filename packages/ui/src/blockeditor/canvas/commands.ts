@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import {keyBetween, keysBetween, ORDER_KEY_REBALANCE_LENGTH} from '@book.dev/sdk';
+import {keyBetween, keysBetween, ORDER_KEY_REBALANCE_LENGTH, randomUUID} from '@book.dev/sdk';
 import {findBlock} from '../model';
 import {CanvasHistory} from './history';
 import {createShape, isEditableCanvas, isEditableShape, readCanvas, validatePointValues, type PointData} from './schema';
@@ -12,7 +12,7 @@ function writableShapes(history: CanvasHistory, blockId: string): Y.Map<Y.Map<un
 }
 export function insertShape(history: CanvasHistory, blockId: string, input: Record<string, unknown>): string {
   const shapes = writableShapes(history, blockId);
-  const id = typeof input.id === 'string' ? input.id : crypto.randomUUID();
+  const id = typeof input.id === 'string' ? input.id : randomUUID();
   if (shapes.has(id)) throw new Error('Duplicate shape id');
   const shape = createShape({...input, id});
   history.structural('Create shape', () => shapes.set(id, shape));
@@ -56,7 +56,7 @@ export function placementKey(history: CanvasHistory, blockId: string, beforeId: 
 /** One structural journal entry for a whole creation/duplicate/erase gesture. */
 export function insertShapes(history:CanvasHistory,blockId:string,inputs:readonly Record<string,unknown>[],label:string):string[] {
   const shapes=writableShapes(history,blockId);
-  const prepared=inputs.map(input=>{const id=crypto.randomUUID();return {id,shape:createShape({...input,id})};});
+  const prepared=inputs.map(input=>{const id=randomUUID();return {id,shape:createShape({...input,id})};});
   history.structural(label,()=>{for(const {id,shape} of prepared)shapes.set(id,shape);});
   return prepared.map(p=>p.id);
 }
