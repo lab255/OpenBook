@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {useData} from '@/data';
 import {agentConversation} from '@/lib/agentConversation';
-import {isSignedOut, present, watchPerson} from '@/lib/person';
+import {beforeSignOut, isSignedOut, present, watchPerson} from '@/lib/person';
 import {useOptionalAccount} from '@/providers';
 
 /** Clears the assistant's conversation, and stops its reply, when the person signs out or
@@ -19,6 +19,7 @@ export function AgentConversationHost() {
   useEffect(() => {
     const chat = agentConversation(client);
     const stop = () => chat.stop();
+    const unsubscribe = beforeSignOut(stop);
     window.addEventListener('pagehide', stop);
     let signedOut = isSignedOut();
     const unwatch = watchPerson((changed) => {
@@ -30,6 +31,7 @@ export function AgentConversationHost() {
       else if (signedIn && present() !== subject.current) chat.signedIn();
     });
     return () => {
+      unsubscribe();
       window.removeEventListener('pagehide', stop);
       unwatch();
       chat.clear();

@@ -882,6 +882,46 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
   const chat = (app: ReturnType<typeof appWith>, jws?: string) =>
     post(app, '/api/agent/chat', {messages: [{role: 'user', content: 'hi'}]}, jws);
 
+  it('cancels only the original person’s reply, including early and repeated requests', async () => {
+    await claim();
+    const ai = await aiWith('claude');
+    let begin!: (signal: AbortSignal) => void;
+    const started = new Promise<AbortSignal>(resolve => { begin = resolve; });
+    let calls = 0;
+    ai.scripted.generate = async (_, {signal}) => {
+      calls++;
+      begin(signal!);
+      await new Promise<void>(resolve => signal!.addEventListener('abort', () => resolve(), {once: true}));
+      return JSON.stringify({tool: 'create_page', args: {title: 'Cancelled'}});
+    };
+    const app = appWith({ai});
+    const owner = await idFor('owner');
+    const other = await idFor('stranger');
+    const start = (replyId: string) => post(app, '/api/agent/chat', {replyId, messages: [{role: 'user', content: 'go'}]}, owner);
+    const cancel = async (cancelReplyId: string, actor = owner) => {
+      const res = await post(app, '/api/agent/chat', {cancelReplyId}, actor);
+      expect([res.status, await res.text()]).toEqual([204, '']);
+    };
+    const id = 'a'.repeat(64);
+    const early = 'b'.repeat(64);
+    expect((await post(app, '/api/agent/chat', {cancelReplyId: id})).status).toBe(403);
+    await cancel(early);
+    await cancel(early);
+    expect(await (await start(early)).text()).toBe('');
+    expect(calls).toBe(0);
+
+    const response = await start(id);
+    const signal = await started;
+    await cancel(id, other);
+    expect(signal.aborted).toBe(false);
+    await cancel(id);
+    expect(signal.aborted).toBe(true);
+    expect(await response.text()).toBe('');
+    await cancel(id);
+    expect(calls).toBe(1);
+    expect((await store.listPages()).some(page => page.name === 'Cancelled')).toBe(false);
+  });
+
   it('an anonymous guest is denied (403) when a paid provider (claude) is configured', async () => {
     await claim();
     const app = appWith({ai: await aiWith('claude')});

@@ -1287,6 +1287,10 @@ export class HttpDataClient implements DataClient {
    * the verifiable user assertion. Identity is read fresh per request.
    */
   private authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+    return this.fetchImpl(input, {...init, headers: this.authHeaders(init)});
+  }
+
+  private authHeaders(init: RequestInit): Record<string, string> {
     const headers: Record<string, string> = {...(init.headers as Record<string, string> | undefined)};
     // Mark the request as a first-party client call (STAB-8). Cheap and unconditional
     // so the server's guest-write gate admits it over every transport (desktop IPC,
@@ -1296,7 +1300,7 @@ export class HttpDataClient implements DataClient {
     const id = this.getIdentity?.();
     if (id?.jws) headers[IDENTITY_HEADER] = id.jws;
     if (id?.guestName) headers[GUEST_NAME_HEADER] = id.guestName;
-    return this.fetchImpl(input, {...init, headers});
+    return headers;
   }
 
   /**
@@ -2286,13 +2290,36 @@ export class HttpDataClient implements DataClient {
     onEvent: (event: AgentChatEvent) => void,
     opts: AgentChatOptions = {},
   ): Promise<void> {
-    const res = await this.authFetch(`${this.baseUrl}${API.agentChat}`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({messages, provider: opts.provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed}),
-      cache: 'no-store',
-      signal: opts.signal,
-    });
+    const {signal, provider} = opts;
+    signal?.throwIfAborted();
+    // Capture this library and the exact credentials used for the reply.
+    // Stop may arrive after the current account or server has changed.
+    const url = this.baseUrl + API.agentChat;
+    const headers = this.authHeaders({headers: {'Content-Type': 'application/json'}});
+    const replyId = signal && Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+    const cancel = async () => {
+      // Independent of the aborted stream. Never block sign-out or surface
+      // an error from an older server that only understands chat messages.
+      try {
+        await this.fetchImpl(url, {
+          method: 'POST', headers, keepalive: true, cache: 'no-store',
+          body: JSON.stringify({cancelReplyId: replyId, provider}),
+        });
+      } catch { /* best effort */ }
+    };
+    signal?.addEventListener('abort', cancel, {once: true});
+    try {
+      const res = await this.fetchImpl(url, {
+        method: 'POST', headers, cache: 'no-store', signal,
+        body: JSON.stringify({replyId, messages, provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed}),
+      });
+      await this.readAgentEvents(res, onEvent);
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+
+  private async readAgentEvents(res: Response, onEvent: (event: AgentChatEvent) => void): Promise<void> {
     await throwIfNotOk(res);
     if (!res.body) return;
     const reader = res.body.getReader();

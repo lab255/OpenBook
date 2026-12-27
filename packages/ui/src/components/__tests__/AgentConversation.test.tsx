@@ -28,8 +28,8 @@ const apply = vi.hoisted(() => vi.fn());
 const route = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/aiBridge', () => ({aiBridge: {applyProposals: apply}, routeAiSuggestions: route}));
 
-import {setIdentityToken} from '@book.dev/sdk';
-import {personLeft} from '@/lib/person';
+import {getIdentityCredential, HttpDataClient, setIdentityToken} from '@book.dev/sdk';
+import {personLeft, signingOut} from '@/lib/person';
 import {AgentConversationHost} from '../AgentConversationHost';
 import {AgentPanel} from '../AgentPanel';
 
@@ -132,6 +132,43 @@ it('adds a reply that arrives all at once, and keeps the one before it', async (
   }
   expect(screen.getByText('First answer')).toBeTruthy();
   expect(screen.getByText('Second answer')).toBeTruthy();
+});
+
+it('sends one keepalive cancellation to the original library as the person signing out', async () => {
+  const original = jws('ada');
+  setIdentityToken(original);
+  const posts: Array<{url: string; init: RequestInit}> = [];
+  const client = new HttpDataClient('https://original.example', 'original-token', {
+    getIdentity: getIdentityCredential,
+    fetchImpl: async (url, init = {}) => {
+      posts.push({url, init});
+      if (init.keepalive) throw new Error('old server');
+      return new Response(new ReadableStream({start(controller) {
+        init.signal!.addEventListener('abort', () => controller.error(new Error('stopped')));
+      }}));
+    },
+  });
+  client.aiStatus = library().aiStatus;
+  world.client = client;
+  const {show} = await start();
+  ask('Tell me');
+  await show(false);
+  expect(posts).toHaveLength(1);
+  act(() => {
+    signingOut();
+    expect(posts).toHaveLength(2);
+    setIdentityToken(null);
+    personLeft();
+  });
+  expect(posts).toHaveLength(2);
+  const [chat, cancel] = posts;
+  const {replyId} = JSON.parse(String(chat.init.body));
+  expect(replyId).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.parse(String(cancel.init.body)).cancelReplyId).toBe(replyId);
+  expect(cancel.url).toBe('https://original.example/api/agent/chat');
+  expect(cancel.init).toMatchObject({method: 'POST', keepalive: true,
+    headers: {Authorization: 'Bearer original-token', 'X-OpenBook-Identity': original}});
+  expect(cancel.init.signal).toBeUndefined();
 });
 
 it('can stop a reply after reopening, and a stopped reply says no more', async () => {
