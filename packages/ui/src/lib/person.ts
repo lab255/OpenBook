@@ -35,6 +35,12 @@ export function isAway(): boolean {
   return known !== null && expected && present() === null;
 }
 
+/** Nobody has signed in since the app opened, or since the last sign-out. */
+export function isSignedOut(): boolean {
+  trackPerson();
+  return known === null;
+}
+
 /** The account service issues no identities. The person is the same, but carries on as a guest. */
 export function identityUnavailable(): void {
   trackPerson();

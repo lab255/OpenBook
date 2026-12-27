@@ -8,7 +8,7 @@ const TYPING = 'textarea, [contenteditable="true"], input:not([type="checkbox"],
 
 const layerOf = (element: Element | null) => element?.closest(LAYER) ?? null;
 
-/** Text that closing the pane would lose: a comment, a message or a form not sent yet. */
+/** Text that closing the pane would lose: a comment or a form not sent yet. */
 const hasUnsent = (pane: HTMLElement) => !!pane.querySelector('[data-unsent]')
   || [...pane.querySelectorAll('form :is(input, textarea)')].some((field) => field.matches(TYPING) && (field as HTMLInputElement).value.trim());
 

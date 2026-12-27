@@ -47,7 +47,7 @@ export type ThreadItem =
   | {kind: 'suggestions'; suggestions: StoredSuggestion[]}
   /** The agent asked for a sticky permission (direct edits, or external tools);
    *  awaiting allow/deny. `pageId` is the page it is for, whichever is open by then. */
-  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string; asked: Asked; resolved?: 'allowed' | 'denied'}
+  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string; asked: Asked; resolved?: 'allowed' | 'denied' | 'no_page' | 'gone'}
   /** The agent posed a multi-step interview; `resolved` once answers were sent. */
   | {kind: 'interview'; title?: string; steps: InterviewStep[]; draft: InterviewDraft; asked: Asked; resolved?: boolean}
   /** Edits the agent applied directly (granted access). */
@@ -81,7 +81,7 @@ const argSummary = (args: Record<string, unknown>): string | undefined => {
 };
 
 export interface AgentConversationState {
-  /** Goes up each time the conversation is cleared for someone else. */
+  /** Goes up each time someone else takes over, so an open panel asks for the engine again. */
   session: number;
   thread: ThreadItem[];
   /** The conversation as the server gets it. */
@@ -205,6 +205,14 @@ export class AgentConversation {
     this.set({thread: [], turns: [], directPages: [], externalTools: false});
   }
 
+  /** Someone signed in: the text stays, but nothing allowed or started before may go on as them. */
+  signedIn(): void {
+    this.person = {};
+    this.stop();
+    this.endPermissions();
+    this.set({session: this.state.session + 1});
+  }
+
   /** The person or the library changed: nothing here may reach the next one. */
   clear(): void {
     this.person = {};
@@ -269,8 +277,11 @@ export class AgentConversation {
   resolvePermission(index: number, allow: boolean): void {
     const item = this.state.thread[index];
     if (this.state.busy || item?.kind !== 'permission' || item.resolved) return;
-    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: allow ? 'allowed' : 'denied'} : it)));
     const external = item.permKind === 'external_tools';
+    // An older server doesn't say which page it wants to edit, so there is none to allow.
+    const noPage = allow && !external && !item.pageId;
+    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: noPage ? 'no_page' : allow ? 'allowed' : 'denied'} : it)));
+    if (noPage) return;
     if (external) {
       if (allow) this.set({externalTools: true});
     } else {
@@ -441,7 +452,7 @@ export class AgentConversation {
         turns: this.state.turns.slice(0, -1),
       });
       this.setThread((items) => [
-        ...settle(items).map((it) => (it.kind === 'permission' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'denied' as const} : it)),
+        ...settle(items).map((it) => (it.kind === 'permission' && it.permKind === 'direct_edits' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'gone' as const} : it)),
         {kind: 'error', text: t('agent.pageUnavailable')},
       ]);
     } else {

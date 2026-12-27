@@ -323,7 +323,8 @@ export function AgentPanel() {
             );
           }
           if (item.kind === 'permission') {
-            const elsewhere = item.pageId && item.pageId !== targetPageId ? item.pageTitle || pageLabel(item.pageId) : '';
+            const page = item.pageId ? item.pageTitle || pageLabel(item.pageId) : '';
+            const elsewhere = item.pageId && item.pageId !== targetPageId;
             return (
               <div
                 key={i}
@@ -337,17 +338,18 @@ export function AgentPanel() {
                 <p className="text-[11px] text-muted-foreground">
                   {item.permKind === 'external_tools'
                     ? t('agent.permissionExternalHint', {summary: item.summary})
-                    : t('agent.permissionHint', {summary: item.summary})}
+                    // The assistant's own words tend to say "this page".
+                    : elsewhere ? t('agent.permissionHintElsewhere') : t('agent.permissionHint', {summary: item.summary})}
                 </p>
                 {elsewhere && !item.resolved && (
-                  <p data-agent-permission-page className="break-words text-[11px] font-medium">{t('agent.permissionPage', {page: elsewhere})}</p>
+                  <p data-agent-permission-page className="break-words text-[11px] font-medium">{t('agent.permissionPage', {page})}</p>
                 )}
-                {item.resolved ? (
+                {item.resolved === 'gone' ? null : item.resolved ? (
                   <p className="text-[11px] font-medium text-muted-foreground">
-                    {item.resolved === 'allowed'
+                    {item.resolved === 'no_page' ? t('agent.permissionNoPage') : item.resolved === 'allowed'
                       ? item.permKind === 'external_tools'
                         ? t('agent.permissionExternalAllowed')
-                        : t('agent.permissionAllowed')
+                        : t('agent.permissionAllowed', {page})
                       : item.permKind === 'external_tools'
                         ? t('agent.permissionExternalDeclined')
                         : t('agent.permissionDeclined')}
@@ -427,7 +429,6 @@ export function AgentPanel() {
         <textarea
           ref={inputRef}
           data-agent-input
-          data-unsent={draft.trim() ? '' : undefined}
           rows={2}
           value={draft}
           onChange={(e) => chat.setDraft(e.target.value)}
@@ -435,8 +436,8 @@ export function AgentPanel() {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               send();
-            } else if (e.key === 'Escape' && !e.currentTarget.closest('[data-agent-panel]')?.querySelector('[data-unsent]')) {
-              // Nothing typed here, and no interview answers above.
+            } else if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+              // Nothing is lost: the draft and any answers are here on reopening.
               close();
             }
           }}
@@ -617,14 +618,13 @@ function InterviewCard({
     return [chosen.join(', '), typed].filter(Boolean).join(' — ');
   };
   const last = stepIdx === steps.length - 1;
-  const answered = steps.some((s) => answerFor(s));
   const advance = (): void => {
     if (last) onSubmit(steps.map((s) => ({question: s.question, answer: answerFor(s)})));
     else onDraft((d) => ({step: d.step + 1}));
   };
 
   return (
-    <div data-agent-interview data-unsent={answered ? '' : undefined} className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
+    <div data-agent-interview className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-1.5 text-xs font-medium">
           <Pencil className="size-3.5 text-primary" aria-hidden />

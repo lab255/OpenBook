@@ -66,24 +66,19 @@ const interview = async () => {
   return screen.findByRole('button', {name: 'First'});
 };
 
-it('marks an interview as unsent while it holds a choice or a typed answer', async () => {
-  const choice = await interview();
-  const unsent = () => choice.closest('[data-agent-interview]')!.hasAttribute('data-unsent');
-  expect(unsent()).toBe(false);
-  fireEvent.click(choice);
-  expect(unsent()).toBe(true);
-  fireEvent.click(choice);
-  expect(unsent()).toBe(false);
+it('closes on Escape in the message box, and keeps the draft and the answers', async () => {
+  fireEvent.click(await interview());
   fireEvent.change(screen.getByRole('textbox', {name: 'Which one?'}), {target: {value: 'Neither'}});
-  expect(unsent()).toBe(true);
-});
-
-it('closes on Escape in the empty message box, unless an interview holds answers', async () => {
-  const choice = await interview();
-  fireEvent.click(choice);
-  fireEvent.keyDown(messageBox(), {key: 'Escape'});
-  expect(closeSplit).not.toHaveBeenCalled();
-  fireEvent.click(choice);
+  fireEvent.change(messageBox(), {target: {value: 'Not sent yet'}});
+  expect(document.querySelector('[data-unsent]')).toBeNull(); // or a narrow pane would stay open
+  fireEvent.keyDown(messageBox(), {key: 'Escape', isComposing: true});
+  expect(closeSplit).not.toHaveBeenCalled(); // that one belongs to the input method
   fireEvent.keyDown(messageBox(), {key: 'Escape'});
   expect(closeSplit).toHaveBeenCalledTimes(1);
+
+  cleanup();
+  render(<AgentPanel />);
+  expect(messageBox()).toHaveProperty('value', 'Not sent yet');
+  expect(screen.getByRole('textbox', {name: 'Which one?'})).toHaveProperty('value', 'Neither');
+  expect(screen.getByRole('button', {name: 'First'}).className).toContain('border-primary');
 });
