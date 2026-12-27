@@ -1,8 +1,8 @@
-import {PGlite} from '@electric-sql/pglite';
 import {PgliteDb} from './dbCore';
 import {PageStore} from './store';
 import {LocalDataClient} from './localClient';
-import {openSharedLibrary, type OpenLibrary, type SharedLibrary, type SharedLibraryOptions} from './sharedLibrary';
+import {holdWithoutWebLocks, openOwnedPglite} from './browserStorage';
+import {canShareLibrary, openSharedLibrary, type LibraryProblem, type OpenLibrary, type SharedLibrary, type SharedLibraryOptions} from './sharedLibrary';
 
 /**
  * `@book.dev/server/browser` — the embedded data layer that runs *inside* the
@@ -14,71 +14,74 @@ import {openSharedLibrary, type OpenLibrary, type SharedLibrary, type SharedLibr
  * user chooses to publish/forward their instance.
  */
 
-export interface BrowserStoreOptions {
+export interface StoreOptions {
   /**
-   * PGlite `dataDir`. Defaults to `idb://openbook` — durable IndexedDB storage
-   * that survives reloads and relaunches. Pass `memory://` for an ephemeral
-   * store (tests, throwaway sessions).
+   * PGlite `dataDir`: `memory://`, or a path under Node. A browser's own library
+   * (`idb://…`) goes through {@link openBrowserLibrary}, which keeps other tabs out.
    */
-  dataDir?: string;
+  dataDir: string;
 }
 
 const DEFAULT_DATA_DIR = 'idb://openbook';
 
-/**
- * Open the embedded browser store and run migrations. Resolves a ready
- * {@link PageStore} backed by PGlite-on-IndexedDB (or whatever `dataDir` names).
- */
-export async function createBrowserStore(opts: BrowserStoreOptions = {}): Promise<PageStore> {
-  const db = await PgliteDb.create(opts.dataDir ?? DEFAULT_DATA_DIR);
+/** Open an embedded store and run migrations. Used by tests and throwaway sessions. */
+export async function createBrowserStore({dataDir}: StoreOptions): Promise<PageStore> {
+  const db = await PgliteDb.create(dataDir);
   const store = new PageStore(db);
   await store.migrate();
   return store;
 }
 
-/**
- * One-call factory for the in-webview data client: open the embedded store,
- * migrate it, and wrap it in a {@link LocalDataClient}. This is the desktop/web
- * default — no server, no port.
- */
-export async function createLocalDataClient(opts: BrowserStoreOptions = {}): Promise<LocalDataClient> {
-  const store = await createBrowserStore(opts);
-  return new LocalDataClient(store);
+/** {@link createBrowserStore}, wrapped in a {@link LocalDataClient}. */
+export async function createLocalDataClient(opts: StoreOptions): Promise<LocalDataClient> {
+  return new LocalDataClient(await createBrowserStore(opts));
 }
 
-async function openIndexedDbLibrary(dataDir: string): Promise<OpenLibrary> {
-  const pg = await PGlite.create({dataDir});
-  const store = new PageStore(PgliteDb.fromInstance(pg));
-  await store.migrate();
+/** Open and migrate the browser's library. The caller makes sure it is alone. */
+async function openLibrary(dataDir: string, onProblem: (problem: LibraryProblem | null) => void): Promise<OpenLibrary> {
+  const {pg, release} = await openOwnedPglite(dataDir, (waiting) => onProblem(waiting ? 'old-tab' : null));
+  try {
+    const store = new PageStore(PgliteDb.fromInstance(pg));
+    await store.migrate();
+    // Every answered change is saved, so there is nothing to shut down first.
+    // Closing at once matters in a page that is about to be frozen.
+    return {client: new LocalDataClient(store), close: async () => release()};
+  } catch (error) {
+    release(); // or the next tab would wait for this one to close
+    throw error;
+  }
+}
+
+/** Without Web Locks tabs can't share: one opens the library, the others wait. */
+function openLibraryAlone(dataDir: string, onProblem: (problem: LibraryProblem | null) => void): SharedLibrary {
+  let lock: IDBDatabase | null = null;
+  let library: OpenLibrary | null = null;
+  const open = async (): Promise<OpenLibrary> => {
+    lock = await holdWithoutWebLocks(`openbook-lock:${dataDir}`, (waiting) => onProblem(waiting ? 'open-elsewhere' : null));
+    try {
+      return library = await openLibrary(dataDir, onProblem);
+    } catch (error) {
+      lock.close();
+      onProblem('failed');
+      throw error;
+    }
+  };
   return {
-    client: new LocalDataClient(store),
+    client: open().then(({client}) => client),
     async close() {
-      await store.close();
-      // PGlite 0.4 looks its IndexedDB connection up under the wrong key and
-      // leaves it open, which would look like an old tab to the next owner.
-      (pg.Module.FS as unknown as {filesystems: {IDBFS: {quit(): void}}}).filesystems.IDBFS.quit();
+      await library?.close();
+      lock?.close();
     },
   };
 }
 
-/**
- * Releases before the shared library open the database without taking a lock, so
- * a tab left open across that update would still overwrite this one's work. Its
- * IndexedDB connection gives it away: asking for a newer version is blocked while
- * any connection is open. The upgrade itself is always aborted, so the database
- * keeps its version and its data.
- */
-function waitForOldTabs(dataDir: string, onBlocked: () => void): Promise<void> {
-  return new Promise((resolve) => {
-    let notice: ReturnType<typeof setTimeout> | undefined;
-    const done = (): void => { clearTimeout(notice); resolve(); };
-    const probe = indexedDB.open(`/pglite/${dataDir.replace('idb://', '')}`, 1_000_000);
-    // A page being reloaded can hold its connection for a moment longer.
-    probe.onblocked = () => { notice = setTimeout(onBlocked, 1_000); };
-    probe.onupgradeneeded = () => probe.transaction!.abort();
-    probe.onerror = (event) => { event.preventDefault(); done(); };
-    probe.onsuccess = () => { probe.result.close(); done(); };
-  });
+/** Browsers hide `randomUUID` on plain http, like Web Locks, and saving needs it. */
+function randomUUIDFromBytes(): ReturnType<Crypto['randomUUID']> {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**
@@ -86,15 +89,13 @@ function waitForOldTabs(dataDir: string, onBlocked: () => void): Promise<void> {
  * database open; the rest work through it (see `./sharedLibrary`).
  */
 export function openBrowserLibrary(
-  onProblem: SharedLibraryOptions['onProblem'],
+  {onProblem = () => {}, messages}: Pick<SharedLibraryOptions, 'onProblem' | 'messages'>,
   dataDir = DEFAULT_DATA_DIR,
 ): SharedLibrary {
-  const library = openSharedLibrary({
-    name: `openbook:${dataDir}`,
-    open: () => openIndexedDbLibrary(dataDir),
-    waitForOldTabs: (onBlocked) => waitForOldTabs(dataDir, onBlocked),
-    onProblem,
-  });
+  if (typeof crypto.randomUUID !== 'function') crypto.randomUUID = randomUUIDFromBytes;
+  const library = canShareLibrary()
+    ? openSharedLibrary({name: `openbook:${dataDir}`, open: (report) => openLibrary(dataDir, report), onProblem, messages})
+    : openLibraryAlone(dataDir, onProblem);
   // A page kept for the Back button is frozen with whatever it holds. Let go of
   // the library on the way out, and start afresh when the page returns.
   addEventListener('pagehide', (event) => { if (event.persisted) void library.close(); });
@@ -102,7 +103,7 @@ export function openBrowserLibrary(
   return library;
 }
 
-export type {LibraryProblem, SharedLibrary} from './sharedLibrary';
+export type {LibraryMessages, LibraryProblem, SharedLibrary} from './sharedLibrary';
 export {LocalDataClient} from './localClient';
 export {PageStore} from './store';
 export {PageHub} from './hub';

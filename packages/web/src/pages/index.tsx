@@ -39,15 +39,21 @@ const SAME_ORIGIN_UI = process.env.NEXT_PUBLIC_OPENBOOK_SAMEORIGIN === '1';
 // and the others work through it (`openBrowserLibrary`).
 let localClientPromise: Promise<DataClient> | null = null;
 let libraryProblem: LibraryProblem | null = null;
+let libraryNoticed = false; // the notice stays mounted from then on, to fade out
 const problemListeners = new Set<() => void>();
 function openLocalClient(): Promise<DataClient> {
   if (!localClientPromise) {
-    localClientPromise = import('@book.dev/server/browser').then(({openBrowserLibrary}) =>
-      openBrowserLibrary((problem) => {
-        libraryProblem = problem;
-        problemListeners.forEach((notify) => notify());
-      }).client,
-    );
+    localClientPromise = Promise.all([import('@book.dev/server/browser'), import('@/components/libraryCopy')])
+      .then(([{openBrowserLibrary}, {libraryMessages}]) => {
+        return openBrowserLibrary({
+          messages: libraryMessages,
+          onProblem(problem) {
+            libraryProblem = problem;
+            libraryNoticed ||= !!problem;
+            problemListeners.forEach((notify) => notify());
+          },
+        }).client;
+      });
   }
   return localClientPromise;
 }
@@ -356,8 +362,10 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
             </NavigationProvider>
           </DataProvider>
         ) : !problem && <WorkspaceLoading />}
-        {problem && (!client || browserLocal) && (
-          <Suspense fallback={null}><LibraryNotice problem={problem} floating={!!client} /></Suspense>
+        {libraryNoticed && (!client || browserLocal) && (
+          <Suspense fallback={null}>
+            <LibraryNotice problem={problem} mounted={!!client} />
+          </Suspense>
         )}
       </PlatformCapabilitiesProvider>
     </>

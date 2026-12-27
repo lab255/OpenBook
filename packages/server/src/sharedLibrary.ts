@@ -26,8 +26,8 @@ import {LocalDataClient} from './localClient';
 
 /** Why the library can't be used right now; `null` when nothing is wrong. */
 export type LibraryProblem =
-  /** This browser has no Web Locks or BroadcastChannel, so nothing was opened. */
-  | 'unsupported'
+  /** Without Web Locks: another tab has the library, and tabs can't share it. */
+  | 'open-elsewhere'
   /** A tab from a release without this lock still has the database open. */
   | 'old-tab'
   /** The owner holds the lock but doesn't answer (its tab is suspended, say). */
@@ -44,10 +44,17 @@ export interface SharedLibraryOptions {
   /** Names the lock and channels; tabs with the same name share one library. */
   name: string;
   /** Open and migrate the database. Only ever called while holding the lock. */
-  open(): Promise<OpenLibrary>;
-  /** Resolves once no tab without this lock has the database open. */
-  waitForOldTabs?(onBlocked: () => void): Promise<void>;
+  open(report: (problem: LibraryProblem | null) => void): Promise<OpenLibrary>;
   onProblem?(problem: LibraryProblem | null): void;
+  /** What errors say to the person, in their language. English when left out. */
+  messages?(): LibraryMessages;
+}
+
+export interface LibraryMessages {
+  /** The owner went away with this change unanswered. */
+  handover: string;
+  /** The owner is on a release that doesn't know this call. */
+  outdated: string;
 }
 
 export interface SharedLibrary {
@@ -59,18 +66,80 @@ export interface SharedLibrary {
 
 /** The owner went away before it answered, so the outcome is unknown. */
 export class LibraryHandoverError extends Error {
-  constructor() {
-    super('The tab that was saving this change closed before it finished. Check the change and try again.');
-    this.name = 'LibraryHandoverError';
-  }
+  override readonly name = 'LibraryHandoverError';
 }
+
+const OUTDATED = 'LibraryOutdatedError';
+const ENGLISH: LibraryMessages = {
+  handover: 'The OpenBook tab that was saving this change was closed. Check the change and try again.',
+  outdated: 'Another OpenBook tab is running an older version. Reload your OpenBook tabs.',
+};
 
 /** How often a tab that is waiting asks again, and how many silent asks mean trouble. */
 const ASK_AGAIN_MS = 2_000;
 const SILENT_ASKS = 5;
 
-/** Calls that change nothing, so a new owner can safely answer them again. */
-const READS = /^(get|list|sync|pageGraph$|exportLibrary$|ledger(Info|Get|List|Export|Verify)|ai(Status|Search)$)/;
+/** How long an answer from an owner that has just gone may still be on its way. */
+const LATE_ANSWER_MS = 500;
+
+/** `LocalDataClient`'s public methods, which are those of {@link DataClient} it has. */
+type SharedMethod = Exclude<keyof LocalDataClient, 'close' | 'supportsTranscription'>;
+
+/**
+ * What happens to each call when the owner goes away before answering. The type
+ * makes a new method choose; when in doubt it is a `write`.
+ *
+ * - `read` changes nothing, so the next owner is asked again.
+ * - `write` may already be saved, and repeating it could apply it twice: it fails.
+ * - `live` is a subscription, renewed with the next owner.
+ * - `here` is answered in the calling tab. The AI calls take callbacks, which
+ *   can't be sent, and are never available without a server.
+ */
+export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'here'> = {
+  // Pages
+  listPages: 'read', getPage: 'read', listBacklinks: 'read', pageGraph: 'read',
+  savePage: 'write', renamePage: 'write', setPageProperties: 'write', movePage: 'write', deletePage: 'write',
+  listVersions: 'read', getVersion: 'read', restoreVersion: 'write',
+  listTrash: 'read', restorePage: 'write', purgePage: 'write', emptyTrash: 'write', emptyTrashDetails: 'write',
+  exportLibrary: 'write' /* notes it in the ledger's audit log */, importLibrary: 'write', compact: 'write',
+  subscribePage: 'live', subscribePages: 'live', subscribeReconnect: 'here',
+  // Live editing
+  applyPageUpdate: 'write', postPageUpdate: 'write', syncPageUpdates: 'read', subscribePageUpdates: 'live',
+  postPageAwareness: 'write', syncPageAwareness: 'read', subscribePageAwareness: 'live',
+  // Files
+  putAsset: 'write', getAsset: 'read',
+  // Databases
+  getDatabase: 'read', getPageDatabase: 'read', createDatabase: 'write', updateDatabase: 'write', deleteDatabase: 'write',
+  listRows: 'read', createRow: 'write', updateRow: 'write', reorderRows: 'write', subscribeRows: 'live',
+  // Ledger
+  ledgerInfo: 'read', ledgerInit: 'write', ledgerRestoreSection: 'write',
+  ledgerListAccounts: 'read', ledgerGetAccount: 'read', ledgerCreateAccount: 'write', ledgerUpdateAccount: 'write',
+  ledgerListTransactions: 'read', ledgerGetTransaction: 'read', ledgerCreateDraft: 'write', ledgerUpdateDraft: 'write',
+  ledgerDeleteDraft: 'write', ledgerPostTransaction: 'write', ledgerReverseTransaction: 'write', ledgerSetPostingCleared: 'write',
+  ledgerListReconciliations: 'read', ledgerGetReconciliation: 'read', ledgerStartReconciliation: 'write',
+  ledgerAmendReconciliation: 'write', ledgerAbandonReconciliation: 'write', ledgerToggleReconciliationPosting: 'write',
+  ledgerFinishReconciliation: 'write', ledgerReopenReconciliation: 'write',
+  ledgerListPeriods: 'read', ledgerClosePeriod: 'write', ledgerReopenPeriod: 'write',
+  ledgerListAudit: 'read', ledgerExportCsv: 'read', ledgerExportBeancount: 'read', ledgerVerify: 'read',
+  // Review
+  listSuggestions: 'read', createSuggestion: 'write', updateSuggestion: 'write', deleteSuggestion: 'write',
+  listComments: 'read', createComment: 'write', deleteComment: 'write',
+  // Sharing and settings
+  getInstanceInfo: 'read', setInstancePolicy: 'write', listPageEdits: 'read',
+  getPageVisibility: 'read', setPageVisibility: 'write',
+  getPageAgentEdits: 'read', getEffectiveAgentEdits: 'read', setPageAgentEdits: 'write',
+  listPageAcl: 'read', sharePage: 'write', unsharePage: 'write',
+  listMembers: 'read', inviteMember: 'write', updateMember: 'write', removeMember: 'write',
+  listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write',
+  getBackupStatus: 'read', setBackupConfig: 'write', runBackup: 'write',
+  listPlugins: 'read', installPlugin: 'write', setPluginEnabled: 'write', removePlugin: 'write',
+  // AI
+  aiStatus: 'read', aiSetConfig: 'write', aiIndex: 'read', aiSearch: 'read', aiTasks: 'read', aiDownloadModel: 'write',
+  transcribeAsset: 'write', aiComplete: 'here', aiGenerate: 'here', agentChat: 'here',
+  aiSkills: 'read', aiSaveSkill: 'write', aiDeleteSkill: 'write',
+  getAiPricing: 'read', setAiPricing: 'write', getAiUsage: 'read', setAiUsageRetention: 'write',
+  getMcpConfig: 'read', putMcpConfig: 'write', testMcpServer: 'read',
+};
 
 type Args = unknown[];
 type Method = (...args: Args) => unknown;
@@ -179,11 +248,11 @@ class LibraryTab {
   }
 
   private async finish(): Promise<void> {
-    // Let other listeners of the same page event start their last saves first.
-    await new Promise((resolve) => setTimeout(resolve));
+    // A page that is being frozen may never run another timer or event, so with
+    // nothing running this gets as far as closing the database without waiting.
     this.closing.abort();
-    while (this.running.size) await Promise.allSettled([...this.running]);
     if (this.timer) clearInterval(this.timer);
+    while (this.running.size) await Promise.allSettled([...this.running]);
     this.everyone.close();
     this.line.close();
     for (const channel of this.served.values()) channel.close();
@@ -192,6 +261,10 @@ class LibraryTab {
     } finally {
       this.letGo();
     }
+  }
+
+  private get messages(): LibraryMessages {
+    return this.options.messages?.() ?? ENGLISH;
   }
 
   // ── Locks ──────────────────────────────────────────────────────────────────
@@ -220,9 +293,8 @@ class LibraryTab {
     this.owning = true;
     this.follow(null);
     try {
-      await this.options.waitForOldTabs?.(() => this.report('old-tab'));
       this.report(null);
-      const library = await this.options.open();
+      const library = await this.options.open((problem) => this.report(problem));
       if (this.closing.signal.aborted) return await library.close();
       this.library = library;
     } catch (error) {
@@ -244,7 +316,7 @@ class LibraryTab {
     const work = (async () => {
       const run = client[method];
       // Tabs can be on different releases for a while after an update.
-      if (!run) throw new Error('Another OpenBook tab is running an older version. Reload your OpenBook tabs.');
+      if (!run) throw Object.assign(new Error(ENGLISH.outdated), {name: OUTDATED});
       return run.apply(client, args);
     })();
     this.running.add(work);
@@ -361,7 +433,8 @@ class LibraryTab {
   }
 
   private receive(message: ToTab): void {
-    if (this.owning) return;
+    // Even the next owner takes late answers from the last one, but nothing else.
+    if (this.owning && (message.type === 'owner' || message.type === 'event')) return;
     this.silentAsks = 0;
     if (message.type === 'owner') {
       this.follow(message.owner);
@@ -377,7 +450,9 @@ class LibraryTab {
     const call = this.calls.get(message.id);
     this.calls.delete(message.id);
     if (message.type === 'result') call?.resolve(message.value);
-    else call?.reject(fromWire(message.error));
+    else call?.reject(fromWire(message.error.name === OUTDATED
+      ? {...message.error, message: this.messages.outdated}
+      : message.error));
   }
 
   /** Turn to a new owner, or to nobody (`null`) until the next one answers. */
@@ -385,14 +460,20 @@ class LibraryTab {
     if (owner === this.owner) return;
     this.owner = owner;
     this.linked = false;
-    for (const call of [...this.calls.values()]) {
+    const unanswered: Call[] = [];
+    for (const call of this.calls.values()) {
       if (!call.sent) continue;
-      call.sent = false;
-      if (READS.test(call.method)) continue; // asked again by link()
-      // The old owner may have saved this. Repeating it could apply it twice.
-      this.calls.delete(call.id);
-      call.reject(new LibraryHandoverError());
+      if (SHARED_METHODS[call.method as SharedMethod] === 'read') call.sent = false; // asked again by link()
+      else unanswered.push(call);
     }
+    // An owner can answer and go, and the news that it went can overtake the
+    // answer. Two waits, because opening the library here can block this tab for
+    // longer than one, and the answers that came in meanwhile are read after it.
+    if (unanswered.length) setTimeout(() => setTimeout(() => {
+      for (const call of unanswered) {
+        if (this.calls.delete(call.id)) call.reject(new LibraryHandoverError(this.messages.handover));
+      }
+    }, LATE_ANSWER_MS), LATE_ANSWER_MS);
     if (!owner) return;
     if (this.failure) { // opening failed here, but not there: queue again behind it
       this.failure = null;
@@ -456,24 +537,20 @@ class LibraryTab {
 
 /** The same methods as {@link LocalDataClient}, answered by the owning tab. */
 function createClient(tab: LibraryTab): DataClient {
-  const client: Record<string, unknown> = {
-    supportsTranscription: false,
-    subscribeReconnect: (listener: () => void) => tab.onReconnect(listener),
-  };
-  for (const method of Object.getOwnPropertyNames(LocalDataClient.prototype)) {
-    if (method === 'constructor' || method === 'close' || method in client) continue;
-    client[method] = method.startsWith('subscribe')
-      ? (...params: Args) => tab.subscribe(method, params)
-      : (...args: Args) => tab.call(method, args);
+  const client: Record<string, unknown> = {supportsTranscription: false};
+  for (const [method, kind] of Object.entries(SHARED_METHODS)) {
+    if (kind === 'live') client[method] = (...params: Args) => tab.subscribe(method, params);
+    else if (kind === 'here') client[method] = () => LocalDataClient.prototype[method as 'aiComplete']();
+    else client[method] = (...args: Args) => tab.call(method, args);
   }
+  client.subscribeReconnect = (listener: () => void) => tab.onReconnect(listener);
   return client as unknown as DataClient;
 }
 
+/** Plain http addresses have no Web Locks, and neither do old browsers. */
+export const canShareLibrary = (): boolean => !!globalThis.navigator?.locks && typeof BroadcastChannel !== 'undefined';
+
 export function openSharedLibrary(options: SharedLibraryOptions): SharedLibrary {
-  if (!globalThis.navigator?.locks || typeof BroadcastChannel === 'undefined') {
-    options.onProblem?.('unsupported');
-    return {client: Promise.reject(new Error('This browser has no Web Locks or BroadcastChannel')), close: async () => {}};
-  }
   const tab = new LibraryTab(options);
   return {client: tab.client, close: () => tab.close()};
 }

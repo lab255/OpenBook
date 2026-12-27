@@ -3,8 +3,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, expect, it, vi} from 'vitest';
 import {PageRevisionConflictError, type PageMeta, type StoredPage} from '@book.dev/sdk';
-import {createLocalDataClient} from './browser';
-import {LibraryHandoverError, openSharedLibrary, type OpenLibrary, type SharedLibrary} from './sharedLibrary';
+import {createLocalDataClient, LocalDataClient, type Db} from './browser';
+import {LibraryHandoverError, openSharedLibrary, SHARED_METHODS, type OpenLibrary, type SharedLibrary} from './sharedLibrary';
 
 // Node has the same Web Locks and BroadcastChannel as a browser, so each
 // `openTab` is a full tab: own lock, own channels, one database on disk.
@@ -98,31 +98,49 @@ it('when the owner crashes, an unanswered write fails and is not repeated; reads
   });
   everyone.onmessage = ({data: hello}) => {
     const line = new BroadcastChannel(`${dataDir}:${hello.tab}`);
-    line.onmessage = ({data: message}) => received.push(message.method);
+    line.onmessage = ({data: message}) => {
+      received.push(message.method);
+      // Answered, but the answer arrives after the news that the owner is gone.
+      if (message.method === 'renamePage') void alive.then(() => setTimeout(() => line.postMessage({type: 'result', id: message.id, value: 'renamed'}), 100));
+    };
     line.postMessage({type: 'owner', owner: 'doomed', ready: true, problem: null});
     cleanup.push(() => line.close());
   };
 
   const b = await openTab().client;
+  await expect(b.aiGenerate('hello', () => {})).rejects.toThrow('AI is not available');
   const write = b.savePage({name: 'unanswered', data});
+  const answered = b.renamePage('any', 'renamed');
   const read = b.listPages();
-  await vi.waitFor(() => expect(received).toEqual(['savePage', 'listPages']));
+  await vi.waitFor(() => expect(received).toEqual(['savePage', 'renamePage', 'listPages']));
   everyone.close();
   crash();
 
   await expect(write).rejects.toBeInstanceOf(LibraryHandoverError);
+  expect(await answered).toBe('renamed');
   const later = b.savePage({name: 'later', data});
   expect(await read).toEqual([]);
   await later;
   expect(names(await b.listPages())).toEqual(['later']);
 });
 
-it('opens nothing without Web Locks', async () => {
-  const open = vi.fn();
-  const onProblem = vi.fn();
-  vi.stubGlobal('navigator', {});
-  cleanup.push(() => vi.unstubAllGlobals());
-  await expect(openSharedLibrary({name: 'none', open, onProblem}).client).rejects.toThrow();
-  expect(onProblem).toHaveBeenCalledWith('unsupported');
-  expect(open).not.toHaveBeenCalled();
+it('says for every client method what a handover does to it, and repeats only what writes nothing', async () => {
+  const internal = ['constructor', 'close', 'broadcastList', 'broadcastRows', 'broadcastLedgerRows', 'aiUnavailable'];
+  expect(Object.keys(SHARED_METHODS).sort())
+    .toEqual(Object.getOwnPropertyNames(LocalDataClient.prototype).filter((name) => !internal.includes(name)).sort());
+
+  const client = await createLocalDataClient({dataDir: 'memory://'});
+  cleanup.push(() => client.close());
+  await client.ledgerInit();
+  const page = await client.savePage({name: 'page', data});
+  const {db} = (client as unknown as {store: {db: Db}}).store;
+  await db.query('SET default_transaction_read_only = on');
+  const run = (method: string) => (client as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>)[method](page.id, page.id)
+    .then(() => 'ok', (error: Error) => error.message);
+  expect(await run('deletePage')).toContain('read-only transaction');
+  const wrong: string[] = [];
+  for (const [method, kind] of Object.entries(SHARED_METHODS)) {
+    if (kind === 'read' && (await run(method)).includes('read-only transaction')) wrong.push(method);
+  }
+  expect(wrong).toEqual([]);
 });
