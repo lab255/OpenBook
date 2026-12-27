@@ -25,6 +25,8 @@ vi.mock('@/providers', async () => {
   };
 });
 
+import type {DataClient} from '@book.dev/sdk';
+import {agentConversation} from '@/lib/agentConversation';
 import {AgentPanel} from '../AgentPanel';
 
 beforeAll(() => {
@@ -33,6 +35,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  agentConversation(client as unknown as DataClient).clear(); // it outlives the panel
   vi.clearAllMocks();
 });
 
