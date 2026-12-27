@@ -17,8 +17,19 @@ Resolution is simple: a page's own **Suggest**/**Direct** always wins; a page se
 to **Library default** falls back to the library-wide mode; and if no library
 default has ever been set, the safe **Suggest** applies.
 
-Structural actions — creating a page, adding a database row or column — are
-non-destructive and always apply immediately, in every mode.
+The policy covers the **content** of a page. Changes to databases and to the page
+tree are separate, and work the same in every mode. For the built-in AI:
+
+- **Adding a row and editing a row's cells** apply immediately.
+- **Everything else asks you first**: moving rows to the trash, adding, renaming or
+  changing a column, creating or renaming a database, creating a page, and moving a
+  page. The assistant shows exactly what will change, and your answer covers only
+  that. If something it showed has changed by the time you allow it, nothing is done.
+- **Don't allow** stops every immediate change for the rest of that reply, on every
+  page. Edits to a page's content then wait for your review, even on a **Direct** page.
+
+Scripts that call the assistant's API have nobody to ask, so changes that need
+approval are left out and the reply says so.
 
 ## Where to set it
 

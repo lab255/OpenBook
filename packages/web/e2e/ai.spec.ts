@@ -282,6 +282,22 @@ test('assistant panel: granting direct edit access resumes the agent', {tag: ['@
   await expect(panel.locator('[data-agent-item="assistant"]').last()).toContainText('I have what I need');
 });
 
+test('assistant panel: a new page waits until it is allowed', {tag: ['@ai']}, async ({page, request, ownerRequest}) => {
+  await setProvider(ownerRequest, 'mock');
+  const name = `Asked first ${Date.now()}`;
+  const exists = async () => ((await (await request.get(`${SERVER}/api/pages`)).json()) as Array<{name: string | null}>).some((p) => p.name === name);
+  const panel = await openAssistant(page);
+  await panel.locator('[data-agent-input]').fill(`create the page ${name}`);
+  await panel.locator('[data-agent-send]').click();
+
+  const card = panel.locator('[data-agent-permission]');
+  await expect(card).toContainText(`Create the page “${name}”`);
+  expect(await exists()).toBe(false);
+  await card.locator('[data-agent-permission-allow]').click();
+  await expect(panel.locator('[data-agent-applied]')).toBeVisible();
+  expect(await exists()).toBe(true);
+});
+
 test('with AI off, the slash menu hides AI actions but search stays lexical', {tag: ['@ai']}, async ({page, request, ownerRequest}) => {
   await setProvider(ownerRequest, 'off');
   const search = await request.post(`${SERVER}/api/ai/search`, {data: {query: 'migration rollback'}});

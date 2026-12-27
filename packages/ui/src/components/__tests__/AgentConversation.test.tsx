@@ -1,5 +1,5 @@
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
-import type {AgentChatEvent, AgentChatOptions, DataClient} from '@book.dev/sdk';
+import type {AgentChange, AgentChatEvent, AgentChatOptions, DataClient} from '@book.dev/sdk';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
 interface Reply {
@@ -431,7 +431,7 @@ it('says so when the page is gone, and takes the permission back', async () => {
   // The red message says it all; external tools are still allowed, and still say so.
   const [tools, edits] = [...document.querySelectorAll('[data-agent-permission]')].map((card) => card.textContent);
   expect(tools).toContain('External tools allowed');
-  expect(edits).toMatch(/skipping the review step\.$/);
+  expect(edits).toMatch(/This covers the page’s content only\.$/);
   ask('And now?');
   expect(lastOptions()).toMatchObject({allowDirectEdits: false, allowExternalTools: true});
   expect(lastOptions().answering).toBeUndefined();
@@ -452,4 +452,69 @@ it('ends the permission when the panel closes, except for a reply already runnin
   await reopen();
   ask('Again');
   expect(lastOptions()).toMatchObject({allowDirectEdits: false, allowExternalTools: false});
+});
+
+const CHANGES: AgentChange[] = [
+  {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: ['One', null, 'Three']},
+  {op: 'move_page', page: 'Alpha plan', parent: {name: 'Archive'}},
+];
+const requestChanges = async (message: string) => {
+  ask(message);
+  emit({type: 'change_request', id: 'request-1', changes: CHANGES});
+  await finish();
+};
+const deny = () => fireEvent.click(screen.getByRole('button', {name: 'Don\'t allow'}));
+
+it('shows the exact changes and allows only those, from any page and after closing', async () => {
+  const {show, reopen} = await start();
+  await requestChanges('Tidy up');
+  expect(lastOptions().asksFirst).toBe(true);
+  await reopen();
+  world.page = 'page-2';
+  await show(true);
+  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => line.textContent)).toEqual([
+    'Move 3 rows in “Tasks” to the trashOneUntitledThree', 'Move “Alpha plan” into “Archive”',
+  ]);
+  allow();
+  expect(lastOptions()).toMatchObject({pageId: 'page-1', approvalId: 'request-1', denied: false, allowDirectEdits: false});
+  emit({type: 'changed', applied: 4, failed: 0});
+  await finish();
+  expect(screen.getByText('Applied 4 change(s).')).toBeTruthy();
+  ask('Thanks');
+  expect(lastOptions().approvalId).toBeUndefined();
+});
+
+it.each([['changes', requestChanges], ['direct edits', request]])('leaves everything for review after saying no to %s', async (_, asking) => {
+  await start();
+  await asking('Tidy up');
+  deny();
+  expect(lastOptions()).toMatchObject({denied: true, allowDirectEdits: false});
+  const suggestion = {id: 's', pageId: 'page-1', kind: 'insert', target: {}, payload: {summary: 'Edit the title'}};
+  await act(async () => replies[1].emit({type: 'suggestions', suggestions: [suggestion]} as never));
+  expect(route).not.toHaveBeenCalled(); // even where the page applies edits directly
+  expect(screen.getByText('Edit the title')).toBeTruthy();
+  await finish();
+  ask('Go on');
+  expect(lastOptions().denied).toBe(false);
+});
+
+it('says so when what it asked about has changed, and forgets the answer', async () => {
+  await start();
+  await requestChanges('Tidy up');
+  allow();
+  emit({type: 'error', code: 'approval_unavailable', error: 'changed'});
+  await finish();
+  expect(screen.getByText(/has changed or is gone\. Nothing was changed\./)).toBeTruthy();
+  expect(document.querySelector('[data-agent-permission]')!.textContent).not.toContain('Allowed');
+  ask('And now?');
+  expect(lastOptions().approvalId).toBeUndefined();
+  expect(replies[replies.length - 1].messages.map((m) => m.content)).toEqual(['Tidy up', 'And now?']);
+});
+
+it('ends a request for changes when someone signs in', async () => {
+  await start();
+  await requestChanges('Tidy up');
+  await act(async () => setIdentityToken(jws('ada')));
+  expect(screen.getByText('Move “Alpha plan” into “Archive”')).toBeTruthy();
+  expect(document.querySelector('[data-agent-permission-allow]')).toBeNull();
 });

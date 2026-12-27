@@ -698,9 +698,11 @@ export {
   type BackupStatus,
 } from './backup.js';
 export type {
+  AgentChange,
   AgentChatEvent,
   AgentChatMessage,
   AgentChatOptions,
+  AgentColumn,
   AgentProposal,
   InterviewStep,
   AiProvider,

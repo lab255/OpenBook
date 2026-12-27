@@ -152,6 +152,8 @@ export class MockEngine implements AiEngine {
         });
       } else if (/edit directly/i.test(lastUser)) {
         out = JSON.stringify({tool: 'request_edit_access', args: {summary: 'edit this page'}});
+      } else if (/create the page/i.test(lastUser) && !prompt.includes('TOOL RESULT')) {
+        out = JSON.stringify({tool: 'create_page', args: {title: lastUser.replace(/^.*create the page /i, '')}});
       } else if (/append via agent/i.test(lastUser) && !prompt.includes('TOOL RESULT')) {
         // AGED-6 policy-matrix e2e hook: emit a genuine document write so the
         // built-in AI's write path (append_to_page → a persisted suggestion →

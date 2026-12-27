@@ -3,6 +3,7 @@
  *  AgentConversationHost clears it when the person or the library changes. */
 import {
   providerSettings,
+  type AgentChange,
   type AgentChatEvent,
   type AgentChatMessage,
   type AgentProposal,
@@ -48,6 +49,8 @@ export type ThreadItem =
   /** The agent asked for a sticky permission (direct edits, or external tools);
    *  awaiting allow/deny. `pageId` is the page it is for, whichever is open by then. */
   | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string; asked: Asked; resolved?: 'allowed' | 'denied' | 'no_page' | 'gone'}
+  /** The agent wants to make exactly these changes; the server keeps them under `id`. */
+  | {kind: 'changes'; id: string; changes: AgentChange[]; asked: Asked; resolved?: 'allowed' | 'denied' | 'gone'}
   /** The agent posed a multi-step interview; `resolved` once answers were sent. */
   | {kind: 'interview'; title?: string; steps: InterviewStep[]; draft: InterviewDraft; asked: Asked; resolved?: boolean}
   /** Edits the agent applied directly (granted access). */
@@ -124,6 +127,10 @@ interface Run extends Asked {
   directPage?: string;
   /** The page of the question this answers. Changes elsewhere wait for review. */
   answerPage?: string;
+  /** The person said no: every change waits for review. */
+  denied: boolean;
+  /** The request whose changes this reply makes. */
+  approvalId?: string;
   abort: AbortController;
   chat: object;
   person: object;
@@ -210,6 +217,8 @@ export class AgentConversation {
     this.person = {};
     this.stop();
     this.endPermissions();
+    // The server only takes an answer from the person it asked.
+    this.setThread((items) => items.map((it) => (it.kind === 'changes' && !it.resolved ? {...it, resolved: 'gone'} : it)));
     this.set({session: this.state.session + 1});
   }
 
@@ -233,7 +242,7 @@ export class AgentConversation {
     this.start(text, {context, turns: this.state.turns});
   }
 
-  private start(text: string, asked: Asked, answer?: {to: 'question'} | {to: 'approval'; pageId?: string}): void {
+  private start(text: string, asked: Asked, answer?: ({to: 'question'; approvalId?: string} | {to: 'approval'; pageId?: string}) & {denied?: boolean}): void {
     const message: AgentChatMessage = {role: 'user', content: text};
     const {context} = asked;
     const turns = [...asked.turns, message];
@@ -241,10 +250,13 @@ export class AgentConversation {
     this.set({turns: [...this.state.turns, message], busy: true, thread: [...this.state.thread, {kind: 'user', text}]});
     const {provider, model, effort, thinking, directPages, externalTools} = this.state;
     const editPage = answer?.to === 'approval' ? answer.pageId : context.pageId;
-    const direct = editPage !== undefined && directPages.includes(editPage);
+    const denied = answer?.denied === true;
+    const approvalId = answer?.to === 'question' ? answer.approvalId : undefined;
+    const direct = !denied && editPage !== undefined && directPages.includes(editPage);
     const run: Run = {
       abort: new AbortController(), chat: this.chat, person: this.person, context, turns,
       directPage: direct ? editPage : undefined, answerPage: answer && editPage,
+      denied, approvalId,
     };
     this.run = run;
     void this.client
@@ -258,6 +270,9 @@ export class AgentConversation {
         allowDirectEdits: direct,
         directEditPageId: answer?.to === 'approval' || direct ? editPage : undefined,
         answering: answer?.to,
+        asksFirst: true,
+        approvalId,
+        denied,
         allowExternalTools: externalTools,
         externalToolsUsed: this.externalUsed,
       })
@@ -291,8 +306,16 @@ export class AgentConversation {
     this.start(
       t(!allow ? 'agent.permissionDeniedMsg' : external ? 'agent.permissionExternalGrantedMsg' : 'agent.permissionGrantedMsg'),
       item.asked,
-      external ? {to: 'question'} : {to: 'approval', pageId: item.pageId},
+      {...(external ? {to: 'question'} : {to: 'approval', pageId: item.pageId}), denied: !allow},
     );
+  }
+
+  /** Answer a request for changes. Allowing it covers exactly what the card shows. */
+  resolveChanges(index: number, allow: boolean): void {
+    const item = this.state.thread[index];
+    if (this.state.busy || item?.kind !== 'changes' || item.resolved) return;
+    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: allow ? 'allowed' : 'denied'} : it)));
+    this.start(t(allow ? 'agent.changesAllowedMsg' : 'agent.changesDeniedMsg'), item.asked, {to: 'question', approvalId: item.id, denied: !allow});
   }
 
   /** Keep what the person has entered in an interview so far. */
@@ -335,7 +358,7 @@ export class AgentConversation {
     // One at a time: the rest must not be applied as the next person.
     for (const suggestion of suggestions) {
       if (run.person !== this.person) return;
-      if (run.answerPage && ![suggestion.pageId, suggestion.target.rowId].includes(run.answerPage)) {
+      if (run.denied || run.answerPage && ![suggestion.pageId, suggestion.target.rowId].includes(run.answerPage)) {
         suggested.push(suggestion);
         continue;
       }
@@ -421,6 +444,15 @@ export class AgentConversation {
         kind: 'permission', summary: event.summary, permKind: event.kind ?? 'direct_edits',
         pageId: event.pageId ?? context.pageId, pageTitle: event.pageTitle, asked: {context, turns},
       }]);
+    } else if (event.type === 'change_request') {
+      const {context, turns} = run;
+      this.setThread((items) => [...settle(items), {kind: 'changes', id: event.id, changes: event.changes, asked: {context, turns}}]);
+    } else if (event.type === 'changed') {
+      const {applied, failed} = event;
+      this.setThread((items) => [...settle(items), {
+        kind: failed > 0 ? 'error' : 'applied',
+        text: failed > 0 ? t('agent.appliedPartial', {applied, failed}) : t('agent.applied', {count: applied}),
+      }]);
     } else if (event.type === 'interview') {
       const draft = {step: 0, picks: {}, texts: {}};
       const {context, turns} = run;
@@ -445,15 +477,15 @@ export class AgentConversation {
         return [...settled, {kind: 'assistant', text: event.text}];
       });
       this.set({turns: [...this.state.turns, {role: 'assistant', content: event.text}]});
-    } else if (event.code === 'page_unavailable') {
+    } else if (event.code === 'page_unavailable' || event.code === 'approval_unavailable') {
       // Nothing ran, so take back the permission, and the answer nobody read.
       this.set({
-        directPages: this.state.directPages.filter((id) => id !== run.answerPage),
+        ...(event.code === 'page_unavailable' && {directPages: this.state.directPages.filter((id) => id !== run.answerPage)}),
         turns: this.state.turns.slice(0, -1),
       });
       this.setThread((items) => [
-        ...settle(items).map((it) => (it.kind === 'permission' && it.permKind === 'direct_edits' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'gone' as const} : it)),
-        {kind: 'error', text: t('agent.pageUnavailable')},
+        ...settle(items).map((it) => (it.kind === 'changes' && it.id === run.approvalId ? {...it, resolved: 'gone' as const} : it.kind === 'permission' && it.permKind === 'direct_edits' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'gone' as const} : it)),
+        {kind: 'error', text: t(event.code === 'page_unavailable' ? 'agent.pageUnavailable' : 'agent.changesUnavailable')},
       ]);
     } else {
       this.setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);

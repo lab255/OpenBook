@@ -1,6 +1,6 @@
 import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
 import {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
-import {ArrowUp, Bot, Brain, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Square} from 'lucide-react';
+import {ArrowUp, Bot, Brain, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Loader2, Pencil, Plus, Sparkles, Square} from 'lucide-react';
 import {
   providerSettings,
   type AiEffort,
@@ -20,6 +20,7 @@ import type {TKey} from '@/i18n';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {HOME_PAGE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {setReviewTarget} from '@/lib/reviewPane';
+import {ApprovalCard, ChangeList} from './AgentApproval';
 import {agentConversation, type InterviewDraft} from '@/lib/agentConversation';
 import {isComposing} from '@/lib/composing';
 import {lastSelection} from '@/lib/selection';
@@ -327,45 +328,45 @@ export function AgentPanel() {
             const page = item.pageId ? item.pageTitle || pageLabel(item.pageId) : '';
             const elsewhere = item.pageId && item.pageId !== targetPageId;
             return (
-              <div
+              <ApprovalCard
                 key={i}
-                data-agent-permission
-                className="flex max-w-full flex-col gap-2 self-start rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5"
+                title={item.permKind === 'external_tools' ? t('agent.permissionExternalTitle') : t('agent.permissionTitle')}
+                allowLabel={item.permKind === 'external_tools' ? t('agent.permissionExternalAllow') : t('agent.permissionAllow')}
+                disabled={busy}
+                onAnswer={(allow) => chat.resolvePermission(i, allow)}
+                outcome={item.resolved && (item.resolved === 'gone' ? '' : item.resolved === 'no_page' ? t('agent.permissionNoPage') : item.resolved === 'allowed'
+                  ? item.permKind === 'external_tools'
+                    ? t('agent.permissionExternalAllowed')
+                    : t('agent.permissionAllowed', {page})
+                  : item.permKind === 'external_tools'
+                    ? t('agent.permissionExternalDeclined')
+                    : t('agent.permissionDeclined'))}
               >
-                <p className="flex items-center gap-1.5 text-xs font-medium">
-                  <ShieldCheck className="size-3.5 text-primary" aria-hidden />
-                  {item.permKind === 'external_tools' ? t('agent.permissionExternalTitle') : t('agent.permissionTitle')}
-                </p>
                 <p className="text-[11px] text-muted-foreground">
                   {item.permKind === 'external_tools'
                     ? t('agent.permissionExternalHint', {summary: item.summary})
                     // The assistant's own words tend to say "this page".
                     : elsewhere ? t('agent.permissionHintElsewhere') : t('agent.permissionHint', {summary: item.summary})}
+                  {item.permKind === 'direct_edits' && ` ${t('agent.permissionScope')}`}
                 </p>
                 {elsewhere && !item.resolved && (
                   <p data-agent-permission-page className="break-words text-[11px] font-medium">{t('agent.permissionPage', {page})}</p>
                 )}
-                {item.resolved === 'gone' ? null : item.resolved ? (
-                  <p className="text-[11px] font-medium text-muted-foreground">
-                    {item.resolved === 'no_page' ? t('agent.permissionNoPage') : item.resolved === 'allowed'
-                      ? item.permKind === 'external_tools'
-                        ? t('agent.permissionExternalAllowed')
-                        : t('agent.permissionAllowed', {page})
-                      : item.permKind === 'external_tools'
-                        ? t('agent.permissionExternalDeclined')
-                        : t('agent.permissionDeclined')}
-                  </p>
-                ) : (
-                  <div className="flex gap-2">
-                    <Button size="sm" data-agent-permission-allow onClick={() => chat.resolvePermission(i, true)} disabled={busy}>
-                      {item.permKind === 'external_tools' ? t('agent.permissionExternalAllow') : t('agent.permissionAllow')}
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => chat.resolvePermission(i, false)} disabled={busy}>
-                      {t('agent.permissionKeepReview')}
-                    </Button>
-                  </div>
-                )}
-              </div>
+              </ApprovalCard>
+            );
+          }
+          if (item.kind === 'changes') {
+            return (
+              <ApprovalCard
+                key={i}
+                title={t(item.changes.length > 1 ? 'agent.changesTitle' : 'agent.changeTitle')}
+                allowLabel={t('agent.changesAllow')}
+                disabled={busy}
+                onAnswer={(allow) => chat.resolveChanges(i, allow)}
+                outcome={item.resolved && (item.resolved === 'gone' ? '' : t(item.resolved === 'allowed' ? 'agent.changesAllowed' : 'agent.changesDeclined'))}
+              >
+                <ChangeList changes={item.changes} />
+              </ApprovalCard>
             );
           }
           if (item.kind === 'interview') {

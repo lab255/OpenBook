@@ -24,6 +24,7 @@ import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
 import {AgentRunner, type AgentEvent, type AgentRunOptions} from './agent';
+import {PendingApprovals} from './approvals';
 import type {ExternalAgentTool} from './mcpClients';
 import type {AiEngine} from './providers';
 import {effortProfile} from './effort';
@@ -122,6 +123,17 @@ const runSeq = async (
   return events;
 };
 
+/** Run the steps, then allow what they ask about. */
+const askThen = async (steps: Array<{tool: string; args?: Record<string, unknown>}>, meanwhile: () => unknown = () => {}, answer: AgentRunOptions = {}) => {
+  const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+  const asked = await runSeq(steps, opts);
+  const request = asked.find((e) => e.type === 'change_request');
+  await meanwhile();
+  const again = {...opts, answering: 'question' as const, approvalId: request?.id, ...answer};
+  const allowed = await runSeq(steps, again);
+  return {asked, changes: request?.changes, allowed, repeat: () => runSeq(steps, again)};
+};
+
 const resultOf = (events: AgentEvent[], name: string): string => {
   const ev = events.find((e) => e.type === 'tool_result' && e.name === name);
   return ev && ev.type === 'tool_result' ? ev.result : '';
@@ -211,8 +223,8 @@ describe('API-10 page tool regressions', () => {
     const first = await store.upsertPage({name: 'First', data: snapshot()});
     const moving = await store.upsertPage({name: 'Moving', data: snapshot()});
     const last = await store.upsertPage({name: 'Last', data: snapshot()});
-    const events = await runCapture(guestPrincipal(), 'move_page', {pageId: moving.id, parentId: null, beforePageId: 'unknown-page'});
-    expect(resultOf(events, 'move_page')).toContain('Moved');
+    const {allowed} = await askThen([{tool: 'move_page', args: {pageId: moving.id, parentId: null, beforePageId: 'unknown-page'}}]);
+    expect(resultOf(allowed, 'move_page')).toContain('Moved');
     const roots = (await store.listPages()).filter((page) => page.parentId === null);
     expect(roots.map(({id}) => id)).toEqual([first.id, last.id, moving.id]);
   });
@@ -504,12 +516,9 @@ describe('an approval of direct edits covers one page', () => {
     expect(kinds(await runSeq(append(a), {principal: guestPrincipal(), allowDirectEdits: true}))).not.toContain('apply');
   });
 
-  it('makes no immediate change to another page, apart from one it creates', async () => {
-    const [a, b, parent] = [await makePage('a'), await makePage('b'), await makePage('parent')];
+  it('changes no row on another page', async () => {
+    const [a, b] = [await makePage('a'), await makePage('b')];
     await store.createDatabase({pageId: b, name: 'Tasks', schema: {properties: [], views: []}});
-    const moved = await runSeq([{tool: 'move_page', args: {pageId: b, parentId: parent}}, {final: 'ok'}], approve(a));
-    expect(resultOf(moved, 'move_page')).toContain('another page only');
-    expect((await store.getPage(b))?.parentId ?? null).toBeNull();
     const row = await runSeq([{tool: 'create_row', args: {pageId: b, name: 'No'}}, {final: 'ok'}], approve(a));
     expect(resultOf(row, 'create_row')).toContain('another page only');
     const own = await runSeq([{tool: 'create_row', args: {pageId: b, name: 'Yes'}}, {final: 'ok'}], approve(b));
@@ -528,6 +537,143 @@ describe('an approval of direct edits covers one page', () => {
     const a = await makePage('a');
     vi.spyOn(store, 'decidePageAccess').mockResolvedValue({exists: true, decision: {canRead: true, canWrite: false}} as never);
     expect(await runSeq(append(a), approve(a))).toMatchObject([{type: 'error', code: 'page_unavailable'}]);
+  });
+});
+
+describe('changes to databases and the page tree ask first', () => {
+  const properties = [{id: 'state', name: 'State', type: 'select' as const, options: [{id: 'o1', label: 'Todo'}, {id: 'o2', label: 'Done'}]}];
+  let host: string;
+  let rows: string[];
+  let tasks: string;
+  let archive: string;
+  let plan: string;
+  const makePage = async (name: string) => (await store.upsertPage({name, data: snapshot()})).id;
+  const database = async () => (await store.getDatabaseByPage(host))!;
+  const kinds = (events: AgentEvent[]) => events.map((e) => e.type);
+  /** Everything these tools can change. */
+  const library = async () => JSON.stringify([
+    (await store.listPages()).map((p) => [p.name, p.parentId]), (await database()).name, (await database()).schema, await store.listRows(tasks),
+  ]);
+
+  beforeEach(async () => {
+    [host, archive, plan] = [await makePage('Tasks page'), await makePage('Archive'), await makePage('Alpha plan')];
+    tasks = (await store.createDatabase({pageId: host, name: 'Tasks', schema: {properties, views: []}})).id;
+    rows = [];
+    for (const name of ['One', 'Two', 'Three']) rows.push((await store.createRow(tasks, {name, properties: {state: 'o2'}})).id);
+  });
+
+  const calls = (): Record<string, [args: Record<string, unknown>, change: Record<string, unknown>]> => ({
+    delete_row: [{pageId: host, rowId: rows[0]}, {op: 'trash_rows', database: 'Tasks', rows: ['One']}],
+    create_property: [{pageId: host, name: 'Owner', type: 'text'}, {op: 'add_column', database: 'Tasks', column: {name: 'Owner', type: 'text'}}],
+    update_property: [{pageId: host, propertyId: 'state', options: ['Todo', 'Later']}, {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo', 'Later'], removed: ['Done']}],
+    update_database: [{pageId: host, name: 'Jobs'}, {op: 'rename_database', from: 'Tasks', to: 'Jobs'}],
+    create_database: [{title: 'Books', properties: [{name: 'Kind', type: 'select', options: ['Novel']}]}, {op: 'create_database', name: 'Books', columns: [{name: 'Kind', type: 'select', options: ['Novel']}]}],
+    create_page: [{title: 'Ideas', content: 'First'}, {op: 'create_page', name: 'Ideas', content: 'First'}],
+    move_page: [{pageId: plan, parentId: archive}, {op: 'move_page', page: 'Alpha plan', parent: {name: 'Archive'}}],
+  });
+  const asking = ['create_database', 'create_page', 'create_property', 'delete_row', 'move_page', 'update_database', 'update_property'];
+
+  it('puts every tool on one side', () => {
+    const tools = (new AgentRunner(null as never, store) as unknown as {tools: Array<{name: string; prepare?: unknown; effect?: string}>}).tools;
+    const names = (keep: (tool: (typeof tools)[number]) => boolean) => tools.filter(keep).map((tool) => tool.name).sort();
+    expect(names((tool) => Boolean(tool.prepare))).toEqual(asking);
+    expect(names((tool) => tool.effect === 'now')).toEqual(['create_row', 'update_row', 'upload_asset']);
+    // These only read, ask, or leave a page edit to its own approval. A new tool has to be placed too.
+    expect(names((tool) => !tool.prepare && tool.effect !== 'now')).toEqual([
+      'add_blocks', 'append_to_page', 'ask_user', 'delete_block', 'describe_database', 'get_db_row', 'get_kit_values',
+      'inspect_page_structure', 'list_block_types', 'list_db_views', 'list_pages', 'read_page', 'request_edit_access',
+      'search_notes', 'set_db_cell', 'set_kit_value', 'set_page_appearance', 'update_block', 'update_block_props',
+    ]);
+  });
+
+  it.each(asking)('%s shows the change, makes it once allowed, and never otherwise', async (tool) => {
+    const [args, change] = calls()[tool];
+    const before = await library();
+    const ask = [{tool, args}];
+    const declined = await askThen(ask, undefined, {denied: true});
+    expect(declined.changes).toMatchObject([change]);
+    expect(kinds(declined.asked)).toEqual(['change_request']); // and none of the model's own words
+    expect(await library()).toBe(before);
+    // An app that can't ask, and a script, leave it alone and say so.
+    const older = await runSeq(ask, {principal: guestPrincipal()});
+    expect(older.find((e) => e.type === 'error')).toMatchObject({error: expect.stringContaining('Update OpenBook')});
+    // So does a reply in which the user has just said no.
+    await runSeq(ask, {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals(), denied: true});
+    expect(await library()).toBe(before);
+
+    const {allowed, repeat} = await askThen(ask);
+    expect(allowed.find((e) => e.type === 'changed')).toEqual({type: 'changed', applied: 1, failed: 0});
+    const after = await library();
+    expect(after).not.toBe(before);
+    expect(await repeat()).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
+    expect(await library()).toBe(after);
+  });
+
+  it('adds and edits rows without asking, unless the user has just said no', async () => {
+    const steps = [{tool: 'create_row', args: {pageId: host, name: 'Four'}}, {tool: 'update_row', args: {pageId: host, rowId: rows[0], name: 'Uno'}}];
+    const before = await library();
+    for (const no of [{denied: true}, {answering: 'approval' as const, directEditPageId: host}]) {
+      await runSeq(steps, {principal: guestPrincipal(), ...no});
+      expect(await library()).toBe(before);
+    }
+    await runSeq(steps, {principal: guestPrincipal()});
+    expect((await store.listRows(tasks)).map((row) => row.name).sort()).toEqual(['Four', 'Three', 'Two', 'Uno']);
+  });
+
+  it('runs no external tool, upload or direct edit once the user has said no', async () => {
+    const run = vi.fn(async () => 'sent');
+    const events = await runSeq([
+      {tool: 'mcp__ext__echo'}, {tool: 'upload_asset', args: {pageId: plan, mime: 'image/png', base64: 'AAAA'}}, {tool: 'request_edit_access'},
+      {tool: 'append_to_page', args: {pageId: plan, content: 'text'}},
+    ], {principal: guestPrincipal(), denied: true, externalTools: [extTool(run)], allowExternalTools: true, allowDirectEdits: true, directEditPageId: plan, pageId: plan});
+    expect(run).not.toHaveBeenCalled();
+    expect(kinds(events)).toEqual(['tool', 'tool_result', 'suggestions', 'final']);
+  });
+
+  it('asks once for several changes, and holds back what comes after them', async () => {
+    const {changes, allowed} = await askThen([
+      ...rows.map((rowId) => ({tool: 'delete_row', args: {pageId: host, rowId}})),
+      {tool: 'delete_row', args: {pageId: host, rowId: rows[0]}},
+      {tool: 'create_row', args: {pageId: host, name: 'Too early'}},
+      {tool: 'move_page', args: {pageId: plan, parentId: archive}},
+    ]);
+    expect(changes).toMatchObject([{op: 'trash_rows', rows: ['One', 'Two', 'Three']}, {op: 'move_page'}]);
+    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 4, failed: 0});
+    expect(await store.listRows(tasks)).toEqual([]);
+  });
+
+  it.each<[string, string, () => Promise<unknown>]>([
+    ['a row it would trash was edited', 'delete_row', () => store.updateRow(tasks, rows[0], {properties: {state: 'o1'}})],
+    ['a row it would trash is gone', 'delete_row', () => store.deletePage(rows[0])],
+    ['the database was renamed', 'create_property', () => store.updateDatabase(tasks, {name: 'Chores'})],
+    ['the database is in the trash', 'create_property', () => store.deletePage(host)],
+    ['the column was changed', 'update_property', () => store.updateDatabase(tasks, {schema: {properties: [{...properties[0], name: 'Status'}], views: []}})],
+    ['the page was moved', 'move_page', () => store.movePage(plan, host, [plan])],
+    ['its new parent is gone', 'move_page', () => store.deletePage(archive)],
+  ])('changes nothing at all when %s', async (_, tool, meanwhile) => {
+    let before = '';
+    const {allowed} = await askThen(
+      [{tool: 'create_page', args: {title: 'Ideas'}}, {tool, args: calls()[tool][0]}],
+      async () => { await meanwhile(); before = await library(); },
+    );
+    expect(allowed).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
+    expect(await library()).toBe(before);
+  });
+
+  it('takes the answer only from the person it asked', async () => {
+    const before = await library();
+    const {allowed} = await askThen([{tool: 'move_page', args: calls().move_page[0]}], undefined, {principal: principal('someone')});
+    expect(allowed).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
+    expect(await library()).toBe(before);
+  });
+
+  it('asks again for a later change', async () => {
+    const steps = [{tool: 'delete_row', args: {pageId: host, rowId: rows[0]}}];
+    const {allowed} = await askThen([...steps, {tool: 'list_pages'}]);
+    expect(kinds(allowed)).toContain('changed');
+    const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+    expect(kinds(await runSeq([{tool: 'delete_row', args: {pageId: host, rowId: rows[1]}}], opts))).toEqual(['change_request']);
+    expect(await store.listRows(tasks)).toHaveLength(2);
   });
 });
 
