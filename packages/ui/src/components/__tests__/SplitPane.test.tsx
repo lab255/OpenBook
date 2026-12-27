@@ -107,6 +107,13 @@ it.each([
   expect(nav.closeSplit).not.toHaveBeenCalled();
 });
 
+it.each([{isComposing: true}, {isComposing: false, keyCode: 229}])('leaves Escape to an input method (%o)', (how) => {
+  screenIs(true);
+  render(<SplitPane />);
+  fireEvent.keyDown(document.querySelector('[data-split-pane]')!, {key: 'Escape', ...how});
+  expect(nav.closeSplit).not.toHaveBeenCalled();
+});
+
 it('leaves a text field on the first Escape and closes on the second', async () => {
   screenIs(true);
   body.value = <input aria-label="Name" defaultValue="Recipes" />;

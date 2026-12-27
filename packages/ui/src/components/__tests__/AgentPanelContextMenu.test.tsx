@@ -66,14 +66,27 @@ const interview = async () => {
   return screen.findByRole('button', {name: 'First'});
 };
 
-it('closes on Escape in the message box, and keeps the draft and the answers', async () => {
+it.each([
+  ['during composition', {isComposing: true}],
+  ['just after it, as WebKit sends it', {isComposing: false, keyCode: 229}],
+])('leaves Enter and Escape to the input method %s', async (_, how) => {
+  await interview();
+  agentChat.mockClear();
+  fireEvent.change(messageBox(), {target: {value: 'にほん'}});
+  for (const field of [messageBox(), screen.getByRole('textbox', {name: 'Which one?'})]) {
+    for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, {key, ...how})).toBe(true); // not prevented
+  }
+  expect(agentChat).not.toHaveBeenCalled();
+  expect(closeSplit).not.toHaveBeenCalled();
+  expect(messageBox()).toHaveProperty('value', 'にほん');
+});
+
+it.each(['Ask anything…', 'Which one?'])('closes on Escape in “%s”, and keeps the draft and the answers', async (name) => {
   fireEvent.click(await interview());
   fireEvent.change(screen.getByRole('textbox', {name: 'Which one?'}), {target: {value: 'Neither'}});
   fireEvent.change(messageBox(), {target: {value: 'Not sent yet'}});
   expect(document.querySelector('[data-unsent]')).toBeNull(); // or a narrow pane would stay open
-  fireEvent.keyDown(messageBox(), {key: 'Escape', isComposing: true});
-  expect(closeSplit).not.toHaveBeenCalled(); // that one belongs to the input method
-  fireEvent.keyDown(messageBox(), {key: 'Escape'});
+  fireEvent.keyDown(screen.getByRole('textbox', {name}), {key: 'Escape'});
   expect(closeSplit).toHaveBeenCalledTimes(1);
 
   cleanup();

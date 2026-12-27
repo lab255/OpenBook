@@ -21,6 +21,7 @@ import {useHud, useNavigation, useTranslation} from '@/providers';
 import {HOME_PAGE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {setReviewTarget} from '@/lib/reviewPane';
 import {agentConversation, type InterviewDraft} from '@/lib/agentConversation';
+import {isComposing} from '@/lib/composing';
 import {lastSelection} from '@/lib/selection';
 import {copyText} from '@/lib/pageActions';
 import {cn} from '@/lib/utils';
@@ -378,6 +379,7 @@ export function AgentPanel() {
                 resolved={item.resolved}
                 disabled={busy}
                 onSubmit={(answers) => chat.submitInterview(i, answers)}
+                onClose={close}
               />
             );
           }
@@ -433,10 +435,11 @@ export function AgentPanel() {
           value={draft}
           onChange={(e) => chat.setDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposing(e.nativeEvent)) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               send();
-            } else if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+            } else if (e.key === 'Escape') {
               // Nothing is lost: the draft and any answers are here on reopening.
               close();
             }
@@ -585,6 +588,7 @@ function InterviewCard({
   resolved,
   disabled,
   onSubmit,
+  onClose,
 }: {
   title?: string;
   steps: InterviewStep[];
@@ -593,6 +597,7 @@ function InterviewCard({
   resolved?: boolean;
   disabled?: boolean;
   onSubmit: (answers: Array<{question: string; answer: string}>) => void;
+  onClose: () => void;
 }) {
   const {t} = useTranslation();
 
@@ -668,6 +673,7 @@ function InterviewCard({
           rows={2}
           value={texts[step.id] ?? ''}
           onChange={(e) => onDraft((d) => ({texts: {...d.texts, [step.id]: e.target.value}}))}
+          onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e.nativeEvent)) onClose(); }}
           placeholder={t('agent.interviewPlaceholder')}
           aria-label={step.question}
           className={cn(inputVariants(), '!h-auto min-h-control-md resize-none')}

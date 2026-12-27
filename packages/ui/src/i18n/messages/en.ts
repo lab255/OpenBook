@@ -1220,7 +1220,7 @@ export const en = {
     permissionKeepReview: __OB_SAFE_EXPORT_VIEWER__ ? 'Keep reviewing' : 'Don\'t allow',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {permissionHintElsewhere: string; permissionNoPage: string; permissionPage: string; pageUnavailable: string} : {
       permissionHintElsewhere: 'The assistant is asking to edit a page for you, skipping the review step.',
-      permissionNoPage: 'Open the page you want changed, then ask again.',
+      permissionNoPage: 'Nothing was changed. Open the page you want changed, then ask again.',
       permissionPage: 'For “{page}”, not the page you have open.',
       pageUnavailable: 'The page this was about is gone or can’t be edited any more. Nothing was changed.',
     }),

@@ -1265,7 +1265,7 @@ export const zh: PartialMessages = {
       permissionAllow: '允许直接编辑',
       permissionKeepReview: '不允许',
       permissionHintElsewhere: '助手请求跳过审阅，直接为你编辑一个页面。',
-      permissionNoPage: '请打开要更改的页面，然后再次提出请求。',
+      permissionNoPage: '未做任何更改。请打开要更改的页面，然后再次提出请求。',
       permissionPage: '此请求针对“{page}”，而不是当前打开的页面。',
       pageUnavailable: '相关页面已不存在或无法再编辑。未做任何更改。',
       permissionAllowed: '✓ 在你关闭助手之前，允许直接编辑“{page}”。',

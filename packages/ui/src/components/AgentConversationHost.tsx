@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {useData} from '@/data';
 import {agentConversation} from '@/lib/agentConversation';
-import {isSignedOut, watchPerson} from '@/lib/person';
+import {isSignedOut, present, watchPerson} from '@/lib/person';
 import {useOptionalAccount} from '@/providers';
 
 /** Clears the assistant's conversation, and stops its reply, when the person signs out or
@@ -10,7 +10,10 @@ import {useOptionalAccount} from '@/providers';
  *  person, so it changes nothing. */
 export function AgentConversationHost() {
   const client = useData();
-  const accountId = useOptionalAccount()?.activeAccountId ?? null;
+  const account = useOptionalAccount();
+  const accountId = account?.activeAccountId ?? null;
+  const subject = useRef<string | null>(null);
+  subject.current = account?.accounts.find((a) => a.id === accountId)?.subject ?? null;
 
   const lastAccount = useRef(accountId);
   useEffect(() => {
@@ -20,8 +23,9 @@ export function AgentConversationHost() {
       const signedIn = signedOut && !isSignedOut();
       signedOut = isSignedOut();
       if (changed) chat.clear();
-      // With an account already here, this is only its identity arriving as the app opens.
-      else if (signedIn && !lastAccount.current) chat.signedIn();
+      // The identity of the account already here only arrives late, as the app opens. Any
+      // other is someone signing in, which reaches the account itself a moment later.
+      else if (signedIn && present() !== subject.current) chat.signedIn();
     });
     return () => {
       unwatch();

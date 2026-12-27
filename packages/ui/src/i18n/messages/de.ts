@@ -1269,7 +1269,7 @@ export const de: PartialMessages = {
       permissionAllow: 'Erlauben',
       permissionKeepReview: 'Nicht erlauben',
       permissionHintElsewhere: 'Der Assistent bittet um Erlaubnis, eine Seite ohne deine Überprüfung zu bearbeiten.',
-      permissionNoPage: 'Öffne die Seite, die geändert werden soll, und frag noch einmal.',
+      permissionNoPage: 'Es wurde nichts geändert. Öffne die Seite, die geändert werden soll, und frag noch einmal.',
       permissionPage: 'Für „{page}“, nicht für die geöffnete Seite.',
       pageUnavailable: 'Die Seite, um die es ging, gibt es nicht mehr oder sie kann nicht mehr bearbeitet werden. Es wurde nichts geändert.',
       permissionAllowed: '✓ Direkte Bearbeitung von „{page}“ erlaubt, bis du den Assistenten schließt.',

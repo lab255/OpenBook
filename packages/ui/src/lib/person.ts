@@ -2,7 +2,8 @@
  *  back is the same person, away for a moment; only AccountProvider knows a real sign-out. */
 import {decodeIdentity, getIdentityCredential, onIdentityChange} from '@book.dev/sdk';
 
-const present = (): string | null => {
+/** The identity the data client presents right now, as `issuer#subject`. */
+export const present = (): string | null => {
   const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
   return claims ? `${claims.iss}#${claims.sub}` : null;
 };

@@ -9,7 +9,7 @@ interface Reply {
   options: AgentChatOptions;
 }
 
-const world = vi.hoisted(() => ({client: null as unknown, accountId: null as string | null, page: 'page-1'}));
+const world = vi.hoisted(() => ({client: null as unknown, accountId: null as string | null, subject: null as string | null, page: 'page-1'}));
 
 vi.mock('@/data', () => ({useData: () => world.client}));
 vi.mock('@/providers', async () => {
@@ -17,7 +17,10 @@ vi.mock('@/providers', async () => {
   return {
     useHud: () => ({setHud: vi.fn()}),
     useNavigation: () => ({closeSplit: vi.fn(), openInSplit: vi.fn(), primaryPageId: world.page, pageLabel: (id: string) => `Title of ${id}`}),
-    useOptionalAccount: () => ({activeAccountId: world.accountId}),
+    useOptionalAccount: () => ({
+      activeAccountId: world.accountId,
+      accounts: world.accountId ? [{id: world.accountId, subject: world.subject}] : [],
+    }),
     useTranslation: () => ({t}),
   };
 });
@@ -71,6 +74,7 @@ beforeEach(() => {
   replies = [];
   world.client = library();
   world.accountId = null;
+  world.subject = null;
   world.page = 'page-1';
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', {configurable: true, value: vi.fn()});
 });
@@ -278,10 +282,28 @@ it.each([
 
 it('leaves a reply alone when the identity of an account already here arrives', async () => {
   world.accountId = 'one';
+  world.subject = 'https://account.test#ada';
   await start();
   ask('Hello');
   act(() => setIdentityToken(jws('ada')));
   expect(lastOptions().signal!.aborted).toBe(false);
+});
+
+it.each([
+  ['someone else’s', 'https://account.test#ada'],
+  ['the first one we see for the account', null],
+])('stops a reply and its edits when the identity that arrives is %s', async (_, subject) => {
+  let land: (result: unknown) => void = () => {};
+  apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+  world.accountId = 'one';
+  world.subject = subject;
+  await start();
+  await approve('Fix both');
+  emit({type: 'apply', proposals: [edit('a', 'page-1'), edit('b', 'page-1')]} as never);
+  act(() => setIdentityToken(jws('bea'))); // the account itself has not switched yet
+  await act(async () => land({applied: 1, failed: []}));
+  expect(lastOptions().signal!.aborted).toBe(true);
+  expect(apply).toHaveBeenCalledTimes(1);
 });
 
 it('clears when an account without an identity signs out', async () => {
@@ -381,7 +403,7 @@ it('allows nothing when an older server names no page', async () => {
   await finish();
   allow();
   expect(replies).toHaveLength(1);
-  expect(document.querySelector('[data-agent-permission]')!.textContent).toMatch(/Open the page you want changed, then ask again\.$/);
+  expect(document.querySelector('[data-agent-permission]')!.textContent).toMatch(/Nothing was changed\. Open the page you want changed, then ask again\.$/);
 });
 
 it('ends both permissions with New chat', async () => {
