@@ -49,7 +49,8 @@ export const ASSISTANT_STATE_ON_MENU = 'hidden pointer-coarse:@max-[37rem]/page-
 export const ASSISTANT_DOT_ON_MENU = 'hidden pointer-coarse:@max-[37rem]/page-header:block @max-lg/page-header:block';
 /** On the icon's corner, wherever the button's size puts it. */
 export const ASSISTANT_DOT = {
-  base: 'pointer-events-none absolute left-1/2 top-1/2 size-2 translate-x-1 -translate-y-2.5 rounded-full ring-2 ring-background',
+  row: 'ml-2 size-2 shrink-0 rounded-full',
+  corner: 'pointer-events-none absolute left-1/2 top-1/2 size-2 translate-x-1 -translate-y-2.5 rounded-full ring-2 ring-background',
   running: 'bg-muted-foreground',
   finished: 'bg-primary',
   // The text orange is brown on white, and has to outshine the blue.

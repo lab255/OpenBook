@@ -1252,7 +1252,8 @@ export const de: PartialMessages = {
   },
   agent: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      stateRunning: 'Assistent, arbeitet an einer Antwort', stateFinished: 'Assistent, Antwort fertig', stateApproval: 'Assistent, braucht deine Freigabe',
+      stateRunning: 'Assistent arbeitet', stateFinished: 'Assistent hat geantwortet', stateApproval: 'Assistent braucht deine Freigabe',
+      rowRunning: 'Arbeitet', rowFinished: 'Hat geantwortet', rowApproval: 'Freigabe nötig',
       reasoning: 'Gedankengang',
       suggestionsTitle: 'Vorschläge: {count}',
       suggestionsHint: 'Der Assistent schlägt diese Änderungen vor. Unter „Überprüfen“ kannst du sie einzeln annehmen oder ablehnen.',

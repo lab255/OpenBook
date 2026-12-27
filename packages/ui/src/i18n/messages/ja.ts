@@ -1251,7 +1251,8 @@ export const ja: PartialMessages = {
   },
   agent: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      stateRunning: 'アシスタント、回答を作成中', stateFinished: 'アシスタント、回答が完了', stateApproval: 'アシスタント、承認が必要です',
+      stateRunning: 'アシスタントが作業中です', stateFinished: 'アシスタントが回答しました', stateApproval: 'アシスタントが承認を待っています',
+      rowRunning: '作業中', rowFinished: '回答あり', rowApproval: '承認待ち',
       reasoning: '思考過程',
       suggestionsTitle: '提案 {count} 件',
       suggestionsHint: 'アシスタントが変更を提案しました。「レビュー」で個別に承認または却下できます。',

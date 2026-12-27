@@ -49,6 +49,7 @@ import {setPageCustomiseTarget} from '@/lib/pageCustomise';
 import {setReviewTarget} from '@/lib/reviewPane';
 import {setHistoryTarget} from '@/lib/historyPane';
 import {requestShareDialog} from '@/lib/shareDialog';
+import {AssistantDot} from '@/components/AssistantButton';
 import type {Assistant} from '@/components/useAssistant';
 import {useSharingCapability} from '@/components/ShareDialog';
 import type {TKey} from '@/i18n';
@@ -181,7 +182,7 @@ export function PageMenuItems({
   /** The page header has folded its own buttons into this menu. */
   folded?: {onForward?: () => void};
   /** The page header has no room for the assistant's button. */
-  assistant?: Pick<Assistant, 'label' | 'toggle'> | null;
+  assistant?: Pick<Assistant, 'action' | 'activity' | 'state' | 'toggle'> | null;
 }) {
   const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
@@ -281,7 +282,13 @@ export function PageMenuItems({
       {assistant && (
         <C.Item onSelectAfterClose={assistant.toggle}>
           <Bot className="mr-2 h-4 w-4" />
-          {assistant.label}
+          {assistant.action}
+          {assistant.state && (
+            <C.Shortcut>
+              {assistant.state}
+              <AssistantDot activity={assistant.activity} inRow />
+            </C.Shortcut>
+          )}
         </C.Item>
       )}
       {assistant && !folded && <C.Separator />}

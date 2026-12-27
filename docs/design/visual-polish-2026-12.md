@@ -36,7 +36,7 @@
 - The assistant's button sits left of Split view. It is there only when the server answers this person and an engine is chosen, so a signed-out visitor never sees it.
   - While the panel is closed, a dot on the button shows a reply in progress (grey), one finished and not yet seen (blue) or an approval waiting (orange). An approval outranks the rest and stays until it is answered. The dot never moves. The button's name and tooltip say the same in words, and a screen reader hears of an approval once.
   - Open, the button is filled and takes Split view's place, since both would close the pane.
-  - It leaves for the top of "…" first, below 32rem with a mouse and 37rem on touch, so the title loses no room. The dot and the words are then on "…".
+  - It leaves for the top of "…" first, below 32rem with a mouse and 37rem on touch, so the title loses no room. The dot and the words are then on "…", and at the right of its "Ask the assistant" row.
   - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.

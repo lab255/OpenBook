@@ -26,9 +26,15 @@ export function AiBridgeHost() {
     let cancelled = false;
     readyRef.current = false;
     const probe = async (): Promise<void> => {
-      // Asked through the assistant, so that the page header knows too.
-      const status = await agentConversation(client).loadEngine();
-      if (!cancelled) readyRef.current = !!status?.ready;
+      try {
+        const asked = client.aiStatus();
+        // The page header's assistant uses the same answer. Trouble there must not reach pages.
+        agentConversation(client).loadEngine(asked).catch(console.error);
+        const status = await asked;
+        if (!cancelled) readyRef.current = status.ready;
+      } catch {
+        if (!cancelled) readyRef.current = false;
+      }
       if (!cancelled) setAiBridge(bridge);
     };
     void probe();

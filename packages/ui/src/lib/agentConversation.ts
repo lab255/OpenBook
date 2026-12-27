@@ -150,6 +150,8 @@ export class AgentConversation {
   private panelOpen = false;
   /** The person chose an engine here, so Settings no longer decides it. */
   private picked = false;
+  /** The person the engine was last heard about for. */
+  private answered: object | null = null;
   /** Sticky once ANY external (mcp__*) tool has actually run this conversation — so
    *  taint (edits routed through review) persists across turns, not just the run
    *  that made the external call. Re-sent to the server each turn. */
@@ -181,17 +183,20 @@ export class AgentConversation {
     this.set({thread: update(this.state.thread)});
   }
 
-  /** Whether an engine is ready, and the defaults from Settings → AI. */
-  loadEngine = async (): Promise<AiStatus | null> => {
+  /** Whether an engine is ready, and the defaults from Settings → AI. A check that fails,
+   *  as when offline, changes nothing this person was already told. */
+  loadEngine = async (asked: Promise<AiStatus> = this.client.aiStatus()): Promise<void> => {
     const {person} = this;
-    const status = await this.client.aiStatus().catch(() => null);
-    if (person !== this.person) return status;
+    const status = await asked.catch(() => null);
+    if (person !== this.person) return;
     if (status) this.applyStatus(status);
-    else this.set({engineReady: false});
-    return status;
+    else if (this.answered !== person) this.set({engineReady: false});
   };
 
   applyStatus({ready, config}: AiStatus): void {
+    this.answered = this.person;
+    // Every server sends one, but whatever else reads the status must survive a bad answer.
+    if (!config) return this.set({engineReady: ready});
     this.set({
       engineReady: ready,
       config,

@@ -34,7 +34,7 @@ function HeaderMenuItems({pageId, isFolded, forward, assistant, trigger}: FoldPr
       menu="dropdown"
       folded={folded ? {onForward: forward && canGoForward ? goForward : undefined} : undefined}
       assistant={assistantFolded && assistant ? {
-        label: assistant.label,
+        ...assistant,
         toggle: () => {
           // Where focus goes back to when the panel closes.
           trigger.current?.focus({preventScroll: true});

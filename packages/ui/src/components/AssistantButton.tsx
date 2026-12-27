@@ -8,9 +8,9 @@ import {useNavigation} from '@/providers';
 import {ASSISTANT_DOT, ASSISTANT_FOLDS, HEADER_FOLDS_ON_TOUCH} from '@/screens/page-app-classes';
 
 /** Says in colour what the button's name says in words. */
-export function AssistantDot({activity, className}: {activity: AgentActivity; className?: string}) {
+export function AssistantDot({activity, inRow, className}: {activity: AgentActivity; inRow?: boolean; className?: string}) {
   if (activity === 'idle') return null;
-  return <span aria-hidden data-assistant-dot={activity} className={cn(ASSISTANT_DOT.base, ASSISTANT_DOT[activity], className)} />;
+  return <span aria-hidden data-assistant-dot={activity} className={cn(inRow ? ASSISTANT_DOT.row : ASSISTANT_DOT.corner, ASSISTANT_DOT[activity], className)} />;
 }
 
 /** Opens and closes the assistant from the page header. */
