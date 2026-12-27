@@ -276,6 +276,24 @@ it('keeps the chosen engine, and otherwise follows Settings', async () => {
   expect(replies[0].options.model).toBe('my-pick');
 });
 
+it('keeps what it knows of the engine when a later check fails', async () => {
+  const status = vi.mocked((world.client as DataClient).aiStatus);
+  const notReady = () => document.querySelector('[data-agent-not-ready]');
+  const check = () => act(async () => { await agentConversation(world.client as DataClient).loadEngine(); });
+  status.mockRejectedValue(new TypeError('Failed to fetch'));
+  await start();
+  expect(notReady()).toBeTruthy(); // never answered yet
+  status.mockResolvedValue({ready: true, config: {provider: 'claude'}} as never);
+  await check();
+  expect(notReady()).toBeNull();
+  status.mockRejectedValue(new TypeError('Failed to fetch'));
+  await check();
+  expect(notReady()).toBeNull();
+  status.mockResolvedValue({ready: false, config: {provider: 'claude'}} as never);
+  await check();
+  expect(notReady()).toBeTruthy();
+});
+
 it('leaves the engine to the server until the settings have loaded', async () => {
   vi.mocked((world.client as DataClient).aiStatus).mockReturnValue(new Promise(() => {}));
   await start();

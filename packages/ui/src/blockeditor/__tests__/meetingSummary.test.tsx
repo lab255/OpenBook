@@ -5,6 +5,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {setAiBridge} from '@/lib/aiBridge';
 import {setLocale, t} from '@/i18n';
 import {AiBridgeHost} from '@/components/AiBridgeHost';
+import {AgentConversation} from '@/lib/agentConversation';
 import {DataProvider} from '@/data';
 import type {DataClient} from '@book.dev/sdk';
 import {MeetingBlockView} from '../MeetingBlockView';
@@ -143,8 +144,11 @@ describe('MEET-6 meeting summary', () => {
     await act(async () => { token('Late'); finish('Late result'); });
     expect(blockProp(block, 'summary')).toBe('Old summary');
   });
-  it('publishes async readiness and forwards generation and cancellation through the host', async () => {
-    const client = {aiStatus: vi.fn(async () => ({ready: true})), aiGenerate: generate} as unknown as DataClient;
+  it.each([
+    ['through the host', {ready: true, config: {provider: 'mock'}}],
+    ['when the status has no config', {ready: true}],
+  ])('publishes async readiness and forwards generation and cancellation %s', async (_, status) => {
+    const client = {aiStatus: vi.fn(async () => status), aiGenerate: generate} as unknown as DataClient;
     generate.mockResolvedValue('Host summary');
     render(<DataProvider client={client}><AiBridgeHost /></DataProvider>);
     const {block} = harness();
@@ -153,6 +157,18 @@ describe('MEET-6 meeting summary', () => {
     expect(generate).toHaveBeenCalledWith(expect.stringContaining(transcript[0].text), expect.any(Function), {signal: expect.any(AbortSignal)});
     expect(blockProp(block, 'summary')).toBe('');
     expect(blocksToMarkdown(docToJSON(block.doc!))).toContain('Host summary');
+  });
+  it('stays available when the assistant cannot use the status', async () => {
+    const trouble = vi.spyOn(AgentConversation.prototype, 'applyStatus').mockImplementation(() => { throw new Error('bad status'); });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = {aiStatus: async () => ({ready: true, config: {provider: 'mock'}}), aiGenerate: generate} as unknown as DataClient;
+    render(<DataProvider client={client}><AiBridgeHost /></DataProvider>);
+    harness();
+    await act(async () => {});
+    expect(trouble).toHaveBeenCalled();
+    expect((screen.getByRole('button', {name: 'Generate summary'}) as HTMLButtonElement).disabled).toBe(false);
+    trouble.mockRestore();
+    logged.mockRestore();
   });
   it('disables generation for a local client whose AI status is unavailable', async () => {
     const client = {aiStatus: vi.fn(async () => ({ready: false, config: {provider: 'off'}})), aiGenerate: generate} as unknown as DataClient;

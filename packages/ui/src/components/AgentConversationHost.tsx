@@ -1,15 +1,18 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useSyncExternalStore} from 'react';
 import {useData} from '@/data';
 import {agentConversation} from '@/lib/agentConversation';
 import {beforeSignOut, isSignedOut, present, watchPerson} from '@/lib/person';
-import {useOptionalAccount} from '@/providers';
+import {useOptionalAccount, useTranslation} from '@/providers';
 
 /** Clears the assistant's conversation, and stops its reply, when the person signs out or
  *  switches account, or the library changes. Signing in keeps the text, but nothing allowed
- *  or started before it. Renders nothing. A lapsed sign-in that comes back is the same
- *  person, so it changes nothing. */
+ *  or started before it. A lapsed sign-in that comes back is the same
+ *  person, so it changes nothing. Also tells a screen reader, once, when the assistant needs
+ *  an approval; the header's button can be hidden. */
 export function AgentConversationHost() {
   const client = useData();
+  const {t} = useTranslation();
+  const chat = agentConversation(client);
   const account = useOptionalAccount();
   const accountId = account?.activeAccountId ?? null;
   const subject = useRef<string | null>(null);
@@ -47,7 +50,14 @@ export function AgentConversationHost() {
     else agentConversation(client).signedIn();
   }, [accountId, client]);
 
-  return null;
+  // Whether there is an assistant depends on who is asking. AiBridgeHost asks the first time.
+  const session = useSyncExternalStore(chat.subscribe, () => chat.getState().session, () => 0);
+  useEffect(() => {
+    if (session > 0) void chat.loadEngine();
+  }, [chat, session]);
+
+  const approval = useSyncExternalStore(chat.subscribe, () => chat.getActivity() === 'approval', () => false);
+  return <span role="status" data-agent-announcement className="sr-only">{approval && t('agent.stateApproval')}</span>;
 }
 
 export default AgentConversationHost;

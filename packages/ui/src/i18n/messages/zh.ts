@@ -1248,6 +1248,8 @@ export const zh: PartialMessages = {
   },
   agent: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      stateRunning: '助手正在处理', stateFinished: '助手已回复', stateApproval: '助手需要你的批准',
+      rowRunning: '处理中', rowFinished: '已回复', rowApproval: '待批准',
       reasoning: '推理过程',
       suggestionsTitle: '提出了 {count} 条建议',
       suggestionsHint: '助手提出了这些更改。打开“审阅”可逐条接受或拒绝。',

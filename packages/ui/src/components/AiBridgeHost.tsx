@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 import type {AgentProposal, StoredSuggestion} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {agentConversation} from '@/lib/agentConversation';
 import {applyProposal, setAiBridge, suggestionToProposal, type AiBridgeImpl, type ProposalApplyResult} from '@/lib/aiBridge';
 
 /**
@@ -26,7 +27,10 @@ export function AiBridgeHost() {
     readyRef.current = false;
     const probe = async (): Promise<void> => {
       try {
-        const status = await client.aiStatus();
+        const asked = client.aiStatus();
+        // The page header's assistant uses the same answer. Trouble there must not reach pages.
+        agentConversation(client).loadEngine(asked).catch(console.error);
+        const status = await asked;
         if (!cancelled) readyRef.current = status.ready;
       } catch {
         if (!cancelled) readyRef.current = false;

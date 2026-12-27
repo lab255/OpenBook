@@ -42,6 +42,20 @@ export const HEADER_FOLDS = 'pointer-coarse:@max-lg/header:hidden @max-[27rem]/p
  *  the bar's own container, Chromium keeps the old one while the window is resized. */
 export const HEADER_TITLE_ROOM = '[--title-max:200px] pointer-coarse:@max-lg/header:[--title-max:none] @max-[27rem]/page-header:[--title-max:none]';
 export const HEADER_TITLE = 'max-w-(--title-max)';
+/** The assistant's button leaves first, while the title still has all of its 200px. Its dot
+ *  and its state are then on "…". Open, it takes the split button's place and stays. */
+export const ASSISTANT_FOLDS = 'pointer-coarse:@max-[37rem]/page-header:hidden @max-lg/page-header:hidden';
+export const ASSISTANT_STATE_ON_MENU = 'hidden pointer-coarse:@max-[37rem]/page-header:block pointer-coarse:@max-[37rem]/page-header:sr-only @max-lg/page-header:block @max-lg/page-header:sr-only';
+export const ASSISTANT_DOT_ON_MENU = 'hidden pointer-coarse:@max-[37rem]/page-header:block @max-lg/page-header:block';
+/** On the icon's corner, wherever the button's size puts it. */
+export const ASSISTANT_DOT = {
+  row: 'ml-2 size-2 shrink-0 rounded-full',
+  corner: 'pointer-events-none absolute left-1/2 top-1/2 size-2 translate-x-1 -translate-y-2.5 rounded-full ring-2 ring-background',
+  running: 'bg-muted-foreground',
+  finished: 'bg-primary',
+  // The text orange is brown on white, and has to outshine the blue.
+  approval: 'bg-[hsl(24_95%_46%)] dark:bg-[var(--obe-fg-orange)]',
+};
 export const PUBLISHED_SHARE_ICON = 'hidden @max-lg/header:block';
 
 /** The rows that replace a menu's contents fade in. */

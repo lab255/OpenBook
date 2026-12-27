@@ -93,7 +93,7 @@ export function AgentPanel() {
   useEffect(() => void chat.loadEngine(), [chat, session]);
 
   // What the person allowed lasts until they close the panel.
-  useEffect(() => () => chat.endPermissions(), [chat]);
+  useEffect(() => chat.opened(), [chat]);
 
   // Come back to where the thread was left.
   const lastTop = useRef(0);

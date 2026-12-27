@@ -9,6 +9,7 @@ import {
   type AiConfig,
   type AiEffort,
   type AiProvider,
+  type AiStatus,
   type DataClient,
   type InterviewStep,
   type StoredSuggestion,
@@ -54,6 +55,12 @@ export type ThreadItem =
   | {kind: 'applied'; text: string}
   | {kind: 'error'; text: string};
 
+/** What the assistant is doing, for someone who can't see its panel. */
+export type AgentActivity = 'idle' | 'running' | 'finished' | 'approval';
+
+/** Whether an entry waits for the person to allow something. An interview waits for answers. */
+const needsApproval = (item: ThreadItem): boolean => 'asked' in item && item.kind !== 'interview' && !item.resolved;
+
 /** Clear the `streaming` flag on any in-progress assistant/reasoning items. */
 const settle = (items: ThreadItem[]): ThreadItem[] =>
   items.map((it) => ((it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming ? {...it, streaming: false} : it));
@@ -91,6 +98,8 @@ export interface AgentConversationState {
   busy: boolean;
   /** Published with the busy → idle transition, even while the panel is closed. */
   outcome: 'finished' | 'failed' | 'stopped' | null;
+  /** A reply finished or failed while the panel was closed, and hasn't been looked at. */
+  unseen: boolean;
   /** Pages where the person let the agent apply changes directly, until the panel closes. */
   directPages: string[];
   /** The person let the agent use external tools, until the panel closes. */
@@ -110,6 +119,7 @@ const EMPTY: AgentConversationState = {
   draft: '',
   busy: false,
   outcome: null,
+  unseen: false,
   directPages: [],
   externalTools: false,
   engineReady: true,
@@ -143,8 +153,11 @@ export class AgentConversation {
   private run: Run | null = null;
   private chat = {};
   private person = {};
+  private panelOpen = false;
   /** The person chose an engine here, so Settings no longer decides it. */
   private picked = false;
+  /** The person the engine was last heard about for. */
+  private answered: object | null = null;
   /** Sticky once ANY external (mcp__*) tool has actually run this conversation — so
    *  taint (edits routed through review) persists across turns, not just the run
    *  that made the external call. Re-sent to the server each turn. */
@@ -159,6 +172,14 @@ export class AgentConversation {
 
   getState = (): AgentConversationState => this.state;
 
+  /** Someone who may ask it, and an engine chosen in Settings. */
+  isAvailable = (): boolean => !!this.state.config && this.state.config.provider !== 'off';
+
+  getActivity = (): AgentActivity => {
+    const {thread, busy, unseen} = this.state;
+    return thread.some(needsApproval) ? 'approval' : busy ? 'running' : unseen ? 'finished' : 'idle';
+  };
+
   private set(change: Partial<AgentConversationState>): void {
     this.state = {...this.state, ...change};
     this.listeners.forEach((listener) => listener());
@@ -168,15 +189,22 @@ export class AgentConversation {
     this.set({thread: update(this.state.thread)});
   }
 
-  /** Whether an engine is ready, and the defaults from Settings → AI. */
-  loadEngine = async (): Promise<void> => {
+  /** Whether an engine is ready, and the defaults from Settings → AI. A check that fails,
+   *  as when offline, changes nothing this person was already told. */
+  loadEngine = async (asked: Promise<AiStatus> = this.client.aiStatus()): Promise<void> => {
     const {person} = this;
-    const status = await this.client.aiStatus().catch(() => null);
+    const status = await asked.catch(() => null);
     if (person !== this.person) return;
-    if (!status) return this.set({engineReady: false});
-    const {config} = status;
+    if (status) this.applyStatus(status);
+    else if (this.answered !== person) this.set({engineReady: false});
+  };
+
+  applyStatus({ready, config}: AiStatus): void {
+    this.answered = this.person;
+    // Every server sends one, but whatever else reads the status must survive a bad answer.
+    if (!config) return this.set({engineReady: ready});
     this.set({
-      engineReady: status.ready,
+      engineReady: ready,
       config,
       ...(!this.picked && {
         provider: config.provider,
@@ -185,7 +213,7 @@ export class AgentConversation {
         thinking: config.thinking ?? this.state.thinking,
       }),
     });
-  };
+  }
 
   pickEngine(change: Partial<Pick<AgentConversationState, 'provider' | 'model' | 'effort' | 'thinking'>>): void {
     this.picked = true;
@@ -207,7 +235,8 @@ export class AgentConversation {
       item.kind === 'tool' && item.running ? {...item, running: false} : item);
     if (failure === undefined || run.started) thread.push({kind: 'assistant', text: t('agent.stopped')});
     if (failure !== undefined) thread.push({kind: 'error', text: t('agent.error', {error: failure})});
-    this.set({busy: false, outcome: failure === undefined ? 'stopped' : 'failed', thread});
+    const failed = failure !== undefined;
+    this.set({busy: false, outcome: failed ? 'failed' : 'stopped', unseen: failed && !this.panelOpen, thread});
   }
 
   /** New chat: keeps the typed message and the chosen engine. */
@@ -234,6 +263,16 @@ export class AgentConversation {
     this.reset();
     this.set({...EMPTY, session: this.state.session + 1});
   }
+
+  /** The panel is on screen, until the returned function is called. */
+  opened = (): (() => void) => {
+    this.panelOpen = true;
+    if (this.state.unseen) this.set({unseen: false});
+    return () => {
+      this.panelOpen = false;
+      this.endPermissions();
+    };
+  };
 
   /** The panel closed: what the person allowed ends with it. A reply already running keeps
    *  what it started with. */
@@ -283,7 +322,7 @@ export class AgentConversation {
         await Promise.allSettled(run.edits);
         if (this.run !== run) return;
         this.run = null;
-        this.set({busy: false, outcome: run.failed ? 'failed' : 'finished'});
+        this.set({busy: false, outcome: run.failed ? 'failed' : 'finished', unseen: !this.panelOpen});
       });
   }
 

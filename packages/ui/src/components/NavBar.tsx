@@ -3,6 +3,7 @@ import SideNavToggle from '@/components/SideNavToggle';
 import BreadcrumbCluster from '@/components/BreadcrumbCluster';
 import PageActionsCluster from '@/components/PageActionsCluster';
 import WindowActionsCluster from '@/components/WindowActionsCluster';
+import {useAssistant} from '@/components/useAssistant';
 import {useNavigation} from '@/providers';
 import {HEADER_ACTIONS_WAITING, PAGE_HEADER_BAR} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
@@ -13,6 +14,7 @@ export default function NavBar() {
   // breadcrumb nav bar on every platform, acting on the *primary* pane; the
   // split view's right pane carries its own cluster (see SplitPane).
   const {inWindowTabs, panes, currentPageId} = useNavigation();
+  const assistant = useAssistant();
   const primaryPageId = panes[0]?.pageId ?? currentPageId;
   return (
     <nav className={cn('sticky top-0 z-overlay flex h-12 items-center justify-between gap-2 border-b border-border bg-background/80 px-2 backdrop-blur-md print:hidden', PAGE_HEADER_BAR)}>
@@ -22,8 +24,8 @@ export default function NavBar() {
         <BreadcrumbCluster />
       </div>
       <div className={cn('flex items-center gap-1', primaryPageId === null && HEADER_ACTIONS_WAITING)}>
-        <PageActionsCluster pageId={primaryPageId}>
-          <WindowActionsCluster />
+        <PageActionsCluster pageId={primaryPageId} assistant={assistant}>
+          <WindowActionsCluster assistant={assistant} />
         </PageActionsCluster>
       </div>
     </nav>

@@ -275,6 +275,13 @@ test('assistant panel: granting direct edit access resumes the agent', {tag: ['@
   const perm = panel.locator('[data-agent-permission]');
   await expect(perm).toBeVisible();
   await expect(perm).toContainText('Apply changes directly');
+
+  // Closed, the header's button says so, and opens the panel again.
+  await page.getByRole('button', {name: 'Close assistant'}).click();
+  await expect(panel).toHaveCount(0);
+  const waiting = page.getByRole('button', {name: 'Assistant needs your approval'});
+  await expect(waiting).toBeFocused();
+  await page.keyboard.press('Enter');
   await perm.locator('[data-agent-permission-allow]').click();
 
   // Granting flips the sticky flag and resumes the agent.
