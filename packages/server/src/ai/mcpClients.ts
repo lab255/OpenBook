@@ -82,7 +82,7 @@ export interface ExternalAgentTool {
   schema: Record<string, unknown>;
   /** True once the agent invokes this tool — used by the runner's taint rule. */
   external: true;
-  run: (args: Record<string, unknown>) => Promise<string>;
+  run: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>;
 }
 
 /** Per-operation host capability. Omission is deliberately fail-closed. */
@@ -294,7 +294,7 @@ export class McpClientManager {
    * next turn. Disabled globally (or by env) ⇒ no tools. The set is capped
    * ({@link MAX_EXTERNAL_TOOLS}) and names deduped across servers.
    */
-  async toolsForRun(deadlineMs = 3_000, access?: McpCallerAccess): Promise<ExternalAgentTool[]> {
+  async toolsForRun(deadlineMs = 3_000, access?: McpCallerAccess, signal?: AbortSignal): Promise<ExternalAgentTool[]> {
     if (HARD_DISABLED) return [];
     await this.loadConfig();
     if (!this.config.enabled) return [];
@@ -315,7 +315,7 @@ export class McpClientManager {
         const until = this.backoff.get(server.id);
         if (until && now < until) return Promise.resolve<ExternalAgentTool[]>([]);
         const budget = Math.max(0, deadline - Date.now());
-        return withTimeout(this.discover(server, access), budget, `discovery for "${server.id}" timed out`);
+        return withTimeout(this.discover(server, access, signal), budget, `discovery for "${server.id}" timed out`);
       }),
     );
     const out: ExternalAgentTool[] = [];
@@ -334,10 +334,12 @@ export class McpClientManager {
 
   /** Connect (pooled) + list one server's tools, building the namespaced
    *  {@link ExternalAgentTool}s. Records a failure into the backoff map. */
-  private async discover(server: McpServerConfig, access?: McpCallerAccess): Promise<ExternalAgentTool[]> {
+  private async discover(server: McpServerConfig, access?: McpCallerAccess, signal?: AbortSignal): Promise<ExternalAgentTool[]> {
     try {
+      signal?.throwIfAborted();
       const client = await this.connection(server);
-      const listed = await client.listTools({}, {timeout: DISCOVERY_TIMEOUT_MS});
+      signal?.throwIfAborted();
+      const listed = await client.listTools({}, {timeout: DISCOVERY_TIMEOUT_MS, signal});
       const tools: ExternalAgentTool[] = [];
       const localNames = new Set<string>();
       for (const t of listed.tools ?? []) {
@@ -356,13 +358,14 @@ export class McpClientManager {
           description,
           schema,
           external: true,
-          run: (args) => this.callTool(server.id, toolName, args, access),
+          run: (args, runSignal) => this.callTool(server.id, toolName, args, access, runSignal),
         });
       }
       this.cache.set(server.id, {tools, at: Date.now()});
       this.backoff.delete(server.id);
       return tools;
     } catch (err) {
+      if (signal?.aborted) return [];
       // Drop a wedged connection so the next attempt reconnects; back off so we
       // don't burn the run deadline on a dead endpoint every turn. Log the id +
       // error class only — never headers/env/args.
@@ -385,7 +388,7 @@ export class McpClientManager {
    * `isError` result all THROW — the agent run-loop's tool catch converts a throw
    * into a recoverable `tool_result` and the run continues (AGENT-4).
    */
-  async callTool(serverId: string, toolName: string, args: Record<string, unknown>, access?: McpCallerAccess): Promise<string> {
+  async callTool(serverId: string, toolName: string, args: Record<string, unknown>, access?: McpCallerAccess, signal?: AbortSignal): Promise<string> {
     await this.loadConfig();
     const server = this.config.servers.find((s) => s.id === serverId);
     if (!server || !server.enabled || !this.config.enabled || HARD_DISABLED) {
@@ -397,11 +400,15 @@ export class McpClientManager {
     const timeout = resolveTimeout(server.timeoutMs);
     let result: {content?: unknown; isError?: boolean};
     try {
+      signal?.throwIfAborted();
       const client = await this.connection(server);
+      signal?.throwIfAborted();
       // The SDK's callTool returns a union with a legacy `{toolResult}` shape too;
       // we only read `content`/`isError`, so narrow to that view.
-      result = (await client.callTool({name: toolName, arguments: args ?? {}}, undefined, {timeout})) as {content?: unknown; isError?: boolean};
+      result = (await client.callTool({name: toolName, arguments: args ?? {}}, undefined, {timeout, signal})) as {content?: unknown; isError?: boolean};
     } catch (err) {
+      // Cancellation belongs to one RPC, never close another run’s shared connection.
+      signal?.throwIfAborted();
       // A wedged/aborted call may have poisoned the pooled connection — drop it so
       // the next call reconnects. Surface a clean, secret-free message to the loop.
       await this.drop(serverId);

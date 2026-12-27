@@ -575,6 +575,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // C1: the AI usage-attribution log — routes log through it, and the database
     // write routes reject end-user edits to its managed database.
     aiUsage,
+    shutdownSignal: signal,
     // AGENT-3: the external-tools (MCP client) manager.
     mcp,
     // Loopback-owner hatch: the spawning host (the desktop app) shares its per-run

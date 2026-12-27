@@ -63,3 +63,14 @@ export function watchPerson(listener: (changed: boolean) => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+
+// Allow live requests to send cancellation before the account drops its
+// credential. Other observers still see the new identity via watchPerson.
+const leaving = new Set<() => void>();
+export function beforeSignOut(stop: () => void): () => void {
+  leaving.add(stop);
+  return () => { leaving.delete(stop); };
+}
+export function signingOut(): void {
+  for (const stop of leaving) stop();
+}

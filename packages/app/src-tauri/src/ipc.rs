@@ -343,9 +343,9 @@ fn streams() -> &'static Mutex<HashMap<String, StreamSlot>> {
 /// Stream one HTTP request to the local server, sending the response back over
 /// `channel` instead of buffering it. Used by the forwarding tunnel's `localFetch`
 /// so SSE (and any response) flows live rather than blocking on `read_to_end`.
-/// Resolves when the stream ends or is aborted via [`api_request_abort`].
+/// Register synchronously so Stop cannot overtake a queued socket worker.
 #[tauri::command]
-pub async fn api_request_stream(
+pub fn api_request_stream(
     app: AppHandle,
     state: State<'_, AppState>,
     stream_id: String,
@@ -361,6 +361,7 @@ pub async fn api_request_stream(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .generation();
+    streams().lock().unwrap().insert(stream_id.clone(), StreamSlot { cancelled: false, shutdown: None });
     tauri::async_runtime::spawn_blocking(move || {
         let result = stream_request(
             &app,
@@ -384,9 +385,8 @@ pub async fn api_request_stream(
             }
         }
         streams().lock().unwrap().remove(&stream_id);
-    })
-    .await
-    .map_err(|e| e.to_string())
+    });
+    Ok(())
 }
 
 /// Abort an in-flight [`api_request_stream`] (the tunnel request was cancelled —
@@ -417,10 +417,6 @@ fn stream_request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> std::io::Result<()> {
-    // Register before dialing so an abort that races the (retrying) connect is
-    // remembered and applied the instant we hold a socket.
-    streams().lock().unwrap().insert(stream_id.to_string(), StreamSlot { cancelled: false, shutdown: None });
-
     let (stream, shutdown) = match connect_with_shutdown_retry(conn, 60) {
         Ok(v) => v,
         Err(e) => {

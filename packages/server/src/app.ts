@@ -517,6 +517,7 @@ export interface AppOptions {
    * owned by the caller (`startServer`); omitted in tests / the in-webview store.
    */
   aiUsage?: AiUsageLog;
+  shutdownSignal?: AbortSignal;
   /**
    * The external-tools (MCP client) manager (AGENT-3). When provided, the AI
    * routes expose the owner-only `/api/ai/mcp` surface and the agent run merges
@@ -1222,7 +1223,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // Optional local-AI subsystem (status/search/generate). Mounted only when
   // the host passed a service; document APIs never depend on it.
-  if (ai) mountAiRoutes(app, ai, store, broadcastList, opts.aiUsage, opts.mcp);
+  if (ai) mountAiRoutes(app, ai, store, broadcastList, opts.aiUsage, opts.mcp, opts.shutdownSignal);
   // Remote streamable-HTTP MCP transport (AGENT-5). The `/api/*` middleware stack
   // registered above (bearer gate, forwarded-reject, PAT resolution + guest floor,
   // scope-gate) runs before this handler. DARK by default and structurally loopback/

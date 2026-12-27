@@ -169,6 +169,34 @@ describe('discovery + tool dispatch (in-process MCP server)', () => {
     for (const t of tools) expect(t.external).toBe(true);
   });
 
+  it('cancels a slow RPC without closing the shared connection', async () => {
+    const [link, remote] = InMemoryTransport.createLinkedPair();
+    const server = new McpServer({name: 'test', version: '1'});
+    const cancel = new AbortController();
+    let stopped = false;
+    server.tool('slow', async ({signal}) => {
+      const stop = new Promise<void>(resolve => signal.addEventListener('abort', () => {
+        stopped = true;
+        resolve();
+      }, {once: true}));
+      cancel.abort();
+      await stop;
+      return {content: []};
+    });
+    server.tool('other', async () => ({content: [{type: 'text', text: 'still running'}]}));
+    await server.connect(remote);
+    const mcp = new LinkedManager(store, link);
+    try {
+      await mcp.setConfig({enabled: true, servers: [httpServer()]});
+      const tools = await mcp.toolsForRun();
+      await expect(tools.find(t => t.name.endsWith('__slow'))!.run({}, cancel.signal)).rejects.toMatchObject({name: 'AbortError'});
+      expect(await tools.find(t => t.name.endsWith('__other'))!.run({})).toContain('still running');
+      expect(stopped).toBe(true);
+    } finally {
+      await mcp.dispose();
+    }
+  });
+
   it('wraps an untrusted result and throws on an isError result', async () => {
     const mcp = new LinkedManager(store, await inProcessServer());
     await mcp.setConfig({enabled: true, servers: [httpServer({enabled: true})]});

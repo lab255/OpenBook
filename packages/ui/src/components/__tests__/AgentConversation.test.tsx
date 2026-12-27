@@ -28,8 +28,9 @@ const apply = vi.hoisted(() => vi.fn());
 const route = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/aiBridge', () => ({aiBridge: {applyProposals: apply}, routeAiSuggestions: route}));
 
-import {setIdentityToken} from '@book.dev/sdk';
-import {personLeft} from '@/lib/person';
+import {getIdentityCredential, HttpDataClient, setIdentityToken} from '@book.dev/sdk';
+import {agentConversation} from '@/lib/agentConversation';
+import {personLeft, signingOut} from '@/lib/person';
 import {AgentConversationHost} from '../AgentConversationHost';
 import {AgentPanel} from '../AgentPanel';
 
@@ -134,12 +135,73 @@ it('adds a reply that arrives all at once, and keeps the one before it', async (
   expect(screen.getByText('Second answer')).toBeTruthy();
 });
 
+it('sends one keepalive cancellation to the original library as the person signing out', async () => {
+  const original = jws('ada');
+  setIdentityToken(original);
+  const posts: Array<{url: string; init: RequestInit}> = [];
+  const client = new HttpDataClient('https://original.example', 'original-token', {
+    getIdentity: getIdentityCredential,
+    fetchImpl: async (url, init = {}) => {
+      posts.push({url, init});
+      if (init.keepalive) throw new Error('old server');
+      return new Response(new ReadableStream({start(controller) {
+        init.signal!.addEventListener('abort', () => controller.error(new Error('stopped')));
+      }}));
+    },
+  });
+  client.aiStatus = library().aiStatus;
+  world.client = client;
+  const {show} = await start();
+  ask('Tell me');
+  await show(false);
+  expect(posts).toHaveLength(1);
+  act(() => {
+    signingOut();
+    expect(posts).toHaveLength(2);
+    setIdentityToken(null);
+    personLeft();
+  });
+  expect(posts).toHaveLength(2);
+  const [chat, cancel] = posts;
+  const {replyId} = JSON.parse(String(chat.init.body));
+  expect(replyId).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.parse(String(cancel.init.body)).cancelReplyId).toBe(replyId);
+  expect(cancel.url).toBe('https://original.example/api/agent/chat');
+  expect(cancel.init).toMatchObject({method: 'POST', keepalive: true,
+    headers: {Authorization: 'Bearer original-token', 'X-OpenBook-Identity': original}});
+  expect(cancel.init.signal).toBeUndefined();
+});
+
+it.each(['refused', 'setup', 'interrupted'])('keeps a failed reply distinct from Stop while closed (%s)', async mode => {
+  const client = library();
+  world.client = client;
+  let reject!: (error: Error) => void;
+  if (mode !== 'setup') vi.mocked(client.agentChat).mockImplementationOnce((_, emitEvent) => {
+    if (mode === 'interrupted') emitEvent({type: 'token', text: 'Started'});
+    return new Promise<void>((_, fail) => { reject = fail; });
+  });
+  const {show} = await start();
+  ask('Tell me');
+  await show(false);
+  if (mode === 'setup') {
+    emit({type: 'error', error: 'Skills unavailable'});
+    await finish();
+  } else {
+    await act(async () => reject(new Error('Connection lost')));
+  }
+  expect(agentConversation(client).state).toMatchObject({busy: false, outcome: 'failed'});
+  await show(true);
+  expect(screen.getByText(mode === 'setup' ? /Skills unavailable/ : /Connection lost/)).toBeTruthy();
+  expect(!!screen.queryByText(/Stopped. Changes/)).toBe(mode === 'interrupted');
+});
+
 it('can stop a reply after reopening, and a stopped reply says no more', async () => {
   const {reopen} = await start();
   ask('Tell me');
   await reopen();
   fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
   expect(replies[0].options.signal!.aborted).toBe(true);
+  expect(agentConversation(world.client as DataClient).state.outcome).toBe('stopped');
   ask('Something else');
   emit({type: 'token', text: 'Too late'}, replies[0]);
   await finish(replies[0]);
@@ -327,6 +389,20 @@ it('clears and stops when the library changes, even on the way back', async () =
   cleared(replies[0].options.signal);
 });
 
+it('applies no further edits after Stop and keeps the first result', async () => {
+  let land: (result: unknown) => void = () => {};
+  apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+  act(() => setIdentityToken(jws('ada')));
+  await start();
+  await approve('Edit both');
+  emit({type: 'apply', proposals: [edit('a', 'page-1'), edit('b', 'page-1')]} as never);
+  fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
+  await act(async () => land({applied: 1, failed: []}));
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Applied 1 change(s).')).toBeTruthy();
+  expect(screen.getByText(/Changes already made are kept/)).toBeTruthy();
+});
+
 it('applies no further edits once the person has gone', async () => {
   let land: (result: unknown) => void = () => {};
   apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
@@ -355,7 +431,7 @@ it('approves the page the request was about, from any page', async () => {
   // Even if an older server lets the reply reach further, only that page changes.
   emit({type: 'apply', proposals: [edit('b', 'page-2'), edit('a', 'page-1')]} as never);
   await finish();
-  expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')]]]);
+  expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')], lastOptions().signal]]);
   expect(screen.getByText('Applied 1 change(s); 1 could not be applied.')).toBeTruthy();
   // The page that is open has no permission of its own.
   ask('Now this page');

@@ -75,7 +75,9 @@ export interface UsageEvent {
   provider: AiProvider | 'local' | 'openai-compat';
   model: string;
   kind: UsageKind;
-  usage: TokenUsage;
+  /** A cancellation can precede the first usage frame. */
+  usage: TokenUsage | undefined;
+  cancelled?: boolean;
   /** The SERVER-resolved request principal (never a client-supplied id). */
   principal: Principal;
 }
@@ -370,18 +372,23 @@ export class AiUsageLog {
       // A claude call with no configured model runs on the engine's default — price
       // (and log) against that so cost isn't spuriously null.
       const model = event.model || (event.provider === 'claude' ? AnthropicEngine.DEFAULT_MODEL : '');
-      const cost = event.provider === 'openai-compat' ? null : event.provider === 'local' ? 0 : this.computeCost(event.provider, model, event.usage, effective);
+      const cost = !event.usage || event.provider === 'openai-compat' ? null : event.provider === 'local' ? 0 : this.computeCost(event.provider, model, event.usage, effective);
       const properties: Record<string, unknown> = {
         [PROP.time]: new Date().toISOString(),
         [PROP.user]: formatUser(event.principal),
         [PROP.provider]: event.provider,
         [PROP.model]: model,
-        [PROP.input]: event.usage.inputTokens,
-        [PROP.output]: event.usage.outputTokens,
         [PROP.kind]: event.kind,
       };
+      if (event.usage) {
+        properties[PROP.input] = event.usage.inputTokens;
+        properties[PROP.output] = event.usage.outputTokens;
+      }
       if (cost !== null) properties[PROP.cost] = cost;
-      await this.store.createRow(this.usageDbId, {name: model || event.provider, properties}, event.principal);
+      // Mark the title so existing databases keep their Kind select and
+      // model grouping intact, even when the provider sent no counts.
+      const name = (model || event.provider) + (event.cancelled ? ' (cancelled)' : '');
+      await this.store.createRow(this.usageDbId, {name, properties}, event.principal);
     } catch (err) {
       console.error('AI usage attribution failed:', err);
     }
