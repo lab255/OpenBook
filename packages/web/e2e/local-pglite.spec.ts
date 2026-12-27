@@ -2,6 +2,8 @@ import {test, expect, type Frame, type Page} from '@playwright/test';
 import {EMBEDDED_FIRST_SCREEN_MS, EMBEDDED_TEST_MS} from './first-screen';
 
 test.describe.configure({timeout: EMBEDDED_TEST_MS});
+// The usual trace comes from a retry, and the test with real tabs never retries.
+test.use({trace: 'retain-on-failure'});
 
 /**
  * The in-webview data layer (item 2): with NO server configured, the web app
@@ -76,7 +78,8 @@ async function type(tab: Frame, text: string) {
   const started = tab.getByText('Saving…').waitFor();
   await tab.page().keyboard.type(text);
   await started;
-  await expect(tab.getByText('Saved')).toBeVisible();
+  // Right after the owning tab closed, this includes opening the library here.
+  await expect(tab.getByText('Saved')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 }
 
 // Two tabs on one browser library: both used to open the IndexedDB database and
