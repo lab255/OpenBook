@@ -67,10 +67,10 @@ const MAX_GUESTS = 500;
 const MAX_RENAMES = 5000;
 
 export class PendingApprovals {
-  /** Null once answered, so that a repeated answer can be told from one that came too late. */
-  private readonly open = new Map<string, {approval: PendingApproval | null; subject: string; ends: number}>();
+  /** No `approval` once answered. `made` tells a repeated answer that its changes were made. */
+  private readonly open = new Map<string, {approval: PendingApproval | null; made?: boolean; subject: string; ends: number}>();
   /** Names the assistant replaced without asking, by the person it did it for and the page. */
-  private readonly renames = new Map<string, {was: string | null; ends: number}>();
+  private readonly renames = new Map<string, {was: string | null; now: string | null; ends: number}>();
 
   private sweep(): void {
     for (const map of [this.open, this.renames]) for (const [key, {ends}] of map) if (ends <= Date.now()) map.delete(key);
@@ -90,26 +90,39 @@ export class PendingApprovals {
   }
 
   /** Each request can be answered once, by the person who was asked. */
-  take(id: string, subject: string): PendingApproval | 'used' | undefined {
+  take(id: string, subject: string): PendingApproval | 'made' | undefined {
     const item = this.open.get(id);
     if (!item || item.subject !== subject || item.ends <= Date.now()) return undefined;
     const {approval} = item;
     item.approval = null;
-    return approval ?? 'used';
+    return approval ?? (item.made ? 'made' : undefined);
   }
 
-  /** Remember the first name of a page that the assistant renames. */
-  renamed(subject: string, pageId: string, was: string | null): void {
+  /** Record whether anything was changed. */
+  settle(id: string, made: boolean): void {
+    const item = this.open.get(id);
+    if (item) item.made = made;
+  }
+
+  wasMade(id: string, subject: string): boolean {
+    const item = this.open.get(id);
+    return item?.subject === subject && item.made === true;
+  }
+
+  /** Remember the name a page had before the assistant renamed it, however many times.
+   *  A name that somebody else gave it since is the one to remember. */
+  renamed(subject: string, pageId: string, from: string | null, now: string | null): void {
     this.sweep();
     const key = `${subject} ${pageId}`;
-    if (this.renames.has(key)) return;
-    if (this.renames.size >= MAX_RENAMES) this.renames.delete(this.renames.keys().next().value!);
-    this.renames.set(key, {was, ends: Date.now() + 24 * HOUR});
+    const last = this.renames.get(key);
+    const was = last && last.now === from ? last.was : from;
+    if (!last && this.renames.size >= MAX_RENAMES) this.renames.delete(this.renames.keys().next().value!);
+    this.renames.set(key, {was, now, ends: Date.now() + 24 * HOUR});
   }
 
-  /** The name the page had, unless it has it again. */
+  /** The name the page had before, if its name now is from the assistant and a new one. */
   earlierName(subject: string, pageId: string, now: string | null): {was?: string | null} {
     const rename = this.renames.get(`${subject} ${pageId}`);
-    return rename && rename.was !== now ? {was: rename.was} : {};
+    return rename && rename.now === now && rename.was !== now ? {was: rename.was} : {};
   }
 }

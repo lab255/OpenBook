@@ -26,6 +26,8 @@ export const APP_CHECKED = 'data-[state=checked]:font-medium';
 export const APP_LABEL = 'px-2 pb-1 pt-1.5 font-medium text-muted-foreground';
 export const APP_SHORTCUT = '-my-1 ml-auto flex shrink-0 items-center pl-6 text-xs text-muted-foreground';
 export const APP_DESTRUCTIVE = '[--color-destructive:hsl(var(--danger-ink))] data-highlighted:[--color-destructive:var(--danger-ink-lit)] [--menu-icon:currentColor] [--menu-fill:var(--danger-fill)]';
+/** A small text button that opens the rest of a list: a full row under a finger. */
+export const APP_FOLD = 'pointer-coarse:min-h-9 pointer-coarse:w-full pointer-coarse:text-left';
 export const APP_WIDTH = {sm: 'w-max min-w-40 max-w-80', md: 'w-max min-w-52 max-w-80', lg: 'w-max min-w-60 max-w-80'};
 
 /** A long press opens the menu beside the finger, and Radix only moves it up or down to

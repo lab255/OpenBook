@@ -540,6 +540,32 @@ it('folds a long list of rows, but never the totals', async () => {
   expect(says('Row 16 · 1 subpage')).toBeTruthy();
 });
 
+it('never folds a row under a new name', async () => {
+  await start();
+  ask('Tidy up');
+  emit({type: 'change_request', id: 'r', changes: [{
+    op: 'trash_rows', pageId: 'db', database: 'Empty', databaseWas: 'Clients',
+    rows: Array.from({length: 12}, (_, i) => ({name: i === 0 ? '\u2800' : `Draft ${i}`, inside: 0, ...(i > 4 ? {was: `Contract ${i}`} : {})})),
+  }]});
+  await finish();
+  const text = plain(document.querySelector('[data-agent-change]')!.textContent);
+  for (let i = 5; i < 12; i += 1) expect(text).toContain(`Draft ${i} (was “Contract ${i}”)`);
+  expect(text).toContain('The database was called “Clients” before');
+  expect(text).not.toContain('Untitled');
+  fireEvent.click(screen.getByRole('button', {name: 'and 5 more'}));
+  expect(says('Untitled')).toBeTruthy();
+});
+
+it('says that the changes were made when a lost Allow is followed by a no', async () => {
+  await start();
+  await requestChanges('Tidy up');
+  deny();
+  emit({type: 'error', code: 'approval_used', error: 'made'});
+  await finish();
+  expect(screen.getByText(/already allowed these changes, so they were made/)).toBeTruthy();
+  expect(document.querySelector('[data-agent-permission]')!.textContent).not.toContain('Not allowed');
+});
+
 it('answers below the card when messages came after it', async () => {
   await start();
   await requestChanges('Tidy up');
@@ -574,13 +600,18 @@ it('shows earlier names, how many rows lose an option, and long text only on req
   emit({type: 'change_request', id: 'r', changes: [
     {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: [{name: 'Empty\u202Edraft', was: 'Budget 2026', inside: 0}]},
     {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo'], removed: [{name: 'Done', rows: 3}, {name: 'Later', rows: 0}]},
-    {op: 'create_page', name: 'Notes', content: `${'long '.repeat(100)}end`},
+    {op: 'create_page', name: 'Notes', content: 'One.\nTwo.\nThree.\nFour.\nFive\nSix\nthe end'},
+    {op: 'column_options', database: 'Tasks', column: 'Kind', options: [], removed: [{name: 'Old', rows: 0}]},
+    {op: 'create_page', name: 'Long', content: `${'long '.repeat(100)}end`},
   ]});
   await finish();
   const lines = [...document.querySelectorAll('[data-agent-change]')].map((line) => plain(line.textContent));
   expect(lines[0]).toBe('Move the row “Empty�draft” (was “Budget 2026”) in “Tasks” to the trash');
   expect(lines[1]).toContain('Removed: Done (in 3 rows), Later (not used)');
-  expect(lines[2]).not.toContain('end');
-  fireEvent.click(screen.getByRole('button', {name: 'Show all'}));
-  expect(document.querySelectorAll('[data-agent-change]')[2].textContent).toContain('long end');
+  expect(lines[2]).toMatch(/Four…Show all$/);
+  expect(lines[4]).toMatch(/long…Show all$/);
+  // Red marks: the trashed row, and the option that rows still use.
+  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => Boolean(line.querySelector('svg')))).toEqual([true, true, false, false, false]);
+  fireEvent.click(screen.getAllByRole('button', {name: 'Show all'})[0]);
+  expect(document.querySelectorAll('[data-agent-change]')[2].textContent).toContain('the end');
 });

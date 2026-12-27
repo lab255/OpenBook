@@ -1284,7 +1284,7 @@ export const zh: PartialMessages = {
       changesAllowedMsg: '可以，只进行这些更改。',
       changesDeniedMsg: '不，请不要进行这些更改。',
       changesUnavailable: '此请求已过期，或其中的内容已发生变化。未做任何更改。如仍有需要，请再次提出请求。',
-      changesAnswered: '你已经回应过此请求。请检查这些更改是否已完成。',
+      changesAnswered: '你之前已允许这些更改，因此更改已经完成。请在资料库中查看结果。',
       change: {
         trashRow: '将“{database}”中的行{row}移到回收站',
         trashRows: '将“{database}”中的 {count} 行移到回收站',
@@ -1297,6 +1297,7 @@ export const zh: PartialMessages = {
         rowName: '“{name}”',
         rowWas: '“{name}”（原名“{was}”）',
         lineWas: '{name}（原名“{was}”）',
+        databaseWas: '该数据库原名“{was}”',
         optionUnused: '{option}（未使用）',
         optionRow: '{option}（1 行使用）',
         optionRows: '{option}（{count} 行使用）',

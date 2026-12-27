@@ -1230,7 +1230,7 @@ export const en = {
     permissionDeclined: 'Kept the review flow.',
     permissionGrantedMsg: 'Yes — you may apply changes directly, without the review step.',
     permissionDeniedMsg: 'No — please keep proposing changes for me to review.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; optionUnused: string; optionRow: string; optionRows: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; databaseWas: string; optionUnused: string; optionRow: string; optionRows: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
       changeTitle: 'Make this change?',
       changesTitle: 'Make these {count} changes?',
       appliedOne: 'Applied 1 change.',
@@ -1241,7 +1241,7 @@ export const en = {
       changesAllowedMsg: 'Yes, make exactly these changes.',
       changesDeniedMsg: 'No, don’t make these changes.',
       changesUnavailable: 'This request has expired, or something in it is different now. Nothing was changed. Ask again if you still want it.',
-      changesAnswered: 'You already answered this request. Check whether its changes were made.',
+      changesAnswered: 'You had already allowed these changes, so they were made. Check the result in your library.',
       change: {
         trashRow: 'Move the row {row} in “{database}” to the trash',
         trashRows: 'Move {count} rows in “{database}” to the trash',
@@ -1254,6 +1254,7 @@ export const en = {
         rowName: '“{name}”',
         rowWas: '“{name}” (was “{was}”)',
         lineWas: '{name} (was “{was}”)',
+        databaseWas: 'The database was called “{was}” before',
         optionUnused: '{option} (not used)',
         optionRow: '{option} (in 1 row)',
         optionRows: '{option} (in {count} rows)',

@@ -698,7 +698,42 @@ describe('changes to databases and the page tree ask first', () => {
     const opts = {principal: guestPrincipal(), asksFirst: true, approvals};
     for (const name of ['Empty draft', 'Emptier draft']) await runSeq([{tool: 'update_row', args: {pageId: host, rowId: rows[0], name}}], opts);
     const trash = [{tool: 'delete_row', args: {pageId: host, rowId: rows[0]}}];
-    expect(await runSeq(trash, opts)).toMatchObject([{changes: [{rows: [{name: 'Emptier draft', was: 'One'}]}]}]);
+    const asks = async (name: string, was?: string) => {
+      const [event] = await runSeq(trash, opts);
+      const row = event.type === 'change_request' && event.changes[0].op === 'trash_rows' ? event.changes[0].rows[0] : null;
+      expect(row).toEqual({name, inside: 0, ...(was ? {was} : {})});
+    };
+    await asks('Emptier draft', 'One');
+    // A name the user gave it in between is the one to show, even when the assistant goes back to the first.
+    await store.updateRow(tasks, rows[0], {name: 'Contract 2026'});
+    await asks('Contract 2026');
+    await runSeq([{tool: 'update_row', args: {pageId: host, rowId: rows[0], name: 'One'}}], opts);
+    await asks('One', 'Contract 2026');
+    // The same for a database that is named after its row.
+    await store.createDatabase({pageId: rows[0], name: null, schema: {properties: [], views: []}});
+    expect(await runSeq([{tool: 'create_property', args: {pageId: rows[0], name: 'Owner', type: 'text'}}], opts))
+      .toMatchObject([{changes: [{database: 'One', databaseWas: 'Contract 2026'}]}]);
+  });
+
+  it('leaves a row alone when the same request puts another page into it', async () => {
+    const child = (await store.upsertPage({name: 'Child', parentId: rows[0], data: snapshot()})).id;
+    const {allowed} = await askThen([
+      {tool: 'move_page', args: {pageId: plan, parentId: child}},
+      {tool: 'delete_row', args: {pageId: host, rowId: rows[0]}},
+    ]);
+    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 1, failed: 1});
+    expect(await store.getPage(plan)).not.toBeNull();
+    expect(await store.listRows(tasks)).toHaveLength(3);
+  });
+
+  it('says that the changes were made when a repeated answer is a no', async () => {
+    const steps = [{tool: 'move_page', args: calls().move_page[0]}];
+    const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+    const [request] = await runSeq(steps, opts);
+    const answer = {...opts, answering: 'question' as const, pageId: host, approvalId: (request as {id: string}).id};
+    await runSeq([], answer);
+    await store.deletePage(host); // even when the page it was about has gone since
+    expect(await runSeq([], {...answer, denied: true})).toMatchObject([{type: 'error', code: 'approval_used'}]);
   });
 
   it('says so when one move undoes the place of the next', async () => {

@@ -334,7 +334,7 @@ export function AgentPanel() {
           }
           if (item.kind === 'permission') {
             const page = item.pageId ? shownName(item.pageTitle || pageLabel(item.pageId)) : '';
-            const summary = shownName(item.summary);
+            const summary = shownName(item.summary, Infinity);
             const elsewhere = item.pageId && item.pageId !== targetPageId;
             return (
               <ApprovalCard

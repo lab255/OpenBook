@@ -1287,7 +1287,7 @@ export const ja: PartialMessages = {
       changesAllowedMsg: 'はい、この変更だけを行ってください。',
       changesDeniedMsg: 'いいえ、この変更は行わないでください。',
       changesUnavailable: 'このリクエストは期限切れか、内容の一部が変わっています。変更は行われていません。必要な場合は、もう一度依頼してください。',
-      changesAnswered: 'このリクエストにはすでに回答済みです。変更が行われたか確認してください。',
+      changesAnswered: 'これらの変更はすでに許可済みのため、実行されています。ライブラリで結果を確認してください。',
       change: {
         trashRow: '「{database}」の行{row}をゴミ箱に移動',
         trashRows: '「{database}」の{count}行をゴミ箱に移動',
@@ -1300,6 +1300,7 @@ export const ja: PartialMessages = {
         rowName: '「{name}」',
         rowWas: '「{name}」（以前の名前：「{was}」）',
         lineWas: '{name}（以前の名前：「{was}」）',
+        databaseWas: 'データベースの以前の名前：「{was}」',
         optionUnused: '{option}（未使用）',
         optionRow: '{option}（1行で使用）',
         optionRows: '{option}（{count}行で使用）',

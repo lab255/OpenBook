@@ -368,18 +368,25 @@ export interface AgentTrashedRow {
   inside: number;
 }
 
+/** The database a change is in. `databaseWas` is its earlier name, when the agent has
+ *  renamed the row that it is named after. */
+interface AgentChangedDatabase {
+  database: string | null;
+  databaseWas?: string | null;
+}
+
 /**
  * One change the agent asks about before making it. Every name of something that
  * exists is read from the library, never taken from the model; null is untitled.
  */
 export type AgentChange =
-  | {op: 'trash_rows'; pageId: string; database: string | null; rows: AgentTrashedRow[]}
-  | {op: 'add_column'; database: string | null; column: AgentColumn}
-  | {op: 'rename_column'; database: string | null; from: string; to: string}
+  | AgentChangedDatabase & {op: 'trash_rows'; pageId: string; rows: AgentTrashedRow[]}
+  | AgentChangedDatabase & {op: 'add_column'; column: AgentColumn}
+  | AgentChangedDatabase & {op: 'rename_column'; from: string; to: string}
   /** `options` is the whole new list; `removed` are the ones it drops, and how many
    *  rows have each. */
-  | {op: 'column_options'; database: string | null; column: string; options: string[]; removed: Array<{name: string; rows: number}>}
-  | {op: 'rename_database'; from: string | null; to: string}
+  | AgentChangedDatabase & {op: 'column_options'; column: string; options: string[]; removed: Array<{name: string; rows: number}>}
+  | {op: 'rename_database'; from: string | null; to: string; databaseWas?: string | null}
   | {op: 'create_database'; name: string; columns: AgentColumn[]}
   | {op: 'create_page'; name: string; content: string}
   /** No `parent` is the top level; `reorder` stays under the same one. */
@@ -436,7 +443,8 @@ export type AgentChatEvent =
   | {type: 'final'; text: string}
   /** `page_unavailable`: the page an answer is about is gone or can't be edited any more.
    *  `approval_unavailable`: the request has ended, or what it showed has changed since.
-   *  Either way nothing was changed. `approval_used`: the request was answered before. */
+   *  Either way nothing was changed. `approval_used`: they were already made, by an
+   *  earlier answer. */
   | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used'};
 
 /** Options for one agent run. */

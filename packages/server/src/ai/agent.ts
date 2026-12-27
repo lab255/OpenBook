@@ -400,12 +400,14 @@ export class AgentRunner {
   }
 
   /** The same for a change that is asked about first, with the name the user knows it by. */
-  private async databaseToChange(pageId: string): Promise<Awaited<ReturnType<AgentRunner['writableDbForPage']>> & {name: string | null}> {
+  private async databaseToChange(pageId: string): Promise<Awaited<ReturnType<AgentRunner['writableDbForPage']>> & {name: string | null; was?: {databaseWas: string | null}}> {
     const found = await this.writableDbForPage(pageId);
     // Write access alone doesn't tell: a page in the trash still has it.
     const page = found.db && await this.readablePage(pageId);
     if (found.db && !page) return {db: null, name: null, err: 'That page hosts no database.'};
-    return {...found, name: found.db?.name || page?.name || null};
+    if (found.db?.name || !page) return {...found, name: found.db?.name ?? null};
+    const {was} = this.options.approvals?.earlierName(this.principal!.subject, pageId, page.name) ?? {};
+    return {...found, name: page.name, ...(was !== undefined ? {was: {databaseWas: was}} : {})};
   }
 
   /**
@@ -691,12 +693,12 @@ export class AgentRunner {
         schema: obj({pageId: str('The page hosting the database.'), name: str('The new database name.')}, ['pageId', 'name']),
         prepare: async (args) => {
           const pageId = String(args.pageId ?? '');
-          const {db, name: from, err} = await this.databaseToChange(pageId);
+          const {db, name: from, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const name = String(args.name ?? '').trim();
           if (!name) return 'A name is required.';
           return {
-            changes: [{op: 'rename_database', from, to: name}],
+            changes: [{op: 'rename_database', from, to: name, ...was}],
             state: db.id,
             apply: async () => {
               await updateDatabaseTool(this.databaseToolStore(), {pageId, name});
@@ -720,12 +722,12 @@ export class AgentRunner {
         ),
         prepare: async (args) => {
           const pageId = String(args.pageId ?? '');
-          const {db, name: database, err} = await this.databaseToChange(pageId);
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const prop = buildProperty(args);
           if (!prop) return `Unsupported column type "${String(args.type)}". Use one of: ${[...CREATABLE_PROP_TYPES].join(', ')}.`;
           return {
-            changes: [{op: 'add_column', database, column: columnOf(prop)}],
+            changes: [{op: 'add_column', database, column: columnOf(prop), ...was}],
             state: [db.id, db.schema.properties],
             apply: async () => {
               const {property} = await createPropertyTool(this.databaseToolStore(), {
@@ -751,7 +753,7 @@ export class AgentRunner {
         ),
         prepare: async (args) => {
           const pageId = String(args.pageId ?? '');
-          const {db, name: database, err} = await this.databaseToChange(pageId);
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const propId = String(args.propertyId ?? '');
           const prop = db.schema.properties.find((p) => p.id === propId);
@@ -766,9 +768,9 @@ export class AgentRunner {
           const cells = dropped.length ? (await this.store.listRows(db.id)).map((row) => [row.properties[prop.id]].flat()) : [];
           return {
             changes: [
-              ...(name ? [{op: 'rename_column' as const, database, from: prop.name, to: name}] : []),
+              ...(name ? [{op: 'rename_column' as const, database, from: prop.name, to: name, ...was}] : []),
               ...(next ? [{
-                op: 'column_options' as const, database, column: prop.name, options: next.map((o) => o.label),
+                op: 'column_options' as const, database, ...was, column: prop.name, options: next.map((o) => o.label),
                 removed: dropped.map((o) => ({name: o.label, rows: cells.filter((cell) => cell.includes(o.id)).length})),
               }] : []),
             ],
@@ -853,7 +855,7 @@ export class AgentRunner {
             name: args.name === undefined ? undefined : String(args.name),
             properties: args.properties && typeof args.properties === 'object' ? args.properties as Record<string, unknown> : undefined,
           });
-          if (updated.name !== existing.name) this.options.approvals?.renamed(this.principal!.subject, rowId, existing.name);
+          if (updated.name !== existing.name) this.options.approvals?.renamed(this.principal!.subject, rowId, existing.name, updated.name);
           return updated ? `Updated row "${updated.name ?? 'Untitled'}".${warn}` : 'Could not update the row.';
         },
       },
@@ -865,16 +867,19 @@ export class AgentRunner {
         prepare: async (args) => {
           const pageId = String(args.pageId ?? '');
           const rowId = String(args.rowId ?? '');
-          const {db, name: database, err} = await this.databaseToChange(pageId);
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const row = (await this.readableRows(db.id)).find((r) => r.id === rowId);
           if (!row) return 'Row not found in this database.';
           if (!(await this.canWritePage(rowId))) return 'You do not have write access to that row.';
           const inside = await this.store.pagesTrashedWith(rowId);
           return {
-            changes: [{op: 'trash_rows', pageId, database, rows: [{name: row.name, ...this.options.approvals?.earlierName(this.principal!.subject, rowId, row.name), inside: inside.length}]}],
+            changes: [{op: 'trash_rows', pageId, database, ...was, rows: [{name: row.name, ...this.options.approvals?.earlierName(this.principal!.subject, rowId, row.name), inside: inside.length}]}],
             state: [db.id, row.properties, inside],
             apply: async () => {
+              // A change just before this one can have put a page in the row that nobody was shown.
+              const known = new Set(inside);
+              if ((await this.store.pagesTrashedWith(rowId)).some((id) => !known.has(id))) throw new Error('There are more pages in this row now than the user was shown. Ask again.');
               const deleted = await deleteRowTool({...this.databaseToolStore(), listRows: (id) => this.readableRows(id)}, {pageId, rowId});
               return `Moved row "${deleted.name ?? 'Untitled'}" [${deleted.id}] to trash.`;
             },
@@ -1698,7 +1703,8 @@ export class AgentRunner {
    *  nothing was changed: the request has ended, or anything it showed is different now. */
   private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<'approval_unavailable' | 'approval_used' | null> {
     const approval = this.principal && this.options.approvals?.take(id, this.principal.subject);
-    if (!approval || approval === 'used') return this.denied ? null : approval ? 'approval_used' : 'approval_unavailable';
+    if (approval === 'made') return 'approval_used';
+    if (!approval) return this.denied ? null : 'approval_unavailable';
     toolTrace.push(...approval.trace);
     if (this.denied) {
       toolTrace.push('The user did NOT allow the changes you asked for. None of them were made.');
@@ -1711,6 +1717,7 @@ export class AgentRunner {
       ready.push({call, prepared});
     }
     const failed: AgentChange[] = [];
+    this.options.approvals?.settle(id, true); // from here on, no answer may say that nothing was changed
     for (const {call, prepared} of ready) {
       await emit({type: 'tool', name: call.tool, args: call.args});
       let result: string;
@@ -1728,6 +1735,7 @@ export class AgentRunner {
     }
     const count = (changes: AgentChange[]) => groupChanges(changes).length;
     const total = count(ready.flatMap(({prepared}) => prepared.changes));
+    if (count(failed) === total) this.options.approvals?.settle(id, false);
     await emit({type: 'changed', applied: total - count(failed), failed: count(failed)});
     return null;
   }
@@ -1750,7 +1758,9 @@ export class AgentRunner {
     // through review while the conversation runs on external-injected content.
     this.tainted = this.options.externalToolsUsed === true;
 
-    if (await this.answerPageUnavailable()) {
+    const {approvalId, approvals} = this.options;
+    const made = Boolean(approvalId && this.principal && approvals?.wasMade(approvalId, this.principal.subject));
+    if (!made && await this.answerPageUnavailable()) {
       await emit({type: 'error', code: 'page_unavailable', error: 'The page this was about is gone or can no longer be edited.'});
       return;
     }
@@ -1762,7 +1772,7 @@ export class AgentRunner {
       if (this.pagesTouched) await Promise.resolve(this.options.onPagesChanged?.()).catch(() => undefined);
       this.pagesTouched = false;
       if (problem) {
-        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'This request was answered before.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
+        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'These changes were already allowed and made.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
         return;
       }
     }

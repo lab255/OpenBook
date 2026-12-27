@@ -1288,7 +1288,7 @@ export const de: PartialMessages = {
       changesAllowedMsg: 'Ja, nimm genau diese Änderungen vor.',
       changesDeniedMsg: 'Nein, nimm diese Änderungen nicht vor.',
       changesUnavailable: 'Diese Anfrage ist abgelaufen oder etwas darin ist inzwischen anders. Es wurde nichts geändert. Frag noch einmal, wenn du es weiterhin möchtest.',
-      changesAnswered: 'Du hast diese Anfrage schon beantwortet. Prüfe, ob die Änderungen vorgenommen wurden.',
+      changesAnswered: 'Du hattest diese Änderungen schon erlaubt, deshalb wurden sie vorgenommen. Sieh dir das Ergebnis in deiner Bibliothek an.',
       change: {
         trashRow: 'Zeile {row} in „{database}“ in den Papierkorb legen',
         trashRows: '{count} Zeilen in „{database}“ in den Papierkorb legen',
@@ -1301,6 +1301,7 @@ export const de: PartialMessages = {
         rowName: '„{name}“',
         rowWas: '„{name}“ (vorher „{was}“)',
         lineWas: '{name} (vorher „{was}“)',
+        databaseWas: 'Die Datenbank hieß vorher „{was}“',
         optionUnused: '{option} (nicht verwendet)',
         optionRow: '{option} (in 1 Zeile)',
         optionRows: '{option} (in {count} Zeilen)',

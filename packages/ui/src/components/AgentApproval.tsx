@@ -3,8 +3,9 @@ import {ShieldCheck, Trash2} from 'lucide-react';
 import type {AgentChange, AgentColumn, AgentTrashedRow} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {DANGER_INK} from '@/components/ui/danger-app-classes';
+import {APP_FOLD} from '@/components/ui/menu-app-classes';
 import type {TKey} from '@/i18n';
-import {shownName, visibleText} from '@/lib/shownName';
+import {isBlank, shownName, visibleText} from '@/lib/shownName';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 
@@ -59,9 +60,9 @@ const COLUMN_TYPE: Partial<Record<AgentColumn['type'], TKey>> = {
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 /** One change as a sentence, and below it what the sentence leaves out. */
-function describe(change: AgentChange, t: Translate): {text: string; details: string[]; content?: string} {
-  const named = (name: string | null) => shownName(name || t('common.untitled'));
-  const list = (names: string[]) => names.map(shownName).join(', ');
+function describe(change: AgentChange, t: Translate): {text: string; details: string[]; keep?: number; content?: string} {
+  const named = (name: string | null) => shownName(name && !isBlank(name) ? name : t('common.untitled'));
+  const list = (names: string[]) => names.map(named).join(', ');
   const type = (column: AgentColumn) => {
     const key = COLUMN_TYPE[column.type];
     return [key ? t(key) : column.type, column.options && list(column.options)].filter(Boolean).join(': ');
@@ -76,11 +77,11 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
         ? t('agent.change.rowName', {name: named(rows[0].name)})
         : t('agent.change.rowWas', {name: named(rows[0].name), was: named(rows[0].was)}), count: rows.length, database, pages,
     });
-    // A row under a new name must not end up in the folded part.
+    // A row under a new name is never folded away.
     const renamed = (row: AgentTrashedRow) => row.was !== undefined;
     const line = ({name, was, inside}: AgentTrashedRow) =>
       [was === undefined ? named(name) : t('agent.change.lineWas', {name: named(name), was: named(was)}), ...(inside ? [inside === 1 ? t('agent.change.subpage') : t('agent.change.subpages', {count: inside})] : [])].join(' · ');
-    return {text, details: rows.length === 1 ? [] : [...rows.filter(renamed), ...rows.filter((row) => !renamed(row))].map(line)};
+    return {text, keep: rows.filter(renamed).length, details: rows.length === 1 ? [] : [...rows.filter(renamed), ...rows.filter((row) => !renamed(row))].map(line)};
   }
   case 'add_column':
     return {text: t('agent.change.addColumn', {column: named(change.column.name), database: named(change.database)}), details: [type(change.column)]};
@@ -121,7 +122,7 @@ const SHOWN = 4;
 function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) => void; more: string}) {
   const {t} = useTranslation();
   return (
-    <button type="button" aria-expanded={open} onClick={() => onToggle(!open)} className="rounded-md py-1 font-medium text-foreground underline-offset-2 hover:underline">
+    <button type="button" aria-expanded={open} onClick={() => onToggle(!open)} className={cn('rounded-md py-1 font-medium text-foreground underline-offset-2 hover:underline', APP_FOLD)}>
       {open ? t('agent.change.fewer') : more}
     </button>
   );
@@ -136,21 +137,23 @@ function NewText({text}: {text: string}) {
   const folds = lines.length > SHOWN + 1 || start.length < lines.slice(0, SHOWN).join('\n').length;
   return (
     <div className="text-[11px] text-muted-foreground">
-      {(folds && !open ? `${start}…`.split('\n') : lines).map((line, i) => <p key={i} dir="auto" className="whitespace-pre-wrap">{visibleText(line)}</p>)}
+      {(folds && !open ? `${start.replace(/[\s.。．…]+$/, '')}…`.split('\n') : lines).map((line, i) => <p key={i} dir="auto" className="whitespace-pre-wrap">{visibleText(line)}</p>)}
       {folds && <Fold open={open} onToggle={setOpen} more={t('agent.change.showAll')} />}
     </div>
   );
 }
 
-/** The lines below a change. A long list says how many it folds, and opens. */
-function Details({lines}: {lines: string[]}) {
+/** The lines below a change. A long list says how many it folds, and opens; the first
+ *  `keep` always show. */
+function Details({lines, keep = 0}: {lines: string[]; keep?: number}) {
   const {t} = useTranslation();
   const [open, setOpen] = useState(false);
-  const folds = lines.length > SHOWN + 1;
+  const shown = Math.max(SHOWN, keep);
+  const folds = lines.length > shown + 1;
   return (
     <div className="text-[11px] text-muted-foreground">
-      {(folds && !open ? lines.slice(0, SHOWN) : lines).map((line, i) => <p key={i}>{line}</p>)}
-      {folds && <Fold open={open} onToggle={setOpen} more={t('trash.moreNames', {count: lines.length - SHOWN})} />}
+      {(folds && !open ? lines.slice(0, shown) : lines).map((line, i) => <p key={i}>{line}</p>)}
+      {folds && <Fold open={open} onToggle={setOpen} more={t('trash.moreNames', {count: lines.length - shown})} />}
     </div>
   );
 }
@@ -160,16 +163,20 @@ function Details({lines}: {lines: string[]}) {
 export function ChangeList({changes}: {changes: AgentChange[]}) {
   const {t} = useTranslation();
   const trashes = (change: AgentChange) => change.op === 'trash_rows';
+  /** Takes something away that is in use. */
+  const loses = (change: AgentChange) => trashes(change) || (change.op === 'column_options' && change.removed.some(({rows}) => rows > 0));
   return (
     <ul className="flex flex-col gap-1.5">
       {[...changes.filter(trashes), ...changes.filter((change) => !trashes(change))].map((change, i) => {
-        const {text, details, content} = describe(change, t);
+        const {text, details, keep, content} = describe(change, t);
+        const was = 'databaseWas' in change ? change.databaseWas : undefined;
         return (
           <li key={i} data-agent-change className="flex items-start gap-1.5 break-words text-xs">
-            {trashes(change) && <Trash2 className={cn('mt-0.5 size-3 shrink-0', DANGER_INK)} aria-hidden />}
+            {loses(change) && <Trash2 className={cn('mt-0.5 size-3 shrink-0', DANGER_INK)} aria-hidden />}
             <div className="min-w-0 flex-1">
               {text}
-              {details.length > 0 && <Details lines={details} />}
+              {was !== undefined && <Details lines={[t('agent.change.databaseWas', {was: shownName(was && !isBlank(was) ? was : t('common.untitled'))})]} />}
+              {details.length > 0 && <Details lines={details} keep={keep} />}
               {content && <NewText text={content} />}
             </div>
           </li>
