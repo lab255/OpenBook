@@ -291,7 +291,7 @@ test('assistant panel: a new page waits until it is allowed', {tag: ['@ai']}, as
   await panel.locator('[data-agent-send]').click();
 
   const card = panel.locator('[data-agent-permission]');
-  await expect(card).toContainText(`Create the page “${name}”`);
+  await expect(card).toContainText(name);
   expect(await exists()).toBe(false);
   await card.locator('[data-agent-permission-allow]').click();
   await expect(panel.locator('[data-agent-applied]')).toBeVisible();

@@ -360,16 +360,25 @@ export interface AgentColumn {
   options?: string[];
 }
 
+/** A row on its way to the trash. `inside` counts the pages in it, at any depth, that go too. */
+export interface AgentTrashedRow {
+  name: string | null;
+  /** Its earlier name, when the agent has renamed it. */
+  was?: string | null;
+  inside: number;
+}
+
 /**
  * One change the agent asks about before making it. Every name of something that
  * exists is read from the library, never taken from the model; null is untitled.
  */
 export type AgentChange =
-  | {op: 'trash_rows'; pageId: string; database: string | null; rows: Array<string | null>}
+  | {op: 'trash_rows'; pageId: string; database: string | null; rows: AgentTrashedRow[]}
   | {op: 'add_column'; database: string | null; column: AgentColumn}
   | {op: 'rename_column'; database: string | null; from: string; to: string}
-  /** `options` is the whole new list; `removed` are the ones it drops. */
-  | {op: 'column_options'; database: string | null; column: string; options: string[]; removed: string[]}
+  /** `options` is the whole new list; `removed` are the ones it drops, and how many
+   *  rows have each. */
+  | {op: 'column_options'; database: string | null; column: string; options: string[]; removed: Array<{name: string; rows: number}>}
   | {op: 'rename_database'; from: string | null; to: string}
   | {op: 'create_database'; name: string; columns: AgentColumn[]}
   | {op: 'create_page'; name: string; content: string}
@@ -397,7 +406,7 @@ export type AgentChatEvent =
    * {@link AgentChatOptions.approvalId}. Sent only with {@link AgentChatOptions.asksFirst}.
    */
   | {type: 'change_request'; id: string; changes: AgentChange[]}
-  /** What came of the changes the user allowed. */
+  /** What came of the changes the user allowed, counted as they were listed. */
   | {type: 'changed'; applied: number; failed: number}
   /** The agent is asking the user a multi-step interview; answers return as the
    *  user's next message. */
@@ -427,8 +436,8 @@ export type AgentChatEvent =
   | {type: 'final'; text: string}
   /** `page_unavailable`: the page an answer is about is gone or can't be edited any more.
    *  `approval_unavailable`: the request has ended, or what it showed has changed since.
-   *  Either way nothing was changed. */
-  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable'};
+   *  Either way nothing was changed. `approval_used`: the request was answered before. */
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used'};
 
 /** Options for one agent run. */
 export interface AgentChatOptions {
@@ -460,7 +469,7 @@ export interface AgentChatOptions {
   asksFirst?: boolean;
   /** The `change_request` this message answers: its changes are made, unless {@link denied}. */
   approvalId?: string;
-  /** The user just chose "Don't allow": nothing may change at once during this reply. */
+  /** The user just chose "Don’t allow": nothing may change at once during this reply. */
   denied?: boolean;
   /** When true (the user consented), the agent may call EXTERNAL MCP tools
    *  (`mcp__*`) without pausing. Sticky for the conversation; the first external

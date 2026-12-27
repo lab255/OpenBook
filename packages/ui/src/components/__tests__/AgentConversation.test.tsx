@@ -66,6 +66,9 @@ const approveExternal = async () => {
   await finish();
   allow();
 };
+/** The marks that keep each name's direction to itself don't show. */
+const plain = (text: string | null) => (text ?? '').replace(/[\u2068\u2069]/g, '');
+const says = (text: string) => screen.getByText((_, el) => plain(el?.textContent ?? '') === text && el!.children.length === 0);
 const lastOptions = () => replies[replies.length - 1].options;
 const jws = (sub: string) => ['{"alg":"none"}', JSON.stringify({iss: 'https://account.test', sub, exp: 4e9}), 'x']
   .map((part) => btoa(part).replace(/=+$/, '')).join('.');
@@ -347,16 +350,16 @@ it('approves the page the request was about, from any page', async () => {
   expect(document.querySelector('[data-agent-permission-page]')).toBeNull();
   world.page = 'page-2';
   await show(true);
-  expect(document.querySelector('[data-agent-permission-page]')!.textContent).toBe('For “Page One”, not the page you have open.');
+  expect(plain(document.querySelector('[data-agent-permission-page]')!.textContent)).toBe('For “Page One”, not the page you have open.');
   expect(document.querySelector('[data-agent-permission]')!.textContent).toContain('asking to edit a page for you');
   allow();
-  expect(screen.getByText('✓ Direct edits allowed on “Page One” until you close the assistant.')).toBeTruthy();
+  expect(says('✓ Direct edits allowed on “Page One” until you close the assistant.')).toBeTruthy();
   expect(lastOptions()).toMatchObject({pageId: 'page-1', allowDirectEdits: true, directEditPageId: 'page-1', answering: 'approval'});
   // Even if an older server lets the reply reach further, only that page changes.
   emit({type: 'apply', proposals: [edit('b', 'page-2'), edit('a', 'page-1')]} as never);
   await finish();
   expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')]]]);
-  expect(screen.getByText('Applied 1 change(s); 1 could not be applied.')).toBeTruthy();
+  expect(screen.getByText('Applied: 1. Could not be applied: 1.')).toBeTruthy();
   // The page that is open has no permission of its own.
   ask('Now this page');
   expect(lastOptions()).toMatchObject({pageId: 'page-2', allowDirectEdits: false});
@@ -455,15 +458,15 @@ it('ends the permission when the panel closes, except for a reply already runnin
 });
 
 const CHANGES: AgentChange[] = [
-  {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: ['One', null, 'Three']},
   {op: 'move_page', page: 'Alpha plan', parent: {name: 'Archive'}},
+  {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: [{name: 'One', inside: 1}, {name: null, inside: 0}, {name: 'Three', inside: 2}]},
 ];
 const requestChanges = async (message: string) => {
   ask(message);
   emit({type: 'change_request', id: 'request-1', changes: CHANGES});
   await finish();
 };
-const deny = () => fireEvent.click(screen.getByRole('button', {name: 'Don\'t allow'}));
+const deny = () => fireEvent.click(screen.getByRole('button', {name: 'Don’t allow'}));
 
 it('shows the exact changes and allows only those, from any page and after closing', async () => {
   const {show, reopen} = await start();
@@ -472,14 +475,17 @@ it('shows the exact changes and allows only those, from any page and after closi
   await reopen();
   world.page = 'page-2';
   await show(true);
-  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => line.textContent)).toEqual([
-    'Move 3 rows in “Tasks” to the trashOneUntitledThree', 'Move “Alpha plan” into “Archive”',
+  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => plain(line.textContent))).toEqual([
+    'Move 3 rows in “Tasks” to the trash, with their 3 subpagesOne · 1 subpageUntitledThree · 2 subpages', 'Move “Alpha plan” into “Archive”',
   ]);
+  expect(screen.getByText('Make these 2 changes?')).toBeTruthy();
   allow();
   expect(lastOptions()).toMatchObject({pageId: 'page-1', approvalId: 'request-1', denied: false, allowDirectEdits: false});
-  emit({type: 'changed', applied: 4, failed: 0});
+  emit({type: 'changed', applied: 2, failed: 0});
+  emit({type: 'final', text: 'All done'});
   await finish();
-  expect(screen.getByText('Applied 4 change(s).')).toBeTruthy();
+  expect(document.querySelectorAll('[data-agent-item="user"]')).toHaveLength(1); // the card says the rest
+  expect(screen.getByText('Applied 2 changes.')).toBeTruthy();
   ask('Thanks');
   expect(lastOptions().approvalId).toBeUndefined();
 });
@@ -504,7 +510,7 @@ it('says so when what it asked about has changed, and forgets the answer', async
   allow();
   emit({type: 'error', code: 'approval_unavailable', error: 'changed'});
   await finish();
-  expect(screen.getByText(/has changed or is gone\. Nothing was changed\./)).toBeTruthy();
+  expect(screen.getByText(/is different now\. Nothing was changed\./)).toBeTruthy();
   expect(document.querySelector('[data-agent-permission]')!.textContent).not.toContain('Allowed');
   ask('And now?');
   expect(lastOptions().approvalId).toBeUndefined();
@@ -515,6 +521,66 @@ it('ends a request for changes when someone signs in', async () => {
   await start();
   await requestChanges('Tidy up');
   await act(async () => setIdentityToken(jws('ada')));
-  expect(screen.getByText('Move “Alpha plan” into “Archive”')).toBeTruthy();
+  expect(says('Move “Alpha plan” into “Archive”')).toBeTruthy();
   expect(document.querySelector('[data-agent-permission-allow]')).toBeNull();
+});
+
+it('folds a long list of rows, but never the totals', async () => {
+  await start();
+  ask('Tidy up');
+  emit({type: 'change_request', id: 'r', changes: [
+    {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: Array.from({length: 16}, (_, i) => ({name: `Row ${i + 1}`, inside: i === 15 ? 1 : 0, ...(i === 14 ? {was: 'Budget'} : {})}))},
+  ]});
+  await finish();
+  expect(screen.getByText('Make this change?')).toBeTruthy();
+  expect(plain(document.querySelector('[data-agent-change]')!.textContent)).toMatch(/^Move 16 rows in “Tasks” to the trash, with 1 subpage/);
+  expect(document.body.textContent).not.toContain('Row 5');
+  expect(says('Row 15 (was “Budget”)')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name: 'and 12 more'}));
+  expect(says('Row 16 · 1 subpage')).toBeTruthy();
+});
+
+it('answers below the card when messages came after it', async () => {
+  await start();
+  await requestChanges('Tidy up');
+  ask('Meanwhile');
+  emit({type: 'final', text: 'Another answer'});
+  await finish();
+  allow();
+  emit({type: 'final', text: 'Tidied'});
+  await finish();
+  expect(screen.getByText('Another answer')).toBeTruthy();
+  expect(screen.getByText('Tidied')).toBeTruthy();
+});
+
+it('can be allowed again when the answer never got through', async () => {
+  await start();
+  await requestChanges('Tidy up');
+  vi.mocked((world.client as DataClient).agentChat).mockRejectedValueOnce(new Error('offline'));
+  await act(async () => allow());
+  expect(document.querySelector('[data-agent-permission]')!.textContent).not.toContain('Allowed');
+  allow();
+  expect(lastOptions().approvalId).toBe('request-1');
+  expect(replies[1].messages).toHaveLength(2); // the lost answer isn't sent twice
+  // Once the server has answered, it is settled.
+  emit({type: 'changed', applied: 2, failed: 0});
+  fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
+  expect(document.querySelector('[data-agent-permission-allow]')).toBeNull();
+});
+
+it('shows earlier names, how many rows lose an option, and long text only on request', async () => {
+  await start();
+  ask('Tidy up');
+  emit({type: 'change_request', id: 'r', changes: [
+    {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: [{name: 'Empty\u202Edraft', was: 'Budget 2026', inside: 0}]},
+    {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo'], removed: [{name: 'Done', rows: 3}, {name: 'Later', rows: 0}]},
+    {op: 'create_page', name: 'Notes', content: `${'long '.repeat(100)}end`},
+  ]});
+  await finish();
+  const lines = [...document.querySelectorAll('[data-agent-change]')].map((line) => plain(line.textContent));
+  expect(lines[0]).toBe('Move the row “Empty�draft” (was “Budget 2026”) in “Tasks” to the trash');
+  expect(lines[1]).toContain('Removed: Done (in 3 rows), Later (not used)');
+  expect(lines[2]).not.toContain('end');
+  fireEvent.click(screen.getByRole('button', {name: 'Show all'}));
+  expect(document.querySelectorAll('[data-agent-change]')[2].textContent).toContain('long end');
 });

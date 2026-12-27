@@ -23,6 +23,7 @@ import {setReviewTarget} from '@/lib/reviewPane';
 import {ApprovalCard, ChangeList} from './AgentApproval';
 import {agentConversation, type InterviewDraft} from '@/lib/agentConversation';
 import {isComposing} from '@/lib/composing';
+import {shownName} from '@/lib/shownName';
 import {lastSelection} from '@/lib/selection';
 import {copyText} from '@/lib/pageActions';
 import {cn} from '@/lib/utils';
@@ -57,6 +58,13 @@ const MODEL_PRESETS: Partial<Record<AiProvider, Array<{value: string; label: str
     {value: 'claude-sonnet-5', label: 'Sonnet 5'},
     {value: 'claude-haiku-4-5', label: 'Haiku 4.5'},
   ],
+};
+
+/** The bottom of the thread, or the top of a list of changes that waits there: a long one
+ *  must be read from its start, not from its buttons. */
+const restTop = (el: HTMLElement): number => {
+  const card = el.querySelector('[data-agent-read-first]');
+  return card ? el.scrollTop + card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 : el.scrollHeight;
 };
 
 export function AgentPanel() {
@@ -101,7 +109,7 @@ export function AgentPanel() {
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = chat.scrollTop ?? el.scrollHeight;
+    el.scrollTop = chat.scrollTop ?? restTop(el);
     lastTop.current = el.scrollTop;
   }, [chat]);
   // Scrolling up stays put; the bottom follows the reply. The smooth scroll below also
@@ -118,7 +126,7 @@ export function AgentPanel() {
   // Keep the latest step in view as the run streams.
   const opened = useRef(false);
   useEffect(() => {
-    if (opened.current && chat.scrollTop === null) scrollRef.current?.scrollTo({top: scrollRef.current.scrollHeight, behavior: 'smooth'});
+    if (opened.current && chat.scrollTop === null) scrollRef.current?.scrollTo({top: restTop(scrollRef.current), behavior: 'smooth'});
     opened.current = true;
   }, [chat, thread, busy]);
 
@@ -325,7 +333,8 @@ export function AgentPanel() {
             );
           }
           if (item.kind === 'permission') {
-            const page = item.pageId ? item.pageTitle || pageLabel(item.pageId) : '';
+            const page = item.pageId ? shownName(item.pageTitle || pageLabel(item.pageId)) : '';
+            const summary = shownName(item.summary);
             const elsewhere = item.pageId && item.pageId !== targetPageId;
             return (
               <ApprovalCard
@@ -344,9 +353,9 @@ export function AgentPanel() {
               >
                 <p className="text-[11px] text-muted-foreground">
                   {item.permKind === 'external_tools'
-                    ? t('agent.permissionExternalHint', {summary: item.summary})
+                    ? t('agent.permissionExternalHint', {summary})
                     // The assistant's own words tend to say "this page".
-                    : elsewhere ? t('agent.permissionHintElsewhere') : t('agent.permissionHint', {summary: item.summary})}
+                    : elsewhere ? t('agent.permissionHintElsewhere') : t('agent.permissionHint', {summary})}
                   {item.permKind === 'direct_edits' && ` ${t('agent.permissionScope')}`}
                 </p>
                 {elsewhere && !item.resolved && (
@@ -359,7 +368,8 @@ export function AgentPanel() {
             return (
               <ApprovalCard
                 key={i}
-                title={t(item.changes.length > 1 ? 'agent.changesTitle' : 'agent.changeTitle')}
+                readFirst={i === thread.length - 1 && !item.resolved}
+                title={item.changes.length > 1 ? t('agent.changesTitle', {count: item.changes.length}) : t('agent.changeTitle')}
                 allowLabel={t('agent.changesAllow')}
                 disabled={busy}
                 onAnswer={(allow) => chat.resolveChanges(i, allow)}

@@ -704,6 +704,7 @@ export type {
   AgentChatOptions,
   AgentColumn,
   AgentProposal,
+  AgentTrashedRow,
   InterviewStep,
   AiProvider,
   AiConfig,

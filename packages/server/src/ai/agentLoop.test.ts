@@ -24,7 +24,7 @@ import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
 import {AgentRunner, type AgentEvent, type AgentRunOptions} from './agent';
-import {PendingApprovals} from './approvals';
+import {ASKS_FIRST, PendingApprovals} from './approvals';
 import type {ExternalAgentTool} from './mcpClients';
 import type {AiEngine} from './providers';
 import {effortProfile} from './effort';
@@ -563,9 +563,9 @@ describe('changes to databases and the page tree ask first', () => {
   });
 
   const calls = (): Record<string, [args: Record<string, unknown>, change: Record<string, unknown>]> => ({
-    delete_row: [{pageId: host, rowId: rows[0]}, {op: 'trash_rows', database: 'Tasks', rows: ['One']}],
+    delete_row: [{pageId: host, rowId: rows[0]}, {op: 'trash_rows', database: 'Tasks', rows: [{name: 'One', inside: 0}]}],
     create_property: [{pageId: host, name: 'Owner', type: 'text'}, {op: 'add_column', database: 'Tasks', column: {name: 'Owner', type: 'text'}}],
-    update_property: [{pageId: host, propertyId: 'state', options: ['Todo', 'Later']}, {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo', 'Later'], removed: ['Done']}],
+    update_property: [{pageId: host, propertyId: 'state', options: ['Todo', 'Later']}, {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo', 'Later'], removed: [{name: 'Done', rows: 3}]}],
     update_database: [{pageId: host, name: 'Jobs'}, {op: 'rename_database', from: 'Tasks', to: 'Jobs'}],
     create_database: [{title: 'Books', properties: [{name: 'Kind', type: 'select', options: ['Novel']}]}, {op: 'create_database', name: 'Books', columns: [{name: 'Kind', type: 'select', options: ['Novel']}]}],
     create_page: [{title: 'Ideas', content: 'First'}, {op: 'create_page', name: 'Ideas', content: 'First'}],
@@ -577,6 +577,7 @@ describe('changes to databases and the page tree ask first', () => {
     const tools = (new AgentRunner(null as never, store) as unknown as {tools: Array<{name: string; prepare?: unknown; effect?: string}>}).tools;
     const names = (keep: (tool: (typeof tools)[number]) => boolean) => tools.filter(keep).map((tool) => tool.name).sort();
     expect(names((tool) => Boolean(tool.prepare))).toEqual(asking);
+    expect(Object.keys(ASKS_FIRST).filter((name) => ASKS_FIRST[name]).sort()).toEqual(asking);
     expect(names((tool) => tool.effect === 'now')).toEqual(['create_row', 'update_row', 'upload_asset']);
     // These only read, ask, or leave a page edit to its own approval. A new tool has to be placed too.
     expect(names((tool) => !tool.prepare && tool.effect !== 'now')).toEqual([
@@ -605,7 +606,7 @@ describe('changes to databases and the page tree ask first', () => {
     expect(allowed.find((e) => e.type === 'changed')).toEqual({type: 'changed', applied: 1, failed: 0});
     const after = await library();
     expect(after).not.toBe(before);
-    expect(await repeat()).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
+    expect(await repeat()).toMatchObject([{type: 'error', code: 'approval_used'}]);
     expect(await library()).toBe(after);
   });
 
@@ -637,14 +638,15 @@ describe('changes to databases and the page tree ask first', () => {
       {tool: 'create_row', args: {pageId: host, name: 'Too early'}},
       {tool: 'move_page', args: {pageId: plan, parentId: archive}},
     ]);
-    expect(changes).toMatchObject([{op: 'trash_rows', rows: ['One', 'Two', 'Three']}, {op: 'move_page'}]);
-    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 4, failed: 0});
+    expect(changes).toMatchObject([{op: 'trash_rows', rows: [{name: 'One'}, {name: 'Two'}, {name: 'Three'}]}, {op: 'move_page'}]);
+    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 2, failed: 0});
     expect(await store.listRows(tasks)).toEqual([]);
   });
 
   it.each<[string, string, () => Promise<unknown>]>([
     ['a row it would trash was edited', 'delete_row', () => store.updateRow(tasks, rows[0], {properties: {state: 'o1'}})],
     ['a row it would trash is gone', 'delete_row', () => store.deletePage(rows[0])],
+    ['a page was added inside the row', 'delete_row', () => store.upsertPage({name: 'Notes', parentId: rows[0], data: snapshot()})],
     ['the database was renamed', 'create_property', () => store.updateDatabase(tasks, {name: 'Chores'})],
     ['the database is in the trash', 'create_property', () => store.deletePage(host)],
     ['the column was changed', 'update_property', () => store.updateDatabase(tasks, {schema: {properties: [{...properties[0], name: 'Status'}], views: []}})],
@@ -658,6 +660,100 @@ describe('changes to databases and the page tree ask first', () => {
     );
     expect(allowed).toMatchObject([{type: 'error', code: 'approval_unavailable'}]);
     expect(await library()).toBe(before);
+  });
+
+  it('counts what came of the changes as they were listed', async () => {
+    vi.spyOn(store, 'deletePage').mockResolvedValueOnce(true).mockResolvedValue(false);
+    const {allowed} = await askThen([
+      ...rows.map((rowId) => ({tool: 'delete_row', args: {pageId: host, rowId}})),
+      {tool: 'move_page', args: {pageId: plan, parentId: archive}},
+    ]);
+    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 1, failed: 1});
+  });
+
+  it('can let a tool go ahead without asking, but not after the user said no', async () => {
+    ASKS_FIRST.create_database = false;
+    try {
+      const make = [{tool: 'create_database', args: calls().create_database[0]}];
+      const before = await library();
+      await runSeq(make, {principal: guestPrincipal(), denied: true});
+      expect(await library()).toBe(before);
+      expect(resultOf(await runSeq(make, {principal: guestPrincipal()}), 'create_database')).toContain('Created database');
+    } finally {
+      ASKS_FIRST.create_database = true;
+    }
+  });
+
+  it('makes the changes even when no model can be reached', async () => {
+    const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+    const [request] = await runSeq([{tool: 'move_page', args: calls().move_page[0]}], opts);
+    vi.spyOn(ScriptedAi.prototype, 'engineForRequest').mockRejectedValue(new Error('offline'));
+    const events = await runSeq([], {...opts, answering: 'question', approvalId: (request as {id: string}).id});
+    expect(kinds(events)).toEqual(['tool', 'tool_result', 'changed', 'error']);
+    expect((await store.getPage(plan))?.parentId).toBe(archive);
+  });
+
+  it('names a row it renamed by the earlier name too', async () => {
+    const approvals = new PendingApprovals();
+    const opts = {principal: guestPrincipal(), asksFirst: true, approvals};
+    for (const name of ['Empty draft', 'Emptier draft']) await runSeq([{tool: 'update_row', args: {pageId: host, rowId: rows[0], name}}], opts);
+    const trash = [{tool: 'delete_row', args: {pageId: host, rowId: rows[0]}}];
+    expect(await runSeq(trash, opts)).toMatchObject([{changes: [{rows: [{name: 'Emptier draft', was: 'One'}]}]}]);
+  });
+
+  it('says so when one move undoes the place of the next', async () => {
+    const other = await makePage('Beta plan');
+    const {allowed} = await askThen([
+      {tool: 'move_page', args: {pageId: other, parentId: archive}},
+      {tool: 'move_page', args: {pageId: plan, beforePageId: other, parentId: null}},
+    ]);
+    expect(allowed.find((e) => e.type === 'changed')).toMatchObject({applied: 1, failed: 1});
+  });
+
+  it('checks rights again before each change, and needs them on the row itself', async () => {
+    const real = store.decidePageAccess.bind(store);
+    let lost = false;
+    vi.spyOn(store, 'decidePageAccess').mockImplementation(async (who, id, base) => {
+      const access = await real(who, id, base);
+      return lost && id === rows[1] ? {...access, decision: {...access.decision, canWrite: false}} : access;
+    });
+    const trash = rows.slice(0, 2).map((rowId) => ({tool: 'delete_row', args: {pageId: host, rowId}}));
+    const remove = store.deletePage.bind(store);
+    vi.spyOn(store, 'deletePage').mockImplementation(async (id) => { lost = true; return remove(id); });
+    await askThen(trash);
+    expect((await store.listRows(tasks)).map((row) => row.name).sort()).toEqual(['Three', 'Two']);
+    const refused = await runSeq([trash[1]], {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()});
+    expect(resultOf(refused, 'delete_row')).toContain('write access to that row');
+  });
+
+  it('ends a request after an hour, and no guest ends another’s', () => {
+    vi.useFakeTimers();
+    try {
+      const approvals = new PendingApprovals();
+      const add = (subject: string) => approvals.add({subject, calls: [], trace: []});
+      const [guest, person] = [add('guest:anonymous')!, add('person')!];
+      for (let i = 0; i < 600; i += 1) add('guest:anonymous');
+      for (let i = 0; i < 20; i += 1) add('person');
+      expect(add('guest:anonymous')).toBeUndefined();
+      expect(approvals.take(person, 'person')).toBeUndefined(); // their own later ones ended it
+      expect(approvals.take(guest, 'guest:anonymous')).toBeTypeOf('object');
+      const late = add('person')!;
+      vi.advanceTimersByTime(3_600_000);
+      expect(approvals.take(late, 'person')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts every page that goes to the trash with the rows', async () => {
+    const inside = async (parentId: string) => (await store.upsertPage({name: 'Inside', parentId, data: snapshot()})).id;
+    const child = await inside(rows[0]);
+    await inside(child);
+    await inside(rows[1]);
+    await store.deletePage(await inside(rows[1])); // in the trash already
+    const {changes} = await askThen([0, 1, 2].map((i) => ({tool: 'delete_row', args: {pageId: host, rowId: rows[i]}})));
+    expect(changes).toMatchObject([{rows: [{name: 'One', inside: 2}, {name: 'Two', inside: 1}, {name: 'Three', inside: 0}]}]);
+    expect(await store.getPage(child)).toBeNull();
   });
 
   it('takes the answer only from the person it asked', async () => {

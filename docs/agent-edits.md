@@ -24,8 +24,9 @@ tree are separate, and work the same in every mode. For the built-in AI:
 - **Everything else asks you first**: moving rows to the trash, adding, renaming or
   changing a column, creating or renaming a database, creating a page, and moving a
   page. The assistant shows exactly what will change, and your answer covers only
-  that. If something it showed has changed by the time you allow it, nothing is done.
-- **Don't allow** stops every immediate change for the rest of that reply, on every
+  that. If something it showed has changed by the time you allow it, or an hour has
+  passed, nothing is done.
+- **Don’t allow** stops every immediate change for the rest of that reply, on every
   page. Edits to a page's content then wait for your review, even on a **Direct** page.
 
 Scripts that call the assistant's API have nobody to ask, so changes that need

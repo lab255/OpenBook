@@ -51,7 +51,7 @@ import {
   type SuggestionKind,
 } from '@book.dev/sdk';
 import type {PageStore} from '../store';
-import {fingerprint, groupChanges, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
+import {ASKS_FIRST, fingerprint, groupChanges, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
 import type {ExternalAgentTool} from './mcpClients';
 import type {AiEngine, NativeTool, NativeToolCall, TokenUsage} from './providers';
@@ -115,7 +115,7 @@ export type AgentEvent =
   | PermissionRequest
   /** The agent wants to make exactly these changes. The answer names the request's id. */
   | {type: 'change_request'; id: string; changes: AgentChange[]}
-  /** What came of the changes the user allowed. */
+  /** What came of the changes the user allowed, counted as they were listed. */
   | {type: 'changed'; applied: number; failed: number}
   /** The agent is asking the user a multi-step interview (answers come back as
    *  the user's next message). */
@@ -124,7 +124,7 @@ export type AgentEvent =
    *  them through the editor bridge. */
   | {type: 'apply'; proposals: Array<AgentProposal>}
   | {type: 'final'; text: string}
-  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable'};
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used'};
 
 export interface AgentRunOptions {
   effort?: AiEffort;
@@ -179,7 +179,7 @@ export interface AgentRunOptions {
   approvals?: PendingApprovals;
   /** The `change_request` this message answers. Exactly its changes are made, or none. */
   approvalId?: string;
-  /** The user just said "Don't allow": this reply may change nothing at once, anywhere. */
+  /** The user just said "Don’t allow": this reply may change nothing at once, anywhere. */
   denied?: boolean;
   /** Called once after a run that created, moved, or otherwise restructured pages
    *  — so the host can re-broadcast the page list (the sidebar stays live). */
@@ -301,6 +301,8 @@ export class AgentRunner {
   private suggestions: StoredSuggestion[] = [];
   /** Whether the user has granted direct (review-free) edit access this run. */
   private readonly directEdits: boolean;
+  /** Pages this run made itself, which an approval for one page need not cover. */
+  private readonly created = new Set<string>();
   /** The user said no, so nothing may change at once. */
   private readonly denied: boolean;
   /** Changes to ask the user about when this run ends. */
@@ -406,11 +408,6 @@ export class AgentRunner {
     return {...found, name: found.db?.name || page?.name || null};
   }
 
-  /** Whether a page the caller can see has this title already. */
-  private async titleTaken(title: string): Promise<boolean> {
-    return Boolean(this.principal) && (await this.store.listPagesFor(this.principal!)).some((p) => p.name === title);
-  }
-
   /**
    * The installed plugins (cached per run) — the block-type catalogue's
    * per-library `plugin` category. Failure-tolerant: a store that cannot list
@@ -453,7 +450,7 @@ export class AgentRunner {
 
   /** After an approval for one page, no row may change on another at once. */
   private outsideApproval(pageId: string, rowId?: string): boolean {
-    return this.options.answering === 'approval' && !this.approved(pageId, rowId);
+    return this.options.answering === 'approval' && !this.approved(pageId, rowId) && !this.created.has(pageId);
   }
 
   /** Whether the page an answer is about is gone, or no longer editable after an approval. */
@@ -652,7 +649,7 @@ export class AgentRunner {
         args: '{"title": string, "properties"?: [{"name": string, "type": string, "options"?: string[]}]}',
         schema: obj(
           {
-            title: str('The database title (also the host page name; must be unique).'),
+            title: str('The database title (also the host page name).'),
             properties: {
               type: 'array',
               description: 'Optional initial columns.',
@@ -672,13 +669,13 @@ export class AgentRunner {
           if (!(await this.canCreate())) return 'You do not have permission to create databases on this instance.';
           const title = String(args.title ?? '').trim();
           if (!title) return 'A title is required.';
-          if (await this.titleTaken(title)) return `There is already a page called "${title}". Pick another title.`;
           const specs = (Array.isArray(args.properties) ? args.properties : []) as Array<Record<string, unknown>>;
           const columns = specs.map(buildDatabaseToolProperty).map(columnOf);
           return {
             changes: [{op: 'create_database', name: title, columns}],
             apply: async () => {
               const page = await this.store.upsertPage({name: title, data: textSnapshot('', 'agent')});
+              this.created.add(page.id);
               this.pagesTouched = true;
               const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs});
               const cols = created.schema.properties.length ? ` Columns: ${created.schema.properties.map((p) => `${p.name} [${p.id}]`).join(', ')}.` : '';
@@ -764,12 +761,15 @@ export class AgentRunner {
           if (!name && !options) return 'Nothing to update — pass a new name and/or options.';
           const next = options && buildOptions(options, prop.options ?? []);
           const kept = new Set(next?.map((o) => o.id));
+          const dropped = next ? (prop.options ?? []).filter((o) => !kept.has(o.id)) : [];
+          // Every row counts, also those the caller can't see: they lose the option too.
+          const cells = dropped.length ? (await this.store.listRows(db.id)).map((row) => [row.properties[prop.id]].flat()) : [];
           return {
             changes: [
               ...(name ? [{op: 'rename_column' as const, database, from: prop.name, to: name}] : []),
               ...(next ? [{
                 op: 'column_options' as const, database, column: prop.name, options: next.map((o) => o.label),
-                removed: (prop.options ?? []).filter((o) => !kept.has(o.id)).map((o) => o.label),
+                removed: dropped.map((o) => ({name: o.label, rows: cells.filter((cell) => cell.includes(o.id)).length})),
               }] : []),
             ],
             state: [db.id, prop],
@@ -853,6 +853,7 @@ export class AgentRunner {
             name: args.name === undefined ? undefined : String(args.name),
             properties: args.properties && typeof args.properties === 'object' ? args.properties as Record<string, unknown> : undefined,
           });
+          if (updated.name !== existing.name) this.options.approvals?.renamed(this.principal!.subject, rowId, existing.name);
           return updated ? `Updated row "${updated.name ?? 'Untitled'}".${warn}` : 'Could not update the row.';
         },
       },
@@ -868,9 +869,11 @@ export class AgentRunner {
           if (!db) return err!;
           const row = (await this.readableRows(db.id)).find((r) => r.id === rowId);
           if (!row) return 'Row not found in this database.';
+          if (!(await this.canWritePage(rowId))) return 'You do not have write access to that row.';
+          const inside = await this.store.pagesTrashedWith(rowId);
           return {
-            changes: [{op: 'trash_rows', pageId, database, rows: [row.name]}],
-            state: [db.id, row.properties],
+            changes: [{op: 'trash_rows', pageId, database, rows: [{name: row.name, ...this.options.approvals?.earlierName(this.principal!.subject, rowId, row.name), inside: inside.length}]}],
+            state: [db.id, row.properties, inside],
             apply: async () => {
               const deleted = await deleteRowTool({...this.databaseToolStore(), listRows: (id) => this.readableRows(id)}, {pageId, rowId});
               return `Moved row "${deleted.name ?? 'Untitled'}" [${deleted.id}] to trash.`;
@@ -921,17 +924,17 @@ export class AgentRunner {
         name: 'create_page',
         description: 'Create a new page with a title and optional text content (one paragraph per line). Waits for the user\'s approval.',
         args: '{"title": string, "content"?: string}',
-        schema: obj({title: str('The page title (must be unique).'), content: str('Optional plain-text body.')}, ['title']),
+        schema: obj({title: str('The page title.'), content: str('Optional plain-text body.')}, ['title']),
         prepare: async (args) => {
           if (!(await this.canCreate())) return 'You do not have permission to create pages on this instance.';
           const title = String(args.title ?? '').trim();
           if (!title) return 'A title is required.';
-          if (await this.titleTaken(title)) return `There is already a page called "${title}". Pick another title.`;
           const content = String(args.content ?? '');
           return {
             changes: [{op: 'create_page', name: title, content}],
             apply: async () => {
               const page = await this.store.upsertPage({name: title, data: textSnapshot(content, 'agent')});
+              this.created.add(page.id);
               this.pagesTouched = true;
               return `Created page "${title}" with id ${page.id}.`;
             },
@@ -1333,6 +1336,7 @@ export class AgentRunner {
             apply: async () => {
               const siblings = (await this.store.listPages()).filter((p) => (p.parentId ?? null) === parentId && p.id !== pageId);
               const at = siblings.findIndex((p) => p.id === before?.id);
+              if (before && at < 0) throw new Error(`"${before.name ?? 'Untitled'}" is somewhere else now, so the page was not moved before it.`);
               await movePageTool(pageStore(), {pageId, parentId, ...(at >= 0 ? {position: {index: at}} : {})});
               this.pagesTouched = true;
               const where = parentId ? `under "${parent?.name ?? parentId}"` : 'to the top level';
@@ -1690,37 +1694,42 @@ export class AgentRunner {
     return null;
   }
 
-  /** Make the changes the user allowed, or note that they declined. False, with nothing
-   *  changed, when the request has ended or anything it showed is different now. */
-  private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<boolean> {
+  /** Make the changes the user allowed, or note that they declined. Otherwise says why
+   *  nothing was changed: the request has ended, or anything it showed is different now. */
+  private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<'approval_unavailable' | 'approval_used' | null> {
     const approval = this.principal && this.options.approvals?.take(id, this.principal.subject);
-    if (!approval) return this.denied;
+    if (!approval || approval === 'used') return this.denied ? null : approval ? 'approval_used' : 'approval_unavailable';
     toolTrace.push(...approval.trace);
     if (this.denied) {
       toolTrace.push('The user did NOT allow the changes you asked for. None of them were made.');
-      return true;
+      return null;
     }
-    const ready: Array<{call: PendingCall; apply: () => Promise<string>}> = [];
+    const ready: Array<{call: PendingCall; prepared: PreparedChange}> = [];
     for (const call of approval.calls) {
       const prepared = await this.tools.find((t) => t.name === call.tool)?.prepare?.(call.args).catch(() => undefined);
-      if (!prepared || typeof prepared === 'string' || fingerprint(prepared) !== call.shown) return false;
-      ready.push({call, apply: prepared.apply});
+      if (!prepared || typeof prepared === 'string' || fingerprint(prepared) !== call.shown) return 'approval_unavailable';
+      ready.push({call, prepared});
     }
-    let applied = 0;
-    for (const {call, apply} of ready) {
+    const failed: AgentChange[] = [];
+    for (const {call, prepared} of ready) {
       await emit({type: 'tool', name: call.tool, args: call.args});
       let result: string;
       try {
-        result = await apply();
-        applied += 1;
+        // Rights and targets once more: the changes before this one took time.
+        const still = await this.tools.find((t) => t.name === call.tool)!.prepare!(call.args);
+        if (typeof still === 'string') throw new Error(still);
+        result = await prepared.apply();
       } catch (err) {
+        failed.push(...prepared.changes);
         result = `Not done: ${err instanceof Error ? err.message : String(err)}`;
       }
       await emit({type: 'tool_result', name: call.tool, result: clip(result, 400)});
       toolTrace.push(`APPROVED by the user. TOOL RESULT (${call.tool}):\n${clip(result)}`);
     }
-    await emit({type: 'changed', applied, failed: ready.length - applied});
-    return true;
+    const count = (changes: AgentChange[]) => groupChanges(changes).length;
+    const total = count(ready.flatMap(({prepared}) => prepared.changes));
+    await emit({type: 'changed', applied: total - count(failed), failed: count(failed)});
+    return null;
   }
 
   // ── Run loop ────────────────────────────────────────────────────────────────
@@ -1744,6 +1753,18 @@ export class AgentRunner {
     if (await this.answerPageUnavailable()) {
       await emit({type: 'error', code: 'page_unavailable', error: 'The page this was about is gone or can no longer be edited.'});
       return;
+    }
+
+    // The changes the user allowed don't need the model, so they don't wait for one.
+    if (this.options.approvalId) {
+      const send = async (event: AgentEvent) => { try { await emit(event); } catch { /* the app has gone */ } };
+      const problem = await this.answerChanges(this.options.approvalId, toolTrace, send);
+      if (this.pagesTouched) await Promise.resolve(this.options.onPagesChanged?.()).catch(() => undefined);
+      this.pagesTouched = false;
+      if (problem) {
+        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'This request was answered before.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
+        return;
+      }
     }
 
     // Resolve the engine for this run — the configured default, or a transient
@@ -1783,9 +1804,10 @@ export class AgentRunner {
     const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
       const tool = this.tools.find((t) => t.name === name);
       if (!tool) return `unknown tool "${name}". Use one of: ${this.tools.map((t) => t.name).join(', ')}.`;
+      const asks = Boolean(tool.prepare) && ASKS_FIRST[tool.name] !== false;
       const changes = Boolean(tool.prepare) || tool.effect === 'now' || tool.external;
       if (this.denied && (changes || tool.name === 'request_edit_access')) return DENIED;
-      if (this.asked.length > 0 && !tool.prepare && (changes || tool.effect === 'asks')) return WAITING;
+      if (this.asked.length > 0 && !asks && (changes || tool.effect === 'asks')) return WAITING;
       // External-tool consent gate (S4 / Q4): NO external tool runs until the user
       // has consented this conversation — the exfiltration control. This gate is
       // INDEPENDENT of the pending-request flag: a model that emits several
@@ -1803,7 +1825,7 @@ export class AgentRunner {
         }
         return 'Asked the user to allow external tools. Stop now and wait for their answer.';
       }
-      if (tool.prepare) {
+      if (tool.prepare && asks) {
         const refusal = await this.askAbout(tool.name, args, tool.prepare);
         if (refusal === null) return 'Not done yet: the user will be asked to approve this when you stop. Request any other change that needs approval now, then stop.';
         await emitSeq({type: 'tool', name: tool.name, args});
@@ -1816,7 +1838,10 @@ export class AgentRunner {
       if (tool.external) this.tainted = true;
       let result: string;
       try {
-        result = await tool.run(args);
+        if (tool.prepare) {
+          const prepared = await tool.prepare(args);
+          result = typeof prepared === 'string' ? prepared : await prepared.apply();
+        } else result = await tool.run(args);
         // A tool that silently returns nothing would read to the model as an empty
         // TOOL RESULT (ambiguous — "did it work?"). Normalise to an explicit note so
         // the model always gets a definite signal to act on.
@@ -1861,6 +1886,7 @@ export class AgentRunner {
       if (this.interactive) await emitSeq(this.interactive);
       if (this.asked.length === 0) return;
       const id = this.options.approvals!.add({subject: this.principal!.subject, calls: this.asked.map(({tool, args, shown}) => ({tool, args, shown})), trace: toolTrace});
+      if (!id) return emitSeq({type: 'error', error: 'Too many requests are waiting for an answer. Nothing was changed. Try again later.'});
       await emitSeq({type: 'change_request', id, changes: groupChanges(this.asked.flatMap((call) => call.changes))});
     };
 
@@ -1886,10 +1912,6 @@ export class AgentRunner {
     };
 
     try {
-      if (this.options.approvalId && !(await this.answerChanges(this.options.approvalId, toolTrace, emitSeq))) {
-        await emitSeq({type: 'error', code: 'approval_unavailable', error: 'What this was about has changed since it was asked. Nothing was changed.'});
-        return;
-      }
       for (let step = 0; step < maxSteps; step += 1) {
         const calls: NativeToolCall[] = [];
         // When streaming, route tokens live: answer text → `token` events,
