@@ -23,6 +23,19 @@ export interface InterviewDraft {
   texts: Record<string, string>;
 }
 
+/** The page and selection a message is about. */
+export interface AgentContext {
+  pageId?: string;
+  selection?: string;
+}
+
+/** What the agent was working on when it asked something. The answer goes back to exactly
+ *  this: not to the page open by then, nor to messages sent since. */
+interface Asked {
+  context: AgentContext;
+  turns: AgentChatMessage[];
+}
+
 /** One rendered entry in the thread (richer than the wire conversation). The
  *  `streaming` flag marks the assistant/reasoning item currently being filled in
  *  token-by-token, so the next chunk appends to it instead of starting a new one. */
@@ -33,10 +46,10 @@ export type ThreadItem =
   | {kind: 'tool'; name: string; detail?: string; running: boolean; result?: string; expanded?: boolean}
   | {kind: 'suggestions'; suggestions: StoredSuggestion[]}
   /** The agent asked for a sticky permission (direct edits, or external tools);
-   *  awaiting allow/deny. */
-  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; resolved?: 'allowed' | 'denied'}
+   *  awaiting allow/deny. `pageId` is the page it is for, whichever is open by then. */
+  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string; asked: Asked; resolved?: 'allowed' | 'denied'}
   /** The agent posed a multi-step interview; `resolved` once answers were sent. */
-  | {kind: 'interview'; title?: string; steps: InterviewStep[]; draft: InterviewDraft; resolved?: boolean}
+  | {kind: 'interview'; title?: string; steps: InterviewStep[]; draft: InterviewDraft; asked: Asked; resolved?: boolean}
   /** Edits the agent applied directly (granted access). */
   | {kind: 'applied'; text: string}
   | {kind: 'error'; text: string};
@@ -76,9 +89,9 @@ export interface AgentConversationState {
   /** The message being typed. */
   draft: string;
   busy: boolean;
-  /** Sticky once the agent's "apply directly" request is granted this conversation. */
-  directEdits: boolean;
-  /** Sticky once the agent's "use external tools" request is granted this conversation. */
+  /** Pages where the person let the agent apply changes directly, until the panel closes. */
+  directPages: string[];
+  /** The person let the agent use external tools, until the panel closes. */
   externalTools: boolean;
   engineReady: boolean;
   config: AiConfig | null;
@@ -94,7 +107,7 @@ const EMPTY: AgentConversationState = {
   turns: [],
   draft: '',
   busy: false,
-  directEdits: false,
+  directPages: [],
   externalTools: false,
   engineReady: true,
   config: null,
@@ -106,16 +119,14 @@ const EMPTY: AgentConversationState = {
 
 /** One reply. `current` ends with Stop; `chat` with New chat; `person` with a sign-out
  *  or a change of library. A reply writes only to what it still belongs to. */
-interface Run {
+interface Run extends Asked {
+  /** The one page this reply may change directly. */
+  directPage?: string;
+  /** The page of the question this answers. Changes elsewhere wait for review. */
+  answerPage?: string;
   abort: AbortController;
   chat: object;
   person: object;
-}
-
-/** The page and selection a message is about. */
-export interface AgentContext {
-  pageId?: string;
-  selection?: string;
 }
 
 export class AgentConversation {
@@ -191,7 +202,7 @@ export class AgentConversation {
     this.chat = {};
     this.externalUsed = false;
     this.scrollTop = null;
-    this.set({thread: [], turns: [], directEdits: false, externalTools: false});
+    this.set({thread: [], turns: [], directPages: [], externalTools: false});
   }
 
   /** The person or the library changed: nothing here may reach the next one. */
@@ -202,25 +213,43 @@ export class AgentConversation {
     this.set({...EMPTY, session: this.state.session + 1});
   }
 
+  /** The panel closed: what the person allowed ends with it. A reply already running keeps
+   *  what it started with. */
+  endPermissions(): void {
+    this.set({directPages: [], externalTools: false});
+  }
+
+  /** Send a new message about the open page. */
   send(text: string, context: AgentContext): void {
     if (this.state.busy) return;
-    const turns: AgentChatMessage[] = [...this.state.turns, {role: 'user', content: text}];
+    this.start(text, {context, turns: this.state.turns});
+  }
+
+  private start(text: string, asked: Asked, answer?: {to: 'question'} | {to: 'approval'; pageId?: string}): void {
+    const message: AgentChatMessage = {role: 'user', content: text};
+    const {context} = asked;
+    const turns = [...asked.turns, message];
     this.scrollTop = null;
-    this.set({turns, busy: true, thread: [...this.state.thread, {kind: 'user', text}]});
-    const run: Run = {abort: new AbortController(), chat: this.chat, person: this.person};
+    this.set({turns: [...this.state.turns, message], busy: true, thread: [...this.state.thread, {kind: 'user', text}]});
+    const {provider, model, effort, thinking, directPages, externalTools} = this.state;
+    const editPage = answer?.to === 'approval' ? answer.pageId : context.pageId;
+    const direct = editPage !== undefined && directPages.includes(editPage);
+    const run: Run = {
+      abort: new AbortController(), chat: this.chat, person: this.person, context, turns,
+      directPage: direct ? editPage : undefined, answerPage: answer && editPage,
+    };
     this.run = run;
-    const {provider, model, effort, thinking, directEdits, externalTools} = this.state;
     void this.client
       .agentChat(turns, (event) => { if (this.run === run) this.handle(event, run); }, {
         signal: run.abort.signal,
-        provider,
-        model: model || undefined,
-        effort,
-        thinking,
-        // The agent grounds replies in the page in the primary pane + their
-        // current selection, on top of whatever they typed.
+        // Until the settings have loaded, the server uses its own.
+        ...(this.state.config && {provider, model: model || undefined, effort, thinking}),
+        // The agent grounds replies in this page and selection, on top of
+        // whatever they typed.
         ...context,
-        allowDirectEdits: directEdits,
+        allowDirectEdits: direct,
+        directEditPageId: answer?.to === 'approval' || direct ? editPage : undefined,
+        answering: answer?.to,
         allowExternalTools: externalTools,
         externalToolsUsed: this.externalUsed,
       })
@@ -237,7 +266,7 @@ export class AgentConversation {
 
   /** Resolve the agent's sticky-permission request, then resume it: with the new
    *  grant, or with the safe default on decline. */
-  resolvePermission(index: number, allow: boolean, context: AgentContext): void {
+  resolvePermission(index: number, allow: boolean): void {
     const item = this.state.thread[index];
     if (this.state.busy || item?.kind !== 'permission' || item.resolved) return;
     this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: allow ? 'allowed' : 'denied'} : it)));
@@ -245,11 +274,13 @@ export class AgentConversation {
     if (external) {
       if (allow) this.set({externalTools: true});
     } else {
-      this.set({directEdits: allow});
+      const others = this.state.directPages.filter((id) => id !== item.pageId);
+      this.set({directPages: allow && item.pageId ? [...others, item.pageId] : others});
     }
-    this.send(
+    this.start(
       t(!allow ? 'agent.permissionDeniedMsg' : external ? 'agent.permissionExternalGrantedMsg' : 'agent.permissionGrantedMsg'),
-      context,
+      item.asked,
+      external ? {to: 'question'} : {to: 'approval', pageId: item.pageId},
     );
   }
 
@@ -261,11 +292,12 @@ export class AgentConversation {
   }
 
   /** The person finished the interview: send their answers back as a tidy message. */
-  submitInterview(index: number, answers: Array<{question: string; answer: string}>, context: AgentContext): void {
-    if (this.state.busy) return;
-    this.setThread((items) => items.map((it, i) => (i === index && it.kind === 'interview' ? {...it, resolved: true} : it)));
+  submitInterview(index: number, answers: Array<{question: string; answer: string}>): void {
+    const item = this.state.thread[index];
+    if (this.state.busy || item?.kind !== 'interview' || item.resolved) return;
+    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: true} : it)));
     const body = answers.map((a) => `- ${a.question}\n  ${a.answer || '(no answer)'}`).join('\n');
-    this.send(`${t('agent.interviewAnswersHeader')}\n${body}`, context);
+    this.start(`${t('agent.interviewAnswersHeader')}\n${body}`, item.asked, {to: 'question'});
   }
 
   toggleExpand(index: number): void {
@@ -292,6 +324,10 @@ export class AgentConversation {
     // One at a time: the rest must not be applied as the next person.
     for (const suggestion of suggestions) {
       if (run.person !== this.person) return;
+      if (run.answerPage && ![suggestion.pageId, suggestion.target.rowId].includes(run.answerPage)) {
+        suggested.push(suggestion);
+        continue;
+      }
       try {
         const routing = await routeAiSuggestions(this.client, [suggestion]);
         applied += routing.applied;
@@ -317,6 +353,12 @@ export class AgentConversation {
     try {
       for (const proposal of proposals) {
         if (run.person !== this.person) return;
+        // The server keeps to the approved page too, but an older one may not.
+        const pages = [proposal.payload.pageId ?? proposal.pageId, proposal.payload.rowId];
+        if (!run.directPage || !pages.includes(run.directPage)) {
+          failed += 1;
+          continue;
+        }
         const result = await aiBridge.applyProposals([proposal]);
         applied += result.applied;
         failed += result.failed.length;
@@ -363,10 +405,15 @@ export class AgentConversation {
       // its review row dropped; under `suggest` the review card shows unchanged.
       if (event.suggestions.length > 0) void this.routeSuggestions(event.suggestions, run);
     } else if (event.type === 'permission_request') {
-      this.setThread((items) => [...settle(items), {kind: 'permission', summary: event.summary, permKind: event.kind ?? 'direct_edits'}]);
+      const {context, turns} = run;
+      this.setThread((items) => [...settle(items), {
+        kind: 'permission', summary: event.summary, permKind: event.kind ?? 'direct_edits',
+        pageId: event.pageId ?? context.pageId, pageTitle: event.pageTitle, asked: {context, turns},
+      }]);
     } else if (event.type === 'interview') {
       const draft = {step: 0, picks: {}, texts: {}};
-      this.setThread((items) => [...settle(items), {kind: 'interview', title: event.title, steps: event.steps, draft}]);
+      const {context, turns} = run;
+      this.setThread((items) => [...settle(items), {kind: 'interview', title: event.title, steps: event.steps, draft, asked: {context, turns}}]);
     } else if (event.type === 'apply') {
       void this.applyProposals(event.proposals, run);
     } else if (event.type === 'final') {
@@ -387,6 +434,16 @@ export class AgentConversation {
         return [...settled, {kind: 'assistant', text: event.text}];
       });
       this.set({turns: [...this.state.turns, {role: 'assistant', content: event.text}]});
+    } else if (event.code === 'page_unavailable') {
+      // Nothing ran, so take back the permission, and the answer nobody read.
+      this.set({
+        directPages: this.state.directPages.filter((id) => id !== run.answerPage),
+        turns: this.state.turns.slice(0, -1),
+      });
+      this.setThread((items) => [
+        ...settle(items).map((it) => (it.kind === 'permission' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'denied' as const} : it)),
+        {kind: 'error', text: t('agent.pageUnavailable')},
+      ]);
     } else {
       this.setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);
     }

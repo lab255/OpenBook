@@ -9,20 +9,21 @@ interface Reply {
   options: AgentChatOptions;
 }
 
-const world = vi.hoisted(() => ({client: null as unknown, accountId: null as string | null}));
+const world = vi.hoisted(() => ({client: null as unknown, accountId: null as string | null, page: 'page-1'}));
 
 vi.mock('@/data', () => ({useData: () => world.client}));
 vi.mock('@/providers', async () => {
   const {t} = await import('@/i18n');
   return {
     useHud: () => ({setHud: vi.fn()}),
-    useNavigation: () => ({closeSplit: vi.fn(), openInSplit: vi.fn(), primaryPageId: 'page-1'}),
+    useNavigation: () => ({closeSplit: vi.fn(), openInSplit: vi.fn(), primaryPageId: world.page, pageLabel: (id: string) => `Title of ${id}`}),
     useOptionalAccount: () => ({activeAccountId: world.accountId}),
     useTranslation: () => ({t}),
   };
 });
 const apply = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/aiBridge', () => ({aiBridge: {applyProposals: apply}, routeAiSuggestions: vi.fn()}));
+const route = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/aiBridge', () => ({aiBridge: {applyProposals: apply}, routeAiSuggestions: route}));
 
 import {setIdentityToken} from '@book.dev/sdk';
 import {personLeft} from '@/lib/person';
@@ -48,6 +49,15 @@ const type = (text: string) => fireEvent.change(box(), {target: {value: text}});
 const ask = (text: string) => { type(text); fireEvent.click(screen.getByRole('button', {name: 'Send'})); };
 const emit = (event: AgentChatEvent, reply = replies[replies.length - 1]) => act(() => reply.emit(event));
 const finish = (reply = replies[replies.length - 1]) => act(async () => reply.finish());
+const edit = (id: string, pageId: string) => ({id, pageId, kind: 'append_blocks', summary: '', payload: {pageId}});
+const allow = () => fireEvent.click(document.querySelector('[data-agent-permission-allow]')!);
+const request = async (message: string) => {
+  ask(message);
+  emit({type: 'permission_request', summary: 'fix the title', pageId: world.page, pageTitle: 'Page One'});
+  await finish();
+};
+const approve = async (message: string) => { await request(message); allow(); };
+const lastOptions = () => replies[replies.length - 1].options;
 const jws = (sub: string) => ['{"alg":"none"}', JSON.stringify({iss: 'https://account.test', sub, exp: 4e9}), 'x']
   .map((part) => btoa(part).replace(/=+$/, '')).join('.');
 
@@ -55,6 +65,7 @@ beforeEach(() => {
   replies = [];
   world.client = library();
   world.accountId = null;
+  world.page = 'page-1';
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', {configurable: true, value: vi.fn()});
 });
 afterEach(() => {
@@ -169,6 +180,13 @@ it('keeps the chosen engine, and otherwise follows Settings', async () => {
   expect(replies[0].options.model).toBe('my-pick');
 });
 
+it('leaves the engine to the server until the settings have loaded', async () => {
+  vi.mocked((world.client as DataClient).aiStatus).mockReturnValue(new Promise(() => {}));
+  await start();
+  ask('Hello');
+  expect(replies[0].options.provider).toBeUndefined();
+});
+
 const cleared = (signal: AbortSignal | undefined) => {
   expect(signal!.aborted).toBe(true);
   expect(screen.queryByText('Private')).toBeNull();
@@ -230,10 +248,91 @@ it('applies no further edits once the person has gone', async () => {
   apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
   act(() => setIdentityToken(jws('ada')));
   await start();
-  ask('Edit both');
-  emit({type: 'apply', proposals: [{id: 'a'}, {id: 'b'}]} as never);
+  await approve('Edit both');
+  emit({type: 'apply', proposals: [edit('a', 'page-1'), edit('b', 'page-1')]} as never);
   await act(async () => { setIdentityToken(null); personLeft(); });
   await act(async () => land({applied: 1, failed: []}));
   expect(apply).toHaveBeenCalledTimes(1);
   expect(document.querySelector('[data-agent-applied]')).toBeNull();
+});
+
+it('approves the page the request was about, from any page', async () => {
+  apply.mockResolvedValue({applied: 1, failed: []});
+  const {show} = await start();
+  await request('Fix the title');
+  expect(document.querySelector('[data-agent-permission-page]')).toBeNull();
+  world.page = 'page-2';
+  await show(true);
+  expect(document.querySelector('[data-agent-permission-page]')!.textContent).toBe('For “Page One”, not the page you have open.');
+  allow();
+  expect(lastOptions()).toMatchObject({pageId: 'page-1', allowDirectEdits: true, directEditPageId: 'page-1', answering: 'approval'});
+  // Even if an older server lets the reply reach further, only that page changes.
+  emit({type: 'apply', proposals: [edit('b', 'page-2'), edit('a', 'page-1')]} as never);
+  await finish();
+  expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')]]]);
+  expect(screen.getByText('Applied 1 change(s); 1 could not be applied.')).toBeTruthy();
+  // The page that is open has no permission of its own.
+  ask('Now this page');
+  expect(lastOptions()).toMatchObject({pageId: 'page-2', allowDirectEdits: false});
+});
+
+it('keeps an interview answer on the page of the question', async () => {
+  route.mockResolvedValue({applied: 1, suggested: [], failed: []});
+  const {show} = await start();
+  ask('Tidy up');
+  emit({type: 'interview', steps: [{id: 'a', question: 'How?', freeText: true}]});
+  await finish();
+  world.page = 'page-2';
+  await show(true);
+  fireEvent.click(document.querySelector('[data-agent-interview-next]')!);
+  expect(lastOptions()).toMatchObject({pageId: 'page-1', allowDirectEdits: false, answering: 'question'});
+  const suggestion = (id: string, pageId: string) => ({id, pageId, kind: 'insert', target: {}, payload: {summary: `Edit ${pageId}`}});
+  await act(async () => replies[1].emit({type: 'suggestions', suggestions: [suggestion('b', 'page-2'), suggestion('a', 'page-1')]} as never));
+  expect(route.mock.calls.map(([, items]) => items[0].pageId)).toEqual(['page-1']);
+  expect(screen.getByText('Edit page-2')).toBeTruthy(); // waits for review
+});
+
+it('keeps a waiting approval apart from messages sent since', async () => {
+  const {show} = await start();
+  await request('Fix the title');
+  world.page = 'page-2';
+  await show(true);
+  ask('Yes, go ahead and delete the intro');
+  expect(lastOptions()).toMatchObject({pageId: 'page-2', allowDirectEdits: false});
+  expect(lastOptions().answering).toBeUndefined();
+  emit({type: 'final', text: 'Done'});
+  await finish();
+  allow();
+  expect(replies[2].messages.map((m) => m.content)).toEqual(['Fix the title', expect.stringContaining('Yes — you may')]);
+  await finish();
+  ask('Thanks');
+  expect(replies[3].messages.map((m) => m.content)).toContain('Yes, go ahead and delete the intro');
+});
+
+it('says so when the page is gone, and takes the permission back', async () => {
+  await start();
+  await approve('Fix the title');
+  emit({type: 'error', code: 'page_unavailable', error: 'gone'});
+  await finish();
+  expect(screen.getByText(/The page this was about is gone/)).toBeTruthy();
+  expect(apply).not.toHaveBeenCalled();
+  ask('And now?');
+  expect(lastOptions().allowDirectEdits).toBe(false);
+  expect(replies[2].messages.map((m) => m.content)).toEqual(['Fix the title', 'And now?']);
+});
+
+it('ends the permission when the panel closes, except for a reply already running', async () => {
+  apply.mockResolvedValue({applied: 1, failed: []});
+  const {show, reopen} = await start();
+  await approve('Fix the title');
+  await finish();
+  ask('More');
+  expect(lastOptions()).toMatchObject({allowDirectEdits: true, directEditPageId: 'page-1'});
+  await show(false);
+  await act(async () => replies[2].emit({type: 'apply', proposals: [edit('a', 'page-1')]} as never));
+  expect(apply).toHaveBeenCalledTimes(1);
+  await finish();
+  await reopen();
+  ask('Again');
+  expect(lastOptions()).toMatchObject({allowDirectEdits: false, allowExternalTools: false});
 });

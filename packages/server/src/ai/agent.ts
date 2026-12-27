@@ -80,6 +80,15 @@ export interface AgentMessage {
   content: string;
 }
 
+interface PermissionRequest {
+  type: 'permission_request';
+  summary: string;
+  kind?: 'direct_edits' | 'external_tools';
+  /** The one page direct edits would cover. */
+  pageId?: string;
+  pageTitle?: string;
+}
+
 export type AgentEvent =
   | {type: 'tool'; name: string; args: Record<string, unknown>}
   | {type: 'tool_result'; name: string; result: string}
@@ -94,7 +103,7 @@ export type AgentEvent =
   | {type: 'suggestions'; suggestions: StoredSuggestion[]}
   /** The agent is asking the user to grant a sticky permission: direct
    *  (review-free) edit access, or consent to call external MCP tools. */
-  | {type: 'permission_request'; summary: string; kind?: 'direct_edits' | 'external_tools'}
+  | PermissionRequest
   /** The agent is asking the user a multi-step interview (answers come back as
    *  the user's next message). */
   | {type: 'interview'; title?: string; steps: InterviewStep[]}
@@ -102,7 +111,7 @@ export type AgentEvent =
    *  them through the editor bridge. */
   | {type: 'apply'; proposals: Array<AgentProposal>}
   | {type: 'final'; text: string}
-  | {type: 'error'; error: string};
+  | {type: 'error'; error: string; code?: 'page_unavailable'};
 
 export interface AgentRunOptions {
   effort?: AiEffort;
@@ -141,8 +150,16 @@ export interface AgentRunOptions {
   context?: {pageTitle?: string; pageId?: string; pageText?: string; selection?: string};
   /** The user granted direct edit access (via request_edit_access): the write
    *  tools apply changes immediately (an `apply` event) instead of proposing
-   *  review suggestions. Sticky for the conversation. */
+   *  review suggestions, on {@link directEditPageId} only. */
   allowDirectEdits?: boolean;
+  /** The one page the user approved direct edits for (or a row on it). Edits to any
+   *  other page still go to review; without a page, so do all of them. */
+  directEditPageId?: string;
+  /** The page the message is about, even when it has no text to give as context. */
+  pageId?: string;
+  /** The message answers something the agent asked, so its page must still be there. An
+   *  `approval` of direct edits also keeps every immediate change on the approved page. */
+  answering?: 'question' | 'approval';
   /** Called once after a run that created, moved, or otherwise restructured pages
    *  — so the host can re-broadcast the page list (the sidebar stays live). */
   onPagesChanged?: () => void | Promise<void>;
@@ -203,6 +220,8 @@ const richTextSchema = {
   description: 'Mini-markdown string or {runs:[{t,a}]} editor runs.',
 };
 
+const OUTSIDE_APPROVAL = 'The user approved direct changes to another page only. Leave this one alone, or tell them what you would change here.';
+
 /** Display name for AI-authored suggestions. */
 const AI_AUTHOR_NAME = 'Assistant';
 
@@ -247,6 +266,8 @@ export class AgentRunner {
   private suggestions: StoredSuggestion[] = [];
   /** Whether the user has granted direct (review-free) edit access this run. */
   private readonly directEdits: boolean;
+  /** Pages this run made itself, which an approval for one page need not cover. */
+  private readonly created = new Set<string>();
   /** The request principal that bounds every tool's access (undefined ⇒ default-deny). */
   private readonly principal?: Principal;
   /** Set when a tool changed the page tree (create/move) → broadcast on finish. */
@@ -267,7 +288,7 @@ export class AgentRunner {
   /** A pending interactive request (permission / interview) that pauses the run
    *  until the user responds (via their next message). */
   private interactive:
-    | {type: 'permission_request'; summary: string; kind: 'direct_edits' | 'external_tools'}
+    | PermissionRequest
     | {type: 'interview'; title?: string; steps: InterviewStep[]}
     | null = null;
 
@@ -276,7 +297,7 @@ export class AgentRunner {
     private readonly store: PageStore,
     private readonly options: AgentRunOptions = {},
   ) {
-    this.directEdits = options.allowDirectEdits === true;
+    this.directEdits = options.allowDirectEdits === true && Boolean(options.directEditPageId);
     this.externalConsent = options.allowExternalTools === true;
     this.principal = options.principal;
     this.tools = [
@@ -326,11 +347,13 @@ export class AgentRunner {
    *  a readable-but-not-writable host reports the write denial. */
   private async writableDbForPage(
     pageId: string,
+    rowId?: string,
   ): Promise<{db: Awaited<ReturnType<PageStore['getDatabaseByPage']>>; err?: string}> {
     if (!this.principal) return {db: null, err: 'That page hosts no database.'};
     const {decision, exists} = await this.store.decidePageAccess(this.principal, pageId);
     if (!exists || !decision.canRead) return {db: null, err: 'That page hosts no database.'};
     if (!decision.canWrite) return {db: null, err: 'You do not have write access to that page.'};
+    if (this.outsideApproval(pageId, rowId)) return {db: null, err: OUTSIDE_APPROVAL};
     const db = await this.store.getDatabaseByPage(pageId);
     return db ? {db} : {db: null, err: 'That page hosts no database.'};
   }
@@ -367,6 +390,28 @@ export class AgentRunner {
     if (!this.principal) return false;
     const {decision, exists} = await this.store.decidePageAccess(this.principal, pageId);
     return exists && decision.canWrite;
+  }
+
+  /** Whether the user approved direct edits here: on the page itself, or a row that is the page. */
+  private approved(pageId: string, rowId?: string): boolean {
+    const page = this.options.directEditPageId;
+    return Boolean(page) && (pageId === page || rowId === page);
+  }
+
+  /** After an approval for one page, nothing may change another at once. */
+  private outsideApproval(pageId: string, rowId?: string): boolean {
+    return this.options.answering === 'approval' && !this.approved(pageId, rowId) && !this.created.has(pageId);
+  }
+
+  /** Whether the page an answer is about is gone, or no longer editable after an approval. */
+  private async answerPageUnavailable(): Promise<boolean> {
+    const {answering, directEditPageId, pageId} = this.options;
+    if (!answering) return false;
+    const asked = answering === 'approval' ? directEditPageId : pageId;
+    if (!asked) return answering === 'approval';
+    // Write access alone doesn't tell: a page in the trash still has it.
+    if (!(await this.readablePage(asked))) return true;
+    return answering === 'approval' && this.directEdits && !(await this.canWritePage(asked));
   }
 
   // ── Read tools ──────────────────────────────────────────────────────────────
@@ -541,7 +586,7 @@ export class AgentRunner {
     // Every structural DB tool mutates the store IMMEDIATELY (no review), so each
     // resolves its host page through {@link writableDbForPage} — write-gated and
     // default-deny — before touching the schema or rows.
-    const dbForPage = (pageId: string) => this.writableDbForPage(pageId);
+    const dbForPage = (pageId: string, rowId?: string) => this.writableDbForPage(pageId, rowId);
     return [
       {
         name: 'create_database',
@@ -573,6 +618,7 @@ export class AgentRunner {
           const specs = Array.isArray(args.properties) ? args.properties : [];
           try {
             const page = await this.store.upsertPage({name: title, data: textSnapshot('', 'agent')});
+            this.created.add(page.id);
             const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs as Array<Record<string, unknown>>});
             this.pagesTouched = true;
             const cols = created.schema.properties.length ? ` Columns: ${created.schema.properties.map((p) => `${p.name} [${p.id}]`).join(', ')}.` : '';
@@ -697,9 +743,9 @@ export class AgentRunner {
           ['pageId', 'rowId'],
         ),
         run: async (args) => {
-          const {db, err} = await dbForPage(String(args.pageId ?? ''));
-          if (!db) return err!;
           const rowId = String(args.rowId ?? '');
+          const {db, err} = await dbForPage(String(args.pageId ?? ''), rowId);
+          if (!db) return err!;
           // Gated on host-page WRITE (dbForPage); the merge base is read through the
           // per-row access-aware accessor (mirrors set_db_cell's readableRows below),
           // so an individually read-restricted row under a writable host is invisible
@@ -735,7 +781,7 @@ export class AgentRunner {
         schema: obj({pageId: str('The page hosting the database.'), rowId: str('The row id.')}, ['pageId', 'rowId']),
         run: async (args) => {
           const pageId = String(args.pageId ?? '');
-          const {db, err} = await dbForPage(pageId);
+          const {db, err} = await dbForPage(pageId, String(args.rowId ?? ''));
           if (!db) return err!;
           const deleted = await deleteRowTool({
             ...this.databaseToolStore(), getPageDatabase: async () => db,
@@ -764,6 +810,7 @@ export class AgentRunner {
         run: async (args) => {
           if (!this.directEdits || this.tainted) return 'read-only: Uploads apply immediately, so they need direct edit access. Call request_edit_access first.';
           const pageId = String(args.pageId ?? '');
+          if (!this.approved(pageId)) return OUTSIDE_APPROVAL;
           try {
             const result = await uploadAgentAsset({
               pageId,
@@ -793,6 +840,7 @@ export class AgentRunner {
           if (!title) return 'A title is required.';
           try {
             const page = await this.store.upsertPage({name: title, data: textSnapshot(String(args.content ?? ''), 'agent')});
+            this.created.add(page.id);
             this.pagesTouched = true;
             return `Created page "${title}" with id ${page.id}.`;
           } catch (err) {
@@ -1175,6 +1223,7 @@ export class AgentRunner {
           const page = await this.store.getPageFor(principal, pageId);
           if (!page) return 'Page not found.';
           if (!(await this.canWritePage(pageId))) return 'You do not have write access to that page.';
+          if (this.outsideApproval(pageId)) return OUTSIDE_APPROVAL;
           // Compute the tree from the pages this caller can READ, so move_page can't
           // reveal (or nest under) pages they can't see.
           const pages = await this.store.listPagesFor(principal);
@@ -1216,14 +1265,28 @@ export class AgentRunner {
       {
         name: 'request_edit_access',
         description:
-          'Ask the user for permission to apply your edits DIRECTLY, without the review pane. Call this ONCE, before editing, when the user wants changes made for them. After they grant it, your write tools apply immediately. Skip it to keep proposing changes for review.',
-        args: '{"summary"?: string}',
-        schema: obj({summary: str('One line on what you want to edit (shown to the user).')}),
+          'Ask the user for permission to apply your edits to ONE page DIRECTLY, without the review pane. Call this ONCE, before editing, when the user wants changes made for them. After they grant it, your write tools apply immediately on that page; edits to other pages still go to review. Skip it to keep proposing changes for review.',
+        args: '{"pageId"?: string, "summary"?: string}',
+        schema: obj({
+          pageId: str('The page to edit. Defaults to the one the user is viewing.'),
+          summary: str('One line on what you want to edit (shown to the user).'),
+        }),
         write: false,
         run: async (args) => {
-          if (this.directEdits) return 'You already have direct edit access — go ahead and edit.';
+          const pageId = String(args.pageId ?? '') || this.options.pageId;
+          if (!pageId) return 'Say which page you want to edit: call this again with its pageId.';
+          if (this.directEdits && this.approved(pageId)) return 'You already have direct edit access to that page — go ahead and edit.';
           if (this.interactive) return 'Already waiting on the user.';
-          this.interactive = {type: 'permission_request', kind: 'direct_edits', summary: String(args.summary ?? '').trim() || 'apply changes directly'};
+          const page = await this.readablePage(pageId);
+          if (!page) return 'Page not found.';
+          if (!(await this.canWritePage(pageId))) return 'You do not have write access to that page.';
+          this.interactive = {
+            type: 'permission_request',
+            kind: 'direct_edits',
+            summary: String(args.summary ?? '').trim() || 'apply changes directly',
+            pageId,
+            ...(page.name ? {pageTitle: page.name} : {}),
+          };
           return 'Asked the user for direct edit access. Stop now and wait for their answer.';
         },
       },
@@ -1323,7 +1386,7 @@ export class AgentRunner {
   }
 
   /**
-   * Route a write tool's change. With direct edit access granted
+   * Route a write tool's change. With direct edit access granted for its page
    * (request_edit_access), collect it to apply immediately at the end of the run
    * (an `apply` event the client replays through the editor bridge); otherwise
    * persist it as a reviewable suggestion — the default, nothing applied without
@@ -1337,7 +1400,7 @@ export class AgentRunner {
   private async propose(proposal: Omit<AgentProposal, 'id'>): Promise<string> {
     const pageId = proposal.pageId ?? String(proposal.payload.pageId ?? '');
     if (!pageId) return 'No target page for the edit.';
-    if (this.directEdits && !this.tainted) {
+    if (this.directEdits && !this.tainted && this.approved(pageId, String(proposal.payload.rowId ?? ''))) {
       // A direct apply mutates the page — require WRITE access (default-deny). The
       // suggestion path below only needs READ (the tool already read the page),
       // matching the human "Suggest edit" route (read may propose, never apply).
@@ -1399,7 +1462,7 @@ export class AgentRunner {
       'You have TOOLS to search and read pages, to propose edits, and to build databases. Use a tool to get facts from the library — never invent note contents, page titles, database columns, or ids.',
       'Two kinds of change: edits to existing note text, inputs, blocks, and cells (update_block for text, update_block_props for a block\'s type/format, delete_block, append_to_page, add_blocks, set_kit_value, set_db_cell) are PROPOSED for the user to review and approve. Structural actions — creating pages, rearranging pages in the tree (move_page), creating databases, adding rows, and adding or editing database columns — APPLY IMMEDIATELY, so do them deliberately and only when asked.',
       this.directEdits
-        ? 'The user has GRANTED you DIRECT EDIT ACCESS this conversation, so those edit tools now apply IMMEDIATELY (no review) — make changes confidently, and remove blocks with delete_block when asked.'
+        ? `The user has GRANTED you DIRECT EDIT ACCESS to the page with id ${this.options.directEditPageId}, so on that page those edit tools now apply IMMEDIATELY (no review) — make changes confidently, and remove blocks with delete_block when asked. Edits to any other page are queued for their review.`
         : 'If the user wants you to make edits FOR them (rather than just suggestions to review), call request_edit_access ONCE to ask permission to apply edits directly; otherwise your edits are queued for their review.',
       'When a request is underspecified — missing details, or with several reasonable directions — call ask_user to run a short multi-step interview (questions with options and/or typed answers) instead of guessing. Their answers come back as their next message.',
       'When building a database, work in order: create_database → describe_database (to learn the column ids) → create_property for any extra columns → create_row for each row. Reference rows and columns by the ids the tools return.',
@@ -1524,6 +1587,11 @@ export class AgentRunner {
     // turn that edits without itself calling an external tool is still forced
     // through review while the conversation runs on external-injected content.
     this.tainted = this.options.externalToolsUsed === true;
+
+    if (await this.answerPageUnavailable()) {
+      await emit({type: 'error', code: 'page_unavailable', error: 'The page this was about is gone or can no longer be edited.'});
+      return;
+    }
 
     // Resolve the engine for this run — the configured default, or a transient
     // engine for a per-conversation provider/model override. A bad key / off

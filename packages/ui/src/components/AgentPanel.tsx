@@ -64,7 +64,7 @@ export function AgentPanel() {
   // Act on the PRIMARY (left) pane's document, not the focused pane — opening
   // the assistant focuses its own (secondary) pane, so `currentPageId` would be
   // the agent pane itself. The home pseudo-page carries no document.
-  const {openInSplit, closeSplit, primaryPageId} = useNavigation();
+  const {openInSplit, closeSplit, primaryPageId, pageLabel} = useNavigation();
   const targetPageId = primaryPageId && primaryPageId !== HOME_PAGE_ID ? primaryPageId : undefined;
   const chat = agentConversation(client);
   const {thread, draft, busy, engineReady, config, provider, model, effort, thinking, session} =
@@ -90,6 +90,9 @@ export function AgentPanel() {
   // Surface a "no engine" hint up front, and adopt the configured agent
   // defaults (effort / thinking) so the controls reflect Settings → AI.
   useEffect(() => void chat.loadEngine(), [chat, session]);
+
+  // What the person allowed lasts until they close the panel.
+  useEffect(() => () => chat.endPermissions(), [chat]);
 
   // Come back to where the thread was left.
   const lastTop = useRef(0);
@@ -117,9 +120,6 @@ export function AgentPanel() {
     opened.current = true;
   }, [chat, thread, busy]);
 
-  // What the next message is about: the page in the primary pane and the last selection.
-  const context = () => ({pageId: targetPageId, selection: lastSelection() || undefined});
-
   const reset = (): void => {
     chat.reset();
     inputRef.current?.focus();
@@ -129,7 +129,8 @@ export function AgentPanel() {
     const text = draft.trim();
     if (!text || busy) return;
     chat.setDraft('');
-    chat.send(text, context());
+    // About the page in the primary pane and the last selection.
+    chat.send(text, {pageId: targetPageId, selection: lastSelection() || undefined});
   };
 
   // The agent persists WRITES as suggestions (never applied). Open the Review
@@ -322,6 +323,7 @@ export function AgentPanel() {
             );
           }
           if (item.kind === 'permission') {
+            const elsewhere = item.pageId && item.pageId !== targetPageId ? item.pageTitle || pageLabel(item.pageId) : '';
             return (
               <div
                 key={i}
@@ -337,6 +339,9 @@ export function AgentPanel() {
                     ? t('agent.permissionExternalHint', {summary: item.summary})
                     : t('agent.permissionHint', {summary: item.summary})}
                 </p>
+                {elsewhere && !item.resolved && (
+                  <p data-agent-permission-page className="break-words text-[11px] font-medium">{t('agent.permissionPage', {page: elsewhere})}</p>
+                )}
                 {item.resolved ? (
                   <p className="text-[11px] font-medium text-muted-foreground">
                     {item.resolved === 'allowed'
@@ -349,10 +354,10 @@ export function AgentPanel() {
                   </p>
                 ) : (
                   <div className="flex gap-2">
-                    <Button size="sm" data-agent-permission-allow onClick={() => chat.resolvePermission(i, true, context())} disabled={busy}>
+                    <Button size="sm" data-agent-permission-allow onClick={() => chat.resolvePermission(i, true)} disabled={busy}>
                       {item.permKind === 'external_tools' ? t('agent.permissionExternalAllow') : t('agent.permissionAllow')}
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => chat.resolvePermission(i, false, context())} disabled={busy}>
+                    <Button size="sm" variant="outline" onClick={() => chat.resolvePermission(i, false)} disabled={busy}>
                       {t('agent.permissionKeepReview')}
                     </Button>
                   </div>
@@ -370,7 +375,7 @@ export function AgentPanel() {
                 onDraft={(change) => chat.draftInterview(i, change)}
                 resolved={item.resolved}
                 disabled={busy}
-                onSubmit={(answers) => chat.submitInterview(i, answers, context())}
+                onSubmit={(answers) => chat.submitInterview(i, answers)}
               />
             );
           }
