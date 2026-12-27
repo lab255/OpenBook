@@ -57,11 +57,11 @@ function openLibraryAlone(dataDir: string, onProblem: (problem: LibraryProblem |
   let lock: IDBDatabase | null = null;
   let library: OpenLibrary | null = null;
   const open = async (): Promise<OpenLibrary> => {
-    lock = await holdWithoutWebLocks(`openbook-lock:${dataDir}`, (waiting) => onProblem(waiting ? 'open-elsewhere' : null));
     try {
+      lock = await holdWithoutWebLocks(`openbook-lock:${dataDir}`, (waiting) => onProblem(waiting ? 'open-elsewhere' : null));
       return library = await openLibrary(dataDir, onProblem);
     } catch (error) {
-      lock.close();
+      lock?.close();
       onProblem('failed');
       throw error;
     }

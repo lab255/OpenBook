@@ -39,7 +39,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@electric-sql/pglite": "^0.4.6",
+    "@electric-sql/pglite": "0.4.6",
     "@hono/node-server": "^2.0.4",
     "@modelcontextprotocol/sdk": "^1.13.0",
     "@book.dev/mcp": "workspace:*",

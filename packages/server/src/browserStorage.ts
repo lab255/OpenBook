@@ -6,6 +6,11 @@ import {IdbFs, PGlite, type PGliteOptions} from '@electric-sql/pglite';
  * acknowledged, and closing the connection when asked to.
  */
 
+// This guard relies on how PGlite works inside: its database name and version, and
+// when it mounts and saves its files. That is why package.json pins one exact
+// version. When upgrading it, rerun sharedLibrary.test.ts and the tab tests in
+// packages/web/e2e/local-pglite.spec.ts.
+
 /** Far above any version PGlite uses. No database ever gets it: see below. */
 const NEVER_REACHED = 1_000_000;
 
@@ -53,8 +58,10 @@ class OwnedIdbFs extends IdbFs {
 
   /**
    * Releases before the library lock open the database without asking anybody.
-   * Queue three requests at once, so that no such tab gets in between: wait until
-   * none has it open, connect, and keep later ones waiting while connected.
+   * Queue three requests at once: wait until no such tab has it open, connect, and
+   * keep later ones waiting while connected. The browser takes the three in order,
+   * but a request from another tab can still land between them. That window is tiny
+   * and can't be closed from here.
    */
   private async claim(idbfs: Idbfs, name: string): Promise<void> {
     // A page being reloaded can hold its connection for a moment longer.

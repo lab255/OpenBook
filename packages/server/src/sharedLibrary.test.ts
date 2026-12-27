@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, expect, it, vi} from 'vitest';
 import {PageRevisionConflictError, type PageMeta, type StoredPage} from '@book.dev/sdk';
-import {createLocalDataClient, LocalDataClient, type Db} from './browser';
+import {createLocalDataClient, LocalDataClient, openBrowserLibrary, type Db} from './browser';
 import {LibraryHandoverError, openSharedLibrary, SHARED_METHODS, type OpenLibrary, type SharedLibrary} from './sharedLibrary';
 
 // Node has the same Web Locks and BroadcastChannel as a browser, so each
@@ -143,4 +143,14 @@ it('says for every client method what a handover does to it, and repeats only wh
     if (kind === 'read' && (await run(method)).includes('read-only transaction')) wrong.push(method);
   }
   expect(wrong).toEqual([]);
+});
+
+it('without Web Locks, reports a browser that refuses storage instead of loading forever', async () => {
+  vi.stubGlobal('navigator', {});
+  vi.stubGlobal('addEventListener', () => {});
+  vi.stubGlobal('indexedDB', {open() { throw new Error('storage is off'); }});
+  cleanup.push(() => vi.unstubAllGlobals());
+  const onProblem = vi.fn();
+  await expect(openBrowserLibrary({onProblem}).client).rejects.toThrow('storage is off');
+  expect(onProblem).toHaveBeenLastCalledWith('failed');
 });

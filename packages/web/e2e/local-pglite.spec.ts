@@ -112,6 +112,52 @@ test('two tabs share the in-browser library, and closing one loses nothing', {ta
   await expect(second.getByRole('treeitem')).toHaveCount(2);
 });
 
+// The same with two real tabs, which run in separate processes and close the way a
+// person closes them. The single-process browser can only hold one page.
+test.describe('real tabs', () => {
+  test.describe.configure({retries: 0}); // a second try could hide a lost change
+  test.skip(process.env.SINGLE_PROCESS === '1', 'needs two pages at once');
+
+  test('reloading and closing the tab that owns the library loses nothing', {tag: ['@datalayer', '@p1']}, async ({page: first, context}) => {
+    // Five first screens: two tabs, one reload of the owner, and two pages read back.
+    test.setTimeout(5 * EMBEDDED_FIRST_SCREEN_MS + 30_000);
+    const firstScreen = {timeout: EMBEDDED_FIRST_SCREEN_MS};
+    await first.goto('/');
+    await expect(newPageIn(first.mainFrame())).toBeVisible(firstScreen);
+    const second = await context.newPage();
+    await second.goto('/');
+    await expect(newPageIn(second.mainFrame())).toBeVisible(firstScreen);
+
+    // The first tab owns the library and stays in the background meanwhile.
+    await second.bringToFront();
+    await newPageIn(second.mainFrame()).click();
+    await second.locator('.obe-text').first().click();
+    await type(second.mainFrame(), 'Written through the first tab');
+    const one = second.url();
+
+    // Reload the owner at once: the second tab takes over, and the first joins it.
+    await first.reload();
+    await expect(first.getByRole('treeitem')).toHaveCount(1, firstScreen);
+    await type(second.mainFrame(), ', then as the owner');
+    await first.bringToFront();
+    await newPageIn(first.mainFrame()).click();
+    await first.locator('.obe-text').first().click();
+    await type(first.mainFrame(), 'Written through the second tab');
+    const two = first.url();
+    await expect(second.getByRole('treeitem')).toHaveCount(2);
+
+    // Close the owner straight after "Saved", and go on in the tab that is left.
+    await second.close();
+    await type(first.mainFrame(), ', then alone');
+
+    await first.goto(one);
+    await expect(first.getByText('Written through the first tab, then as the owner')).toBeVisible(firstScreen);
+    await expect(first.getByRole('treeitem')).toHaveCount(2);
+    await first.goto(two);
+    await expect(first.getByText('Written through the second tab, then alone')).toBeVisible(firstScreen);
+  });
+});
+
 // Two ways to lose changes that were already answered as saved: the tab goes away
 // before they reach IndexedDB, or a tab still on a release without the library
 // lock opens the same database next to it.
