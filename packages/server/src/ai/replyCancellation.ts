@@ -1,27 +1,27 @@
 import type {Principal} from '@book.dev/sdk';
 
 type ReplyKey = {owner: string; id: string};
-const MAX_PEOPLE = 128;
+const MAX_BUCKETS = 128;
 const MAX_ACTIVE = 8;
 const MAX_EARLY = 32;
 
-// One registry per library. Active and early limits are independent, so a
-// cancel for an unknown reply never reserves space needed to start a reply.
-// All self-named guests share one extra bucket, outside the signed-in quota.
+// Each library has separate registries for guests and signed-in people.
+// Early cancels never reserve space needed to start a reply.
+// Self-named guests share their socket peer’s allowance regardless of name.
 export class ReplyCancellation {
   private readonly active = new Map<string, Map<string, AbortController>>();
   private readonly early = new Map<string, Map<string, ReturnType<typeof setTimeout>>>();
 
-  key(person: Principal, id: unknown): ReplyKey | undefined {
+  key(person: Principal, id: unknown, peer: string): ReplyKey | undefined {
     if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return;
     const subject = JSON.stringify([person.verifiedVia, person.subject]);
-    return person.kind === 'guest' ? {owner: '', id: subject + id} : {owner: subject, id};
+    return person.kind === 'guest' ? {owner: peer, id: subject + id} : {owner: subject, id};
   }
 
   private bucket<T>(groups: Map<string, Map<string, T>>, owner: string): Map<string, T> | undefined {
     const existing = groups.get(owner);
     if (existing) return existing;
-    if (owner && groups.size >= MAX_PEOPLE + Number(groups.has(''))) return;
+    if (groups.size >= MAX_BUCKETS) return;
     const bucket = new Map<string, T>();
     groups.set(owner, bucket);
     return bucket;
@@ -50,16 +50,17 @@ export class ReplyCancellation {
     if (!pending.size) this.early.delete(owner);
   }
 
-  register({owner, id}: ReplyKey, controller: AbortController): boolean {
+  register({owner, id}: ReplyKey, controller: AbortController): 'registered' | 'cancelled' | 'duplicate' | 'full' {
     if (this.early.get(owner)?.has(id)) {
       this.forget(owner, id);
       controller.abort();
-      return true;
+      return 'cancelled';
     }
     const running = this.bucket(this.active, owner);
-    if (!running || running.has(id) || running.size >= MAX_ACTIVE) return false;
+    if (running?.has(id)) return 'duplicate';
+    if (!running || running.size >= MAX_ACTIVE) return 'full';
     running.set(id, controller);
-    return true;
+    return 'registered';
   }
 
   finish({owner, id}: ReplyKey, controller: AbortController): void {

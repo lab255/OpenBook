@@ -234,7 +234,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     }
   });
 
-  const replies = new ReplyCancellation();
+  const repliesByKind = {user: new ReplyCancellation(), guest: new ReplyCancellation()};
   // The agent harness: runs the tool loop against the library and streams
   // each step (tool call, tool result, reasoning, proposals, final answer) as
   // its own SSE frame.
@@ -273,14 +273,19 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // Reuse the chat POST so the library, identity and provider gates above
     // are identical. Old servers simply reject a request with no messages.
     const principal = c.get('principal');
+    const replies = repliesByKind[principal.kind];
+    const peer = clientIpKey(c);
     if (body.cancelReplyId !== undefined) {
-      const key = replies.key(principal, body.cancelReplyId);
+      const key = replies.key(principal, body.cancelReplyId, peer);
       if (key) replies.cancel(key);
       return c.body(null, 204);
     }
-    const key = replies.key(principal, body.replyId);
+    const key = replies.key(principal, body.replyId, peer);
     if (body.replyId !== undefined && !key) return c.json({error: 'Invalid reply ID'}, 400);
-    if (key && !replies.register(key, abort)) return c.json({error: 'Reply unavailable'}, 429);
+    // A full registry falls back to disconnect-only, like an older client.
+    // Never run a second copy of a live request under the same ID.
+    const registration = key && replies.register(key, abort);
+    if (registration === 'duplicate') return c.json({error: 'Reply unavailable'}, 429);
     return streamSSE(c, async (stream) => {
       stream.onAbort(() => abort.abort());
       try {
@@ -332,9 +337,12 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
           await stream.writeSSE({data: JSON.stringify(event)});
         });
       } catch (err) {
-        if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({type: 'error', error: err instanceof Error ? err.message : String(err)})});
+        if (!signal.aborted) {
+          console.error('Assistant reply failed', err);
+          await stream.writeSSE({data: JSON.stringify({type: 'error', error: 'The assistant could not reply. Please try again.'})});
+        }
       } finally {
-        if (key) replies.finish(key, abort);
+        if (key && registration === 'registered') replies.finish(key, abort);
       }
       if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({done: true})});
     });

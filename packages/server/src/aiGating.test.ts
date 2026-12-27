@@ -20,7 +20,7 @@
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
@@ -885,27 +885,64 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
 
   it('reports setup failure before ending the stream', async () => {
     const ai = await aiWith('mock');
-    ai.skills.resolve = async () => { throw new Error('Skills unavailable'); };
-    const response = await chat(appWith({ai}));
-    expect(await response.text()).toMatch(/"type":"error","error":"Skills unavailable".*"done":true/s);
+    const failure = new Error('Private skill path');
+    ai.skills.resolve = async () => { throw failure; };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const text = await (await chat(appWith({ai}))).text();
+      expect(text).toMatch(/"type":"error","error":"The assistant could not reply. Please try again.".*"done":true/s);
+      expect(text).not.toContain(failure.message);
+      expect(log).toHaveBeenCalledWith('Assistant reply failed', failure);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('isolates reply and early cancellation limits by person, including self-named guests', () => {
     const replies = new ReplyCancellation();
-    const key = (person: Principal, n: number) => replies.key(person, n.toString(16).padStart(64, '0'))!;
+    const key = (person: Principal, n: number) => replies.key(person, n.toString(16).padStart(64, '0'), 'peer')!;
     const owner = principal('owner');
     const other = principal('other');
     replies.cancel(key(owner, 0));
     for (let i = 1; i <= 40; i++) {
       for (const actor of [other, guestPrincipal(String(i))]) {
-        expect(replies.register(key(actor, i), new AbortController())).toBe(i <= 8);
+        expect(replies.register(key(actor, i), new AbortController())).toBe(i <= 8 ? 'registered' : 'full');
         replies.cancel(key(actor, i + 100));
       }
     }
     const early = new AbortController();
-    expect(replies.register(key(owner, 0), early)).toBe(true);
+    expect(replies.register(key(owner, 0), early)).toBe('cancelled');
     expect(early.signal.aborted).toBe(true);
-    expect(replies.register(key(owner, 1), new AbortController())).toBe(true);
+    expect(replies.register(key(owner, 1), new AbortController())).toBe('registered');
+  });
+
+  it('keeps guest cancellation separate by address and runs overflow replies on disconnect alone', async () => {
+    const ai = await aiWith('mock');
+    const app = appWith({ai});
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    ai.skills.resolve = async () => { await ready; return []; };
+    ai.scripted.generate = async () => JSON.stringify({final: 'finished'});
+    const send = (remoteAddress: string, body: unknown) => app.request('/api/agent/chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1'},
+      body: JSON.stringify(body),
+    }, {incoming: {socket: {remoteAddress}}});
+    const start = (peer: string, replyId: string) => send(peer, {replyId, messages: [{role: 'user', content: 'hi'}]});
+    const first = '192.0.2.1';
+    const second = '192.0.2.2';
+    const held = await Promise.all(Array.from({length: 8}, (_, i) => start(first, String(i).repeat(64))));
+    const overflow = await start(first, 'a'.repeat(64));
+    const independent = await start(second, 'b'.repeat(64));
+    try {
+      expect((await send(second, {cancelReplyId: 'b'.repeat(64)})).status).toBe(204);
+    } finally {
+      release();
+    }
+    expect(await independent.text()).toBe('');
+    expect(overflow.status).toBe(200);
+    expect(await overflow.text()).toContain('finished');
+    for (const response of held) expect(await response.text()).toContain('finished');
   });
 
   it('cancels only the original person’s reply, including early and repeated requests', async () => {
