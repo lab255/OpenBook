@@ -13,7 +13,7 @@ permissions:
 jobs:
   # Ungated dry run: would the commits on main cut a release at all?
   # Reviewers are only asked to approve when the answer is yes, so routine
-  # merges (docs, chores, refactors) don't ping anyone. `nx release --dry-run`
+  # merges (docs, chores, refactors) don't ping anyone. The Nx version dry run
   # makes no changes and needs no token.
   plan:
     name: Plan (dry run)
@@ -39,24 +39,21 @@ jobs:
       - name: Determine whether a release is due
         id: plan
         run: |
-          set -o pipefail
-          out=$(npx nx release --dry-run 2>&1) || true
-          # GitHub runs this step with `set -eo pipefail`. Both greps below can
-          # legitimately match nothing when no release is due (a routine merge,
-          # or a commit that only touches root/CI files outside any nx project),
-          # which would otherwise abort the step instead of taking the graceful
-          # "new_release=false" path. `|| true` keeps a no-match non-fatal.
-          echo "$out" | grep -viE '^npm warn' | tail -n 30 || true
-          next=$(echo "$out" | grep -oiE 'new version [0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
-          current=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//' || true)
-          if [ -n "$next" ] && [ "$next" != "$current" ]; then
-            echo "new_release=true" >> "$GITHUB_OUTPUT"
-            echo "version=$next" >> "$GITHUB_OUTPUT"
-            echo "Release due: v$next (awaiting approval)"
-          else
-            echo "new_release=false" >> "$GITHUB_OUTPUT"
-            echo "No release-worthy commits — nothing to approve."
-          fi
+          # Ask the same fixed group as nx release. Scopes like "database"
+          # describe features, so nx.json uses the files each commit affects.
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { release } from 'nx/release';
+          const { workspaceVersion: next } = await release({ dryRun: true, skipPublish: true });
+          if (next === null) {
+            console.log('No release-worthy commits — nothing to approve.');
+            appendFileSync(process.env.GITHUB_OUTPUT, 'new_release=false\n');
+          } else {
+            if (!/^\d+\.\d+\.\d+$/.test(next)) throw new Error('Expected a stable fixed-group version');
+            console.log(`Release due: v${next} (awaiting approval)`);
+            appendFileSync(process.env.GITHUB_OUTPUT, `new_release=true\nversion=${next}\n`);
+          }
+          NODE
 
   # Pre-tag preflight (review HIGH, Quinn 2026-07-04 — residual): assert the
   # updater signing secret exists BEFORE anything irreversible happens. Updater
