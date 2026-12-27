@@ -1,4 +1,4 @@
-import {test, expect} from '@playwright/test';
+import {test, expect, type Page} from '@playwright/test';
 import {EMBEDDED_FIRST_SCREEN_MS, EMBEDDED_TEST_MS} from './first-screen';
 
 test.describe.configure({timeout: EMBEDDED_TEST_MS});
@@ -42,6 +42,40 @@ test('web runs on in-webview PGlite: a page created with no server survives a re
   await expect(page.getByRole('button', {name: 'Page actions'})).toBeVisible();
 
   expect(errors).toEqual([]);
+});
+
+// Two tabs on one browser library: both used to open the IndexedDB database and
+// overwrite each other's files, so one tab's pages vanished on the next load.
+test('two tabs share the in-browser library, and closing one loses nothing', {tag: ['@datalayer', '@p1']}, async ({page: first, context}) => {
+  const write = async (tab: Page, text: string) => {
+    await tab.getByRole('button', {name: 'New page'}).first().click();
+    await tab.locator('.obe-text').first().click();
+    await tab.keyboard.type(text);
+    await expect(tab.getByText('Saved')).toBeVisible();
+    return tab.url();
+  };
+
+  await first.goto('/');
+  await expect(first.getByRole('button', {name: 'New page'}).first()).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect(second.getByRole('button', {name: 'New page'}).first()).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+
+  const fromFirst = await write(first, 'Written in the first tab');
+  const fromSecond = await write(second, 'Written in the second tab');
+  // Each tab's sidebar lists the other tab's page without a reload.
+  await expect(first.getByRole('treeitem')).toHaveCount(2);
+  await expect(second.getByRole('treeitem')).toHaveCount(2);
+
+  // The first tab owns the database. Close it, and the second takes over.
+  await first.close();
+  await second.keyboard.type(', then alone');
+  await expect(second.getByText('Saved')).toBeVisible();
+
+  await second.goto(fromFirst);
+  await expect(second.getByText('Written in the first tab')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  await second.goto(fromSecond);
+  await expect(second.getByText('Written in the second tab, then alone')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
 });
 
 // Epic 3.5 (OB search): content search must work on the in-webview PGlite build,
