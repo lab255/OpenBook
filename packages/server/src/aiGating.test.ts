@@ -40,6 +40,7 @@ import {createApp} from './app';
 import {AiService} from './ai/service';
 import {ReplyCancellation} from './ai/replyCancellation';
 import {AgentRunner} from './ai/agent';
+import {PendingApprovals} from './ai/approvals';
 import type {AiEngine} from './ai/providers';
 import {BackupScheduler} from './backups';
 import {IdentityService} from './instanceConfig';
@@ -666,11 +667,16 @@ const runToolAs = async (
 ): Promise<string> => {
   const ai = new ScriptedAi(db, join(dir, 'models'));
   ai.scripted = scriptEngine(tool, args);
-  const runner = new AgentRunner(ai, store, {principal, thinking: false, ...runOpts});
+  const approvals = new PendingApprovals();
   let result = '';
-  await runner.run([{role: 'user', content: 'go'}], (ev) => {
-    if (ev.type === 'tool_result' && ev.name === tool) result = ev.result;
-  });
+  let approvalId: string | undefined;
+  const run = () => new AgentRunner(ai, store, {principal, thinking: false, asksFirst: true, approvals, approvalId, ...runOpts})
+    .run([{role: 'user', content: 'go'}], (ev) => {
+      if (ev.type === 'tool_result' && ev.name === tool) result = ev.result;
+      if (ev.type === 'change_request') approvalId = ev.id;
+    });
+  await run();
+  if (approvalId) await run(); // the user allows what the tool asked about
   return result;
 };
 

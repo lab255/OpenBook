@@ -5,6 +5,7 @@ import {
   blockTreeError,
   buildDatabaseToolOptions,
   buildDatabaseToolProperty,
+  buildMovePlan,
   buildPageAppearancePatch,
   PAGE_BACKGROUND_TOKENS,
   PAGE_COVER_GRADIENT_IDS,
@@ -35,6 +36,8 @@ import {
   updateRowTool,
   unknownBlockTypeMessage,
   uploadAgentAsset,
+  type AgentChange,
+  type AgentColumn,
   type AgentProposal,
   type AiEffort,
   type AiProvider,
@@ -48,6 +51,7 @@ import {
   type SuggestionKind,
 } from '@book.dev/sdk';
 import type {PageStore} from '../store';
+import {ASKS_FIRST, fingerprint, groupChanges, type PendingApproval, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
 import type {ExternalAgentTool} from './mcpClients';
 import type {AiEngine, NativeTool, NativeToolCall, TokenUsage} from './providers';
@@ -68,11 +72,16 @@ import {ReasoningSplitter, SCRATCHPAD_INSTRUCTION, splitReasoning} from './think
  * separate channel so the UI shows it as a collapsible block — never document
  * content. Effort (low/med/high) drives the step cap and sampling.
  *
- * Write safety: write tools never mutate. They persist SUGGESTIONS (proposed,
- * reviewable changes) and surface a "review" event linking to the Review side
- * pane. A human accepts a suggestion later (the client replays its payload
- * through the editor bridge in one CRDT transaction, undoable) — the agent
- * never applies anything itself. AI and human suggestions share one model.
+ * Write safety: tools that edit a page's content never mutate. They persist
+ * SUGGESTIONS (proposed, reviewable changes) and surface a "review" event linking
+ * to the Review side pane. A human accepts a suggestion later (the client replays
+ * its payload through the editor bridge in one CRDT transaction, undoable). AI and
+ * human suggestions share one model.
+ *
+ * Tools that change databases or the page tree have no suggestion to review. They
+ * have no `run`, only `prepare`: the run ends by asking about the exact changes,
+ * and a later run makes them once the user allows it. Adding a row, editing a row's
+ * cells, and making a new page or database happen at once.
  */
 
 export interface AgentMessage {
@@ -104,6 +113,10 @@ export type AgentEvent =
   /** The agent is asking the user to grant a sticky permission: direct
    *  (review-free) edit access, or consent to call external MCP tools. */
   | PermissionRequest
+  /** The agent wants to make exactly these changes. The answer names the request's id. */
+  | {type: 'change_request'; id: string; changes: AgentChange[]}
+  /** What came of the changes the user allowed, counted as they were listed. */
+  | {type: 'changed'; applied: number; failed: number}
   /** The agent is asking the user a multi-step interview (answers come back as
    *  the user's next message). */
   | {type: 'interview'; title?: string; steps: InterviewStep[]}
@@ -111,7 +124,7 @@ export type AgentEvent =
    *  them through the editor bridge. */
   | {type: 'apply'; proposals: Array<AgentProposal>}
   | {type: 'final'; text: string}
-  | {type: 'error'; error: string; code?: 'page_unavailable'};
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used' | 'approval_busy'};
 
 export interface AgentRunOptions {
   signal?: AbortSignal;
@@ -161,6 +174,14 @@ export interface AgentRunOptions {
   /** The message answers something the agent asked, so its page must still be there. An
    *  `approval` of direct edits also keeps every immediate change on the approved page. */
   answering?: 'question' | 'approval';
+  /** The app can show a `change_request`. Without it nothing that needs one is done. */
+  asksFirst?: boolean;
+  /** Where the changes that were asked about wait for an answer. */
+  approvals?: PendingApprovals;
+  /** The `change_request` this message answers. Exactly its changes are made, or none. */
+  approvalId?: string;
+  /** The user just said "Don’t allow": this reply may change nothing at once, anywhere. */
+  denied?: boolean;
   /** Called once after a run that created, moved, or otherwise restructured pages
    *  — so the host can re-broadcast the page list (the sidebar stays live). */
   onPagesChanged?: () => void | Promise<void>;
@@ -182,7 +203,7 @@ export interface AgentRunOptions {
   usage?: AiUsageLog;
 }
 
-interface ToolDef {
+interface ToolInfo {
   name: string;
   description: string;
   /** Human-readable args spec for the JSON protocol catalogue. */
@@ -198,8 +219,15 @@ interface ToolDef {
    *  list_block_types catalogue) — clipped at a much larger bound than the
    *  default 1500-char transcript clip. */
   fullResult?: boolean;
-  run: (args: Record<string, unknown>) => Promise<string>;
+  /** `now`: changes the library at once, without asking. `asks`: puts a question to the user. */
+  effect?: 'now' | 'asks';
 }
+
+/** A tool either runs, or only prepares a change that the user must approve first. */
+type ToolDef = ToolInfo & (
+  | {run: (args: Record<string, unknown>) => Promise<string>; prepare?: undefined}
+  | {prepare: (args: Record<string, unknown>) => Promise<PreparedChange | string>; run?: undefined}
+);
 
 const clip = (s: string, n = 1500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -222,6 +250,13 @@ const richTextSchema = {
 };
 
 const OUTSIDE_APPROVAL = 'The user approved direct changes to another page only. Leave this one alone, or tell them what you would change here.';
+
+const DENIED = 'The user did not allow this. Change nothing in this reply and don\'t ask again: answer in words, or propose page edits for review.';
+const WAITING = 'Not done yet: the user is being asked about the changes you already requested. Do this after they answer.';
+const NEEDS_NEWER_APP = 'Some changes were not made: they need your approval, and this version of the app can’t ask for it. Update OpenBook, then ask again.';
+
+/** The most changes one approval can hold and still be read. */
+const MAX_ASKED = 100;
 
 /** Display name for AI-authored suggestions. */
 const AI_AUTHOR_NAME = 'Assistant';
@@ -269,6 +304,12 @@ export class AgentRunner {
   private readonly directEdits: boolean;
   /** Pages this run made itself, which an approval for one page need not cover. */
   private readonly created = new Set<string>();
+  /** The user said no, so nothing may change at once. */
+  private readonly denied: boolean;
+  /** Changes to ask the user about when this run ends. */
+  private asked: Array<PendingCall & {changes: AgentChange[]}> = [];
+  /** A change was left out because the app can't ask about it. */
+  private unaskable = false;
   /** The request principal that bounds every tool's access (undefined ⇒ default-deny). */
   private readonly principal?: Principal;
   /** Set when a tool changed the page tree (create/move) → broadcast on finish. */
@@ -298,7 +339,9 @@ export class AgentRunner {
     private readonly store: PageStore,
     private readonly options: AgentRunOptions = {},
   ) {
-    this.directEdits = options.allowDirectEdits === true && Boolean(options.directEditPageId);
+    // An app from before `denied` says no to direct edits this way.
+    this.denied = options.denied === true || (options.answering === 'approval' && options.allowDirectEdits !== true);
+    this.directEdits = !this.denied && options.allowDirectEdits === true && Boolean(options.directEditPageId);
     this.externalConsent = options.allowExternalTools === true;
     this.principal = options.principal;
     this.tools = [
@@ -348,15 +391,24 @@ export class AgentRunner {
    *  a readable-but-not-writable host reports the write denial. */
   private async writableDbForPage(
     pageId: string,
-    rowId?: string,
   ): Promise<{db: Awaited<ReturnType<PageStore['getDatabaseByPage']>>; err?: string}> {
     if (!this.principal) return {db: null, err: 'That page hosts no database.'};
     const {decision, exists} = await this.store.decidePageAccess(this.principal, pageId);
     if (!exists || !decision.canRead) return {db: null, err: 'That page hosts no database.'};
     if (!decision.canWrite) return {db: null, err: 'You do not have write access to that page.'};
-    if (this.outsideApproval(pageId, rowId)) return {db: null, err: OUTSIDE_APPROVAL};
     const db = await this.store.getDatabaseByPage(pageId);
     return db ? {db} : {db: null, err: 'That page hosts no database.'};
+  }
+
+  /** The same for a change that is asked about first, with the name the user knows it by. */
+  private async databaseToChange(pageId: string): Promise<Awaited<ReturnType<AgentRunner['writableDbForPage']>> & {name: string | null; was?: {databaseWas: string | null}}> {
+    const found = await this.writableDbForPage(pageId);
+    // Write access alone doesn't tell: a page in the trash still has it.
+    const page = found.db && await this.readablePage(pageId);
+    if (found.db && !page) return {db: null, name: null, err: 'That page hosts no database.'};
+    if (found.db?.name || !page) return {...found, name: found.db?.name ?? null};
+    const {was} = this.options.approvals?.earlierName(this.principal!.subject, pageId, page.name) ?? {};
+    return {...found, name: page.name, ...(was !== undefined ? {was: {databaseWas: was}} : {})};
   }
 
   /**
@@ -399,7 +451,7 @@ export class AgentRunner {
     return Boolean(page) && (pageId === page || rowId === page);
   }
 
-  /** After an approval for one page, nothing may change another at once. */
+  /** After an approval for one page, no row may change on another at once. */
   private outsideApproval(pageId: string, rowId?: string): boolean {
     return this.options.answering === 'approval' && !this.approved(pageId, rowId) && !this.created.has(pageId);
   }
@@ -561,7 +613,7 @@ export class AgentRunner {
     ];
   }
 
-  // ── Database tools (structural CRUD — applied directly, like create_page) ─────
+  // ── Database tools (rows and new databases at once, the rest after approval) ─────
 
   // Check after asynchronous permission/target lookups. Never interrupt a
   // store operation that has already begun.
@@ -585,17 +637,21 @@ export class AgentRunner {
   /**
    * Tools that create and edit databases, their columns, and their rows. Unlike
    * the document write tools (which persist reviewable suggestions), these are
-   * structural store operations with no inline-suggestion representation, so —
-   * like `create_page` — they apply immediately. Rows/columns are always
+   * structural store operations with no inline-suggestion representation. Adding
+   * and editing rows, and creating a database on a page of its own, apply
+   * immediately; the rest waits for the user's approval. Rows/columns are always
    * addressed by their host **page id** (the same handle the read tools use), and
    * cell values may be given by column id or name (and select values by option
    * label) — they are resolved against the live schema before writing.
    */
   private databaseTools(): ToolDef[] {
-    // Every structural DB tool mutates the store IMMEDIATELY (no review), so each
-    // resolves its host page through {@link writableDbForPage} — write-gated and
-    // default-deny — before touching the schema or rows.
-    const dbForPage = (pageId: string, rowId?: string) => this.writableDbForPage(pageId, rowId);
+    // Row tools mutate the store IMMEDIATELY (no review), so each resolves its host
+    // page through {@link writableDbForPage} — write-gated and default-deny — and
+    // keeps to the page of an approval, before touching the rows.
+    const dbForPage = async (pageId: string, rowId?: string): ReturnType<AgentRunner['writableDbForPage']> => {
+      const found = await this.writableDbForPage(pageId);
+      return found.db && this.outsideApproval(pageId, rowId) ? {db: null, err: OUTSIDE_APPROVAL} : found;
+    };
     return [
       {
         name: 'create_database',
@@ -604,7 +660,7 @@ export class AgentRunner {
         args: '{"title": string, "properties"?: [{"name": string, "type": string, "options"?: string[]}]}',
         schema: obj(
           {
-            title: str('The database title (also the host page name; must be unique).'),
+            title: str('The database title (also the host page name).'),
             properties: {
               type: 'array',
               description: 'Optional initial columns.',
@@ -620,40 +676,49 @@ export class AgentRunner {
           },
           ['title'],
         ),
-        run: async (args) => {
+        prepare: async (args) => {
           if (!(await this.canCreate())) return 'You do not have permission to create databases on this instance.';
           const title = String(args.title ?? '').trim();
           if (!title) return 'A title is required.';
-          const specs = Array.isArray(args.properties) ? args.properties : [];
-          try {
-            const page = await this.writableStore().upsertPage({name: title, data: textSnapshot('', 'agent')});
-            this.created.add(page.id);
-            const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs as Array<Record<string, unknown>>});
-            this.pagesTouched = true;
-            const cols = created.schema.properties.length ? ` Columns: ${created.schema.properties.map((p) => `${p.name} [${p.id}]`).join(', ')}.` : '';
-            return `Created database "${title}" on page ${page.id}.${cols} Use pageId ${page.id} to add rows (create_row) or columns (create_property).`;
-          } catch (err) {
-            return `Could not create the database: ${err instanceof Error ? err.message : String(err)}`;
-          }
+          const specs = (Array.isArray(args.properties) ? args.properties : []) as Array<Record<string, unknown>>;
+          const columns = specs.map(buildDatabaseToolProperty).map(columnOf);
+          return {
+            changes: [{op: 'create_database', name: title, columns}],
+            apply: async () => {
+              const page = await this.writableStore().upsertPage({name: title, data: textSnapshot('', 'agent')});
+              this.created.add(page.id);
+              this.pagesTouched = true;
+              const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs});
+              const cols = created.schema.properties.length ? ` Columns: ${created.schema.properties.map((p) => `${p.name} [${p.id}]`).join(', ')}.` : '';
+              return `Created database "${title}" on page ${page.id}.${cols} Use pageId ${page.id} to add rows (create_row) or columns (create_property).`;
+            },
+          };
         },
       },
       {
         name: 'update_database',
-        description: 'Rename an existing database (found by its host page id). Applied immediately.',
+        description: 'Rename an existing database (found by its host page id). Waits for the user\'s approval.',
         args: '{"pageId": string, "name": string}',
         schema: obj({pageId: str('The page hosting the database.'), name: str('The new database name.')}, ['pageId', 'name']),
-        run: async (args) => {
-          const {db, err} = await dbForPage(String(args.pageId ?? ''));
+        prepare: async (args) => {
+          const pageId = String(args.pageId ?? '');
+          const {db, name: from, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const name = String(args.name ?? '').trim();
           if (!name) return 'A name is required.';
-          await updateDatabaseTool({...this.databaseToolStore(), getPageDatabase: async () => db}, {pageId: String(args.pageId ?? ''), name});
-          return `Renamed the database to "${name}".`;
+          return {
+            changes: [{op: 'rename_database', from, to: name, ...was}],
+            state: db.id,
+            apply: async () => {
+              await updateDatabaseTool(this.databaseToolStore(), {pageId, name});
+              return `Renamed the database to "${name}".`;
+            },
+          };
         },
       },
       {
         name: 'create_property',
-        description: 'Add a column to a database. Applied immediately. Returns the new column id.',
+        description: 'Add a column to a database. Waits for the user\'s approval. Returns the new column id.',
         args: '{"pageId": string, "name": string, "type": string, "options"?: string[]}',
         schema: obj(
           {
@@ -664,21 +729,27 @@ export class AgentRunner {
           },
           ['pageId', 'name', 'type'],
         ),
-        run: async (args) => {
-          const {db, err} = await dbForPage(String(args.pageId ?? ''));
+        prepare: async (args) => {
+          const pageId = String(args.pageId ?? '');
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const prop = buildProperty(args);
           if (!prop) return `Unsupported column type "${String(args.type)}". Use one of: ${[...CREATABLE_PROP_TYPES].join(', ')}.`;
-          await createPropertyTool({...this.databaseToolStore(), getPageDatabase: async () => db}, {
-            pageId: String(args.pageId ?? ''), name: String(args.name ?? ''), type: String(args.type ?? ''),
-            options: Array.isArray(args.options) ? args.options : undefined,
-          });
-          return `Added column "${prop.name}" [${prop.id}] (${prop.type}) to "${db.name ?? 'Untitled'}".`;
+          return {
+            changes: [{op: 'add_column', database, column: columnOf(prop), ...was}],
+            state: [db.id, db.schema.properties],
+            apply: async () => {
+              const {property} = await createPropertyTool(this.databaseToolStore(), {
+                pageId, name: prop.name, type: prop.type, options: Array.isArray(args.options) ? args.options : undefined,
+              });
+              return `Added column "${property.name}" [${property.id}] (${property.type}) to "${database ?? 'Untitled'}".`;
+            },
+          };
         },
       },
       {
         name: 'update_property',
-        description: 'Rename a column and/or replace its choices (select / multi_select / status). Applied immediately. Find the column id via describe_database.',
+        description: 'Rename a column and/or replace its choices (select / multi_select / status). Waits for the user\'s approval. Find the column id via describe_database.',
         args: '{"pageId": string, "propertyId": string, "name"?: string, "options"?: string[]}',
         schema: obj(
           {
@@ -689,28 +760,40 @@ export class AgentRunner {
           },
           ['pageId', 'propertyId'],
         ),
-        run: async (args) => {
-          const {db, err} = await dbForPage(String(args.pageId ?? ''));
+        prepare: async (args) => {
+          const pageId = String(args.pageId ?? '');
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
           const propId = String(args.propertyId ?? '');
-          const props = db.schema.properties ?? [];
-          const idx = props.findIndex((p) => p.id === propId);
-          if (idx === -1) return `No column "${propId}" on this database — use describe_database.`;
-          const next: DatabaseProperty = {...props[idx]};
-          const name = args.name === undefined ? '' : String(args.name).trim();
-          if (name) next.name = name;
-          if (Array.isArray(args.options)) next.options = buildOptions(args.options, next.options ?? []);
-          if (!name && !Array.isArray(args.options)) return 'Nothing to update — pass a new name and/or options.';
-          await updatePropertyTool({...this.databaseToolStore(), getPageDatabase: async () => db}, {
-            pageId: String(args.pageId ?? ''), propertyId: propId,
-            name: args.name === undefined ? undefined : String(args.name),
-            options: Array.isArray(args.options) ? args.options : undefined,
-          });
-          return `Updated column "${next.name}" [${next.id}].`;
+          const prop = db.schema.properties.find((p) => p.id === propId);
+          if (!prop) return `No column "${propId}" on this database — use describe_database.`;
+          const name = String(args.name ?? '').trim() || undefined;
+          const options = Array.isArray(args.options) ? args.options : undefined;
+          if (!name && !options) return 'Nothing to update — pass a new name and/or options.';
+          const next = options && buildOptions(options, prop.options ?? []);
+          const kept = new Set(next?.map((o) => o.id));
+          const dropped = next ? (prop.options ?? []).filter((o) => !kept.has(o.id)) : [];
+          // Every row counts, also those the caller can't see: they lose the option too.
+          const cells = dropped.length ? (await this.store.listRows(db.id)).map((row) => [row.properties[prop.id]].flat()) : [];
+          return {
+            changes: [
+              ...(name ? [{op: 'rename_column' as const, database, from: prop.name, to: name, ...was}] : []),
+              ...(next ? [{
+                op: 'column_options' as const, database, ...was, column: prop.name, options: next.map((o) => o.label),
+                removed: dropped.map((o) => ({name: o.label, rows: cells.filter((cell) => cell.includes(o.id)).length})),
+              }] : []),
+            ],
+            state: [db.id, prop],
+            apply: async () => {
+              const {property} = await updatePropertyTool(this.databaseToolStore(), {pageId, propertyId: propId, name, options});
+              return `Updated column "${property.name}" [${property.id}].`;
+            },
+          };
         },
       },
       {
         name: 'create_row',
+        effect: 'now',
         description:
           'Add a row to a database. Cell values may be keyed by column id or name, and select/status values may be the option label. Applied immediately. Returns the new row id.',
         args: '{"pageId": string, "name"?: string, "properties"?: object}',
@@ -739,6 +822,7 @@ export class AgentRunner {
       },
       {
         name: 'update_row',
+        effect: 'now',
         description:
           'Update a row\'s title and/or cell values (keyed by column id or name; select values may be option labels). Other cells are left untouched. Applied immediately. Find row ids via describe_database.',
         args: '{"pageId": string, "rowId": string, "name"?: string, "properties"?: object}',
@@ -780,23 +864,35 @@ export class AgentRunner {
             name: args.name === undefined ? undefined : String(args.name),
             properties: args.properties && typeof args.properties === 'object' ? args.properties as Record<string, unknown> : undefined,
           });
+          if (updated.name !== existing.name) this.options.approvals?.renamed(this.principal!.subject, rowId, existing.name, updated.name);
           return updated ? `Updated row "${updated.name ?? 'Untitled'}".${warn}` : 'Could not update the row.';
         },
       },
       {
         name: 'delete_row',
-        description: 'Move a database row page to the recoverable trash.',
+        description: 'Move a database row page to the recoverable trash. Waits for the user\'s approval.',
         args: '{"pageId": string, "rowId": string}',
         schema: obj({pageId: str('The page hosting the database.'), rowId: str('The row id.')}, ['pageId', 'rowId']),
-        run: async (args) => {
+        prepare: async (args) => {
           const pageId = String(args.pageId ?? '');
-          const {db, err} = await dbForPage(pageId, String(args.rowId ?? ''));
+          const rowId = String(args.rowId ?? '');
+          const {db, name: database, was, err} = await this.databaseToChange(pageId);
           if (!db) return err!;
-          const deleted = await deleteRowTool({
-            ...this.databaseToolStore(), getPageDatabase: async () => db,
-            listRows: async () => this.readableRows(db.id),
-          }, {pageId, rowId: String(args.rowId ?? '')});
-          return `Moved row "${deleted.name ?? 'Untitled'}" [${deleted.id}] to trash.`;
+          const row = (await this.readableRows(db.id)).find((r) => r.id === rowId);
+          if (!row) return 'Row not found in this database.';
+          if (!(await this.canWritePage(rowId))) return 'You do not have write access to that row.';
+          const inside = await this.store.pagesTrashedWith(rowId);
+          return {
+            changes: [{op: 'trash_rows', pageId, database, ...was, rows: [{name: row.name, ...this.options.approvals?.earlierName(this.principal!.subject, rowId, row.name), inside: inside.length}]}],
+            state: [db.id, row.properties, inside],
+            apply: async () => {
+              // A change just before this one can have put a page in the row that nobody was shown.
+              const known = new Set(inside);
+              if ((await this.store.pagesTrashedWith(rowId)).some((id) => !known.has(id))) throw new Error('There are more pages in this row now than the user was shown. Ask again.');
+              const deleted = await deleteRowTool({...this.databaseToolStore(), listRows: (id) => this.readableRows(id)}, {pageId, rowId});
+              return `Moved row "${deleted.name ?? 'Untitled'}" [${deleted.id}] to trash.`;
+            },
+          };
         },
       },
     ];
@@ -808,6 +904,7 @@ export class AgentRunner {
     return [
       {
         name: 'upload_asset',
+        effect: 'now',
         description: 'Upload a raster image or inert binary asset for a page. Returns an assetId for an image or htmlArtifact block. Applied immediately, but refused without page write access.',
         args: '{"pageId": string, "mime": string, "base64": string}',
         schema: obj({
@@ -839,22 +936,23 @@ export class AgentRunner {
       },
       {
         name: 'create_page',
-        description: 'Create a new page with a title and optional text content (one paragraph per line). Applied immediately (creation is low-risk).',
+        description: 'Create a new page with a title and optional text content (one paragraph per line). Applied immediately.',
         args: '{"title": string, "content"?: string}',
-        schema: obj({title: str('The page title (must be unique).'), content: str('Optional plain-text body.')}, ['title']),
-        write: false, // creation is non-destructive — keep it immediate like before
-        run: async (args) => {
+        schema: obj({title: str('The page title.'), content: str('Optional plain-text body.')}, ['title']),
+        prepare: async (args) => {
           if (!(await this.canCreate())) return 'You do not have permission to create pages on this instance.';
           const title = String(args.title ?? '').trim();
           if (!title) return 'A title is required.';
-          try {
-            const page = await this.writableStore().upsertPage({name: title, data: textSnapshot(String(args.content ?? ''), 'agent')});
-            this.created.add(page.id);
-            this.pagesTouched = true;
-            return `Created page "${title}" with id ${page.id}.`;
-          } catch (err) {
-            return `Could not create the page: ${err instanceof Error ? err.message : String(err)}`;
-          }
+          const content = String(args.content ?? '');
+          return {
+            changes: [{op: 'create_page', name: title, content}],
+            apply: async () => {
+              const page = await this.writableStore().upsertPage({name: title, data: textSnapshot(content, 'agent')});
+              this.created.add(page.id);
+              this.pagesTouched = true;
+              return `Created page "${title}" with id ${page.id}.`;
+            },
+          };
         },
       },
       {
@@ -1201,8 +1299,8 @@ export class AgentRunner {
 
   /**
    * Rearrange pages in the sidebar tree: `move_page` reparents a page and/or
-   * positions it among its siblings. A structural store operation (like
-   * create_page / the database tools), so it applies immediately.
+   * positions it among its siblings. A structural store operation, so
+   * it waits for the user's approval.
    */
   private pageTools(): ToolDef[] {
     const pageStore = () => ({
@@ -1215,7 +1313,7 @@ export class AgentRunner {
       {
         name: 'move_page',
         description:
-          'Rearrange a page in the library tree: nest it under another page (or move it to the top level with parentId null), and/or position it among its siblings. Applied immediately. Use list_pages for ids.',
+          'Rearrange a page in the library tree: nest it under another page (or move it to the top level with parentId null), and/or position it among its siblings. Waits for the user\'s approval. Use list_pages for ids.',
         args: '{"pageId": string, "parentId"?: string|null, "beforePageId"?: string}',
         schema: obj(
           {
@@ -1225,36 +1323,40 @@ export class AgentRunner {
           },
           ['pageId'],
         ),
-        run: async (args) => {
+        prepare: async (args) => {
           const principal = this.principal;
           if (!principal) return 'Page not found.';
           const pageId = String(args.pageId ?? '');
           const page = await this.store.getPageFor(principal, pageId);
           if (!page) return 'Page not found.';
           if (!(await this.canWritePage(pageId))) return 'You do not have write access to that page.';
-          if (this.outsideApproval(pageId)) return OUTSIDE_APPROVAL;
           // Compute the tree from the pages this caller can READ, so move_page can't
           // reveal (or nest under) pages they can't see.
           const pages = await this.store.listPagesFor(principal);
           if (!pages.some((p) => p.id === pageId)) return 'move_page handles library pages, not database rows.';
-          const parentId = args.parentId === undefined ? page.parentId ?? null : args.parentId === null ? null : String(args.parentId);
+          const from = page.parentId ?? null;
+          const parentId = args.parentId === undefined ? from : args.parentId === null ? null : String(args.parentId);
           if (parentId === pageId) return 'A page cannot be its own parent.';
-          if (parentId && !pages.some((p) => p.id === parentId)) return `Parent page "${parentId}" not found.`;
-          const before = typeof args.beforePageId === 'string' ? args.beforePageId : '';
-          const siblings = pages.filter((p) => (p.parentId ?? null) === parentId && p.id !== pageId);
-          const at = siblings.findIndex((p) => p.id === before);
-          try {
-            await movePageTool(pageStore(), {
-              pageId,
-              parentId,
-              ...(before && at >= 0 ? {position: {index: at}} : {}),
-            });
-          } catch (error) {
-            return error instanceof Error ? error.message : 'Could not move the page.';
-          }
-          this.pagesTouched = true;
-          const where = parentId ? `under "${pages.find((p) => p.id === parentId)?.name ?? parentId}"` : 'to the top level';
-          return `Moved "${page.name ?? 'Untitled'}" ${where}${before ? `, before ${before}` : ''}.`;
+          const parent = pages.find((p) => p.id === parentId);
+          if (parentId && !parent) return `Parent page "${parentId}" not found.`;
+          buildMovePlan(pages, {pageId, parentId}); // refuses a move into the page itself
+          const before = pages.find((p) => p.id === args.beforePageId && p.id !== pageId && (p.parentId ?? null) === parentId);
+          return {
+            changes: [{
+              op: 'move_page', page: page.name, parent: parent ? {name: parent.name} : null,
+              ...(before ? {before: {name: before.name}} : {}), ...(parentId === from ? {reorder: true} : {}),
+            }],
+            state: [from, parentId, before?.id],
+            apply: async () => {
+              const siblings = (await this.store.listPages()).filter((p) => (p.parentId ?? null) === parentId && p.id !== pageId);
+              const at = siblings.findIndex((p) => p.id === before?.id);
+              if (before && at < 0) throw new Error(`"${before.name ?? 'Untitled'}" is somewhere else now, so the page was not moved before it.`);
+              await movePageTool(pageStore(), {pageId, parentId, ...(at >= 0 ? {position: {index: at}} : {})});
+              this.pagesTouched = true;
+              const where = parentId ? `under "${parent?.name ?? parentId}"` : 'to the top level';
+              return `Moved "${page.name ?? 'Untitled'}" ${where}${before ? `, before ${before.id}` : ''}.`;
+            },
+          };
         },
       },
     ];
@@ -1273,6 +1375,7 @@ export class AgentRunner {
     return [
       {
         name: 'request_edit_access',
+        effect: 'asks',
         description:
           'Ask the user for permission to apply your edits to ONE page DIRECTLY, without the review pane. Call this ONCE, before editing, when the user wants changes made for them. After they grant it, your write tools apply immediately on that page; edits to other pages still go to review. Skip it to keep proposing changes for review.',
         args: '{"pageId"?: string, "summary"?: string}',
@@ -1301,6 +1404,7 @@ export class AgentRunner {
       },
       {
         name: 'ask_user',
+        effect: 'asks',
         description:
           'Ask the user a short multi-step interview to gather the input you need before acting — each step is one question, with options to choose from and/or a typed answer. Their answers arrive as their next message. Prefer this over guessing when a request is underspecified.',
         args: '{"title"?: string, "steps": [{"question": string, "options"?: [{"label": string, "value"?: string}], "multiple"?: boolean, "freeText"?: boolean}]}',
@@ -1470,10 +1574,12 @@ export class AgentRunner {
     const lines = [
       'You are the OpenBook assistant. You work inside the user\'s private note library and help them find, read, edit, and organise their notes and databases.',
       'You have TOOLS to search and read pages, to propose edits, and to build databases. Use a tool to get facts from the library — never invent note contents, page titles, database columns, or ids.',
-      'Two kinds of change: edits to existing note text, inputs, blocks, and cells (update_block for text, update_block_props for a block\'s type/format, delete_block, append_to_page, add_blocks, set_kit_value, set_db_cell) are PROPOSED for the user to review and approve. Structural actions — creating pages, rearranging pages in the tree (move_page), creating databases, adding rows, and adding or editing database columns — APPLY IMMEDIATELY, so do them deliberately and only when asked.',
+      'Two kinds of change: edits to existing note text, inputs, blocks, and cells (update_block for text, update_block_props for a block\'s type/format, delete_block, append_to_page, add_blocks, set_kit_value, set_db_cell) are PROPOSED for the user to review and approve. Creating a page or a database, adding a row and editing a row (create_page, create_database, create_row, update_row) APPLY IMMEDIATELY, so do them deliberately and only when asked.',
+      'Every other change to a database or to the page tree (move_page, update_database, create_property, update_property, delete_row) WAITS FOR THE USER\'S APPROVAL. Don\'t ask for it in words: call the tool for every such change the request needs, then stop. The app shows the user exactly what would change, and you carry on once they answer. Until then none of it has happened, so never say that it has.',
       this.directEdits
-        ? `The user has GRANTED you DIRECT EDIT ACCESS to the page with id ${this.options.directEditPageId}, so on that page those edit tools now apply IMMEDIATELY (no review) — make changes confidently, and remove blocks with delete_block when asked. Edits to any other page are queued for their review.`
+        ? `The user has GRANTED you DIRECT EDIT ACCESS to the page with id ${this.options.directEditPageId}, so on that page those edit tools now apply IMMEDIATELY (no review) — make changes confidently, and remove blocks with delete_block when asked. This covers the page's content only. Edits to any other page are queued for their review.`
         : 'If the user wants you to make edits FOR them (rather than just suggestions to review), call request_edit_access ONCE to ask permission to apply edits directly; otherwise your edits are queued for their review.',
+      ...(this.denied ? ['The user has just DECLINED what you asked for. Nothing you do in this reply can apply immediately: answer in words, or propose page edits for review.'] : []),
       'When a request is underspecified — missing details, or with several reasonable directions — call ask_user to run a short multi-step interview (questions with options and/or typed answers) instead of guessing. Their answers come back as their next message.',
       'When building a database, work in order: create_database → describe_database (to learn the column ids) → create_property for any extra columns → create_row for each row. Reference rows and columns by the ids the tools return.',
       'To build rich, interactive pages, use add_blocks: it appends headings, interactive inputs (sliders, toggles, dropdowns, choice cards…), charts, and layout containers (columns/groups/accordions/tabs with nested children). Give each input a name or label, and have charts/status lights reference those names in their source expression. Use set_page_appearance to theme a page (accent, background tint, cover banner).',
@@ -1536,7 +1642,7 @@ export class AgentRunner {
     } else {
       lines.push(
         '',
-        'Use the provided tools to ground your work: search or read the library before answering questions about the notes, use the document write tools to PROPOSE edits (the user approves those), and use the database tools to build/edit databases (those apply directly).',
+        'Use the provided tools to ground your work: search or read the library before answering questions about the notes, use the document write tools to PROPOSE edits (the user approves those), and use the database tools to build/edit databases.',
         'Call one tool at a time. When you have enough information, stop and reply with a clear, well-structured answer in Markdown.',
       );
     }
@@ -1582,6 +1688,83 @@ export class AgentRunner {
     return null;
   }
 
+  // ── Changes that are asked about first ────────────────────────────────────────
+
+  /** Set a change aside to ask about. Returns why it can't be made, or null. */
+  private async askAbout(tool: string, args: Record<string, unknown>, prepare: NonNullable<ToolDef['prepare']>): Promise<string | null> {
+    if (this.asked.length >= MAX_ASKED) return 'That is as much as one approval can cover. Stop here; do the rest after the user answers.';
+    let prepared: PreparedChange | string;
+    try {
+      prepared = await prepare(args);
+    } catch (err) {
+      return `Error: the "${tool}" tool failed — ${err instanceof Error ? err.message : String(err)}. Check the arguments and try again or take a different approach.`;
+    }
+    if (typeof prepared === 'string') return prepared;
+    if (!this.options.asksFirst || !this.options.approvals) {
+      this.unaskable = true;
+      return 'Not done: this needs the user\'s approval, and their version of the app can\'t ask for it. Tell them that nothing was changed and that they need to update OpenBook.';
+    }
+    const shown = fingerprint(prepared);
+    if (!this.asked.some((call) => call.tool === tool && call.shown === shown)) this.asked.push({tool, args, shown, changes: prepared.changes});
+    return null;
+  }
+
+  /** Make the changes the user allowed, or note that they declined. Otherwise says why
+   *  nothing was changed: the request has ended, or anything it showed is different now. */
+  private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<'approval_unavailable' | 'approval_used' | 'approval_busy' | null> {
+    const approval = this.principal && this.options.approvals?.take(id, this.principal.subject);
+    if (approval === 'made') return 'approval_used';
+    if (approval === 'busy') return 'approval_busy';
+    if (!approval) return this.denied ? null : 'approval_unavailable';
+    let made = false;
+    try {
+      return await this.handleAnswer(approval, toolTrace, emit, () => { made = true; });
+    } finally {
+      // Stopped before the first change: the same answer can be given again.
+      const again = !made && !this.denied && this.options.signal?.aborted;
+      this.options.approvals?.settle(id, made, again ? approval : null);
+    }
+  }
+
+  private async handleAnswer(
+    approval: PendingApproval, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>, onMade: () => void,
+  ): Promise<'approval_unavailable' | null> {
+    toolTrace.push(...approval.trace);
+    if (this.denied) {
+      toolTrace.push('The user did NOT allow the changes you asked for. None of them were made.');
+      return null;
+    }
+    const ready: Array<{call: PendingCall; prepared: PreparedChange}> = [];
+    for (const call of approval.calls) {
+      const prepared = await this.tools.find((t) => t.name === call.tool)?.prepare?.(call.args).catch(() => undefined);
+      if (!prepared || typeof prepared === 'string' || fingerprint(prepared) !== call.shown) return 'approval_unavailable';
+      ready.push({call, prepared});
+    }
+    const failed: AgentChange[] = [];
+    for (const {call, prepared} of ready) {
+      // Stop leaves out every change that has not begun.
+      if (this.options.signal?.aborted) return null;
+      await emit({type: 'tool', name: call.tool, args: call.args});
+      let result: string;
+      try {
+        // Rights and targets once more: the changes before this one took time.
+        const still = await this.tools.find((t) => t.name === call.tool)!.prepare!(call.args);
+        if (typeof still === 'string') throw new Error(still);
+        result = await prepared.apply();
+        onMade();
+      } catch (err) {
+        failed.push(...prepared.changes);
+        result = `Not done: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      await emit({type: 'tool_result', name: call.tool, result: clip(result, 400)});
+      toolTrace.push(`APPROVED by the user. TOOL RESULT (${call.tool}):\n${clip(result)}`);
+    }
+    const count = (changes: AgentChange[]) => groupChanges(changes).length;
+    const total = count(ready.flatMap(({prepared}) => prepared.changes));
+    await emit({type: 'changed', applied: total - count(failed), failed: count(failed)});
+    return null;
+  }
+
   // ── Run loop ────────────────────────────────────────────────────────────────
 
   async run(messages: AgentMessage[], emit: (event: AgentEvent) => void | Promise<void>): Promise<void> {
@@ -1593,6 +1776,8 @@ export class AgentRunner {
     this.suggestions = [];
     this.pendingApply = [];
     this.interactive = null;
+    this.asked = [];
+    this.unaskable = false;
     this.pagesTouched = false;
     // Taint is conversation-sticky: seed it from whether an external tool was used
     // earlier in THIS conversation (client-tracked, re-sent per turn), so a later
@@ -1600,9 +1785,24 @@ export class AgentRunner {
     // through review while the conversation runs on external-injected content.
     this.tainted = this.options.externalToolsUsed === true;
 
-    if (await this.answerPageUnavailable()) {
+    const {approvalId, approvals} = this.options;
+    const answered = Boolean(approvalId && this.principal && approvals?.isAnswered(approvalId, this.principal.subject));
+    if (!answered && await this.answerPageUnavailable()) {
       await emit({type: 'error', code: 'page_unavailable', error: 'The page this was about is gone or can no longer be edited.'});
       return;
+    }
+
+    // The changes the user allowed don't need the model, so they don't wait for one.
+    if (this.options.approvalId) {
+      const send = async (event: AgentEvent) => { try { await emit(event); } catch { /* the app has gone */ } };
+      const problem = await this.answerChanges(this.options.approvalId, toolTrace, send);
+      if (this.pagesTouched) await Promise.resolve(this.options.onPagesChanged?.()).catch(() => undefined);
+      this.pagesTouched = false;
+      if (problem) {
+        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'These changes were already allowed and made.'
+          : problem === 'approval_busy' ? 'An earlier answer is still being handled.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
+        return;
+      }
     }
 
     // Resolve the engine for this run — the configured default, or a transient
@@ -1645,6 +1845,10 @@ export class AgentRunner {
       signal?.throwIfAborted();
       const tool = this.tools.find((t) => t.name === name);
       if (!tool) return `unknown tool "${name}". Use one of: ${this.tools.map((t) => t.name).join(', ')}.`;
+      const asks = Boolean(tool.prepare) && ASKS_FIRST[tool.name] !== false;
+      const changes = Boolean(tool.prepare) || tool.effect === 'now' || tool.external;
+      if (this.denied && (changes || tool.name === 'request_edit_access')) return DENIED;
+      if (this.asked.length > 0 && !asks && (changes || tool.effect === 'asks')) return WAITING;
       // External-tool consent gate (S4 / Q4): NO external tool runs until the user
       // has consented this conversation — the exfiltration control. This gate is
       // INDEPENDENT of the pending-request flag: a model that emits several
@@ -1662,6 +1866,13 @@ export class AgentRunner {
         }
         return 'Asked the user to allow external tools. Stop now and wait for their answer.';
       }
+      if (tool.prepare && asks) {
+        const refusal = await this.askAbout(tool.name, args, tool.prepare);
+        if (refusal === null) return 'Not done yet: the user will be asked to approve this when you stop. Request any other change that needs approval now, then stop.';
+        await emitSeq({type: 'tool', name: tool.name, args});
+        await emitSeq({type: 'tool_result', name: tool.name, result: clip(refusal, 400)});
+        return refusal;
+      }
       await emitSeq({type: 'tool', name: tool.name, args});
       signal?.throwIfAborted();
       // TAINT (Q2): an external tool is about to receive this run's data — mark the
@@ -1669,7 +1880,10 @@ export class AgentRunner {
       if (tool.external) this.tainted = true;
       let result: string;
       try {
-        result = await tool.run(args);
+        if (tool.prepare) {
+          const prepared = await tool.prepare(args);
+          result = typeof prepared === 'string' ? prepared : await prepared.apply();
+        } else result = await tool.run(args);
         // A tool that silently returns nothing would read to the model as an empty
         // TOOL RESULT (ambiguous — "did it work?"). Normalise to an explicit note so
         // the model always gets a definite signal to act on.
@@ -1701,7 +1915,10 @@ export class AgentRunner {
     };
 
     const finish = async (text: string): Promise<void> => {
+      // What the model says now would be about changes that nobody has allowed yet.
+      if (this.asked.length > 0) return pause();
       await flushChanges();
+      if (this.unaskable) await emitSeq({type: 'error', error: NEEDS_NEWER_APP});
       await emitSeq({type: 'final', text: text.trim()});
     };
 
@@ -1710,6 +1927,10 @@ export class AgentRunner {
     const pause = async (): Promise<void> => {
       await flushChanges();
       if (this.interactive) await emitSeq(this.interactive);
+      if (this.asked.length === 0) return;
+      const id = this.options.approvals!.add({subject: this.principal!.subject, calls: this.asked.map(({tool, args, shown}) => ({tool, args, shown})), trace: toolTrace});
+      if (!id) return emitSeq({type: 'error', error: 'Too many requests are waiting for an answer. Nothing was changed. Try again later.'});
+      await emitSeq({type: 'change_request', id, changes: groupChanges(this.asked.flatMap((call) => call.changes))});
     };
 
     // Usage attribution: the EFFECTIVE provider/model for this run (the override
@@ -1744,7 +1965,7 @@ export class AgentRunner {
         const splitter = streaming
           ? new ReasoningSplitter(
             (text) => {
-              if (text) void emitSeq({type: 'token', text});
+              if (text && this.asked.length === 0) void emitSeq({type: 'token', text});
             },
             (text) => {
               if (showThinking && text) void emitSeq({type: 'reasoning', text});
@@ -1840,6 +2061,7 @@ export class AgentRunner {
 
 const CREATABLE_PROP_TYPES = new Set(DATABASE_TOOL_PROPERTY_TYPES);
 const buildOptions = buildDatabaseToolOptions;
+const columnOf = ({name, type, options}: DatabaseProperty): AgentColumn => ({name, type, ...(options?.length ? {options: options.map((o) => o.label)} : {})});
 const buildProperty = (spec: Record<string, unknown>): DatabaseProperty | null => {
   try { return buildDatabaseToolProperty(spec); } catch { return null; }
 };

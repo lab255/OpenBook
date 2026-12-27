@@ -7,6 +7,7 @@ import type {AppEnv} from '../appEnv';
 import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
 import {ReplyCancellation} from './replyCancellation';
 import {AgentRunner, type AgentMessage} from './agent';
+import {PendingApprovals} from './approvals';
 import {ModelDownloadConfigError, TranscriptionConfigError, type AiService} from './service';
 import {McpConfigError, type ExternalAgentTool, type McpClientManager} from './mcpClients';
 import {FixedWindowLimiter, clientIpKey} from '../agentTokens';
@@ -234,6 +235,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     }
   });
 
+  const approvals = new PendingApprovals();
   const repliesByKind = {user: new ReplyCancellation(), guest: new ReplyCancellation()};
   // The agent harness: runs the tool loop against the library and streams
   // each step (tool call, tool result, reasoning, proposals, final answer) as
@@ -255,6 +257,9 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
       answering?: string;
       allowExternalTools?: boolean;
       externalToolsUsed?: boolean;
+      asksFirst?: boolean;
+      approvalId?: string;
+      denied?: boolean;
     };
     const turns = (body.messages ?? []).filter(
       (m): m is AgentMessage => (m?.role === 'user' || m?.role === 'assistant') && typeof m?.content === 'string',
@@ -331,7 +336,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
         // Thread the request principal so the agent's autonomous read/write tools are
         // bounded by the SAME per-page/ACL decisions the content routes enforce — the
         // runner can't be driven to read/edit pages this caller can't (OB-190 follow-up).
-        const runner = new AgentRunner(ai, store, {signal, effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
+        const runner = new AgentRunner(ai, store, {signal, effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, approvals, asksFirst: body.asksFirst === true, approvalId: typeof body.approvalId === 'string' ? body.approvalId : undefined, denied: body.denied === true, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
         await runner.run(turns, async (event) => {
           if (signal.aborted) return;
           await stream.writeSSE({data: JSON.stringify(event)});

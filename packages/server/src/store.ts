@@ -3501,6 +3501,15 @@ export class PageStore {
     return rows.length > 0;
   }
 
+  /** The live pages that would go to the trash together with this one, at any depth. */
+  async pagesTrashedWith(id: string): Promise<string[]> {
+    return dependencyTransaction(this.db, async (tx) => {
+      const ids = (await this.dependencyIdsTx(tx, [id])).filter((inside) => inside !== id);
+      if (!ids.length) return [];
+      return (await tx.query<{id: string}>('SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY id', [ids])).map((row) => row.id);
+    });
+  }
+
   // NULL batch IDs are legacy SQL-writer rows only; retain their connected
   // equal-stamp assumption. Every current trash operation writes a UUID.
   // Also match the stamp: an old server can reuse stale UUIDs after rollback.

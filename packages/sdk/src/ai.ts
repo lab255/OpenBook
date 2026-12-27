@@ -19,6 +19,7 @@
  *               only provider that sends content off the machine.
  */
 
+import type {DatabasePropertyType} from './database.js';
 import type {StoredSuggestion} from './suggestions.js';
 import type {TableOpKind} from './tableSnapshot.js';
 
@@ -352,6 +353,45 @@ export interface InterviewStep {
   freeText?: boolean;
 }
 
+/** A column as the user is shown it before it is added. */
+export interface AgentColumn {
+  name: string;
+  type: DatabasePropertyType;
+  options?: string[];
+}
+
+/** A row on its way to the trash. `inside` counts the pages in it, at any depth, that go too. */
+export interface AgentTrashedRow {
+  name: string | null;
+  /** Its earlier name, when the agent has renamed it. */
+  was?: string | null;
+  inside: number;
+}
+
+/** The database a change is in. `databaseWas` is its earlier name, when the agent has
+ *  renamed the row that it is named after. */
+interface AgentChangedDatabase {
+  database: string | null;
+  databaseWas?: string | null;
+}
+
+/**
+ * One change the agent asks about before making it. Every name of something that
+ * exists is read from the library, never taken from the model; null is untitled.
+ */
+export type AgentChange =
+  | AgentChangedDatabase & {op: 'trash_rows'; pageId: string; rows: AgentTrashedRow[]}
+  | AgentChangedDatabase & {op: 'add_column'; column: AgentColumn}
+  | AgentChangedDatabase & {op: 'rename_column'; from: string; to: string}
+  /** `options` is the whole new list; `removed` are the ones it drops, and how many
+   *  rows have each. */
+  | AgentChangedDatabase & {op: 'column_options'; column: string; options: string[]; removed: Array<{name: string; rows: number}>}
+  | {op: 'rename_database'; from: string | null; to: string; databaseWas?: string | null}
+  | {op: 'create_database'; name: string; columns: AgentColumn[]}
+  | {op: 'create_page'; name: string; content: string}
+  /** No `parent` is the top level; `reorder` stays under the same one. */
+  | {op: 'move_page'; page: string | null; parent: {name: string | null} | null; before?: {name: string | null}; reorder?: boolean};
+
 /** One streamed step of an agent run. */
 export type AgentChatEvent =
   | {type: 'tool'; name: string; args: Record<string, unknown>}
@@ -367,6 +407,14 @@ export type AgentChatEvent =
    * `direct_edits` would cover.
    */
   | {type: 'permission_request'; summary: string; kind?: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string}
+  /**
+   * The agent wants to change databases or the page tree. Nothing has happened yet: the
+   * server keeps exactly these changes, and makes them when a run names this `id` in
+   * {@link AgentChatOptions.approvalId}. Sent only with {@link AgentChatOptions.asksFirst}.
+   */
+  | {type: 'change_request'; id: string; changes: AgentChange[]}
+  /** What came of the changes the user allowed, counted as they were listed. */
+  | {type: 'changed'; applied: number; failed: number}
   /** The agent is asking the user a multi-step interview; answers return as the
    *  user's next message. */
   | {type: 'interview'; title?: string; steps: InterviewStep[]}
@@ -393,8 +441,11 @@ export type AgentChatEvent =
    */
   | {type: 'suggestions'; suggestions: StoredSuggestion[]}
   | {type: 'final'; text: string}
-  /** `page_unavailable`: the page an answer is about is gone or can't be edited any more. */
-  | {type: 'error'; error: string; code?: 'page_unavailable'};
+  /** `page_unavailable`: the page an answer is about is gone or can't be edited any more.
+   *  `approval_unavailable`: the request has ended, or what it showed has changed since.
+   *  Either way nothing was changed. `approval_used`: they were already made, by an
+   *  earlier answer; `approval_busy`: that answer is still being handled. */
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used' | 'approval_busy'};
 
 /** Options for one agent run. */
 export interface AgentChatOptions {
@@ -422,6 +473,12 @@ export interface AgentChatOptions {
   /** Set when the message answers the agent's question or its request for direct edits:
    *  the run stops if that page is gone, and an `approval` can't change another page. */
   answering?: 'question' | 'approval';
+  /** The app shows `change_request`s. Without it the agent can't make such changes. */
+  asksFirst?: boolean;
+  /** The `change_request` this message answers: its changes are made, unless {@link denied}. */
+  approvalId?: string;
+  /** The user just chose "Don’t allow": nothing may change at once during this reply. */
+  denied?: boolean;
   /** When true (the user consented), the agent may call EXTERNAL MCP tools
    *  (`mcp__*`) without pausing. Sticky for the conversation; the first external
    *  call otherwise emits a `permission_request` with `kind:'external_tools'`. */

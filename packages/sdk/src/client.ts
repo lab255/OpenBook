@@ -2332,7 +2332,7 @@ export class HttpDataClient implements DataClient {
     try {
       const res = await this.fetchImpl(url, {
         method: 'POST', headers, cache: 'no-store', signal,
-        body: JSON.stringify({replyId, messages, provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed}),
+        body: JSON.stringify({replyId, messages, provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed, asksFirst: opts.asksFirst, approvalId: opts.approvalId, denied: opts.denied}),
       });
       await this.readAgentEvents(res, onEvent);
     } catch (error) {

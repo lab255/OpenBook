@@ -824,17 +824,19 @@ it('guards collaborative tool edits only on revisioned reads and keys each attem
 });
 
 it('isolates reply IDs and stops listening after a reply finishes', async () => {
-  const posts: Array<{replyId: string}> = [];
+  const posts: Array<{replyId: string} & Record<string, unknown>> = [];
+  const answer = {asksFirst: true, approvalId: 'request-1', denied: true};
   const client = new HttpDataClient('', undefined, {fetchImpl: async (_, init) => {
     posts.push(JSON.parse(String(init?.body)));
     return new Response('data: {"done":true}\n\n');
   }});
   for (let i = 0; i < 2; i++) {
     const controller = new AbortController();
-    await client.agentChat([{role: 'user', content: 'go'}], () => {}, {signal: controller.signal});
+    await client.agentChat([{role: 'user', content: 'go'}], () => {}, {signal: controller.signal, ...answer});
     controller.abort();
   }
   expect(posts).toHaveLength(2);
+  expect(posts[0]).toMatchObject(answer);
   expect(posts[0].replyId).toMatch(/^[a-f0-9]{64}$/);
   expect(posts[1].replyId).not.toBe(posts[0].replyId);
 });
