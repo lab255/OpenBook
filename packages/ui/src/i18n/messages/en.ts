@@ -1187,6 +1187,7 @@ export const en = {
     },
   },
   agent: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {stateRunning: string; stateFinished: string; stateApproval: string} : {stateRunning: 'Assistant, working on a reply', stateFinished: 'Assistant, reply finished', stateApproval: 'Assistant, needs your approval'}),
     title: 'Assistant',
     hint: 'Ask about your notes — the assistant can search, read, create pages, and build databases in this library.',
     placeholder: 'Ask anything…',

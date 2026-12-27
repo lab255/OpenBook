@@ -7,6 +7,7 @@ import {useForwarding, useHud, useNavigation, useTranslation} from '@/providers'
 import {useData} from '@/data';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
+import type {Assistant} from '@/components/useAssistant';
 import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
@@ -50,7 +51,7 @@ function useSettledStatus(pageId: string | null): SaveStatus {
  * The save status and the published globe come and go, so they sit left of every
  * button, including the ones passed as `children`; nothing moves when they appear.
  */
-export default function PageActionsCluster({pageId, children}: {pageId: string | null; children?: ReactNode}) {
+export default function PageActionsCluster({pageId, assistant, children}: {pageId: string | null; assistant?: Assistant | null; children?: ReactNode}) {
   const {t} = useTranslation();
   const {pages, inWindowTabs, splitOpen} = useNavigation();
   const {setHud} = useHud();
@@ -194,7 +195,7 @@ export default function PageActionsCluster({pageId, children}: {pageId: string |
       </IconButton>
       {/* With window tabs, Back and Forward are in the title bar. A split pane never has
           them (nor `children`): history belongs to the tab, not the pane. */}
-      <NavContextMenu pageId={targetPageId} isFolded={isFolded} forward={!!children && !inWindowTabs} />
+      <NavContextMenu pageId={targetPageId} isFolded={isFolded} assistant={assistant} forward={!!children && !inWindowTabs} />
     </div>
   );
 }

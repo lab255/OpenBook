@@ -2,6 +2,7 @@ import React, {useCallback, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
+  Bot,
   ClipboardCheck,
   Columns2,
   CopyPlus,
@@ -48,6 +49,7 @@ import {setPageCustomiseTarget} from '@/lib/pageCustomise';
 import {setReviewTarget} from '@/lib/reviewPane';
 import {setHistoryTarget} from '@/lib/historyPane';
 import {requestShareDialog} from '@/lib/shareDialog';
+import type {Assistant} from '@/components/useAssistant';
 import {useSharingCapability} from '@/components/ShareDialog';
 import type {TKey} from '@/i18n';
 import {passPageContextMenuToBrowser} from '@/blockeditor/nativeContextMenu';
@@ -137,8 +139,8 @@ function PageMenuListRow({list, pageId, menu}: {list: keyof typeof LISTS; pageId
 
 /** The full page menu, for the "…" button and a right-click or long press on the page.
  *  A header folds only where space is short, so its menu never opens a submenu. */
-export function PageMenu({pageId, menu, folded, omit}: Pick<React.ComponentProps<typeof PageMenuItems>, 'folded' | 'omit'> & {pageId: string | null; menu: MenuFamily}) {
-  const items = <PageMenuItems pageId={pageId} surface="page" menu={menu} folded={folded} omit={omit} />;
+export function PageMenu({pageId, menu, folded, omit, assistant}: Pick<React.ComponentProps<typeof PageMenuItems>, 'folded' | 'omit' | 'assistant'> & {pageId: string | null; menu: MenuFamily}) {
+  const items = <PageMenuItems pageId={pageId} surface="page" menu={menu} folded={folded} omit={omit} assistant={assistant} />;
   return folded ? <MenuLists always>{items}</MenuLists> : items;
 }
 
@@ -169,6 +171,7 @@ export function PageMenuItems({
   menu = 'context',
   omit,
   folded,
+  assistant,
 }: {
   pageId: string | null | undefined;
   surface?: PageMenuSurface;
@@ -177,6 +180,8 @@ export function PageMenuItems({
   omit?: Readonly<{openTab?: boolean; openWindow?: boolean; openSplit?: boolean}>;
   /** The page header has folded its own buttons into this menu. */
   folded?: {onForward?: () => void};
+  /** The page header has no room for the assistant's button. */
+  assistant?: Pick<Assistant, 'label' | 'toggle'> | null;
 }) {
   const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
@@ -273,6 +278,13 @@ export function PageMenuItems({
   // header has them.
   return (
     <>
+      {assistant && (
+        <C.Item onSelectAfterClose={assistant.toggle}>
+          <Bot className="mr-2 h-4 w-4" />
+          {assistant.label}
+        </C.Item>
+      )}
+      {assistant && !folded && <C.Separator />}
       {folded && (
         <>
           {/* One tap, like the button. */}

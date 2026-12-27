@@ -3,6 +3,7 @@
 import {getServerTokenOverride, type AiConfig, type AiProvider, type AiProviderSettings, type AiStatus, type DataClient} from '@book.dev/sdk';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
+import {agentConversation} from '@/lib/agentConversation';
 import {isAway, watchPerson} from '@/lib/person';
 
 /**
@@ -198,6 +199,7 @@ class AiConfigQueue {
         sent = null; // Refused for want of a sign-in, so it is waiting again.
         continue;
       }
+      if (status) agentConversation(this.client).applyStatus(status);
       if (accepted) this.saved = status ? normalize(status.config) : redact(sent);
       const truth: AiConfig = this.saved!;
       const form: AiConfig = this.form;

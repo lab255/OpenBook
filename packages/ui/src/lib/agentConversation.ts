@@ -9,6 +9,7 @@ import {
   type AiConfig,
   type AiEffort,
   type AiProvider,
+  type AiStatus,
   type DataClient,
   type InterviewStep,
   type StoredSuggestion,
@@ -54,6 +55,12 @@ export type ThreadItem =
   | {kind: 'applied'; text: string}
   | {kind: 'error'; text: string};
 
+/** What the assistant is doing, for someone who can't see its panel. */
+export type AgentActivity = 'idle' | 'running' | 'finished' | 'approval';
+
+/** Whether an entry waits for the person to allow something. An interview waits for answers. */
+const needsApproval = (item: ThreadItem): boolean => 'asked' in item && item.kind !== 'interview' && !item.resolved;
+
 /** Clear the `streaming` flag on any in-progress assistant/reasoning items. */
 const settle = (items: ThreadItem[]): ThreadItem[] =>
   items.map((it) => ((it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming ? {...it, streaming: false} : it));
@@ -89,6 +96,8 @@ export interface AgentConversationState {
   /** The message being typed. */
   draft: string;
   busy: boolean;
+  /** A reply ended while the panel was closed, and hasn't been looked at. */
+  unseen: boolean;
   /** Pages where the person let the agent apply changes directly, until the panel closes. */
   directPages: string[];
   /** The person let the agent use external tools, until the panel closes. */
@@ -107,6 +116,7 @@ const EMPTY: AgentConversationState = {
   turns: [],
   draft: '',
   busy: false,
+  unseen: false,
   directPages: [],
   externalTools: false,
   engineReady: true,
@@ -137,6 +147,7 @@ export class AgentConversation {
   private run: Run | null = null;
   private chat = {};
   private person = {};
+  private panelOpen = false;
   /** The person chose an engine here, so Settings no longer decides it. */
   private picked = false;
   /** Sticky once ANY external (mcp__*) tool has actually run this conversation — so
@@ -153,6 +164,14 @@ export class AgentConversation {
 
   getState = (): AgentConversationState => this.state;
 
+  /** Someone who may ask it, and an engine chosen in Settings. */
+  isAvailable = (): boolean => !!this.state.config && this.state.config.provider !== 'off';
+
+  getActivity = (): AgentActivity => {
+    const {thread, busy, unseen} = this.state;
+    return thread.some(needsApproval) ? 'approval' : busy ? 'running' : unseen ? 'finished' : 'idle';
+  };
+
   private set(change: Partial<AgentConversationState>): void {
     this.state = {...this.state, ...change};
     this.listeners.forEach((listener) => listener());
@@ -163,14 +182,18 @@ export class AgentConversation {
   }
 
   /** Whether an engine is ready, and the defaults from Settings → AI. */
-  loadEngine = async (): Promise<void> => {
+  loadEngine = async (): Promise<AiStatus | null> => {
     const {person} = this;
     const status = await this.client.aiStatus().catch(() => null);
-    if (person !== this.person) return;
-    if (!status) return this.set({engineReady: false});
-    const {config} = status;
+    if (person !== this.person) return status;
+    if (status) this.applyStatus(status);
+    else this.set({engineReady: false});
+    return status;
+  };
+
+  applyStatus({ready, config}: AiStatus): void {
     this.set({
-      engineReady: status.ready,
+      engineReady: ready,
       config,
       ...(!this.picked && {
         provider: config.provider,
@@ -179,7 +202,7 @@ export class AgentConversation {
         thinking: config.thinking ?? this.state.thinking,
       }),
     });
-  };
+  }
 
   pickEngine(change: Partial<Pick<AgentConversationState, 'provider' | 'model' | 'effort' | 'thinking'>>): void {
     this.picked = true;
@@ -220,6 +243,16 @@ export class AgentConversation {
     this.reset();
     this.set({...EMPTY, session: this.state.session + 1});
   }
+
+  /** The panel is on screen, until the returned function is called. */
+  opened = (): (() => void) => {
+    this.panelOpen = true;
+    if (this.state.unseen) this.set({unseen: false});
+    return () => {
+      this.panelOpen = false;
+      this.endPermissions();
+    };
+  };
 
   /** The panel closed: what the person allowed ends with it. A reply already running keeps
    *  what it started with. */
@@ -268,7 +301,7 @@ export class AgentConversation {
       .finally(() => {
         if (this.run !== run) return;
         this.run = null;
-        this.set({busy: false});
+        this.set({busy: false, unseen: !this.panelOpen});
       });
   }
 

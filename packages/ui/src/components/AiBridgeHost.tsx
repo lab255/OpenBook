@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 import type {AgentProposal, StoredSuggestion} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {agentConversation} from '@/lib/agentConversation';
 import {applyProposal, setAiBridge, suggestionToProposal, type AiBridgeImpl, type ProposalApplyResult} from '@/lib/aiBridge';
 
 /**
@@ -25,12 +26,9 @@ export function AiBridgeHost() {
     let cancelled = false;
     readyRef.current = false;
     const probe = async (): Promise<void> => {
-      try {
-        const status = await client.aiStatus();
-        if (!cancelled) readyRef.current = status.ready;
-      } catch {
-        if (!cancelled) readyRef.current = false;
-      }
+      // Asked through the assistant, so that the page header knows too.
+      const status = await agentConversation(client).loadEngine();
+      if (!cancelled) readyRef.current = !!status?.ready;
       if (!cancelled) setAiBridge(bridge);
     };
     void probe();

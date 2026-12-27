@@ -33,6 +33,10 @@
   - It folds below 32rem on touch, where buttons are 36px, and below 27rem with a mouse. Both are measured inside the header's 8px side padding, so with a mouse that is a 448px header. A page beside a split at 1280px, or beside the docked sidebar, stays whole, and a window that is made narrower folds the header only once. Just above the fold a long title still has about 135px.
   - The header's own width decides, not the window's, so a page beside a split folds too. With a mouse, Close split stays in the header, because opening the split is what narrowed it.
   - A split pane's header has no title, so it folds only on touch. With a mouse its 28px buttons fit.
+- The assistant's button sits left of Split view. It is there only when the server answers this person and an engine is chosen, so a signed-out visitor never sees it.
+  - While the panel is closed, a dot on the button shows a reply in progress (grey), one finished and not yet seen (blue) or an approval waiting (orange). An approval outranks the rest and stays until it is answered. The dot never moves. The button's name and tooltip say the same in words, and a screen reader hears of an approval once.
+  - Open, the button is filled and takes Split view's place, since both would close the pane.
+  - It leaves for the top of "…" first, below 32rem with a mouse and 37rem on touch, so the title loses no room. The dot and the words are then on "…".
   - Split view is left out of the menu when the window is narrower than 768px, because two pages don't fit.
 - A menu closes before the dialog it opens.
 - Opening a page scrolls the tree just far enough to show its row, also on a cold load. It stops once the person touches the list, and only the list itself scrolls.
