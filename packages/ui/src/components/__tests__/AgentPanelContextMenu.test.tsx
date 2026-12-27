@@ -25,6 +25,8 @@ vi.mock('@/providers', async () => {
   };
 });
 
+import type {DataClient} from '@book.dev/sdk';
+import {agentConversation} from '@/lib/agentConversation';
 import {AgentPanel} from '../AgentPanel';
 
 beforeAll(() => {
@@ -33,6 +35,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  agentConversation(client as unknown as DataClient).clear(); // it outlives the panel
   vi.clearAllMocks();
 });
 
@@ -63,24 +66,32 @@ const interview = async () => {
   return screen.findByRole('button', {name: 'First'});
 };
 
-it('marks an interview as unsent while it holds a choice or a typed answer', async () => {
-  const choice = await interview();
-  const unsent = () => choice.closest('[data-agent-interview]')!.hasAttribute('data-unsent');
-  expect(unsent()).toBe(false);
-  fireEvent.click(choice);
-  expect(unsent()).toBe(true);
-  fireEvent.click(choice);
-  expect(unsent()).toBe(false);
-  fireEvent.change(screen.getByRole('textbox', {name: 'Which one?'}), {target: {value: 'Neither'}});
-  expect(unsent()).toBe(true);
+it.each([
+  ['during composition', {isComposing: true}],
+  ['just after it, as WebKit sends it', {isComposing: false, keyCode: 229}],
+])('leaves Enter and Escape to the input method %s', async (_, how) => {
+  await interview();
+  agentChat.mockClear();
+  fireEvent.change(messageBox(), {target: {value: 'にほん'}});
+  for (const field of [messageBox(), screen.getByRole('textbox', {name: 'Which one?'})]) {
+    for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, {key, ...how})).toBe(true); // not prevented
+  }
+  expect(agentChat).not.toHaveBeenCalled();
+  expect(closeSplit).not.toHaveBeenCalled();
+  expect(messageBox()).toHaveProperty('value', 'にほん');
 });
 
-it('closes on Escape in the empty message box, unless an interview holds answers', async () => {
-  const choice = await interview();
-  fireEvent.click(choice);
-  fireEvent.keyDown(messageBox(), {key: 'Escape'});
-  expect(closeSplit).not.toHaveBeenCalled();
-  fireEvent.click(choice);
-  fireEvent.keyDown(messageBox(), {key: 'Escape'});
+it.each(['Ask anything…', 'Which one?'])('closes on Escape in “%s”, and keeps the draft and the answers', async (name) => {
+  fireEvent.click(await interview());
+  fireEvent.change(screen.getByRole('textbox', {name: 'Which one?'}), {target: {value: 'Neither'}});
+  fireEvent.change(messageBox(), {target: {value: 'Not sent yet'}});
+  expect(document.querySelector('[data-unsent]')).toBeNull(); // or a narrow pane would stay open
+  fireEvent.keyDown(screen.getByRole('textbox', {name}), {key: 'Escape'});
   expect(closeSplit).toHaveBeenCalledTimes(1);
+
+  cleanup();
+  render(<AgentPanel />);
+  expect(messageBox()).toHaveProperty('value', 'Not sent yet');
+  expect(screen.getByRole('textbox', {name: 'Which one?'})).toHaveProperty('value', 'Neither');
+  expect(screen.getByRole('button', {name: 'First'}).className).toContain('border-primary');
 });

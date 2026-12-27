@@ -363,9 +363,10 @@ export type AgentChatEvent =
    *    granting makes subsequent edits apply immediately (see {@link apply}).
    *  - `external_tools` — call EXTERNAL MCP tools (`mcp__*`), which send inputs
    *    off the library; granting lets the agent use them for this conversation.
-   * The UI shows an allow / keep-reviewing prompt either way.
+   * The UI shows an allow / keep-reviewing prompt either way. `pageId` is the one page
+   * `direct_edits` would cover.
    */
-  | {type: 'permission_request'; summary: string; kind?: 'direct_edits' | 'external_tools'}
+  | {type: 'permission_request'; summary: string; kind?: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string}
   /** The agent is asking the user a multi-step interview; answers return as the
    *  user's next message. */
   | {type: 'interview'; title?: string; steps: InterviewStep[]}
@@ -392,7 +393,8 @@ export type AgentChatEvent =
    */
   | {type: 'suggestions'; suggestions: StoredSuggestion[]}
   | {type: 'final'; text: string}
-  | {type: 'error'; error: string};
+  /** `page_unavailable`: the page an answer is about is gone or can't be edited any more. */
+  | {type: 'error'; error: string; code?: 'page_unavailable'};
 
 /** Options for one agent run. */
 export interface AgentChatOptions {
@@ -413,8 +415,13 @@ export interface AgentChatOptions {
   selection?: string;
   /** When true (the user granted edit access), the agent's edits apply directly
    *  via an {@link AgentChatEvent.apply} event instead of becoming review
-   *  suggestions. Sticky for the conversation once granted. */
+   *  suggestions, on {@link directEditPageId} only. */
   allowDirectEdits?: boolean;
+  /** The one page the user approved direct edits for. */
+  directEditPageId?: string;
+  /** Set when the message answers the agent's question or its request for direct edits:
+   *  the run stops if that page is gone, and an `approval` can't change another page. */
+  answering?: 'question' | 'approval';
   /** When true (the user consented), the agent may call EXTERNAL MCP tools
    *  (`mcp__*`) without pausing. Sticky for the conversation; the first external
    *  call otherwise emits a `permission_request` with `kind:'external_tools'`. */

@@ -247,6 +247,8 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
       pageId?: string;
       selection?: string;
       allowDirectEdits?: boolean;
+      directEditPageId?: string;
+      answering?: string;
       allowExternalTools?: boolean;
       externalToolsUsed?: boolean;
     };
@@ -298,10 +300,13 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
 
     // Per-conversation engine override (the agent drawer's provider/model pickers).
     const engineOverride = body.provider || body.model ? {provider: body.provider, model: body.model} : undefined;
+    const answering = body.answering === 'approval' || body.answering === 'question' ? body.answering : undefined;
+    // An older app names no page: its permission covers the one it is about, not every page.
+    const directEditPageId = body.directEditPageId ?? (answering ? undefined : body.pageId);
     // Thread the request principal so the agent's autonomous read/write tools are
     // bounded by the SAME per-page/ACL decisions the content routes enforce — the
     // runner can't be driven to read/edit pages this caller can't (OB-190 follow-up).
-    const runner = new AgentRunner(ai, store, {effort, thinking, engineOverride, skills, pluginTools, externalTools, context, allowDirectEdits: body.allowDirectEdits === true, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
+    const runner = new AgentRunner(ai, store, {effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
       stream.onAbort(() => abort.abort());

@@ -13,6 +13,7 @@ import {ShareDialogHost} from '@/components/ShareDialog';
 import {SplitPane} from '@/components/SplitPane';
 import PluginBoot from '@/components/PluginBoot';
 import UpdateScheduler from '@/components/UpdateScheduler';
+import {AgentConversationHost} from '@/components/AgentConversationHost';
 import {AiBridgeHost} from '@/components/AiBridgeHost';
 import {AssetBridgeHost} from '@/components/AssetBridgeHost';
 import {PageAppearanceHost} from '@/components/PageAppearanceHost';
@@ -149,6 +150,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
             <MeetingSessionHost/>
             <ToastHost/>
             <AiBridgeHost/>
+            <AgentConversationHost/>
             <AssetBridgeHost/>
             <PageAppearanceHost/>
             <EmojiPickerHost/>

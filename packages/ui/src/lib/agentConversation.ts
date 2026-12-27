@@ -1,0 +1,470 @@
+/** The conversation with the assistant. It belongs to the library's client, not to the panel,
+ *  so closing the panel neither loses it nor stops a reply. It lives in memory only, and
+ *  AgentConversationHost clears it when the person or the library changes. */
+import {
+  providerSettings,
+  type AgentChatEvent,
+  type AgentChatMessage,
+  type AgentProposal,
+  type AiConfig,
+  type AiEffort,
+  type AiProvider,
+  type DataClient,
+  type InterviewStep,
+  type StoredSuggestion,
+} from '@book.dev/sdk';
+import {t} from '@/i18n';
+import {aiBridge, routeAiSuggestions} from '@/lib/aiBridge';
+
+/** What the person has entered in an interview so far. */
+export interface InterviewDraft {
+  step: number;
+  picks: Record<string, string[]>;
+  texts: Record<string, string>;
+}
+
+/** The page and selection a message is about. */
+export interface AgentContext {
+  pageId?: string;
+  selection?: string;
+}
+
+/** What the agent was working on when it asked something. The answer goes back to exactly
+ *  this: not to the page open by then, nor to messages sent since. */
+interface Asked {
+  context: AgentContext;
+  turns: AgentChatMessage[];
+}
+
+/** One rendered entry in the thread (richer than the wire conversation). The
+ *  `streaming` flag marks the assistant/reasoning item currently being filled in
+ *  token-by-token, so the next chunk appends to it instead of starting a new one. */
+export type ThreadItem =
+  | {kind: 'user'; text: string}
+  | {kind: 'assistant'; text: string; streaming?: boolean}
+  | {kind: 'reasoning'; text: string; expanded?: boolean; streaming?: boolean}
+  | {kind: 'tool'; name: string; detail?: string; running: boolean; result?: string; expanded?: boolean}
+  | {kind: 'suggestions'; suggestions: StoredSuggestion[]}
+  /** The agent asked for a sticky permission (direct edits, or external tools);
+   *  awaiting allow/deny. `pageId` is the page it is for, whichever is open by then. */
+  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; pageId?: string; pageTitle?: string; asked: Asked; resolved?: 'allowed' | 'denied' | 'no_page' | 'gone'}
+  /** The agent posed a multi-step interview; `resolved` once answers were sent. */
+  | {kind: 'interview'; title?: string; steps: InterviewStep[]; draft: InterviewDraft; asked: Asked; resolved?: boolean}
+  /** Edits the agent applied directly (granted access). */
+  | {kind: 'applied'; text: string}
+  | {kind: 'error'; text: string};
+
+/** Clear the `streaming` flag on any in-progress assistant/reasoning items. */
+const settle = (items: ThreadItem[]): ThreadItem[] =>
+  items.map((it) => ((it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming ? {...it, streaming: false} : it));
+
+/**
+ * Append a streamed chunk to the trailing item of `kind` when it is still
+ * streaming, else start a new streaming item — settling any in-progress item of
+ * the other kind first (answer and reasoning never interleave within a turn).
+ */
+const appendStream = (items: ThreadItem[], kind: 'assistant' | 'reasoning', text: string): ThreadItem[] => {
+  const base = items.map((it) =>
+    (it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming && it.kind !== kind ? {...it, streaming: false} : it,
+  );
+  const last = base[base.length - 1];
+  if (last && last.kind === kind && last.streaming) {
+    return [...base.slice(0, -1), {...last, text: last.text + text}];
+  }
+  return [...base, kind === 'assistant' ? {kind: 'assistant', text, streaming: true} : {kind: 'reasoning', text, streaming: true}];
+};
+
+/** A one-line human summary of a tool call's arguments. */
+const argSummary = (args: Record<string, unknown>): string | undefined => {
+  const value = args.query ?? args.title ?? args.name ?? args.pageId;
+  return typeof value === 'string' && value.trim() ? value : undefined;
+};
+
+export interface AgentConversationState {
+  /** Goes up each time someone else takes over, so an open panel asks for the engine again. */
+  session: number;
+  thread: ThreadItem[];
+  /** The conversation as the server gets it. */
+  turns: AgentChatMessage[];
+  /** The message being typed. */
+  draft: string;
+  busy: boolean;
+  /** Pages where the person let the agent apply changes directly, until the panel closes. */
+  directPages: string[];
+  /** The person let the agent use external tools, until the panel closes. */
+  externalTools: boolean;
+  engineReady: boolean;
+  config: AiConfig | null;
+  provider: AiProvider;
+  model: string;
+  effort: AiEffort;
+  thinking: boolean;
+}
+
+const EMPTY: AgentConversationState = {
+  session: 0,
+  thread: [],
+  turns: [],
+  draft: '',
+  busy: false,
+  directPages: [],
+  externalTools: false,
+  engineReady: true,
+  config: null,
+  provider: 'off',
+  model: '',
+  effort: 'med',
+  thinking: true,
+};
+
+/** One reply. `current` ends with Stop; `chat` with New chat; `person` with a sign-out
+ *  or a change of library. A reply writes only to what it still belongs to. */
+interface Run extends Asked {
+  /** The one page this reply may change directly. */
+  directPage?: string;
+  /** The page of the question this answers. Changes elsewhere wait for review. */
+  answerPage?: string;
+  abort: AbortController;
+  chat: object;
+  person: object;
+}
+
+export class AgentConversation {
+  state = EMPTY;
+  /** Where the thread was scrolled to; null keeps it at the bottom. */
+  scrollTop: number | null = null;
+  private listeners = new Set<() => void>();
+  private run: Run | null = null;
+  private chat = {};
+  private person = {};
+  /** The person chose an engine here, so Settings no longer decides it. */
+  private picked = false;
+  /** Sticky once ANY external (mcp__*) tool has actually run this conversation — so
+   *  taint (edits routed through review) persists across turns, not just the run
+   *  that made the external call. Re-sent to the server each turn. */
+  private externalUsed = false;
+
+  constructor(private client: DataClient) {}
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  getState = (): AgentConversationState => this.state;
+
+  private set(change: Partial<AgentConversationState>): void {
+    this.state = {...this.state, ...change};
+    this.listeners.forEach((listener) => listener());
+  }
+
+  private setThread(update: (items: ThreadItem[]) => ThreadItem[]): void {
+    this.set({thread: update(this.state.thread)});
+  }
+
+  /** Whether an engine is ready, and the defaults from Settings → AI. */
+  loadEngine = async (): Promise<void> => {
+    const {person} = this;
+    const status = await this.client.aiStatus().catch(() => null);
+    if (person !== this.person) return;
+    if (!status) return this.set({engineReady: false});
+    const {config} = status;
+    this.set({
+      engineReady: status.ready,
+      config,
+      ...(!this.picked && {
+        provider: config.provider,
+        model: providerSettings(config, config.provider).model ?? '',
+        effort: config.effort ?? this.state.effort,
+        thinking: config.thinking ?? this.state.thinking,
+      }),
+    });
+  };
+
+  pickEngine(change: Partial<Pick<AgentConversationState, 'provider' | 'model' | 'effort' | 'thinking'>>): void {
+    this.picked = true;
+    this.set(change);
+  }
+
+  setDraft(draft: string): void {
+    this.set({draft});
+  }
+
+  stop(): void {
+    this.run?.abort.abort();
+    this.run = null;
+    this.set({busy: false});
+  }
+
+  /** New chat: keeps the typed message and the chosen engine. */
+  reset(): void {
+    this.stop();
+    this.chat = {};
+    this.externalUsed = false;
+    this.scrollTop = null;
+    this.set({thread: [], turns: [], directPages: [], externalTools: false});
+  }
+
+  /** Someone signed in: the text stays, but nothing allowed or started before may go on as them. */
+  signedIn(): void {
+    this.person = {};
+    this.stop();
+    this.endPermissions();
+    this.set({session: this.state.session + 1});
+  }
+
+  /** The person or the library changed: nothing here may reach the next one. */
+  clear(): void {
+    this.person = {};
+    this.picked = false;
+    this.reset();
+    this.set({...EMPTY, session: this.state.session + 1});
+  }
+
+  /** The panel closed: what the person allowed ends with it. A reply already running keeps
+   *  what it started with. */
+  endPermissions(): void {
+    this.set({directPages: [], externalTools: false});
+  }
+
+  /** Send a new message about the open page. */
+  send(text: string, context: AgentContext): void {
+    if (this.state.busy) return;
+    this.start(text, {context, turns: this.state.turns});
+  }
+
+  private start(text: string, asked: Asked, answer?: {to: 'question'} | {to: 'approval'; pageId?: string}): void {
+    const message: AgentChatMessage = {role: 'user', content: text};
+    const {context} = asked;
+    const turns = [...asked.turns, message];
+    this.scrollTop = null;
+    this.set({turns: [...this.state.turns, message], busy: true, thread: [...this.state.thread, {kind: 'user', text}]});
+    const {provider, model, effort, thinking, directPages, externalTools} = this.state;
+    const editPage = answer?.to === 'approval' ? answer.pageId : context.pageId;
+    const direct = editPage !== undefined && directPages.includes(editPage);
+    const run: Run = {
+      abort: new AbortController(), chat: this.chat, person: this.person, context, turns,
+      directPage: direct ? editPage : undefined, answerPage: answer && editPage,
+    };
+    this.run = run;
+    void this.client
+      .agentChat(turns, (event) => { if (this.run === run) this.handle(event, run); }, {
+        signal: run.abort.signal,
+        // Until the settings have loaded, the server uses its own.
+        ...(this.state.config && {provider, model: model || undefined, effort, thinking}),
+        // The agent grounds replies in this page and selection, on top of
+        // whatever they typed.
+        ...context,
+        allowDirectEdits: direct,
+        directEditPageId: answer?.to === 'approval' || direct ? editPage : undefined,
+        answering: answer?.to,
+        allowExternalTools: externalTools,
+        externalToolsUsed: this.externalUsed,
+      })
+      .catch((err: unknown) => {
+        if (this.run !== run) return;
+        this.setThread((items) => [...items, {kind: 'error', text: t('agent.error', {error: err instanceof Error ? err.message : String(err)})}]);
+      })
+      .finally(() => {
+        if (this.run !== run) return;
+        this.run = null;
+        this.set({busy: false});
+      });
+  }
+
+  /** Resolve the agent's sticky-permission request, then resume it: with the new
+   *  grant, or with the safe default on decline. */
+  resolvePermission(index: number, allow: boolean): void {
+    const item = this.state.thread[index];
+    if (this.state.busy || item?.kind !== 'permission' || item.resolved) return;
+    const external = item.permKind === 'external_tools';
+    // An older server doesn't say which page it wants to edit, so there is none to allow.
+    const noPage = allow && !external && !item.pageId;
+    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: noPage ? 'no_page' : allow ? 'allowed' : 'denied'} : it)));
+    if (noPage) return;
+    if (external) {
+      if (allow) this.set({externalTools: true});
+    } else {
+      const others = this.state.directPages.filter((id) => id !== item.pageId);
+      this.set({directPages: allow && item.pageId ? [...others, item.pageId] : others});
+    }
+    this.start(
+      t(!allow ? 'agent.permissionDeniedMsg' : external ? 'agent.permissionExternalGrantedMsg' : 'agent.permissionGrantedMsg'),
+      item.asked,
+      external ? {to: 'question'} : {to: 'approval', pageId: item.pageId},
+    );
+  }
+
+  /** Keep what the person has entered in an interview so far. */
+  draftInterview(index: number, change: (draft: InterviewDraft) => Partial<InterviewDraft>): void {
+    this.setThread((items) =>
+      items.map((it, i) => (i === index && it.kind === 'interview' ? {...it, draft: {...it.draft, ...change(it.draft)}} : it)),
+    );
+  }
+
+  /** The person finished the interview: send their answers back as a tidy message. */
+  submitInterview(index: number, answers: Array<{question: string; answer: string}>): void {
+    const item = this.state.thread[index];
+    if (this.state.busy || item?.kind !== 'interview' || item.resolved) return;
+    this.setThread((items) => items.map((it) => (it === item ? {...item, resolved: true} : it)));
+    const body = answers.map((a) => `- ${a.question}\n  ${a.answer || '(no answer)'}`).join('\n');
+    this.start(`${t('agent.interviewAnswersHeader')}\n${body}`, item.asked, {to: 'question'});
+  }
+
+  toggleExpand(index: number): void {
+    this.setThread((items) =>
+      items.map((item, i) =>
+        i === index && (item.kind === 'tool' || item.kind === 'reasoning') ? {...item, expanded: !item.expanded} : item,
+      ),
+    );
+  }
+
+  /** Report on edits, unless New chat has since started another thread. */
+  private report(run: Run, ...items: ThreadItem[]): void {
+    if (run.chat === this.chat && items.length > 0) this.setThread((thread) => [...thread, ...items]);
+  }
+
+  // AGED-4: route AI-authored suggestions through the resolved agent-edits policy.
+  // `direct` pages apply immediately (and lose their review row); `suggest` pages
+  // keep the review card. A policy/apply failure falls back to the safe default —
+  // showing the suggestions for review.
+  private async routeSuggestions(suggestions: StoredSuggestion[], run: Run): Promise<void> {
+    const suggested: StoredSuggestion[] = [];
+    let applied = 0;
+    let failed = 0;
+    // One at a time: the rest must not be applied as the next person.
+    for (const suggestion of suggestions) {
+      if (run.person !== this.person) return;
+      if (run.answerPage && ![suggestion.pageId, suggestion.target.rowId].includes(run.answerPage)) {
+        suggested.push(suggestion);
+        continue;
+      }
+      try {
+        const routing = await routeAiSuggestions(this.client, [suggestion]);
+        applied += routing.applied;
+        failed += routing.failed.length;
+        suggested.push(...routing.suggested);
+      } catch {
+        suggested.push(suggestion);
+      }
+    }
+    const items: ThreadItem[] = [];
+    if (applied > 0) items.push({kind: 'applied', text: t('agent.applied', {count: applied})});
+    if (suggested.length > 0) items.push({kind: 'suggestions', suggestions: suggested});
+    if (failed > 0) items.push({kind: 'error', text: t('agent.applyFailed')});
+    this.report(run, ...items);
+  }
+
+  // The user granted direct edits: replay the proposals through the editor
+  // bridge (CRDT-first, server fallback) — the same path an accepted
+  // suggestion takes — and report how many landed.
+  private async applyProposals(proposals: AgentProposal[], run: Run): Promise<void> {
+    let applied = 0;
+    let failed = 0;
+    try {
+      for (const proposal of proposals) {
+        if (run.person !== this.person) return;
+        // The server keeps to the approved page too, but an older one may not.
+        const pages = [proposal.payload.pageId ?? proposal.pageId, proposal.payload.rowId];
+        if (!run.directPage || !pages.includes(run.directPage)) {
+          failed += 1;
+          continue;
+        }
+        const result = await aiBridge.applyProposals([proposal]);
+        applied += result.applied;
+        failed += result.failed.length;
+      }
+      this.report(run, {
+        kind: 'applied',
+        text: failed > 0 ? t('agent.appliedPartial', {applied, failed}) : t('agent.applied', {count: applied}),
+      });
+    } catch {
+      this.report(run, {kind: 'error', text: t('agent.applyFailed')});
+    }
+  }
+
+  private handle(event: AgentChatEvent, run: Run): void {
+    if (event.type === 'token') {
+      // A live answer chunk — append to the streaming assistant bubble.
+      this.setThread((items) => appendStream(items, 'assistant', event.text));
+    } else if (event.type === 'tool') {
+      // An external tool actually ran → taint the conversation (sticky, re-sent so
+      // later turns route edits through review too).
+      if (event.name.startsWith('mcp__')) this.externalUsed = true;
+      this.setThread((items) => [...settle(items), {kind: 'tool', name: event.name, detail: argSummary(event.args), running: true}]);
+    } else if (event.type === 'tool_result') {
+      this.setThread((items) => {
+        const next = [...items];
+        for (let i = next.length - 1; i >= 0; i -= 1) {
+          const item = next[i];
+          if (item.kind === 'tool' && item.running) {
+            next[i] = {...item, running: false, result: event.result};
+            break;
+          }
+        }
+        return next;
+      });
+    } else if (event.type === 'reasoning') {
+      // Reasoning arrives whole (JSON protocol) or chunked (streaming); either
+      // way accumulate into a single collapsible block per burst.
+      this.setThread((items) => appendStream(items, 'reasoning', event.text));
+    } else if (event.type === 'suggestions') {
+      // AGED-4: the built-in AI's writes follow the resolved agent-edits policy.
+      // The AI runs under the user's own session identity, so this suggest-vs-
+      // direct choice is enforced HERE on the client (the server can't tell an AI
+      // write from a human one). Under `direct` the change is applied at once and
+      // its review row dropped; under `suggest` the review card shows unchanged.
+      if (event.suggestions.length > 0) void this.routeSuggestions(event.suggestions, run);
+    } else if (event.type === 'permission_request') {
+      const {context, turns} = run;
+      this.setThread((items) => [...settle(items), {
+        kind: 'permission', summary: event.summary, permKind: event.kind ?? 'direct_edits',
+        pageId: event.pageId ?? context.pageId, pageTitle: event.pageTitle, asked: {context, turns},
+      }]);
+    } else if (event.type === 'interview') {
+      const draft = {step: 0, picks: {}, texts: {}};
+      const {context, turns} = run;
+      this.setThread((items) => [...settle(items), {kind: 'interview', title: event.title, steps: event.steps, draft, asked: {context, turns}}]);
+    } else if (event.type === 'apply') {
+      void this.applyProposals(event.proposals, run);
+    } else if (event.type === 'final') {
+      // Replace the streamed answer with the authoritative final text (it was
+      // streamed live on the native path; on the JSON path it arrives only now).
+      this.setThread((items) => {
+        const settled = settle(items);
+        for (let i = settled.length - 1; i >= 0; i -= 1) {
+          if (settled[i].kind === 'assistant') {
+            const next = [...settled];
+            next[i] = {kind: 'assistant', text: event.text};
+            return next;
+          }
+          // A non-answer step (tool/suggestions) or the question itself between us and
+          // any streamed bubble means this turn produced no streamed answer — append fresh.
+          if (settled[i].kind === 'tool' || settled[i].kind === 'reasoning' || settled[i].kind === 'user') break;
+        }
+        return [...settled, {kind: 'assistant', text: event.text}];
+      });
+      this.set({turns: [...this.state.turns, {role: 'assistant', content: event.text}]});
+    } else if (event.code === 'page_unavailable') {
+      // Nothing ran, so take back the permission, and the answer nobody read.
+      this.set({
+        directPages: this.state.directPages.filter((id) => id !== run.answerPage),
+        turns: this.state.turns.slice(0, -1),
+      });
+      this.setThread((items) => [
+        ...settle(items).map((it) => (it.kind === 'permission' && it.permKind === 'direct_edits' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'gone' as const} : it)),
+        {kind: 'error', text: t('agent.pageUnavailable')},
+      ]);
+    } else {
+      this.setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);
+    }
+  }
+}
+
+const conversations = new WeakMap<DataClient, AgentConversation>();
+
+export function agentConversation(client: DataClient): AgentConversation {
+  const conversation = conversations.get(client) ?? new AgentConversation(client);
+  conversations.set(client, conversation);
+  return conversation;
+}

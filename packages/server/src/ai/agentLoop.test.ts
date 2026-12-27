@@ -411,6 +411,7 @@ describe('external tools: the consent gate is NOT bypassable by a parallel (nati
   });
 
   it('pairing request_edit_access with an external call in one batch does NOT run the external tool', async () => {
+    const page = await store.upsertPage({name: `pair-${seq}`, data: snapshot()});
     let ran = false;
     const ext: ExternalAgentTool = {name: 'mcp__ext__a', description: 'a', schema: {type: 'object', properties: {}}, external: true, run: async () => {
       ran = true;
@@ -418,6 +419,7 @@ describe('external tools: the consent gate is NOT bypassable by a parallel (nati
     }};
     const events = await runNative([{name: 'request_edit_access', args: {summary: 'edit'}}, {name: 'mcp__ext__a'}], {
       principal: guestPrincipal(),
+      pageId: page.id,
       externalTools: [ext],
       // no external consent
     });
@@ -442,7 +444,7 @@ describe('external tools taint the run: later writes go through review even with
         principal: guestPrincipal(),
         externalTools: [tool],
         allowExternalTools: true,
-        allowDirectEdits: true, // would normally APPLY — taint forces review instead
+        allowDirectEdits: true, directEditPageId: page.id, // would normally APPLY — taint forces review instead
       },
     );
 
@@ -459,7 +461,7 @@ describe('external tools taint the run: later writes go through review even with
     const page = await store.upsertPage({name: `stickytaint-${seq}`, data: {editorjs: {blocks: []}, values: [], names: []}});
     const events = await runSeq(
       [{tool: 'append_to_page', args: {pageId: page.id, content: 'a new paragraph'}}, {final: 'ok'}],
-      {principal: guestPrincipal(), allowDirectEdits: true, externalToolsUsed: true},
+      {principal: guestPrincipal(), allowDirectEdits: true, directEditPageId: page.id, externalToolsUsed: true},
     );
     expect(events.some((e) => e.type === 'suggestions')).toBe(true);
     expect(events.some((e) => e.type === 'apply')).toBe(false);
@@ -469,10 +471,63 @@ describe('external tools taint the run: later writes go through review even with
     const page = await store.upsertPage({name: `notaint-${seq}`, data: {editorjs: {blocks: []}, values: [], names: []}});
     const events = await runSeq(
       [{tool: 'append_to_page', args: {pageId: page.id, content: 'a new paragraph'}}, {final: 'ok'}],
-      {principal: guestPrincipal(), allowDirectEdits: true},
+      {principal: guestPrincipal(), allowDirectEdits: true, directEditPageId: page.id},
     );
     expect(events.some((e) => e.type === 'apply')).toBe(true);
     expect(events.some((e) => e.type === 'suggestions')).toBe(false);
+  });
+});
+
+describe('an approval of direct edits covers one page', () => {
+  const makePage = async (name: string) => (await store.upsertPage({name: `${name}-${seq}`, data: snapshot()})).id;
+  const append = (pageId: string) => [{tool: 'append_to_page', args: {pageId, content: 'text'}}, {final: 'ok'}];
+  const approve = (pageId: string): AgentRunOptions =>
+    ({principal: guestPrincipal(), allowDirectEdits: true, directEditPageId: pageId, answering: 'approval'});
+  const kinds = (events: AgentEvent[]) => events.map((e) => e.type);
+
+  it('asks for the page the message is about, or one the agent names', async () => {
+    const [a, b] = [await makePage('a'), await makePage('b')];
+    const ask = async (args: Record<string, unknown>, pageId?: string) =>
+      (await runSeq([{tool: 'request_edit_access', args}, {final: 'ok'}], {principal: guestPrincipal(), pageId}))
+        .find((e) => e.type === 'permission_request');
+    expect(await ask({}, a)).toMatchObject({pageId: a, pageTitle: `a-${seq}`});
+    expect(await ask({pageId: b}, a)).toMatchObject({pageId: b});
+    expect(await ask({})).toBeUndefined();
+  });
+
+  it('applies on that page and leaves edits to any other for review', async () => {
+    const [a, b] = [await makePage('a'), await makePage('b')];
+    expect(kinds(await runSeq(append(a), approve(a)))).toContain('apply');
+    const other = kinds(await runSeq(append(b), approve(a)));
+    expect(other).toContain('suggestions');
+    expect(other).not.toContain('apply');
+    expect(kinds(await runSeq(append(a), {principal: guestPrincipal(), allowDirectEdits: true}))).not.toContain('apply');
+  });
+
+  it('makes no immediate change to another page, apart from one it creates', async () => {
+    const [a, b, parent] = [await makePage('a'), await makePage('b'), await makePage('parent')];
+    await store.createDatabase({pageId: b, name: 'Tasks', schema: {properties: [], views: []}});
+    const moved = await runSeq([{tool: 'move_page', args: {pageId: b, parentId: parent}}, {final: 'ok'}], approve(a));
+    expect(resultOf(moved, 'move_page')).toContain('another page only');
+    expect((await store.getPage(b))?.parentId ?? null).toBeNull();
+    const row = await runSeq([{tool: 'create_row', args: {pageId: b, name: 'No'}}, {final: 'ok'}], approve(a));
+    expect(resultOf(row, 'create_row')).toContain('another page only');
+    const own = await runSeq([{tool: 'create_row', args: {pageId: b, name: 'Yes'}}, {final: 'ok'}], approve(b));
+    expect(resultOf(own, 'create_row')).toContain('Added row');
+  });
+
+  it('stops before doing anything when the page is gone', async () => {
+    const a = await makePage('a');
+    await store.deletePage(a);
+    const gone = [{type: 'error', code: 'page_unavailable'}];
+    expect(await runSeq(append(a), approve(a))).toMatchObject(gone);
+    expect(await runSeq(append(a), {principal: guestPrincipal(), pageId: a, answering: 'question'})).toMatchObject(gone);
+  });
+
+  it('stops when the page can be read but no longer edited', async () => {
+    const a = await makePage('a');
+    vi.spyOn(store, 'decidePageAccess').mockResolvedValue({exists: true, decision: {canRead: true, canWrite: false}} as never);
+    expect(await runSeq(append(a), approve(a))).toMatchObject([{type: 'error', code: 'page_unavailable'}]);
   });
 });
 

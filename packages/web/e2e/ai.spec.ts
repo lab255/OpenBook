@@ -17,6 +17,10 @@ const setProvider = async (request: import('@playwright/test').APIRequestContext
 async function openAssistant(page: import('@playwright/test').Page) {
   await page.goto('/');
   await expect(page.getByRole('button', {name: 'Page actions'})).toBeVisible();
+  return reopenAssistant(page);
+}
+
+async function reopenAssistant(page: import('@playwright/test').Page) {
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByPlaceholder(/Search pages or run a command/).fill('Ask the assistant');
   await page.keyboard.press('Enter');
@@ -245,6 +249,15 @@ test('assistant panel: a multi-step interview collects answers and resumes the a
   // Step two is a free-text question; answering it sends the answers back.
   await expect(interview).toContainText('Anything else');
   await interview.getByRole('textbox').fill('Keep it short');
+
+  // Closing the panel keeps the conversation, the answers so far and the typed message.
+  await panel.locator('[data-agent-input]').fill('One more thing');
+  await page.getByRole('button', {name: 'Hide split pane'}).click();
+  await expect(panel).toHaveCount(0);
+  await reopenAssistant(page);
+  await expect(panel.locator('[data-agent-item="user"]')).toHaveText('interview me about the doc');
+  await expect(panel.locator('[data-agent-input]')).toHaveValue('One more thing');
+  await expect(interview.getByRole('textbox')).toHaveValue('Keep it short');
   await interview.locator('[data-agent-interview-next]').click();
 
   await expect(panel.locator('[data-agent-item="user"]').filter({hasText: 'Here are my answers'})).toBeVisible();

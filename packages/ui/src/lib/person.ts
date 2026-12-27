@@ -2,7 +2,8 @@
  *  back is the same person, away for a moment; only AccountProvider knows a real sign-out. */
 import {decodeIdentity, getIdentityCredential, onIdentityChange} from '@book.dev/sdk';
 
-const present = (): string | null => {
+/** The identity the data client presents right now, as `issuer#subject`. */
+export const present = (): string | null => {
   const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
   return claims ? `${claims.iss}#${claims.sub}` : null;
 };
@@ -33,6 +34,12 @@ export function trackPerson(): void {
 export function isAway(): boolean {
   trackPerson();
   return known !== null && expected && present() === null;
+}
+
+/** Nobody has signed in since the app opened, or since the last sign-out. */
+export function isSignedOut(): boolean {
+  trackPerson();
+  return known === null;
 }
 
 /** The account service issues no identities. The person is the same, but carries on as a guest. */

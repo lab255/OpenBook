@@ -1,5 +1,6 @@
 import {useEffect, useRef, type RefObject} from 'react';
 import {touchPointer} from '@/components/ui/dialog-focus';
+import {isComposing} from '@/lib/composing';
 
 const OPEN_DRAWER = '[data-sidebar-drawer][role="dialog"]';
 /** A menu or dialog that closes by itself. The sidebar drawer stays in the page. */
@@ -8,7 +9,7 @@ const TYPING = 'textarea, [contenteditable="true"], input:not([type="checkbox"],
 
 const layerOf = (element: Element | null) => element?.closest(LAYER) ?? null;
 
-/** Text that closing the pane would lose: a comment, a message or a form not sent yet. */
+/** Text that closing the pane would lose: a comment or a form not sent yet. */
 const hasUnsent = (pane: HTMLElement) => !!pane.querySelector('[data-unsent]')
   || [...pane.querySelectorAll('form :is(input, textarea)')].some((field) => field.matches(TYPING) && (field as HTMLInputElement).value.trim());
 
@@ -90,7 +91,7 @@ export function usePaneFocus({paneRef, splitOpen, covering, contents, closeSplit
     let taken = false;
     const look = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        taken = event.isComposing || !!document.querySelector(OPEN_DRAWER) || !!paneRef.current?.querySelector('.obe-row-selected');
+        taken = isComposing(event) || !!document.querySelector(OPEN_DRAWER) || !!paneRef.current?.querySelector('.obe-row-selected');
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {

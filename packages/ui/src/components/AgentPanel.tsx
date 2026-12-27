@@ -1,11 +1,8 @@
 import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from 'react';
 import {ArrowUp, Bot, Brain, Check, ChevronDown, ChevronRight, ClipboardCheck, Copy, Loader2, Pencil, Plus, ShieldCheck, Sparkles, Square} from 'lucide-react';
 import {
   providerSettings,
-  type AgentChatEvent,
-  type AgentChatMessage,
-  type AiConfig,
   type AiEffort,
   type AiProvider,
   type InterviewStep,
@@ -23,7 +20,8 @@ import type {TKey} from '@/i18n';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {HOME_PAGE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {setReviewTarget} from '@/lib/reviewPane';
-import {aiBridge, routeAiSuggestions} from '@/lib/aiBridge';
+import {agentConversation, type InterviewDraft} from '@/lib/agentConversation';
+import {isComposing} from '@/lib/composing';
 import {lastSelection} from '@/lib/selection';
 import {copyText} from '@/lib/pageActions';
 import {cn} from '@/lib/utils';
@@ -37,51 +35,10 @@ import {cn} from '@/lib/utils';
  * applied) and a summary card appears with a "Review" button that opens the
  * Review side pane to accept/reject them. The agent needs a configured AI
  * engine; with none, the panel links straight to Settings → AI.
+ *
+ * The conversation itself lives in lib/agentConversation, so it goes on while
+ * the panel is closed.
  */
-
-/** One rendered entry in the thread (richer than the wire conversation). The
- *  `streaming` flag marks the assistant/reasoning item currently being filled in
- *  token-by-token, so the next chunk appends to it instead of starting a new one. */
-type ThreadItem =
-  | {kind: 'user'; text: string}
-  | {kind: 'assistant'; text: string; streaming?: boolean}
-  | {kind: 'reasoning'; text: string; expanded?: boolean; streaming?: boolean}
-  | {kind: 'tool'; name: string; detail?: string; running: boolean; result?: string; expanded?: boolean}
-  | {kind: 'suggestions'; suggestions: StoredSuggestion[]}
-  /** The agent asked for a sticky permission (direct edits, or external tools);
-   *  awaiting allow/deny. */
-  | {kind: 'permission'; summary: string; permKind: 'direct_edits' | 'external_tools'; resolved?: 'allowed' | 'denied'}
-  /** The agent posed a multi-step interview; `resolved` once answers were sent. */
-  | {kind: 'interview'; title?: string; steps: InterviewStep[]; resolved?: boolean}
-  /** Edits the agent applied directly (granted access). */
-  | {kind: 'applied'; text: string}
-  | {kind: 'error'; text: string};
-
-/** Clear the `streaming` flag on any in-progress assistant/reasoning items. */
-const settle = (items: ThreadItem[]): ThreadItem[] =>
-  items.map((it) => ((it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming ? {...it, streaming: false} : it));
-
-/**
- * Append a streamed chunk to the trailing item of `kind` when it is still
- * streaming, else start a new streaming item — settling any in-progress item of
- * the other kind first (answer and reasoning never interleave within a turn).
- */
-const appendStream = (items: ThreadItem[], kind: 'assistant' | 'reasoning', text: string): ThreadItem[] => {
-  const base = items.map((it) =>
-    (it.kind === 'assistant' || it.kind === 'reasoning') && it.streaming && it.kind !== kind ? {...it, streaming: false} : it,
-  );
-  const last = base[base.length - 1];
-  if (last && last.kind === kind && last.streaming) {
-    return [...base.slice(0, -1), {...last, text: last.text + text}];
-  }
-  return [...base, kind === 'assistant' ? {kind: 'assistant', text, streaming: true} : {kind: 'reasoning', text, streaming: true}];
-};
-
-/** A one-line human summary of a tool call's arguments. */
-const argSummary = (args: Record<string, unknown>): string | undefined => {
-  const value = args.query ?? args.title ?? args.name ?? args.pageId;
-  return typeof value === 'string' && value.trim() ? value : undefined;
-};
 
 const SUGGESTION_KEYS: TKey[] = ['agent.suggestion1', 'agent.suggestion2', 'agent.suggestion3'];
 const EFFORTS: Array<{value: AiEffort; key: TKey}> = [
@@ -108,29 +65,13 @@ export function AgentPanel() {
   // Act on the PRIMARY (left) pane's document, not the focused pane — opening
   // the assistant focuses its own (secondary) pane, so `currentPageId` would be
   // the agent pane itself. The home pseudo-page carries no document.
-  const {openInSplit, closeSplit, primaryPageId} = useNavigation();
+  const {openInSplit, closeSplit, primaryPageId, pageLabel} = useNavigation();
   const targetPageId = primaryPageId && primaryPageId !== HOME_PAGE_ID ? primaryPageId : undefined;
-  const [thread, setThread] = useState<ThreadItem[]>([]);
-  const [conversation, setConversation] = useState<AgentChatMessage[]>([]);
-  const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [engineReady, setEngineReady] = useState(true);
-  const [config, setConfig] = useState<AiConfig | null>(null);
-  const [provider, setProviderState] = useState<AiProvider>('off');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<AiEffort>('med');
-  const [thinking, setThinking] = useState(true);
-  // Sticky once the agent's "apply directly" request is granted this conversation.
-  const [directEdits, setDirectEdits] = useState(false);
-  // Sticky once the agent's "use external tools" request is granted this conversation.
-  const [externalTools, setExternalTools] = useState(false);
-  // Sticky once ANY external (mcp__*) tool has actually run this conversation — so
-  // taint (edits routed through review) persists across turns, not just the run
-  // that made the external call. Re-sent to the server each turn.
-  const externalUsedRef = useRef(false);
+  const chat = agentConversation(client);
+  const {thread, draft, busy, engineReady, config, provider, model, effort, thinking, session} =
+    useSyncExternalStore(chat.subscribe, chat.getState, chat.getState);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   const close = () => closeSplit();
   const openAiSettings = () =>
@@ -140,223 +81,58 @@ export function AgentPanel() {
       return draft;
     });
 
+  // Start typing where the draft left off.
+  useEffect(() => {
+    const box = inputRef.current;
+    box?.focus();
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }, []);
+
   // Surface a "no engine" hint up front, and adopt the configured agent
   // defaults (effort / thinking) so the controls reflect Settings → AI.
-  useEffect(() => {
-    inputRef.current?.focus();
-    void client
-      .aiStatus()
-      .then((status) => {
-        setEngineReady(status.ready);
-        setConfig(status.config);
-        setProviderState(status.config.provider);
-        setModel(providerSettings(status.config, status.config.provider).model ?? '');
-        if (status.config.effort) setEffort(status.config.effort);
-        if (typeof status.config.thinking === 'boolean') setThinking(status.config.thinking);
-      })
-      .catch(() => setEngineReady(false));
-  }, [client]);
+  useEffect(() => void chat.loadEngine(), [chat, session]);
+
+  // What the person allowed lasts until they close the panel.
+  useEffect(() => () => chat.endPermissions(), [chat]);
+
+  // Come back to where the thread was left.
+  const lastTop = useRef(0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = chat.scrollTop ?? el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, [chat]);
+  // Scrolling up stays put; the bottom follows the reply. The smooth scroll below also
+  // lands here, but only ever moves down.
+  const onScroll = (): void => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    if (atBottom) chat.scrollTop = null;
+    else if (chat.scrollTop !== null || el.scrollTop < lastTop.current) chat.scrollTop = el.scrollTop;
+    lastTop.current = el.scrollTop;
+  };
 
   // Keep the latest step in view as the run streams.
+  const opened = useRef(false);
   useEffect(() => {
-    scrollRef.current?.scrollTo({top: scrollRef.current.scrollHeight, behavior: 'smooth'});
-  }, [thread, busy]);
-
-  // Abandon an in-flight run when the pane unmounts (closes).
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const stop = (): void => {
-    abortRef.current?.abort();
-    setBusy(false);
-  };
+    if (opened.current && chat.scrollTop === null) scrollRef.current?.scrollTo({top: scrollRef.current.scrollHeight, behavior: 'smooth'});
+    opened.current = true;
+  }, [chat, thread, busy]);
 
   const reset = (): void => {
-    abortRef.current?.abort();
-    setThread([]);
-    setConversation([]);
-    setDirectEdits(false);
-    setExternalTools(false);
-    externalUsedRef.current = false;
-    setBusy(false);
+    chat.reset();
     inputRef.current?.focus();
-  };
-
-  // AGED-4: route AI-authored suggestions through the resolved agent-edits policy.
-  // `direct` pages apply immediately (and lose their review row); `suggest` pages
-  // keep the review card. A policy/apply failure falls back to the safe default —
-  // showing the suggestions for review.
-  const routeSuggestions = async (suggestions: StoredSuggestion[]): Promise<void> => {
-    let routing;
-    try {
-      routing = await routeAiSuggestions(client, suggestions);
-    } catch {
-      setThread((items) => [...items, {kind: 'suggestions', suggestions}]);
-      return;
-    }
-    setThread((items) => {
-      const next = [...items];
-      if (routing.applied > 0) next.push({kind: 'applied', text: t('agent.applied', {count: routing.applied})});
-      if (routing.suggested.length > 0) next.push({kind: 'suggestions', suggestions: routing.suggested});
-      if (routing.failed.length > 0) next.push({kind: 'error', text: t('agent.applyFailed')});
-      return next;
-    });
-  };
-
-  const handleEvent = (event: AgentChatEvent): void => {
-    if (event.type === 'token') {
-      // A live answer chunk — append to the streaming assistant bubble.
-      setThread((items) => appendStream(items, 'assistant', event.text));
-    } else if (event.type === 'tool') {
-      // An external tool actually ran → taint the conversation (sticky, re-sent so
-      // later turns route edits through review too).
-      if (event.name.startsWith('mcp__')) externalUsedRef.current = true;
-      setThread((items) => [...settle(items), {kind: 'tool', name: event.name, detail: argSummary(event.args), running: true}]);
-    } else if (event.type === 'tool_result') {
-      setThread((items) => {
-        const next = [...items];
-        for (let i = next.length - 1; i >= 0; i -= 1) {
-          const item = next[i];
-          if (item.kind === 'tool' && item.running) {
-            next[i] = {...item, running: false, result: event.result};
-            break;
-          }
-        }
-        return next;
-      });
-    } else if (event.type === 'reasoning') {
-      // Reasoning arrives whole (JSON protocol) or chunked (streaming); either
-      // way accumulate into a single collapsible block per burst.
-      setThread((items) => appendStream(items, 'reasoning', event.text));
-    } else if (event.type === 'suggestions') {
-      // AGED-4: the built-in AI's writes follow the resolved agent-edits policy.
-      // The AI runs under the user's own session identity, so this suggest-vs-
-      // direct choice is enforced HERE on the client (the server can't tell an AI
-      // write from a human one). Under `direct` the change is applied at once and
-      // its review row dropped; under `suggest` the review card shows unchanged.
-      if (event.suggestions.length > 0) void routeSuggestions(event.suggestions);
-    } else if (event.type === 'permission_request') {
-      setThread((items) => [...settle(items), {kind: 'permission', summary: event.summary, permKind: event.kind ?? 'direct_edits'}]);
-    } else if (event.type === 'interview') {
-      setThread((items) => [...settle(items), {kind: 'interview', title: event.title, steps: event.steps}]);
-    } else if (event.type === 'apply') {
-      // The user granted direct edits: replay the proposals through the editor
-      // bridge (CRDT-first, server fallback) — the same path an accepted
-      // suggestion takes — and report how many landed.
-      void aiBridge
-        .applyProposals(event.proposals)
-        .then((res) => {
-          const text =
-            res.failed.length > 0
-              ? t('agent.appliedPartial', {applied: res.applied, failed: res.failed.length})
-              : t('agent.applied', {count: res.applied});
-          setThread((items) => [...items, {kind: 'applied', text}]);
-        })
-        .catch(() => setThread((items) => [...items, {kind: 'error', text: t('agent.applyFailed')}]));
-    } else if (event.type === 'final') {
-      // Replace the streamed answer with the authoritative final text (it was
-      // streamed live on the native path; on the JSON path it arrives only now).
-      setThread((items) => {
-        const settled = settle(items);
-        for (let i = settled.length - 1; i >= 0; i -= 1) {
-          if (settled[i].kind === 'assistant') {
-            const next = [...settled];
-            next[i] = {kind: 'assistant', text: event.text};
-            return next;
-          }
-          // A non-answer step (tool/suggestions) between us and any streamed
-          // bubble means this turn produced no streamed answer — append fresh.
-          if (settled[i].kind === 'tool' || settled[i].kind === 'reasoning') break;
-        }
-        return [...settled, {kind: 'assistant', text: event.text}];
-      });
-      setConversation((turns) => [...turns, {role: 'assistant', content: event.text}]);
-    } else {
-      setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);
-    }
-  };
-
-  // Stream one agent run over `turns`. `direct` carries the edit-access grant for
-  // this run (passed explicitly so a freshly-granted permission applies at once,
-  // before the `directEdits` state has flushed).
-  const runAgent = (turns: AgentChatMessage[], direct: boolean, external: boolean = externalTools): void => {
-    setBusy(true);
-    const abort = new AbortController();
-    abortRef.current = abort;
-    void client
-      .agentChat(turns, handleEvent, {
-        signal: abort.signal,
-        provider,
-        model: model || undefined,
-        effort,
-        thinking,
-        // The agent grounds replies in the page in the primary pane + their
-        // current selection, on top of whatever they typed.
-        pageId: targetPageId,
-        selection: lastSelection() || undefined,
-        allowDirectEdits: direct,
-        allowExternalTools: external,
-        externalToolsUsed: externalUsedRef.current,
-      })
-      .catch((err: unknown) => {
-        if (abort.signal.aborted) return;
-        setThread((items) => [...items, {kind: 'error', text: t('agent.error', {error: err instanceof Error ? err.message : String(err)})}]);
-      })
-      .finally(() => setBusy(false));
-  };
-
-  // Append a user turn and run the agent. Used by the composer and by the
-  // interactive cards (permission grant / interview answers) to resume the agent.
-  const sendUser = (text: string, direct = directEdits, external = externalTools): void => {
-    if (busy) return;
-    const turns: AgentChatMessage[] = [...conversation, {role: 'user', content: text}];
-    setConversation(turns);
-    setThread((items) => [...items, {kind: 'user', text}]);
-    runAgent(turns, direct, external);
   };
 
   const send = (): void => {
-    const text = input.trim();
+    const text = draft.trim();
     if (!text || busy) return;
-    setInput('');
-    sendUser(text);
+    chat.setDraft('');
+    // About the page in the primary pane and the last selection.
+    chat.send(text, {pageId: targetPageId, selection: lastSelection() || undefined});
   };
-
-  // Resolve the agent's sticky-permission request. For direct edits, granting
-  // flips the direct-edit flag; for external tools, the external-tools consent
-  // flag (Q4). Either way we resume the agent with the freshly-granted flag (the
-  // other grant stays as-is), or keep the safe default on decline.
-  const resolvePermission = (index: number, allow: boolean): void => {
-    if (busy) return;
-    const item = thread[index];
-    const kind = item && item.kind === 'permission' ? item.permKind : 'direct_edits';
-    setThread((items) => items.map((it, i) => (i === index && it.kind === 'permission' ? {...it, resolved: allow ? 'allowed' : 'denied'} : it)));
-    if (kind === 'external_tools') {
-      if (allow) setExternalTools(true);
-      sendUser(
-        allow ? t('agent.permissionExternalGrantedMsg') : t('agent.permissionDeniedMsg'),
-        directEdits,
-        allow ? true : externalTools,
-      );
-      return;
-    }
-    if (allow) setDirectEdits(true);
-    sendUser(allow ? t('agent.permissionGrantedMsg') : t('agent.permissionDeniedMsg'), allow, externalTools);
-  };
-
-  // The user finished the interview: send their answers back as a tidy message.
-  const submitInterview = (index: number, answers: Array<{question: string; answer: string}>): void => {
-    if (busy) return;
-    setThread((items) => items.map((it, i) => (i === index && it.kind === 'interview' ? {...it, resolved: true} : it)));
-    const body = answers.map((a) => `- ${a.question}\n  ${a.answer || '(no answer)'}`).join('\n');
-    sendUser(`${t('agent.interviewAnswersHeader')}\n${body}`);
-  };
-
-  const toggleExpand = (index: number): void =>
-    setThread((items) =>
-      items.map((item, i) =>
-        i === index && (item.kind === 'tool' || item.kind === 'reasoning') ? {...item, expanded: !item.expanded} : item,
-      ),
-    );
 
   // The agent persists WRITES as suggestions (never applied). Open the Review
   // side pane to accept/reject them, focusing the first of the batch.
@@ -381,10 +157,8 @@ export function AgentPanel() {
     return [...picks];
   })();
   // Switching provider in the drawer pre-fills that provider's configured model.
-  const changeProvider = (p: AiProvider): void => {
-    setProviderState(p);
-    setModel(config ? providerSettings(config, p).model ?? '' : '');
-  };
+  const changeProvider = (p: AiProvider): void =>
+    chat.pickEngine({provider: p, model: config ? providerSettings(config, p).model ?? '' : ''});
 
   // The compact "provider · model (effort) · Reasoning" summary on the footer
   // bar, which opens the picker popover. Short provider name falls back to the
@@ -410,6 +184,7 @@ export function AgentPanel() {
 
       <div
         ref={scrollRef}
+        onScroll={onScroll}
         className={cn('flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3', thread.length === 0 && 'justify-center')}
       >
         {!engineReady && (
@@ -430,7 +205,7 @@ export function AgentPanel() {
                   type="button"
                   data-agent-suggestion
                   onClick={() => {
-                    setInput(t(key));
+                    chat.setDraft(t(key));
                     inputRef.current?.focus();
                   }}
                   className="rounded-md border border-border px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
@@ -449,7 +224,7 @@ export function AgentPanel() {
                 <button
                   type="button"
                   data-agent-tool={item.name}
-                  onClick={() => toggleExpand(i)}
+                  onClick={() => chat.toggleExpand(i)}
                   disabled={item.result === undefined}
                   aria-expanded={item.expanded ?? false}
                   className={cn(
@@ -497,7 +272,7 @@ export function AgentPanel() {
                 <button
                   type="button"
                   data-agent-reasoning
-                  onClick={() => toggleExpand(i)}
+                  onClick={() => chat.toggleExpand(i)}
                   aria-expanded={item.expanded ?? false}
                   className="inline-flex max-w-full items-center gap-1.5 self-start rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
@@ -549,6 +324,8 @@ export function AgentPanel() {
             );
           }
           if (item.kind === 'permission') {
+            const page = item.pageId ? item.pageTitle || pageLabel(item.pageId) : '';
+            const elsewhere = item.pageId && item.pageId !== targetPageId;
             return (
               <div
                 key={i}
@@ -562,24 +339,28 @@ export function AgentPanel() {
                 <p className="text-[11px] text-muted-foreground">
                   {item.permKind === 'external_tools'
                     ? t('agent.permissionExternalHint', {summary: item.summary})
-                    : t('agent.permissionHint', {summary: item.summary})}
+                    // The assistant's own words tend to say "this page".
+                    : elsewhere ? t('agent.permissionHintElsewhere') : t('agent.permissionHint', {summary: item.summary})}
                 </p>
-                {item.resolved ? (
+                {elsewhere && !item.resolved && (
+                  <p data-agent-permission-page className="break-words text-[11px] font-medium">{t('agent.permissionPage', {page})}</p>
+                )}
+                {item.resolved === 'gone' ? null : item.resolved ? (
                   <p className="text-[11px] font-medium text-muted-foreground">
-                    {item.resolved === 'allowed'
+                    {item.resolved === 'no_page' ? t('agent.permissionNoPage') : item.resolved === 'allowed'
                       ? item.permKind === 'external_tools'
                         ? t('agent.permissionExternalAllowed')
-                        : t('agent.permissionAllowed')
+                        : t('agent.permissionAllowed', {page})
                       : item.permKind === 'external_tools'
                         ? t('agent.permissionExternalDeclined')
                         : t('agent.permissionDeclined')}
                   </p>
                 ) : (
                   <div className="flex gap-2">
-                    <Button size="sm" data-agent-permission-allow onClick={() => resolvePermission(i, true)} disabled={busy}>
+                    <Button size="sm" data-agent-permission-allow onClick={() => chat.resolvePermission(i, true)} disabled={busy}>
                       {item.permKind === 'external_tools' ? t('agent.permissionExternalAllow') : t('agent.permissionAllow')}
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => resolvePermission(i, false)} disabled={busy}>
+                    <Button size="sm" variant="outline" onClick={() => chat.resolvePermission(i, false)} disabled={busy}>
                       {t('agent.permissionKeepReview')}
                     </Button>
                   </div>
@@ -593,9 +374,12 @@ export function AgentPanel() {
                 key={i}
                 title={item.title}
                 steps={item.steps}
+                draft={item.draft}
+                onDraft={(change) => chat.draftInterview(i, change)}
                 resolved={item.resolved}
                 disabled={busy}
-                onSubmit={(answers) => submitInterview(i, answers)}
+                onSubmit={(answers) => chat.submitInterview(i, answers)}
+                onClose={close}
               />
             );
           }
@@ -647,16 +431,16 @@ export function AgentPanel() {
         <textarea
           ref={inputRef}
           data-agent-input
-          data-unsent={input.trim() ? '' : undefined}
           rows={2}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
+          value={draft}
+          onChange={(e) => chat.setDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposing(e.nativeEvent)) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               send();
-            } else if (e.key === 'Escape' && !e.currentTarget.closest('[data-agent-panel]')?.querySelector('[data-unsent]')) {
-              // Nothing typed here, and no interview answers above.
+            } else if (e.key === 'Escape') {
+              // Nothing is lost: the draft and any answers are here on reopening.
               close();
             }
           }}
@@ -705,7 +489,7 @@ export function AgentPanel() {
                       <button
                         key={m.value}
                         type="button"
-                        onClick={() => setModel(m.value)}
+                        onClick={() => chat.pickEngine({model: m.value})}
                         className={cn(
                           'flex items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover',
                           m.value === model && 'bg-accent/50',
@@ -724,7 +508,7 @@ export function AgentPanel() {
                   <Input
                     inputSize="sm"
                     value={model}
-                    onChange={(e) => setModel(e.target.value)}
+                    onChange={(e) => chat.pickEngine({model: e.target.value})}
                     placeholder={t('agent.modelPlaceholder')}
                     data-agent-model
                     aria-label={t('agent.model')}
@@ -738,7 +522,7 @@ export function AgentPanel() {
                       <button
                         key={e.value}
                         type="button"
-                        onClick={() => setEffort(e.value)}
+                        onClick={() => chat.pickEngine({effort: e.value})}
                         className={cn(
                           'h-control-sm flex-1 rounded-md border px-2.5 py-1.5 text-xs transition-colors',
                           effort === e.value ? 'border-ring bg-accent/40 text-foreground' : 'border-border text-muted-foreground hover:bg-hover',
@@ -753,7 +537,7 @@ export function AgentPanel() {
                   type="button"
                   data-agent-thinking
                   aria-pressed={thinking}
-                  onClick={() => setThinking((v) => !v)}
+                  onClick={() => chat.pickEngine({thinking: !thinking})}
                   className={cn(
                     'mt-2 flex h-control-sm w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors',
                     thinking ? 'border-ring bg-accent/40 text-foreground' : 'border-border text-muted-foreground hover:bg-hover',
@@ -768,7 +552,7 @@ export function AgentPanel() {
           )}
           <span className="flex-1" />
           {busy ? (
-            <Button size="sm" variant="outline" className="ob-compact w-7 p-0" onClick={stop} title={t('agent.stop')} aria-label={t('agent.stop')}>
+            <Button size="sm" variant="outline" className="ob-compact w-7 p-0" onClick={() => chat.stop()} title={t('agent.stop')} aria-label={t('agent.stop')}>
               <Square className="size-3.5" />
             </Button>
           ) : (
@@ -777,7 +561,7 @@ export function AgentPanel() {
               className="ob-compact w-7 p-0"
               data-agent-send
               onClick={send}
-              disabled={!input.trim()}
+              disabled={!draft.trim()}
               title={t('agent.send')}
               aria-label={t('agent.send')}
             >
@@ -792,27 +576,30 @@ export function AgentPanel() {
 
 /**
  * The agent's `ask_user` interview: one question per step, each with options
- * (single or multi-select) and/or a typed answer. Collects the answers locally
- * and hands them back on the last step — the panel sends them as the user's
+ * (single or multi-select) and/or a typed answer. The panel keeps the answers so
+ * far, and gets them back on the last step — the panel sends them as the user's
  * next message so the agent can continue.
  */
 function InterviewCard({
   title,
   steps,
+  draft: {step: stepIdx, picks, texts},
+  onDraft,
   resolved,
   disabled,
   onSubmit,
+  onClose,
 }: {
   title?: string;
   steps: InterviewStep[];
+  draft: InterviewDraft;
+  onDraft: (change: (draft: InterviewDraft) => Partial<InterviewDraft>) => void;
   resolved?: boolean;
   disabled?: boolean;
   onSubmit: (answers: Array<{question: string; answer: string}>) => void;
+  onClose: () => void;
 }) {
   const {t} = useTranslation();
-  const [stepIdx, setStepIdx] = useState(0);
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
-  const [texts, setTexts] = useState<Record<string, string>>({});
 
   if (resolved) {
     return (
@@ -825,10 +612,10 @@ function InterviewCard({
   const step = steps[stepIdx];
   const sel = picks[step.id] ?? [];
   const choose = (value: string): void =>
-    setPicks((prev) => {
+    onDraft(({picks: prev}) => {
       const cur = prev[step.id] ?? [];
-      if (step.multiple) return {...prev, [step.id]: cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]};
-      return {...prev, [step.id]: cur.includes(value) ? [] : [value]}; // single-select toggle/replace
+      if (step.multiple) return {picks: {...prev, [step.id]: cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]}};
+      return {picks: {...prev, [step.id]: cur.includes(value) ? [] : [value]}}; // single-select toggle/replace
     });
   const answerFor = (s: InterviewStep): string => {
     const chosen = (s.options ?? []).filter((o) => (picks[s.id] ?? []).includes(o.value)).map((o) => o.label);
@@ -836,14 +623,13 @@ function InterviewCard({
     return [chosen.join(', '), typed].filter(Boolean).join(' — ');
   };
   const last = stepIdx === steps.length - 1;
-  const answered = steps.some((s) => answerFor(s));
   const advance = (): void => {
     if (last) onSubmit(steps.map((s) => ({question: s.question, answer: answerFor(s)})));
-    else setStepIdx((n) => n + 1);
+    else onDraft((d) => ({step: d.step + 1}));
   };
 
   return (
-    <div data-agent-interview data-unsent={answered ? '' : undefined} className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
+    <div data-agent-interview className="flex w-full max-w-full flex-col gap-2 self-start rounded-lg border border-border bg-background/60 px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-1.5 text-xs font-medium">
           <Pencil className="size-3.5 text-primary" aria-hidden />
@@ -886,14 +672,15 @@ function InterviewCard({
         <textarea
           rows={2}
           value={texts[step.id] ?? ''}
-          onChange={(e) => setTexts((prev) => ({...prev, [step.id]: e.target.value}))}
+          onChange={(e) => onDraft((d) => ({texts: {...d.texts, [step.id]: e.target.value}}))}
+          onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e.nativeEvent)) onClose(); }}
           placeholder={t('agent.interviewPlaceholder')}
           aria-label={step.question}
           className={cn(inputVariants(), '!h-auto min-h-control-md resize-none')}
         />
       )}
       <div className="flex items-center justify-between gap-2">
-        <Button size="sm" variant="ghost" disabled={stepIdx === 0 || disabled} onClick={() => setStepIdx((n) => Math.max(0, n - 1))}>
+        <Button size="sm" variant="ghost" disabled={stepIdx === 0 || disabled} onClick={() => onDraft((d) => ({step: Math.max(0, d.step - 1)}))}>
           {t('agent.interviewBack')}
         </Button>
         <Button size="sm" data-agent-interview-next disabled={disabled} onClick={advance}>

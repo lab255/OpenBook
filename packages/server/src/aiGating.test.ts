@@ -661,7 +661,7 @@ const runToolAs = async (
   principal: Principal | undefined,
   tool: string,
   args: Record<string, unknown>,
-  runOpts: {allowDirectEdits?: boolean} = {},
+  runOpts: {allowDirectEdits?: boolean; directEditPageId?: string} = {},
 ): Promise<string> => {
   const ai = new ScriptedAi(db, join(dir, 'models'));
   ai.scripted = scriptEngine(tool, args);
@@ -837,10 +837,10 @@ describe('agent write/structural tools enforce write access', () => {
 
   it('a direct-edit append to a readable-but-not-writable page is write-denied', async () => {
     // The viewer can READ the members page but is read-only → no direct apply.
-    const denied = await runToolAs(principal('viewer'), 'append_to_page', {pageId: mem, content: 'hi'}, {allowDirectEdits: true});
+    const denied = await runToolAs(principal('viewer'), 'append_to_page', {pageId: mem, content: 'hi'}, {allowDirectEdits: true, directEditPageId: mem});
     expect(denied).toBe('You do not have write access to that page.');
     // The owner's direct apply is accepted.
-    const ok = await runToolAs(principal('owner'), 'append_to_page', {pageId: mem, content: 'hi'}, {allowDirectEdits: true});
+    const ok = await runToolAs(principal('owner'), 'append_to_page', {pageId: mem, content: 'hi'}, {allowDirectEdits: true, directEditPageId: mem});
     expect(ok).toContain('Applying directly');
   });
 });

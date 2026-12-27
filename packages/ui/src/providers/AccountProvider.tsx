@@ -69,6 +69,8 @@ export interface ConnectedAccount {
   status: AccountStatus;
   /** This slot is an able-backed OpenBook identity, not a sync-account bearer. */
   identityOnly: boolean;
+  /** The identity last seen for this account, as `issuer#subject`. */
+  subject: string | null;
 }
 
 interface AccountContextValue {
@@ -1368,6 +1370,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         accountUrl: r.accountUrl,
         status: r.id === activeAccountId ? status : 'connected',
         identityOnly: r.identityOnly === true,
+        subject: r.subject,
       })),
     [accounts, activeAccountId, status],
   );
