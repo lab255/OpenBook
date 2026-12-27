@@ -1729,8 +1729,9 @@ export class AgentRunner {
     // the promises so the run drains them before it resolves (drained in `finally`).
     const pendingUsageLogs: Promise<void>[] = [];
     const logTurnUsage = (usage: TokenUsage | undefined): void => {
-      if (!usage || !usageLog || !usagePrincipal || !usageProvider) return;
-      pendingUsageLogs.push(usageLog.log({provider: usageProvider, model: usageModel, kind: 'agent', usage, principal: usagePrincipal}).catch(() => undefined));
+      const cancelled = signal?.aborted;
+      if ((!usage && !cancelled) || !usageLog || !usagePrincipal || !usageProvider) return;
+      pendingUsageLogs.push(usageLog.log({provider: usageProvider, model: usageModel, kind: 'agent', usage, cancelled, principal: usagePrincipal}).catch(() => undefined));
     };
 
     try {
@@ -1764,10 +1765,14 @@ export class AgentRunner {
             turnUsage = u;
           },
         };
-        const raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
+        let raw: string;
+        try {
+          raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
+        } finally {
+          // Providers may throw on abort or return a partial result.
+          logTurnUsage(turnUsage);
+        }
         if (signal?.aborted) return;
-        // One usage-attribution row per model turn (best-effort).
-        logTurnUsage(turnUsage);
         splitter?.flush();
         const {answer, reasoning} = splitReasoning(raw);
         // Non-streaming path surfaces reasoning once, after the turn (the

@@ -29,6 +29,7 @@ const route = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/aiBridge', () => ({aiBridge: {applyProposals: apply}, routeAiSuggestions: route}));
 
 import {getIdentityCredential, HttpDataClient, setIdentityToken} from '@book.dev/sdk';
+import {agentConversation} from '@/lib/agentConversation';
 import {personLeft, signingOut} from '@/lib/person';
 import {AgentConversationHost} from '../AgentConversationHost';
 import {AgentPanel} from '../AgentPanel';
@@ -171,12 +172,36 @@ it('sends one keepalive cancellation to the original library as the person signi
   expect(cancel.init.signal).toBeUndefined();
 });
 
+it.each(['refused', 'setup', 'interrupted'])('keeps a failed reply distinct from Stop while closed (%s)', async mode => {
+  const client = library();
+  world.client = client;
+  let reject!: (error: Error) => void;
+  if (mode !== 'setup') vi.mocked(client.agentChat).mockImplementationOnce((_, emitEvent) => {
+    if (mode === 'interrupted') emitEvent({type: 'token', text: 'Started'});
+    return new Promise<void>((_, fail) => { reject = fail; });
+  });
+  const {show} = await start();
+  ask('Tell me');
+  await show(false);
+  if (mode === 'setup') {
+    emit({type: 'error', error: 'Skills unavailable'});
+    await finish();
+  } else {
+    await act(async () => reject(new Error('Connection lost')));
+  }
+  expect(agentConversation(client).state).toMatchObject({busy: false, outcome: 'failed'});
+  await show(true);
+  expect(screen.getByText(mode === 'setup' ? /Skills unavailable/ : /Connection lost/)).toBeTruthy();
+  expect(!!screen.queryByText(/Stopped. Changes/)).toBe(mode === 'interrupted');
+});
+
 it('can stop a reply after reopening, and a stopped reply says no more', async () => {
   const {reopen} = await start();
   ask('Tell me');
   await reopen();
   fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
   expect(replies[0].options.signal!.aborted).toBe(true);
+  expect(agentConversation(world.client as DataClient).state.outcome).toBe('stopped');
   ask('Something else');
   emit({type: 'token', text: 'Too late'}, replies[0]);
   await finish(replies[0]);

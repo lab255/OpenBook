@@ -38,6 +38,7 @@ import {PageStore} from './store';
 import {PageHub} from './hub';
 import {createApp} from './app';
 import {AiService} from './ai/service';
+import {ReplyCancellation} from './ai/replyCancellation';
 import {AgentRunner} from './ai/agent';
 import type {AiEngine} from './ai/providers';
 import {BackupScheduler} from './backups';
@@ -881,6 +882,31 @@ describe('paid-provider inference is gated for guests on a claimed instance (N6)
 
   const chat = (app: ReturnType<typeof appWith>, jws?: string) =>
     post(app, '/api/agent/chat', {messages: [{role: 'user', content: 'hi'}]}, jws);
+
+  it('reports setup failure before ending the stream', async () => {
+    const ai = await aiWith('mock');
+    ai.skills.resolve = async () => { throw new Error('Skills unavailable'); };
+    const response = await chat(appWith({ai}));
+    expect(await response.text()).toMatch(/"type":"error","error":"Skills unavailable".*"done":true/s);
+  });
+
+  it('isolates reply and early cancellation limits by person, including self-named guests', () => {
+    const replies = new ReplyCancellation();
+    const key = (person: Principal, n: number) => replies.key(person, n.toString(16).padStart(64, '0'))!;
+    const owner = principal('owner');
+    const other = principal('other');
+    replies.cancel(key(owner, 0));
+    for (let i = 1; i <= 40; i++) {
+      for (const actor of [other, guestPrincipal(String(i))]) {
+        expect(replies.register(key(actor, i), new AbortController())).toBe(i <= 8);
+        replies.cancel(key(actor, i + 100));
+      }
+    }
+    const early = new AbortController();
+    expect(replies.register(key(owner, 0), early)).toBe(true);
+    expect(early.signal.aborted).toBe(true);
+    expect(replies.register(key(owner, 1), new AbortController())).toBe(true);
+  });
 
   it('cancels only the original person’s reply, including early and repeated requests', async () => {
     await claim();

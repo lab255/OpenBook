@@ -89,6 +89,8 @@ export interface AgentConversationState {
   /** The message being typed. */
   draft: string;
   busy: boolean;
+  /** Published with the busy → idle transition, even while the panel is closed. */
+  outcome: 'finished' | 'failed' | 'stopped' | null;
   /** Pages where the person let the agent apply changes directly, until the panel closes. */
   directPages: string[];
   /** The person let the agent use external tools, until the panel closes. */
@@ -107,6 +109,7 @@ const EMPTY: AgentConversationState = {
   turns: [],
   draft: '',
   busy: false,
+  outcome: null,
   directPages: [],
   externalTools: false,
   engineReady: true,
@@ -124,6 +127,8 @@ interface Run extends Asked {
   directPage?: string;
   /** The page of the question this answers. Changes elsewhere wait for review. */
   answerPage?: string;
+  started?: boolean;
+  failed?: boolean;
   abort: AbortController;
   edits: Promise<void>[];
   chat: object;
@@ -192,12 +197,17 @@ export class AgentConversation {
   }
 
   stop(): void {
-    if (!this.run) return;
-    this.run.abort.abort();
+    if (this.run) this.interrupt(this.run);
+  }
+
+  private interrupt(run: Run, failure?: string): void {
     this.run = null;
+    run.abort.abort();
     const thread = settle(this.state.thread).map(item =>
       item.kind === 'tool' && item.running ? {...item, running: false} : item);
-    this.set({busy: false, thread: [...thread, {kind: 'assistant', text: t('agent.stopped')}]});
+    if (failure === undefined || run.started) thread.push({kind: 'assistant', text: t('agent.stopped')});
+    if (failure !== undefined) thread.push({kind: 'error', text: t('agent.error', {error: failure})});
+    this.set({busy: false, outcome: failure === undefined ? 'stopped' : 'failed', thread});
   }
 
   /** New chat: keeps the typed message and the chosen engine. */
@@ -206,7 +216,7 @@ export class AgentConversation {
     this.chat = {};
     this.externalUsed = false;
     this.scrollTop = null;
-    this.set({thread: [], turns: [], directPages: [], externalTools: false});
+    this.set({thread: [], turns: [], outcome: null, directPages: [], externalTools: false});
   }
 
   /** Someone signed in: the text stays, but nothing allowed or started before may go on as them. */
@@ -242,7 +252,7 @@ export class AgentConversation {
     const {context} = asked;
     const turns = [...asked.turns, message];
     this.scrollTop = null;
-    this.set({turns: [...this.state.turns, message], busy: true, thread: [...this.state.thread, {kind: 'user', text}]});
+    this.set({turns: [...this.state.turns, message], busy: true, outcome: null, thread: [...this.state.thread, {kind: 'user', text}]});
     const {provider, model, effort, thinking, directPages, externalTools} = this.state;
     const editPage = answer?.to === 'approval' ? answer.pageId : context.pageId;
     const direct = editPage !== undefined && directPages.includes(editPage);
@@ -267,14 +277,13 @@ export class AgentConversation {
       })
       .catch((err: unknown) => {
         if (this.run !== run) return;
-        this.stop();
-        this.setThread((items) => [...items, {kind: 'error', text: t('agent.error', {error: err instanceof Error ? err.message : String(err)})}]);
+        this.interrupt(run, err instanceof Error ? err.message : String(err));
       })
       .finally(async () => {
         await Promise.allSettled(run.edits);
         if (this.run !== run) return;
         this.run = null;
-        this.set({busy: false});
+        this.set({busy: false, outcome: run.failed ? 'failed' : 'finished'});
       });
   }
 
@@ -393,6 +402,8 @@ export class AgentConversation {
   }
 
   private handle(event: AgentChatEvent, run: Run): void {
+    if (event.type === 'error') run.failed = true;
+    else run.started = true;
     if (event.type === 'token') {
       // A live answer chunk — append to the streaming assistant bubble.
       this.setThread((items) => appendStream(items, 'assistant', event.text));

@@ -7,6 +7,7 @@ import {
   LIVE_POLL_INTERVAL_MS,
   LIVE_RECONNECT_DEBOUNCE_MS,
 } from './client';
+import {b64uEncodeString} from './forwarding/encoding';
 import type {LiveSourceLike} from './client';
 
 /**
@@ -836,4 +837,31 @@ it('isolates reply IDs and stops listening after a reply finishes', async () => 
   expect(posts).toHaveLength(2);
   expect(posts[0].replyId).toMatch(/^[a-f0-9]{64}$/);
   expect(posts[1].replyId).not.toBe(posts[0].replyId);
+});
+
+it.each(['refresh', 'switch', 'audience', 'disposed', 'truncated'])('cancels a broken reply with the right session (%s)', async mode => {
+  const token = (sub: string, aud: string, exp: number) =>
+    ['{}', JSON.stringify({iss: 'issuer', sub, aud, exp}), 'x'].map(b64uEncodeString).join('.');
+  const original = token('ada', 'library', 1);
+  const updated = token(mode === 'switch' ? 'other' : 'ada', mode === 'audience' ? 'other' : 'library', 4e9);
+  let jws = original;
+  const posts: RequestInit[] = [];
+  const client = new HttpDataClient('https://library.test', undefined, {
+    getIdentity: () => ({jws}),
+    fetchImpl: async (_, init = {}) => {
+      posts.push(init);
+      if (init.keepalive) return new Response();
+      jws = updated;
+      if (mode === 'disposed') client.dispose();
+      if (mode === 'truncated') return new Response('data: {"type":"token","text":"hi"}\n\n');
+      throw new Error('offline');
+    },
+  });
+  const controller = new AbortController();
+  await expect(client.agentChat([{role: 'user', content: 'go'}], () => {}, {signal: controller.signal}))
+    .rejects.toThrow(mode === 'truncated' ? 'Connection closed' : 'offline');
+  controller.abort();
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(String(posts[1].body)).cancelReplyId).toBe(JSON.parse(String(posts[0].body)).replyId);
+  expect(new Headers(posts[1].headers).get('X-OpenBook-Identity')).toBe(['refresh', 'truncated'].includes(mode) ? updated : original);
 });

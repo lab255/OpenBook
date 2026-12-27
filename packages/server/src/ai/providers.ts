@@ -81,7 +81,7 @@ export interface GenerateOptions {
   onToolCalls?: (calls: NativeToolCall[]) => void;
   onToken: (token: string) => void;
   /**
-   * Called once, after the turn completes, with the turn's token accounting
+   * Called once, when the turn ends (including cancellation), with the turn's token accounting
    * (input/output, plus cache tokens where the provider reports them). The
    * routes + agent loop use this to log a usage-attribution row per model call.
    * Best-effort: an engine that can't surface counts simply never calls it.
@@ -341,7 +341,10 @@ export class OpenAiCompatEngine implements AiEngine {
     const decoder = new TextDecoder();
     let buffer = '';
     for (;;) {
-      const {done, value} = await reader.read();
+      const {done, value} = await reader.read().catch(error => {
+        if (opts.signal?.aborted && usage) opts.onUsage?.(usage);
+        throw error;
+      });
       if (done) break;
       buffer += decoder.decode(value, {stream: true});
       const lines = buffer.split('\n');
@@ -789,13 +792,25 @@ export class AnthropicEngine implements AiEngine {
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
     let sawUsage = false;
+    const reportUsage = () => {
+      if (!sawUsage) return;
+      opts.onUsage?.({
+        inputTokens,
+        outputTokens,
+        ...(cacheReadTokens ? {cacheReadTokens} : {}),
+        ...(cacheWriteTokens ? {cacheWriteTokens} : {}),
+      });
+    };
     // Tool-use blocks accumulate their streamed JSON input by block index.
     const toolAcc = new Map<number, {id: string; name: string; args: string}>();
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     for (;;) {
-      const {done, value} = await reader.read();
+      const {done, value} = await reader.read().catch(error => {
+        if (opts.signal?.aborted) reportUsage();
+        throw error;
+      });
       if (done) break;
       buffer += decoder.decode(value, {stream: true});
       const lines = buffer.split('\n');
@@ -865,14 +880,7 @@ export class AnthropicEngine implements AiEngine {
     }
     // A mid-stream error with nothing produced is a real failure; surface it.
     if (streamError && !full && toolAcc.size === 0) throw new Error(`Anthropic: ${streamError}`);
-    if (sawUsage) {
-      opts.onUsage?.({
-        inputTokens,
-        outputTokens,
-        ...(cacheReadTokens ? {cacheReadTokens} : {}),
-        ...(cacheWriteTokens ? {cacheWriteTokens} : {}),
-      });
-    }
+    reportUsage();
     return full;
   }
 

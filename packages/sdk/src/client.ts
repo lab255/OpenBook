@@ -1241,6 +1241,7 @@ export class HttpDataClient implements DataClient {
   private readonly token?: string;
   private readonly fetchImpl: FetchLike;
   private readonly createLiveSource: (url: string) => LiveSourceLike;
+  private disposed = false;
   private readonly getIdentity?: () => IdentityCredential | null | undefined;
   private live: LiveStream | null = null;
   /** Unsubscribe from identity-change notifications (see {@link dispose}). */
@@ -1277,6 +1278,7 @@ export class HttpDataClient implements DataClient {
    * Safe to call more than once.
    */
   dispose(): void {
+    this.disposed = true;
     this.identityUnsub?.();
   }
 
@@ -2296,13 +2298,32 @@ export class HttpDataClient implements DataClient {
     // Stop may arrive after the current account or server has changed.
     const url = this.baseUrl + API.agentChat;
     const headers = this.authHeaders({headers: {'Content-Type': 'application/json'}});
-    const replyId = signal && Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+    // Load before starting the reply so cancellation stays synchronous on
+    // page close. Keep identity code out of the viewer's client imports.
+    const original = headers[IDENTITY_HEADER];
+    const identity = original && !(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) ? await import('./identity.js') : undefined;
+    signal?.throwIfAborted();
+    const replyId = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+    let sent = false;
     const cancel = async () => {
+      if (sent) return;
+      sent = true;
       // Independent of the aborted stream. Never block sign-out or surface
       // an error from an older server that only understands chat messages.
       try {
+        // A long reply can outlive its assertion. Only refresh within this
+        // client and the original account and audience. The server verifies it.
+        let cancelHeaders = headers;
+        const current = !this.disposed && this.getIdentity?.()?.jws;
+        if (identity && current && current !== original) {
+          const before = identity.decodeIdentity(original)?.claims;
+          const now = identity.decodeIdentity(current)?.claims;
+          if (before && now && before.iss === now.iss && before.sub === now.sub && before.aud === now.aud) {
+            cancelHeaders = {...headers, [IDENTITY_HEADER]: current};
+          }
+        }
         await this.fetchImpl(url, {
-          method: 'POST', headers, keepalive: true, cache: 'no-store',
+          method: 'POST', headers: cancelHeaders, keepalive: true, cache: 'no-store',
           body: JSON.stringify({cancelReplyId: replyId, provider}),
         });
       } catch { /* best effort */ }
@@ -2314,6 +2335,9 @@ export class HttpDataClient implements DataClient {
         body: JSON.stringify({replyId, messages, provider, model: opts.model, effort: opts.effort, thinking: opts.thinking, skills: opts.skills, pageId: opts.pageId, selection: opts.selection, allowDirectEdits: opts.allowDirectEdits, directEditPageId: opts.directEditPageId, answering: opts.answering, allowExternalTools: opts.allowExternalTools, externalToolsUsed: opts.externalToolsUsed}),
       });
       await this.readAgentEvents(res, onEvent);
+    } catch (error) {
+      void cancel();
+      throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);
     }
@@ -2321,13 +2345,13 @@ export class HttpDataClient implements DataClient {
 
   private async readAgentEvents(res: Response, onEvent: (event: AgentChatEvent) => void): Promise<void> {
     await throwIfNotOk(res);
-    if (!res.body) return;
+    if (!res.body) throw new Error('Connection closed');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     for (;;) {
       const {done, value} = await reader.read();
-      if (done) break;
+      if (done) throw new Error('Connection closed');
       buffer += decoder.decode(value, {stream: true});
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';

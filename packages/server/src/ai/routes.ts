@@ -331,10 +331,12 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
           if (signal.aborted) return;
           await stream.writeSSE({data: JSON.stringify(event)});
         });
-        if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({done: true})});
+      } catch (err) {
+        if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({type: 'error', error: err instanceof Error ? err.message : String(err)})});
       } finally {
         if (key) replies.finish(key, abort);
       }
+      if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({done: true})});
     });
   });
 
