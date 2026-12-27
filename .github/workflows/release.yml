@@ -13,8 +13,8 @@ permissions:
 jobs:
   # Ungated dry run: would the commits on main cut a release at all?
   # Reviewers are only asked to approve when the answer is yes, so routine
-  # merges (docs, chores, refactors) don't ping anyone. The Nx version dry run
-  # makes no changes and needs no token.
+  # merges (docs, chores, refactors) don't ping anyone. Versioning uses local
+  # Git history only. The approved job generates the changelog and calls GitHub.
   plan:
     name: Plan (dry run)
     runs-on: ubuntu-latest
@@ -43,8 +43,11 @@ jobs:
           # describe features, so nx.json uses the files each commit affects.
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
-          import { release } from 'nx/release';
-          const { workspaceVersion: next } = await release({ dryRun: true, skipPublish: true });
+          import { releaseVersion } from 'nx/release';
+          // Nx requires all three Git overrides when nx.json sets release.git.
+          const { workspaceVersion: next } = await releaseVersion({
+            dryRun: true, stageChanges: false, gitCommit: false, gitTag: false,
+          });
           if (next === null) {
             console.log('No release-worthy commits — nothing to approve.');
             appendFileSync(process.env.GITHUB_OUTPUT, 'new_release=false\n');
