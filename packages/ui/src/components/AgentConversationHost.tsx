@@ -18,6 +18,8 @@ export function AgentConversationHost() {
   const lastAccount = useRef(accountId);
   useEffect(() => {
     const chat = agentConversation(client);
+    const stop = () => chat.stop();
+    window.addEventListener('pagehide', stop);
     let signedOut = isSignedOut();
     const unwatch = watchPerson((changed) => {
       const signedIn = signedOut && !isSignedOut();
@@ -28,6 +30,7 @@ export function AgentConversationHost() {
       else if (signedIn && present() !== subject.current) chat.signedIn();
     });
     return () => {
+      window.removeEventListener('pagehide', stop);
       unwatch();
       chat.clear();
     };

@@ -327,6 +327,20 @@ it('clears and stops when the library changes, even on the way back', async () =
   cleared(replies[0].options.signal);
 });
 
+it('applies no further edits after Stop and keeps the first result', async () => {
+  let land: (result: unknown) => void = () => {};
+  apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
+  act(() => setIdentityToken(jws('ada')));
+  await start();
+  await approve('Edit both');
+  emit({type: 'apply', proposals: [edit('a', 'page-1'), edit('b', 'page-1')]} as never);
+  fireEvent.click(screen.getByRole('button', {name: 'Stop'}));
+  await act(async () => land({applied: 1, failed: []}));
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Applied 1 change(s).')).toBeTruthy();
+  expect(screen.getByText(/Changes already made are kept/)).toBeTruthy();
+});
+
 it('applies no further edits once the person has gone', async () => {
   let land: (result: unknown) => void = () => {};
   apply.mockImplementation(() => new Promise((resolve) => { land = resolve; }));
@@ -355,7 +369,7 @@ it('approves the page the request was about, from any page', async () => {
   // Even if an older server lets the reply reach further, only that page changes.
   emit({type: 'apply', proposals: [edit('b', 'page-2'), edit('a', 'page-1')]} as never);
   await finish();
-  expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')]]]);
+  expect(apply.mock.calls).toEqual([[[edit('a', 'page-1')], lastOptions().signal]]);
   expect(screen.getByText('Applied 1 change(s); 1 could not be applied.')).toBeTruthy();
   // The page that is open has no permission of its own.
   ask('Now this page');

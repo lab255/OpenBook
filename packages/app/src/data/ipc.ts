@@ -1,6 +1,6 @@
 import {Channel, invoke} from '@tauri-apps/api/core';
 import {listen, type UnlistenFn} from '@tauri-apps/api/event';
-import type {FetchLike, LiveSourceLike} from '@book.dev/sdk';
+import {API, type FetchLike, type LiveSourceLike} from '@book.dev/sdk';
 
 /**
  * The desktop's IPC transport for {@link HttpDataClient}. The local server is
@@ -18,6 +18,8 @@ interface ApiResponse {
 
 /** A `fetch` that tunnels one request to the local server over host IPC. */
 export const tauriFetch: FetchLike = async (input, init = {}) => {
+  // Chat needs live events and a cancellable socket even on the local desktop.
+  if (input === API.agentChat) return tauriStreamFetch(input, init);
   const method = init.method ?? 'GET';
   // Normalise the body to a string for the single-shot IPC bridge. The data client
   // sends JSON strings; the forwarding tunnel sends a ReadableStream — `String()`
@@ -112,6 +114,7 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
   return await new Promise<Response>((resolve, reject) => {
     const channel = new Channel<StreamMessage>();
     channel.onmessage = (msg): void => {
+      if (closed) return;
       if (msg.kind === 'head') {
         // A null-body status (204/304) must carry no body, or `new Response` throws;
         // there'll be no chunks, just a terminal `end`.
@@ -163,8 +166,7 @@ export const tauriStreamFetch: FetchLike = async (input, init = {}) => {
       signal.addEventListener('abort', onAbort, {once: true});
     }
 
-    // Kick off the streaming request; the response arrives over the channel (the
-    // command resolves only when the stream ends), so we don't await it here.
+    // The response arrives over the channel.
     void invoke('api_request_stream', {streamId, method, path: input, headers, body, channel}).catch((err) => {
       if (!settled && !closed) reject(err instanceof Error ? err : new Error(String(err)));
     });

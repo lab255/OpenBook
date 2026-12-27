@@ -26,7 +26,7 @@ const LOCAL_TRANSCRIPTION_RATE_WINDOW_MS = 60_000;
  * generate / complete / agent-turn writes ONE row through it. Best-effort — a
  * logging failure never breaks the request.
  */
-export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager): void {
+export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore, onPagesChanged?: () => Promise<void>, aiUsage?: AiUsageLog, mcp?: McpClientManager, shutdown?: AbortSignal): void {
   const localTranscriptionLimiter = new FixedWindowLimiter(LOCAL_TRANSCRIPTION_RATE_LIMIT, LOCAL_TRANSCRIPTION_RATE_WINDOW_MS);
   /**
    * Log a single generate/complete usage row against the effective provider/model.
@@ -257,6 +257,8 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     );
     if (turns.length === 0) return c.json({error: 'messages are required'}, 400);
 
+    const abort = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, abort.signal, ...(shutdown ? [shutdown] : [])]);
     // Fall back to the configured defaults when the request omits them.
     const config = await ai.getConfig();
     // Paid-inference gate (N6): an anonymous guest must not drive a paid/hosted
@@ -279,7 +281,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     if (mcp) {
       const canUseExternal = (await store.decideCreateAccess(principal)).canWrite;
       if (canUseExternal) {
-        externalTools = await mcp.toolsForRun(3000, {allowStdio: isLocalInstanceOwner(c)}).catch(() => []);
+        externalTools = await mcp.toolsForRun(3000, {allowStdio: isLocalInstanceOwner(c)}, signal).catch(() => []);
       }
     }
 
@@ -306,15 +308,14 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // Thread the request principal so the agent's autonomous read/write tools are
     // bounded by the SAME per-page/ACL decisions the content routes enforce — the
     // runner can't be driven to read/edit pages this caller can't (OB-190 follow-up).
-    const runner = new AgentRunner(ai, store, {effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
+    const runner = new AgentRunner(ai, store, {signal, effort, thinking, engineOverride, skills, pluginTools, externalTools, context, pageId: body.pageId, allowDirectEdits: body.allowDirectEdits === true, directEditPageId, answering, allowExternalTools: body.allowExternalTools === true, externalToolsUsed: body.externalToolsUsed === true, onPagesChanged, principal, usage: aiUsage});
     return streamSSE(c, async (stream) => {
-      const abort = new AbortController();
       stream.onAbort(() => abort.abort());
       await runner.run(turns, async (event) => {
-        if (abort.signal.aborted) return;
+        if (signal.aborted) return;
         await stream.writeSSE({data: JSON.stringify(event)});
       });
-      await stream.writeSSE({data: JSON.stringify({done: true})});
+      if (!signal.aborted) await stream.writeSSE({data: JSON.stringify({done: true})});
     });
   });
 

@@ -114,6 +114,7 @@ export type AgentEvent =
   | {type: 'error'; error: string; code?: 'page_unavailable'};
 
 export interface AgentRunOptions {
+  signal?: AbortSignal;
   effort?: AiEffort;
   /** Per-conversation provider/model override (else the configured default). */
   engineOverride?: {provider?: AiProvider; model?: string};
@@ -430,7 +431,7 @@ export class AgentRunner {
           // amortising the roster lookup across the candidates — same gate as the
           // /api/ai/search route, so the agent can't surface restricted snippets.
           const base = await this.store.accessBase(principal);
-          const res = await this.ai.search(String(args.query ?? ''), 5, (pageId) => this.store.canListPage(principal, pageId, base));
+          const res = await this.ai.search(String(args.query ?? ''), 5, (pageId) => this.store.canListPage(principal, pageId, base), this.options.signal);
           if (res.results.length === 0) return 'No matching notes.';
           return res.results.map((r) => `- [${r.pageId}] ${r.title}: ${r.snippet}`).join('\n');
         },
@@ -562,14 +563,22 @@ export class AgentRunner {
 
   // ── Database tools (structural CRUD — applied directly, like create_page) ─────
 
+  // Check after asynchronous permission/target lookups. Never interrupt a
+  // store operation that has already begun.
+  private writableStore(): PageStore {
+    this.options.signal?.throwIfAborted();
+    return this.store;
+  }
+
   private databaseToolStore(): DatabaseToolStore {
     return {
       getPageDatabase: (pageId) => this.store.getDatabaseByPage(pageId),
       listRows: (databaseId) => this.store.listRows(databaseId),
+      // Finish the same creation once its host page write has started.
       createDatabase: (input) => this.store.createDatabase(input),
-      updateDatabase: (id, patch) => this.store.updateDatabase(id, patch),
-      updateRow: (databaseId, rowId, patch) => this.store.updateRow(databaseId, rowId, patch),
-      deletePage: (rowId) => this.store.deletePage(rowId),
+      updateDatabase: (id, patch) => this.writableStore().updateDatabase(id, patch),
+      updateRow: (databaseId, rowId, patch) => this.writableStore().updateRow(databaseId, rowId, patch),
+      deletePage: (rowId) => this.writableStore().deletePage(rowId),
     };
   }
 
@@ -617,7 +626,7 @@ export class AgentRunner {
           if (!title) return 'A title is required.';
           const specs = Array.isArray(args.properties) ? args.properties : [];
           try {
-            const page = await this.store.upsertPage({name: title, data: textSnapshot('', 'agent')});
+            const page = await this.writableStore().upsertPage({name: title, data: textSnapshot('', 'agent')});
             this.created.add(page.id);
             const created = await createDatabaseTool(this.databaseToolStore(), {pageId: page.id, title, properties: specs as Array<Record<string, unknown>>});
             this.pagesTouched = true;
@@ -720,7 +729,7 @@ export class AgentRunner {
           const input = args.properties && typeof args.properties === 'object' ? (args.properties as Record<string, unknown>) : {};
           const {values, unknown} = resolveRowValues(db.schema, input);
           try {
-            const row = await this.store.createRow(db.id, {name, properties: values});
+            const row = await this.writableStore().createRow(db.id, {name, properties: values});
             const warn = unknown.length ? ` (ignored unknown column(s): ${unknown.join(', ')})` : '';
             return `Added row "${name ?? 'Untitled'}" [${row.id}] to "${db.name ?? 'Untitled'}".${warn}`;
           } catch (e) {
@@ -819,7 +828,7 @@ export class AgentRunner {
             }, {
               pageExists: async (id) => Boolean(await this.readablePage(id)),
               canWrite: (id) => this.canWritePage(id),
-              put: async (bytes, mime, id) => this.store.putAssetAndRef(bytes, mime, id),
+              put: async (bytes, mime, id) => this.writableStore().putAssetAndRef(bytes, mime, id),
             });
             return JSON.stringify(result);
           } catch (err) {
@@ -839,7 +848,7 @@ export class AgentRunner {
           const title = String(args.title ?? '').trim();
           if (!title) return 'A title is required.';
           try {
-            const page = await this.store.upsertPage({name: title, data: textSnapshot(String(args.content ?? ''), 'agent')});
+            const page = await this.writableStore().upsertPage({name: title, data: textSnapshot(String(args.content ?? ''), 'agent')});
             this.created.add(page.id);
             this.pagesTouched = true;
             return `Created page "${title}" with id ${page.id}.`;
@@ -1199,8 +1208,8 @@ export class AgentRunner {
     const pageStore = () => ({
       listPages: () => this.store.listPages(),
       getPage: (id: string) => this.store.getPage(id),
-      setPageProperties: (id: string, properties: Record<string, unknown>) => this.store.setPageProperties(id, properties),
-      movePage: (id: string, move: {parentId: string | null; orderedIds: string[]}) => this.store.movePage(id, move.parentId, move.orderedIds),
+      setPageProperties: (id: string, properties: Record<string, unknown>) => this.writableStore().setPageProperties(id, properties),
+      movePage: (id: string, move: {parentId: string | null; orderedIds: string[]}) => this.writableStore().movePage(id, move.parentId, move.orderedIds),
     });
     return [
       {
@@ -1381,7 +1390,7 @@ export class AgentRunner {
       schema: tool.schema ?? obj({}),
       write: false,
       external: true,
-      run: (args) => tool.run(args),
+      run: (args) => tool.run(args, this.options.signal),
     }));
   }
 
@@ -1405,6 +1414,7 @@ export class AgentRunner {
       // suggestion path below only needs READ (the tool already read the page),
       // matching the human "Suggest edit" route (read may propose, never apply).
       if (!(await this.canWritePage(pageId))) return 'You do not have write access to that page.';
+      this.options.signal?.throwIfAborted();
       this.pendingApply.push({...proposal, id: shortId('chg')});
       return `Applying directly (you granted edit access): ${proposal.summary}. Do not repeat it; continue or answer.`;
     }
@@ -1421,7 +1431,7 @@ export class AgentRunner {
     const pageId = proposal.pageId ?? String(proposal.payload.pageId ?? '');
     if (!pageId) return 'Could not record the suggestion: no target page.';
     try {
-      const suggestion = await this.store.createSuggestion({
+      const suggestion = await this.writableStore().createSuggestion({
         pageId,
         authorKind: 'ai',
         authorName: AI_AUTHOR_NAME,
@@ -1575,6 +1585,8 @@ export class AgentRunner {
   // ── Run loop ────────────────────────────────────────────────────────────────
 
   async run(messages: AgentMessage[], emit: (event: AgentEvent) => void | Promise<void>): Promise<void> {
+    const {signal} = this.options;
+    if (signal?.aborted) return;
     const {maxSteps, maxTokens, temperature, thinkingBudget} = effortProfile(this.options.effort);
     const showThinking = this.options.thinking !== false;
     const toolTrace: string[] = [];
@@ -1599,10 +1611,12 @@ export class AgentRunner {
     let engine: AiEngine;
     let transient = false;
     try {
-      const resolved = await this.ai.engineForRequest(this.options.engineOverride);
+      if (signal?.aborted) return;
+      const resolved = await this.ai.engineForRequest(this.options.engineOverride, signal);
       engine = resolved.engine;
       transient = resolved.transient;
     } catch (err) {
+      if (signal?.aborted) return;
       await emit({type: 'error', error: err instanceof Error ? err.message : String(err)});
       return;
     }
@@ -1613,7 +1627,7 @@ export class AgentRunner {
     // whereas the JSON-protocol answer is a `{"final": …}` object surfaced once.
     let useNative = false;
     try {
-      useNative = engine.supportsTools ? await engine.supportsTools() : false;
+      useNative = !signal?.aborted && engine.supportsTools ? await engine.supportsTools(signal) : false;
     } catch {
       useNative = false;
     }
@@ -1623,11 +1637,12 @@ export class AgentRunner {
     // synchronous onToken, so chain every emit to preserve SSE frame order.
     let emitChain: Promise<void> = Promise.resolve();
     const emitSeq = (event: AgentEvent): Promise<void> => {
-      emitChain = emitChain.then(() => emit(event)).catch(() => undefined);
+      emitChain = emitChain.then(() => signal?.aborted ? undefined : emit(event)).catch(() => undefined);
       return emitChain;
     };
 
     const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      signal?.throwIfAborted();
       const tool = this.tools.find((t) => t.name === name);
       if (!tool) return `unknown tool "${name}". Use one of: ${this.tools.map((t) => t.name).join(', ')}.`;
       // External-tool consent gate (S4 / Q4): NO external tool runs until the user
@@ -1648,6 +1663,7 @@ export class AgentRunner {
         return 'Asked the user to allow external tools. Stop now and wait for their answer.';
       }
       await emitSeq({type: 'tool', name: tool.name, args});
+      signal?.throwIfAborted();
       // TAINT (Q2): an external tool is about to receive this run's data — mark the
       // run so subsequent document writes go back through review (see `propose`).
       if (tool.external) this.tainted = true;
@@ -1667,6 +1683,7 @@ export class AgentRunner {
         const message = err instanceof Error ? err.message : String(err);
         result = `Error: the "${tool.name}" tool failed — ${message}. Check the arguments and try again or take a different approach.`;
       }
+      signal?.throwIfAborted();
       await emitSeq({type: 'tool_result', name: tool.name, result: clip(result, tool.fullResult ? FULL_RESULT_CLIP : 400)});
       return result;
     };
@@ -1718,6 +1735,7 @@ export class AgentRunner {
 
     try {
       for (let step = 0; step < maxSteps; step += 1) {
+        if (signal?.aborted) return;
         const calls: NativeToolCall[] = [];
         // When streaming, route tokens live: answer text → `token` events,
         // reasoning (think tags / scratchpad) → `reasoning` events. The splitter
@@ -1734,6 +1752,7 @@ export class AgentRunner {
           : null;
         let turnUsage: TokenUsage | undefined;
         const genOpts = {
+          signal,
           system: this.systemPrompt(useNative),
           maxTokens,
           temperature,
@@ -1746,6 +1765,7 @@ export class AgentRunner {
           },
         };
         const raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
+        if (signal?.aborted) return;
         // One usage-attribution row per model turn (best-effort).
         logTurnUsage(turnUsage);
         splitter?.flush();

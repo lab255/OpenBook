@@ -1264,6 +1264,7 @@ export const zh: PartialMessages = {
       permissionHint: '助手请求跳过审阅，直接为你执行以下操作：{summary}。',
       permissionAllow: '允许直接编辑',
       permissionKeepReview: '不允许',
+      stopped: '已停止。已完成的更改会保留，正在进行的操作仍可能完成。',
       permissionHintElsewhere: '助手请求跳过审阅，直接为你编辑一个页面。',
       permissionNoPage: '未做任何更改。请打开要更改的页面，然后再次提出请求。',
       permissionPage: '此请求针对“{page}”，而不是当前打开的页面。',

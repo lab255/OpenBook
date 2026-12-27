@@ -15,11 +15,15 @@
  * tool, then answer), mirroring the harness in aiGating.test.ts.
  */
 
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {getRequestListener} from '@hono/node-server';
+import {createApp} from '../app';
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
@@ -560,4 +564,91 @@ describe('update_block_props (should-fix 3.1/3.2): the suggestion `after` is the
     expect(suggestion!.after).not.toContain('bg');
     expect(suggestion!.after).not.toContain('null');
   });
+});
+
+it('Stop before dispatch prevents an immediate page write', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  ai.scripted = scriptEngine('create_page', {title: 'Cancelled'});
+  const abort = new AbortController();
+  const options = {principal: guestPrincipal(), signal: abort.signal};
+  await new AgentRunner(ai, store, options).run([{role: 'user', content: 'go'}], (event) => {
+    if (event.type === 'tool') abort.abort();
+  });
+  expect(abort.signal.aborted).toBe(true);
+  expect((await store.listPages()).map(p => p.name)).not.toContain('Cancelled');
+});
+
+it('Stop after permission lookup or between tools preserves only started writes', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  const turns = [{role: 'user' as const, content: 'go'}];
+  const first = new AbortController();
+  const decide = store.decideCreateAccess.bind(store);
+  vi.spyOn(store, 'decideCreateAccess').mockImplementationOnce(async (who) => {
+    const access = await decide(who);
+    first.abort();
+    return access;
+  });
+  ai.scripted = scriptEngine('create_page', {title: 'Too late'});
+  await new AgentRunner(ai, store, {principal: guestPrincipal(), signal: first.signal}).run(turns, () => {});
+  expect(first.signal.aborted).toBe(true);
+
+  const second = new AbortController();
+  ai.scripted = seqEngine(['Started', 'Skipped'].map(title => ({tool: 'create_page', args: {title}})));
+  await new AgentRunner(ai, store, {principal: guestPrincipal(), signal: second.signal}).run(turns, event => {
+    if (event.type === 'tool_result') second.abort();
+  });
+  expect((await store.listPages()).map(p => p.name)).toEqual(['Started']);
+});
+
+it('Stop during an external tool cancels only that call and skips the next tool', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  const abort = new AbortController();
+  const external: ExternalAgentTool = {
+    name: 'mcp__test__slow', description: 'slow', schema: {}, external: true,
+    run: async (_, signal) => {
+      const cancelled = once(signal!, 'abort');
+      queueMicrotask(() => abort.abort());
+      await cancelled;
+      return 'cancelled';
+    },
+  };
+  const run = vi.spyOn(external, 'run');
+  ai.scripted = seqEngine([{tool: external.name}, {tool: 'create_page', args: {title: 'Skipped'}}]);
+  const runner = new AgentRunner(ai, store, {principal: guestPrincipal(), signal: abort.signal, allowExternalTools: true, externalTools: [external]});
+  await runner.run([{role: 'user', content: 'go'}], () => {});
+  expect(run).toHaveBeenCalledWith({}, abort.signal);
+  expect(await store.listPages()).toEqual([]);
+});
+
+it('disconnect during model generation aborts the provider even before its first token', async () => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  let begin!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>(resolve => { begin = resolve; });
+  const run = vi.spyOn(AgentRunner.prototype, 'run');
+  ai.scripted.generate = async (_, opts) => {
+    begin(opts.signal!);
+    await once(opts.signal!, 'abort');
+    return JSON.stringify({tool: 'create_page', args: {title: 'Too late'}});
+  };
+  const server = createServer(getRequestListener(createApp(store, ai).fetch, {overrideGlobalObjects: false}));
+  const abort = new AbortController();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing listener');
+    const response = fetch(`http://127.0.0.1:${address.port}${API.agentChat}`, {
+      signal: abort.signal, method: 'POST', headers: {[CLIENT_HEADER]: '1', 'Content-Type': 'application/json'},
+      body: JSON.stringify({messages: [{role: 'user', content: 'go'}]}),
+    }).then(res => res.text()).catch(() => undefined);
+    const signal = await started;
+    expect(signal.aborted).toBe(false);
+    const cancelled = once(signal, 'abort');
+    abort.abort();
+    await Promise.all([cancelled, response, run.mock.results[0].value]);
+    expect(await store.listPages()).toEqual([]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
