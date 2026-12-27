@@ -507,7 +507,7 @@ export class AgentConversation {
       });
       this.setThread((items) => [
         ...settle(items).map((it) => (it.kind === 'changes' && it.id === run.approvalId ? {...it, resolved: 'gone' as const} : it.kind === 'permission' && it.permKind === 'direct_edits' && it.pageId === run.answerPage && it.resolved === 'allowed' ? {...it, resolved: 'gone' as const} : it)),
-        {kind: 'error', text: t(event.code === 'page_unavailable' ? 'agent.pageUnavailable' : event.code === 'approval_used' ? 'agent.changesAnswered' : 'agent.changesUnavailable')},
+        {kind: 'error', text: t(event.code === 'page_unavailable' ? 'agent.pageUnavailable' : event.code === 'approval_used' ? 'agent.changesAnswered' : event.code === 'approval_busy' ? 'agent.changesBusy' : 'agent.changesUnavailable')},
       ]);
     } else {
       this.setThread((items) => [...settle(items), {kind: 'error', text: t('agent.error', {error: event.error})}]);

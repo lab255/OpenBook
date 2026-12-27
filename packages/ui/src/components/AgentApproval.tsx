@@ -62,7 +62,9 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 /** One change as a sentence, and below it what the sentence leaves out. */
 function describe(change: AgentChange, t: Translate): {text: string; details: string[]; keep?: number; content?: string} {
   const named = (name: string | null) => shownName(name && !isBlank(name) ? name : t('common.untitled'));
-  const list = (names: string[]) => names.map(named).join(', ');
+  // A name the assistant proposes is for the person to judge, so it is never shortened.
+  const proposed = (name: string) => (isBlank(name) ? named(name) : shownName(name, Infinity));
+  const list = (names: string[]) => names.map(proposed).join(', ');
   const type = (column: AgentColumn) => {
     const key = COLUMN_TYPE[column.type];
     return [key ? t(key) : column.type, column.options && list(column.options)].filter(Boolean).join(': ');
@@ -84,9 +86,9 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
     return {text, keep: rows.filter(renamed).length, details: rows.length === 1 ? [] : [...rows.filter(renamed), ...rows.filter((row) => !renamed(row))].map(line)};
   }
   case 'add_column':
-    return {text: t('agent.change.addColumn', {column: named(change.column.name), database: named(change.database)}), details: [type(change.column)]};
+    return {text: t('agent.change.addColumn', {column: proposed(change.column.name), database: named(change.database)}), details: [type(change.column)]};
   case 'rename_column':
-    return {text: t('agent.change.renameColumn', {from: named(change.from), to: named(change.to), database: named(change.database)}), details: []};
+    return {text: t('agent.change.renameColumn', {from: named(change.from), to: proposed(change.to), database: named(change.database)}), details: []};
   case 'column_options':
     return {
       text: t('agent.change.columnOptions', {column: named(change.column), database: named(change.database)}),
@@ -99,11 +101,11 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
       ],
     };
   case 'rename_database':
-    return {text: t('agent.change.renameDatabase', {from: named(change.from), to: named(change.to)}), details: []};
+    return {text: t('agent.change.renameDatabase', {from: named(change.from), to: proposed(change.to)}), details: []};
   case 'create_database':
-    return {text: t('agent.change.createDatabase', {name: named(change.name)}), details: change.columns.map((column) => `${named(column.name)} (${type(column)})`)};
+    return {text: t('agent.change.createDatabase', {name: proposed(change.name)}), details: change.columns.map((column) => `${proposed(column.name)} (${type(column)})`)};
   case 'create_page':
-    return {text: t('agent.change.createPage', {name: named(change.name)}), details: [], content: change.content};
+    return {text: t('agent.change.createPage', {name: proposed(change.name)}), details: [], content: change.content};
   case 'move_page': {
     const names = {page: named(change.page), parent: named(change.parent?.name ?? null), before: named(change.before?.name ?? null)};
     const key = change.reorder

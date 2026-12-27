@@ -1288,6 +1288,7 @@ export const ja: PartialMessages = {
       changesDeniedMsg: 'いいえ、この変更は行わないでください。',
       changesUnavailable: 'このリクエストは期限切れか、内容の一部が変わっています。変更は行われていません。必要な場合は、もう一度依頼してください。',
       changesAnswered: 'これらの変更はすでに許可済みのため、実行されています。ライブラリで結果を確認してください。',
+      changesBusy: '前回の回答はまだ処理中です。ライブラリを確認してください。',
       change: {
         trashRow: '「{database}」の行{row}をゴミ箱に移動',
         trashRows: '「{database}」の{count}行をゴミ箱に移動',

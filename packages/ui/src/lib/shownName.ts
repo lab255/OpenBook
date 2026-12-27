@@ -12,7 +12,7 @@ const joins = (char: string | undefined): boolean => {
 const JOINER = /^[\u200C\u200D]$/;
 // The flags of England, Scotland and Wales are a black flag and invisible letters.
 const FLAG_LETTER = /^[\u{E0020}-\u{E007F}]$/u;
-const HIDDEN = /^[\u0000-\u001F\u007F-\u009F\u034F\u115F\u1160\u180E\u200B-\u200D\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}]$/u; // eslint-disable-line no-control-regex, no-misleading-character-class
+const HIDDEN = /^[\u0000-\u001F\u007F-\u009F\u034F\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200D\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E007F}]$/u; // eslint-disable-line no-control-regex, no-misleading-character-class
 
 /** One line of text, with every character that would hide or reorder something shown as �. */
 export function visibleText(text: string): string {

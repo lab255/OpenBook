@@ -556,6 +556,21 @@ it('never folds a row under a new name', async () => {
   expect(says('Untitled')).toBeTruthy();
 });
 
+it('shortens a long name that exists, but shows a proposed one in full', async () => {
+  const long = (start: string) => `${start} ${'x'.repeat(200)} last`;
+  await start();
+  ask('Tidy up');
+  emit({type: 'change_request', id: 'r', changes: [
+    {op: 'rename_column', database: 'Tasks', from: long('Old'), to: long('New')},
+    {op: 'create_page', name: long('Page'), content: ''},
+    {op: 'column_options', database: 'Tasks', column: 'Kind', options: [long('Option')], removed: []},
+  ]});
+  await finish();
+  const text = plain(document.querySelector('[data-agent-permission]')!.textContent);
+  for (const name of ['New', 'Page', 'Option']) expect(text).toContain(long(name));
+  expect(text).not.toContain(long('Old'));
+});
+
 it('says that the changes were made when a lost Allow is followed by a no', async () => {
   await start();
   await requestChanges('Tidy up');

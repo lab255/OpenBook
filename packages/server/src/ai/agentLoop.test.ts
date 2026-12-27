@@ -736,6 +736,22 @@ describe('changes to databases and the page tree ask first', () => {
     expect(await runSeq([], {...answer, denied: true})).toMatchObject([{type: 'error', code: 'approval_used'}]);
   });
 
+  it('says so when an earlier answer is still being handled, and when it changed only a part', async () => {
+    const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+    const [request] = await runSeq(rows.slice(0, 2).map((rowId) => ({tool: 'delete_row', args: {pageId: host, rowId}})), opts);
+    const answer = {...opts, answering: 'question' as const, approvalId: (request as {id: string}).id};
+    const again = async (code: string) => {
+      for (const denied of [false, true]) expect(await runSeq([], {...answer, denied})).toMatchObject([{type: 'error', code}]);
+    };
+    const remove = store.deletePage.bind(store);
+    vi.spyOn(store, 'deletePage')
+      .mockImplementationOnce(async (id) => { await again('approval_busy'); return remove(id); })
+      .mockResolvedValueOnce(false);
+    await runSeq([], answer);
+    expect(await store.listRows(tasks)).toHaveLength(2);
+    await again('approval_used');
+  });
+
   it('says so when one move undoes the place of the next', async () => {
     const other = await makePage('Beta plan');
     const {allowed} = await askThen([

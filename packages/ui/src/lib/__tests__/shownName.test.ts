@@ -13,6 +13,7 @@ it.each([
 
 it('shows what would hide or reorder, and stays in its place', () => {
   expect(visibleText('a\u202Eb\u200Bc\u0000d\u2069e\uFEFF')).toBe('a�b�c�d�e�');
+  expect(visibleText('a\u17B4b\u17B5c\u{1D173}d\u{1D17A}')).toBe('a�b�c�d�');
   expect(visibleText('Ta\u200Dsks\u{E0041}')).toBe('Ta�sks�');
   expect(shownName('One\nTwo      Three')).toBe('\u2068One Two Three\u2069');
   expect(visibleText(`a${'\u0301'.repeat(50)}`)).toHaveLength(5);

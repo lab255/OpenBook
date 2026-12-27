@@ -67,8 +67,8 @@ const MAX_GUESTS = 500;
 const MAX_RENAMES = 5000;
 
 export class PendingApprovals {
-  /** No `approval` once answered. `made` tells a repeated answer that its changes were made. */
-  private readonly open = new Map<string, {approval: PendingApproval | null; made?: boolean; subject: string; ends: number}>();
+  /** No `approval` once answered. A repeated answer is told what came of the first by `state`. */
+  private readonly open = new Map<string, {approval: PendingApproval | null; state?: 'busy' | 'made'; subject: string; ends: number}>();
   /** Names the assistant replaced without asking, by the person it did it for and the page. */
   private readonly renames = new Map<string, {was: string | null; now: string | null; ends: number}>();
 
@@ -90,23 +90,26 @@ export class PendingApprovals {
   }
 
   /** Each request can be answered once, by the person who was asked. */
-  take(id: string, subject: string): PendingApproval | 'made' | undefined {
+  take(id: string, subject: string): PendingApproval | 'busy' | 'made' | undefined {
     const item = this.open.get(id);
     if (!item || item.subject !== subject || item.ends <= Date.now()) return undefined;
     const {approval} = item;
+    if (!approval) return item.state;
     item.approval = null;
-    return approval ?? (item.made ? 'made' : undefined);
+    item.state = 'busy';
+    return approval;
   }
 
-  /** Record whether anything was changed. */
+  /** The answer has been handled. `made` when anything at all was changed. */
   settle(id: string, made: boolean): void {
     const item = this.open.get(id);
-    if (item) item.made = made;
+    if (item) item.state = made ? 'made' : undefined;
   }
 
-  wasMade(id: string, subject: string): boolean {
+  /** Whether an earlier answer changed something, or may be doing so now. */
+  isAnswered(id: string, subject: string): boolean {
     const item = this.open.get(id);
-    return item?.subject === subject && item.made === true;
+    return item?.subject === subject && item.state !== undefined;
   }
 
   /** Remember the name a page had before the assistant renamed it, however many times.

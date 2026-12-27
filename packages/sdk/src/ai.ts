@@ -444,8 +444,8 @@ export type AgentChatEvent =
   /** `page_unavailable`: the page an answer is about is gone or can't be edited any more.
    *  `approval_unavailable`: the request has ended, or what it showed has changed since.
    *  Either way nothing was changed. `approval_used`: they were already made, by an
-   *  earlier answer. */
-  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used'};
+   *  earlier answer; `approval_busy`: that answer is still being handled. */
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used' | 'approval_busy'};
 
 /** Options for one agent run. */
 export interface AgentChatOptions {

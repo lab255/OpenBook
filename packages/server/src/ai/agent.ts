@@ -51,7 +51,7 @@ import {
   type SuggestionKind,
 } from '@book.dev/sdk';
 import type {PageStore} from '../store';
-import {ASKS_FIRST, fingerprint, groupChanges, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
+import {ASKS_FIRST, fingerprint, groupChanges, type PendingApproval, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
 import type {ExternalAgentTool} from './mcpClients';
 import type {AiEngine, NativeTool, NativeToolCall, TokenUsage} from './providers';
@@ -124,7 +124,7 @@ export type AgentEvent =
    *  them through the editor bridge. */
   | {type: 'apply'; proposals: Array<AgentProposal>}
   | {type: 'final'; text: string}
-  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used'};
+  | {type: 'error'; error: string; code?: 'page_unavailable' | 'approval_unavailable' | 'approval_used' | 'approval_busy'};
 
 export interface AgentRunOptions {
   effort?: AiEffort;
@@ -1701,10 +1701,22 @@ export class AgentRunner {
 
   /** Make the changes the user allowed, or note that they declined. Otherwise says why
    *  nothing was changed: the request has ended, or anything it showed is different now. */
-  private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<'approval_unavailable' | 'approval_used' | null> {
+  private async answerChanges(id: string, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>): Promise<'approval_unavailable' | 'approval_used' | 'approval_busy' | null> {
     const approval = this.principal && this.options.approvals?.take(id, this.principal.subject);
     if (approval === 'made') return 'approval_used';
+    if (approval === 'busy') return 'approval_busy';
     if (!approval) return this.denied ? null : 'approval_unavailable';
+    let made = false;
+    try {
+      return await this.handleAnswer(approval, toolTrace, emit, () => { made = true; });
+    } finally {
+      this.options.approvals?.settle(id, made);
+    }
+  }
+
+  private async handleAnswer(
+    approval: PendingApproval, toolTrace: string[], emit: (event: AgentEvent) => Promise<void>, onMade: () => void,
+  ): Promise<'approval_unavailable' | null> {
     toolTrace.push(...approval.trace);
     if (this.denied) {
       toolTrace.push('The user did NOT allow the changes you asked for. None of them were made.');
@@ -1717,7 +1729,6 @@ export class AgentRunner {
       ready.push({call, prepared});
     }
     const failed: AgentChange[] = [];
-    this.options.approvals?.settle(id, true); // from here on, no answer may say that nothing was changed
     for (const {call, prepared} of ready) {
       await emit({type: 'tool', name: call.tool, args: call.args});
       let result: string;
@@ -1726,6 +1737,7 @@ export class AgentRunner {
         const still = await this.tools.find((t) => t.name === call.tool)!.prepare!(call.args);
         if (typeof still === 'string') throw new Error(still);
         result = await prepared.apply();
+        onMade();
       } catch (err) {
         failed.push(...prepared.changes);
         result = `Not done: ${err instanceof Error ? err.message : String(err)}`;
@@ -1735,7 +1747,6 @@ export class AgentRunner {
     }
     const count = (changes: AgentChange[]) => groupChanges(changes).length;
     const total = count(ready.flatMap(({prepared}) => prepared.changes));
-    if (count(failed) === total) this.options.approvals?.settle(id, false);
     await emit({type: 'changed', applied: total - count(failed), failed: count(failed)});
     return null;
   }
@@ -1759,8 +1770,8 @@ export class AgentRunner {
     this.tainted = this.options.externalToolsUsed === true;
 
     const {approvalId, approvals} = this.options;
-    const made = Boolean(approvalId && this.principal && approvals?.wasMade(approvalId, this.principal.subject));
-    if (!made && await this.answerPageUnavailable()) {
+    const answered = Boolean(approvalId && this.principal && approvals?.isAnswered(approvalId, this.principal.subject));
+    if (!answered && await this.answerPageUnavailable()) {
       await emit({type: 'error', code: 'page_unavailable', error: 'The page this was about is gone or can no longer be edited.'});
       return;
     }
@@ -1772,7 +1783,8 @@ export class AgentRunner {
       if (this.pagesTouched) await Promise.resolve(this.options.onPagesChanged?.()).catch(() => undefined);
       this.pagesTouched = false;
       if (problem) {
-        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'These changes were already allowed and made.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
+        await send({type: 'error', code: problem, error: problem === 'approval_used' ? 'These changes were already allowed and made.'
+          : problem === 'approval_busy' ? 'An earlier answer is still being handled.' : 'This request has ended, or what it showed has changed. Nothing was changed.'});
         return;
       }
     }

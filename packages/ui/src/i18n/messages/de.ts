@@ -1289,6 +1289,7 @@ export const de: PartialMessages = {
       changesDeniedMsg: 'Nein, nimm diese Änderungen nicht vor.',
       changesUnavailable: 'Diese Anfrage ist abgelaufen oder etwas darin ist inzwischen anders. Es wurde nichts geändert. Frag noch einmal, wenn du es weiterhin möchtest.',
       changesAnswered: 'Du hattest diese Änderungen schon erlaubt, deshalb wurden sie vorgenommen. Sieh dir das Ergebnis in deiner Bibliothek an.',
+      changesBusy: 'Deine vorherige Antwort wird noch bearbeitet. Sieh in deiner Bibliothek nach.',
       change: {
         trashRow: 'Zeile {row} in „{database}“ in den Papierkorb legen',
         trashRows: '{count} Zeilen in „{database}“ in den Papierkorb legen',
