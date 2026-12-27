@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures';
-import type {APIRequestContext} from '@playwright/test';
+import type {APIRequestContext, Page} from '@playwright/test';
 import {newPage, SERVER} from './seed';
 
 
@@ -28,6 +28,15 @@ async function seed(request: APIRequestContext): Promise<string> {
     {name: 'Gamma', properties: {p_status: 's_done'}},
   ]) await request.post(`${SERVER}/api/databases/${dbId}/rows`, {data: {...r, name: `${r.name} ${tag}`}});
   return pageId;
+}
+
+/** Runs one schema edit and waits for its save, as the table shows the edit before it is stored. */
+async function saving(page: Page, edit: () => Promise<void>): Promise<void> {
+  const saved = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' && /\/api\/databases\/[^/]+$/.test(response.url()),
+  );
+  await edit();
+  expect((await saved).ok()).toBe(true);
 }
 
 // Right-clicking a cell opens a context menu offering "filter by this value",
@@ -90,11 +99,7 @@ test('column header context menu: hide column', {tag: ['@database']}, async ({pa
 
   // Right-click the Status header → Hide in view → the column disappears.
   await header.click({button: 'right'});
-  const saved = page.waitForResponse((response) =>
-    response.request().method() === 'PATCH' && /\/api\/databases\/[^/]+$/.test(response.url()),
-  );
-  await page.getByRole('menuitem', {name: 'Hide in view'}).click();
-  expect((await saved).ok()).toBe(true);
+  await saving(page, () => page.getByRole('menuitem', {name: 'Hide in view'}).click());
   await expect(header).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('table').getByPlaceholder('Untitled')).toHaveCount(3);
@@ -165,12 +170,12 @@ test('column header context menu: sort and filter persist on the view', {tag: ['
 
   // Sort ascending → the header carries the sort marker + a sort chip appears.
   await header.click({button: 'right'});
-  await page.getByRole('menuitem', {name: 'Sort ascending'}).click();
+  await saving(page, () => page.getByRole('menuitem', {name: 'Sort ascending'}).click());
   await expect(page.locator('th[data-sort="asc"]')).toHaveCount(1);
 
   // Filter by Status → a valueless "is not empty" condition lands as a chip.
   await header.click({button: 'right'});
-  await page.getByRole('menuitem', {name: 'Filter by Status'}).click();
+  await saving(page, () => page.getByRole('menuitem', {name: 'Filter by Status'}).click());
   await expect(page.getByText('Status is not empty')).toBeVisible();
 
   // Both live on the view (schema), so a reload keeps them.
@@ -190,12 +195,12 @@ test('column header context menu: insert property left and right', {tag: ['@data
 
   // Insert right of Status → Name | Status | Property.
   await header.click({button: 'right'});
-  await page.getByRole('menuitem', {name: 'Insert right'}).click();
+  await saving(page, () => page.getByRole('menuitem', {name: 'Insert right'}).click());
   await expect(headings.nth(2)).toContainText('Property');
 
   // Insert left of Status → Name | Property | Status | Property.
   await header.click({button: 'right'});
-  await page.getByRole('menuitem', {name: 'Insert left'}).click();
+  await saving(page, () => page.getByRole('menuitem', {name: 'Insert left'}).click());
   await expect(headings.nth(1)).toContainText('Property');
   await expect(headings.nth(2)).toContainText('Status');
 
@@ -223,7 +228,7 @@ test('column header context menu: edit and delete property', {tag: ['@database']
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(name).toBeFocused();
   await name.fill('Stage');
-  await name.blur();
+  await saving(page, () => name.blur());
   await page.keyboard.press('Escape');
   await expect(page.getByRole('table').getByText('Stage', {exact: true})).toBeVisible();
 
@@ -234,7 +239,7 @@ test('column header context menu: edit and delete property', {tag: ['@database']
 
   // Delete property → the column is gone, and stays gone after a reload.
   await page.getByRole('table').getByText('Stage', {exact: true}).click({button: 'right'});
-  await page.getByRole('menuitem', {name: 'Delete property'}).click();
+  await saving(page, () => page.getByRole('menuitem', {name: 'Delete property'}).click());
   await expect(page.getByRole('table').getByText('Stage', {exact: true})).toHaveCount(0);
   await page.reload();
   await page.getByRole('button', {name: 'Add column'}).waitFor();
