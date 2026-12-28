@@ -61,6 +61,7 @@ import type {
   SuggestionUpdate,
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
+import {randomUUID} from './uuid.js';
 import type {
   LedgerAccount,
   LedgerAccountInput,
@@ -1374,7 +1375,7 @@ export class HttpDataClient implements DataClient {
     // makes the replay a no-op instead of minting a duplicate page. If the caller
     // already supplied an `idempotencyKey`, leave the create keyless — the server
     // dedupes the replay per-principal on that key instead.
-    const body: PageInput = input.idempotencyKey ? input : {...input, id: globalThis.crypto.randomUUID()};
+    const body: PageInput = input.idempotencyKey ? input : {...input, id: randomUUID()};
     return this.request<StoredPage>('POST', API.pages, body);
   }
 
@@ -1667,12 +1668,8 @@ export class HttpDataClient implements DataClient {
 
   async updateDatabase(id: string, patch: DatabaseUpdate): Promise<StoredDatabase> {
     if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && patch.expectedRev !== undefined) {
-      // A rebased edit is a new logical write. Fresh key per guarded PATCH,
-      // including on LAN origins where crypto.randomUUID isn't available.
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      bytes[6] = (bytes[6] & 15) | 64;
-      bytes[8] = (bytes[8] & 63) | 128;
-      const key = Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+      // A rebased edit is a new logical write. Fresh key per guarded PATCH.
+      const key = randomUUID();
       const res = await this.authFetch(this.baseUrl + API.database(id), {
         method: 'PATCH', headers: {'Content-Type': 'application/json', 'Idempotency-Key': key},
         body: JSON.stringify(patch), cache: 'no-store',

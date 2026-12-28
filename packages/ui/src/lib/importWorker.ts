@@ -13,6 +13,7 @@
  * as a friendly `{type:'error'}` — never an uncaught worker error that would
  * slip past the dialog's try/catch.
  */
+import '@book.dev/sdk/install-random-uuid'; // a worker has its own `crypto`
 import {runImportParse, type ImportParseRequest, type ImportParseResponse} from './importParseCore';
 
 /**

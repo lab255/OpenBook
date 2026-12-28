@@ -1,3 +1,4 @@
+import '@book.dev/sdk/install-random-uuid'; // first: later imports may already make ids
 import '@/styles/globals.css';
 import '@book.dev/ui/style.css';
 import '@book.dev/ui/app-font.css';
