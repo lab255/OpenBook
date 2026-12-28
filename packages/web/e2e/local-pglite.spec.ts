@@ -1,7 +1,9 @@
-import {test, expect} from '@playwright/test';
+import {test, expect, type Frame, type Page} from '@playwright/test';
 import {EMBEDDED_FIRST_SCREEN_MS, EMBEDDED_TEST_MS} from './first-screen';
 
 test.describe.configure({timeout: EMBEDDED_TEST_MS});
+// The usual trace comes from a retry, and the test with real tabs never retries.
+test.use({trace: 'retain-on-failure'});
 
 /**
  * The in-webview data layer (item 2): with NO server configured, the web app
@@ -42,6 +44,199 @@ test('web runs on in-webview PGlite: a page created with no server survives a re
   await expect(page.getByRole('button', {name: 'Page actions'})).toBeVisible();
 
   expect(errors).toEqual([]);
+});
+
+/**
+ * Several "tabs" as frames of one page. For the library a frame is a tab: it has
+ * its own locks, channels and database connection, and removing it ends them all
+ * at once. Unlike real tabs, frames also run in the single-process browser.
+ */
+async function openTabs(page: Page) {
+  await page.route('**/tabs', (route) => route.fulfill({contentType: 'text/html', body: '<body style="margin:0;display:flex"></body>'}));
+  await page.setViewportSize({width: 1800, height: 900});
+  await page.goto('/tabs');
+  return {
+    async open(name: string): Promise<Frame> {
+      await page.evaluate((id) => {
+        const frame = document.createElement('iframe');
+        frame.id = frame.name = id;
+        frame.style.cssText = 'border:0;width:50%;height:100vh';
+        document.body.append(frame);
+      }, name);
+      const tab = page.frame({name})!;
+      await tab.goto('/');
+      return tab;
+    },
+    close: (name: string) => page.evaluate((id) => document.getElementById(id)!.remove(), name),
+  };
+}
+
+const newPageIn = (tab: Frame) => tab.getByRole('button', {name: 'New page'}).first();
+
+async function type(tab: Frame, text: string) {
+  // "Saved" can still be there from the change before, so see this one start.
+  const started = tab.getByText('Saving…').waitFor();
+  await tab.page().keyboard.type(text);
+  await started;
+  // Right after the owning tab closed, this includes opening the library here.
+  await expect(tab.getByText('Saved')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+}
+
+// Two tabs on one browser library: both used to open the IndexedDB database and
+// overwrite each other's files, so one tab's pages vanished on the next load.
+test('two tabs share the in-browser library, and closing one loses nothing', {tag: ['@datalayer', '@p1']}, async ({page}) => {
+  // Three first screens: each tab's, and the one after the reload.
+  test.setTimeout(3 * EMBEDDED_FIRST_SCREEN_MS + 30_000);
+  const write = async (tab: Frame, text: string) => {
+    await newPageIn(tab).click();
+    await tab.locator('.obe-text').first().click();
+    await type(tab, text);
+  };
+  const tabs = await openTabs(page);
+  const first = await tabs.open('first');
+  await expect(newPageIn(first)).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  const second = await tabs.open('second');
+  await expect(newPageIn(second)).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+
+  await write(first, 'Written in the first tab');
+  const fromFirst = first.url();
+  await write(second, 'Written in the second tab');
+  // Each tab's sidebar lists the other tab's page without a reload.
+  await expect(first.getByRole('treeitem')).toHaveCount(2);
+  await expect(second.getByRole('treeitem')).toHaveCount(2);
+
+  // The first tab owns the database. Close it, and the second takes over.
+  await tabs.close('first');
+  await type(second, ', then alone');
+  await expect(second.getByText('Written in the second tab, then alone')).toBeVisible();
+
+  await second.goto(fromFirst);
+  await expect(second.getByText('Written in the first tab')).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  await expect(second.getByRole('treeitem')).toHaveCount(2);
+});
+
+// The same with two real tabs, which run in separate processes and close the way a
+// person closes them. The single-process browser can only hold one page.
+test.describe('real tabs', () => {
+  test.describe.configure({retries: 0}); // a second try could hide a lost change
+  test.skip(process.env.SINGLE_PROCESS === '1', 'needs two pages at once');
+
+  test('reloading and closing the tab that owns the library loses nothing', {tag: ['@datalayer', '@p1']}, async ({page: first, context}) => {
+    // Five first screens: two tabs, one reload of the owner, and two pages read back.
+    test.setTimeout(5 * EMBEDDED_FIRST_SCREEN_MS + 30_000);
+    const firstScreen = {timeout: EMBEDDED_FIRST_SCREEN_MS};
+    await first.goto('/');
+    await expect(newPageIn(first.mainFrame())).toBeVisible(firstScreen);
+    const second = await context.newPage();
+    await second.goto('/');
+    await expect(newPageIn(second.mainFrame())).toBeVisible(firstScreen);
+
+    // The first tab owns the library and stays in the background meanwhile.
+    await second.bringToFront();
+    await newPageIn(second.mainFrame()).click();
+    await second.locator('.obe-text').first().click();
+    await type(second.mainFrame(), 'Written through the first tab');
+    const one = second.url();
+
+    // Reload the owner at once: the second tab takes over, and the first joins it.
+    await first.reload();
+    await expect(first.getByRole('treeitem')).toHaveCount(1, firstScreen);
+    await type(second.mainFrame(), ', then as the owner');
+    await first.bringToFront();
+    await newPageIn(first.mainFrame()).click();
+    await first.locator('.obe-text').first().click();
+    await type(first.mainFrame(), 'Written through the second tab');
+    const two = first.url();
+    await expect(second.getByRole('treeitem')).toHaveCount(2);
+
+    // Close the owner straight after "Saved", and go on in the tab that is left.
+    await second.close();
+    await type(first.mainFrame(), ', then alone');
+
+    await first.goto(one);
+    await expect(first.getByText('Written through the first tab, then as the owner')).toBeVisible(firstScreen);
+    await expect(first.getByRole('treeitem')).toHaveCount(2);
+    await first.goto(two);
+    await expect(first.getByText('Written through the second tab, then alone')).toBeVisible(firstScreen);
+  });
+});
+
+// Two ways to lose changes that were already answered as saved: the tab goes away
+// before they reach IndexedDB, or a tab still on a release without the library
+// lock opens the same database next to it.
+test('a change is stored once it is answered, and an older release has to wait its turn', {tag: ['@datalayer', '@p1']}, async ({page}) => {
+  test.setTimeout(2 * EMBEDDED_FIRST_SCREEN_MS + 30_000);
+  const tabs = await openTabs(page);
+  await expect(newPageIn(await tabs.open('first'))).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+
+  // This page takes the part of a further tab, to act in the very moment of the answer.
+  const older = await page.evaluate(async () => {
+    const name = 'openbook:idb://openbook';
+    const line = new BroadcastChannel(`${name}:test`);
+    void navigator.locks.request(`${name}:test`, () => new Promise(() => {}));
+    const everyone = new BroadcastChannel(name);
+    let serial = 0;
+    const call = (method: string, ...args: unknown[]) => new Promise<{id: string; name: string}>((resolve, reject) => {
+      const id = ++serial;
+      line.addEventListener('message', ({data}) => {
+        if (data.id !== id) return;
+        if (data.type === 'result') resolve(data.value);
+        else reject(new Error(data.error.message));
+      });
+      line.postMessage({type: 'call', id, method, args});
+    });
+    const answered = new Promise((resolve) => line.addEventListener('message', resolve, {once: true}));
+    everyone.postMessage({type: 'hello', tab: 'test'});
+    await answered;
+    const host = await call('savePage', {name: 'Host', data: {}});
+    const database = await call('createDatabase', {pageId: host.id, name: 'Before', schema: {properties: []}});
+
+    // What PGlite does in an older release: open the database and ask nobody.
+    const request = indexedDB.open('/pglite/openbook', 21);
+    const opened = new Promise<IDBDatabase>((resolve) => { request.onsuccess = () => resolve(request.result); });
+    const early = await Promise.race([opened.then(() => true), new Promise((resolve) => setTimeout(resolve, 1_000, false))]);
+
+    await call('updateDatabase', database.id, {name: 'Renamed'});
+    document.getElementById('first')!.remove();
+    const connection = await opened;
+    const {version} = connection;
+    connection.close();
+    Object.assign(window, {call, everyone, line, databaseId: database.id});
+    return {early, version};
+  });
+  // The version is what keeps older tabs waiting. It must never really go up.
+  expect(older).toEqual({early: false, version: 21});
+
+  await expect(newPageIn(await tabs.open('second'))).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  expect(await page.evaluate(async () => {
+    const {call, everyone, line, databaseId} = window as unknown as {
+      call(method: string, id: string): Promise<{name: string}>; everyone: BroadcastChannel; line: BroadcastChannel; databaseId: string;
+    };
+    const answered = new Promise((resolve) => line.addEventListener('message', resolve, {once: true}));
+    everyone.postMessage({type: 'hello', tab: 'test'});
+    await answered;
+    return (await call('getDatabase', databaseId)).name;
+  })).toBe('Renamed');
+});
+
+// Plain http addresses have neither Web Locks nor `crypto.randomUUID`.
+test('without Web Locks one tab works as usual and the next one waits for it', {tag: ['@datalayer', '@p1']}, async ({page}) => {
+  test.setTimeout(2 * EMBEDDED_FIRST_SCREEN_MS + 30_000);
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Navigator.prototype, 'locks');
+    Reflect.deleteProperty(Crypto.prototype, 'randomUUID');
+  });
+  const tabs = await openTabs(page);
+  const first = await tabs.open('first');
+  await expect(newPageIn(first)).toBeVisible({timeout: EMBEDDED_FIRST_SCREEN_MS});
+  await newPageIn(first).click();
+  await expect(first.getByRole('treeitem')).toHaveCount(1);
+  await expect(first.locator('[data-library-notice]')).toHaveCount(0);
+
+  const second = await tabs.open('second');
+  await expect(second.locator('[data-library-notice]')).toContainText('open in another tab', {timeout: EMBEDDED_FIRST_SCREEN_MS});
+  await tabs.close('first');
+  await expect(second.getByRole('treeitem')).toHaveCount(1, {timeout: EMBEDDED_FIRST_SCREEN_MS});
 });
 
 // Epic 3.5 (OB search): content search must work on the in-webview PGlite build,

@@ -12,7 +12,7 @@ const normal = {
   ],
   collaboration: [
     'collabDeadlock.conformance', 'collabPersist.conformance',
-    'trashDominated', 'autoExpiry', 'migrations',
+    'trashDominated', 'autoExpiry', 'migrations', 'sharedLibrary',
   ],
   parity: ['projectionParity'], // 228s
   scale: ['trashBatchIdentity'],

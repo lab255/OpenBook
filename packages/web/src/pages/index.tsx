@@ -1,5 +1,5 @@
 import AppShell, {WorkspaceLoading} from '@/components/AppShell';
-import {useEffect, useMemo, useState} from 'react';
+import {lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {GetServerSideProps} from 'next';
 import Head from 'next/head';
 import {HttpDataClient, getServerUrlOverride, getServerTokenOverride, getIdentityCredential, onIdentityChange, onServerOverrideChange, type DataClient} from '@book.dev/sdk';
@@ -13,7 +13,10 @@ import {
   PublicDatabaseForm,
   type PlatformCapabilities,
 } from '@book.dev/ui';
+import type {LibraryProblem} from '@book.dev/server/browser';
 import SettingsDeepLink from '@/components/SettingsDeepLink';
+
+const LibraryNotice = lazy(() => import('@/components/LibraryNotice'));
 
 // By default the web app runs the data layer *in the browser* — embedded PGlite
 // on IndexedDB, durable across reloads — so app.book.pub needs no backend. A
@@ -32,15 +35,36 @@ const SAME_ORIGIN_UI = process.env.NEXT_PUBLIC_OPENBOOK_SAMEORIGIN === '1';
 
 // The embedded store is browser-only (PGlite WASM + IndexedDB). Open it lazily,
 // once per tab: a module-level promise means React StrictMode's double-mounted
-// effect (dev) can't open two PGlite instances against the same IndexedDB.
+// effect (dev) can't join the library twice. Between tabs, one owns the database
+// and the others work through it (`openBrowserLibrary`).
 let localClientPromise: Promise<DataClient> | null = null;
+let libraryProblem: LibraryProblem | null = null;
+let libraryNoticed = false; // the notice stays mounted from then on, to fade out
+const problemListeners = new Set<() => void>();
 function openLocalClient(): Promise<DataClient> {
   if (!localClientPromise) {
-    localClientPromise = import('@book.dev/server/browser').then(({createLocalDataClient}) =>
-      createLocalDataClient(),
-    );
+    localClientPromise = Promise.all([import('@book.dev/server/browser'), import('@/components/libraryCopy')])
+      .then(([{openBrowserLibrary}, {libraryMessages}]) => {
+        return openBrowserLibrary({
+          messages: libraryMessages,
+          onProblem(problem) {
+            libraryProblem = problem;
+            libraryNoticed ||= !!problem;
+            problemListeners.forEach((notify) => notify());
+          },
+        }).client;
+      });
   }
   return localClientPromise;
+}
+
+function subscribeLibraryProblem(notify: () => void): () => void {
+  problemListeners.add(notify);
+  return () => void problemListeners.delete(notify);
+}
+
+function useLibraryProblem(): LibraryProblem | null {
+  return useSyncExternalStore(subscribeLibraryProblem, () => libraryProblem, () => null);
 }
 
 function useWebClient(forwardedPrefix: string | null): {client: DataClient | null; browserLocal: boolean; connKey: string} {
@@ -293,6 +317,7 @@ export const getServerSideProps = SAME_ORIGIN_UI ? undefined : forwardedPrefixGs
 
 function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<HomeProps> = {}) {
   const {client, browserLocal, connKey} = useWebClient(forwardedPrefix);
+  const problem = useLibraryProblem();
   const shellPreview = useDesktopShellPreview();
   const updatesPreview = useUpdatesPreview();
   // Tell the UI when the workspace is the in-browser store (nothing outside this
@@ -336,7 +361,12 @@ function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<H
               </DefaultLayout>
             </NavigationProvider>
           </DataProvider>
-        ) : <WorkspaceLoading />}
+        ) : !problem && <WorkspaceLoading />}
+        {libraryNoticed && (!client || browserLocal) && (
+          <Suspense fallback={null}>
+            <LibraryNotice problem={problem} mounted={!!client} />
+          </Suspense>
+        )}
       </PlatformCapabilitiesProvider>
     </>
   );

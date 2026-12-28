@@ -216,7 +216,7 @@ importers:
         specifier: workspace:*
         version: link:../sdk
       '@electric-sql/pglite':
-        specifier: ^0.4.6
+        specifier: 0.4.6
         version: 0.4.6
       '@hono/node-server':
         specifier: ^2.0.4
