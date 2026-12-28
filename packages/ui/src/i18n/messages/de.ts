@@ -2411,7 +2411,9 @@ export const de: PartialMessages = {
     resetPrefsHint: 'Standard-Darstellung, -Sprache und -Layout auf diesem Gerät wiederherstellen. Deine Seiten und Bibliotheken bleiben erhalten.',
     resetPrefsButton: 'Zurücksetzen',
     resetConfirmTitle: 'Einstellungen & Layout zurücksetzen?',
-    resetConfirmBody: 'Dies löscht Darstellungs-, Sprach- und Layout-Einstellungen auf diesem Gerät und lädt neu. Deine Seiten und Bibliotheken sind nicht betroffen.',
+    resetConfirmBody: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Dies löscht Darstellungs-, Sprach- und Layout-Einstellungen auf diesem Gerät und lädt neu. Deine Seiten und Bibliotheken sind nicht betroffen.'
+      : 'Dies löscht Darstellungs-, Sprach- und Layout-Einstellungen auf diesem Gerät sowie nicht gesendete Kommentare und lädt neu. Deine Seiten und Bibliotheken sind nicht betroffen.',
     resetConfirmButton: 'Zurücksetzen',
   },
   profile: {

@@ -463,6 +463,20 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     await waitFor(() => expect(decodeIdentity(getIdentityCredential().jws!)?.claims.email).toBe('work@corp.example'));
   });
 
+  it('signing out removes the comments that person has not sent, and nobody else’s', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const work = result.current.activeAccountId!;
+    await addAccount(result, 'tok-personal');
+    const personal = result.current.activeAccountId!;
+    const draft = (person: string) => `openbook.commentDraft.${person}.local.p.b`;
+    for (const person of [work, personal, 'guest']) localStorage.setItem(draft(person), '[{"t":"private"}]');
+
+    act(() => result.current.signOut());
+    await waitFor(() => expect(result.current.activeAccountId).toBe(work));
+    expect([work, personal, 'guest'].map((person) => localStorage.getItem(draft(person)) !== null)).toEqual([true, false, false]);
+  });
+
   it('signing out the only account goes fully disconnected and clears identity (single-account back-compat)', async () => {
     const {result} = renderAccount();
     await addAccount(result, 'tok-work');

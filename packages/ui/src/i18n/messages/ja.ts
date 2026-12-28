@@ -2410,7 +2410,9 @@ export const ja: PartialMessages = {
     resetPrefsHint: 'このデバイスの外観・言語・レイアウトを既定に戻します。ページとライブラリは保持されます。',
     resetPrefsButton: 'リセット',
     resetConfirmTitle: '設定とレイアウトをリセットしますか？',
-    resetConfirmBody: 'このデバイスの外観・言語・レイアウト設定を消去して再読み込みします。ページとライブラリには影響しません。',
+    resetConfirmBody: __OB_SAFE_EXPORT_VIEWER__
+      ? 'このデバイスの外観・言語・レイアウト設定を消去して再読み込みします。ページとライブラリには影響しません。'
+      : 'このデバイスの外観・言語・レイアウト設定と未送信のコメントを消去して再読み込みします。ページとライブラリには影響しません。',
     resetConfirmButton: 'リセット',
   },
   profile: {

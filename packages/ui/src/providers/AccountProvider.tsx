@@ -13,6 +13,7 @@ import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabi
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
+import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
 
 /**
@@ -922,6 +923,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         /* best-effort */
       }
       tokensRef.current.delete(id);
+      if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
       const remaining = indexRef.current.filter((r) => r.id !== id);
       commitIndex(remaining);
       if (!wasActive) return; // a dormant account — active is untouched

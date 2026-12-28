@@ -1,8 +1,9 @@
 import {useCallback} from 'react';
 import {Select} from '@/components/ui/select';
 import {Button} from '@/components/ui/button';
-import {useConfirm, usePreferences, useTranslation} from '@/providers';
+import {useConfirm, useOptionalAccount, usePreferences, useTranslation} from '@/providers';
 import {SettingsScreen, SettingsSection, SettingsToggle} from '@/components/settings/primitives';
+import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {SETTINGS_SECTION_GENERAL_BEHAVIOR} from '@/lib/settingsIndex';
 import {UpdatesSection} from '@/components/settings/UpdatesSection';
@@ -20,6 +21,7 @@ export default function GeneralSettings() {
   const {preferences, update} = usePreferences();
   const confirm = useConfirm();
   const reload = useReloadAfterSaving();
+  const person = useOptionalAccount()?.activeAccountId ?? null;
 
   const resetPreferences = useCallback(async () => {
     const ok = await confirm({
@@ -35,8 +37,9 @@ export default function GeneralSettings() {
       } catch {
         // ignore (private mode)
       }
+      clearCommentDrafts(person);
     });
-  }, [confirm, reload, t]);
+  }, [confirm, person, reload, t]);
 
   return (
     <SettingsScreen title={t('general.title')} description={t('general.description')} scope="device">
