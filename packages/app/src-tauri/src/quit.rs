@@ -187,6 +187,8 @@ pub struct Quit {
     rounds: Mutex<Rounds>,
     /// A round brought the app back and waits for the person.
     question: AtomicBool,
+    /// The person opened the app again while it was on its way out.
+    reopen: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -210,6 +212,7 @@ impl Quit {
     fn end(&self) {
         lock(&self.rounds).current = None;
         self.question.store(false, Ordering::SeqCst);
+        self.reopen.store(false, Ordering::SeqCst);
     }
 
     fn reply(&self, round: u32, window: &str, reply: Reply) {
@@ -224,6 +227,19 @@ impl Quit {
     #[cfg(target_os = "macos")]
     pub fn has_question(&self) -> bool {
         self.question.load(Ordering::SeqCst)
+    }
+
+    /// The app was opened again. `true` if it is leaving: it then starts once more afterwards,
+    /// and this copy must not show itself.
+    pub fn opened_again(&self) -> bool {
+        let leaving =
+            lock(&self.rounds).current.is_some() && !self.question.load(Ordering::SeqCst);
+        self.reopen.store(leaving, Ordering::SeqCst);
+        leaving
+    }
+
+    pub fn starts_again(&self) -> bool {
+        self.reopen.load(Ordering::SeqCst)
     }
 
     /// The window closed, or its page is being replaced.
@@ -531,7 +547,9 @@ mod tests {
         let quit = Quit::default();
         let (first, _events) = quit.begin().unwrap();
         assert!(quit.begin().is_none(), "one round at a time");
+        assert!(quit.opened_again() && quit.starts_again(), "opened while leaving");
         quit.end();
+        assert!(!quit.opened_again() && !quit.starts_again());
         let (_, events) = quit.begin().unwrap();
         quit.reply(first, "main", Reply::Saved);
         assert!(events.try_recv().is_err());

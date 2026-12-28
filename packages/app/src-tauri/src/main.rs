@@ -1095,6 +1095,9 @@ fn main() {
         // Single-instance guard (registered first): a second launch focuses the
         // running window instead of starting a competing PGlite owner.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if app.state::<quit::Quit>().opened_again() {
+                return;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -1264,6 +1267,11 @@ fn main() {
                 api.prevent_exit();
                 leave(app_handle, quit::Intent::Quit);
             }
+            // Opened from the Dock or Finder while running.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                app_handle.state::<quit::Quit>().opened_again();
+            }
             // Final backstop as the loop tears down: stop the sidecar so it isn't
             // orphaned (an orphan keeps the PGlite/mirror lock and blocks the next
             // launch). Idempotent — after a completed drain the child is already
@@ -1318,9 +1326,10 @@ fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
     if terminate::answer(app, true) {
         return; // AppKit ends the app, and the Mac goes on logging out.
     }
-    match intent {
-        quit::Intent::Restart => app.request_restart(),
-        _ => app.exit(0),
+    if intent == quit::Intent::Restart || app.state::<quit::Quit>().starts_again() {
+        app.request_restart();
+    } else {
+        app.exit(0);
     }
 }
 

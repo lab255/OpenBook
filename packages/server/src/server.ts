@@ -16,7 +16,8 @@ import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
 import {isLoopbackHostname} from './hostGuard';
 import {readFileSync, writeFileSync, rmSync, unlinkSync, mkdirSync} from 'node:fs';
-import {createServer} from 'node:http';
+import {createServer, type IncomingMessage, type Server} from 'node:http';
+import type {Socket} from 'node:net';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import os from 'node:os';
@@ -291,6 +292,30 @@ function resolveViewerRuntime(): string | null {
     }
   }
   return null;
+}
+
+/** What an ordinary request may still take once the server is asked to stop. */
+const LAST_REQUESTS_MS = 3000;
+
+/**
+ * Stops a listener. Requests that are being answered may finish. Live streams have no end of
+ * their own, and the desktop app holds one for as long as it runs, so they are cut off here:
+ * waiting for them would keep the database from ever being closed properly.
+ */
+function closerFor(server: Server): () => Promise<void> {
+  const live = new Set<Socket>();
+  server.on('request', ({method, headers, socket}: IncomingMessage) => {
+    if (method !== 'GET' || !headers.accept?.includes('text/event-stream') || live.has(socket)) return;
+    live.add(socket);
+    socket.once('close', () => live.delete(socket));
+  });
+  return () => new Promise((resolve) => {
+    const late = setTimeout(() => server.closeAllConnections(), LAST_REQUESTS_MS);
+    // `close` only drops connections that are idle now, not those that become idle later.
+    const idle = setInterval(() => server.closeIdleConnections(), 50);
+    server.close(() => { clearTimeout(late); clearInterval(idle); resolve(); });
+    for (const socket of live) socket.destroy();
+  });
 }
 
 /**
@@ -608,7 +633,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       udsServer.once('error', reject);
       udsServer.listen({path: socketPath}, () => resolve());
     });
-    closers.push(() => new Promise<void>((r) => udsServer.close(() => r())));
+    closers.push(closerFor(udsServer));
     url = `unix:${socketPath}`;
     address = socketPath;
   }
@@ -622,7 +647,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const info = await new Promise<{port: number}>((resolve) => {
       tcpServer = serve({fetch: app.fetch, hostname: host, port}, (addr) => resolve(addr));
     });
-    closers.push(() => new Promise<void>((r) => tcpServer.close(() => r())));
+    closers.push(closerFor(tcpServer as Server));
     boundPort = info.port;
     const clientHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
     url = `http://${clientHost}:${info.port}`;

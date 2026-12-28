@@ -1,3 +1,4 @@
+import {request} from 'node:http';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -158,4 +159,34 @@ describe('STAB-7 — uiDir and accessToken cannot combine', () => {
     expect(() => createApp(store, undefined, new PageHub(), {uiDir})).not.toThrow();
     expect(() => createApp(store, undefined, new PageHub(), {accessToken: 'sekret'})).not.toThrow();
   });
+});
+
+it('stops promptly under a live stream, after the last request, and starts again', async () => {
+  server = await startServer({dataDir, host: '127.0.0.1', port: 0});
+  const live = await fetch(`${server.url}/api/live`, {headers: {accept: 'text/event-stream'}});
+  const reader = live.body!.getReader();
+  await reader.read();
+
+  // A save that is still arriving when the server is asked to stop.
+  const body = JSON.stringify({name: 'Last words', data: {editorjs: {blocks: []}, values: [], names: []}});
+  const last = request(`${server.url}/api/pages`, {method: 'POST', headers: {'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-openbook-client': '1'}});
+  const answered = new Promise<number | undefined>((resolve, reject) => {
+    last.on('response', (res) => { res.resume(); resolve(res.statusCode); });
+    last.on('error', reject);
+  });
+  last.write(body.slice(0, 20));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  const started = Date.now();
+  const closed = server.close();
+  const ended = (async () => { for (;;) if ((await reader.read()).done) return; })().catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  last.end(body.slice(20));
+  expect(await answered).toBe(201);
+  await Promise.all([closed, ended]);
+  expect(Date.now() - started).toBeLessThan(2000);
+
+  server = await startServer({dataDir, host: '127.0.0.1', port: 0});
+  const pages = await (await fetch(`${server.url}/api/pages`)).json() as {name: string}[];
+  expect(pages.map((page) => page.name)).toContain('Last words');
 });
