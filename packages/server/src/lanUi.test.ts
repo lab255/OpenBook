@@ -1,9 +1,9 @@
-import {request} from 'node:http';
+import {createServer, get, request} from 'node:http';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {startServer, type RunningServer} from './server';
+import {listeners, startServer, type RunningServer} from './server';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 import {PageHub} from './hub';
@@ -189,4 +189,22 @@ it('stops promptly under a live stream, after the last request, and starts again
   server = await startServer({dataDir, host: '127.0.0.1', port: 0});
   const pages = await (await fetch(`${server.url}/api/pages`)).json() as {name: string}[];
   expect(pages.map((page) => page.name)).toContain('Last words');
+});
+
+it('gives stuck requests one limit together, not one per address', async () => {
+  const listening = listeners(300);
+  const cutOff: Promise<unknown>[] = [];
+  for (let i = 0; i < 2; i++) {
+    const stuck = createServer(() => undefined);
+    listening.add(stuck);
+    await new Promise<void>((resolve) => stuck.listen(0, '127.0.0.1', resolve));
+    const reached = new Promise((resolve) => stuck.once('request', resolve));
+    cutOff.push(new Promise((resolve) => get({port: (stuck.address() as {port: number}).port, host: '127.0.0.1'}).on('error', resolve)));
+    await reached;
+  }
+  const started = Date.now();
+  await listening.close();
+  expect(Date.now() - started).toBeGreaterThanOrEqual(290);
+  expect(Date.now() - started).toBeLessThan(550);
+  await Promise.all(cutOff);
 });

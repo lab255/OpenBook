@@ -298,24 +298,35 @@ function resolveViewerRuntime(): string | null {
 const LAST_REQUESTS_MS = 3000;
 
 /**
- * Stops a listener. Requests that are being answered may finish. Live streams have no end of
- * their own, and the desktop app holds one for as long as it runs, so they are cut off here:
- * waiting for them would keep the database from ever being closed properly.
+ * The addresses the server listens on, stopped together. Requests that are being answered may
+ * finish within `limitMs`. Live streams have no end of their own, and the desktop app holds
+ * one for as long as it runs, so they are cut off at once: waiting for them would keep the
+ * database from ever being closed properly.
  */
-function closerFor(server: Server): () => Promise<void> {
+export function listeners(limitMs = LAST_REQUESTS_MS): {add(server: Server): void; close(): Promise<void>} {
+  const servers: Server[] = [];
   const live = new Set<Socket>();
-  server.on('request', ({method, headers, socket}: IncomingMessage) => {
-    if (method !== 'GET' || !headers.accept?.includes('text/event-stream') || live.has(socket)) return;
-    live.add(socket);
-    socket.once('close', () => live.delete(socket));
-  });
-  return () => new Promise((resolve) => {
-    const late = setTimeout(() => server.closeAllConnections(), LAST_REQUESTS_MS);
+  const stop = (server: Server) => new Promise<void>((resolve) => {
+    const late = setTimeout(() => server.closeAllConnections(), limitMs);
     // `close` only drops connections that are idle now, not those that become idle later.
     const idle = setInterval(() => server.closeIdleConnections(), 50);
     server.close(() => { clearTimeout(late); clearInterval(idle); resolve(); });
-    for (const socket of live) socket.destroy();
   });
+  return {
+    add(server) {
+      servers.push(server);
+      server.on('request', ({method, headers, socket}: IncomingMessage) => {
+        if (method !== 'GET' || !headers.accept?.includes('text/event-stream') || live.has(socket)) return;
+        live.add(socket);
+        socket.once('close', () => live.delete(socket));
+      });
+    },
+    async close() {
+      const stopped = servers.map(stop);
+      for (const socket of live) socket.destroy();
+      await Promise.all(stopped);
+    },
+  };
 }
 
 /**
@@ -615,7 +626,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // default), a TCP port (headless, or the LAN bind added when publishing), or
   // both at once — the request handler is identical on every listener.
   const listener = getRequestListener(app.fetch);
-  const closers: Array<() => Promise<void>> = [];
+  const listening = listeners();
   let url = '';
   let address = '';
   let boundPort: number | null = null;
@@ -633,7 +644,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       udsServer.once('error', reject);
       udsServer.listen({path: socketPath}, () => resolve());
     });
-    closers.push(closerFor(udsServer));
+    listening.add(udsServer);
     url = `unix:${socketPath}`;
     address = socketPath;
   }
@@ -647,7 +658,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const info = await new Promise<{port: number}>((resolve) => {
       tcpServer = serve({fetch: app.fetch, hostname: host, port}, (addr) => resolve(addr));
     });
-    closers.push(closerFor(tcpServer as Server));
+    listening.add(tcpServer as Server);
     boundPort = info.port;
     const clientHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
     url = `http://${clientHost}:${info.port}`;
@@ -742,7 +753,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     await ledgerAutoExport.flush();
     // Stop accepting requests on every listener first, so no new writes arrive
     // mid-shutdown.
-    for (const closeListener of closers) await closeListener();
+    await listening.close();
     // Timer cancellation does not stop an in-flight backup. Drain it while
     // its database is still open, before shutdown returns to directory cleanup.
     await backups.flush();
