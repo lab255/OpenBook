@@ -1,3 +1,15 @@
+## 4.6.1 (2026-12-28)
+
+### 🩹 Fixes
+
+- **web:** create pages and keep text apart over plain http ([#544](https://github.com/lab255/OpenBook/pull/544))
+- **web:** keep your work when OpenBook is open in two browser tabs ([#543](https://github.com/lab255/OpenBook/pull/543))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.6.0 (2026-12-27)
 
 ### 🚀 Features
