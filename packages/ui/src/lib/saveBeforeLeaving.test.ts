@@ -1,8 +1,12 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 import {HttpDataClient} from '@book.dev/sdk';
 import {registerPageDocActions} from './pageDocActions';
-import {registerPageSaver, setPageSaveStatus} from './pageSaveStatus';
+import {saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
+import {registerPageSaver} from './pageSaveStatus';
 import {saveBeforeLeaving, type LeaveState} from './saveBeforeLeaving';
+
+const recording = vi.hoisted(() => ({stop: vi.fn(), storing: false}));
+vi.mock('@/blockeditor/meetingSessions', () => ({stopAllMeetingSessions: recording.stop, meetingSessionsStoring: () => recording.storing}));
 
 const undo: Array<() => void> = [];
 beforeEach(() => { vi.useFakeTimers(); });
@@ -86,12 +90,76 @@ test('a save that never answers can’t hold it past the limit', async () => {
   expect(ms).toBeLessThan(3000);
 });
 
-test('waits for a column change between two of its requests', async () => {
-  undo.push(() => setPageSaveStatus('p', null, 'schema:d'));
-  setPageSaveStatus('p', 'saving', 'schema:d');
-  setTimeout(() => setPageSaveStatus('p', 'saved', 'schema:d'), 700);
+/** Renames a column as leaving its field does, against a server with these answers in turn. */
+function renameColumn(...answers: Array<() => Response>) {
+  const field = document.body.appendChild(document.createElement('input'));
+  const schema = {properties: [{id: 'c', name: 'Old', type: 'text' as const}], views: []};
+  const stored = {id: 'd', pageId: 'p', name: 'T', schema, rev: 1};
+  const db = client(async (_url, init) => {
+    if (init?.method === 'PATCH') { await after(300); return answers.shift()!(); }
+    return Response.json(stored);
+  });
+  field.onblur = () => { void saveDatabaseSchema(db, stored as never, {...schema, properties: [{...schema.properties[0], name: 'New'}]}).catch(() => {}); };
+  field.focus();
+  return stored;
+}
+
+test('a column change counts by how it ends, not by its first try', async () => {
+  const again = renameColumn(
+    () => Response.json({error: 'changed', code: 'rev-conflict', entity: {kind: 'database', id: 'd'}, current: {...again, rev: 2}}, {status: 409}),
+    () => Response.json({...again, rev: 3}),
+  );
+  expect(await leave()).toMatchObject({answer: 'saved'});
+
+  renameColumn(() => new Response('{}', {status: 500}));
+  expect(await leave()).toMatchObject({answer: 'failed'});
+});
+
+test('a change that fails at once is still noticed', async () => {
+  const away = client(() => Promise.reject(new TypeError('Failed to fetch')));
+  const changes = [
+    () => saveDatabaseSchema(away, {id: 'd', schema: {properties: [], views: []}} as never, 'New name'),
+    () => away.updateRow('d', 'r', {properties: {n: 1}}),
+  ];
+  for (const change of changes) {
+    const field = document.body.appendChild(document.createElement('input'));
+    field.onblur = () => { void change().catch(() => {}); };
+    field.focus();
+    expect(await leave()).toMatchObject({answer: 'failed'});
+  }
+});
+
+test('a page save that is refused and tried again is no failure', async () => {
+  const db = client(async () => new Response('{}', {status: log.length < 2 ? 503 : 200}));
+  const log: string[] = [];
+  let unsaved = true;
+  undo.push(registerPageSaver('a', {
+    resume() {}, hasUnsavedEdits: () => unsaved,
+    async flush() { log.push('try'); await db.renamePage('a', 'Name'); unsaved = false; },
+  }));
+  expect(await leave()).toMatchObject({answer: 'saved'});
+  expect(log).toHaveLength(2);
+});
+
+test('stops recordings and waits until their sound is stored', async () => {
+  recording.stop.mockImplementation(() => { recording.storing = true; setTimeout(() => { recording.storing = false; }, 700); });
   const {answer, ms} = await leave();
   expect(answer).toBe('saved'); expect(ms).toBeGreaterThanOrEqual(700);
+  recording.stop.mockImplementation(() => { recording.storing = true; });
+  expect(await leave()).toMatchObject({answer: 'failed'});
+  recording.stop.mockReset(); recording.storing = false;
+});
+
+test('a conflict that shows up during the save goes back to the person at once', async () => {
+  undo.push(registerPageSaver('a', {
+    resume() {}, hasUnsavedEdits: () => true,
+    async flush() {
+      await after(50);
+      undo.push(registerPageDocActions('a', {exportKinds: [], runExport() {}, conflict: {exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => true}}));
+    },
+  }));
+  const {answer, ms} = await leave();
+  expect(answer).toBe('failed'); expect(ms).toBeLessThan(500);
 });
 
 test('a conflict asks once, however often the host does, and then that page is left alone', async () => {
@@ -113,4 +181,15 @@ test('a conflict asks once, however often the host does, and then that page is l
     if (!leaving) expect(log).toEqual([]);
   }
   expect(log).not.toContain('conflicted');
+
+  // Asked a second time in the same round, only something new is a question.
+  const given = new Set<string>();
+  confirmLeave.mockImplementation(async () => true);
+  confirmLeave.mockClear();
+  for (let i = 0; i < 2; i++) {
+    const done = saveBeforeLeaving(undefined, given);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await done).toBe('saved');
+  }
+  expect(confirmLeave).toHaveBeenCalledTimes(1);
 });

@@ -103,6 +103,16 @@ type SchemaClient = Pick<DataClient, 'getDatabase' | 'updateDatabase'>;
 // Serialize read/modify/write across mounted copies without coupling workspaces.
 const pending = new WeakMap<SchemaClient, Map<string, Promise<StoredDatabase>>>();
 
+// One save is several requests, and an answer that asks for another try is no failure. So
+// leaving the app goes by how the save as a whole ends.
+const running: string[] = [];
+let failed = 0;
+export const schemaSaves = {
+  running: (id?: string): boolean => id === undefined ? running.length > 0 : running.includes(id),
+  /** How many have failed since the app started. */
+  failed: (): number => failed,
+};
+
 const listeners = new WeakMap<SchemaClient, Set<(database: StoredDatabase | null, id: string) => void>>();
 
 export function subscribeSchema(client: DataClient, receive: (database: StoredDatabase | null, id: string) => void) {
@@ -230,16 +240,19 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
   };
   const task = previous ? previous.then(run, () => run()) : run();
   queue.set(id, task);
+  running.push(id);
   try {
     const updated = await task;
     // A later optimistic edit must not be rolled back by an earlier response.
     if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(updated, id));
     return updated;
   } catch (error) {
+    failed++;
     if (unverified) throw new UnverifiedSchemaSaveError('Could not verify database save');
     if (queue.get(id) === task) listeners.get(client)?.forEach((receive) => receive(rollback ?? null, id));
     throw error;
   } finally {
+    running.splice(running.indexOf(id), 1);
     if (queue.get(id) === task) queue.delete(id);
   }
 }

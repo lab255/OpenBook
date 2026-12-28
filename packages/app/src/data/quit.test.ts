@@ -4,7 +4,7 @@ import {clearMocks, mockIPC, mockWindows} from '@tauri-apps/api/mocks';
 import {readyToQuit} from './quit';
 
 vi.mock('@book.dev/ui', () => ({
-  saveBeforeLeaving: async (report: (state: string) => void) => { report('saving'); report('saved'); },
+  saveBeforeLeaving: async (report: (state: string) => void, given: Set<string>) => { report('saving'); given.add('p'); report(`saved ${given.size}`); },
 }));
 afterEach(() => { clearMocks(); vi.unstubAllGlobals(); });
 
@@ -24,6 +24,6 @@ it('answers the host once per question, in the current language', async () => {
   await emit('save-before-quit', {round: 7});
   await vi.waitFor(() => expect(calls).toEqual([
     ['quit_reply', {round: 7, state: 'saving'}],
-    ['quit_reply', {round: 7, state: 'saved'}],
+    ['quit_reply', {round: 7, state: 'saved 1'}],
   ]));
 });

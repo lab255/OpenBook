@@ -44,73 +44,121 @@ enum Event {
 
 /// What a round does to the world, so that tests can stand in for it.
 trait Host {
+    /// The windows that can save, as of now.
+    fn windows(&self) -> BTreeSet<String>;
     fn ask(&self, window: &str);
     fn hide(&self);
-    /// Brings the app back, or to the front, for a question.
-    fn show(&self);
+    /// Brings the app back, or to the front, with the window that has the question.
+    fn show(&self, window: &str);
     /// Blocks until the person chooses. `true` leaves without the unsaved work.
     fn leave_anyway(&self) -> bool;
 }
 
-/// Runs one round and says whether to leave. Always ends within `limit`, except while a
-/// question is on screen.
+/// How asking all windows once went.
+enum Pass {
+    Stay,
+    /// Everyone is done. `asked`: someone answered a question in the meantime.
+    Done { failed: BTreeSet<String>, asked: bool },
+}
+
+/// Runs one round and says whether to leave. While a question is on screen, the person can go
+/// on working in the other windows, so after every answer all windows are asked again. That
+/// ends: a page asks about the same thing only once per round, and a window that couldn't
+/// save is given up on after the person has said so. Without a question it takes at most
+/// `limit`.
 fn save_first(
-    windows: BTreeSet<String>,
     events: &Receiver<Event>,
     host: &impl Host,
     limit: Duration,
     hide_after: Duration,
 ) -> bool {
+    let mut hidden = false;
+    let mut given_up = BTreeSet::new();
+    loop {
+        let windows = host.windows().difference(&given_up).cloned().collect();
+        match ask_all(windows, events, host, limit, hide_after, &mut hidden) {
+            Pass::Stay => return false,
+            Pass::Done { failed, .. } if !failed.is_empty() && given_up.is_empty() => {
+                host.show(failed.first().map_or("", String::as_str));
+                if !host.leave_anyway() {
+                    return false;
+                }
+                host.hide();
+                hidden = true;
+                given_up = failed;
+            }
+            Pass::Done { asked: true, failed } => given_up.extend(failed),
+            Pass::Done { .. } => return true,
+        }
+    }
+}
+
+/// Asks every window to save, and waits for them.
+fn ask_all(
+    windows: BTreeSet<String>,
+    events: &Receiver<Event>,
+    host: &impl Host,
+    limit: Duration,
+    hide_after: Duration,
+    hidden: &mut bool,
+) -> Pass {
     let mut open: BTreeMap<String, Option<Reply>> =
         windows.into_iter().map(|window| (window, None)).collect();
     for window in open.keys() {
         host.ask(window);
     }
     let mut started = Instant::now();
-    let mut hidden = false;
-    let mut failed = false;
+    let mut failed = BTreeSet::new();
+    let mut asked = false;
     while !open.is_empty() {
         let asking = open.values().any(|reply| *reply == Some(Reply::Asking));
         let answered = open.values().all(Option::is_some);
-        if !hidden && !asking && (answered || started.elapsed() >= hide_after) {
+        if !*hidden && !asking && (answered || started.elapsed() >= hide_after) {
             host.hide();
-            hidden = true;
+            *hidden = true;
         }
         let event = if asking {
             events.recv().map_err(|_| RecvTimeoutError::Disconnected)
         } else {
-            let next = if hidden { limit } else { hide_after };
+            let next = if *hidden { limit } else { hide_after };
             events.recv_timeout(next.saturating_sub(started.elapsed()))
         };
         match event {
-            Ok(Event::Reply(window, reply)) => match (reply, open.get(&window).copied()) {
-                (_, None) => {}
-                (Reply::Stay, _) => {
-                    if hidden {
-                        host.show();
+            Ok(Event::Reply(window, reply)) => {
+                let Some(before) = open.get(&window).copied() else { continue };
+                if reply == Reply::Stay {
+                    if *hidden {
+                        host.show(&window);
                     }
-                    return false;
+                    return Pass::Stay;
                 }
-                (Reply::Asking, _) => {
-                    host.show(); // Also if the page was slow and the windows are gone.
-                    hidden = false;
+                if reply == Reply::Asking {
+                    host.show(&window); // Also if the page was slow and the windows are gone.
+                    *hidden = false;
+                    asked = true;
                     open.insert(window, Some(reply));
+                    continue;
                 }
-                (Reply::Saved, _) => {
-                    open.remove(&window);
+                if before == Some(Reply::Asking) {
+                    started = Instant::now(); // The save starts after the question.
                 }
-                (Reply::Failed, _) => {
-                    // Let the others finish before asking.
-                    failed = true;
-                    open.remove(&window);
-                }
-                (reply, Some(before)) => {
-                    if before == Some(Reply::Asking) {
-                        started = Instant::now(); // The save starts after the question.
+                match reply {
+                    Reply::Saved => drop(open.remove(&window)),
+                    Reply::Failed => {
+                        // Let the others finish before asking.
+                        open.remove(&window);
+                        failed.insert(window);
                     }
-                    open.insert(window, Some(reply));
+                    _ => drop(open.insert(window, Some(reply))),
                 }
-            },
+                if before == Some(Reply::Asking) {
+                    // Another window may have its question behind this one.
+                    let next = open.iter().find(|(_, reply)| **reply == Some(Reply::Asking));
+                    if let Some((next, _)) = next {
+                        host.show(next);
+                    }
+                }
+            }
             Ok(Event::Gone(window)) => {
                 open.remove(&window);
             }
@@ -127,21 +175,15 @@ fn save_first(
             Ok(Event::Again) => {}
             Err(RecvTimeoutError::Timeout) if started.elapsed() < limit => {}
             Err(_) => {
-                failed = true;
-                break;
+                failed.extend(std::mem::take(&mut open).into_keys());
             }
         }
     }
-    if failed {
-        host.show();
-        if !host.leave_anyway() {
-            return false;
-        }
+    if failed.is_empty() && !*hidden && !asked {
         host.hide();
-    } else if !hidden {
-        host.hide();
+        *hidden = true;
     }
-    true
+    Pass::Done { failed, asked }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,6 +333,15 @@ struct Desktop {
 }
 
 impl Host for Desktop {
+    fn windows(&self) -> BTreeSet<String> {
+        let ready = lock(&self.app.state::<Quit>().ready).clone();
+        ready
+            .into_iter()
+            .filter(|ready| self.window.as_ref().map_or(true, |window| window.label() == ready))
+            .filter(|ready| self.app.get_webview_window(ready).is_some())
+            .collect()
+    }
+
     fn ask(&self, window: &str) {
         let _ = self.app.emit_to(window, "save-before-quit", Ask { round: self.round });
     }
@@ -314,23 +365,22 @@ impl Host for Desktop {
         }
     }
 
-    fn show(&self) {
+    fn show(&self, window: &str) {
         self.app.state::<Quit>().set_question(self.round, true);
-        if let Some(window) = &self.window {
+        if self.window.is_none() {
+            #[cfg(target_os = "macos")]
+            {
+                // Nobody can answer while the Mac waits for us, so stop logging out first.
+                crate::terminate::answer(&self.app, false);
+                let _ = self.app.show();
+            }
+            for window in lock(&self.hid).drain(..) {
+                let _ = window.show();
+            }
+        }
+        if let Some(window) = self.app.get_webview_window(window) {
             let _ = window.show();
-            let _ = window.set_focus();
-            return;
-        }
-        #[cfg(target_os = "macos")]
-        {
-            // Nobody can answer while the Mac waits for us, so stop logging out first.
-            crate::terminate::answer(&self.app, false);
-            let _ = self.app.show();
-        }
-        for window in lock(&self.hid).drain(..) {
-            let _ = window.show();
-        }
-        if let Some(window) = self.app.get_webview_window("main") {
+            let _ = window.unminimize();
             let _ = window.set_focus();
         }
     }
@@ -376,15 +426,9 @@ pub fn request(
     let Some((round, events)) = quit.begin(label.as_deref()) else {
         return;
     };
-    let windows = lock(&quit.ready)
-        .iter()
-        .filter(|ready| label.as_ref().map_or(true, |label| label == *ready))
-        .filter(|ready| app.get_webview_window(ready).is_some())
-        .cloned()
-        .collect();
     let host = Desktop { app: app.clone(), round, intent, window, hid: Mutex::default() };
     std::thread::spawn(move || {
-        let leave = save_first(windows, &events, &host, SAVE_LIMIT, HIDE_AFTER);
+        let leave = save_first(&events, &host, SAVE_LIMIT, HIDE_AFTER);
         // Once the app is on its way out, the round stays: asking again changes nothing.
         if !leave || matches!(intent, Intent::Install | Intent::Close) {
             host.app.state::<Quit>().end(round);
@@ -437,6 +481,7 @@ mod tests {
 
     /// Records what the round does; `on_ask` plays the page.
     struct Fake<F: Fn(&str, &Sender<Event>)> {
+        windows: Vec<String>,
         log: Mutex<Vec<String>>,
         events: Sender<Event>,
         on_ask: F,
@@ -450,6 +495,9 @@ mod tests {
     }
 
     impl<F: Fn(&str, &Sender<Event>)> Host for Fake<F> {
+        fn windows(&self) -> BTreeSet<String> {
+            self.windows.iter().cloned().collect()
+        }
         fn ask(&self, window: &str) {
             self.note(&format!("ask {window}"));
             (self.on_ask)(window, &self.events);
@@ -457,8 +505,8 @@ mod tests {
         fn hide(&self) {
             self.note("hide");
         }
-        fn show(&self) {
-            self.note("show");
+        fn show(&self, window: &str) {
+            self.note(&format!("show {window}"));
         }
         fn leave_anyway(&self) -> bool {
             self.note("choose");
@@ -472,9 +520,9 @@ mod tests {
         on_ask: impl Fn(&str, &Sender<Event>),
     ) -> (bool, Vec<String>) {
         let (events, receive) = channel();
-        let host = Fake { log: Mutex::default(), events, on_ask, leaves_anyway };
         let windows = windows.iter().map(|w| w.to_string()).collect();
-        let leave = save_first(windows, &receive, &host, LIMIT, HIDE);
+        let host = Fake { windows, log: Mutex::default(), events, on_ask, leaves_anyway };
+        let leave = save_first(&receive, &host, LIMIT, HIDE);
         let log = lock(&host.log).clone();
         (leave, log)
     }
@@ -516,7 +564,7 @@ mod tests {
             let (leave, log) = round(&["main"], quits, |_, _| {});
             assert_eq!(leave, quits);
             assert!(started.elapsed() >= LIMIT);
-            assert_eq!(log[..4], ["ask main", "hide", "show", "choose"]);
+            assert_eq!(log[..4], ["ask main", "hide", "show main", "choose"]);
         }
     }
 
@@ -531,12 +579,16 @@ mod tests {
             }
         });
         assert!(!leave);
-        assert_eq!(log, ["ask main", "ask win-1", "ask win-2", "hide", "show", "choose"]);
+        assert_eq!(log, ["ask main", "ask win-1", "ask win-2", "hide", "show main", "choose"]);
     }
 
     #[test]
     fn a_question_stays_on_screen_for_as_long_as_it_takes() {
+        let asked = std::cell::Cell::new(false);
         let (leave, log) = round(&["main"], false, |window, events| {
+            if asked.replace(true) {
+                return say(events, window, &[Reply::Saved]);
+            }
             say(events, window, &[Reply::Asking]);
             let events = events.clone();
             std::thread::spawn(move || {
@@ -545,13 +597,63 @@ mod tests {
             });
         });
         assert!(leave);
-        assert_eq!(log, ["ask main", "show", "hide"]);
+        assert_eq!(log, ["ask main", "show main", "hide", "ask main"]);
 
         let (leave, log) = round(&["main"], true, |window, events| {
             say(events, window, &[Reply::Asking, Reply::Stay]);
         });
         assert!(!leave);
-        assert_eq!(log, ["ask main", "show"]);
+        assert_eq!(log, ["ask main", "show main"]);
+    }
+
+    #[test]
+    fn work_done_elsewhere_during_a_question_is_saved_too() {
+        let asked = std::cell::Cell::new(0);
+        let (leave, log) = round(&["main", "win-1"], false, |window, events| {
+            asked.set(asked.get() + 1);
+            match (window, asked.get()) {
+                ("main", _) => say(events, window, &[Reply::Saving, Reply::Saved]),
+                (_, 2) => {
+                    say(events, window, &[Reply::Asking]);
+                    later(events, 20, Event::Reply(window.into(), Reply::Saved));
+                }
+                _ => say(events, window, &[Reply::Saved]),
+            }
+        });
+        assert!(leave);
+        assert_eq!(log[..3], ["ask main", "ask win-1", "show win-1"]);
+        assert_eq!(log[3..], ["ask main", "ask win-1", "hide"]);
+    }
+
+    #[test]
+    fn quitting_anyway_saves_the_rest_once_more_and_never_asks_twice() {
+        let asked = std::cell::Cell::new(0);
+        let (leave, log) = round(&["main", "win-1"], true, |window, events| {
+            asked.set(asked.get() + 1);
+            // By the second time, nothing can be saved any more.
+            let saves = window == "main" && asked.get() < 3;
+            say(events, window, &[if saves { Reply::Saved } else { Reply::Failed }]);
+        });
+        assert!(leave);
+        assert_eq!(log, ["ask main", "ask win-1", "show win-1", "choose", "hide", "ask main"]);
+    }
+
+    #[test]
+    fn two_questions_come_to_the_front_one_after_the_other() {
+        let asked = std::cell::Cell::new(0);
+        let (leave, log) = round(&["main", "win-1"], false, |window, events| {
+            asked.set(asked.get() + 1);
+            match (window, asked.get()) {
+                ("main", 1) => say(events, window, &[Reply::Asking]),
+                (_, 2) => {
+                    say(events, window, &[Reply::Asking, Reply::Saved]);
+                    later(events, 20, Event::Reply("main".into(), Reply::Saved));
+                }
+                _ => say(events, window, &[Reply::Saved]),
+            }
+        });
+        assert!(leave);
+        assert_eq!(log[2..5], ["show main", "show win-1", "show main"]);
     }
 
     #[test]
@@ -572,7 +674,7 @@ mod tests {
             }
         });
         assert!(leave);
-        assert_eq!(log[..3], ["ask main", "show", "ask main"]);
+        assert_eq!(log[..3], ["ask main", "show main", "ask main"]);
         assert!(log.contains(&"choose".into()));
     }
 

@@ -819,7 +819,7 @@ export * from './formSchema.js';
 export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './blockIdentityRepair.js';
 export type {TrashPurgeResult} from './pageTrash.js';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash.js';
-export {pendingWrites, type PendingWrite} from './pendingWrites.js';
+export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';

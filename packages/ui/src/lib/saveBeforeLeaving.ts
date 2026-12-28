@@ -1,7 +1,8 @@
-import {pendingWrites, type PendingWrite} from '@book.dev/sdk';
+import {followWrites, pendingWrites, type PendingWrite} from '@book.dev/sdk';
+import {schemaSaves} from '@/components/database/saveDatabaseSchema';
 import {meetingSessionsStoring, stopAllMeetingSessions} from '@/blockeditor/meetingSessions';
 import {conflictedPageIds, confirmPageLeave} from './pageDocActions';
-import {flushPageSaves, openPageIds, pageHasUnsavedEdits, schemaSavePending} from './pageSaveStatus';
+import {flushPageSaves, openPageIds, pageHasUnsavedEdits} from './pageSaveStatus';
 import {waitForSave} from './saveDeadline';
 
 /**
@@ -25,54 +26,56 @@ function leaveField(): () => void {
   return () => { if (field.isConnected) field.focus({preventScroll: true}); };
 }
 
-// An open page retries its own content and title and knows when they have arrived.
-const retriedByPage = ({method, path}: PendingWrite): boolean => {
-  const id = /^\/api\/pages\/([^/]+)$/.exec(path)?.[1];
-  return !!id && (method === 'PUT' || method === 'PATCH') && openPageIds().includes(decodeURIComponent(id));
+// An open page and a column or view change try again by themselves, and know how it ended.
+const judgedElsewhere = ({method, path}: PendingWrite): boolean => {
+  const [, kind, id] = /^\/api\/(pages|databases)\/([^/]+)$/.exec(path) ?? [];
+  if (kind === 'databases') return method === 'PATCH' && schemaSaves.running(decodeURIComponent(id));
+  return kind === 'pages' && (method === 'PUT' || method === 'PATCH') && openPageIds().includes(decodeURIComponent(id));
 };
 
-let question: Promise<boolean> | undefined;
+let question: {about: string[]; answer: Promise<boolean>} | undefined;
 
 /**
  * Saves everything in this window and says how it went. The one step before every way out;
  * any host can call it: report each state, then act on the answer.
  *
  * A page in conflict keeps its own question, asked first and once, however often the host
- * calls. Recordings stop, and their sound is stored like any other change.
+ * calls. Pages whose changes the person gives up are added to `given`: pass the same set to
+ * ask nothing twice. Recordings stop, and their sound is stored like any other change.
  */
-export async function saveBeforeLeaving(report: (state: LeaveState) => void = () => {}, limitMs = LEAVE_LIMIT_MS): Promise<LeaveAnswer> {
+export async function saveBeforeLeaving(report: (state: LeaveState) => void = () => {}, given = new Set<string>()): Promise<LeaveAnswer> {
   const answer = (state: LeaveAnswer): LeaveAnswer => { report(state); return state; };
-  const abandoned = new Set(conflictedPageIds());
-  if (abandoned.size) {
+  const newConflicts = () => conflictedPageIds().filter(id => !given.has(id));
+  while (newConflicts().length) {
+    const about = newConflicts();
     report('asking');
-    question ??= confirmPageLeave(abandoned).finally(() => { question = undefined; });
-    if (!await question) return answer('stay');
+    const asked = question ??= {about, answer: confirmPageLeave(about).finally(() => { question = undefined; })};
+    if (!await asked.answer) return answer('stay');
+    asked.about.forEach(id => given.add(id));
   }
   report('saving');
-  const deadline = Date.now() + limitMs;
+  const deadline = Date.now() + LEAVE_LIMIT_MS;
+  const failedBefore = schemaSaves.failed();
+  let refused = false;
+  const unfollow = followWrites(write => {
+    if (!judgedElsewhere(write)) void write.done.then(accepted => { refused ||= !accepted; });
+  });
   stopAllMeetingSessions();
   const returnToField = leaveField();
-  let refused = false;
-  const watched = new Set<PendingWrite>();
-  const watch = (): Promise<unknown> => Promise.all(pendingWrites().map(write => {
-    if (watched.has(write)) return write.done;
-    watched.add(write);
-    return write.done.then(accepted => { if (!accepted && !retriedByPage(write)) refused = true; });
-  }));
+  const unsaved = () => openPageIds().filter(id => !given.has(id) && pageHasUnsavedEdits(id));
 
-  while (Date.now() < deadline) {
-    await nextTask(); // What leaving the field, or the last answer, set in motion starts first.
-    const pages = openPageIds().filter(id => !abandoned.has(id) && pageHasUnsavedEdits(id));
-    const writes = watch();
-    await waitForSave(Promise.all(pages.map(id => flushPageSaves(id).catch(() => undefined))), deadline);
-    await waitForSave(Promise.all([writes, watch()]), deadline);
-    await nextTask();
-    // A conflict found just now needs an answer in the window, not another try.
-    if (refused || conflictedPageIds().some(id => !abandoned.has(id))) break;
-    if (!pendingWrites().length && !schemaSavePending() && !meetingSessionsStoring()
-      && !openPageIds().some(id => !abandoned.has(id) && pageHasUnsavedEdits(id))) return answer('saved');
-    await nextTask(RETRY_MS);
-  }
+  try {
+    while (Date.now() < deadline) {
+      await nextTask(); // What leaving the field, or the last answer, set in motion starts first.
+      await waitForSave(Promise.all(unsaved().map(id => flushPageSaves(id).catch(() => undefined))), deadline);
+      await waitForSave(Promise.all(pendingWrites().map(write => write.done)), deadline);
+      await nextTask();
+      // A conflict found just now needs an answer in the window, not another try.
+      if (refused || schemaSaves.failed() > failedBefore || newConflicts().length) break;
+      if (!pendingWrites().length && !schemaSaves.running() && !meetingSessionsStoring() && !unsaved().length) return answer('saved');
+      await nextTask(RETRY_MS);
+    }
+  } finally { unfollow(); }
   returnToField();
   return answer('failed');
 }

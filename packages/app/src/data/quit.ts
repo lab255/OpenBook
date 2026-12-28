@@ -13,8 +13,11 @@ let listening: Promise<unknown> | undefined;
  * its error screen.
  */
 export async function readyToQuit(t: Translate): Promise<void> {
+  // The host asks again after someone answered a question elsewhere: they had time to type.
+  let last = {round: 0, given: new Set<string>()};
   listening ??= getCurrentWindow().listen<{round: number}>('save-before-quit', ({payload: {round}}) => {
-    void saveBeforeLeaving((state) => void invoke('quit_reply', {round, state}));
+    if (last.round !== round) last = {round, given: new Set()};
+    void saveBeforeLeaving((state) => void invoke('quit_reply', {round, state}), last.given);
   });
   await listening;
   await invoke('quit_ready', {texts: {
