@@ -14,6 +14,7 @@ import {
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {copyText} from '@/lib/pageActions';
+import {keepCommentDraft, readCommentDraft} from '@/lib/commentDrafts';
 import {useTranslation} from '@/providers';
 
 /**
@@ -44,16 +45,18 @@ const fmtTime = (iso: string): string => {
 
 export function CommentThread({comments, newComment, authorName, onPost, onDelete, compact}: CommentThreadProps) {
   const {t} = useTranslation();
-  const [draft, setDraft] = useState<TextRun[]>([]);
+  const [draft, setDraft] = useState(() => readCommentDraft(newComment));
   const [seed, setSeed] = useState(0);
   const [posting, setPosting] = useState(false);
+
+  const change = (runs: TextRun[]) => { setDraft(runs); keepCommentDraft(newComment, runs); };
 
   const post = async (): Promise<void> => {
     if (!runsHaveText(draft) || posting) return;
     setPosting(true);
     try {
       await onPost({...newComment, authorName, body: draft});
-      setDraft([]);
+      change([]);
       setSeed((s) => s + 1); // re-seed the composer so it clears
     } finally {
       setPosting(false);
@@ -103,7 +106,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
       <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
           value={draft}
-          onChange={setDraft}
+          onChange={change}
           seed={seed}
           placeholder={t('review.add')}
           ariaLabel={t('review.body')}
