@@ -1,4 +1,5 @@
 import {useCallback} from 'react';
+import {sendSchemaSaves} from '@/components/database/saveDatabaseSchema';
 import {useConfirm, useTranslation} from '@/providers';
 import {conflictedPageIds} from './pageDocActions';
 import {flushPageSaves, openPageIds, pageHasUnsavedEdits, sendUnsavedEdits} from './pageSaveStatus';
@@ -12,7 +13,7 @@ import {leaveField, saveBeforeLeaving} from './saveBeforeLeaving';
  */
 export function saveWhenPageCloses(): () => void {
   let leaving = false;
-  const leave = () => { leaving = true; leaveField(); sendUnsavedEdits(); };
+  const leave = () => { leaving = true; leaveField(); sendUnsavedEdits(); sendSchemaSaves(); };
   const back = () => { leaving = false; };
   const hide = () => {
     if (leaving || document.visibilityState !== 'hidden') return;

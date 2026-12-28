@@ -113,6 +113,14 @@ export const schemaSaves = {
   failed: (): number => failed,
 };
 
+// A browser page that closes can't wait for the read, so a save that is still reading can send
+// its change at once. It starts from what the panel showed and says which revision that was:
+// the server refuses it if anyone changed the setup since, just as after a read. That needs a
+// setup as the server sent it, not one with an earlier edit the server hasn't confirmed.
+const reading = new Set<() => void>();
+export const sendSchemaSaves = (): void => reading.forEach((send) => send());
+const local = new WeakSet<DatabaseSchema>();
+
 const listeners = new WeakMap<SchemaClient, Set<(database: StoredDatabase | null, id: string) => void>>();
 
 export function subscribeSchema(client: DataClient, receive: (database: StoredDatabase | null, id: string) => void) {
@@ -188,7 +196,20 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
     rollback = prior;
     // A timed-out PATCH may have landed. Always read again, including
     // after a rejected predecessor. Never issue a PATCH from a late GET.
-    const latest = await client.getDatabase(id);
+    let early: Promise<StoredDatabase | null> | undefined;
+    const send = () => {
+      if (previous || early || !('rev' in database) || database.rev === undefined || local.has(base)) return;
+      const patch = typeof edit === 'object' && edit !== null ? {schema: mergeSchema(base, edit, base, insertion)} : {name: edit};
+      early = client.updateDatabase(id, {expectedRev: database.rev, ...patch}).catch(() => null);
+    };
+    reading.add(send);
+    const latest = await client.getDatabase(id).catch((error: unknown) => {
+      if (early) return null;
+      throw error;
+    }).finally(() => reading.delete(send));
+    // Only if the page is still here, or back.
+    const sent = await early;
+    if (sent) return sent;
     if (expired) throw new Error('Database save timed out');
     if (!latest) throw new Error('Database not found');
     let snapshot = latest;
@@ -240,6 +261,7 @@ export async function saveDatabaseSchema(client: SchemaClient, database: StoredD
   };
   const task = previous ? previous.then(run, () => run()) : run();
   queue.set(id, task);
+  if (typeof edit === 'object' && edit) local.add(edit);
   running.push(id);
   try {
     const updated = await task;

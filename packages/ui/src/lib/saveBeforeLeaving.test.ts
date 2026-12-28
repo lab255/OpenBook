@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 import {HttpDataClient} from '@book.dev/sdk';
 import {registerPageDocActions} from './pageDocActions';
-import {saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
+import {saveDatabaseSchema, sendSchemaSaves} from '@/components/database/saveDatabaseSchema';
 import {registerPageSaver} from './pageSaveStatus';
 import {saveBeforeLeaving, type LeaveState} from './saveBeforeLeaving';
 
@@ -91,12 +91,13 @@ test('a save that never answers can’t hold it past the limit', async () => {
 });
 
 /** Renames a column as leaving its field does, against a server with these answers in turn. */
-function renameColumn(...answers: Array<() => Response>) {
+function renameColumn(readTakes: number, ...answers: Array<() => Response>) {
   const field = document.body.appendChild(document.createElement('input'));
   const schema = {properties: [{id: 'c', name: 'Old', type: 'text' as const}], views: []};
   const stored = {id: 'd', pageId: 'p', name: 'T', schema, rev: 1};
   const db = client(async (_url, init) => {
     if (init?.method === 'PATCH') { await after(300); return answers.shift()!(); }
+    if (readTakes) await after(readTakes);
     return Response.json(stored);
   });
   field.onblur = () => { void saveDatabaseSchema(db, stored as never, {...schema, properties: [{...schema.properties[0], name: 'New'}]}).catch(() => {}); };
@@ -105,14 +106,47 @@ function renameColumn(...answers: Array<() => Response>) {
 }
 
 test('a column change counts by how it ends, not by its first try', async () => {
-  const again = renameColumn(
+  const again = renameColumn(0,
     () => Response.json({error: 'changed', code: 'rev-conflict', entity: {kind: 'database', id: 'd'}, current: {...again, rev: 2}}, {status: 409}),
     () => Response.json({...again, rev: 3}),
   );
   expect(await leave()).toMatchObject({answer: 'saved'});
 
-  renameColumn(() => new Response('{}', {status: 500}));
+  renameColumn(0, () => new Response('{}', {status: 500}));
   expect(await leave()).toMatchObject({answer: 'failed'});
+});
+
+test('a column change counts while it is still reading', async () => {
+  const stored = renameColumn(700, () => Response.json({...stored, rev: 2}));
+  const {answer, ms} = await leave();
+  expect(answer).toBe('saved'); expect(ms).toBeGreaterThanOrEqual(1000);
+});
+
+test('a page that closes sends a column change without the read, for the revision it was made on', async () => {
+  const sent: RequestInit[] = [];
+  const read: Array<(answer: Response) => void> = [];
+  const db = client((_url, init) => {
+    if (init?.method === 'PATCH') { sent.push(init); return Promise.resolve(Response.json({id: 'd', rev: 8})); }
+    return new Promise(resolve => { read.push(resolve); });
+  });
+  const named = (name: string) => ({properties: [{id: 'c', name, type: 'text' as const}], views: []});
+  const from = (schema: ReturnType<typeof named>) => ({id: 'd', name: 'T', schema, rev: 7}) as never;
+  const first = named('First');
+  const save = saveDatabaseSchema(db, from(named('Old')), first);
+  sendSchemaSaves(); sendSchemaSaves();
+  expect(sent).toHaveLength(1);
+  expect(sent[0].keepalive).toBe(true);
+  expect(JSON.parse(String(sent[0].body))).toEqual({expectedRev: 7, schema: first});
+  // Back again: the change isn't sent twice.
+  read[0](Response.json({id: 'd', schema: first, rev: 8}));
+  expect(await save).toMatchObject({rev: 8});
+
+  // The server never confirmed the setup this one starts from.
+  const second = saveDatabaseSchema(db, from(first), named('Second'));
+  sendSchemaSaves();
+  expect(sent).toHaveLength(1);
+  read[1](Response.json({id: 'd', schema: first, rev: 8}));
+  await second;
 });
 
 test('a change that fails at once is still noticed', async () => {
