@@ -3,7 +3,7 @@ import {newPage, SERVER} from './seed';
 
 // Longer than a browser delivers while a page is being left, so only the change itself can make it.
 const longPage = {
-  editorjs: {blocks: Array.from({length: 900}, (_, i) => ({type: 'paragraph', data: {text: `Line ${i} of a page that is longer than one last request may be.`}}))},
+  editorjs: {blocks: Array.from({length: 20}, () => ({type: 'paragraph', data: {text: 'A page longer than one last request may be. '.repeat(100)}}))},
   values: [], names: [],
 };
 

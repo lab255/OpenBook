@@ -11,9 +11,12 @@ export function useCommentDraft(target: Target) {
   const [draft, setDraft] = useState(() => ({key, runs: readDraft(key), seed: 0, from: ''}));
   let current = draft;
   if (draft.key !== key) {
-    // Someone who signs in while writing goes on writing. Anyone else starts with their own.
+    // Someone who signs in while writing goes on writing, with what they had left here before
+    // below it. Anyone else starts with their own.
     const goesOn = draft.key === draftKey(null, target) && hasText(draft.runs);
-    current = {key, runs: goesOn ? draft.runs : readDraft(key), seed: draft.seed + 1, from: goesOn ? draft.key : ''};
+    const own = readDraft(key);
+    const runs = !goesOn ? own : own.length ? [...draft.runs, {t: '\n\n'}, ...own] : draft.runs;
+    current = {key, runs, seed: draft.seed + 1, from: goesOn ? draft.key : ''};
     setDraft(current);
   }
   const {from, runs, seed} = current;

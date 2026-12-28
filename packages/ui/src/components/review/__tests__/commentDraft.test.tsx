@@ -45,4 +45,11 @@ it('belongs to one person in one library, and whoever signs in while writing goe
   expect(as('ada')).toBe('');
   setServerUrlOverride(null);
   expect(as('ada')).toBe('from Ada');
+
+  // Signing in while writing loses neither text, on screen or on the device.
+  as(null);
+  fireEvent.change(box(), {target: {value: 'new'}});
+  expect(as('ada')).toBe('new\n\nfrom Ada');
+  expect(as(null)).toBe('');
+  expect(as('ada')).toBe('new\n\nfrom Ada');
 });

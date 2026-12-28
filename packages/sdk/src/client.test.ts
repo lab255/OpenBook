@@ -883,7 +883,7 @@ it('lets a change outlive the page while the browser allows it, and never a read
   answer();
   await Promise.all(first);
   await title('b'.repeat(20_000));
-  expect(lasting.at(-1)).toBe(true);
+  expect(lasting[lasting.length - 1]).toBe(true);
   lasting.length = 0;
   await Promise.all(Array.from({length: 12}, () => title('c')));
   expect(lasting.filter(Boolean)).toHaveLength(9); // Too many at once, and the browser refuses them.
