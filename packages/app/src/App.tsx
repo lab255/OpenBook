@@ -5,8 +5,6 @@ import {type BackgroundThrottlingPolicy, getCurrentWindow} from '@tauri-apps/api
 import {open as openExternal} from '@tauri-apps/plugin-shell';
 import {getCurrent as currentDeepLink, onOpenUrl} from '@tauri-apps/plugin-deep-link';
 import {
-  stopAllMeetingSessions,
-  createPageCloseGuard,
   AccountProvider,
   DataProvider,
   DefaultLayout,
@@ -239,11 +237,6 @@ function SaveBeforeQuit() {
 
 function App() {
   const sidecar = useSidecarStatus();
-  useEffect(() => {
-    if (getCurrentWindow().label === 'main') return; // closing it quits, and the host asks (data/quit.ts)
-    const unlisten = getCurrentWindow().onCloseRequested(createPageCloseGuard(() => getCurrentWindow().close(), stopAllMeetingSessions));
-    return () => { void unlisten.then((dispose) => dispose()); };
-  }, []);
   // Embedded local server by default, or an external one if configured. Built
   // async because we ask the host for the server status (loopback address + the
   // access token when published) before connecting. `connKey` keys the data

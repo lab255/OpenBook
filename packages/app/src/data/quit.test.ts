@@ -18,7 +18,7 @@ it('answers the host once per question, in the current language', async () => {
   await inLanguage('de');
   expect(calls).toHaveLength(2);
   expect(calls[1]).toEqual(['quit_ready', {texts: {
-    title: 'de leave.title', body: 'de leave.body', keep: 'de leave.keep', quit: 'de leave.quit', restart: 'de leave.restart',
+    title: 'de leave.title', body: 'de leave.body', keep: 'de leave.keep', quit: 'de leave.quit', restart: 'de leave.restart', close: 'de leave.close',
   }}]);
   calls.length = 0;
   await emit('save-before-quit', {round: 7});

@@ -7,9 +7,10 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 let listening: Promise<unknown> | undefined;
 
 /**
- * This window's part in quitting (src-tauri/src/quit.rs): the host asks, the window saves and
- * answers. The host only waits for windows that have called this. Call it again when the
- * language changes. It keeps listening even if the app shows its error screen.
+ * This window's part in quitting, and in closing on its own (src-tauri/src/quit.rs): the
+ * host asks, the window saves and answers. The host only waits for windows that have called
+ * this. Call it again when the language changes. It keeps listening even if the app shows
+ * its error screen.
  */
 export async function readyToQuit(t: Translate): Promise<void> {
   listening ??= getCurrentWindow().listen<{round: number}>('save-before-quit', ({payload: {round}}) => {
@@ -22,5 +23,6 @@ export async function readyToQuit(t: Translate): Promise<void> {
     keep: t('leave.keep'),
     quit: t('leave.quit'),
     restart: t('leave.restart'),
+    close: t('leave.close'),
   }});
 }

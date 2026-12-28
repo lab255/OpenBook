@@ -23,6 +23,7 @@ export const ja: PartialMessages = {
       keep: '開いたままにする',
       quit: 'それでも終了',
       restart: 'それでも再起動',
+      close: 'それでも閉じる',
     },
     librarySettings: {
       title: 'ライブラリとサーバー',

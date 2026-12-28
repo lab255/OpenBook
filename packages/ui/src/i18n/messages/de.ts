@@ -23,6 +23,7 @@ export const de: PartialMessages = {
       keep: 'Geöffnet lassen',
       quit: 'Trotzdem beenden',
       restart: 'Trotzdem neu starten',
+      close: 'Trotzdem schließen',
     },
     librarySettings: {
       title: 'Bibliotheken & Server',

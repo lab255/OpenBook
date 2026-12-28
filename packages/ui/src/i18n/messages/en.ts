@@ -165,6 +165,7 @@ export const en = {
     keep: string;
     quit: string;
     restart: string;
+    close: string;
   }} : {
     // Shown by the desktop app when a save can't finish before it quits.
     leave: {
@@ -173,6 +174,7 @@ export const en = {
       keep: 'Keep open',
       quit: 'Quit anyway',
       restart: 'Restart anyway',
+      close: 'Close anyway',
     },
   }),
   comments: {

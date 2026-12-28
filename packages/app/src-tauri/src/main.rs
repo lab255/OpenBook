@@ -1246,11 +1246,17 @@ fn main() {
             ipc::api_request_stream,
             ipc::api_request_abort
         ])
-        // Only the main window ends the app. Secondary windows close by themselves.
+        // Closing the main window ends the app. A second window saves and closes by itself.
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
-                api.prevent_close();
-                leave(window.app_handle(), quit::Intent::Quit);
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                if window.label() == "main" {
+                    api.prevent_close();
+                    leave(app, quit::Intent::Quit);
+                } else if let Some(second) = app.get_webview_window(window.label()) {
+                    api.prevent_close();
+                    quit::close(second);
+                }
             }
             tauri::WindowEvent::Destroyed => window.state::<quit::Quit>().forget(window.label()),
             _ => {}
@@ -1295,7 +1301,7 @@ fn shutdown_done() -> bool {
 /// once, and calling it again changes nothing. Everything slow runs off the main thread, so
 /// the event loop keeps going and the pages can still reach the server while they save.
 fn leave(app: &AppHandle, intent: quit::Intent) {
-    quit::request(app, intent, move |app, leave| {
+    quit::request(app, intent, None, move |app, leave| {
         if leave {
             finish_leaving(app, intent);
         }
@@ -1337,7 +1343,7 @@ fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
 #[tauri::command]
 async fn restart_app(app: AppHandle) {
     let (stays, wait) = std::sync::mpsc::channel::<()>();
-    quit::request(&app, quit::Intent::Restart, move |app, leave| {
+    quit::request(&app, quit::Intent::Restart, None, move |app, leave| {
         if leave {
             finish_leaving(app, quit::Intent::Restart);
             std::mem::forget(stays); // The page has nothing more to do.

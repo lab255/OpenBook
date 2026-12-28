@@ -1,6 +1,7 @@
 //! One way out. Before the app quits or restarts, every window saves and says so; only then
-//! does the server stop. A window that can't, or doesn't answer in time, brings the app back
-//! with a choice, so work is never lost silently and the app can always be quit.
+//! does the server stop. A second window that closes does the same for itself. A window that
+//! can't, or doesn't answer in time, comes back with a choice, so work is never lost silently
+//! and the app can always be quit.
 //!
 //! The page's side is `saveBeforeLeaving` in `@book.dev/ui`: it gets `save-before-quit` with
 //! a round number and answers through `quit_reply`.
@@ -149,6 +150,8 @@ pub enum Intent {
     Restart,
     /// The Windows installer quits the app itself, so it has to wait for the save.
     Install,
+    /// Closes one window; the app stays.
+    Close,
 }
 
 /// The choice in the person's language, sent by the page. English until then.
@@ -159,6 +162,7 @@ pub struct Texts {
     keep: String,
     quit: String,
     restart: String,
+    close: String,
 }
 
 impl Default for Texts {
@@ -169,14 +173,26 @@ impl Default for Texts {
             keep: "Keep open".into(),
             quit: "Quit anyway".into(),
             restart: "Restart anyway".into(),
+            close: "Close anyway".into(),
         }
     }
+}
+
+struct Round {
+    id: u32,
+    /// The one window that closes, or `None` when the whole app leaves.
+    window: Option<String>,
+    events: Sender<Event>,
+    /// It brought its window back and waits for the person.
+    question: bool,
 }
 
 #[derive(Default)]
 struct Rounds {
     last: u32,
-    current: Option<Sender<Event>>,
+    /// At most one for the app and one for each closing window. They don't wait for each
+    /// other, so quitting works while a window is still closing.
+    open: Vec<Round>,
 }
 
 #[derive(Default)]
@@ -185,8 +201,6 @@ pub struct Quit {
     ready: Mutex<BTreeSet<String>>,
     texts: Mutex<Texts>,
     rounds: Mutex<Rounds>,
-    /// A round brought the app back and waits for the person.
-    question: AtomicBool,
     /// The person opened the app again while it was on its way out.
     reopen: AtomicBool,
 }
@@ -196,44 +210,53 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Quit {
-    /// Begins a round, or tells the one already running that someone asked again.
-    fn begin(&self) -> Option<(u32, Receiver<Event>)> {
+    /// Begins a round, or tells the same one already running that someone asked again.
+    fn begin(&self, window: Option<&str>) -> Option<(u32, Receiver<Event>)> {
         let mut rounds = lock(&self.rounds);
-        if let Some(current) = &rounds.current {
-            let _ = current.send(Event::Again);
+        if let Some(same) = rounds.open.iter().find(|round| round.window.as_deref() == window) {
+            let _ = same.events.send(Event::Again);
             return None;
         }
-        let (send, receive) = channel();
+        let (events, receive) = channel();
         rounds.last += 1;
-        rounds.current = Some(send);
-        Some((rounds.last, receive))
+        let id = rounds.last;
+        let window = window.map(Into::into);
+        rounds.open.push(Round { id, window, events, question: false });
+        Some((id, receive))
     }
 
-    fn end(&self) {
-        lock(&self.rounds).current = None;
-        self.question.store(false, Ordering::SeqCst);
-        self.reopen.store(false, Ordering::SeqCst);
+    fn end(&self, id: u32) {
+        lock(&self.rounds).open.retain(|round| round.id != id);
+        if !self.leaving() {
+            self.reopen.store(false, Ordering::SeqCst);
+        }
     }
 
-    fn reply(&self, round: u32, window: &str, reply: Reply) {
-        let rounds = lock(&self.rounds);
-        if round == rounds.last {
-            if let Some(current) = &rounds.current {
-                let _ = current.send(Event::Reply(window.into(), reply));
-            }
+    fn reply(&self, id: u32, window: &str, reply: Reply) {
+        if let Some(round) = lock(&self.rounds).open.iter().find(|round| round.id == id) {
+            let _ = round.events.send(Event::Reply(window.into(), reply));
+        }
+    }
+
+    fn set_question(&self, id: u32, question: bool) {
+        if let Some(round) = lock(&self.rounds).open.iter_mut().find(|round| round.id == id) {
+            round.question = question;
         }
     }
 
     #[cfg(target_os = "macos")]
     pub fn has_question(&self) -> bool {
-        self.question.load(Ordering::SeqCst)
+        lock(&self.rounds).open.iter().any(|round| round.question)
+    }
+
+    fn leaving(&self) -> bool {
+        lock(&self.rounds).open.iter().any(|round| round.window.is_none() && !round.question)
     }
 
     /// The app was opened again. `true` if it is leaving: it then starts once more afterwards,
     /// and this copy must not show itself.
     pub fn opened_again(&self) -> bool {
-        let leaving =
-            lock(&self.rounds).current.is_some() && !self.question.load(Ordering::SeqCst);
+        let leaving = self.leaving();
         self.reopen.store(leaving, Ordering::SeqCst);
         leaving
     }
@@ -245,8 +268,8 @@ impl Quit {
     /// The window closed, or its page is being replaced.
     pub fn forget(&self, window: &str) {
         if lock(&self.ready).remove(window) {
-            if let Some(current) = &lock(&self.rounds).current {
-                let _ = current.send(Event::Gone(window.into()));
+            for round in &lock(&self.rounds).open {
+                let _ = round.events.send(Event::Gone(window.into()));
             }
         }
     }
@@ -261,6 +284,8 @@ struct Desktop {
     app: AppHandle,
     round: u32,
     intent: Intent,
+    /// The one window that closes, or `None` when the whole app leaves.
+    window: Option<WebviewWindow>,
     /// What this round hid, to bring back exactly that.
     hid: Mutex<Vec<WebviewWindow>>,
 }
@@ -271,7 +296,11 @@ impl Host for Desktop {
     }
 
     fn hide(&self) {
-        self.app.state::<Quit>().question.store(false, Ordering::SeqCst);
+        self.app.state::<Quit>().set_question(self.round, false);
+        if let Some(window) = &self.window {
+            let _ = window.hide();
+            return;
+        }
         if self.intent == Intent::Install {
             return; // The person is watching the update in the window.
         }
@@ -286,7 +315,12 @@ impl Host for Desktop {
     }
 
     fn show(&self) {
-        self.app.state::<Quit>().question.store(true, Ordering::SeqCst);
+        self.app.state::<Quit>().set_question(self.round, true);
+        if let Some(window) = &self.window {
+            let _ = window.show();
+            let _ = window.set_focus();
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
             // Nobody can answer while the Mac waits for us, so stop logging out first.
@@ -306,6 +340,7 @@ impl Host for Desktop {
         let leave = match self.intent {
             Intent::Quit => texts.quit,
             Intent::Restart | Intent::Install => texts.restart,
+            Intent::Close => texts.close,
         };
         // Native, because the page may be the part that doesn't work. The first button is
         // the default one, and closing the dialog also keeps the app open.
@@ -328,33 +363,43 @@ impl Host for Desktop {
     }
 }
 
-/// Runs a round if none is running. Blocks; call it off the main thread.
-fn run(app: &AppHandle, intent: Intent, round: u32, events: &Receiver<Event>) -> bool {
+/// Every way out comes through here. Returns at once. `window` is the one that closes, or
+/// `None` when the whole app leaves. `done` runs off the main thread with the outcome.
+pub fn request(
+    app: &AppHandle,
+    intent: Intent,
+    window: Option<WebviewWindow>,
+    done: impl FnOnce(&AppHandle, bool) + Send + 'static,
+) {
     let quit = app.state::<Quit>();
-    let windows = lock(&quit.ready)
-        .iter()
-        .filter(|label| app.get_webview_window(label).is_some())
-        .cloned()
-        .collect();
-    let host = Desktop { app: app.clone(), round, intent, hid: Mutex::default() };
-    let leave = save_first(windows, events, &host, SAVE_LIMIT, HIDE_AFTER);
-    // Once the app is on its way out, the round stays: asking again changes nothing.
-    if !leave || intent == Intent::Install {
-        quit.end();
-    }
-    leave
-}
-
-/// Every quit and restart comes through here. Returns at once. `done` runs off the main
-/// thread with whether the app is leaving.
-pub fn request(app: &AppHandle, intent: Intent, done: impl FnOnce(&AppHandle, bool) + Send + 'static) {
-    let Some((round, events)) = app.state::<Quit>().begin() else {
+    let label = window.as_ref().map(|window| window.label().to_string());
+    let Some((round, events)) = quit.begin(label.as_deref()) else {
         return;
     };
-    let app = app.clone();
+    let windows = lock(&quit.ready)
+        .iter()
+        .filter(|ready| label.as_ref().map_or(true, |label| label == *ready))
+        .filter(|ready| app.get_webview_window(ready).is_some())
+        .cloned()
+        .collect();
+    let host = Desktop { app: app.clone(), round, intent, window, hid: Mutex::default() };
     std::thread::spawn(move || {
-        let leave = run(&app, intent, round, &events);
-        done(&app, leave);
+        let leave = save_first(windows, &events, &host, SAVE_LIMIT, HIDE_AFTER);
+        // Once the app is on its way out, the round stays: asking again changes nothing.
+        if !leave || matches!(intent, Intent::Install | Intent::Close) {
+            host.app.state::<Quit>().end(round);
+        }
+        done(&host.app, leave);
+    });
+}
+
+/// Closes a second window once its page has saved. The app itself stays.
+pub fn close(window: WebviewWindow) {
+    let app = window.app_handle().clone();
+    request(&app, Intent::Close, Some(window.clone()), move |_, leave| {
+        if leave {
+            let _ = window.destroy();
+        }
     });
 }
 
@@ -374,7 +419,7 @@ pub fn quit_reply(window: WebviewWindow, quit: State<Quit>, round: u32, state: R
 #[tauri::command]
 pub async fn save_before_install(app: AppHandle) -> bool {
     let (send, receive) = channel();
-    request(&app, Intent::Install, move |_, leave| {
+    request(&app, Intent::Install, None, move |_, leave| {
         let _ = send.send(leave);
     });
     // Without an answer the app is already quitting, and an installer has to wait.
@@ -545,13 +590,30 @@ mod tests {
     #[test]
     fn a_late_answer_to_an_earlier_round_does_not_count() {
         let quit = Quit::default();
-        let (first, _events) = quit.begin().unwrap();
-        assert!(quit.begin().is_none(), "one round at a time");
+        let (first, _events) = quit.begin(None).unwrap();
+        assert!(quit.begin(None).is_none(), "one round at a time");
         assert!(quit.opened_again() && quit.starts_again(), "opened while leaving");
-        quit.end();
+        quit.end(first);
         assert!(!quit.opened_again() && !quit.starts_again());
-        let (_, events) = quit.begin().unwrap();
+        let (_, events) = quit.begin(None).unwrap();
         quit.reply(first, "main", Reply::Saved);
         assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn quitting_works_while_a_second_window_is_still_closing() {
+        let quit = Quit::default();
+        lock(&quit.ready).insert("win-1".into());
+        let (closing, close_events) = quit.begin(Some("win-1")).unwrap();
+        assert!(!quit.opened_again(), "closing a window isn't leaving");
+        let (leaving, app_events) = quit.begin(None).unwrap();
+        quit.reply(closing, "win-1", Reply::Saved);
+        assert!(matches!(close_events.try_recv(), Ok(Event::Reply(_, Reply::Saved))));
+        assert!(app_events.try_recv().is_err());
+        quit.end(closing);
+        quit.forget("win-1");
+        assert!(matches!(app_events.try_recv(), Ok(Event::Gone(_))), "and isn't waited for");
+        quit.set_question(leaving, true);
+        assert!(!quit.opened_again(), "a question is on screen, so just show it");
     }
 }
