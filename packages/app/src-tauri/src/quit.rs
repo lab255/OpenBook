@@ -1,0 +1,539 @@
+//! One way out. Before the app quits or restarts, every window saves and says so; only then
+//! does the server stop. A window that can't, or doesn't answer in time, brings the app back
+//! with a choice, so work is never lost silently and the app can always be quit.
+//!
+//! The page's side is `saveBeforeLeaving` in `@book.dev/ui`: it gets `save-before-quit` with
+//! a round number and answers through `quit_reply`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+/// How long a save may take. The pages answer a little earlier by themselves.
+const SAVE_LIMIT: Duration = Duration::from_secs(3);
+/// The windows hide as soon as none has a question. A page that is slow to say so doesn't
+/// hold that up for longer than this.
+const HIDE_AFTER: Duration = Duration::from_millis(150);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reply {
+    /// A question is on screen. Wait as long as it takes, and don't hide it.
+    Asking,
+    Saving,
+    Saved,
+    /// The person chose to stay.
+    Stay,
+    Failed,
+}
+
+#[derive(Debug)]
+enum Event {
+    Reply(String, Reply),
+    /// The window closed or its page reloaded: nothing is left there to save.
+    Gone(String),
+    /// Someone asked to leave again while this round is still going.
+    Again,
+}
+
+/// What a round does to the world, so that tests can stand in for it.
+trait Host {
+    fn ask(&self, window: &str);
+    fn hide(&self);
+    /// Brings the app back, or to the front, for a question.
+    fn show(&self);
+    /// Blocks until the person chooses. `true` leaves without the unsaved work.
+    fn leave_anyway(&self) -> bool;
+}
+
+/// Runs one round and says whether to leave. Always ends within `limit`, except while a
+/// question is on screen.
+fn save_first(
+    windows: BTreeSet<String>,
+    events: &Receiver<Event>,
+    host: &impl Host,
+    limit: Duration,
+    hide_after: Duration,
+) -> bool {
+    let mut open: BTreeMap<String, Option<Reply>> =
+        windows.into_iter().map(|window| (window, None)).collect();
+    for window in open.keys() {
+        host.ask(window);
+    }
+    let mut started = Instant::now();
+    let mut hidden = false;
+    let mut failed = false;
+    while !open.is_empty() {
+        let asking = open.values().any(|reply| *reply == Some(Reply::Asking));
+        let answered = open.values().all(Option::is_some);
+        if !hidden && !asking && (answered || started.elapsed() >= hide_after) {
+            host.hide();
+            hidden = true;
+        }
+        let event = if asking {
+            events.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            let next = if hidden { limit } else { hide_after };
+            events.recv_timeout(next.saturating_sub(started.elapsed()))
+        };
+        match event {
+            Ok(Event::Reply(window, reply)) => match (reply, open.get(&window).copied()) {
+                (_, None) => {}
+                (Reply::Stay, _) => {
+                    if hidden {
+                        host.show();
+                    }
+                    return false;
+                }
+                (Reply::Asking, _) => {
+                    host.show(); // Also if the page was slow and the windows are gone.
+                    hidden = false;
+                    open.insert(window, Some(reply));
+                }
+                (Reply::Saved, _) => {
+                    open.remove(&window);
+                }
+                (Reply::Failed, _) => {
+                    // Let the others finish before asking.
+                    failed = true;
+                    open.remove(&window);
+                }
+                (reply, Some(before)) => {
+                    if before == Some(Reply::Asking) {
+                        started = Instant::now(); // The save starts after the question.
+                    }
+                    open.insert(window, Some(reply));
+                }
+            },
+            Ok(Event::Gone(window)) => {
+                open.remove(&window);
+            }
+            // A page can hang with its question open. Ask it again, against the clock.
+            Ok(Event::Again) if asking => {
+                started = Instant::now();
+                for (window, reply) in open.iter_mut() {
+                    if *reply == Some(Reply::Asking) {
+                        *reply = None;
+                        host.ask(window);
+                    }
+                }
+            }
+            Ok(Event::Again) => {}
+            Err(RecvTimeoutError::Timeout) if started.elapsed() < limit => {}
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
+    }
+    if failed {
+        host.show();
+        if !host.leave_anyway() {
+            return false;
+        }
+        host.hide();
+    } else if !hidden {
+        host.hide();
+    }
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Quit,
+    Restart,
+    /// The Windows installer quits the app itself, so it has to wait for the save.
+    Install,
+}
+
+/// The choice in the person's language, sent by the page. English until then.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Texts {
+    title: String,
+    body: String,
+    keep: String,
+    quit: String,
+    restart: String,
+}
+
+impl Default for Texts {
+    fn default() -> Self {
+        Self {
+            title: "Your latest changes aren’t saved yet".into(),
+            body: "OpenBook couldn’t save them in time. If you leave now, they may be lost.".into(),
+            keep: "Keep open".into(),
+            quit: "Quit anyway".into(),
+            restart: "Restart anyway".into(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Rounds {
+    last: u32,
+    current: Option<Sender<Event>>,
+}
+
+#[derive(Default)]
+pub struct Quit {
+    /// Windows whose page has said it can save. One that is still loading has nothing to save.
+    ready: Mutex<BTreeSet<String>>,
+    texts: Mutex<Texts>,
+    rounds: Mutex<Rounds>,
+    /// A round brought the app back and waits for the person.
+    question: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Quit {
+    /// Begins a round, or tells the one already running that someone asked again.
+    fn begin(&self) -> Option<(u32, Receiver<Event>)> {
+        let mut rounds = lock(&self.rounds);
+        if let Some(current) = &rounds.current {
+            let _ = current.send(Event::Again);
+            return None;
+        }
+        let (send, receive) = channel();
+        rounds.last += 1;
+        rounds.current = Some(send);
+        Some((rounds.last, receive))
+    }
+
+    fn end(&self) {
+        lock(&self.rounds).current = None;
+        self.question.store(false, Ordering::SeqCst);
+    }
+
+    fn reply(&self, round: u32, window: &str, reply: Reply) {
+        let rounds = lock(&self.rounds);
+        if round == rounds.last {
+            if let Some(current) = &rounds.current {
+                let _ = current.send(Event::Reply(window.into(), reply));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn has_question(&self) -> bool {
+        self.question.load(Ordering::SeqCst)
+    }
+
+    /// The window closed, or its page is being replaced.
+    pub fn forget(&self, window: &str) {
+        if lock(&self.ready).remove(window) {
+            if let Some(current) = &lock(&self.rounds).current {
+                let _ = current.send(Event::Gone(window.into()));
+            }
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct Ask {
+    round: u32,
+}
+
+struct Desktop {
+    app: AppHandle,
+    round: u32,
+    intent: Intent,
+    /// What this round hid, to bring back exactly that.
+    hid: Mutex<Vec<WebviewWindow>>,
+}
+
+impl Host for Desktop {
+    fn ask(&self, window: &str) {
+        let _ = self.app.emit_to(window, "save-before-quit", Ask { round: self.round });
+    }
+
+    fn hide(&self) {
+        self.app.state::<Quit>().question.store(false, Ordering::SeqCst);
+        if self.intent == Intent::Install {
+            return; // The person is watching the update in the window.
+        }
+        #[cfg(target_os = "macos")]
+        let _ = self.app.hide(); // Also leaves the Dock and the menu bar.
+        #[cfg(not(target_os = "macos"))]
+        for window in self.app.webview_windows().into_values() {
+            if window.is_visible().unwrap_or(false) && window.hide().is_ok() {
+                lock(&self.hid).push(window);
+            }
+        }
+    }
+
+    fn show(&self) {
+        self.app.state::<Quit>().question.store(true, Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        {
+            // Nobody can answer while the Mac waits for us, so stop logging out first.
+            crate::terminate::answer(&self.app, false);
+            let _ = self.app.show();
+        }
+        for window in lock(&self.hid).drain(..) {
+            let _ = window.show();
+        }
+        if let Some(window) = self.app.get_webview_window("main") {
+            let _ = window.set_focus();
+        }
+    }
+
+    fn leave_anyway(&self) -> bool {
+        let texts = lock(&self.app.state::<Quit>().texts).clone();
+        let leave = match self.intent {
+            Intent::Quit => texts.quit,
+            Intent::Restart | Intent::Install => texts.restart,
+        };
+        // Native, because the page may be the part that doesn't work. The first button is
+        // the default one, and closing the dialog also keeps the app open.
+        let dialog = rfd::AsyncMessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(texts.title)
+            .set_description(texts.body)
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(texts.keep, leave.clone()));
+        let (send, receive) = channel();
+        // Native dialogs have to be created on the main thread.
+        let shown = self.app.run_on_main_thread(move || {
+            let choice = dialog.show();
+            std::thread::spawn(move || {
+                let _ = send.send(tauri::async_runtime::block_on(choice));
+            });
+        });
+        // Without a dialog there is no choice to make, and staying would trap the person.
+        shown.is_err()
+            || !matches!(receive.recv(), Ok(choice) if choice != rfd::MessageDialogResult::Custom(leave))
+    }
+}
+
+/// Runs a round if none is running. Blocks; call it off the main thread.
+fn run(app: &AppHandle, intent: Intent, round: u32, events: &Receiver<Event>) -> bool {
+    let quit = app.state::<Quit>();
+    let windows = lock(&quit.ready)
+        .iter()
+        .filter(|label| app.get_webview_window(label).is_some())
+        .cloned()
+        .collect();
+    let host = Desktop { app: app.clone(), round, intent, hid: Mutex::default() };
+    let leave = save_first(windows, events, &host, SAVE_LIMIT, HIDE_AFTER);
+    // Once the app is on its way out, the round stays: asking again changes nothing.
+    if !leave || intent == Intent::Install {
+        quit.end();
+    }
+    leave
+}
+
+/// Every quit and restart comes through here. Returns at once. `done` runs off the main
+/// thread with whether the app is leaving.
+pub fn request(app: &AppHandle, intent: Intent, done: impl FnOnce(&AppHandle, bool) + Send + 'static) {
+    let Some((round, events)) = app.state::<Quit>().begin() else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let leave = run(&app, intent, round, &events);
+        done(&app, leave);
+    });
+}
+
+/// The page is ready to save, and says how to put the choice to this person.
+#[tauri::command]
+pub fn quit_ready(window: WebviewWindow, quit: State<Quit>, texts: Texts) {
+    *lock(&quit.texts) = texts;
+    lock(&quit.ready).insert(window.label().into());
+}
+
+#[tauri::command]
+pub fn quit_reply(window: WebviewWindow, quit: State<Quit>, round: u32, state: Reply) {
+    quit.reply(round, window.label(), state);
+}
+
+/// Before an installer that ends the app itself. `false`: the person keeps it open.
+#[tauri::command]
+pub async fn save_before_install(app: AppHandle) -> bool {
+    let (send, receive) = channel();
+    request(&app, Intent::Install, move |_, leave| {
+        let _ = send.send(leave);
+    });
+    // Without an answer the app is already quitting, and an installer has to wait.
+    tauri::async_runtime::spawn_blocking(move || receive.recv().unwrap_or(false))
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_millis(400);
+    const HIDE: Duration = Duration::from_millis(20);
+
+    /// Records what the round does; `on_ask` plays the page.
+    struct Fake<F: Fn(&str, &Sender<Event>)> {
+        log: Mutex<Vec<String>>,
+        events: Sender<Event>,
+        on_ask: F,
+        leaves_anyway: bool,
+    }
+
+    impl<F: Fn(&str, &Sender<Event>)> Fake<F> {
+        fn note(&self, what: &str) {
+            lock(&self.log).push(what.into());
+        }
+    }
+
+    impl<F: Fn(&str, &Sender<Event>)> Host for Fake<F> {
+        fn ask(&self, window: &str) {
+            self.note(&format!("ask {window}"));
+            (self.on_ask)(window, &self.events);
+        }
+        fn hide(&self) {
+            self.note("hide");
+        }
+        fn show(&self) {
+            self.note("show");
+        }
+        fn leave_anyway(&self) -> bool {
+            self.note("choose");
+            self.leaves_anyway
+        }
+    }
+
+    fn round(
+        windows: &[&str],
+        leaves_anyway: bool,
+        on_ask: impl Fn(&str, &Sender<Event>),
+    ) -> (bool, Vec<String>) {
+        let (events, receive) = channel();
+        let host = Fake { log: Mutex::default(), events, on_ask, leaves_anyway };
+        let windows = windows.iter().map(|w| w.to_string()).collect();
+        let leave = save_first(windows, &receive, &host, LIMIT, HIDE);
+        let log = lock(&host.log).clone();
+        (leave, log)
+    }
+
+    fn say(events: &Sender<Event>, window: &str, replies: &[Reply]) {
+        for reply in replies {
+            events.send(Event::Reply(window.into(), *reply)).unwrap();
+        }
+    }
+
+    fn later(events: &Sender<Event>, ms: u64, event: Event) {
+        let events = events.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            let _ = events.send(event);
+        });
+    }
+
+    #[test]
+    fn leaves_only_after_every_window_has_saved() {
+        let (leave, log) = round(&["main", "win-1"], false, |window, events| {
+            say(events, window, &[Reply::Saving]);
+            let wait = if window == "main" { 5 } else { 40 };
+            later(events, wait, Event::Reply(window.into(), Reply::Saved));
+        });
+        assert!(leave);
+        assert_eq!(log, ["ask main", "ask win-1", "hide"]);
+    }
+
+    #[test]
+    fn leaves_at_once_when_no_window_has_anything_to_save() {
+        assert_eq!(round(&[], false, |_, _| {}), (true, vec!["hide".into()]));
+    }
+
+    #[test]
+    fn a_page_that_hangs_or_crashed_brings_the_choice_in_time() {
+        for quits in [false, true] {
+            let started = Instant::now();
+            let (leave, log) = round(&["main"], quits, |_, _| {});
+            assert_eq!(leave, quits);
+            assert!(started.elapsed() >= LIMIT);
+            assert_eq!(log[..4], ["ask main", "hide", "show", "choose"]);
+        }
+    }
+
+    #[test]
+    fn one_failing_window_lets_the_others_finish_and_asks_once() {
+        let (leave, log) = round(&["main", "win-1", "win-2"], false, |window, events| {
+            say(events, window, &[Reply::Saving]);
+            match window {
+                "main" => say(events, window, &[Reply::Failed]),
+                "win-1" => later(events, 40, Event::Reply(window.into(), Reply::Saved)),
+                _ => say(events, window, &[Reply::Failed]),
+            }
+        });
+        assert!(!leave);
+        assert_eq!(log, ["ask main", "ask win-1", "ask win-2", "hide", "show", "choose"]);
+    }
+
+    #[test]
+    fn a_question_stays_on_screen_for_as_long_as_it_takes() {
+        let (leave, log) = round(&["main"], false, |window, events| {
+            say(events, window, &[Reply::Asking]);
+            let events = events.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(LIMIT * 2);
+                say(&events, "main", &[Reply::Saving, Reply::Saved]);
+            });
+        });
+        assert!(leave);
+        assert_eq!(log, ["ask main", "show", "hide"]);
+
+        let (leave, log) = round(&["main"], true, |window, events| {
+            say(events, window, &[Reply::Asking, Reply::Stay]);
+        });
+        assert!(!leave);
+        assert_eq!(log, ["ask main", "show"]);
+    }
+
+    #[test]
+    fn asking_again_changes_nothing_while_saving_but_gets_past_a_hung_question() {
+        let (leave, log) = round(&["main"], false, |window, events| {
+            say(events, window, &[Reply::Saving]);
+            events.send(Event::Again).unwrap();
+            say(events, window, &[Reply::Saved]);
+        });
+        assert!(leave);
+        assert_eq!(log, ["ask main", "hide"]);
+
+        let asked = std::cell::Cell::new(false);
+        let (leave, log) = round(&["main"], true, |window, events| {
+            if !asked.replace(true) {
+                say(events, window, &[Reply::Asking]);
+                later(events, 5, Event::Again); // The page has stopped answering by now.
+            }
+        });
+        assert!(leave);
+        assert_eq!(log[..3], ["ask main", "show", "ask main"]);
+        assert!(log.contains(&"choose".into()));
+    }
+
+    #[test]
+    fn a_window_that_closes_or_reloads_is_not_waited_for() {
+        let (leave, _) = round(&["main", "win-1"], false, |window, events| {
+            match window {
+                "main" => say(events, window, &[Reply::Saved]),
+                _ => events.send(Event::Gone(window.into())).unwrap(),
+            }
+        });
+        assert!(leave);
+    }
+
+    #[test]
+    fn a_late_answer_to_an_earlier_round_does_not_count() {
+        let quit = Quit::default();
+        let (first, _events) = quit.begin().unwrap();
+        assert!(quit.begin().is_none(), "one round at a time");
+        quit.end();
+        let (_, events) = quit.begin().unwrap();
+        quit.reply(first, "main", Reply::Saved);
+        assert!(events.try_recv().is_err());
+    }
+}

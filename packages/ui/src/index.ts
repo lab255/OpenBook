@@ -20,6 +20,7 @@ export {t} from './i18n';
 export {isToastOpen, showToast} from './components/ui/toast';
 // The account update-check client + response mapping, consumed by the desktop
 // shell's `platform.updates` implementation (and the update scheduler).
+export {UpgradeCancelled} from './lib/updateRunner';
 export {checkForUpdateViaAccount, mapUpdateCheckResponse, compareSemver} from './lib/updateCheck';
 export type {UpdateCheckParams, UpdateCheckOptions} from './lib/updateCheck';
 
@@ -55,3 +56,4 @@ export * from './lib/statusStyles';
 export {stopAllMeetingSessions} from './blockeditor/meetingSessions';
 
 export {createPageCloseGuard} from './lib/pageDocActions';
+export {saveBeforeLeaving, type LeaveAnswer, type LeaveState} from './lib/saveBeforeLeaving';

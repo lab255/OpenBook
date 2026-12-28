@@ -66,7 +66,7 @@ export class MeetingRecorder {
   private revision = 0;
   private listeners = new Set<() => void>();
   private pending = 0;
-  private finalizing = false;
+  finalizing = false;
   readonly blockId: string;
   private attached = new Set<BlockEditorController>();
   private store: SessionClient | null = client;
@@ -75,7 +75,7 @@ export class MeetingRecorder {
   statusDirty = false;
   private statusProps: Record<string, unknown> = {};
   private statusWriting = false;
-  private writeCount = 0;
+  writeCount = 0;
   constructor(private editor: BlockEditorController | undefined, private block: BlockMap, public pageId: string) {
     this.readOnly = editor!.readOnly;
     this.attached.add(editor!);
@@ -401,6 +401,9 @@ export class MeetingRecorder {
 const sessions = new Map<string, MeetingRecorder>();
 export const meetingSessions = (): MeetingRecorder[] => [...sessions.values()];
 export const activeSessions = (): MeetingRecorder[] => [...sessions.values()].filter((session) => session.active);
+/** Recorded sound or its place in a page isn't stored yet. A transcript can be made again later. */
+export const meetingSessionsStoring = (): boolean => [...sessions.values()].some((session) =>
+  session.unsaved || session.finalizing || session.writeCount > 0);
 export function stopAllMeetingSessions(): void { activeSessions().forEach((session) => session.stop()); }
 export function meetingRecorder(editor: BlockEditorController, block: BlockMap, pageId: string): MeetingRecorder {
   const id = getPageIdForDoc(editor.doc) ?? pageId;

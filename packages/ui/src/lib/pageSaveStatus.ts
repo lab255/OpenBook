@@ -64,6 +64,8 @@ export function anyPageSavePending(): boolean {
 export interface PageSaveLifecycle {
   flush(): Promise<void>;
   resume(): void;
+  /** Whether the server hasn't confirmed something typed here yet. */
+  hasUnsavedEdits(): boolean;
 }
 const savers = new Map<string, Set<PageSaveLifecycle>>();
 export function registerPageSaver(pageId: string, saver: PageSaveLifecycle): () => void {
@@ -81,6 +83,12 @@ export async function flushPageSaves(pageId: string): Promise<void> {
     if (Date.now() >= deadline || !await waitForSave(saver.flush(), deadline)) return;
   }
 }
+export const openPageIds = (): string[] => [...savers.keys()];
+export const pageHasUnsavedEdits = (pageId: string): boolean =>
+  [...(savers.get(pageId) ?? [])].some(saver => saver.hasUnsavedEdits());
+/** Column and view changes: several requests in a row, so a pause between two isn't the end. */
+export const schemaSavePending = (): boolean => [...statuses.values()].some(page =>
+  Object.entries(page).some(([source, status]) => source.startsWith('schema:') && status === 'saving'));
 export function resumePageSaves(pageId: string): void {
   for (const saver of savers.get(pageId) ?? []) saver.resume();
 }

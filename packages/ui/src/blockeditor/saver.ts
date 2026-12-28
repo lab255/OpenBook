@@ -43,6 +43,9 @@ export interface SaverConnection {
   hasUnsavedOwnChanges(): boolean;
   /** Any unpersisted state, including relayed peers and deletion-only changes. */
   hasUnsavedChanges(): boolean;
+  /** Work done here that the server hasn't confirmed. Opening a page is not work, and
+   *  neither is what a peer typed: they save that themselves. */
+  hasUnsavedEdits(): boolean;
   suspendConflict(error: PageRevisionConflictError): void;
   /** Observe the complete durable snapshot after its server-origin merge, even if a no-op. */
   observeServerSnapshot(snapshot: Uint8Array): void;
@@ -179,6 +182,7 @@ interface Checkpoint {
   repairTarget: Y.Snapshot;
   lastOutgoing?: Y.Snapshot;
   ownChanges: Y.Snapshot;
+  edits: Y.Snapshot;
   ownDeleteProofs: Array<{clock: number; deletions: Y.Snapshot['ds']}>;
   freshChanges: Y.Snapshot;
   ages: Array<{change: Y.Snapshot; at: number}>;
@@ -218,7 +222,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const loaded = opts.loadedSnapshot ?? (needsSeed ? current : durable);
     editedBeforeFirstBind = !contains(loaded, current);
     const seed = contains(durable, current) ? empty() : current;
-    stored = {current, durable, repairTarget: durable, ownChanges: seed, ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
+    stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
       seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
@@ -405,6 +409,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     if (isLocalEditOrigin(doc, origin) || origin == null || (origin instanceof Y.UndoManager && origin.doc === doc)) {
       checkpoint.initialEditsHeld = false;
       checkpoint.ownChanges = union(checkpoint.ownChanges, change);
+      checkpoint.edits = union(checkpoint.edits, change);
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
@@ -471,6 +476,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     isSaver: () => saver,
     hasUnsavedOwnChanges: () => derive().own,
     hasUnsavedChanges: () => derive().missing,
+    hasUnsavedEdits: () => opts.canWrite && !contains(checkpoint.durable, checkpoint.edits),
     suspendConflict(error) { checkpoint.conflict = error; checkpoint.lastFailure = error; cancel(); refreshStatus(); },
     observeServerSnapshot(update) {
       if (disposed || !opts.canWrite) return;

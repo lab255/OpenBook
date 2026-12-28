@@ -189,7 +189,8 @@ async function upgrade(updates: UpdatesPlatform, major: number, confirm: ReturnT
       installed: () => { installed = true; },
     });
     if (staged) {
-      await updates.relaunch(); // on desktop the process ends here
+      await updates.relaunch(); // on desktop the process ends here ...
+      set(null); // ... unless they kept the app open; the next start applies it
     } else if (withdrawn) {
       set({...(withdrawn as Offer), phase: 'withdrawn'});
     } else {

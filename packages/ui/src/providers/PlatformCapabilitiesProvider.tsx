@@ -175,7 +175,7 @@ export interface UpdateCheckResult {
  * update) and the UI hides the whole updates section — the capability flag is
  * the *presence* of `platform.updates`, not any per-method probing. The desktop
  * implementation (`packages/app/src/data/updates.ts`) wraps
- * `@tauri-apps/plugin-updater` / `@tauri-apps/plugin-process`. It intentionally
+ * `@tauri-apps/plugin-updater` and its own restart. It intentionally
  * carries no cadence / security-only preference: those are user settings
  * persisted by the UI (see `lib/updatePreferences`), read by a scheduler, and
  * used to decide *when* and *what* to act on — the platform layer only performs
@@ -214,7 +214,10 @@ export interface UpdatesPlatform {
    * when only this machine's build was withdrawn or replaced.
    */
   offeredVersion?(major: number): Promise<string | null>;
-  /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. */
+  /** The host saves everything before a restart and asks if it can't, so don't ask here too. */
+  savesBeforeRestart?: boolean;
+  /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. Resolves
+   *  only if the person chose to keep the app open. */
   relaunch(): Promise<void>;
 }
 

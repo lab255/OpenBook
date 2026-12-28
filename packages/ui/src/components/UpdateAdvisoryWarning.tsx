@@ -24,7 +24,7 @@ import {
   setUpdateAdvisorySnooze,
 } from '@/lib/updatePreferences';
 import {runSecurityUpdate} from '@/lib/majorUpgrade';
-import {installErrorKey, subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {UpgradeCancelled, installErrorKey, subscribeUpdateCheckResults} from '@/lib/updateRunner';
 import {cn} from '@/lib/utils';
 import {useConfirm, useTranslation} from '@/providers';
 import type {UpdateAdvisory, UpdatesPlatform} from '@/providers';
@@ -81,7 +81,7 @@ export function UpdateAdvisoryWarning({
         setInstallMessage({tone: 'note', text: t('updates.installNoop')});
         return;
       }
-      if (anyPageSavePending()) {
+      if (!updates.savesBeforeRestart && anyPageSavePending()) {
         const ok = await confirm({
           title: t('updates.restartConfirmTitle'),
           description: t('updates.restartConfirmBody'),
@@ -95,9 +95,12 @@ export function UpdateAdvisoryWarning({
       }
       setPhase('installing');
       await updates.relaunch();
+      setPhase(null); // still here: they kept the app open
     } catch (e) {
-      console.error('OpenBook: advisory update install failed:', e);
-      setInstallMessage({tone: 'error', text: t(installErrorKey(e))});
+      if (!(e instanceof UpgradeCancelled)) { // they kept the app open
+        console.error('OpenBook: advisory update install failed:', e);
+        setInstallMessage({tone: 'error', text: t(installErrorKey(e))});
+      }
       setPhase(null);
     }
   }, [confirm, phase, t, updates]);

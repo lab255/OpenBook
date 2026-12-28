@@ -31,11 +31,14 @@ tauri-plugin-single-instance = "2"
 # (reveal it). Used from Rust commands, not invoked directly from JS.
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+# The same native backend as tauri-plugin-dialog. Used directly before any window exists, and
+# where closing a dialog must not count as its second button (the plugin merges the two).
+rfd = { version = "0.16", default-features = false }
 # Self-update (OB-342): fetches the manifest from the endpoint pinned in
 # tauri.conf.json and applies signed updater archives, verifying each against
-# the pinned minisign pubkey. `process` provides the post-install relaunch.
+# the pinned minisign pubkey. The restart that applies it is ours (`restart_app`), because
+# it has to save first.
 tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 # Random access tokens for the published-server gate.
 uuid = { version = "1", features = ["v4"] }
 # The streaming IPC bridge (`api_request_stream`) base64-encodes each body chunk
@@ -54,8 +57,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 ring = "0.17"
-# Same native dialog backend as tauri-plugin-dialog, before any window exists.
-rfd = { version = "0.16", default-features = false }
+# Already used by tauri. For the one delegate method that tao doesn't have (terminate.rs).
+objc2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

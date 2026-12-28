@@ -190,6 +190,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     resume() {
       if (renameBlocked.current) void commitRename();
     },
+    hasUnsavedEdits: () => hasPendingRenameRef.current,
   }), [pageId, commitRename]);
 
   // Seed title/icon and reset live state on every page switch.

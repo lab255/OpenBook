@@ -20,6 +20,7 @@ import {
   ThemeProvider,
   LibraryProvider,
   readActiveAccountId,
+  useTranslation,
   type PlatformCapabilities,
   type WindowControls,
 } from '@book.dev/ui';
@@ -29,6 +30,7 @@ import type {BookFolderFile, DataClient, ServerInfo} from '@book.dev/sdk';
 import {createDesktopClient, DEV_SERVER_URL} from './data/client';
 import {tauriStreamFetch} from './data/ipc';
 import {createTauriKeyStore, createLocalStorageKeyStore, createTauriAccountStore} from './data/keychain';
+import {readyToQuit} from './data/quit';
 import {createDesktopUpdates} from './data/updates';
 import {SidecarDegradedBanner, useSidecarStatus} from './SidecarStatus';
 
@@ -228,9 +230,17 @@ const platform: PlatformCapabilities = {
   updates: createDesktopUpdates(),
 };
 
+/** Ready to save before quitting, with the choice in the current language. */
+function SaveBeforeQuit() {
+  const {t} = useTranslation();
+  useEffect(() => { void readyToQuit(t); }, [t]);
+  return null;
+}
+
 function App() {
   const sidecar = useSidecarStatus();
   useEffect(() => {
+    if (getCurrentWindow().label === 'main') return; // closing it quits, and the host asks (data/quit.ts)
     const unlisten = getCurrentWindow().onCloseRequested(createPageCloseGuard(() => getCurrentWindow().close(), stopAllMeetingSessions));
     return () => { void unlisten.then((dispose) => dispose()); };
   }, []);
@@ -269,6 +279,7 @@ function App() {
     <ThemeProvider>
       <I18nProvider>
         <PreferencesProvider>
+          <SaveBeforeQuit />
           <PlatformCapabilitiesProvider value={{...platform, sidecar}}>
             <SidecarDegradedBanner sidecar={sidecar} />
             {client && (

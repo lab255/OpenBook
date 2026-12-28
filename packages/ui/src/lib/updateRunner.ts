@@ -155,7 +155,7 @@ export async function runMajorUpgrade(updates: UpdatesPlatform, major: number, c
 
     let approvedVersion: number | undefined;
     const guardRestart = async () => {
-      if (!anyPageSavePending() || approvedVersion === pageSaveStatusVersion()) return;
+      if (updates.savesBeforeRestart || !anyPageSavePending() || approvedVersion === pageSaveStatusVersion()) return;
       if (!await confirm({
         title: t('updates.restartConfirmTitle'),
         description: t('updates.restartConfirmBody'),

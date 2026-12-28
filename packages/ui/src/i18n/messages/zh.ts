@@ -17,6 +17,13 @@ export const zh: PartialMessages = {
     },
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    leave: {
+      title: '最近的更改尚未保存',
+      body: 'OpenBook 未能及时保存这些更改。如果现在离开，更改可能会丢失。',
+      keep: '保持打开',
+      quit: '仍要退出',
+      restart: '仍要重启',
+    },
     librarySettings: {
       title: '资料库与服务器',
       description: '在此添加、重命名、修改或移除此设备可访问的服务器。通过资料库菜单切换服务器。',

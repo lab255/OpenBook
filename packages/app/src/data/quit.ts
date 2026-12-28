@@ -1,0 +1,26 @@
+import {invoke} from '@tauri-apps/api/core';
+import {getCurrentWindow} from '@tauri-apps/api/window';
+import {saveBeforeLeaving, type useTranslation} from '@book.dev/ui';
+
+type Translate = ReturnType<typeof useTranslation>['t'];
+
+let listening: Promise<unknown> | undefined;
+
+/**
+ * This window's part in quitting (src-tauri/src/quit.rs): the host asks, the window saves and
+ * answers. The host only waits for windows that have called this. Call it again when the
+ * language changes. It keeps listening even if the app shows its error screen.
+ */
+export async function readyToQuit(t: Translate): Promise<void> {
+  listening ??= getCurrentWindow().listen<{round: number}>('save-before-quit', ({payload: {round}}) => {
+    void saveBeforeLeaving((state) => void invoke('quit_reply', {round, state}));
+  });
+  await listening;
+  await invoke('quit_ready', {texts: {
+    title: t('leave.title'),
+    body: t('leave.body'),
+    keep: t('leave.keep'),
+    quit: t('leave.quit'),
+    restart: t('leave.restart'),
+  }});
+}

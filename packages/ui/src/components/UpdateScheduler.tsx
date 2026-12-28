@@ -78,7 +78,7 @@ export default function UpdateScheduler() {
       // needs no confirmation — the toast action *is* the explicit consent.
       // Guard only the risky case: a save mid-flight or failed, where an
       // immediate relaunch could lose the last edit.
-      if (anyPageSavePending()) {
+      if (!updates.savesBeforeRestart && anyPageSavePending()) {
         const ok = await confirmRef.current({
           title: t('updates.restartConfirmTitle'),
           description: t('updates.restartConfirmBody'),

@@ -24,9 +24,12 @@
 //! callbacks); replacing it would duplicate upstream behavior. See README.md.
 
 mod ipc;
+mod quit;
 #[cfg(target_os = "macos")]
 mod sidecar_env;
 mod sidecar_supervision;
+#[cfg(target_os = "macos")]
+mod terminate;
 
 use std::collections::VecDeque;
 use std::io::Read;
@@ -1114,9 +1117,16 @@ fn main() {
         // tauri.conf.json (plugins.updater); the JS side drives it through
         // `platform.updates` (packages/app/src/data/updates.ts).
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // Relaunch-to-apply after an update is staged.
-        .plugin(tauri_plugin_process::init())
+        .manage(quit::Quit::default())
+        .on_page_load(|webview, page| {
+            // A reload starts without the save step until the new page brings its own.
+            if page.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<quit::Quit>().forget(webview.label());
+            }
+        })
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            terminate::install(app.handle());
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -1207,6 +1217,10 @@ fn main() {
             server_info,
             sidecar_state,
             restart_sidecar,
+            restart_app,
+            quit::quit_ready,
+            quit::quit_reply,
+            quit::save_before_install,
             publish_server,
             set_agent_local_tcp,
             choose_book_dir,
@@ -1229,39 +1243,26 @@ fn main() {
             ipc::api_request_stream,
             ipc::api_request_abort
         ])
-        // Closing the main window used to freeze the app for up to SHUTDOWN_GRACE_MS:
-        // the sidecar drain (final CHECKPOINT + mirror-journal flush) ran on the main
-        // event-loop thread, so the compositor couldn't paint and the window/dock icon
-        // hung. Instead we intercept the close, hide the app *immediately* (so it
-        // disappears near-instantly), and run the drain off the main thread — then
-        // exit once it's actually flushed. Only the main window drives shutdown;
-        // secondary windows (App.tsx `openWindow`) close normally.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() != "main" {
-                    return; // a secondary window: let it close without touching the app
-                }
+        // Only the main window ends the app. Secondary windows close by themselves.
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
-                begin_shutdown(window.app_handle());
+                leave(window.app_handle(), quit::Intent::Quit);
             }
+            tauri::WindowEvent::Destroyed => window.state::<quit::Quit>().forget(window.label()),
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| match event {
-            // Backstop for a quit that bypasses `WindowEvent::CloseRequested` —
-            // macOS `Cmd+Q` / `terminate:` (and `app.exit()` from anywhere). Drain
-            // the sidecar the SAME way the close path does: OFF the main thread, so
-            // the event loop stays live and the app doesn't freeze while the
-            // seconds-long CHECKPOINT + mirror flush runs. We prevent the exit,
-            // start (or join) the off-thread drain, and let it call `exit(0)` once
-            // the sidecar has actually flushed. `SHUTDOWN_DONE` lets our own
-            // post-drain `exit(0)` fall through instead of being prevented forever.
+            // `app.exit()` from anywhere, and on Linux and Windows the last window closing.
+            // Cmd-Q on macOS never gets here; `terminate.rs` asks instead.
             tauri::RunEvent::ExitRequested { api, .. } => {
-                if SHUTDOWN_DONE.load(Ordering::SeqCst) {
-                    return; // drain already finished — let this exit proceed
+                if shutdown_done() {
+                    return; // everything is saved and stopped; let this exit proceed
                 }
                 api.prevent_exit();
-                begin_shutdown(app_handle);
+                leave(app_handle, quit::Intent::Quit);
             }
             // Final backstop as the loop tears down: stop the sidecar so it isn't
             // orphaned (an orphan keeps the PGlite/mirror lock and blocks the next
@@ -1274,67 +1275,66 @@ fn main() {
         });
 }
 
-/// Coordinates a graceful, non-blocking shutdown. Only ONE drain ever runs
-/// (`SHUTDOWN_STARTED` gate); subsequent close/quit requests just wait for it.
-/// The drain runs on its own thread so the main event loop keeps painting — the
-/// window/dock icon disappear immediately instead of freezing for the length of
-/// the sidecar's final CHECKPOINT + mirror-journal flush.
-static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
-/// Set once the off-thread drain has completed and we're about to `exit(0)`, so
-/// the resulting `RunEvent::ExitRequested` is allowed through rather than
-/// re-prevented (which would deadlock the quit).
+/// Set once the server has stopped and nothing is left to do, so that our own exit is let
+/// through instead of starting over.
 static SHUTDOWN_DONE: AtomicBool = AtomicBool::new(false);
 
-/// Hide the app immediately, then drain the sidecar off the main thread and exit
-/// once it has flushed. Safe to call repeatedly and from either the close-button
-/// path or the `Cmd+Q` path: the first caller owns the drain, the rest are no-ops.
-fn begin_shutdown(app: &AppHandle) {
-    // Hide first (on the main thread, where this runs) so the app vanishes now,
-    // before the seconds-long drain — this is the whole point of the fix.
-    hide_app(app);
-    if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
-        return; // a drain is already in flight; it will exit(0) when done
-    }
-    #[cfg(target_os = "macos")]
-    let flush = storage_bridge::request_flush(app);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let started = std::time::Instant::now();
-        stop_managed_server(&app);
-        #[cfg(target_os = "macos")]
-        if let Some(ack) = flush {
-            let remaining = Duration::from_millis(1500).saturating_sub(started.elapsed());
-            use storage_bridge::FlushResult;
-            match ack.recv_timeout(remaining) {
-                Ok(FlushResult::Saved | FlushResult::Unchanged) => {}
-                Ok(FlushResult::Failed) => eprintln!("[settings] could not save before shutdown"),
-                Err(_) => eprintln!("[settings] no flush acknowledgement before shutdown"),
-            }
+fn shutdown_done() -> bool {
+    SHUTDOWN_DONE.load(Ordering::SeqCst)
+}
+
+/// The one way out of the app: hide, save in every window, stop the server, exit. Returns at
+/// once, and calling it again changes nothing. Everything slow runs off the main thread, so
+/// the event loop keeps going and the pages can still reach the server while they save.
+fn leave(app: &AppHandle, intent: quit::Intent) {
+    quit::request(app, intent, move |app, leave| {
+        if leave {
+            finish_leaving(app, intent);
         }
-        eprintln!(
-            "[shutdown] sidecar drain complete in {}ms — exiting",
-            started.elapsed().as_millis()
-        );
-        SHUTDOWN_DONE.store(true, Ordering::SeqCst);
-        app.exit(0);
     });
 }
 
-/// Make the app disappear immediately at shutdown. On macOS `app.hide()` also
-/// clears the dock/app presence (so it doesn't linger visibly); elsewhere we hide
-/// the frameless main window. Best-effort — a failure here just means the window
-/// stays up a beat longer while the drain runs, it never blocks the exit.
-fn hide_app(app: &AppHandle) {
+fn finish_leaving(app: &AppHandle, intent: quit::Intent) {
+    let started = std::time::Instant::now();
     #[cfg(target_os = "macos")]
-    {
-        let _ = app.hide();
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.hide();
+    let flush = storage_bridge::request_flush(app);
+    stop_managed_server(app);
+    #[cfg(target_os = "macos")]
+    if let Some(ack) = flush {
+        let remaining = Duration::from_millis(1500).saturating_sub(started.elapsed());
+        use storage_bridge::FlushResult;
+        match ack.recv_timeout(remaining) {
+            Ok(FlushResult::Saved | FlushResult::Unchanged) => {}
+            Ok(FlushResult::Failed) => eprintln!("[settings] could not save before shutdown"),
+            Err(_) => eprintln!("[settings] no flush acknowledgement before shutdown"),
         }
     }
+    eprintln!(
+        "[shutdown] sidecar drain complete in {}ms — exiting",
+        started.elapsed().as_millis()
+    );
+    SHUTDOWN_DONE.store(true, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    if terminate::answer(app, true) {
+        return; // AppKit ends the app, and the Mac goes on logging out.
+    }
+    match intent {
+        quit::Intent::Restart => app.request_restart(),
+        _ => app.exit(0),
+    }
+}
+
+/// Restart to apply an update, after saving. Only returns if the person keeps the app open.
+#[tauri::command]
+async fn restart_app(app: AppHandle) {
+    let (stays, wait) = std::sync::mpsc::channel::<()>();
+    quit::request(&app, quit::Intent::Restart, move |app, leave| {
+        if leave {
+            finish_leaving(app, quit::Intent::Restart);
+            std::mem::forget(stays); // The page has nothing more to do.
+        }
+    });
+    let _ = tauri::async_runtime::spawn_blocking(move || wait.recv()).await;
 }
 
 /// Take and stop the managed sidecar, if one is running. Idempotent: `take()`
