@@ -18,7 +18,7 @@ function saver(page: string, name: string, log: string[], takes = 10, fails = 0)
   let unsaved = true;
   undo.push(registerPageSaver(page, {
     resume() {},
-    hasUnsavedEdits: () => unsaved,
+    leave() {}, hasUnsavedEdits: () => unsaved,
     async flush() {
       log.push(name);
       await after(takes);
@@ -134,7 +134,7 @@ test('a page save that is refused and tried again is no failure', async () => {
   const log: string[] = [];
   let unsaved = true;
   undo.push(registerPageSaver('a', {
-    resume() {}, hasUnsavedEdits: () => unsaved,
+    resume() {}, leave() {}, hasUnsavedEdits: () => unsaved,
     async flush() { log.push('try'); await db.renamePage('a', 'Name'); unsaved = false; },
   }));
   expect(await leave()).toMatchObject({answer: 'saved'});
@@ -152,7 +152,7 @@ test('stops recordings and waits until their sound is stored', async () => {
 
 test('a conflict that shows up during the save goes back to the person at once', async () => {
   undo.push(registerPageSaver('a', {
-    resume() {}, hasUnsavedEdits: () => true,
+    resume() {}, leave() {}, hasUnsavedEdits: () => true,
     async flush() {
       await after(50);
       undo.push(registerPageDocActions('a', {exportKinds: [], runExport() {}, conflict: {exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => true}}));

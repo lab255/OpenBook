@@ -527,10 +527,22 @@ export async function computeExportCells(
   }
 }
 
+/** Loads what saving this document needs. Most pages compute nothing: their save must not
+ *  wait for the sandbox, least of all while the page is being left. */
+export async function prepareSave(doc: Y.Doc): Promise<SyncEvalBackend> {
+  const computes = [...walkBlocks(rootBlocks(doc))].some(({block}) => {
+    const type = blockType(block) as string;
+    return ['formula', 'kitchart', 'progressbar', 'statuslight'].includes(type) || (type === 'code' && Boolean(blockProp<boolean>(block, 'live')));
+  });
+  if (!computes) return {evaluate: quickJSSyncEvalBackend.evaluate};
+  await quickJSSyncEvalBackend.prepare?.();
+  return quickJSSyncEvalBackend;
+}
+
 /** Autosave and local recovery keep their original short, best-effort budget. */
 export async function computeSaveCells(doc: Y.Doc): Promise<Map<string, ExportCell>> {
-  await quickJSSyncEvalBackend.prepare?.();
-  return computeCells(doc, undefined, quickJSSyncEvalBackend, Date.now() + SAVE_EVALUATION_BUDGET_MS);
+  const backend = await prepareSave(doc);
+  return computeCells(doc, undefined, backend, Date.now() + SAVE_EVALUATION_BUDGET_MS);
 }
 
 async function computeCells(

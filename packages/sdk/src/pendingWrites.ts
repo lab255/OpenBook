@@ -22,11 +22,21 @@ export function followWrites(follow: (write: PendingWrite) => void): () => void 
   return () => { followers.delete(follow); };
 }
 
-export function trackWrite(method: string, path: string, response: Promise<Response>): Promise<Response> {
-  if (method === 'GET' || notAChange.test(path)) return response;
+// The browser finishes such a request even if the page is left at that moment, but allows
+// only 64 KB of them at a time, headers included.
+const LASTING_LIMIT = 60_000;
+let lasting = 0;
+
+export function sendTracked(method: string, path: string, init: RequestInit, send: (init: RequestInit) => Promise<Response>): Promise<Response> {
+  if (method === 'GET' || notAChange.test(path)) return send(init);
+  const {body} = init;
+  const size = body == null ? 0 : typeof body === 'string' && body.length <= LASTING_LIMIT ? new TextEncoder().encode(body).length : Infinity;
+  const lasts = lasting + size <= LASTING_LIMIT;
+  if (lasts) lasting += size;
+  const response = send(lasts ? {...init, keepalive: true} : init);
   const write: PendingWrite = {method, path, done: response.then((res) => res.ok, () => false)};
   writes.add(write);
   followers.forEach((follow) => follow(write));
-  void write.done.then(() => writes.delete(write));
+  void write.done.then(() => { writes.delete(write); if (lasts) lasting -= size; });
   return response;
 }

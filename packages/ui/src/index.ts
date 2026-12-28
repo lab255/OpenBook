@@ -53,4 +53,5 @@ export {toHtml, toSlideDeck, toHtmlSite} from './export/toHtml';
 
 export * from './lib/statusStyles';
 
+export {saveWhenPageCloses} from './lib/leaveBrowserPage';
 export {saveBeforeLeaving, type LeaveAnswer, type LeaveState} from './lib/saveBeforeLeaving';

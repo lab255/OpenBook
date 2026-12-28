@@ -24,6 +24,7 @@ export const zh: PartialMessages = {
       quit: '仍要退出',
       restart: '仍要重启',
       close: '仍要关闭',
+      reload: '仍要重新加载',
     },
     librarySettings: {
       title: '资料库与服务器',

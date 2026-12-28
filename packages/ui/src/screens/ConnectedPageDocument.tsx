@@ -51,6 +51,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
   const renameProbeAt = useRef(0);
   const renameError = useRef<unknown>(undefined);
   const renameFlight = useRef<Promise<void> | null>(null);
+  const sentName = useRef<string | null>(null);
   const renameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // True once this document unmounted or switched pages — gates the rename
   // retry so a late rejection can't re-arm a timer nothing will ever clear.
@@ -138,6 +139,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       renameBlocked.current = false;
     }
     renameError.current = undefined;
+    sentName.current = nameRef.current;
     const flight = client
       .renamePage(pageId, nameRef.current)
       .then((saved) => {
@@ -190,8 +192,13 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
     resume() {
       if (renameBlocked.current) void commitRename();
     },
+    leave() {
+      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current) return;
+      if (renameFlight.current && sentName.current === nameRef.current) return; // It arrives without us.
+      void client.renamePage(pageId, nameRef.current).catch(() => undefined);
+    },
     hasUnsavedEdits: () => hasPendingRenameRef.current,
-  }), [pageId, commitRename]);
+  }), [client, pageId, commitRename]);
 
   // Seed title/icon and reset live state on every page switch.
   useEffect(() => {

@@ -24,6 +24,7 @@ export const de: PartialMessages = {
       quit: 'Trotzdem beenden',
       restart: 'Trotzdem neu starten',
       close: 'Trotzdem schließen',
+      reload: 'Trotzdem neu laden',
     },
     librarySettings: {
       title: 'Bibliotheken & Server',

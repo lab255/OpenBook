@@ -5,7 +5,11 @@ let evaluatorPromise: Promise<QuickJSEvaluator> | undefined;
 
 /** Load the second, in-process VM only when an authoritative save/export asks for it. */
 const evaluator = (): Promise<QuickJSEvaluator> => {
-  evaluatorPromise ??= QuickJSEvaluator.create();
+  // It may fail to load while the server is away. The next save tries again.
+  evaluatorPromise ??= QuickJSEvaluator.create().catch((error) => {
+    evaluatorPromise = undefined;
+    throw error;
+  });
   return evaluatorPromise;
 };
 

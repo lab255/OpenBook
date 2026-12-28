@@ -52,6 +52,8 @@ export interface SaverConnection {
   /** Tear down; flushes one final save if this client holds un-persisted edits. */
   flush(): Promise<void>;
   resume(): void;
+  /** The browser is about to drop this page: send what is unsaved now, without waiting. */
+  leave(): void;
   releaseInitialEdits(): void;
   disconnect(): void;
 }
@@ -75,6 +77,9 @@ export interface ConnectSaverOptions {
    * before awaiting it. Without a projection adapter, the synchronous doc capture is used.
    */
   save: (options?: {repair: boolean; onCaptured?: (snapshot: Uint8Array) => void}) => Promise<void> | void;
+  /** Sends only what the server lacks, to be merged there. It is small enough for the browser
+   *  to deliver after the page is gone, and can't overwrite what others saved meanwhile. */
+  sendMissing?: (update: string) => void;
   /** Called when this client gains un-persisted edits (→ a "saving" indicator). */
   onPending?: () => void;
   onFailed?: () => void;
@@ -189,6 +194,8 @@ interface Checkpoint {
   seenConfirmations: Map<number, string>;
   confirmationLimits: Map<number, {ceiling: number; held: number}>;
   canWrite: boolean;
+  /** The server has a history of this page that a change can be merged into. */
+  mergeable: boolean;
   listeners: Set<(reason: EvidenceChange) => void>;
   flights: Set<Flight>;
   resumeAt?: number;
@@ -224,7 +231,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
     const seed = contains(durable, current) ? empty() : current;
     stored = {current, durable, repairTarget: durable, ownChanges: seed, edits: editedBeforeFirstBind ? seed : empty(), ownDeleteProofs: [], freshChanges: needsSeed && !editedBeforeFirstBind ? empty() : seed,
       ages: contains(durable, current) ? [] : [{change: current, at: Date.now()}],
-      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
+      seenConfirmations: new Map(), confirmationLimits: new Map(), canWrite: opts.canWrite, mergeable: !!opts.initialSnapshot && !needsSeed, listeners: new Set(), flights: new Set(), failures: 0, retryAt: 0};
     stored.initialEditsHeld = editedBeforeFirstBind && opts.initialEditsWritable === false;
     checkpoints.set(doc, stored);
   } else stored.current = current;
@@ -346,6 +353,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
           if (trashTimer) clearTimeout(trashTimer);
           trashTimer = null;
         }
+        checkpoint.mergeable = true;
         acknowledge(covered);
         checkpoint.failures = 0; checkpoint.retryAt = 0; checkpoint.lastFailure = undefined;
         if (saver && awareness && !disposed) {
@@ -482,6 +490,7 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       if (disposed || !opts.canWrite) return;
       checkpoint.current = Y.snapshot(doc);
       const observed = summary(update);
+      checkpoint.mergeable = observed.sv.size > 0;
       checkpoint.confirmationLimits.clear();
       for (const [client, clock] of checkpoint.current.sv) {
         if ((observed.sv.get(client) ?? 0) < clock) checkpoint.confirmationLimits.set(client, {ceiling: observed.sv.get(client) ?? 0, held: clock});
@@ -517,6 +526,12 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       }
     },
     resume() { probeTrash(); },
+    leave() {
+      if (disposed || !mayWrite() || contains(checkpoint.durable, checkpoint.edits)) return;
+      // A new page has no history there yet, and is small: save all of it.
+      if (!opts.sendMissing || !checkpoint.mergeable) void dispatch({bypassCooldown: true});
+      else opts.sendMissing(toBase64(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(checkpoint.durable.sv))));
+    },
     releaseInitialEdits() {
       if (disposed || !opts.canWrite || !checkpoint.initialEditsHeld) return;
       checkpoint.initialEditsHeld = false;

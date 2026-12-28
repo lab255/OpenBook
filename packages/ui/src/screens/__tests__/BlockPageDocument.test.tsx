@@ -659,7 +659,8 @@ it.each(['main','head'] as const)('KNOWN VIOLATION C5-OLD-JSON-SEEDS %s mixed-cl
         try {page=await store.upsertPage(input);for(const notify of listeners)notify(page);release(page);}
         catch(error){reject(error);}
       };
-      if(gated)gates.push(commit);else {const flight=commit();flights.add(flight);void flight.finally(()=>flights.delete(flight));}
+      // `first` picks a client, not whichever was quicker: 0 is always the old one.
+      if(gated)gates[variant==='head'&&!input.revisionAware?'unshift':'push'](commit);else {const flight=commit();flights.add(flight);void flight.finally(()=>flights.delete(flight));}
       return promise;
     };
     const oldView=render(<OldConnected pageId={page.id}/>);

@@ -11,6 +11,7 @@ import {
   NavigationProvider,
   PlatformCapabilitiesProvider,
   PublicDatabaseForm,
+  saveWhenPageCloses,
   type PlatformCapabilities,
 } from '@book.dev/ui';
 import type {LibraryProblem} from '@book.dev/server/browser';
@@ -318,6 +319,7 @@ export const getServerSideProps = SAME_ORIGIN_UI ? undefined : forwardedPrefixGs
 function WorkspaceHome({forwardedPrefix = null, forwardedHost = null}: Partial<HomeProps> = {}) {
   const {client, browserLocal, connKey} = useWebClient(forwardedPrefix);
   const problem = useLibraryProblem();
+  useEffect(() => saveWhenPageCloses(), []);
   const shellPreview = useDesktopShellPreview();
   const updatesPreview = useUpdatesPreview();
   // Tell the UI when the workspace is the in-browser store (nothing outside this

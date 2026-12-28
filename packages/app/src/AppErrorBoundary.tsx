@@ -1,5 +1,5 @@
 import React from 'react';
-import {ErrorBoundary, ErrorFallback, HOME_PAGE_ID, clearLastPage, markPageCrashed} from '@book.dev/ui';
+import {ErrorBoundary, ErrorFallback, HOME_PAGE_ID, clearLastPage, markPageCrashed, saveBeforeLeaving} from '@book.dev/ui';
 
 /**
  * The desktop app's top-level render-crash boundary (STAB-3). Without it, any
@@ -44,7 +44,7 @@ export const AppErrorBoundary: React.FC<{children: React.ReactNode}> = ({childre
       } catch { /* best-effort */ }
       clearLastPage();
     }}
-    fallback={() => <ErrorFallback variant="screen" onHome={goHome} onReload={() => window.location.reload()} />}
+    fallback={() => <ErrorFallback variant="screen" onHome={() => void saveBeforeLeaving().finally(goHome)} onReload={() => void saveBeforeLeaving().finally(() => window.location.reload())} />}
   >
     {children}
   </ErrorBoundary>

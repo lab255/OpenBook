@@ -24,6 +24,7 @@ export const ja: PartialMessages = {
       quit: 'それでも終了',
       restart: 'それでも再起動',
       close: 'それでも閉じる',
+      reload: 'それでも再読み込み',
     },
     librarySettings: {
       title: 'ライブラリとサーバー',

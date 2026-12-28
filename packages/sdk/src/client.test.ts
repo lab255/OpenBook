@@ -867,3 +867,21 @@ it.each(['refresh', 'switch', 'audience', 'disposed', 'truncated'])('cancels a b
   expect(JSON.parse(String(posts[1].body)).cancelReplyId).toBe(JSON.parse(String(posts[0].body)).replyId);
   expect(new Headers(posts[1].headers).get('X-OpenBook-Identity')).toBe(['refresh', 'truncated'].includes(mode) ? updated : original);
 });
+
+it('lets a change outlive the page while the browser allows it, and never a read', async () => {
+  const lasting: (boolean | undefined)[] = [];
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  const client = new HttpDataClient('', undefined, {fetchImpl: async (_url, init) => {
+    lasting.push(init?.keepalive);
+    await answered;
+    return Response.json({});
+  }});
+  const title = (name: string) => client.renamePage('p', name);
+  const first = [title('a'), title('é'.repeat(25_000)), title('b'.repeat(20_000)), client.listPages()];
+  expect(lasting).toEqual([true, true, undefined, undefined]); // 64 KB at a time, in bytes.
+  answer();
+  await Promise.all(first);
+  await title('b'.repeat(20_000));
+  expect(lasting.at(-1)).toBe(true);
+});

@@ -15,6 +15,7 @@ import {
   libraryHostLabel,
   type Library,
 } from '@/providers';
+import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Input} from '@/components/ui/input';
@@ -37,6 +38,7 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
   const {t} = useTranslation();
   const {updateLibrary, removeLibrary} = useLibrary();
   const confirm = useConfirm();
+  const reload = useReloadAfterSaving();
   const isLocal = library.serverUrl === null;
   // The connection controls (token + Reconnect) belong on the active remote row:
   // the access token is a single device-global override that only applies to the
@@ -89,10 +91,11 @@ function LibraryRow({library, active}: {library: Library; active: boolean}) {
     }
     if (urlBlocked) return; // guarded; the warning explains why
     setUrlError(null);
-    updateLibrary(library.id, {serverUrl: trimmedUrl});
-    setServerTokenOverride(tokenDraft.trim() || null);
-    setServerUrlOverride(trimmedUrl);
-    if (typeof window !== 'undefined') window.location.reload();
+    void reload(() => {
+      updateLibrary(library.id, {serverUrl: trimmedUrl});
+      setServerTokenOverride(tokenDraft.trim() || null);
+      setServerUrlOverride(trimmedUrl);
+    });
   };
 
   const onRemove = async () => {
