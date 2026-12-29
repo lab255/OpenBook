@@ -106,7 +106,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "d3": "^7.9.0",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^20.11.2",
     "postcss": "^8.4.47",
     "react": "^19.0.0",
     "react-aria-components": "1.23.0",

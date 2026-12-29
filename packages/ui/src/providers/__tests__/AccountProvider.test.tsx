@@ -70,6 +70,8 @@ const b64u = (o: unknown): string => {
   for (const byte of new TextEncoder().encode(JSON.stringify(o))) bin += String.fromCharCode(byte);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
+/** Keys count from here, so a key made twice in a test is the same one, whatever the clock. */
+let testStarted = Date.now();
 const fakeJws = (tok: string, options: {expiresInMs?: number; marker?: string} = {}): string => {
   const p = PERSONAS[tok];
   const claims = {
@@ -77,7 +79,7 @@ const fakeJws = (tok: string, options: {expiresInMs?: number; marker?: string} =
     sub: p.sub,
     name: p.name,
     email: p.email,
-    exp: Math.floor((Date.now() + (options.expiresInMs ?? 3_600_000)) / 1000),
+    exp: Math.floor((testStarted + (options.expiresInMs ?? 3_600_000)) / 1000),
     ...(options.marker ? {jti: options.marker} : {}),
   };
   return `${b64u({alg: 'EdDSA', typ: 'JWT'})}.${b64u(claims)}.sig`;
@@ -179,6 +181,7 @@ async function addAccount(result: Hook, tok: string): Promise<void> {
 
 // Shared across both suites below (multi-account + identity resilience).
 beforeEach(() => {
+  testStarted = Date.now();
   localStorage.clear();
   sessionStorage.clear();
   setIdentityToken(null);

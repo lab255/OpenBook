@@ -1,4 +1,4 @@
-import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi} from 'vitest';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {createDoc, rootBlocks} from '../model';
 import {BlockEditor} from '../BlockEditor';
@@ -207,14 +207,15 @@ describe('ImageLightbox overlay — zoom & pan (LBX-2)', () => {
   });
 
   it('measures initial fit and Reset with the same reserved caption and zoom rows', () => {
+    // Simulate flex layout: inserting zoom chrome reduces the stage's fit size. In place
+    // before the picture is, which can have loaded as soon as it is there.
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() =>
+      document.querySelector('.obe-lightbox-zoombar') ? 784 : 848);
+    onTestFinished(() => width.mockRestore());
     renderOverlay();
     act(() => openLightbox({src: TINY_PNG, alt: 'A cat', caption: 'Caption row', trigger: null}));
     const dialog = screen.getByRole('dialog');
-    const img = dialog.querySelector('img')!;
-    // Simulate flex layout: inserting zoom chrome reduces the stage's fit size.
-    Object.defineProperty(img, 'offsetWidth', {configurable: true, get: () =>
-      dialog.querySelector('.obe-lightbox-zoombar') ? 784 : 848});
-    fireEvent.load(img);
+    fireEvent.load(dialog.querySelector('img')!);
     const initial = dialog.querySelector('.obe-lightbox-zoomvalue')!.textContent;
     expect(initial).toBe('49%');
     fireEvent.doubleClick(dialog.querySelector('.obe-lightbox-stage')!);
