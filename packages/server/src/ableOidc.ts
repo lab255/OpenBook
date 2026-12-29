@@ -34,28 +34,119 @@ export const ABLE_OIDC_DISCOVERY_URL =
 export const ABLE_OIDC_SCOPES = 'openid profile email offline_access';
 
 /** The bridge's own claims. An email is always written together with the time (in
- * seconds) at which an ID token last confirmed it. */
+ * seconds) at which the service last confirmed it. */
 type BridgeClaims = IdentityClaims & {email_confirmed_at?: number};
 type EmailClaims = Pick<BridgeClaims, 'email' | 'email_confirmed_at'>;
 
-/** How long an email may be carried through renewals that return no ID token. */
+/** How long an email may be carried through renewals that don't confirm it again. */
 const EMAIL_CONFIRMATION_TTL_SEC = 24 * 60 * 60;
+/** How long signing in, and a renewal, wait for a name and an email. Other windows wait
+ * three seconds for a renewal, so that one is short. */
+const USERINFO_TIMEOUT_MS = {signIn: 5_000, renewal: 1_500};
+/** How long to wait for able's address list and keys, and for a sign-in code or a
+ * refresh token to be exchanged. Able may have used up a refresh token even when its
+ * answer comes too late, so that one is generous. */
+const LOOKUP_TIMEOUT_MS = 5_000;
+const TOKEN_TIMEOUT_MS = 10_000;
+/** Far more than any of these answers needs. */
+const ANSWER_MAX_BYTES = 64 * 1024;
+const NAME_MAX_LENGTH = 200;
+/** The longest address there can be: 64 characters, an @ and a domain of 255. An
+ * assertion travels in a request header, so what it carries has to stay short. */
+const EMAIL_MAX_LENGTH = 320;
 
-/** The email from an ID token: it counts only when the service says, with a literal
- * `true`, that it has been confirmed. */
-function confirmedEmail(idToken: JWTPayload, now: number): EmailClaims {
-  return typeof idToken.email === 'string' && idToken.email_verified === true
-    ? {email: idToken.email, email_confirmed_at: now}
-    : {};
+/** Reads a JSON answer, and stops once it is longer than any real one. */
+async function readJson(response: Response): Promise<unknown> {
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > ANSWER_MAX_BYTES) throw new Error('the answer is too long');
+    text += decoder.decode(chunk, {stream: true});
+  }
+  return JSON.parse(text + decoder.decode());
+}
+
+/** An email that is one plain address. One with spaces, control characters or
+ * characters nobody can see is ignored rather than repaired: that would be a
+ * different address. */
+function plainEmail(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= EMAIL_MAX_LENGTH &&
+    !/[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value) ? value : undefined;
+}
+
+/** The email in an answer from the service: it counts only when the service says,
+ * with a literal `true`, that it has been confirmed. */
+function confirmedEmail(answer: JWTPayload, now: number): EmailClaims {
+  const email = plainEmail(answer.email);
+  return email && answer.email_verified === true ? {email, email_confirmed_at: now} : {};
 }
 
 /** The email from this server's previous assertion, while its confirmation is
- * recent. Its time isn't renewed, so only another ID token can extend it. */
-function carriedEmail(prior: JWTPayload, now: number): EmailClaims {
-  const at = prior.email_confirmed_at;
-  return typeof prior.email === 'string' && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
-    ? {email: prior.email, email_confirmed_at: at}
+ * recent. Its time isn't renewed, so only another answer can extend it. */
+function carriedEmail(prior: JWTPayload | undefined, now: number): EmailClaims {
+  const email = plainEmail(prior?.email);
+  const at = prior?.email_confirmed_at;
+  return email && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
+    ? {email, email_confirmed_at: at}
     : {};
+}
+
+/** Scripts in which a joiner between two letters changes how a word is written. */
+const JOINING = `[${[
+  'Arab', 'Syrc', 'Nkoo', 'Mong', 'Adlm', 'Rohg', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya',
+  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Mymr', 'Khmr',
+].map((script) => String.raw`\p{Script_Extensions=${script}}`).join('')}]`;
+/** The sign that takes a letter's vowel away; a joiner after it counts at a word's end too. */
+const VIRAMA = String.raw`[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca]`;
+/** Characters nobody can see. The first group is what writing needs, and stays: whole
+ * emoji, joiners, and the marks that pick a form of a Han or Mongolian character. */
+const INVISIBLE = new RegExp([
+  String.raw`(\p{RGI_Emoji}`,
+  String.raw`(?<=${JOINING})[\u200c\u200d](?=${JOINING})`,
+  String.raw`(?<=${VIRAMA})[\u200c\u200d]`,
+  String.raw`(?<=\p{Script=Han})[\ufe00-\ufe02\u{e0100}-\u{e01ef}]`,
+  String.raw`(?<=\p{Script=Mongolian})[\u180b-\u180d\u180f])`,
+  String.raw`[\p{Default_Ignorable_Code_Point}\p{Surrogate}\ufff9-\ufffc]`,
+].join('|'), 'gv');
+
+/** A name as one line of plain text. People choose it themselves, so characters that
+ * break the line, change the reading direction or can't be seen are left out, and a
+ * name with nothing to see in it is none. */
+function plainName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const clean = (text: string): string => text
+    .replace(INVISIBLE, (_, needed?: string) => needed ?? '')
+    .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
+    .trim();
+  // Shortening can cut a sequence in two, so what is left is cleaned again.
+  const name = clean([...clean(value)].slice(0, NAME_MAX_LENGTH).join(''));
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) ? name : undefined;
+}
+
+/** What the service says about a person besides the ID token: `null` when it should
+ * have answered and didn't, `undefined` when there was nobody to ask. */
+type UserInfo = JWTPayload | null | undefined;
+
+/** Who signed in. The ID token is signed, so it comes first. An answer that says an
+ * email isn't confirmed always wins over one that says it is. */
+function describePerson(
+  now: number,
+  {idToken, userInfo, prior}: {idToken?: JWTPayload; userInfo: UserInfo; prior?: JWTPayload},
+): Pick<BridgeClaims, 'name'> & EmailClaims {
+  const answers = [idToken, userInfo].filter((answer): answer is JWTPayload => !!answer);
+  const refused = answers.some((answer) => answer.email_verified === undefined
+    ? answer.email !== undefined
+    : answer.email_verified !== true);
+  const silent = answers.length === 0 || (userInfo === null && idToken?.email === undefined);
+  const name = plainName(idToken?.name) ?? plainName(userInfo?.name) ??
+    (userInfo ? undefined : plainName(prior?.name));
+  const said = answers.map((answer) => confirmedEmail(answer, now)).find((email) => email.email);
+  return {
+    ...(name ? {name} : {}),
+    ...(refused ? {} : said ?? (silent ? carriedEmail(prior, now) : {})),
+  };
 }
 
 /** Startup note naming the sign-in services whose people can't use an email
@@ -94,13 +185,27 @@ interface DiscoveryDocument {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
+  userinfo_endpoint?: string;
   jwks_uri: string;
   id_token_signing_alg_values_supported?: string[];
 }
 
 interface TokenResponse {
+  access_token?: unknown;
   id_token?: unknown;
   refresh_token?: unknown;
+}
+
+interface Renewed {
+  identity: string;
+  expiresAt: string;
+}
+
+interface Renewal {
+  subject: string;
+  /** The person signed out meanwhile, so nothing may be stored for them. */
+  signedOut: boolean;
+  result: Promise<Renewed>;
 }
 
 interface Cached<T> {
@@ -130,6 +235,15 @@ function safeUrl(value: unknown, field: string): string {
   }
 }
 
+/** Signing in works without this one, so a missing or unusable address is no error. */
+function optionalUrl(value: unknown): string | undefined {
+  try {
+    return safeUrl(value, 'userinfo endpoint');
+  } catch {
+    return undefined;
+  }
+}
+
 function safeStringEqual(left: unknown, right: string): boolean {
   if (typeof left !== 'string') return false;
   const a = Buffer.from(left);
@@ -144,11 +258,13 @@ function normalizeDiscovery(value: unknown, expectedIssuer: string): DiscoveryDo
   const algorithms = Array.isArray(raw.id_token_signing_alg_values_supported)
     ? raw.id_token_signing_alg_values_supported.filter((alg): alg is string => typeof alg === 'string')
     : undefined;
+  const userinfo = optionalUrl(raw.userinfo_endpoint);
   return {
     issuer: raw.issuer,
     authorization_endpoint: safeUrl(raw.authorization_endpoint, 'authorization endpoint'),
     token_endpoint: safeUrl(raw.token_endpoint, 'token endpoint'),
     jwks_uri: safeUrl(raw.jwks_uri, 'JWKS URI'),
+    ...(userinfo ? {userinfo_endpoint: userinfo} : {}),
     ...(algorithms ? {id_token_signing_alg_values_supported: algorithms} : {}),
   };
 }
@@ -189,6 +305,8 @@ function bridgeKeyIsValid(key: Awaited<ReturnType<PageStore['getAbleOidcBridgeKe
 export class AbleOidcService {
   private discoveryCache: Cached<DiscoveryDocument> | null = null;
   private jwksCache: Cached<JSONWebKeySet> | null = null;
+  /** Renewals under way, by the assertion they renew. */
+  private readonly renewals = new Map<string, Renewal>();
   private readonly encryptionKey: Buffer;
   readonly issuer: string;
   readonly discoveryUrl: string;
@@ -211,9 +329,13 @@ export class AbleOidcService {
   }
 
   private async fetchJson(url: string, init?: RequestInit): Promise<unknown> {
-    const response = await (this.opts.fetchImpl ?? fetch)(url, {...init, redirect: 'follow'});
+    const response = await (this.opts.fetchImpl ?? fetch)(url, {
+      ...init,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
+    return readJson(response);
   }
 
   private async discovery(): Promise<DiscoveryDocument> {
@@ -275,32 +397,39 @@ export class AbleOidcService {
     return target.toString();
   }
 
-  private async exchangeCode(code: string, verifier: string, redirectUri: string): Promise<TokenResponse> {
+  /** Sends a request with this server's client secret to the token endpoint. */
+  private async tokenRequest(body: Record<string, string>): Promise<Response> {
     const discovery = await this.discovery();
-    const body = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      code_verifier: verifier,
-    });
     const authorization = Buffer.from(
       `${formEncode(this.opts.clientId)}:${formEncode(this.opts.clientSecret)}`,
       'utf8',
     ).toString('base64');
+    return (this.opts.fetchImpl ?? fetch)(discovery.token_endpoint, {
+      method: 'POST',
+      // The client secret goes to this address only.
+      redirect: 'error',
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+      headers: {
+        authorization: `Basic ${authorization}`,
+        'content-type': 'application/x-www-form-urlencoded',
+        accept: 'application/json',
+      },
+      body: new URLSearchParams(body),
+    });
+  }
+
+  private async exchangeCode(code: string, verifier: string, redirectUri: string): Promise<TokenResponse> {
     try {
-      const response = await (this.opts.fetchImpl ?? fetch)(discovery.token_endpoint, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: {
-          authorization: `Basic ${authorization}`,
-          'content-type': 'application/x-www-form-urlencoded',
-          accept: 'application/json',
-        },
-        body,
+      const response = await this.tokenRequest({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
       });
       if (!response.ok) throw new Error('token endpoint rejected the code');
-      return (await response.json()) as TokenResponse;
-    } catch {
+      return (await readJson(response)) as TokenResponse;
+    } catch (error) {
+      if (error instanceof AbleOidcError) throw error;
       throw new AbleOidcError(502, 'able token exchange failed');
     }
   }
@@ -337,6 +466,31 @@ export class AbleOidcService {
       return payload;
     } catch {
       throw new AbleOidcError(400, 'able ID token could not be verified');
+    }
+  }
+
+  /** Asks the service for the person's name and email, which an ID token need not
+   * carry. Signing in never depends on the answer. It counts only for `subject`, the
+   * person a verified token or assertion names. */
+  private async userInfo(
+    accessToken: unknown,
+    subject: string,
+    moment: keyof typeof USERINFO_TIMEOUT_MS,
+  ): Promise<UserInfo> {
+    try {
+      const endpoint = (await this.discovery()).userinfo_endpoint;
+      if (!endpoint || typeof accessToken !== 'string' || !accessToken) return undefined;
+      const response = await (this.opts.fetchImpl ?? fetch)(endpoint, {
+        // The access token goes to this address only.
+        redirect: 'error',
+        signal: AbortSignal.timeout(USERINFO_TIMEOUT_MS[moment]),
+        headers: {authorization: `Bearer ${accessToken}`, accept: 'application/json'},
+      });
+      if (!response.ok) return null;
+      const answer = await readJson(response) as JWTPayload | null;
+      return answer && typeof answer === 'object' && safeStringEqual(answer.sub, subject) ? answer : null;
+    } catch {
+      return null;
     }
   }
 
@@ -379,7 +533,10 @@ export class AbleOidcService {
     }
   }
 
-  private async mintBridgeAssertion(payload: JWTPayload, email: EmailClaims): Promise<{assertion: string; jti: string}> {
+  private async mintBridgeAssertion(
+    subject: string,
+    person: Pick<BridgeClaims, 'name'> & EmailClaims,
+  ): Promise<{assertion: string; jti: string}> {
     const key = await this.bridgeKey();
     const config = await this.store.getInstanceConfig();
     const currentBridge = config.trustedIssuers.find((entry) => entry.issuer === this.issuer);
@@ -399,9 +556,8 @@ export class AbleOidcService {
     const jti = randomUUID();
     const claims: BridgeClaims = {
       iss: this.issuer,
-      sub: payload.sub as string,
-      ...(typeof payload.name === 'string' ? {name: payload.name} : {}),
-      ...email,
+      sub: subject,
+      ...person,
       iat: now,
       exp: now + ASSERTION_TTL_SEC,
       jti,
@@ -448,86 +604,104 @@ export class AbleOidcService {
     }
   }
 
+  /** Fails with 401 only when able says that the refresh token itself is no longer
+   * good. Anything else (no answer, an error at able, a wrong client secret) says
+   * nothing about the person's session and can be tried again. */
   private async exchangeRefreshToken(refreshToken: string): Promise<TokenResponse> {
-    const discovery = await this.discovery();
-    const body = new URLSearchParams({grant_type: 'refresh_token', refresh_token: refreshToken});
-    const authorization = Buffer.from(
-      `${formEncode(this.opts.clientId)}:${formEncode(this.opts.clientSecret)}`,
-      'utf8',
-    ).toString('base64');
     try {
-      const response = await (this.opts.fetchImpl ?? fetch)(discovery.token_endpoint, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: {
-          authorization: `Basic ${authorization}`,
-          'content-type': 'application/x-www-form-urlencoded',
-          accept: 'application/json',
-        },
-        body,
-      });
-      if (!response.ok) throw new Error('token endpoint rejected the refresh token');
-      return (await response.json()) as TokenResponse;
-    } catch {
+      const response = await this.tokenRequest({grant_type: 'refresh_token', refresh_token: refreshToken});
+      const answer = await readJson(response) as (TokenResponse & {error?: unknown}) | null;
+      if (response.ok && answer && typeof answer === 'object') return answer;
+      if (response.status >= 400 && response.status < 500 && answer?.error === 'invalid_grant') {
+        throw new AbleOidcError(401, 'able session could not be renewed');
+      }
+      throw new Error('token endpoint did not renew the session');
+    } catch (error) {
+      if (error instanceof AbleOidcError) throw error;
       throw new AbleOidcError(502, 'able session could not be renewed');
     }
   }
 
-  async refresh(assertion: string): Promise<{identity: string; expiresAt: string}> {
+  /** Renews the session an assertion stands for. Two windows can ask with the same
+   * one at the same time; both get the same answer. */
+  async refresh(assertion: string): Promise<Renewed> {
     const prior = await this.verifyBridgeAssertion(assertion);
+    const jti = prior.jti as string;
+    const running = this.renewals.get(jti);
+    if (running) return running.result;
+    const renewal: Renewal = {
+      subject: prior.sub as string,
+      signedOut: false,
+      result: this.renew(prior, () => renewal.signedOut).finally(() => this.renewals.delete(jti)),
+    };
+    this.renewals.set(jti, renewal);
+    return renewal.result;
+  }
+
+  private async renew(prior: JWTPayload, signedOut: () => boolean): Promise<Renewed> {
     const subject = prior.sub as string;
-    const stored = await this.store.consumeAbleOidcRefreshToken(this.issuer, subject, prior.jti as string);
-    if (!stored) throw new AbleOidcError(401, 'able session could not be renewed');
+    const jti = prior.jti as string;
+    let held = await this.store.consumeAbleOidcRefreshToken(this.issuer, subject, jti);
+    if (!held) throw new AbleOidcError(401, 'able session could not be renewed');
 
     let refreshToken: string;
     try {
-      refreshToken = decryptSecret(stored.tokenCiphertext, stored.tokenIv, this.encryptionKey);
+      refreshToken = decryptSecret(held.tokenCiphertext, held.tokenIv, this.encryptionKey);
     } catch {
       throw new AbleOidcError(401, 'able session could not be renewed');
     }
 
-    const tokens = await this.exchangeRefreshToken(refreshToken);
-    const now = Math.floor(this.now() / 1000);
-    let refreshed = prior;
-    let email = carriedEmail(prior, now);
-    if (tokens.id_token !== undefined) {
-      if (typeof tokens.id_token !== 'string' || !tokens.id_token) {
-        throw new AbleOidcError(502, 'able session could not be renewed');
+    try {
+      const tokens = await this.exchangeRefreshToken(refreshToken);
+      if (tokens.refresh_token !== undefined) {
+        if (typeof tokens.refresh_token !== 'string' || !tokens.refresh_token) {
+          throw new AbleOidcError(502, 'able session could not be renewed');
+        }
+        const next = encryptSecret(tokens.refresh_token, this.encryptionKey);
+        held = {tokenCiphertext: next.ciphertext, tokenIv: next.iv};
       }
-      try {
-        refreshed = await this.verifyIdToken(tokens.id_token);
-      } catch {
-        throw new AbleOidcError(502, 'able session could not be renewed');
+      const now = Math.floor(this.now() / 1000);
+      let idToken: JWTPayload | undefined;
+      if (tokens.id_token !== undefined) {
+        if (typeof tokens.id_token !== 'string' || !tokens.id_token) {
+          throw new AbleOidcError(502, 'able session could not be renewed');
+        }
+        try {
+          idToken = await this.verifyIdToken(tokens.id_token);
+        } catch {
+          throw new AbleOidcError(502, 'able session could not be renewed');
+        }
+        if (!safeStringEqual(idToken.sub, subject)) {
+          throw new AbleOidcError(401, 'able session could not be renewed');
+        }
       }
-      if (!safeStringEqual(refreshed.sub, subject)) {
+
+      const userInfo = await this.userInfo(tokens.access_token, subject, 'renewal');
+      const renewed = await this.mintBridgeAssertion(subject, describePerson(now, {idToken, userInfo, prior}));
+      // After signing out, or a new sign-in, an assertion from this renewal could never
+      // be renewed again. A new sign-in has its own.
+      if (signedOut() ||
+        !await this.store.replaceTakenAbleOidcRefreshToken({issuer: this.issuer, subject, ...held, assertionJti: renewed.jti})) {
         throw new AbleOidcError(401, 'able session could not be renewed');
       }
-      email = confirmedEmail(refreshed, now);
+      return {
+        identity: renewed.assertion,
+        expiresAt: new Date(this.now() + ASSERTION_TTL_SEC * 1000).toISOString(),
+      };
+    } catch (error) {
+      // Unless the session is over, the same assertion can ask again, with the newest
+      // refresh token able has given out.
+      if (!signedOut() && !(error instanceof AbleOidcError && error.status === 401)) {
+        await this.store.replaceTakenAbleOidcRefreshToken({issuer: this.issuer, subject, ...held, assertionJti: jti});
+      }
+      throw error;
     }
-
-    const nextRefresh = tokens.refresh_token === undefined ? refreshToken : tokens.refresh_token;
-    if (typeof nextRefresh !== 'string' || !nextRefresh) {
-      throw new AbleOidcError(502, 'able session could not be renewed');
-    }
-    const encrypted = encryptSecret(nextRefresh, this.encryptionKey);
-    const renewed = await this.mintBridgeAssertion(refreshed, email);
-    await this.store.setAbleOidcRefreshToken({
-      issuer: this.issuer,
-      subject,
-      tokenCiphertext: encrypted.ciphertext,
-      tokenIv: encrypted.iv,
-      assertionJti: renewed.jti,
-    });
-
-    return {
-      identity: renewed.assertion,
-      expiresAt: new Date(this.now() + ASSERTION_TTL_SEC * 1000).toISOString(),
-    };
   }
 
   async remove(assertion: string): Promise<void> {
-    const prior = await this.verifyBridgeAssertion(assertion);
-    await this.store.deleteAbleOidcRefreshToken(this.issuer, prior.sub as string);
+    const subject = (await this.verifyBridgeAssertion(assertion)).sub as string;
+    for (const renewal of this.renewals.values()) if (renewal.subject === subject) renewal.signedOut = true;
+    await this.store.deleteAbleOidcRefreshToken(this.issuer, subject);
   }
 
   async callback(origin: string, state: string, code: string): Promise<string> {
@@ -549,13 +723,18 @@ export class AbleOidcService {
     const tokens = await this.exchangeCode(code, verifier, pending.redirectUri);
     if (typeof tokens.id_token !== 'string') throw new AbleOidcError(502, 'able token response has no ID token');
     const payload = await this.verifyIdToken(tokens.id_token, pending.nonce);
-    const assertion = await this.mintBridgeAssertion(payload, confirmedEmail(payload, Math.floor(this.now() / 1000)));
+    const subject = payload.sub as string;
+    const userInfo = await this.userInfo(tokens.access_token, subject, 'signIn');
+    const assertion = await this.mintBridgeAssertion(
+      subject,
+      describePerson(Math.floor(this.now() / 1000), {idToken: payload, userInfo}),
+    );
 
     if (typeof tokens.refresh_token === 'string' && tokens.refresh_token.length > 0) {
       const encrypted = encryptSecret(tokens.refresh_token, this.encryptionKey);
       await this.store.setAbleOidcRefreshToken({
         issuer: this.issuer,
-        subject: payload.sub as string,
+        subject,
         tokenCiphertext: encrypted.ciphertext,
         tokenIv: encrypted.iv,
         assertionJti: assertion.jti,

@@ -30,6 +30,8 @@ export function mountAbleOidcRoutes(
 ): void {
   const oidc = new AbleOidcService(store, options);
   const refreshLimiter = new FixedWindowLimiter(ABLE_REFRESH_RATE_LIMIT, ABLE_REFRESH_RATE_WINDOW_MS);
+  // Many renewals must not keep somebody from signing out: their session would stay here.
+  const signOutLimiter = new FixedWindowLimiter(ABLE_REFRESH_RATE_LIMIT, ABLE_REFRESH_RATE_WINDOW_MS);
 
   app.get(API.ableOauthAuthorize, async (c) => {
     // Same-origin web shells use this side-effect-free capability probe to
@@ -78,7 +80,7 @@ export function mountAbleOidcRoutes(
 
   app.delete(API.ableOauthRefresh, async (c) => {
     try {
-      if (refreshLimiter.exceeded(clientIpKey(c))) {
+      if (signOutLimiter.exceeded(clientIpKey(c))) {
         c.header('Retry-After', String(ABLE_REFRESH_RATE_WINDOW_MS / 1000));
         throw new AbleOidcError(429, 'too many able session requests');
       }
