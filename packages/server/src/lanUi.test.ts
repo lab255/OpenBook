@@ -3,7 +3,9 @@ import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {listeners, startServer, type RunningServer} from './server';
+import {API} from '@book.dev/sdk';
+import {isLiveStream, listeners} from './listeners';
+import {startServer, type RunningServer} from './server';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 import {PageHub} from './hub';
@@ -207,4 +209,14 @@ it('gives stuck requests one limit together, not one per address', async () => {
   expect(Date.now() - started).toBeGreaterThanOrEqual(290);
   expect(Date.now() - started).toBeLessThan(550);
   await Promise.all(cutOff);
+});
+
+it('knows every stream of changes by its address', () => {
+  for (const path of [API.live, API.stream, `${API.pages}/p1/stream`, '/api/databases/d1/stream', `${API.live}?clientId=c`]) {
+    expect(isLiveStream('GET', path), path).toBe(true);
+  }
+  expect(isLiveStream('POST', API.live)).toBe(false);
+  for (const path of [API.pages, `${API.pages}/live-music`, `${API.assets}/stream.png`, `${API.pages}?q=/stream`]) {
+    expect(isLiveStream('GET', path), path).toBe(false);
+  }
 });

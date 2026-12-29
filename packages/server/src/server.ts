@@ -16,11 +16,11 @@ import {BackupScheduler} from './backups';
 import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
 import {isLoopbackHostname} from './hostGuard';
+import {listeners} from './listeners';
 import {networkView} from './networkView';
 import {requireKey} from './portKey';
 import {readFileSync, writeFileSync, rmSync, unlinkSync, mkdirSync} from 'node:fs';
-import {createServer, type IncomingMessage, type Server} from 'node:http';
-import type {Socket} from 'node:net';
+import {createServer, type Server} from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import os from 'node:os';
@@ -327,41 +327,6 @@ function resolveViewerRuntime(): string | null {
     }
   }
   return null;
-}
-
-/** What an ordinary request may still take once the server is asked to stop. */
-const LAST_REQUESTS_MS = 3000;
-
-/**
- * The addresses the server listens on, stopped together. Requests that are being answered may
- * finish within `limitMs`. Live streams have no end of their own, and the desktop app holds
- * one for as long as it runs, so they are cut off at once: waiting for them would keep the
- * database from ever being closed properly.
- */
-export function listeners(limitMs = LAST_REQUESTS_MS): {add(server: Server): void; close(): Promise<void>} {
-  const servers: Server[] = [];
-  const live = new Set<Socket>();
-  const stop = (server: Server) => new Promise<void>((resolve) => {
-    const late = setTimeout(() => server.closeAllConnections(), limitMs);
-    // `close` only drops connections that are idle now, not those that become idle later.
-    const idle = setInterval(() => server.closeIdleConnections(), 50);
-    server.close(() => { clearTimeout(late); clearInterval(idle); resolve(); });
-  });
-  return {
-    add(server) {
-      servers.push(server);
-      server.on('request', ({method, headers, socket}: IncomingMessage) => {
-        if (method !== 'GET' || !headers.accept?.includes('text/event-stream') || live.has(socket)) return;
-        live.add(socket);
-        socket.once('close', () => live.delete(socket));
-      });
-    },
-    async close() {
-      const stopped = servers.map(stop);
-      for (const socket of live) socket.destroy();
-      await Promise.all(stopped);
-    },
-  };
 }
 
 /**
