@@ -9,7 +9,11 @@ import {usePlatformCapabilities} from '@/providers';
  * What can't work there is hidden, and NetworkViewBar says why.
  */
 export function useNetworkViewOnly(): boolean {
-  const client = useOptionalData();
+  return useClientViewOnly(useOptionalData());
+}
+
+/** The same, for a screen that brings its own connection. */
+export function useClientViewOnly(client: object | null): boolean {
   return useSyncExternalStore(onNetworkView, () => client !== null && isNetworkViewOnly(client), () => false);
 }
 

@@ -2215,6 +2215,8 @@ export class HttpDataClient implements DataClient {
   }
 
   async aiSearch(query: string, limit?: number): Promise<AiSearchResponse> {
+    // Refused there. Page titles can still be found.
+    if (isNetworkViewOnly(this)) return {results: [], mode: 'lexical'};
     return this.request<AiSearchResponse>('POST', API.aiSearch, {query, limit});
   }
 

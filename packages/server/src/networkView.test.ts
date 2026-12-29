@@ -60,7 +60,6 @@ describe('which routes answer on the network', () => {
       'GET /api/pages/:id/suggestions',
       'GET /api/stream',
       'GET /health',
-      'POST /api/ai/search',
     ]);
   });
 
@@ -184,22 +183,6 @@ describe('another device on the network', () => {
     } finally {
       await f.store.updateInstanceConfig({guestAccess: 'read'});
     }
-  });
-
-  it('finds only what it can open, by the same rules as on the web', async () => {
-    const search = (query: string, headers = {}) => phone(API.aiSearch, headers, 'POST', {query, limit: 25});
-    await f.store.updateInstanceConfig({guestAccess: 'write'});
-    try {
-      const found = await (await search(open.name!)).json() as {results: {pageId: string}[]};
-      expect(found.results.map(({pageId}) => pageId)).toEqual([open.id]); // the other two have the same name
-      const web = await f.app().request(API.aiSearch, {method: 'POST', headers: {...JSON_CLIENT, [FORWARDED_HEADER]: '1'}, body: JSON.stringify({query: open.name, limit: 25})});
-      expect(await web.json()).toEqual(found);
-      expect((await search('page', f.headers.owner)).status).toBe(403);
-      expect((await search('page', {'X-OpenBook-Client': ''})).status).toBe(403);
-    } finally {
-      await f.store.updateInstanceConfig({guestAccess: 'read'});
-    }
-    expect((await search('page')).status).toBe(403);
   });
 
   it('opens nothing while guests are turned off, signed in or not', async () => {

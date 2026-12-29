@@ -1759,8 +1759,9 @@ export const de: PartialMessages = {
     retryTranscription: 'Transkription wiederholen'
   },
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {networkView: {
-    bar: 'In diesem Netzwerk nur zum Ansehen. Zum Bearbeiten, Kommentieren oder Anmelden öffne die Webadresse der Bibliothek.',
+    bar: 'In diesem Netzwerk nur zum Ansehen. Zum Bearbeiten oder Kommentieren frag nach der Webadresse.',
     notSaved: 'Nicht gespeichert. In diesem Netzwerk kann die Bibliothek nur angesehen werden.',
+    mark: 'Nicht gespeichert',
     unsaved: 'Nicht gespeichert: Die Bibliothek ist hier nur zum Ansehen. Exportiere eine Kopie, um deine Änderungen zu behalten',
     noPages: 'Noch nichts zum Ansehen. Keine Seite ist für alle mit dem Link offen.',
     form: 'Dieses Formular lässt sich nur über die Webadresse der Bibliothek senden.',
@@ -1774,6 +1775,7 @@ export const de: PartialMessages = {
     willOpen: 'Alle in diesem Netzwerk können dann {pages} ansehen, ohne sich anzumelden.',
     opens: 'Alle in diesem Netzwerk können {pages} ansehen, ohne sich anzumelden.',
     because: 'Der Standardzugriff ist „{level}“.',
+    becauseEdit: 'Der Standardzugriff ist „{level}“, aber in diesem Netzwerk ist nur Ansehen möglich.',
     nothing: 'Noch öffnet sich nichts: Keine Seite ist für alle mit dem Link offen.',
     linkPages: 'die Seiten, die alle mit dem Link öffnen können',
     webSignsIn: 'Deine Webadresse verlangt eine Anmeldung. Dieses Netzwerk nicht.',

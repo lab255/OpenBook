@@ -70,6 +70,7 @@ import {CutOffTip} from './CutOffTip';
 import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, rowsToCsv} from './databaseCells';
 import {RowValueCell} from './RowValueCell';
+import {UnsavedMark, useUnsavedCell} from './unsavedCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
 import {
@@ -139,6 +140,8 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
   tree,
 }) => {
   const viewOnly = useNetworkViewOnly();
+  const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
+  const name = unsaved ? String(unsaved.value ?? '') : row.name ?? '';
   return <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
     {dragHandle}
     {tree?.hasChildren ? (
@@ -155,13 +158,14 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
     )}
     <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
     <input
-      defaultValue={row.name ?? ''}
-      key={`${row.id}:${row.name ?? ''}`}
+      defaultValue={name}
+      key={`${row.id}:${name}`}
       data-row-title={row.id}
       data-cell=""
       readOnly={viewOnly}
+      aria-invalid={unsaved ? true : undefined}
       onBlur={(e) => {
-        if ((e.target.value || '') !== (row.name ?? '')) void db.renameRow(row.id, e.target.value);
+        if (e.target.value !== name) void db.renameRow(row.id, e.target.value);
       }}
       onKeyDown={(e) => {
         // Enter commits the title (rename happens on blur), like a form field.
@@ -170,6 +174,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       placeholder={t('common.untitled')}
       className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
     />
+    {unsaved && <UnsavedMark />}
   </div>;
 };
 
@@ -455,6 +460,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         const value = db.pendingRollups.has(property.id) ? undefined : cellValue(row, property, db.rollupProperties, db.rollupRows);
         const cell = (
           <RowValueCell
+            rowId={row.id}
             property={property}
             value={value}
             exprValue={exprValueOf(row, property)}

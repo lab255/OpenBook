@@ -173,7 +173,7 @@ describe('This network', () => {
   });
 
   it.each<[string, Partial<AccessSummary>, string]>([
-    ['the default lets anyone edit', {defaultVisibility: 'public', guestAccess: 'write'}, 'Anyone on this network will be able to view every page, without signing in. Default access is “Anyone can edit”.'],
+    ['the default lets anyone edit', {defaultVisibility: 'public', guestAccess: 'write'}, 'Anyone on this network will be able to view every page, without signing in. Default access is “Anyone can edit”, but on this network they can only view.'],
     ['the default lets anyone view', {defaultVisibility: 'public', closedPages: 1}, 'Anyone on this network will be able to view every page except 1, without signing in. Default access is “Anyone can view”.'],
     ['more than one page is closed', {defaultVisibility: 'public', closedPages: 4}, 'Anyone on this network will be able to view every page except 4, without signing in. Default access is “Anyone can view”.'],
     ['some pages are open', {openPages: [page('A'), page('B'), page('C'), page('Old', 'public', 9, true), page('Staff', 'authenticated')]}, 'Anyone on this network will be able to view 3 pages, without signing in.'],

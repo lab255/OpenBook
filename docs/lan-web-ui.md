@@ -31,10 +31,9 @@ network still doesn't: the panel says so.
 
 Everything else is refused (403, code `network-view-only`, with a sentence that says where to
 go instead), whatever the request carries: signing in, agent tokens, MCP, comments, edits,
-sending a form, page history and exports. The one request that isn't a `GET` and still
-answers is search (`POST /api/ai/search`): it changes nothing, and finds what the same visitor
-would find at the web address. People and apps that need more use the web address (Settings → Sharing → _Publish to the web_). It works on the same
-network too, but needs an internet connection.
+sending a form, searching inside pages, page history and exports. People and
+apps that need more use the web address (Settings → Sharing → _Publish to the web_). It works on
+the same network too, but needs an internet connection.
 
 The desktop app asks for this with `--network-view-only`, and the server enforces it in
 `packages/server/src/networkView.ts`, which lists every route that answers. Two things are

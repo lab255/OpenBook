@@ -324,7 +324,9 @@ function LanPublishSection() {
   const webSignsIn = webOn && siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
   const consequence = !opens ? t('networkView.nothing') : [
     t(info.published ? 'networkView.opens' : 'networkView.willOpen', {pages: audience ? networkPages(t, audience) : t('networkView.linkPages')}),
-    audience?.every && t('networkView.because', {level: t(summary?.guestAccess === 'write' ? 'sharing.accessEdit' : 'sharing.accessView')}),
+    audience?.every && (summary?.guestAccess === 'write'
+      ? t('networkView.becauseEdit', {level: t('sharing.accessEdit')})
+      : t('networkView.because', {level: t('sharing.accessView')})),
   ].filter(Boolean).join(' ');
 
   return (

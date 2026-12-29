@@ -64,14 +64,9 @@ const VIEWABLE: readonly RegExp[] = [
   API.stream,
 ].map((path) => new RegExp(`^${path.replace(/:id/g, '[^/]+')}$`));
 
-/**
- * Searching is a POST that changes nothing. It finds only pages that the asker may list, and
- * follows the same rules for guests as the web address does (whether they may, and no paid engine).
- */
 export const isViewable = (method: string, path: string): boolean =>
-  (method === 'POST' && path === API.aiSearch) ||
-  ((method === 'GET' || method === 'HEAD') &&
-    (path === '/health' || !/^\/api(\/|$)/.test(path) || VIEWABLE.some((route) => route.test(path))));
+  (method === 'GET' || method === 'HEAD') &&
+    (path === '/health' || !/^\/api(\/|$)/.test(path) || VIEWABLE.some((route) => route.test(path)));
 
 const socketOf = (env: unknown) => (env as SocketEnv | undefined)?.incoming?.socket;
 

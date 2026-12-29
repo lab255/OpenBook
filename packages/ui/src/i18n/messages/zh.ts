@@ -1756,8 +1756,9 @@ export const zh: PartialMessages = {
     retryTranscription: '重试转写'
   },
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {networkView: {
-    bar: '在此网络上只能查看。如需编辑、评论或登录，请打开资料库的网址。',
+    bar: '在此网络上只能查看。如需编辑或评论，请向所有者索取网址。',
     notSaved: '未保存。在此网络上只能查看此资料库。',
+    mark: '未保存',
     unsaved: '未保存：资料库在此处只能查看。请导出副本以保留你的更改',
     noPages: '暂无可查看的内容。没有页面对知道链接的任何人开放。',
     form: '此表单只能通过资料库的网址提交。',
@@ -1771,6 +1772,7 @@ export const zh: PartialMessages = {
     willOpen: '开启后，此网络上的任何人无需登录即可查看{pages}。',
     opens: '此网络上的任何人无需登录即可查看{pages}。',
     because: '默认访问为“{level}”。',
+    becauseEdit: '默认访问为“{level}”，但在此网络上只能查看。',
     nothing: '暂时无法打开任何内容：没有页面对知道链接的任何人开放。',
     linkPages: '知道链接的任何人都能打开的页面',
     webSignsIn: '你的网址要求登录，但此网络不要求。',

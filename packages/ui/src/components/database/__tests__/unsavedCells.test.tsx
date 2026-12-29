@@ -1,0 +1,117 @@
+// @ts-expect-error -- Vitest runs in Node; the browser package omits Node ambient types.
+import {readFileSync} from 'node:fs';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {HttpDataClient, isNetworkViewOnly, TITLE_PROPERTY_ID, type DatabaseProperty} from '@book.dev/sdk';
+import {DataProvider} from '@/data';
+import {RowValueCell} from '../RowValueCell';
+import {UnsavedMark, useUnsavedCell} from '../unsavedCells';
+import {useDatabase} from '../useDatabase';
+
+vi.mock('@/providers', async () => {
+  const {t} = await import('@/i18n');
+  const setPageHint = vi.fn();
+  return {
+    useTranslation: () => ({t}),
+    useIdentity: () => ({name: 'Ana'}),
+    useNavigation: () => ({setPageHint, openInSplit: vi.fn(), openInNew: vi.fn(), primaryPageId: 'p', activeViewParam: null, setActiveViewParam: vi.fn(), pages: []}),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  document.head.querySelector('style')?.remove();
+  document.documentElement.classList.remove('ob-app');
+});
+
+const options = [{id: 'a', label: 'Open', color: 'gray'}, {id: 'b', label: 'Done', color: 'green'}];
+const properties = [
+  {id: 'text', name: 'Text', type: 'text'}, {id: 'number', name: 'Number', type: 'number'}, {id: 'url', name: 'Link', type: 'url'},
+  {id: 'person', name: 'Person', type: 'person'}, {id: 'checkbox', name: 'Checkbox', type: 'checkbox'}, {id: 'rating', name: 'Rating', type: 'rating'},
+  {id: 'select', name: 'Select', type: 'select', options}, {id: 'files', name: 'Files', type: 'files'},
+  {id: 'relation', name: 'Relation', type: 'relation'},
+] as DatabaseProperty[];
+const values = {text: ' Read', number: 3, url: 'https://a.example', select: 'a', files: ['https://a.example/one.pdf'], relation: ['other']};
+
+/** The library turns out to be view only when the first change is refused. */
+function Database() {
+  const db = useDatabase('p', 'db');
+  const title = useUnsavedCell('row', TITLE_PROPERTY_ID);
+  const row = db.rows[0];
+  if (!row) return null;
+  return (
+    <>
+      <output data-testid="library">{JSON.stringify([row.name, row.properties])}</output>
+      <button onClick={() => void db.renameRow('row', 'New title')}>rename</button>
+      <div data-testid="title">{String(title?.value ?? row.name)}{title && <UnsavedMark />}</div>
+      {properties.map((property) => (
+        <div key={property.id} data-testid={property.id}>
+          <RowValueCell rowId="row" property={property} value={row.properties[property.id]} onChange={(value) => void db.setRowProperty('row', property.id, value)} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+async function open(): Promise<HttpDataClient> {
+  const now = new Date(0).toISOString();
+  const fetchImpl = async (input: string, init: RequestInit = {}) => {
+    if ((init.method ?? 'GET') !== 'GET') return Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
+    if (input.endsWith('/rows')) return Response.json([{id: 'row', name: 'Title', properties: values, exports: {}, parentId: null, createdAt: now, updatedAt: now}]);
+    return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties, views: []}, rev: 1, createdAt: now, updatedAt: now});
+  };
+  const client = new HttpDataClient('http://mac.local:4319', undefined, {
+    fetchImpl: fetchImpl as never, createLiveSource: () => ({addEventListener: () => {}, close: () => {}}),
+  });
+  render(<DataProvider client={client}><Database /></DataProvider>);
+  await screen.findByTestId('text');
+  return client;
+}
+
+const cell = (id: string): HTMLElement => screen.getByTestId(id);
+const field = (id: string): HTMLInputElement => cell(id).querySelector('input')!;
+const typeAndLeave = (id: string, value: string) => {
+  fireEvent.change(field(id), {target: {value}});
+  fireEvent.blur(field(id));
+};
+const marked = (): string[] => [...document.querySelectorAll('[data-unsaved]')].map((mark) => mark.closest('[data-testid]')!.getAttribute('data-testid')!);
+
+it.each<[string, () => void, () => unknown, unknown]>([
+  ['text', () => typeAndLeave('text', 'Lost?'), () => field('text').value, 'Lost?'],
+  ['number', () => typeAndLeave('number', '12'), () => field('number').value, '12'],
+  ['url', () => typeAndLeave('url', 'https://b.example'), () => field('url').value, 'https://b.example'],
+  ['person', () => typeAndLeave('person', 'Jon'), () => field('person').value, 'Jon'],
+  ['checkbox', () => fireEvent.click(field('checkbox')), () => field('checkbox').checked, true],
+  ['rating', () => fireEvent.click(cell('rating').querySelectorAll('button')[1]), () => cell('rating').querySelectorAll('[aria-pressed=true]').length, 2],
+  ['select', () => { fireEvent.keyDown(cell('select').querySelector('button')!, {key: 'Enter'}); fireEvent.click(screen.getByRole('menuitem', {name: 'Done'})); }, () => cell('select').querySelector('button')!.textContent, 'Done'],
+  ['files', () => fireEvent.click(cell('files').querySelector('button[aria-label="Remove file"]')!), () => cell('files').querySelectorAll('a').length, 0],
+  ['title', () => fireEvent.click(screen.getByText('rename')), () => cell('title').firstChild!.textContent, 'New title'],
+])('keeps what was put into a %s cell, marked, when it was not saved', async (id, put, shown, expected) => {
+  const client = await open();
+  put();
+  await waitFor(() => expect(marked()).toEqual([id]));
+  expect(isNetworkViewOnly(client)).toBe(true);
+  expect(shown()).toBe(expected);
+  expect(cell(id).textContent).toContain('Not saved');
+  // Everything else still uses what the library has.
+  expect(JSON.parse(cell('library').textContent!)).toEqual(['Title', values]);
+});
+
+it('marks nothing in cells that are only visited, and leaves nothing to change', async () => {
+  document.documentElement.classList.add('ob-app');
+  document.head.append(Object.assign(document.createElement('style'), {textContent: readFileSync('src/lib/tableCells.css', 'utf8')}));
+  const buttons = (id: string) => [...cell(id).querySelectorAll('button')].map((button) => getComputedStyle(button).display === 'none');
+  await open();
+  for (const id of ['files', 'relation']) expect(buttons(id), id).toEqual([false, false]);
+  typeAndLeave('text', 'Lost?');
+  await waitFor(() => expect(marked()).toEqual(['text']));
+  for (const id of ['text', 'number', 'url', 'person']) {
+    expect(field(id).readOnly, id).toBe(true);
+    fireEvent.blur(field(id));
+  }
+  expect(marked()).toEqual(['text']);
+  for (const id of ['checkbox', 'rating', 'select']) expect(cell(id).querySelector('[inert]'), id).not.toBeNull();
+  for (const id of ['files', 'relation']) expect(buttons(id), id).toEqual([true, true]);
+  expect(cell('files').querySelector('a')!.getAttribute('href')).toBe('https://a.example/one.pdf');
+});
+

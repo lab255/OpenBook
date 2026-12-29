@@ -1,4 +1,4 @@
-import type {IncomingMessage, Server} from 'node:http';
+import type {IncomingMessage, Server, ServerResponse} from 'node:http';
 import type {Socket} from 'node:net';
 
 /** What an ordinary request may still take once the server is asked to stop. */
@@ -22,10 +22,10 @@ export function listeners(limitMs = LAST_REQUESTS_MS): {add(server: Server): voi
   const servers: Server[] = [];
   const open = new Set<Socket>();
   const live = new Set<Socket>();
-  const track = (sockets: Set<Socket>, socket: Socket) => {
-    if (sockets.has(socket)) return;
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
+  const track = (socket: Socket) => {
+    if (open.has(socket)) return;
+    open.add(socket);
+    socket.once('close', () => open.delete(socket));
   };
   const stop = (server: Server) => new Promise<void>((resolve) => {
     // `close` only drops connections that are idle now, not those that become idle later.
@@ -35,10 +35,13 @@ export function listeners(limitMs = LAST_REQUESTS_MS): {add(server: Server): voi
   return {
     add(server) {
       servers.push(server);
-      server.on('connection', (socket: Socket) => track(open, socket));
-      server.on('request', ({method, url, socket}: IncomingMessage) => {
-        track(open, socket);
-        if (isLiveStream(method, url)) track(live, socket);
+      server.on('connection', track);
+      server.on('request', ({method, url, socket}: IncomingMessage, response: ServerResponse) => {
+        track(socket);
+        if (!isLiveStream(method, url) || response.writableEnded) return;
+        // The connection may be used again, for example to save something.
+        live.add(socket);
+        response.once('close', () => live.delete(socket));
       });
     },
     async close() {

@@ -1,18 +1,32 @@
 import type React from 'react';
+import {useOptionalData} from '@/data/DataProvider';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {PropertyValueCell, type PropertyValueCellProps} from './databaseCells';
+import {keepUnsavedCell, UnsavedMark, useUnsavedCell} from './unsavedCells';
 
-/** Changed by a click, with nothing typed that could be lost. */
+/** Changed by a click: nothing in them can be opened, or typed and left. */
 const CLICKED: readonly string[] = ['checkbox', 'rating', 'date', 'select', 'status', 'multi_select', 'dependency', 'location', 'verification'];
-/** These also open something that can be viewed. */
+/** What they hold can be opened. Every button in them changes something. */
 const LINKING: readonly string[] = ['relation', 'files'];
 
 /** A row's value, to edit in place unless the library is view only. */
-export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'>> = (props) => {
+export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'> & {rowId: string}> = ({rowId, ...props}) => {
+  const client = useOptionalData();
   const viewOnly = useNetworkViewOnly();
+  const unsaved = useUnsavedCell(rowId, props.property.id);
   const {type} = props.property;
-  if (LINKING.includes(type)) return <PropertyValueCell {...props} />;
-  if (CLICKED.includes(type)) return viewOnly ? <div inert><PropertyValueCell {...props} /></div> : <PropertyValueCell {...props} />;
-  // NetworkViewBar marks what was typed here and not saved.
-  return <PropertyValueCell {...props} controlProps={{'data-cell': '', readOnly: viewOnly}} />;
+  const typed = !CLICKED.includes(type) && !LINKING.includes(type);
+  if (!viewOnly || !client) return <PropertyValueCell {...props} controlProps={typed ? {'data-cell': ''} : undefined} />;
+  const cell = (
+    <PropertyValueCell
+      {...props}
+      value={unsaved ? unsaved.value : props.value}
+      // What was typed before and is left now.
+      onChange={(value) => keepUnsavedCell(client, rowId, props.property.id, props.value, value)}
+      // NetworkViewBar marks what was typed here and not left yet.
+      controlProps={typed ? {'data-cell': '', readOnly: true, 'aria-invalid': unsaved ? true : undefined} : undefined}
+    />
+  );
+  const still = typed ? cell : CLICKED.includes(type) ? <div inert>{cell}</div> : <div className="ob-cell-still">{cell}</div>;
+  return unsaved ? <div className="flex items-center"><div className="min-w-0 flex-1">{still}</div><UnsavedMark /></div> : still;
 };

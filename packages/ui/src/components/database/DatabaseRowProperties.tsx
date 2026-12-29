@@ -35,6 +35,7 @@ const FieldRow: React.FC<{
       </span>
       <div className="min-w-0 flex-1">
         <RowValueCell
+          rowId={pageId}
           property={property}
           // A cross-database rollup is unknowable until its foreign rows load —
           // render the empty placeholder instead of flashing a wrong 0.

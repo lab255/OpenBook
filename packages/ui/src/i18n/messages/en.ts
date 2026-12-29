@@ -1456,9 +1456,10 @@ export const en = {
     transcribed: 'Transcribed',
     retryTranscription: 'Retry transcription',
   },
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
-    bar: 'View only on this network. To edit, comment or sign in, open the library’s web address.',
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; becauseEdit: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
+    bar: 'View only on this network. To edit or comment, ask the owner for the web address.',
     notSaved: 'Not saved. On this network the library can only be viewed.',
+    mark: 'Not saved',
     unsaved: 'Not saved: the library is view only here. Export a copy to keep your changes',
     noPages: 'Nothing to view yet. No page is open to anyone with the link.',
     form: 'This form can only be sent from the library’s web address.',
@@ -1472,6 +1473,7 @@ export const en = {
     willOpen: 'Anyone on this network will be able to view {pages}, without signing in.',
     opens: 'Anyone on this network can view {pages}, without signing in.',
     because: 'Default access is “{level}”.',
+    becauseEdit: 'Default access is “{level}”, but on this network they can only view.',
     nothing: 'Nothing opens yet: no page is open to anyone with the link.',
     linkPages: 'the pages that anyone with the link can open',
     webSignsIn: 'Your web address asks people to sign in. This network doesn’t.',

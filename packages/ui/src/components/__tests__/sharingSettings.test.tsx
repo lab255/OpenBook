@@ -327,6 +327,14 @@ describe('Default-access state ↔ config-pair mapping (SHR-7 / PUB-1)', () => {
     }
   });
 
+  it('does not say that anyone can edit a claimed library whose pages visitors cannot open', () => {
+    const claimed = (defaultVisibility: EffectiveVisibility) => accessStateFromConfig({defaultVisibility, guestAccess: 'write', claimed: true});
+    expect(claimed('members')).toBe('published');
+    expect(claimed('authenticated')).toBe('published');
+    expect(claimed('public')).toBe('edit');
+    expect(accessStateFromConfig({defaultVisibility: 'members', guestAccess: 'write', claimed: false})).toBe('edit');
+  });
+
   // THE LOAD-BEARING INVARIANT: a fresh (unclaimed) instance ships
   // guestAccess:'write' (DEFAULT_INSTANCE_CONFIG), which must render as "Anyone
   // can edit" and never move the default. On an unclaimed instance only the guest

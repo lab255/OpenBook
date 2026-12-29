@@ -47,6 +47,17 @@ describe('a library that can only be viewed over the network', () => {
     stop();
   });
 
+  it('is not searched, and a refused search is no lost change', async () => {
+    const {client, sent} = library();
+    const refused = vi.fn();
+    const stop = onNetworkViewRefusal(refused);
+    await expect(client.aiSearch('word')).rejects.toThrow('View only.');
+    expect(await client.aiSearch('word')).toEqual({results: [], mode: 'lexical'});
+    expect(sent).toHaveLength(1);
+    expect(refused).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('reports a refused change, which fails and is not sent again', async () => {
     const {client, sent} = library();
     const refused = vi.fn();

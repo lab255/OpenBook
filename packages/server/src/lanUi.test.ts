@@ -1,4 +1,4 @@
-import {createServer, get, request} from 'node:http';
+import {Agent, createServer, get, request} from 'node:http';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -225,6 +225,30 @@ it('gives stuck requests one limit together, not one per address', async () => {
   expect(Date.now() - started).toBeGreaterThanOrEqual(290);
   expect(Date.now() - started).toBeLessThan(550);
   await Promise.all(cutOff);
+});
+
+it('lets a change finish on a connection that carried a stream before', async () => {
+  const listening = listeners(1000);
+  const used = createServer(({method}, response) => {
+    if (method === 'GET') response.writeHead(404).end();
+    else setTimeout(() => response.end('saved'), 150);
+  });
+  listening.add(used);
+  await new Promise<void>((resolve) => used.listen(0, '127.0.0.1', resolve));
+  const agent = new Agent({keepAlive: true, maxSockets: 1});
+  const send = (method: string, path: string) => new Promise<string>((resolve, reject) => {
+    request({agent, method, path, host: '127.0.0.1', port: (used.address() as {port: number}).port}, (response) => {
+      let text = '';
+      response.on('data', (part) => { text += part; }).on('end', () => resolve(text)).on('error', reject);
+    }).on('error', reject).end();
+  });
+  await send('GET', '/api/pages/gone/stream');
+  const reached = new Promise((resolve) => used.once('request', resolve));
+  const saved = send('POST', '/api/pages');
+  await reached;
+  await listening.close();
+  expect(await saved).toBe('saved');
+  agent.destroy();
 });
 
 it('knows every stream of changes by its address', () => {

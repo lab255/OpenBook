@@ -10,7 +10,7 @@ const showToast = vi.hoisted(() => vi.fn());
 vi.mock('@/components/ui/toast', async (original) => ({...await original<object>(), showToast}));
 import NetworkViewBar from '../NetworkViewBar';
 
-const BAR = 'View only on this network. To edit, comment or sign in, open the library’s web address.';
+const BAR = 'View only on this network. To edit or comment, ask the owner for the web address.';
 const NOT_SAVED = 'Not saved. On this network the library can only be viewed.';
 
 /** `viewOnly` as the server reports it; it may also only refuse. */
@@ -43,7 +43,7 @@ it('says once that a change was not saved, and from then on that it is view only
 
 it('marks a database cell that holds what was not saved, and leaves the text there', async () => {
   const cell = (id: string, type: 'text' | 'checkbox', value: unknown) =>
-    <RowValueCell property={{id, name: id, type}} value={value} onChange={() => {}} />;
+    <RowValueCell rowId="r" property={{id, name: id, type}} value={value} onChange={() => {}} />;
   const client = library({says: false, refuses: true, children: <>{cell('typed', 'text', 'Read')}{cell('other', 'text', 'Same')}{cell('done', 'checkbox', true)}</>});
   const [typed, other] = screen.getAllByRole<HTMLInputElement>('textbox');
   expect(typed.readOnly).toBe(false);

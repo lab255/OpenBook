@@ -13,21 +13,27 @@ const released = /bun-version: "([^"]+)"/.exec(release)?.[1];
 if (process.versions.bun !== released) throw new Error(`run this with Bun ${released}, as in release.yml, not ${process.versions.bun}`);
 
 const LIMIT = 500;
+/** A stream that ends at once. */
+const GONE = '/api/pages/gone/stream';
 
-/** How long the server takes to stop while clients that sent `requests` stay connected. */
+/** How long the server takes to stop while clients that sent `requests` stay connected. A list is sent over one connection. */
 async function stopping(requests) {
   const listening = listeners(LIMIT);
   const server = createServer((request, response) => {
+    if (request.url === GONE) return void response.writeHead(404, {'content-length': 0}).end();
     response.writeHead(200, {'content-type': 'text/event-stream'});
     response.write('data: {}\n\n');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   listening.add(server);
-  const clients = requests.map((text) => {
+  const clients = requests.map((texts) => {
     const client = connect(server.address().port, '127.0.0.1');
     client.on('error', () => undefined);
+    // No client sends the next request before the last answer.
+    const [first, next = ''] = [texts].flat();
+    client.once('data', () => client.write(next));
     client.on('data', () => undefined);
-    client.write(text);
+    client.write(first);
     return new Promise((resolve) => client.once('close', resolve));
   });
   await new Promise((resolve) => setTimeout(resolve, 200));
@@ -43,6 +49,7 @@ const get = (path) => `GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n`;
 const upload = 'POST /api/pages HTTP/1.1\r\nHost: localhost\r\nContent-Length: 50\r\n\r\n{';
 const checks = [
   ['live streams end at once', [get('/api/live'), get('/api/pages/p1/stream?clientId=c')], 0, LIMIT],
+  ['a save after a stream that ended gets its time', [[get(GONE), upload]], LIMIT - 50, LIMIT * 3],
   ['other requests end at the limit', [get('/api/pages'), upload], LIMIT - 50, LIMIT * 3],
 ];
 for (const [name, requests, from, to] of checks) {
