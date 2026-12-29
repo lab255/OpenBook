@@ -1,4 +1,5 @@
 import {PageRevisionConflictError} from '@book.dev/sdk';
+import {openLegacyPage} from '@/blockeditor/legacyPage';
 import {seedJsonPage, sharesHistory, hasForeignRoot, copySnapshotRevision, snapshotRevision, documentSnapshotBase} from '@/blockeditor/jsonSeed';
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
@@ -231,21 +232,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         } else installDoc(decodeSnapshot(snap.blockdoc as BlockDocSnapshot));
         return;
       }
-      const legacy = (snap?.editorjs as {blocks?: {type: string; data: Record<string, unknown>}[]} | undefined)?.blocks ?? [];
-      // Resolve linked-page titles first so subpage/database blocks migrate
-      // into mentions that carry their real names.
-      const linkedIds = [...new Set(legacy.filter((b) => b.type === 'subpage' || b.type === 'database').map((b) => b.data?.pageId).filter((v): v is string => typeof v === 'string'))];
-      const pageLabels = new Map<string, string>();
-      await Promise.all(
-        linkedIds.map(async (linkId) => {
-          const linked = await client.getPage(linkId).catch(() => null);
-          if (linked?.name) pageLabels.set(linkId, linked.name);
-        }),
-      );
-      if (cancelled) return;
-      // The reactive context (cell values + the name index) rides along so
-      // sliders keep their live values and expr sources resolve to names.
-      installDoc(createSeededDoc(migrateLegacyBlocks(legacy, {values: snap?.values, names: snap?.names, pageLabels}), `mig-${pageId ?? 'page'}`));
+      const converted = await openLegacyPage(pageId ?? 'page', snap, (id) => client.getPage(id));
+      if (cancelled) { converted.destroy(); return; }
+      installDoc(converted);
     })();
     return () => {
       cancelled = true;
