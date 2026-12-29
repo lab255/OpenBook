@@ -899,6 +899,39 @@ describe('AccountProvider — signing in again', () => {
       expect(putsFor('tok-personal').every((put) => !JSON.stringify(put).includes('Added'))).toBe(true);
     });
 
+    it('stay with an account that never named itself, not with whoever signs in next', async () => {
+      failIdentityMint.add('tok-work'); // so the entry has no name
+      const {result} = both();
+      await signInAs(result, 'tok-work');
+      const unnamed = result.current.account.activeAccountId!;
+      await refuse(result);
+      add(result, 'Added');
+      await signInAs(result, 'tok-personal');
+      expect(result.current.account.accounts.map((a) => [a.id === unnamed, a.needsSignIn, a.email]))
+        .toEqual([[true, true, null], [false, false, 'me@home.example']]);
+      expect(JSON.stringify(putsFor('tok-personal'))).not.toContain('Added');
+      const row = (JSON.parse(localStorage.getItem('openbook.accounts') ?? '[]') as Array<{id: string; unsentLibraries?: Array<{name: string}>}>)
+        .find((candidate) => candidate.id === unnamed);
+      expect(names(row?.unsentLibraries ?? [])).toEqual(['Added']);
+    });
+
+    it('survive a switch to an account whose key is missing', async () => {
+      const {result} = both();
+      await signInAs(result, 'tok-personal');
+      const other = result.current.account.activeAccountId!;
+      await signInAs(result, 'tok-work');
+      cleanup();
+      localStorage.removeItem(tokenKey(other));
+      const {result: again} = both();
+      await waitFor(() => expect(again.current.account.status).toBe('connected'));
+      await refuse(again);
+      add(again, 'Added');
+      act(() => again.current.account.setActiveAccount(other));
+      await waitFor(() => expect(again.current.account.activeAccountId).toBe(other));
+      await signInAs(again, 'tok-work-new');
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Added']);
+    });
+
     it('do not bring back a library that was removed on another device', async () => {
       const {result} = both();
       await signInAs(result, 'tok-work');

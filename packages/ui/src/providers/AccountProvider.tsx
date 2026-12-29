@@ -1222,10 +1222,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           (person
             ? indexRef.current.find((r) => r.subject === person.subject)
             : indexRef.current.find((r) => r.subject === null && r.accountUrl === accountUrlDefault))
-          // An account refused before it ever named itself is the one being signed in to.
-          // So is the refused one in use, if the service names nobody any more.
+          // An account refused before it ever named itself is the one being signed in to,
+          // unless libraries wait there: nobody knows whose they are, so they stay with
+          // that entry. If the service names nobody any more, it is the one in use.
           ?? indexRef.current.find((r) => r.needsSignIn && !r.identityOnly && r.accountUrl === accountUrlDefault
-            && (r.subject === null || (!person && r.id === activeIdRef.current)));
+            && (person ? r.subject === null && unsentLibraries(r.id).length === 0 : r.id === activeIdRef.current));
         const slot = asked ? slotOf(who) : undefined;
         const unsent = slot ? unsentLibraries(slot.id) : [];
         const active = indexRef.current.find((r) => r.id === activeIdRef.current);
@@ -1234,7 +1235,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           : null;
         const updatedAt = await reconcileSettings(tok, firstAccount, unsent); // validates (401 ⇒ AccountError)
         const persona = (await refreshRef.current(tok)) ?? who; // mints + sets the live identity
-        const existing = slot ?? slotOf(persona);
+        const existing = asked ? slot : slotOf(persona);
         if (left && existing?.id !== left.id) {
           patchRow(left.id, {unsentLibraries: left.unsentLibraries, sentLibraryIds: undefined});
         }
@@ -1548,6 +1549,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         clearIdentity(); // drop the prior account's live JWS at once
         const tok = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id));
         if (!tok) {
+          leaveActive();
           commitActiveId(id);
           refuse(id);
           return;
@@ -1555,7 +1557,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         await activateRef.current(id, tok);
       })();
     },
-    [clearIdentity, commitActiveId, refuse],
+    [clearIdentity, commitActiveId, leaveActive, refuse],
   );
 
   const removeAccount = useCallback((id: string) => {
