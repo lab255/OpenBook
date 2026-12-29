@@ -11,7 +11,7 @@ http://<your-lan-ip>:4319/
 
 The address is shown in that same panel (with a Copy button). The app it serves is
 the ordinary OpenBook web UI, talking to the sidecar's same-origin `/api`, so every
-browser on the LAN reads and writes the **one shared library** on your machine (not
+browser on the LAN opens the **one shared library** on your machine (not
 a private per-browser copy).
 
 ## Access posture: guest-first, no shared secret
@@ -21,9 +21,11 @@ _Default access_) — it adds no gate of its own:
 
 | Default access | A LAN browser can… |
 | -------------- | ------------------ |
-| **Write** (default) | read and edit the shared library |
-| **Read**   | read only — writes are refused (403) |
+| **Write** or **Read** | read what Default access shows — page edits are refused (403) |
 | **Off**    | nothing — reads are refused (401) |
+
+Network access needs a library with an owner, and such a library never lets guests edit
+its pages, whatever Default access says.
 
 There is **no access token on the LAN web bind** — this is enforced, not just the
 default. A LAN publish is deliberately **tokenless**: publishing always serves the web
@@ -36,7 +38,9 @@ Only turn Local network access on for networks you trust — the on-panel warnin
 the same.
 
 > Turning on Local network access requires a **claimed** instance (an owner), matching
-> the existing exposure-safety rule for binding beyond loopback.
+> the existing exposure-safety rule for binding beyond loopback. Until then the toggle is
+> off and says why. If the server ever has to refuse the network bind, it exits with code
+> 78 and the desktop app starts it again with network access off.
 
 ## Signing in over the LAN — not yet
 

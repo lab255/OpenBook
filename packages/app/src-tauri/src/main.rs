@@ -31,23 +31,28 @@ mod sidecar_supervision;
 #[cfg(target_os = "macos")]
 mod terminate;
 
-use std::collections::VecDeque;
+use std::future::Future;
 use std::io::Read;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sidecar_supervision::{
-    FailureDecision, SidecarStatePayload, SidecarSupervisor, HEALTHY_UPTIME, STDERR_TAIL_LINES,
+    is_ready_line, ErrorOutput, FailureDecision, SidecarStatePayload, SidecarSupervisor, HEALTHY_UPTIME,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 const DEFAULT_PORT: &str = "4319";
+/// The server's exit code when it refuses network access because the library has
+/// no owner (`EXIT_NEEDS_OWNER` in `packages/server/src/server.ts`).
+const EXIT_NEEDS_OWNER: i32 = 78;
+/// How long to wait for the running server to say whether its library has an owner.
+const OWNER_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const SOCKET_PROBE_WINDOW: Duration = Duration::from_secs(30);
 const SOCKET_PROBE_INTERVAL: Duration = Duration::from_millis(250);
 /// Service name for OS-keychain entries (the forwarding site key lives here).
@@ -81,9 +86,14 @@ struct HostConfig {
 struct AppState {
     /// The running sidecar process (always present in release; None in dev).
     child: Mutex<Option<ManagedSidecar>>,
+    /// Held for the whole of a deliberate restart (see `respawn`).
+    restarting: Mutex<()>,
     /// Bounded-retry policy + generation gate. A deliberate stop advances the
     /// generation before signalling the child, so its Terminated event is stale.
-    supervision: Mutex<SidecarSupervisor>,
+    /// Also holds the secret of the current server start (the loopback-owner hatch): shared
+    /// with that server via `OPENBOOK_LOCAL_OWNER_SECRET` and stamped by the IPC bridge as
+    /// `X-OpenBook-Local` on this app's own requests, never on tunnel-forwarded traffic.
+    supervision: Arc<Mutex<SidecarSupervisor>>,
     /// App-data directory passed to the embedded server.
     data_dir: String,
     /// Unix socket the server listens on (the portless IPC transport).
@@ -91,13 +101,6 @@ struct AppState {
     /// Loopback TCP port used to reach the server on platforms without Unix
     /// sockets (Windows). Unused on Unix.
     local_port: u16,
-    /// Per-run local-owner secret (the loopback-owner hatch). Minted at launch,
-    /// shared with the sidecar via `OPENBOOK_LOCAL_OWNER_SECRET`, and stamped by
-    /// the IPC bridge as `X-OpenBook-Local` on exactly the requests that originate
-    /// in this app's own webview — never on tunnel-forwarded traffic — so the
-    /// server can grant the machine owner authority over their own instance even
-    /// when no (or a stale) account identity is present. Never persisted.
-    local_secret: String,
     /// Persisted preferences + where they live on disk.
     config: Mutex<HostConfig>,
     config_path: PathBuf,
@@ -169,6 +172,36 @@ fn generate_token() -> String {
     )
 }
 
+/// Ask the running server whether this library has an owner. `None` = no clear
+/// answer (starting, stopped, too slow).
+async fn library_has_owner(state: &AppState) -> Option<bool> {
+    if !state.managed {
+        return None;
+    }
+    let conn = ipc::ConnInfo::from_state(state);
+    let check = tauri::async_runtime::spawn_blocking(move || ipc::library_has_owner(&conn));
+    tokio::time::timeout(OWNER_CHECK_TIMEOUT, check).await.ok()?.ok()?
+}
+
+/// Turning network access on needs a library that is known to have an owner. Turning
+/// it off is always allowed, and never waits for the check.
+async fn may_set_published(enabled: bool, has_owner: impl Future<Output = Option<bool>>) -> bool {
+    !enabled || has_owner.await == Some(true)
+}
+
+/// Whether this exit is the server refusing network access for want of an owner.
+/// Only while `published`: without it there is nothing to turn off, so the exit
+/// goes through ordinary bounded supervision and can never loop here.
+fn refused_for_no_owner(exit_code: Option<i32>, published: bool) -> bool {
+    published && exit_code == Some(EXIT_NEEDS_OWNER)
+}
+
+/// Publishing is opt-in each run, so a launch always starts with it off. Returns
+/// whether the saved preference has to be rewritten to match.
+fn reset_published_for_launch(cfg: &mut HostConfig) -> bool {
+    std::mem::take(&mut cfg.published)
+}
+
 fn build_info(state: &AppState) -> ServerInfo {
     // Snapshot the config and release its lock before taking any other, so this
     // never holds `config` while waiting on `child` (publish/respawn hold `child`
@@ -205,7 +238,8 @@ fn build_info(state: &AppState) -> ServerInfo {
 ///   page. The ONLY gate on the published bind is `guestAccess` (write/read/off).
 /// - else `agent_local_tcp` → bind LOOPBACK `127.0.0.1:4319` only, so an
 ///   out-of-process local MCP/agent connector can reach this exact library. NO
-///   access token; the connector presents its own PAT for auth. Unlike the
+///   access token; `--tcp-key-required` makes every request on it need an agent
+///   token (this app's own requests are let through). Unlike the
 ///   FS-permissioned IPC socket, this loopback bind is reachable by any local
 ///   process — a real added surface, hence the explicit opt-in toggle. Cross-origin
 ///   BROWSER reach is closed (STAB-8): app-origin-only CORS + a first-party
@@ -227,6 +261,8 @@ fn tcp_bind_args(published: bool, agent_local_tcp: bool) -> Vec<String> {
         args.push("127.0.0.1".into());
         args.push("--port".into());
         args.push(DEFAULT_PORT.into());
+        // Every request on this port needs an agent token.
+        args.push("--tcp-key-required".into());
     }
     args
 }
@@ -286,10 +322,7 @@ fn spawn_sidecar(
     // cases, so add this fallback only when it produced nothing.
     #[cfg(not(unix))]
     if !cfg.published && !cfg.agent_local_tcp {
-        args.push("--host".into());
-        args.push("127.0.0.1".into());
-        args.push("--port".into());
-        args.push(DEFAULT_PORT.into());
+        args.extend(tcp_bind_args(false, true));
     }
 
     let mut command = app
@@ -303,7 +336,7 @@ fn spawn_sidecar(
         // otherwise indistinguishable from a sidecar and would self-terminate.
         .env("OPENBOOK_SIDECAR", "1")
         // The loopback-owner hatch: the sidecar trusts requests stamped with this
-        // per-run secret (see `AppState::local_secret`) as the machine owner.
+        // secret of this start (see `AppState::supervision`) as the machine owner.
         .env("OPENBOOK_LOCAL_OWNER_SECRET", local_secret);
 
     // Finder supplies a minimal PATH. Preserve inherited precedence and let
@@ -341,7 +374,14 @@ fn spawn_sidecar(
 /// The generation advances before the old child is signalled, so its termination
 /// cannot enter the crash retry loop. The socket is rebound, so the host bridge
 /// and IPC requests reconnect across the brief gap.
+///
+/// One at a time: commands run on different threads, and a second restart must not start
+/// a server while the first is still stopping the old one.
 fn respawn(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let _restarting = state
+        .restarting
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let generation = {
         let mut supervisor = state
             .supervision
@@ -368,7 +408,7 @@ fn respawn(app: &AppHandle, state: &AppState) -> Result<(), String> {
     match launch_sidecar(app, state, generation) {
         Ok(()) => Ok(()),
         Err(error) => {
-            handle_sidecar_failure(app, generation, None, vec![error.clone()]);
+            handle_sidecar_failure(app, generation, None, vec![error.clone()].into());
             Err(error)
         }
     }
@@ -407,11 +447,17 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         Ok(false) => {}
         Err(error) => return Err(error),
     }
+    let secret = generate_token();
+    state
+        .supervision
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .starting(generation, secret.clone());
     let (rx, child) = spawn_sidecar(
         app,
         &state.data_dir,
         &state.socket_path,
-        &state.local_secret,
+        &secret,
         &cfg,
     )?;
 
@@ -463,7 +509,13 @@ fn schedule_socket_probe(app: AppHandle, generation: u64) {
                 report_ipc_connect_result(&app, generation, true);
                 return;
             }
-            if Instant::now() >= deadline {
+            let expired = Instant::now() >= deadline
+                && state
+                    .supervision
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .probe_expired(generation);
+            if expired {
                 fail_unresponsive_sidecar(
                     &app,
                     generation,
@@ -482,20 +534,27 @@ fn monitor_sidecar(
     mut rx: tauri::async_runtime::Receiver<CommandEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
-        let mut stderr_tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
+        let mut output = ErrorOutput::default();
         while let Some(event) = rx.recv().await {
             match event {
                 CommandEvent::Stdout(bytes) => {
-                    println!("[openbook-server] {}", String::from_utf8_lossy(&bytes).trim_end());
+                    let text = String::from_utf8_lossy(&bytes);
+                    println!("[openbook-server] {}", text.trim_end());
+                    if text.lines().any(is_ready_line) {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            state
+                                .supervision
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .announced(generation);
+                        }
+                    }
                 }
                 CommandEvent::Stderr(bytes) => {
                     let text = String::from_utf8_lossy(&bytes);
                     eprintln!("[openbook-server] {}", text.trim_end());
                     for line in text.lines() {
-                        if stderr_tail.len() == STDERR_TAIL_LINES {
-                            stderr_tail.pop_front();
-                        }
-                        stderr_tail.push_back(line.chars().take(2048).collect());
+                        output.push(line);
                     }
                 }
                 CommandEvent::Terminated(terminated) => {
@@ -504,7 +563,7 @@ fn monitor_sidecar(
                         generation,
                         terminated.code,
                         terminated.signal,
-                        stderr_tail.into_iter().collect(),
+                        output,
                     );
                     return;
                 }
@@ -519,7 +578,7 @@ fn monitor_sidecar(
             generation,
             None,
             None,
-            stderr_tail.into_iter().collect(),
+            output,
         );
     });
 }
@@ -529,7 +588,7 @@ fn handle_sidecar_terminated(
     generation: u64,
     exit_code: Option<i32>,
     signal: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -549,21 +608,60 @@ fn handle_sidecar_terminated(
 
     eprintln!(
         "[sidecar] terminated: exit_code={exit_code:?} signal={signal:?}; stderr tail ({} lines):",
-        stderr_tail.len()
+        output.tail().len()
     );
-    for line in &stderr_tail {
+    for line in output.tail() {
         eprintln!("[sidecar]   {line}");
     }
-    handle_sidecar_failure(app, generation, exit_code, stderr_tail);
+    if turn_off_refused_publish(app, &state, generation, exit_code) {
+        return;
+    }
+    handle_sidecar_failure(app, generation, exit_code, output);
+}
+
+/// The server won't bind the network for a library without an owner. Retrying the
+/// same start would only be refused again and leave the library closed, so turn
+/// network access off, remember that, and start normally. The settings screen says
+/// why (`lan_needs_owner`). Returns whether it took over this exit.
+fn turn_off_refused_publish(
+    app: &AppHandle,
+    state: &AppState,
+    generation: u64,
+    exit_code: Option<i32>,
+) -> bool {
+    let current = state
+        .supervision
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation();
+    if current != generation {
+        return false; // a deliberate restart already replaced this process
+    }
+    {
+        let mut cfg = state
+            .config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !refused_for_no_owner(exit_code, cfg.published) {
+            return false;
+        }
+        cfg.published = false;
+        save_config(&state.config_path, &cfg);
+    }
+    eprintln!("[sidecar] network access needs a library with an owner; starting with it off");
+    if let Err(error) = respawn(app, state) {
+        eprintln!("[sidecar] restart without network access failed: {error}");
+    }
+    true
 }
 
 fn handle_sidecar_failure(
     app: &AppHandle,
     generation: u64,
     exit_code: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) {
-    let Some(decision) = record_sidecar_failure(app, generation, exit_code, stderr_tail) else {
+    let Some(decision) = record_sidecar_failure(app, generation, exit_code, output) else {
         return;
     };
     schedule_failure_decision(app, generation, decision);
@@ -573,7 +671,7 @@ fn record_sidecar_failure(
     app: &AppHandle,
     generation: u64,
     exit_code: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) -> Option<FailureDecision> {
     let Some(state) = app.try_state::<AppState>() else {
         return None;
@@ -584,7 +682,7 @@ fn record_sidecar_failure(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some((payload, decision)) =
-            supervisor.failed(generation, Instant::now(), exit_code, stderr_tail)
+            supervisor.failed(generation, Instant::now(), exit_code, output)
         else {
             eprintln!("[sidecar] ignored expected/stale termination for generation {generation}");
             return None;
@@ -617,7 +715,7 @@ fn fail_unresponsive_sidecar(app: &AppHandle, generation: u64, reason: &str) {
         app,
         generation,
         None,
-        vec![reason.to_string()],
+        vec![reason.to_string()].into(),
     ) else {
         return;
     };
@@ -683,7 +781,7 @@ fn retry_sidecar(app: &AppHandle, expected_generation: u64) {
 
     if let Err(error) = launch_sidecar(app, &state, generation) {
         eprintln!("[sidecar] respawn attempt failed: {error}");
-        handle_sidecar_failure(app, generation, None, vec![error]);
+        handle_sidecar_failure(app, generation, None, vec![error].into());
     }
 }
 
@@ -715,6 +813,14 @@ fn server_info(state: State<AppState>) -> ServerInfo {
     build_info(&state)
 }
 
+/// Whether the library needs an owner before network access can be turned on. `None` =
+/// unknown. It asks the server, which can take a moment, so only the screen that shows
+/// the switch calls it; `server_info`, which every window waits for, never does.
+#[tauri::command]
+async fn lan_needs_owner(state: State<'_, AppState>) -> Result<Option<bool>, String> {
+    Ok(library_has_owner(&state).await.map(|owned| !owned))
+}
+
 /// Query the same stable payload emitted through the `sidecar-state` event.
 #[tauri::command]
 fn sidecar_state(state: State<AppState>) -> SidecarStatePayload {
@@ -740,10 +846,11 @@ fn restart_sidecar(app: AppHandle, state: State<AppState>) -> Result<SidecarStat
 /// socket-only. The LAN bind is TOKENLESS by owner decision (STAB-7) — publishing
 /// always serves the UI, and the ONLY gate on it is `guestAccess` (write/read/off).
 /// The local UI uses IPC throughout, so there is no data hand-off and no client
-/// switch — only the LAN listener changes.
+/// switch — only the LAN listener changes. A library without an owner is left as it
+/// is: the server would refuse that start, so ask before restarting anything.
 #[tauri::command]
-fn publish_server(app: AppHandle, state: State<AppState>, enabled: bool) -> Result<ServerInfo, String> {
-    if !state.managed {
+async fn publish_server(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<ServerInfo, String> {
+    if !state.managed || !may_set_published(enabled, library_has_owner(&state)).await {
         return Ok(build_info(&state));
     }
     {
@@ -1164,19 +1271,18 @@ fn main() {
             // never auto-resumes across a relaunch — the LAN bind is opt-in each run.
             let socket_path = Path::new(&data_dir).join("openbook.sock").to_string_lossy().to_string();
             let local_port: u16 = 4319;
-            config.published = false;
+            if reset_published_for_launch(&mut config) {
+                save_config(&config_path, &config);
+            }
             let managed = !cfg!(debug_assertions);
-            // Per-run local-owner secret (the loopback-owner hatch): shared with the
-            // sidecar via env and stamped on webview-originated IPC requests only.
-            let local_secret = generate_token();
 
             app.manage(AppState {
                 child: Mutex::new(None),
-                supervision: Mutex::new(SidecarSupervisor::new(managed)),
+                restarting: Mutex::new(()),
+                supervision: Arc::new(Mutex::new(SidecarSupervisor::new(managed))),
                 data_dir: data_dir.clone(),
                 socket_path: socket_path.clone(),
                 local_port,
-                local_secret: local_secret.clone(),
                 config: Mutex::new(config),
                 config_path,
                 managed,
@@ -1198,14 +1304,8 @@ fn main() {
                     // bounded dead state instead of bricking the whole launch.
                     eprintln!("[sidecar] initial launch failed: {error}");
                 }
-                ipc::start_live_bridge(
-                    handle,
-                    ipc::ConnInfo {
-                        socket_path,
-                        local_port,
-                        local_secret,
-                    },
-                );
+                let conn = ipc::ConnInfo::from_state(&app.state::<AppState>());
+                ipc::start_live_bridge(handle, conn);
             }
 
             // The UI draws its own title bar; macOS keeps native traffic lights
@@ -1218,6 +1318,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             server_info,
+            lan_needs_owner,
             sidecar_state,
             restart_sidecar,
             restart_app,
@@ -1764,6 +1865,49 @@ mod nav_guard_tests {
 }
 
 #[cfg(test)]
+mod publish_owner_tests {
+    use super::{
+        may_set_published, refused_for_no_owner, reset_published_for_launch, HostConfig,
+        EXIT_NEEDS_OWNER,
+    };
+    use tauri::async_runtime::block_on;
+
+    #[test]
+    fn network_access_turns_on_only_for_a_library_known_to_have_an_owner() {
+        let may_turn_on = |has_owner| block_on(may_set_published(true, async move { has_owner }));
+        assert!(may_turn_on(Some(true)));
+        assert!(!may_turn_on(Some(false)));
+        assert!(!may_turn_on(None));
+    }
+
+    #[test]
+    fn network_access_can_always_be_turned_off_without_asking() {
+        assert!(block_on(may_set_published(false, async { panic!("asked about the owner") })));
+    }
+
+    #[test]
+    fn only_the_owner_refusal_of_a_published_start_turns_network_access_off() {
+        assert!(refused_for_no_owner(Some(EXIT_NEEDS_OWNER), true));
+        assert!(!refused_for_no_owner(Some(EXIT_NEEDS_OWNER), false));
+        assert!(!refused_for_no_owner(Some(1), true));
+        assert!(!refused_for_no_owner(None, true));
+    }
+
+    #[test]
+    fn a_saved_published_setting_starts_off_and_keeps_the_rest() {
+        let mut cfg: HostConfig = serde_json::from_str(
+            r#"{"published":true,"bookDir":"/tmp/books","agentLocalTcp":true}"#,
+        )
+        .unwrap();
+        assert!(reset_published_for_launch(&mut cfg));
+        assert!(!cfg.published);
+        assert_eq!(cfg.book_dir, "/tmp/books");
+        assert!(cfg.agent_local_tcp);
+        assert!(!reset_published_for_launch(&mut cfg));
+    }
+}
+
+#[cfg(test)]
 mod tcp_bind_tests {
     use super::tcp_bind_args;
 
@@ -1780,7 +1924,8 @@ mod tcp_bind_tests {
         // Toggle on (not published) → loopback 127.0.0.1:4319, NEVER 0.0.0.0, and
         // NO access token (loopback-only; the connector presents its own PAT).
         let args = tcp_bind_args(false, true);
-        assert_eq!(args, vec!["--host", "127.0.0.1", "--port", "4319"]);
+        // Every request on it needs a key: the server refuses the rest.
+        assert_eq!(args, vec!["--host", "127.0.0.1", "--port", "4319", "--tcp-key-required"]);
         assert!(!args.iter().any(|a| a == "0.0.0.0"));
         assert!(!args.iter().any(|a| a == "--access-token"));
     }

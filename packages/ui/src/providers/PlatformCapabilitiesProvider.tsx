@@ -226,6 +226,8 @@ export interface SidecarState {
   attempts: number;
   lastExitCode: number | null;
   lastStderrTail: string[];
+  /** The port another program holds, when that is why the service couldn't start. */
+  portTaken?: number | null;
   socketReady: boolean;
 }
 

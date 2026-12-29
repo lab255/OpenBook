@@ -1,6 +1,6 @@
 {
   "name": "@book.dev/mcp",
-  "version": "4.6.2",
+  "version": "4.6.3",
   "description": "OpenBook MCP server: lets MCP clients (Claude Desktop, Claude Code, …) read and write an OpenBook workspace over stdio.",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "start": "node dist/bin.js",
-    "test": "node --import tsx scripts/listed.test.mts && node --import tsx scripts/moveRefusals.test.mts && tsx scripts/pages.test.mts && tsx scripts/suggestions.test.mts && tsx scripts/databases.test.mts && tsx scripts/assets.test.mts && tsx scripts/blocks.test.mts && tsx scripts/tables.test.mts && tsx scripts/forms.test.mts && tsx scripts/blockTypes.test.mts && tsx scripts/readme.test.mts && tsx scripts/endpoint.test.mts && tsx scripts/coverage.test.mts",
+    "test": "node --import tsx scripts/listed.test.mts && node --import tsx scripts/moveRefusals.test.mts && tsx scripts/pages.test.mts && tsx scripts/suggestions.test.mts && tsx scripts/databases.test.mts && tsx scripts/assets.test.mts && tsx scripts/blocks.test.mts && tsx scripts/tables.test.mts && tsx scripts/forms.test.mts && tsx scripts/blockTypes.test.mts && tsx scripts/readme.test.mts && tsx scripts/endpoint.test.mts && tsx scripts/token.test.mts && tsx scripts/coverage.test.mts",
     "test:assets": "tsx scripts/assets.test.mts",
     "test:listed": "node --import tsx scripts/listed.test.mts",
     "test:blocktypes": "tsx scripts/blockTypes.test.mts",
@@ -24,6 +24,7 @@
     "test:tables": "tsx scripts/tables.test.mts",
     "test:forms": "tsx scripts/forms.test.mts",
     "test:endpoint": "tsx scripts/endpoint.test.mts",
+    "test:token": "tsx scripts/token.test.mts",
     "test:e2e": "tsx scripts/e2e.mts",
     "lint": "eslint .",
     "lint-fix": "eslint . --fix"

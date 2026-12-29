@@ -47,6 +47,14 @@ describe('SidecarDegradedBanner', () => {
     expect(screen.getByText((text) => text.startsWith(copy))).toBeTruthy();
   });
 
+  it('says that another program holds the port, in place of the error output', () => {
+    const tail = ['error: Failed to start server.'];
+    render(<I18nProvider><SidecarDegradedBanner sidecar={{state: state({state: 'dead', lastExitCode: 1, lastStderrTail: tail, portTaken: 4319}), degraded: true, restart: vi.fn()}} /></I18nProvider>);
+    expect(screen.getByText('Another program is using port 4319, which OpenBook needs. Quit that program, then click “Restart”.')).toBeTruthy();
+    expect(screen.queryByText(/Failed to start server/)).toBeNull();
+    expect(screen.getByRole('button', {name: 'Restart'})).toBeTruthy();
+  });
+
   it('fetches initial state and Restart dispatches the host command', async () => {
     const dead = state({state: 'dead', socketReady: false, lastExitCode: 61, lastStderrTail: ['Connection refused']});
     mocks.invoke.mockResolvedValueOnce(dead).mockResolvedValueOnce(state());

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -30,8 +31,58 @@ pub(crate) struct SidecarStatePayload {
     pub(crate) last_exit_code: Option<i32>,
     /// At most the last 20 complete stderr lines from the most recent death.
     pub(crate) last_stderr_tail: Vec<String>,
+    /// The port another program holds, when that is why the most recent start failed.
+    pub(crate) port_taken: Option<u16>,
     /// Whether this process generation has accepted a host socket connection.
     pub(crate) socket_ready: bool,
+}
+
+/// How the app identifies itself to one server start. A new start gets a new secret, so
+/// this is read again for every connection and never kept.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ServerKey {
+    generation: u64,
+    pub(crate) secret: String,
+}
+
+/// The line the server prints once it is listening (see `runCli` in `packages/server`).
+pub(crate) fn is_ready_line(line: &str) -> bool {
+    line.starts_with("OPENBOOK_READY ")
+}
+
+/// The port in the line the server prints when another program holds it (see `runCli`).
+fn port_taken_line(line: &str) -> Option<u16> {
+    line.strip_prefix("OPENBOOK_PORT_TAKEN ")?.trim_end().parse().ok()
+}
+
+/// What one server start printed on stderr: the last lines, and what it said about its
+/// port. The runtime's own error follows that line and can push it out of the tail.
+#[derive(Default)]
+pub(crate) struct ErrorOutput {
+    tail: VecDeque<String>,
+    port_taken: Option<u16>,
+}
+
+impl ErrorOutput {
+    pub(crate) fn push(&mut self, line: &str) {
+        self.port_taken = self.port_taken.or_else(|| port_taken_line(line));
+        if self.tail.len() == STDERR_TAIL_LINES {
+            self.tail.pop_front();
+        }
+        self.tail.push_back(line.chars().take(2048).collect());
+    }
+
+    pub(crate) fn tail(&self) -> impl ExactSizeIterator<Item = &String> {
+        self.tail.iter()
+    }
+}
+
+impl From<Vec<String>> for ErrorOutput {
+    fn from(lines: Vec<String>) -> Self {
+        let mut output = Self::default();
+        lines.iter().for_each(|line| output.push(line));
+        output
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +100,10 @@ pub(crate) struct SidecarSupervisor {
     consecutive_connect_failures: u32,
     generation_failed: bool,
     shutting_down: bool,
+    /// The secret of the current server start; `None` while there is none.
+    secret: Option<String>,
+    /// The current server has printed its ready line.
+    announced: bool,
     payload: SidecarStatePayload,
 }
 
@@ -60,6 +115,9 @@ impl SidecarSupervisor {
             consecutive_connect_failures: 0,
             generation_failed: false,
             shutting_down: false,
+            // A dev build uses an external server that shares no secret with it.
+            secret: (!managed).then(String::new),
+            announced: !managed,
             payload: SidecarStatePayload {
                 // Dev builds use the external server and do not supervise a
                 // bundled process, so they must not surface a false degraded state.
@@ -71,6 +129,7 @@ impl SidecarSupervisor {
                 attempts: 0,
                 last_exit_code: None,
                 last_stderr_tail: Vec::new(),
+                port_taken: None,
                 socket_ready: !managed,
             },
         }
@@ -78,6 +137,45 @@ impl SidecarSupervisor {
 
     pub(crate) fn snapshot(&self) -> SidecarStatePayload {
         self.payload.clone()
+    }
+
+    /// Give the server about to be started its secret.
+    pub(crate) fn starting(&mut self, generation: u64, secret: String) {
+        if !self.shutting_down && self.generation == generation && !self.generation_failed {
+            self.secret = Some(secret);
+            self.announced = false;
+        }
+    }
+
+    /// The server of this start printed its ready line.
+    pub(crate) fn announced(&mut self, generation: u64) {
+        if self.generation == generation && !self.generation_failed && self.secret.is_some() {
+            self.announced = true;
+        }
+    }
+
+    /// Whether a server that still can't be reached when the probe's time is up is to be
+    /// ended. Never one that has said it is ready: it may be busy with the library folder.
+    pub(crate) fn probe_expired(&self, generation: u64) -> bool {
+        self.generation == generation && !self.announced
+    }
+
+    /// The key for talking to the server, or `None` when nothing may be sent. Only the
+    /// server can answer on the private socket, so there a start is enough. On a port the
+    /// app waits until its own server has said that it is the one listening.
+    pub(crate) fn server_key(&self, private_socket: bool) -> Option<ServerKey> {
+        if !private_socket && (!self.announced || self.shutting_down) {
+            return None;
+        }
+        Some(ServerKey {
+            generation: self.generation,
+            secret: self.secret.clone()?,
+        })
+    }
+
+    fn forget_server(&mut self) {
+        self.secret = None;
+        self.announced = false;
     }
 
     /// Invalidate every prior process/timer and start an immediate, user- or
@@ -90,6 +188,7 @@ impl SidecarSupervisor {
         self.running_since = None;
         self.consecutive_connect_failures = 0;
         self.generation_failed = false;
+        self.forget_server();
         self.payload.state = SidecarLifecycle::Respawning;
         self.payload.attempts = 0;
         self.payload.socket_ready = false;
@@ -108,6 +207,7 @@ impl SidecarSupervisor {
         self.generation = self.generation.wrapping_add(1);
         self.consecutive_connect_failures = 0;
         self.generation_failed = false;
+        self.forget_server();
         Some(self.generation)
     }
 
@@ -168,13 +268,14 @@ impl SidecarSupervisor {
         generation: u64,
         now: Instant,
         exit_code: Option<i32>,
-        stderr_tail: Vec<String>,
+        output: impl Into<ErrorOutput>,
     ) -> Option<(SidecarStatePayload, FailureDecision)> {
         if self.shutting_down || self.generation != generation || self.generation_failed {
             return None;
         }
 
         self.generation_failed = true;
+        self.forget_server();
         self.consecutive_connect_failures = 0;
 
         if self
@@ -186,7 +287,9 @@ impl SidecarSupervisor {
         self.running_since = None;
         self.payload.socket_ready = false;
         self.payload.last_exit_code = exit_code;
-        self.payload.last_stderr_tail = tail(stderr_tail);
+        let output = output.into();
+        self.payload.port_taken = output.port_taken;
+        self.payload.last_stderr_tail = output.tail.into();
 
         let decision = if self.payload.attempts < MAX_RESPAWN_ATTEMPTS {
             self.payload.attempts += 1;
@@ -232,11 +335,6 @@ impl SidecarSupervisor {
 
 fn backoff_for_attempt(attempt: u32) -> Duration {
     INITIAL_RESPAWN_BACKOFF * 2u32.pow(attempt.saturating_sub(1))
-}
-
-fn tail(lines: Vec<String>) -> Vec<String> {
-    let skip = lines.len().saturating_sub(STDERR_TAIL_LINES);
-    lines.into_iter().skip(skip).collect()
 }
 
 #[cfg(test)]
@@ -346,6 +444,125 @@ mod tests {
         assert!(supervisor.begin_forced_respawn().is_none());
     }
 
+    const SOCKET: bool = true;
+    const PORT: bool = false;
+
+    fn secret(supervisor: &SidecarSupervisor, private_socket: bool) -> Option<String> {
+        supervisor.server_key(private_socket).map(|key| key.secret)
+    }
+
+    #[test]
+    fn nothing_is_sent_to_a_port_before_this_start_says_it_is_ready() {
+        let now = Instant::now();
+        let mut supervisor = SidecarSupervisor::new(true);
+        assert!(secret(&supervisor, SOCKET).is_none());
+        let (generation, _) = supervisor.begin_forced_respawn().unwrap();
+        supervisor.announced(generation); // nothing was started yet
+        supervisor.starting(generation, "one".into());
+        supervisor.spawned(generation, now).unwrap();
+        supervisor.connected(generation).unwrap(); // something accepts connections
+        assert!(secret(&supervisor, PORT).is_none());
+        assert_eq!(secret(&supervisor, SOCKET).as_deref(), Some("one"));
+
+        supervisor.announced(generation.wrapping_sub(1)); // an earlier server
+        assert!(secret(&supervisor, PORT).is_none());
+        supervisor.announced(generation);
+        assert_eq!(secret(&supervisor, PORT).as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn every_way_a_server_stops_ends_its_key_and_the_next_start_waits_again() {
+        let now = Instant::now();
+        let ready = |secret: &str| {
+            let mut supervisor = SidecarSupervisor::new(true);
+            let (generation, _) = supervisor.begin_forced_respawn().unwrap();
+            supervisor.starting(generation, secret.into());
+            supervisor.spawned(generation, now).unwrap();
+            supervisor.announced(generation);
+            (supervisor, generation)
+        };
+
+        // It died or stopped answering, and is retried.
+        let (mut supervisor, old) = ready("one");
+        supervisor.failed(old, now, Some(1), Vec::new()).unwrap();
+        supervisor.announced(old); // a line still in the pipe
+        assert!(secret(&supervisor, PORT).is_none() && secret(&supervisor, SOCKET).is_none());
+        let next = supervisor.begin_retry(old).unwrap();
+        supervisor.starting(old, "stale".into()); // an overtaken launch
+        assert!(secret(&supervisor, SOCKET).is_none());
+        supervisor.starting(next, "two".into());
+        supervisor.announced(old);
+        assert!(secret(&supervisor, PORT).is_none());
+        supervisor.announced(next);
+        assert_eq!(secret(&supervisor, PORT).as_deref(), Some("two"));
+
+        // The app restarts it: a setting changed, or the person asked.
+        let (mut supervisor, _) = ready("one");
+        supervisor.begin_forced_respawn().unwrap();
+        assert!(secret(&supervisor, PORT).is_none() && secret(&supervisor, SOCKET).is_none());
+
+        // The app quits.
+        let (mut supervisor, _) = ready("one");
+        supervisor.invalidate_for_shutdown();
+        assert!(secret(&supervisor, PORT).is_none());
+    }
+
+    #[test]
+    fn only_the_servers_own_ready_line_counts() {
+        assert!(is_ready_line("OPENBOOK_READY http://127.0.0.1:4319\r\n"));
+        assert!(!is_ready_line("OpenBook server listening on http://127.0.0.1:4319"));
+        assert!(!is_ready_line("page title: OPENBOOK_READY http://127.0.0.1:4319"));
+        assert!(!is_ready_line("OPENBOOK_READYING"));
+    }
+
+    #[test]
+    fn a_server_that_said_it_is_ready_is_never_ended_by_the_probe() {
+        let now = Instant::now();
+        let mut supervisor = SidecarSupervisor::new(true);
+        let (generation, _) = supervisor.begin_forced_respawn().unwrap();
+        supervisor.starting(generation, "one".into());
+        supervisor.spawned(generation, now).unwrap();
+        assert!(supervisor.probe_expired(generation));
+        assert!(!supervisor.probe_expired(generation.wrapping_sub(1)));
+        supervisor.announced(generation);
+        assert!(!supervisor.probe_expired(generation));
+    }
+
+    /// What the compiled server printed on stderr when another program held its port.
+    const PORT_TAKEN_OUTPUT: &str = include_str!("fixtures/port-taken.stderr.txt");
+
+    #[test]
+    fn a_taken_port_is_remembered_although_later_lines_push_it_out_of_the_tail() {
+        let now = Instant::now();
+        let mut supervisor = SidecarSupervisor::new(true);
+        let generation = start(&mut supervisor, now);
+        let mut output = ErrorOutput::default();
+        PORT_TAKEN_OUTPUT.lines().for_each(|line| output.push(line));
+        assert!(!output.tail().any(|line| line.contains("OPENBOOK_PORT_TAKEN")));
+        let (payload, _) = supervisor.failed(generation, now, Some(1), output).unwrap();
+        assert_eq!(payload.port_taken, Some(4319));
+
+        // The next start fails for another reason.
+        let next = supervisor.begin_retry(generation).unwrap();
+        supervisor.spawned(next, now).unwrap();
+        let (payload, _) = supervisor.failed(next, now, Some(1), vec!["other".into()]).unwrap();
+        assert_eq!(payload.port_taken, None);
+    }
+
+    #[test]
+    fn only_the_servers_own_line_names_a_taken_port() {
+        assert_eq!(port_taken_line("OPENBOOK_PORT_TAKEN 4319\r"), Some(4319));
+        assert_eq!(port_taken_line("a page named OPENBOOK_PORT_TAKEN 4319"), None);
+        assert_eq!(port_taken_line("OPENBOOK_PORT_TAKEN x"), None);
+        assert_eq!(port_taken_line("OPENBOOK_PORT_TAKEN 70000"), None);
+    }
+
+    #[test]
+    fn a_dev_build_talks_to_its_external_server_without_a_secret() {
+        let supervisor = SidecarSupervisor::new(false);
+        assert_eq!(secret(&supervisor, PORT).as_deref(), Some(""));
+    }
+
     #[test]
     fn dead_state_can_be_restarted_with_a_fresh_bound() {
         let now = Instant::now();
@@ -445,6 +662,7 @@ mod tests {
             attempts: 5,
             last_exit_code: Some(17),
             last_stderr_tail: vec!["fatal".into()],
+            port_taken: Some(4319),
             socket_ready: false,
         };
         assert_eq!(
@@ -454,6 +672,7 @@ mod tests {
                 "attempts": 5,
                 "lastExitCode": 17,
                 "lastStderrTail": ["fatal"],
+                "portTaken": 4319,
                 "socketReady": false,
             })
         );

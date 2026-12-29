@@ -1,0 +1,35 @@
+OPENBOOK_PORT_TAKEN 4319
+75767 |     const info2 = await new Promise((resolve3, reject) => {
+75768 |       tcpServer = serve({ fetch: opts2.tcpKeyRequired ? requireKey(app.fetch) : app.fetch, hostname: host, port }, (addr2) => {
+75769 |         tcpServer.removeAllListeners("error");
+75770 |         resolve3(addr2);
+75771 |       });
+75772 |         reject(err2.code === "EADDRINUSE" ? new PortTakenError(port, { cause: err2 }) : err2);
+                                                    ^
+PortTakenError: Port 4319 is already in use
+ port: 4319,
+
+      at <anonymous> (/$bunfs/root/openbook-server-aarch64-apple-darwin:75772:45)
+      at emitError (node:events:43:23)
+
+12896 |   }
+12897 |   return server;
+12898 | };
+12899 | var serve = (options, listeningListener) => {
+12900 |   const server = createAdaptorServer(options);
+12901 |   server.listen(options?.port ?? 3000, options.hostname, () => {
+        ^
+error: Failed to start server. Is port 4319 in use?
+ syscall: "listen",
+   errno: 0,
+    code: "EADDRINUSE"
+
+      at serve (unknown:1:1)
+      at node:_http_server:281:39
+      at node:_http_server:258:33
+      at serve (/$bunfs/root/openbook-server-aarch64-apple-darwin:12901:16)
+      at /$bunfs/root/openbook-server-aarch64-apple-darwin:75767:24
+      at Promise (unknown:1:11)
+      at startServer (/$bunfs/root/openbook-server-aarch64-apple-darwin:75766:36)
+      at processTicksAndRejections (unknown:7:39)
+

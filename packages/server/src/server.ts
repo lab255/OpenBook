@@ -1,5 +1,6 @@
 import {serve, getRequestListener} from '@hono/node-server';
 import type {PGliteOptions} from '@electric-sql/pglite';
+import {ABLE_OIDC_ISSUER, emailInvitationNotice} from './ableOidc';
 import {createApp, type AppWithCollab} from './app';
 import {type Db, createPgliteDb, PostgresDb} from './db';
 import {PageStore, PAGE_VERSION_KEEP, PAGE_VERSION_MAX_AGE_MS} from './store';
@@ -15,6 +16,7 @@ import {BackupScheduler} from './backups';
 import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
 import {isLoopbackHostname} from './hostGuard';
+import {requireKey} from './portKey';
 import {readFileSync, writeFileSync, rmSync, unlinkSync, mkdirSync} from 'node:fs';
 import {createServer, type IncomingMessage, type Server} from 'node:http';
 import type {Socket} from 'node:net';
@@ -53,6 +55,16 @@ export interface StartOptions {
   host?: string;
   /** HTTP listen port. Defaults to `4319`. */
   port?: number;
+  /**
+   * Every request on the TCP port needs an agent token, or comes from the desktop app
+   * itself. The desktop app sets this on the port it opens for agents. See `portKey.ts`.
+   */
+  tcpKeyRequired?: boolean;
+  /**
+   * Called once every requested listener is bound. The library folder is brought up to
+   * date after that, which can take long; {@link startServer} resolves when it is done.
+   */
+  onListening?: (url: string) => void;
   /** Max Postgres connections (server mode only). Defaults to 10. */
   poolMax?: number;
   /**
@@ -227,6 +239,23 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /**
+ * Process exit code for a start refused by {@link assertExposureSafe}, used for
+ * nothing else. The desktop host keys off it (`EXIT_NEEDS_OWNER` in `main.rs`) to
+ * start again without network access instead of retrying the same refused start.
+ */
+export const EXIT_NEEDS_OWNER = 78;
+
+/** The refusal thrown by {@link assertExposureSafe}. */
+export class ExposureNeedsOwnerError extends Error {
+  readonly exitCode = EXIT_NEEDS_OWNER;
+}
+
+/** The exit code for an error that stopped the server from starting. */
+export function startFailureExitCode(err: unknown): number {
+  return err instanceof ExposureNeedsOwnerError ? err.exitCode : 1;
+}
+
+/**
  * The §2.6 boot backstop (B2). A reachable-but-unclaimed instance is rule-0
  * anonymous-world-writable; the exposure invariant forbids it. The publish/forward
  * FLOW requires a claim, but an operator hand-running the server bound to a
@@ -255,7 +284,7 @@ export function assertExposureSafe(args: {
     console.error(`WARNING: ${msg}`);
     return;
   }
-  throw new Error(msg);
+  throw new ExposureNeedsOwnerError(msg);
 }
 const DEFAULT_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const DEFAULT_TRASH_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -336,6 +365,14 @@ export function listeners(limitMs = LAST_REQUESTS_MS): {add(server: Server): voi
  *
  * Same store, migrations, and HTTP API either way.
  */
+/** Another program already holds the TCP port the server was asked to use. */
+export class PortTakenError extends Error {
+  constructor(readonly port: number, options?: ErrorOptions) {
+    super(`Port ${port} is already in use`, options);
+    this.name = 'PortTakenError';
+  }
+}
+
 export async function startServer(opts: StartOptions): Promise<RunningServer> {
   let db: Db;
   if (opts.databaseUrl) {
@@ -596,6 +633,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       discoveryUrl: ableDiscoveryUrl,
     }
     : undefined;
+  const invitationNotice = emailInvitationNotice(
+    (await store.getInstanceConfig()).emailAuthority,
+    ableOidc && (ableOidc.issuer ?? ABLE_OIDC_ISSUER),
+  );
+  if (invitationNotice) console.log(invitationNotice);
 
   // One hub is shared between the HTTP/SSE app and the disk mirror, so a
   // re-imported page fans out to every connected client too.
@@ -655,8 +697,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const host = opts.host ?? DEFAULT_HOST;
     const port = opts.port ?? DEFAULT_PORT;
     let tcpServer!: NodeServer;
-    const info = await new Promise<{port: number}>((resolve) => {
-      tcpServer = serve({fetch: app.fetch, hostname: host, port}, (addr) => resolve(addr));
+    const info = await new Promise<{port: number}>((resolve, reject) => {
+      tcpServer = serve({fetch: opts.tcpKeyRequired ? requireKey(app.fetch) : app.fetch, hostname: host, port}, (addr) => {
+        tcpServer.removeAllListeners('error');
+        resolve(addr);
+      });
+      tcpServer.once('error', (err: NodeJS.ErrnoException) => {
+        reject(err.code === 'EADDRINUSE' ? new PortTakenError(port, {cause: err}) : err);
+      });
     });
     listening.add(tcpServer as Server);
     boundPort = info.port;
@@ -682,6 +730,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       console.error('OpenBook: could not write server.json discovery file:', err);
     }
   }
+
+  opts.onListening?.(url);
 
   // On-disk book-file mirror: write-through + watch + re-import (OB-134/135/136).
   let mirror: BookMirror | null = null;
