@@ -13,6 +13,17 @@ import type {PageStore} from './store';
  */
 export const WEB_ADDRESS_OFF = {error: 'this library is not on the web at the moment', code: 'web-address-off'} as const;
 
+/**
+ * Whether a request came through the web address, itself or as part of one that did. A tool
+ * request answers by asking this app again, without the header: the app's other rules would
+ * refuse those inner requests. They carry {@link WITHIN_WEB_REQUEST} instead, which is given
+ * to `app.request` in this process and can't be sent over a connection.
+ */
+export const throughWebAddress = (c: Context<AppEnv>): boolean =>
+  !!c.req.header(FORWARDED_HEADER) || !!(c.env as Partial<typeof WITHIN_WEB_REQUEST> | undefined)?.withinWebRequest;
+
+export const WITHIN_WEB_REQUEST = {withinWebRequest: true} as const;
+
 function refuse(c: Context<AppEnv>): Response {
   return c.json(WEB_ADDRESS_OFF, 503, {'cache-control': 'no-store'});
 }
@@ -31,7 +42,7 @@ export function webAddress(store: Pick<PageStore, 'getInstanceConfig'>): WebAddr
       for (const request of open) request.abort();
     },
     guard: async (c, next) => {
-      if (!c.req.header(FORWARDED_HEADER)) return next();
+      if (!throughWebAddress(c)) return next();
       // Counted before the switch is read. A request that still reads "on" is then
       // always among those that `endOpen` ends after the switch is stored.
       const request = new AbortController();

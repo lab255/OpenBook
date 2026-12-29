@@ -181,6 +181,40 @@ describe('conjunctive forwarded-guard admits ONLY /api/mcp + remote-enabled + re
     expect(info?.serverInfo?.name).toBe('openbook');
   });
 
+  it('writes nothing more once the library is taken off the web', async () => {
+    await enableRemote();
+    const a = app();
+    const pat = await mintPat({subject: OWNER, scope: 'write', remoteOk: true});
+    const create = (name: string, forwarded: boolean) => rpc(a, pat, callMsg('create_page', {title: name}), {forwarded});
+    expect((await create('before', true)).status).toBe(200);
+
+    // The tool request is let in, and then waits until after the switch.
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => { go = resolve; });
+    let reached!: () => void;
+    const working = new Promise<void>((resolve) => { reached = resolve; });
+    const read = store.getSetting.bind(store);
+    store.getSetting = async (key) => {
+      reached();
+      await held;
+      return read(key);
+    };
+    const answer = create('after', true);
+    await working;
+    store.getSetting = read;
+    const off = await a.request('/api/instance', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', [IDENTITY_HEADER]: await idFor('owner')},
+      body: JSON.stringify({webAddressOff: true}),
+    });
+    expect(off.status).toBe(200);
+    go();
+    expect((await answer).status).toBe(503);
+    // On this device the same token goes on working.
+    expect((await create('here', false)).status).toBe(200);
+    expect((await store.listPages()).map((page) => page.name).sort()).toEqual(['before', 'here']);
+  });
+
   it('a forwarded remote_ok PAT on ANY OTHER /api/* path still 403s (only /api/mcp is admitted)', async () => {
     await enableRemote();
     const a = app();
