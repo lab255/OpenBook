@@ -19,7 +19,7 @@ const normal = {
   revisions: [
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
-    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'oldPageConversion',
+    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'oldPageConversion', 'olderText',
     'agentTokens', // Guards access, so it runs on every PR.
   ],
   writes: [
