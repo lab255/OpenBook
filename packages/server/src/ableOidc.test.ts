@@ -1,9 +1,11 @@
 import {createHash} from 'node:crypto';
 import {rmSync} from 'node:fs';
+import {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decodeJwt, exportJWK, generateKeyPair, SignJWT} from 'jose';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {API, DEFAULT_ACCOUNT_URL, mintIdentityKeypair, signIdentity, type Jwk} from '@book.dev/sdk';
 import {createApp} from './app';
 import {generateAgentToken, AGENT_API_SETTING_KEY} from './agentTokens';
@@ -60,6 +62,8 @@ const ADA = {sub: 'able-user-7', name: 'Ada Able', email: 'ADA@EXAMPLE.COM', ema
 interface IdpHarness {
   options: AbleOidcOptions;
   tokenCalls: Array<{authorization: string; body: URLSearchParams}>;
+  /** Replaces the token endpoint's answer; `null` brings the usual one back. */
+  setTokenAnswer: (answer: ((init: RequestInit) => Response | Promise<Response>) | null) => void;
   setNonce: (nonce: string) => void;
   setTokenKind: (kind: 'valid' | 'bad-iss' | 'bad-aud' | 'expired' | 'bad-sig') => void;
   setSubject: (subject: string) => void;
@@ -87,6 +91,7 @@ async function idpHarness(): Promise<IdpHarness> {
   let refreshes = 0;
   let discoveryDown = false;
   let discoveries = 0;
+  let tokenAnswer: ((init: RequestInit) => Response | Promise<Response>) | null = null;
   let userInfo: UserInfoAnswer | undefined;
   let userInfoUrl = USERINFO_URL;
   const userInfoCalls: RequestInit[] = [];
@@ -131,6 +136,7 @@ async function idpHarness(): Promise<IdpHarness> {
       const headers = new Headers(init?.headers);
       const body = new URLSearchParams(String(init?.body ?? ''));
       tokenCalls.push({authorization: headers.get('authorization') ?? '', body});
+      if (tokenAnswer) return tokenAnswer(init ?? {});
       const isRefresh = body.get('grant_type') === 'refresh_token';
       if (isRefresh) refreshes += 1;
       return Response.json({
@@ -155,6 +161,9 @@ async function idpHarness(): Promise<IdpHarness> {
       now: () => currentNow,
     },
     tokenCalls,
+    setTokenAnswer: (answer) => {
+      tokenAnswer = answer;
+    },
     setNonce: (value) => {
       nonce = value;
     },
@@ -844,6 +853,163 @@ describe('able OIDC relying party', () => {
       expect(await at(25)).toMatchObject({name: 'Ada B.', email: 'new@example.com'});
       idp.setUserInfo({...ADA, email_verified: false});
       expect((await at(26)).email).toBeUndefined();
+    });
+  });
+
+  describe('requests with the client secret', () => {
+    const mount = (idp: IdpHarness): ReturnType<typeof createApp> => createApp(store, undefined, new PageHub(), {ableOidc: idp.options});
+    const ask = (app: ReturnType<typeof createApp>, assertion: string, method = 'POST') =>
+      app.request(API.ableOauthRefresh, {method, headers: {authorization: `Bearer ${assertion}`}});
+    const renewed = async (response: Response): Promise<string> => {
+      expect(response.status).toBe(200);
+      return (await response.json() as {identity: string}).identity;
+    };
+    const storedTokens = (): Promise<unknown[]> =>
+      (store as unknown as {db: {query(sql: string): Promise<unknown[]>}}).db.query('SELECT 1 FROM able_oidc_refresh_tokens');
+    /** An answer that waits until it is let go. */
+    const held = () => {
+      let release = (): void => {};
+      let arrived = (): void => {};
+      const asked = new Promise<void>((resolve) => { arrived = resolve; });
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      return {asked, release, hold: async () => { arrived(); await wait; }};
+    };
+
+    it('are never passed on to another address, and end after ten seconds', async () => {
+      const seen: string[] = [];
+      const server = createServer((request, response) => {
+        seen.push(request.url ?? '');
+        if (request.url === '/moved') response.writeHead(307, {location: '/elsewhere'}).end();
+        // Every other address stays silent.
+      });
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+      const limits: number[] = [];
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        limits.push(ms);
+        return timeout(ms === 10_000 ? 300 : ms);
+      });
+      try {
+        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const idp = await idpHarness();
+        const app = mount(idp);
+        const assertion = await signIn(app, idp);
+        for (const path of ['/moved', '/silent']) {
+          idp.setTokenAnswer((init) => fetch(base + path, init));
+          const state = (await begin(app)).searchParams.get('state') ?? '';
+          const callback = await app.request(`${API.ableOauthCallback}?state=${state}&code=code`);
+          expect(callback.status).toBe(502);
+          expect(await callback.json()).toEqual({error: 'able token exchange failed'});
+          expect((await ask(app, assertion)).status).toBe(502);
+        }
+        expect(seen).toEqual(['/moved', '/moved', '/silent', '/silent']);
+        expect(limits.filter((ms) => ms === 10_000)).toHaveLength(5);
+        expect(limits.filter((ms) => ms === 5_000).length).toBeGreaterThan(0);
+        // The session is still there once able answers again.
+        idp.setTokenAnswer(null);
+        await renewed(await ask(app, assertion));
+      } finally {
+        vi.restoreAllMocks();
+        server.closeAllConnections();
+        server.close();
+      }
+    });
+
+    it('keep the session when able fails, and end it when able says it is over', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const assertion = await signIn(app, idp);
+      const failures: Array<() => Response> = [
+        () => { throw new TypeError('offline'); },
+        () => new Response('busy', {status: 503}),
+        () => Response.json({error: 'invalid_grant'}, {status: 500}),
+        () => Response.json({error: 'invalid_client'}, {status: 401}),
+        () => new Response(null, {status: 429}),
+        () => new Response('not json'),
+        () => Response.json(null),
+        () => new Response(`"${'x'.repeat(70_000)}"`),
+      ];
+      for (const failure of failures) {
+        idp.setTokenAnswer(failure);
+        expect((await ask(app, assertion)).status).toBe(502);
+      }
+      idp.setTokenAnswer(null);
+      const next = await renewed(await ask(app, assertion));
+      expect(idp.tokenCalls.at(-1)?.body.get('refresh_token')).toBe('upstream-refresh-token-plaintext');
+      // Renewed, so the earlier assertion can't be used for it again.
+      expect((await ask(app, assertion)).status).toBe(401);
+
+      idp.setTokenAnswer(() => Response.json({error: 'invalid_grant'}, {status: 400}));
+      expect((await ask(app, next)).status).toBe(401);
+      expect(await storedTokens()).toHaveLength(0);
+    });
+
+    it('go on with the newest refresh token when a renewal fails after it arrived', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const assertion = await signIn(app, idp);
+      idp.setTokenKind('bad-sig');
+      expect((await ask(app, assertion)).status).toBe(502);
+      idp.setTokenKind('valid');
+      await renewed(await ask(app, assertion));
+      expect(idp.tokenCalls.at(-1)?.body.get('refresh_token')).toBe('upstream-refresh-token-rotated-1');
+    });
+
+    it('are sent once for two windows that renew at the same time', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const assertion = await signIn(app, idp);
+      const slow = held();
+      idp.setTokenAnswer(async () => {
+        await slow.hold();
+        return Response.json({refresh_token: 'next'});
+      });
+      const first = ask(app, assertion);
+      await slow.asked;
+      const second = ask(app, assertion);
+      // Long enough for the second one to have been turned away.
+      await Promise.race([second, new Promise((resolve) => { setTimeout(resolve, 200); })]);
+      slow.release();
+      expect(await renewed(await second)).toBe(await renewed(await first));
+      expect(idp.tokenCalls).toHaveLength(2);
+    });
+
+    it('leave nothing behind for somebody who signs out meanwhile', async () => {
+      for (const answer of [() => Response.json({refresh_token: 'next'}), () => new Response(null, {status: 503})]) {
+        const idp = await idpHarness();
+        const app = mount(idp);
+        const assertion = await signIn(app, idp);
+        const slow = held();
+        idp.setTokenAnswer(async () => {
+          await slow.hold();
+          return answer();
+        });
+        const renewal = ask(app, assertion);
+        await slow.asked;
+        expect((await ask(app, assertion, 'DELETE')).status).toBe(204);
+        slow.release();
+        expect((await renewal).ok).toBe(false);
+        expect(await storedTokens()).toHaveLength(0);
+      }
+    });
+
+    it('do not replace the session of a new sign-in', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const assertion = await signIn(app, idp);
+      const slow = held();
+      idp.setTokenAnswer(async () => {
+        await slow.hold();
+        return Response.json({refresh_token: 'next'});
+      });
+      const renewal = ask(app, assertion);
+      await slow.asked;
+      idp.setTokenAnswer(null);
+      const newer = await signIn(app, idp);
+      slow.release();
+      await renewed(await renewal);
+      await renewed(await ask(app, newer));
+      expect(idp.tokenCalls.at(-1)?.body.get('refresh_token')).toBe('upstream-refresh-token-plaintext');
     });
   });
 
