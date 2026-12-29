@@ -64,6 +64,8 @@ export function anyPageSavePending(): boolean {
 export interface PageSaveLifecycle {
   flush(): Promise<void>;
   resume(): void;
+  /** Send what is unsaved now, without waiting: the browser is about to drop this page. */
+  leave(): void;
   /** Whether the server hasn't confirmed something typed here yet. */
   hasUnsavedEdits(): boolean;
 }
@@ -82,6 +84,9 @@ export async function flushPageSaves(pageId: string): Promise<void> {
   for (const saver of [...(savers.get(pageId) ?? [])]) {
     if (Date.now() >= deadline || !await waitForSave(saver.flush(), deadline)) return;
   }
+}
+export function sendUnsavedEdits(): void {
+  for (const saver of [...savers.values()].flatMap(entries => [...entries])) saver.leave();
 }
 export const openPageIds = (): string[] => [...savers.keys()];
 export const pageHasUnsavedEdits = (pageId: string): boolean =>

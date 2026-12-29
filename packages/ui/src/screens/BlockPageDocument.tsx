@@ -18,7 +18,7 @@ import {
 import {projectSnapshotForExport} from '@/blockeditor/exportBlocks';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {resolveDbChartSeries} from '@/blockeditor/kit/chartData';
-import {computeExportCells} from '@/blockeditor/kit/scope';
+import {computeExportCells, prepareSave} from '@/blockeditor/kit/scope';
 import {calculationWarning, markMissingCalculations} from '@/export/calculationMarkers';
 import {buildDocumentModel} from '@/export/documentModel';
 import {toMarkdown} from '@/export/toMarkdown';
@@ -424,6 +424,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       initialSnapshot: loadedBinary.current,
       loadedSnapshot: loadedStates.current.get(doc),
       save: (options) => performSaveRef.current(options?.repair, options?.onCaptured),
+      sendMissing: pageId && client.applyPageUpdate ? (update) => {
+        void client.applyPageUpdate!(pageId, update, doc.clientID, true).catch(() => undefined);
+      } : undefined,
       onPending: () => setStatus('saving'),
       onFailed: () => setStatus('save failed'),
       onPersisted: () => setStatus('saved'),
@@ -437,7 +440,14 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current = null;
       conn.disconnect();
     };
-  }, [doc, onSave, canWrite, awarenessInstance, pageId]);
+  }, [doc, onSave, canWrite, awarenessInstance, pageId, client]);
+
+  // Have what the first save needs before it is needed: the server may be away by then.
+  useEffect(() => {
+    if (!doc || !onSave || !canWrite) return;
+    const timer = setTimeout(() => void prepareSave(doc).catch(() => undefined), 1000);
+    return () => clearTimeout(timer);
+  }, [doc, onSave, canWrite]);
 
   // Permission resolution releases only held startup work, without tearing down
   // an ordinary typing debounce or flushing a pristine JSON seed.

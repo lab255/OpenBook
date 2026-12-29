@@ -19,7 +19,7 @@ const RETRY_MS = 100;
 const nextTask = (ms = 0) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
 /** Fields that save when you leave them (cells, column names, settings) save as if you had. */
-function leaveField(): () => void {
+export function leaveField(): () => void {
   const field = document.activeElement;
   if (!(field instanceof HTMLElement) || field === document.body) return () => {};
   field.blur();

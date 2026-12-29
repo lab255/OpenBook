@@ -1,8 +1,10 @@
 import {useCallback} from 'react';
 import {Select} from '@/components/ui/select';
 import {Button} from '@/components/ui/button';
-import {useConfirm, usePreferences, useTranslation} from '@/providers';
+import {useConfirm, useOptionalAccount, usePreferences, useTranslation} from '@/providers';
 import {SettingsScreen, SettingsSection, SettingsToggle} from '@/components/settings/primitives';
+import {clearCommentDrafts} from '@/lib/commentDrafts';
+import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {SETTINGS_SECTION_GENERAL_BEHAVIOR} from '@/lib/settingsIndex';
 import {UpdatesSection} from '@/components/settings/UpdatesSection';
 import type {Locale} from '@/i18n';
@@ -18,6 +20,8 @@ export default function GeneralSettings() {
   const {t, locale, setLocale, locales, languageLoadFailed, pendingLocale} = useTranslation();
   const {preferences, update} = usePreferences();
   const confirm = useConfirm();
+  const reload = useReloadAfterSaving();
+  const person = useOptionalAccount()?.activeAccountId ?? null;
 
   const resetPreferences = useCallback(async () => {
     const ok = await confirm({
@@ -27,13 +31,15 @@ export default function GeneralSettings() {
       destructive: true,
     });
     if (!ok) return;
-    try {
-      for (const k of RESETTABLE_KEYS) localStorage.removeItem(k);
-    } catch {
-      // ignore (private mode)
-    }
-    if (typeof window !== 'undefined') window.location.reload();
-  }, [confirm, t]);
+    await reload(() => {
+      try {
+        for (const k of RESETTABLE_KEYS) localStorage.removeItem(k);
+      } catch {
+        // ignore (private mode)
+      }
+      clearCommentDrafts(person);
+    });
+  }, [confirm, person, reload, t]);
 
   return (
     <SettingsScreen title={t('general.title')} description={t('general.description')} scope="device">

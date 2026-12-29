@@ -62,7 +62,7 @@ import type {
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
-import {trackWrite} from './pendingWrites.js';
+import {sendTracked} from './pendingWrites.js';
 import type {
   LedgerAccount,
   LedgerAccountInput,
@@ -314,8 +314,9 @@ export interface DataClient {
    * {@link savePage}'s debounced snapshot).
    */
   /** Durably merge a delta. False only when the transport/server lacks support.
-   * A page-level 403/404 rejects; callers must never fall back after that failure. */
-  applyPageUpdate?(id: string, update: string, clientId: number): Promise<boolean>;
+   * A page-level 403/404 rejects; callers must never fall back after that failure.
+   * `leaving`: the page is going away, so send at once and don't ask for support first. */
+  applyPageUpdate?(id: string, update: string, clientId: number, leaving?: boolean): Promise<boolean>;
   postPageUpdate(id: string, update: string, clientId: number): Promise<void>;
   /**
    * Subscribe to a page's incremental Yjs updates. `onUpdate` fires with the base64
@@ -1291,10 +1292,10 @@ export class HttpDataClient implements DataClient {
    * the verifiable user assertion. Identity is read fresh per request.
    */
   private authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-    const response = this.fetchImpl(input, {...init, headers: this.authHeaders(init)});
+    const request = {...init, headers: this.authHeaders(init)};
     // The standalone viewer never writes; keep its transport as it was.
-    if (typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) return response;
-    return trackWrite(init.method ?? 'GET', input.slice(this.baseUrl.length), response);
+    if (typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) return this.fetchImpl(input, request);
+    return sendTracked(init.method ?? 'GET', input.slice(this.baseUrl.length), request, (sent) => this.fetchImpl(input, sent));
   }
 
   private authHeaders(init: RequestInit): Record<string, string> {
@@ -1555,12 +1556,14 @@ export class HttpDataClient implements DataClient {
     await throwIfNotOk(res);
   }
 
-  async applyPageUpdate(id: string, update: string, clientId: number): Promise<boolean> {
+  async applyPageUpdate(id: string, update: string, clientId: number, leaving = false): Promise<boolean> {
     // Probe outside the page namespace: an old server and a deleted page must
     // never be confused. Do not cache across server upgrades or store switches.
-    const health = await this.authFetch(`${this.baseUrl}${API.health}`, {cache: 'no-store'});
-    await throwIfNotOk(health);
-    if (health.headers.get('X-OpenBook-Stored-Updates') !== '1') return false;
+    if (!leaving) {
+      const health = await this.authFetch(`${this.baseUrl}${API.health}`, {cache: 'no-store'});
+      await throwIfNotOk(health);
+      if (health.headers.get('X-OpenBook-Stored-Updates') !== '1') return false;
+    }
     const res = await this.authFetch(`${this.baseUrl}${API.pageUpdateApply(id)}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({update, clientId}), cache: 'no-store',

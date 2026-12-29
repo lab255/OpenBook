@@ -12,7 +12,7 @@ for (const failure of [false, true]) {
     const order: string[] = [];
     const client = {listPages: async () => [{id: 'p', name: 'Page'}], getPage: async () => ({id: 'p'}), subscribePages: () => () => {},
       deletePage: vi.fn(async () => {order.push('delete'); return true;})} as unknown as DataClient;
-    const unregister = registerPageSaver('p', {resume() {}, hasUnsavedEdits: () => true, async flush() {order.push('flush'); if (failure) throw new Error('offline');}});
+    const unregister = registerPageSaver('p', {resume() {}, leave() {}, hasUnsavedEdits: () => true, async flush() {order.push('flush'); if (failure) throw new Error('offline');}});
     try {
       render(<DataProvider client={client}><NavigationProvider><Probe /></NavigationProvider></DataProvider>);
       await waitFor(() => expect(nav.loading).toBe(false));
@@ -24,7 +24,7 @@ for (const failure of [false, true]) {
 test('W5 navigation proceeds after a stalled flush deadline', async () => {
   const remove = vi.fn(async () => true);
   const client = {listPages: async () => [{id: 'p'}], getPage: async () => ({id: 'p'}), subscribePages: () => () => {}, deletePage: remove} as unknown as DataClient;
-  const unregister = registerPageSaver('p', {resume() {}, hasUnsavedEdits: () => true, flush: () => new Promise(() => {})});
+  const unregister = registerPageSaver('p', {resume() {}, leave() {}, hasUnsavedEdits: () => true, flush: () => new Promise(() => {})});
   try {
     render(<DataProvider client={client}><NavigationProvider><Probe /></NavigationProvider></DataProvider>);
     await waitFor(() => expect(nav.loading).toBe(false));

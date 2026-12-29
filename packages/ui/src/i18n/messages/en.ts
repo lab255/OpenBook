@@ -166,6 +166,7 @@ export const en = {
     quit: string;
     restart: string;
     close: string;
+    reload: string;
   }} : {
     // Shown by the desktop app when a save can't finish before it quits.
     leave: {
@@ -175,6 +176,7 @@ export const en = {
       quit: 'Quit anyway',
       restart: 'Restart anyway',
       close: 'Close anyway',
+      reload: 'Reload anyway',
     },
   }),
   comments: {
@@ -2681,7 +2683,9 @@ export const en = {
     resetPrefsHint: 'Restore default appearance, language, and layout on this device. Your pages and libraries are kept.',
     resetPrefsButton: 'Reset',
     resetConfirmTitle: 'Reset preferences & layout?',
-    resetConfirmBody: 'Resets appearance, language, and layout on this device, then reloads. Your pages and libraries are kept.',
+    resetConfirmBody: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Resets appearance, language, and layout on this device, then reloads. Your pages and libraries are kept.'
+      : 'Resets appearance, language, and layout on this device, removes comments you haven’t sent, then reloads. Your pages and libraries are kept.',
     resetConfirmButton: 'Reset',
   },
   updates: {

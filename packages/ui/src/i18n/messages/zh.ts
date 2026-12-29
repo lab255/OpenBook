@@ -24,6 +24,7 @@ export const zh: PartialMessages = {
       quit: '仍要退出',
       restart: '仍要重启',
       close: '仍要关闭',
+      reload: '仍要重新加载',
     },
     librarySettings: {
       title: '资料库与服务器',
@@ -2406,7 +2407,9 @@ export const zh: PartialMessages = {
     resetPrefsHint: '将本设备的外观、语言和布局恢复为默认。你的页面和资料库会保留。',
     resetPrefsButton: '重置',
     resetConfirmTitle: '重置偏好与布局？',
-    resetConfirmBody: '这将清除本设备上的外观、语言和布局设置并重新加载。你的页面和资料库不受影响。',
+    resetConfirmBody: __OB_SAFE_EXPORT_VIEWER__
+      ? '这将清除本设备上的外观、语言和布局设置并重新加载。你的页面和资料库不受影响。'
+      : '这将清除本设备上的外观、语言和布局设置以及未发送的评论，并重新加载。你的页面和资料库不受影响。',
     resetConfirmButton: '重置',
   },
   profile: {
