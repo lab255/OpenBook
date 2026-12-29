@@ -4,10 +4,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {decodeJwt, exportJWK, generateKeyPair, SignJWT} from 'jose';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {API, DEFAULT_ACCOUNT_URL} from '@book.dev/sdk';
+import {API, DEFAULT_ACCOUNT_URL, mintIdentityKeypair, signIdentity, type Jwk} from '@book.dev/sdk';
 import {createApp} from './app';
 import {generateAgentToken, AGENT_API_SETTING_KEY} from './agentTokens';
-import type {AbleOidcOptions} from './ableOidc';
+import {emailInvitationNotice, AbleOidcService, type AbleOidcOptions} from './ableOidc';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
@@ -40,12 +40,25 @@ afterEach(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
+/** What the ID token says about email. `absent` is the usual answer: a sign-in
+ * service need not put a name or an address in the token at all. */
+type EmailAnswer = 'absent' | 'confirmed' | 'unconfirmed' | 'unstated' | 'confirmed-as-text';
+
+const EMAIL_CLAIMS: Record<EmailAnswer, Record<string, unknown>> = {
+  absent: {email_verified: true},
+  confirmed: {name: 'Ada Able', email: 'ADA@EXAMPLE.COM', email_verified: true},
+  unconfirmed: {name: 'Ada Able', email: 'ADA@EXAMPLE.COM', email_verified: false},
+  unstated: {name: 'Ada Able', email: 'ADA@EXAMPLE.COM'},
+  'confirmed-as-text': {name: 'Ada Able', email: 'ADA@EXAMPLE.COM', email_verified: 'true'},
+};
+
 interface IdpHarness {
   options: AbleOidcOptions;
   tokenCalls: Array<{authorization: string; body: URLSearchParams}>;
   setNonce: (nonce: string) => void;
   setTokenKind: (kind: 'valid' | 'bad-iss' | 'bad-aud' | 'expired' | 'bad-sig') => void;
   setSubject: (subject: string) => void;
+  setEmail: (email: EmailAnswer) => void;
   setRefreshIdToken: (included: boolean) => void;
   setNow: (now: number) => void;
   failDiscovery: () => void;
@@ -59,6 +72,7 @@ async function idpHarness(): Promise<IdpHarness> {
   Object.assign(publicJwk, {kid: 'able-rs1', use: 'sig', alg: 'RS256'});
   let nonce = '';
   let subject = 'able-user-7';
+  let email: EmailAnswer = 'confirmed';
   let kind: 'valid' | 'bad-iss' | 'bad-aud' | 'expired' | 'bad-sig' = 'valid';
   let includeRefreshIdToken = true;
   let currentNow = NOW;
@@ -72,8 +86,7 @@ async function idpHarness(): Promise<IdpHarness> {
     const signer = kind === 'bad-sig' ? wrong.privateKey : privateKey;
     return new SignJWT({
       sub: subject,
-      name: 'Ada Able',
-      email: 'ADA@EXAMPLE.COM',
+      ...EMAIL_CLAIMS[email],
       nonce,
     })
       .setProtectedHeader({alg: 'RS256', kid: 'able-rs1', typ: 'JWT'})
@@ -133,6 +146,9 @@ async function idpHarness(): Promise<IdpHarness> {
     },
     setSubject: (value) => {
       subject = value;
+    },
+    setEmail: (value) => {
+      email = value;
     },
     setRefreshIdToken: (included) => {
       includeRefreshIdToken = included;
@@ -323,7 +339,7 @@ describe('able OIDC relying party', () => {
       verifiedVia: 'jws',
     });
     const config = await store.getInstanceConfig();
-    expect(config.emailAuthority).toBe(UPSTREAM_ISSUER);
+    expect(config.emailAuthority).toBe(DEFAULT_ACCOUNT_URL);
     expect(config.trustedIssuers.find((entry) => entry.issuer === UPSTREAM_ISSUER)?.jwks?.keys).toHaveLength(1);
 
     const db = (store as unknown as {db: {query<T>(sql: string): Promise<T[]>}}).db;
@@ -536,6 +552,223 @@ describe('able OIDC relying party', () => {
     const retained = (await store.getInstanceConfig()).trustedIssuers.find((entry) => entry.issuer === UPSTREAM_ISSUER);
     expect(retained).toMatchObject({jwksUrl: JWKS_URL});
     expect(retained?.jwks).toBeUndefined();
+  });
+
+  describe('email', () => {
+    const you = async (app: ReturnType<typeof createApp>, assertion: string): Promise<Record<string, unknown>> =>
+      (await (await app.request(API.instance, {headers: {[IDENTITY_HEADER]: assertion}})).json() as {you: Record<string, unknown>}).you;
+    const mount = (idp: IdpHarness): ReturnType<typeof createApp> => createApp(store, undefined, new PageHub(), {
+      ableOidc: idp.options,
+      identity: new IdentityService(store, {now: () => NOW}),
+    });
+
+    it('signs in a person whose ID token carries no email', async () => {
+      const idp = await idpHarness();
+      idp.setEmail('absent');
+      const app = mount(idp);
+      const person = await you(app, await signIn(app, idp));
+      expect(person).toMatchObject({kind: 'user', subject: `${UPSTREAM_ISSUER}#able-user-7`, verifiedVia: 'jws'});
+      expect(person.email).toBeUndefined();
+    });
+
+    it('passes on an email the service has confirmed', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      expect(await you(app, await signIn(app, idp))).toMatchObject({name: 'Ada Able', email: 'ada@example.com'});
+    });
+
+    for (const answer of ['unconfirmed', 'unstated', 'confirmed-as-text'] as const) {
+      it(`leaves out an email that is ${answer}, and still signs in`, async () => {
+        const idp = await idpHarness();
+        idp.setEmail(answer);
+        const app = mount(idp);
+        const person = await you(app, await signIn(app, idp));
+        expect(person).toMatchObject({name: 'Ada Able', subject: `${UPSTREAM_ISSUER}#able-user-7`});
+        expect(person.email).toBeUndefined();
+      });
+    }
+
+    it('drops the email on renewal once it is no longer confirmed', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const prior = await signIn(app, idp);
+      idp.setEmail('unconfirmed');
+      const response = await app.request(API.ableOauthRefresh, {method: 'POST', headers: {authorization: `Bearer ${prior}`}});
+      expect(response.status).toBe(200);
+      expect((await you(app, (await response.json() as {identity: string}).identity)).email).toBeUndefined();
+    });
+
+    it('keeps a confirmed email for a day of renewals without an ID token, and the session for longer', async () => {
+      const idp = await idpHarness();
+      let now = NOW;
+      const app = createApp(store, undefined, new PageHub(), {
+        ableOidc: idp.options,
+        identity: new IdentityService(store, {now: () => now}),
+      });
+      let assertion = await signIn(app, idp);
+      const renewAt = async (hours: number): Promise<unknown> => {
+        now = NOW + hours * 3_600_000;
+        idp.setNow(now);
+        const response = await app.request(API.ableOauthRefresh, {method: 'POST', headers: {authorization: `Bearer ${assertion}`}});
+        expect(response.status).toBe(200);
+        assertion = (await response.json() as {identity: string}).identity;
+        const person = await you(app, assertion);
+        expect(person).toMatchObject({subject: `${UPSTREAM_ISSUER}#able-user-7`, verifiedVia: 'jws'});
+        return person.email;
+      };
+      idp.setRefreshIdToken(false);
+      for (let hour = 1; hour < 24; hour += 1) expect(await renewAt(hour)).toBe('ada@example.com');
+      expect(await renewAt(24)).toBeUndefined();
+      expect(await renewAt(25)).toBeUndefined();
+      // An ID token that confirms it brings the email back and starts another day.
+      idp.setRefreshIdToken(true);
+      expect(await renewAt(26)).toBe('ada@example.com');
+      idp.setRefreshIdToken(false);
+      expect(await renewAt(27)).toBe('ada@example.com');
+    });
+
+    it('does not carry over an email from an assertion that never recorded it as confirmed', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const prior = decodeJwt(await signIn(app, idp));
+      // The assertion an earlier release minted: an email, and nothing about it.
+      const service = new AbleOidcService(store, idp.options);
+      const bridge = await (service as unknown as {bridgeKey(): Promise<{publicJwk: Jwk; privateKey: string}>}).bridgeKey();
+      const earlier = await signIdentity(bridge.privateKey, {
+        iss: UPSTREAM_ISSUER, sub: 'able-user-7', name: 'Ada Able', email: 'ada@example.com',
+        iat: prior.iat, exp: prior.exp, jti: prior.jti,
+      }, bridge.publicJwk.kid);
+      idp.setRefreshIdToken(false);
+      const response = await app.request(API.ableOauthRefresh, {method: 'POST', headers: {authorization: `Bearer ${earlier}`}});
+      expect(response.status).toBe(200);
+      const person = await you(app, (await response.json() as {identity: string}).identity);
+      expect(person).toMatchObject({name: 'Ada Able'});
+      expect(person.email).toBeUndefined();
+    });
+  });
+
+  describe('email invitations', () => {
+    const PAGE_DATA = {editorjs: {blocks: []}, values: [], names: []};
+
+    /** A claimed library with a page shared by email, and the person it was shared with. */
+    async function sharedLibrary(emailAuthority?: string): Promise<{
+      app: ReturnType<typeof createApp>; idp: IdpHarness; page: string; invited: string; owner: string;
+    }> {
+      const keys = await mintIdentityKeypair('account');
+      const idp = await idpHarness();
+      await store.updateInstanceConfig({
+        trustedIssuers: [
+          {issuer: DEFAULT_ACCOUNT_URL, jwks: {keys: [keys.publicJwk]}},
+          ...(emailAuthority ? [{issuer: emailAuthority, jwks: {keys: []}}] : []),
+        ],
+        ownerSubject: `${DEFAULT_ACCOUNT_URL}#owner`,
+        ...(emailAuthority ? {emailAuthority} : {}),
+      });
+      const page = (await store.upsertPage({name: `shared-${seq}`, data: PAGE_DATA})).id;
+      await store.setPageVisibility(page, 'restricted');
+      const sign = (sub: string, email: string): Promise<string> => signIdentity(keys.privateKey, {
+        iss: DEFAULT_ACCOUNT_URL, sub, name: sub, email, jti: `jti-${sub}`,
+        iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600,
+      }, keys.publicJwk.kid);
+      const app = createApp(store, undefined, new PageHub(), {
+        ableOidc: idp.options,
+        identity: new IdentityService(store, {now: () => NOW}),
+      });
+      return {app, idp, page, invited: await sign('dora', 'dora@example.com'), owner: await sign('owner', 'owner@example.com')};
+    }
+    const share = (app: ReturnType<typeof createApp>, page: string, owner: string, invitee: string): Promise<Response> =>
+      Promise.resolve(app.request(`/api/pages/${page}/acl`, {
+        method: 'POST',
+        headers: {'content-type': 'application/json', 'x-openbook-client': '1', [IDENTITY_HEADER]: owner},
+        body: JSON.stringify({invitee, level: 'read'}),
+      }));
+    const open = async (app: ReturnType<typeof createApp>, page: string, assertion: string): Promise<number> =>
+      (await app.request(`/api/pages/${page}`, {headers: {[IDENTITY_HEADER]: assertion}})).status;
+
+    it('still opens for the person invited, after somebody signs in with able', async () => {
+      const {app, idp, page, invited, owner} = await sharedLibrary();
+      expect((await share(app, page, owner, 'dora@example.com')).status).toBe(201);
+      idp.setEmail('absent');
+      await signIn(app, idp);
+      expect((await store.getInstanceConfig()).emailAuthority).toBe(DEFAULT_ACCOUNT_URL);
+      expect(await open(app, page, invited)).toBe(200);
+    });
+
+    it('is not accepted by an able identity, even one with the same confirmed email', async () => {
+      const {app, idp, page, invited, owner} = await sharedLibrary();
+      expect((await share(app, page, owner, 'ada@example.com')).status).toBe(201);
+      expect(await open(app, page, await signIn(app, idp))).toBe(404);
+      expect((await store.getPageAcl(page))[0]).toMatchObject({email: 'ada@example.com', subject: null});
+      expect(await open(app, page, invited)).toBe(404);
+    });
+
+    it('needs a confirmed email where the owner has chosen able for invitations', async () => {
+      const {app, idp, page, owner} = await sharedLibrary(UPSTREAM_ISSUER);
+      expect((await share(app, page, owner, 'ada@example.com')).status).toBe(201);
+      idp.setEmail('unconfirmed');
+      expect(await open(app, page, await signIn(app, idp))).toBe(404);
+      idp.setEmail('confirmed');
+      expect(await open(app, page, await signIn(app, idp))).toBe(200);
+    });
+
+    it('leaves a server that already uses able for invitations as it is, until the owner changes it', async () => {
+      const {app, idp, owner} = await sharedLibrary(UPSTREAM_ISSUER);
+      await signIn(app, idp);
+      expect((await store.getInstanceConfig()).emailAuthority).toBe(UPSTREAM_ISSUER);
+      const changed = await app.request(API.instance, {
+        method: 'PUT',
+        headers: {'content-type': 'application/json', 'x-openbook-client': '1', [IDENTITY_HEADER]: owner},
+        body: JSON.stringify({emailAuthority: DEFAULT_ACCOUNT_URL}),
+      });
+      expect(changed.status).toBe(200);
+      await signIn(app, idp);
+      expect((await store.getInstanceConfig()).emailAuthority).toBe(DEFAULT_ACCOUNT_URL);
+    });
+
+    it('keeps opened pages, ends roles given by email, and can be sent again after the owner chooses another service', async () => {
+      const {app, idp, page, owner, invited} = await sharedLibrary(UPSTREAM_ISSUER);
+      const send = (method: string, path: string, body?: unknown): Promise<Response> => Promise.resolve(app.request(path, {
+        method,
+        headers: {'content-type': 'application/json', 'x-openbook-client': '1', [IDENTITY_HEADER]: owner},
+        ...(body ? {body: JSON.stringify(body)} : {}),
+      }));
+      const role = async (assertion: string): Promise<string | null | undefined> =>
+        (await (await app.request(API.instance, {headers: {[IDENTITY_HEADER]: assertion}})).json() as {youRole?: string | null}).youRole;
+      for (const invitee of ['ada@example.com', 'dora@example.com']) {
+        expect((await share(app, page, owner, invitee)).status).toBe(201);
+        expect((await send('POST', API.members, {invitee, role: 'viewer'})).status).toBe(201);
+      }
+      idp.setEmail('confirmed');
+      const ada = await signIn(app, idp);
+      expect(await open(app, page, ada)).toBe(200);
+      expect(await role(ada)).toBe('viewer');
+
+      expect((await send('PUT', API.instance, {emailAuthority: DEFAULT_ACCOUNT_URL})).status).toBe(200);
+      expect(await open(app, page, ada)).toBe(200);
+      expect(await role(ada)).toBeNull();
+
+      expect(await open(app, page, invited)).toBe(404);
+      expect((await share(app, page, owner, 'dora@example.com')).status).toBe(201);
+      expect(await open(app, page, invited)).toBe(200);
+
+      const again = {invitee: 'dora@example.com', role: 'viewer'};
+      expect(await role(invited)).toBeNull();
+      expect((await send('POST', API.members, again)).status).toBe(409);
+      const members = await (await send('GET', API.members)).json() as Array<{id: string; email: string | null}>;
+      const waiting = members.find((member) => member.email === again.invitee);
+      expect((await send('DELETE', `${API.members}/${waiting?.id}`)).status).toBeLessThan(300);
+      expect((await send('POST', API.members, again)).status).toBe(201);
+      expect(await role(invited)).toBe('viewer');
+    });
+
+    it('names the services whose people can\'t use one, and only those', () => {
+      expect(emailInvitationNotice(DEFAULT_ACCOUNT_URL)).toBeNull();
+      expect(emailInvitationNotice(undefined)).toBeNull();
+      expect(emailInvitationNotice(DEFAULT_ACCOUNT_URL, `${UPSTREAM_ISSUER}/`))
+        .toContain(`confirmed by ${DEFAULT_ACCOUNT_URL}. People who sign in with ${UPSTREAM_ISSUER} can't`);
+      expect(emailInvitationNotice(UPSTREAM_ISSUER, `${UPSTREAM_ISSUER}/`))
+        .toContain(`confirmed by ${UPSTREAM_ISSUER}. People who sign in with ${DEFAULT_ACCOUNT_URL} can't`);
+    });
   });
 
   for (const kind of ['bad-iss', 'bad-aud', 'expired', 'bad-sig'] as const) {
