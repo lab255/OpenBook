@@ -138,7 +138,7 @@ const ReturnView: React.FC<{outcome: Outcome; separate: boolean}> = ({outcome, s
             ref={button}
             type="button"
             variant={separate ? 'outline' : 'default'}
-            className="mt-5 h-9"
+            className="mt-5"
             onClick={() => {
               if (separate) window.close();
               else window.location.replace(returnUrl());
