@@ -365,19 +365,24 @@ test(
       const notes = database.schema.properties.find((property) => property.name === 'Notes');
       if (!notes) throw new Error('new database did not contain its Notes column');
 
+      // A new view's tab shows at once. The view opens, and the address names it, once it is saved.
+      const nextView = async (open: string | null): Promise<string> => {
+        const named = () => new URL(ownerPage.url()).searchParams.get('view');
+        await expect.poll(() => ![null, open].includes(named()), {message: 'the address names the new view'}).toBe(true);
+        return named()!;
+      };
+
       // Create two independent form views in the owner UI. Only the first is
       // published; merely creating the second must not mint publication state.
       await ownerPage.getByRole('button', {name: 'Add view'}).click();
       await ownerPage.getByRole('menuitem', {name: 'Form'}).click();
       await expect(ownerPage.locator('[data-database-form-builder]')).toBeVisible();
-      const originalViewId = new URL(ownerPage.url()).searchParams.get('view');
-      if (!originalViewId) throw new Error('first form did not become addressable');
+      const originalViewId = await nextView(null);
 
       await ownerPage.getByRole('button', {name: 'Add view'}).click();
       await ownerPage.getByRole('menuitem', {name: 'Form'}).click();
       await expect(ownerPage.getByRole('button', {name: 'Form 2', exact: true})).toBeVisible();
-      const secondViewId = new URL(ownerPage.url()).searchParams.get('view');
-      expect(secondViewId).not.toBe(originalViewId);
+      await nextView(originalViewId);
       await ownerPage.getByRole('button', {name: 'Form', exact: true}).click();
 
       await ownerPage.getByRole('button', {name: 'Publish form'}).click();
@@ -436,8 +441,7 @@ test(
       await ownerPage.getByRole('button', {name: 'Form', exact: true}).click({button: 'right'});
       await ownerPage.getByRole('menuitem', {name: 'Duplicate view'}).click();
       await expect(ownerPage.getByRole('button', {name: 'Form copy', exact: true})).toBeVisible();
-      const duplicateViewId = new URL(ownerPage.url()).searchParams.get('view');
-      expect(duplicateViewId).not.toBe(originalViewId);
+      await nextView(originalViewId);
       await expect(ownerPage.getByText('Not published', {exact: true})).toBeVisible();
 
       await visitor.goto(originalUrl);
