@@ -3905,9 +3905,22 @@ export class PageStore {
    * Create a database owned by an existing host page (1:1). The host page keeps
    * its own content; this only records the database definition and links it.
    */
-  async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
+  async createDatabase(input: DatabaseInput, author?: Principal): Promise<StoredDatabase> {
     const id = input.id ?? randomUUID();
     return this.pageWriteTx(async (tx) => {
+      if (input.newPage) {
+        // The lock upsertPageTx takes for a page that isn't there yet, taken before looking.
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [input.pageId]);
+        const there = await tx.query('SELECT 1 FROM pages WHERE id = $1', [input.pageId]);
+        if (there.length > 0) {
+          await this.assertPageLiveTx(tx, input.pageId);
+          const hosted = await new PageStore(tx).getDatabaseByPage(input.pageId);
+          if (hosted) return hosted;
+          throw new HTTPException(409, {message: 'that page exists and hosts no database'});
+        }
+        const {name, parentId} = input.newPage;
+        await this.upsertPageTx(tx, input.pageId, {id: input.pageId, name, data: emptyPageSnapshot(), ...(parentId ? {parentId} : {})}, author);
+      }
       await this.assertPageLiveTx(tx, input.pageId);
       const rows = await tx.query<DatabaseRowRecord>(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)

@@ -1961,18 +1961,13 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         }
         const summary = `Create database "${title}"`;
         const suggestion = await recordSuggestion({kind: 'create_database', pageId: parentId, summary, target: {},
-          after: JSON.stringify({name: title, properties: schema.properties}), payload: {parentId, title, schema}});
+          after: [title, ...schema.properties.map(({name, type}) => `${name} (${type})`)].join('\n'), payload: {parentId, title, schema}});
         return suggested(`${summary} inside page ${parentId}`, suggestion);
       }
-      const page = await client.savePage({name: title, data: textSnapshot(), ...(parentId ? {parentId} : {})});
-      let database;
-      try {
-        database = await createDatabaseTool(client, {pageId: page.id, title, properties});
-      } catch (error) {
-        await client.deletePage(page.id).catch(() => undefined); // don't leave its empty page behind
-        throw error;
-      }
-      return text(JSON.stringify({pageId: page.id, databaseId: database.id, name: database.name, properties: database.schema.properties}));
+      // The page and its database are made together, so a failure leaves nothing behind.
+      const pageId = crypto.randomUUID();
+      const database = await createDatabaseTool(client, {pageId, title, properties, newPage: {name: title, parentId}});
+      return text(JSON.stringify({pageId, databaseId: database.id, name: database.name, properties: database.schema.properties}));
     } catch (error) { return databaseFailure(error); }
   });
 

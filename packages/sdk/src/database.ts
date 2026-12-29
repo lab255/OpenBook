@@ -743,6 +743,12 @@ export interface DatabaseInput {
   pageId: string;
   name?: string | null;
   schema?: DatabaseSchema;
+  /**
+   * Make the host page `pageId` in the same step: both exist afterwards, or neither.
+   * When that page is there already, nothing is written and the database it hosts is
+   * returned, so the same call can safely be made twice.
+   */
+  newPage?: {name: string | null; parentId?: string | null};
 }
 
 /** Payload for editing a database's name and/or schema in place. */

@@ -2707,11 +2707,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   };
   app.post(API.databases, async (c) => {
     const input = await c.req.json<DatabaseInput>();
-    // Hosting a database on a page is a write to that page.
-    await requireAccess(c, store, 'write', input.pageId);
+    // Hosting a database on a page is a write to that page. A page made with it is a create.
+    if (input.newPage && !(await store.getPage(input.pageId))) await requireCreate(c, store);
+    else await requireAccess(c, store, 'write', input.pageId);
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
-      body: await activeStore.createDatabase(input),
+      body: await activeStore.createDatabase(input, c.get('principal')),
     }));
     if (!response.replayed) {
       const database = response.body;

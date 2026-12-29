@@ -6,7 +6,6 @@ import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {richTextRuns, type RichTextInput} from '@book.dev/sdk';
 import {
   buildMovePlan,
-  emptyPageSnapshot,
   findBlock as findSnapshotBlock,
   insertBlocks as insertSnapshotBlocks,
   moveBlock as moveSnapshotBlock,
@@ -497,22 +496,13 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
   signal?.throwIfAborted();
   const payload = p.payload;
   if (p.kind === 'create_database') {
-    const create = (pageId: string) => client.createDatabase({
-      pageId,
-      name: String(payload.title),
-      schema: payload.schema as DatabaseSchema,
-    });
-    if (payload.pageId) { // suggested by an older connector, which made the page first
-      await create(String(payload.pageId));
-      return;
-    }
-    const page = await client.savePage({name: String(payload.title), data: emptyPageSnapshot(), parentId: String(payload.parentId)});
-    try {
-      await create(page.id);
-    } catch (error) {
-      await client.deletePage(page.id).catch(() => undefined);
-      throw error;
-    }
+    const name = String(payload.title);
+    const schema = payload.schema as DatabaseSchema;
+    // An older connector made the page first. Otherwise the page takes the id of the
+    // suggestion, so accepting it again, here or on another device, finds the first one.
+    await client.createDatabase(payload.pageId
+      ? {pageId: String(payload.pageId), name, schema}
+      : {pageId: p.id, name, schema, newPage: {name, parentId: String(payload.parentId)}});
     return;
   }
   if (p.kind === 'update_database') {
