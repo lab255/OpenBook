@@ -42,6 +42,8 @@ const serverBlobs = new Map<string, {settings: Record<string, unknown>; updatedA
 const failSettingsGet = new Set<string>();
 //  • holdSettings — tokens whose next settings answer waits, to make it a late one.
 const holdSettings = new Map<string, Promise<void>>();
+//  • holdIdentity — the same for the next identity answer.
+const holdIdentity = new Map<string, Promise<void>>();
 //  • refuseSettings — tokens the account service no longer accepts (401).
 const refuseSettings = new Set<string>();
 let rejectAudMints = false;
@@ -104,6 +106,9 @@ function installFetchStub(): void {
       }
       if (url.includes('/api/identity/token')) {
         identityMintUrls.push(url);
+        const held = holdIdentity.get(tok);
+        holdIdentity.delete(tok);
+        await held;
         if (revokeIdentityMint.has(tok)) return jsonResponse(401, {}); // device token revoked/blocked
         if (failIdentityMint.has(tok)) return jsonResponse(503, {}); // transient outage
         if (!PERSONAS[tok] || stopIdentityMint.has(tok)) return jsonResponse(501, {}); // issuance not configured
@@ -178,6 +183,7 @@ beforeEach(() => {
   serverBlobs.clear();
   failSettingsGet.clear();
   holdSettings.clear();
+  holdIdentity.clear();
   refuseSettings.clear();
   rejectAudMints = false;
   failIdentityMint.clear();
@@ -779,6 +785,141 @@ describe('AccountProvider — only the key in use can refuse an account', () => 
     expect(result.current.token).toBe('tok-work-new');
     expect(result.current.status).toBe('connected');
     expect(result.current.accounts.map((a) => a.needsSignIn)).toEqual([false]);
+  });
+});
+
+describe('AccountProvider — answers that come too late', () => {
+  type Named = Array<{name: string}>;
+  const libraryOf = (name: string) => ({settings: {libraries: [{id: name, icon: '📚', name, serverUrl: `https://${name.toLowerCase()}.example`}]}, updatedAt: new Date().toISOString()});
+  const both = (platform?: PlatformCapabilities) =>
+    renderHook(() => ({account: useAccount(), library: useLibrary()}), {wrapper: makeWrapper(platform)});
+  type Both = ReturnType<typeof both>['result'];
+  const signInAs = async (result: Both, tok: string): Promise<string> => {
+    act(() => result.current.account.submitCode(tok));
+    await waitFor(() => expect(result.current.account.token).toBe(tok));
+    await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    return result.current.account.activeAccountId!;
+  };
+  /** Makes the next answer to `tok` wait until the returned function is called. */
+  const hold = (answers: Map<string, Promise<void>>, tok: string): (() => Promise<void>) => {
+    let release = (): void => undefined;
+    answers.set(tok, new Promise((resolve) => { release = resolve; }));
+    return () => act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  };
+  /** Signs in up to the point where the settings are here and the identity isn't. The
+   *  service is asked for that one twice, first to learn who it is. */
+  const signInHalfway = async (result: Both, tok: string): Promise<() => Promise<void>> => {
+    const asked = identityMintUrls.length;
+    const settings = hold(holdSettings, tok);
+    act(() => result.current.account.submitCode(tok));
+    await waitFor(() => expect(identityMintUrls).toHaveLength(asked + 1));
+    await waitFor(() => expect(holdSettings.has(tok)).toBe(false));
+    const mint = hold(holdIdentity, tok);
+    await settings();
+    await waitFor(() => expect(identityMintUrls).toHaveLength(asked + 2));
+    return mint;
+  };
+  const identity = (): string | undefined => {
+    const {jws} = getIdentityCredential();
+    return jws ? decodeIdentity(jws)?.claims.sub : undefined;
+  };
+  const uses = (result: Both, tok: string, library: string): void => {
+    expect(result.current.account.token).toBe(tok);
+    expect(result.current.account.status).toBe('connected');
+    expect(identity()).toBe(PERSONAS[tok].sub);
+    expect((result.current.library.libraries as Named).map((lib) => lib.name)).toEqual(['My Library', library]);
+    expect((result.current.account.syncedLibraries as Named).map((lib) => lib.name)).toContain(library);
+  };
+
+  beforeEach(() => {
+    serverBlobs.set('tok-work', libraryOf('Work'));
+    serverBlobs.set('tok-personal', libraryOf('Personal'));
+  });
+
+  it.each([['settings', holdSettings], ['identity', holdIdentity]] as const)(
+    'leaves the account you went back to alone when the other one’s %s arrive late',
+    async (_what, answers) => {
+      const {result} = both();
+      const work = await signInAs(result, 'tok-work');
+      const personal = await signInAs(result, 'tok-personal');
+      const answer = hold(answers, 'tok-work');
+      act(() => result.current.account.setActiveAccount(work));
+      await waitFor(() => expect(result.current.account.activeAccountId).toBe(work));
+      act(() => result.current.account.setActiveAccount(personal));
+      await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+      await answer();
+      uses(result, 'tok-personal', 'Personal');
+
+      // The next change uploads this account's own list, under its own key.
+      const before = putsFor('tok-work').length;
+      act(() => void result.current.library.addLibrary({name: 'Added', icon: '🆕', serverUrl: 'https://added.example'}));
+      await waitFor(() => expect(JSON.stringify(putsFor('tok-personal'))).toContain('Added'), {timeout: 4_000});
+      expect(JSON.stringify(putsFor('tok-personal'))).not.toContain('"Work"');
+      expect(putsFor('tok-work')).toHaveLength(before);
+    },
+  );
+
+  it('keeps a new sign-in when the account before it answers during it', async () => {
+    const {result} = both();
+    await signInAs(result, 'tok-work');
+    const settings = hold(holdSettings, 'tok-work');
+    act(() => result.current.account.syncNow());
+    const mint = await signInHalfway(result, 'tok-personal');
+    await settings();
+    await mint();
+    await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+  });
+
+  it('follows the last choice while a sign-in finishes, and keeps the new account', async () => {
+    const {result} = both();
+    const work = await signInAs(result, 'tok-work');
+    const mint = await signInHalfway(result, 'tok-personal');
+    act(() => result.current.account.setActiveAccount(work));
+    await waitFor(() => uses(result, 'tok-work', 'Work'));
+    await mint();
+    uses(result, 'tok-work', 'Work');
+    expect(result.current.account.accounts.map((a) => a.email)).toEqual(['work@corp.example', 'me@home.example']);
+  });
+
+  it('uses the account chosen last when its key is read more slowly', async () => {
+    const keys = new Map<string, string>();
+    const slow = new Map<string, Promise<void>>();
+    const secretStore: AccountSecretStore = {
+      get: async (id) => { await slow.get(id); return keys.get(id) ?? null; },
+      set: async (id, tok) => { keys.set(id, tok); },
+      delete: async (id) => { keys.delete(id); },
+    };
+    const first = both({account: {secretStore}}).result;
+    const work = await signInAs(first, 'tok-work');
+    const personal = await signInAs(first, 'tok-personal');
+    cleanup();
+    const {result} = both({account: {secretStore}});
+    await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+    const read = hold(slow, work);
+    act(() => result.current.account.setActiveAccount(work));
+    act(() => result.current.account.setActiveAccount(personal));
+    await read();
+    await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+  });
+
+  it('goes back to the account before when a new key can’t be stored', async () => {
+    const keys = new Map<string, string>();
+    let full = false;
+    const secretStore: AccountSecretStore = {
+      get: async (id) => keys.get(id) ?? null,
+      set: async (id, tok) => { if (full) throw new Error('locked'); keys.set(id, tok); },
+      delete: async (id) => { keys.delete(id); },
+    };
+    const {result} = both({account: {secretStore}});
+    await signInAs(result, 'tok-work');
+    full = true;
+    act(() => result.current.account.submitCode('tok-personal'));
+    await waitFor(() => expect(result.current.account.error).toBeTruthy());
+    uses(result, 'tok-work', 'Work');
+    expect(result.current.account.accounts).toHaveLength(1);
   });
 });
 
