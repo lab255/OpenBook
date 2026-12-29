@@ -75,6 +75,8 @@ export const PERSON_ACTION = 'pl-11';
 export const ACCOUNT_LIST = '@container flex flex-col gap-1.5';
 export const ACCOUNT_SIGNED_OUT = '@max-[30rem]:flex-wrap';
 export const ACCOUNT_WAY_BACK = 'flex shrink-0 items-center gap-3 @max-[30rem]:order-last @max-[30rem]:basis-full @max-[30rem]:justify-between @max-[30rem]:pl-12';
+/** In a narrow window the list marks only the account in use and the signed-out ones. */
+export const ACCOUNT_DORMANT = '@max-[30rem]:hidden';
 /** A button that names the account: a long address wraps inside it. */
 export const ACCOUNT_LEAVE = 'h-auto! min-h-control-sm max-w-full whitespace-normal! py-1 text-left';
 /** A long address wraps, so the action before or after it is never cut off. */

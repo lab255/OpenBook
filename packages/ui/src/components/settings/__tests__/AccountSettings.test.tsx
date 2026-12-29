@@ -35,7 +35,7 @@ const copy: Record<string, string> = {
 
 vi.mock('@/providers/AccountProvider', () => ({accountAfter: vi.fn()}));
 vi.mock('@/providers', () => ({
-  useTranslation: () => ({t: (key: string) => copy[key] ?? key}),
+  useTranslation: () => ({t: (key: string, params?: Record<string, string>) => [copy[key] ?? key, ...Object.values(params ?? {})].join(' ')}),
   useAccount: () => ({
     ...state,
     ...actions,
@@ -133,6 +133,9 @@ describe('AccountSettings able whitelabel copy', () => {
     const view = render(<AccountSettings />);
 
     expect(screen.queryByText('Sign-in expired')).toBeNull();
+    // The box says who, and only its button asks to sign in.
+    expect(screen.getByText('account.reauth.signedOut work@example.com')).toBeTruthy();
+    expect(screen.getAllByText('Sign in again')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', {name: 'Sign in again'}));
     expect(actions.signIn).toHaveBeenCalledTimes(1);
 

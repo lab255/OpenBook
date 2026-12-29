@@ -2542,7 +2542,8 @@ export const ja: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: 'もう一度サインイン',
-        againBody: 'サインインするまで、OpenBook は {name} を使えません。何も削除されていません。',
+        againBody: 'サインインするまで、OpenBook はこのアカウントを使えません。何も削除されていません。',
+        signedOut: '{account} はサインアウトしています',
         title: 'サインインを確認できません',
         body: 'サインインの期限が切れ、更新できませんでした。接続先サーバーのページを読み込めないことがあります。',
         reconnect: 'もう一度試す',

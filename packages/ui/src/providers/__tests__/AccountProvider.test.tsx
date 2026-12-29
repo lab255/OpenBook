@@ -908,6 +908,73 @@ describe('AccountProvider — answers that come too late', () => {
     await waitFor(() => uses(result, 'tok-personal', 'Personal'));
   });
 
+  describe('signing out while another account’s key is being stored', () => {
+    /** Work is in use, Personal is signing in, and the key store waits for `store()`. */
+    const halfStored = async () => {
+      const keys = new Map<string, string>();
+      const wait = {until: null as Promise<void> | null, full: false};
+      const secretStore: AccountSecretStore = {
+        get: async (id) => keys.get(id) ?? null,
+        set: async (id, tok) => {
+          await wait.until;
+          if (wait.full) throw new Error('locked');
+          keys.set(id, tok);
+        },
+        delete: async (id) => { keys.delete(id); },
+      };
+      const {result} = both({account: {secretStore}});
+      const work = await signInAs(result, 'tok-work');
+      let release = (): void => undefined;
+      wait.until = new Promise((resolve) => { release = resolve; });
+      const store = (): Promise<void> => act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      return {result, work, wait, store};
+    };
+
+    it('keeps the new account’s identity and its renewal', async () => {
+      const {result, work, store} = await halfStored();
+      const timers = vi.spyOn(globalThis, 'setTimeout');
+      const stopped = vi.spyOn(globalThis, 'clearTimeout');
+      act(() => result.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(identity()).toBe(PERSONAS['tok-personal'].sub));
+      act(() => result.current.account.signOut(work));
+      await waitFor(() => expect(result.current.account.accounts).toHaveLength(0));
+      await store();
+      uses(result, 'tok-personal', 'Personal');
+      const renewal = timers.mock.calls.map(([, delay]) => Number(delay) > 3_000_000).lastIndexOf(true);
+      expect(renewal).toBeGreaterThanOrEqual(0);
+      expect(stopped.mock.calls.flat()).not.toContain(timers.mock.results[renewal].value);
+      timers.mockRestore();
+      stopped.mockRestore();
+    });
+
+    it('stops using the old account’s identity before the new one’s is here', async () => {
+      const {result, work, store} = await halfStored();
+      const mint = await signInHalfway(result, 'tok-personal');
+      expect(identity()).toBe(PERSONAS['tok-work'].sub);
+      act(() => result.current.account.signOut(work));
+      expect(identity()).toBeUndefined();
+      await mint();
+      await store();
+      uses(result, 'tok-personal', 'Personal');
+    });
+
+    it('uses neither when the key can’t be stored', async () => {
+      const {result, work, wait, store} = await halfStored();
+      act(() => result.current.account.submitCode('tok-personal'));
+      await waitFor(() => expect(identity()).toBe(PERSONAS['tok-personal'].sub));
+      act(() => result.current.account.signOut(work));
+      await waitFor(() => expect(result.current.account.accounts).toHaveLength(0));
+      wait.full = true;
+      await store();
+      expect(result.current.account.token).toBeNull();
+      expect(result.current.account.activeAccountId).toBeNull();
+      expect(identity()).toBeUndefined();
+    });
+  });
+
   it('goes back to the account before when a new key can’t be stored', async () => {
     const keys = new Map<string, string>();
     let full = false;

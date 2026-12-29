@@ -3,6 +3,8 @@ import {SettingsScreen, SettingsSection} from '@/components/settings/primitives'
 import AccountSwitcher from '@/components/settings/AccountSwitcher';
 import SignIn from '@/components/account/SignIn';
 import {accountPerson} from '@/components/account/accountPerson';
+import {PERSON_WRAP} from '@/components/ui/menu-app-classes';
+import {cn} from '@/lib/utils';
 import {useAccount, useTranslation} from '@/providers';
 
 /**
@@ -27,8 +29,8 @@ export default function AccountSettings() {
       {refused && !signInPending && (
         <SettingsSection>
           <div className="flex flex-col items-start gap-2 rounded-lg border border-border p-4">
-            <p className="text-sm font-medium">{t('account.reauth.again')}</p>
-            <p className="text-sm text-muted-foreground">{t('account.reauth.againBody', {name: accountPerson(refused, t).label})}</p>
+            <p className={cn(PERSON_WRAP, 'text-sm font-medium')}>{t('account.reauth.signedOut', {account: accountPerson(refused, t).label})}</p>
+            <p className="text-sm text-muted-foreground">{t('account.reauth.againBody')}</p>
             <Button size="sm" onClick={signIn}>{t('account.reauth.again')}</Button>
           </div>
         </SettingsSection>

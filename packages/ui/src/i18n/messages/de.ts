@@ -2543,7 +2543,8 @@ export const de: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: 'Erneut anmelden',
-        againBody: 'Bis dahin kann OpenBook {name} nicht verwenden. Es wurde nichts entfernt.',
+        againBody: 'Bis du dich anmeldest, kann OpenBook dieses Konto nicht verwenden. Es wurde nichts entfernt.',
+        signedOut: '{account} ist abgemeldet',
         title: 'Anmeldung nicht bestätigt',
         body: 'Deine Anmeldung ist abgelaufen und konnte nicht erneuert werden. Seiten auf einem verbundenen Server laden deshalb vielleicht nicht.',
         reconnect: 'Erneut versuchen',

@@ -48,7 +48,16 @@ describe('AccountSwitcher', () => {
     expect(h.add).toHaveBeenCalledTimes(1);
   });
 
+  it('names no account as the next one when only a signed-out one is left', async () => {
+    h.confirm.mockResolvedValue(false);
+    render(<AccountSwitcher />);
+    fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
+    expect(h.confirm.mock.calls[0][0].description).toBe('account.person.signOutSync');
+  });
+
   it('signs out only after naming the account and the one used next', async () => {
+    h.account.accounts = [row('home'), row('work')];
     h.confirm.mockResolvedValueOnce(false);
     render(<AccountSwitcher />);
     fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
