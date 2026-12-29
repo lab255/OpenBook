@@ -31,13 +31,16 @@ const normal = {
   shapes: [
     'blockProjection.conformance', 'blockIdentity.conformance', 'blockSequences.conformance',
     'projectionPersistence', 'projectionRefresh',
+    'startFailure', // Unrelated, but this is the lightest group.
   ],
   // Also covers the two access suites previously repeated in VER-1.
   routes: ['accessReorder.conformance', 'accessRoutes.conformance',
     'accessInventory.conformance', 'accessTrash.conformance'],
-  agents: ['agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
+  agents: ['agentProof', 'portKey',
+    'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
-    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
+    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',
+    'ai/resultBudget'],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.

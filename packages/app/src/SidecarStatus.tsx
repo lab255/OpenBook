@@ -44,11 +44,14 @@ export function SidecarDegradedBanner({sidecar}: {sidecar: SidecarPlatform}) {
   const [restarting, setRestarting] = useState(false);
   if (!sidecar.degraded || !sidecar.state) return null;
   const state = sidecar.state;
-  const stateLine = state.state === 'dead'
-    ? t('sidecar.dead')
-    : state.state === 'respawning'
-      ? t('sidecar.respawning', {attempts: state.attempts})
-      : t('sidecar.notReady');
+  const port = state.portTaken;
+  const stateLine = port != null
+    ? t('sidecar.portTaken', {port})
+    : state.state === 'dead'
+      ? t('sidecar.dead')
+      : state.state === 'respawning'
+        ? t('sidecar.respawning', {attempts: state.attempts})
+        : t('sidecar.notReady');
   const restart = async (): Promise<void> => {
     setRestarting(true);
     try { await sidecar.restart(); } catch { /* The next host event remains authoritative. */ } finally { setRestarting(false); }
@@ -58,13 +61,13 @@ export function SidecarDegradedBanner({sidecar}: {sidecar: SidecarPlatform}) {
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="font-medium">{t('sidecar.bannerTitle')}</p>
-          <p>{stateLine}{state.lastExitCode == null ? '' : ` · ${t('sidecar.exitCode', {code: state.lastExitCode})}`}</p>
+          <p>{stateLine}{port != null || state.lastExitCode == null ? '' : ` · ${t('sidecar.exitCode', {code: state.lastExitCode})}`}</p>
         </div>
         <Button size="sm" variant="outline" disabled={restarting} onClick={() => void restart()}>
           {restarting ? t('sidecar.restarting') : t('sidecar.restart')}
         </Button>
       </div>
-      {state.lastStderrTail.length > 0 && <pre tabIndex={0} aria-label={t('sidecar.stderrLabel')} className="max-h-24 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/70 p-2 font-mono text-xs">{state.lastStderrTail.join('\n')}</pre>}
+      {port == null && state.lastStderrTail.length > 0 && <pre tabIndex={0} aria-label={t('sidecar.stderrLabel')} className="max-h-24 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-background/70 p-2 font-mono text-xs">{state.lastStderrTail.join('\n')}</pre>}
     </aside>
   );
 }

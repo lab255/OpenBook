@@ -124,9 +124,15 @@ export function textPart(full: string, offset: number, limit: number): TextPart 
 export const continueReading = (offset: number, revision?: number): string =>
   (revision === undefined ? `read_page and offset ${offset}` : `read_page, offset ${offset} and revision ${revision}`);
 
-/** Whether a page is no longer the one an earlier part came from. False when either side doesn't say. */
-export const hasMovedOn = (current: number | undefined, expected: number | undefined): boolean =>
-  current !== undefined && expected !== undefined && current !== expected;
+/**
+ * Whether a page is no longer the one an earlier part came from. False when either side
+ * doesn't say. Small models fill in optional arguments, so a revision only counts when an
+ * earlier part could have named it: past the start, and a whole number above 0.
+ */
+export const hasMovedOn = (current: number | undefined, expected: unknown, offset: number): boolean => {
+  const named = typeof expected === 'string' ? Number(expected) : expected;
+  return current !== undefined && offset > 0 && Number.isInteger(named) && (named as number) > 0 && named !== current;
+};
 
 /** What read_page answers then. A part cut from the new text could repeat or skip some of it. */
 export const PAGE_CHANGED = 'This page was changed since the last part you read, so the parts no longer fit together. Start again with offset 0 and no revision.';

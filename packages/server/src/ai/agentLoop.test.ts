@@ -1014,6 +1014,24 @@ describe('long results are never cut without saying so', () => {
     await store.upsertPage({id: page.id, name: 'Long', data: textSnapshot('Another text.\n'.repeat(400))});
     expect(await seenByModel('read_page', {pageId: page.id, offset: 3000, revision})).toContain('Start again with offset 0');
     expect(await seenByModel('read_page', {pageId: page.id, offset: 3000})).toContain('Characters 3000 to');
+    // Small models fill in optional arguments.
+    expect(await seenByModel('read_page', {pageId: page.id, offset: 0, revision})).toContain('The first ');
+    for (const filled of [null, '', 0, -1, 1.5, 'none']) {
+      expect(await seenByModel('read_page', {pageId: page.id, offset: 3000, revision: filled})).toContain('Characters 3000 to');
+    }
+  });
+
+  it('a run whose last step brings nothing says that it ran out of steps', async () => {
+    for (const nothing of ['', '  \n', '<think>Hmm.</think>', '{"final":""}', '{"final":null}']) {
+      const ai = new ScriptedAi(db, join(dir, 'models'));
+      ai.scripted = {
+        kind: 'llama', ensureReady: async () => undefined, dispose: async () => undefined,
+        generate: async (prompt: string) => (prompt.includes('You have no steps left.') ? nothing : '{"tool":"list_pages","args":{}}'),
+      } as never;
+      const events: AgentEvent[] = [];
+      await new AgentRunner(ai, store, {principal: principal('alice'), thinking: false}).run([{role: 'user', content: 'go'}], (event) => void events.push(event));
+      expect(events.at(-1)).toEqual({type: 'final', text: 'I ran out of steps before finishing — try a more specific request.'});
+    }
   });
 
   it('a run that only reads keeps its last step for an answer', async () => {

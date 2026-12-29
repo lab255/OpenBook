@@ -8,6 +8,7 @@
 import viewerReader from '../assets/viewer-reader.txt' with {type: 'text'};
 import {runCli} from './cli';
 import {loadEmbeddedPgliteAssets} from './pglite-assets.bun';
+import {startFailureExitCode} from './server';
 import {loadEmbeddedViewerRuntime} from './viewer-asset.bun';
 
 const pgliteAssets = await loadEmbeddedPgliteAssets();
@@ -15,5 +16,5 @@ const viewerRuntime = await loadEmbeddedViewerRuntime();
 
 runCli({pgliteAssets, viewerRuntime, viewerReader}).catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exit(startFailureExitCode(err));
 });

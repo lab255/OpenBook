@@ -64,8 +64,11 @@ async function main(): Promise<void> {
   check('read_page honours a smaller part size', resultText(await readLong({maxChars: 1000})).length < 1500);
   const revision = Number(/revision (\d+)/.exec(resultText(await readLong({})))?.[1]);
   check('read_page names the revision and goes on with it', Number.isInteger(revision) && (await readLong({offset: 20_000, revision})).isError !== true);
-  const old = await readLong({offset: 20_000, revision: revision - 1});
+  const old = await readLong({offset: 20_000, revision: revision + 1});
   check('read_page says when the page changed between two parts', old.isError === true && /Start again with offset 0/.test(resultText(old)));
+  const filled = await Promise.all([null, '', 0, -1, 1.5, 'none'].map((value) => readLong({offset: 20_000, revision: value})));
+  check('a revision no part could have named counts as left out', filled.every((result) => result.isError !== true && /Characters 20000 to/.test(resultText(result))));
+  check('and so does any revision at the start', (await readLong({offset: 0, revision: revision + 1})).isError !== true);
   check('read_page refuses an offset past the end', (await readLong({offset: 10_000_000})).isError === true);
 
   const moved = await connection.client.callTool({name: 'move_page', arguments: {pageId: child.id, parentId: parent.id, position: {index: 0}}});

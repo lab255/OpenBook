@@ -244,6 +244,8 @@ const RESULT_CHARS = 1500;
 /** How much of a page read_page returns at once. Small, for local models. */
 const READ_PAGE_CHARS = 3000;
 
+/** The answer when the last step brings none. */
+const OUT_OF_STEPS = 'I ran out of steps before finishing — try a more specific request.';
 /** The end of the transcript on the last step. */
 const LAST_STEP = 'You have no steps left. Do not call a tool. Answer the user now with what you have, and say what is missing.';
 
@@ -530,14 +532,14 @@ export class AgentRunner {
         name: 'read_page',
         description: `Read the plain text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; the last line then says which offset and revision to continue with. For block ids/types/props to edit, use inspect_page_structure instead.`,
         args: '{"pageId": string, "offset"?: number, "revision"?: number}',
-        schema: obj({pageId: str('The page id.'), offset: {type: 'integer', minimum: 0, description: 'Where to start, in characters (default 0).'}, revision: {type: 'integer', minimum: 0, description: 'The revision the previous part named.'}}, ['pageId']),
+        schema: obj({pageId: str('The page id.'), offset: {type: 'integer', minimum: 0, description: 'Where to start, in characters (default 0).'}, revision: {type: 'integer', minimum: 1, description: 'The revision the previous part named.'}}, ['pageId']),
         resultLimit: READ_PAGE_CHARS + 1000,
         run: async (args) => {
           const page = await this.readablePage(String(args.pageId ?? ''));
           if (!page) return 'Page not found.';
-          if (hasMovedOn(page.rev, args.revision === undefined ? undefined : Number(args.revision))) return PAGE_CHANGED;
-          const full = snapshotText(page.data);
           const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
+          if (hasMovedOn(page.rev, args.revision, offset)) return PAGE_CHANGED;
+          const full = snapshotText(page.data);
           if (offset > 0 && offset >= full.length) return `There is nothing at offset ${offset}: this page has ${full.length} characters.`;
           const part = textPart(full, offset, READ_PAGE_CHARS);
           const note = textPartNote(part, continueReading(part.end, page.rev));
@@ -2064,11 +2066,12 @@ export class AgentRunner {
         const action = AgentRunner.parseAction(answer);
         if (!action || (action.tool === undefined && action.final === undefined)) {
           // Not a tool/JSON reply — treat the answer as the final answer.
-          await finish(answer || raw.trim());
+          await finish(answer.trim() || (last ? OUT_OF_STEPS : raw.trim()));
           return;
         }
         if (action.final !== undefined) {
-          await finish(String(action.final));
+          const final = String(action.final ?? '');
+          await finish(last && !final.trim() ? OUT_OF_STEPS : final);
           return;
         }
         if (last) break;
@@ -2081,7 +2084,7 @@ export class AgentRunner {
           return;
         }
       }
-      await finish('I ran out of steps before finishing — try a more specific request.');
+      await finish(OUT_OF_STEPS);
     } catch (err) {
       await emitSeq({type: 'error', error: err instanceof Error ? err.message : String(err)});
     } finally {
