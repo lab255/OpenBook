@@ -14,6 +14,8 @@ export {useDatabase} from './database/useDatabase';
 export {default as Settings} from './Settings';
 export {default as SettingsPanel} from './SettingsPanel';
 export {default as SettingsButton} from './SettingsButton';
+// The web sign-in's return page, rendered without the app's providers.
+export {SignInReturn} from './account/SignInReturn';
 export {Button, type ButtonProps} from './ui/button';
 // The reusable sandboxed renderer for untrusted HTML artifacts (opaque-origin
 // iframe). Security posture lives in lib/srcdoc.

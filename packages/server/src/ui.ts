@@ -55,6 +55,9 @@ export function mountUi(app: Hono<AppEnv>, uiDir: string): void {
     // on a non-hashed file must not be able to spoof a 1-year immutable hint from a
     // `/_next/`-looking prefix it no longer resolves to.
     if (asset && isFile(asset)) return serveFile(c, asset, /*immutable*/ isHashed(path.relative(root, asset)));
+    // The static export writes each page as `<route>.html` (`/account/callback`).
+    const page = resolveWithinRoot(root, `${pathname.replace(/\/+$/, '')}.html`);
+    if (page && isFile(page)) return serveFile(c, page, /*immutable*/ false);
     if (isFile(indexPath)) return serveFile(c, indexPath, /*immutable*/ false);
     return next();
   });

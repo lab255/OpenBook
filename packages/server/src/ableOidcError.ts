@@ -7,3 +7,10 @@ export class AbleOidcError extends Error {
     this.name = 'AbleOidcError';
   }
 }
+
+/** The sign-in isn't waiting here any more: it was used, given up or too slow. */
+export class AbleStateError extends AbleOidcError {
+  constructor() {
+    super(400, 'able callback state is invalid or expired');
+  }
+}

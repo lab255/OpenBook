@@ -1,7 +1,8 @@
 /** HTTP routes for the optional able server-side OIDC relying party. */
 
 import {API} from '@book.dev/sdk';
-import type {Hono} from 'hono';
+import type {Context, Hono} from 'hono';
+import {AbleStateError} from './ableOidcError';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
 import {AbleOidcError, AbleOidcService, type AbleOidcOptions} from './ableOidc';
@@ -23,6 +24,17 @@ function bearerAssertion(header: string | undefined): string {
   return assertion;
 }
 
+type SignInProblem = 'cancelled' | 'expired' | 'unavailable' | 'failed';
+
+/** A person's browser goes to the web app's return page, which explains the problem
+ * in their language; other callers get JSON. The address carries only one of our own
+ * words, never what the request or the sign-in service said. */
+function signInProblem(c: Context<AppEnv>, error: AbleOidcError, problem: SignInProblem): Response {
+  if (!c.req.header('Accept')?.includes('text/html')) return c.json({error: error.message}, error.status);
+  c.header('Cache-Control', 'no-store');
+  return c.redirect(`/account/callback#error=${problem}`, 302);
+}
+
 export function mountAbleOidcRoutes(
   app: Hono<AppEnv>,
   store: PageStore,
@@ -41,13 +53,15 @@ export function mountAbleOidcRoutes(
       return c.redirect(target, 302);
     } catch (error) {
       const known = error instanceof AbleOidcError ? error : new AbleOidcError(502, 'able sign-in is unavailable');
-      return c.json({error: known.message}, known.status);
+      return signInProblem(c, known, 'unavailable');
     }
   });
 
   app.get(API.ableOauthCallback, async (c) => {
+    const upstream = c.req.query('error');
     try {
-      if (c.req.query('error')) {
+      if (upstream) {
+        await oidc.abandon(c.req.query('state') ?? '');
         throw new AbleOidcError(400, 'able authorization was not completed');
       }
       const origin = new URL(c.req.url).origin;
@@ -55,7 +69,13 @@ export function mountAbleOidcRoutes(
       return c.redirect(target, 302);
     } catch (error) {
       const known = error instanceof AbleOidcError ? error : new AbleOidcError(502, 'able sign-in failed');
-      return c.json({error: known.message}, known.status);
+      return signInProblem(
+        c,
+        known,
+        upstream === 'access_denied' ? 'cancelled'
+          : known instanceof AbleStateError ? 'expired'
+            : known.status >= 500 || upstream === 'temporarily_unavailable' ? 'unavailable' : 'failed',
+      );
     }
   });
 

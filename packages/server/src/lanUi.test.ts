@@ -20,6 +20,7 @@ let uiDir: string;
 let seq = 0;
 
 const INDEX_HTML = '<!doctype html><html><head><title>OpenBook</title></head><body><div id="__next">shell</div><script src="/_next/static/app.abcdef01.js"></script></body></html>';
+const CALLBACK_HTML = '<!doctype html><title>Sign-in</title>';
 const APP_JS = 'console.log("openbook web bundle");';
 
 beforeEach(() => {
@@ -31,6 +32,8 @@ beforeEach(() => {
   // Lay down a minimal static bundle: index shell + one hashed asset in _next.
   mkdirSync(join(uiDir, '_next', 'static'), {recursive: true});
   writeFileSync(join(uiDir, 'index.html'), INDEX_HTML);
+  mkdirSync(join(uiDir, 'account'));
+  writeFileSync(join(uiDir, 'account', 'callback.html'), CALLBACK_HTML);
   writeFileSync(join(uiDir, '_next', 'static', 'app.abcdef01.js'), APP_JS);
 });
 
@@ -79,6 +82,13 @@ describe('STAB-7 — sidecar serves the LAN web UI alongside the API', () => {
     expect(created.status).toBe(201);
     const listed = await (await fetch(`${base}/api/pages`)).json();
     expect((listed as Array<{name: string}>).some((p) => p.name === 'LAN Page')).toBe(true);
+
+    // A page of its own (`account/callback.html`) is served at its route, not the shell.
+    const callback = await fetch(`${base}/account/callback`);
+    expect(callback.status).toBe(200);
+    expect(callback.headers.get('content-type')).toMatch(/text\/html/);
+    expect(callback.headers.get('cache-control')).toBe('no-cache');
+    expect(await callback.text()).toBe(CALLBACK_HTML);
 
     // A client-routed deep link (no such file) falls back to the SPA shell so the
     // browser boots the app and resolves the route client-side.

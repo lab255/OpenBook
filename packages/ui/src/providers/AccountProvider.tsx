@@ -14,6 +14,7 @@ import {usePreferences, mergePreferences, type Preferences, type DeepPartial} fr
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
+import {rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
 import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
 
 /**
@@ -204,6 +205,14 @@ export function handoffAccountToken(token: string, state: string, mode: 'broadca
   } catch {
     /* ignore (private mode / quota) */
   }
+}
+
+/** Web only: the return page is a separate window that waits for this answer. */
+function answerSignInWindow(message: SignInResultMessage): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const bc = new BroadcastChannel(ACCOUNT_CHANNEL);
+  bc.postMessage(message);
+  bc.close();
 }
 
 /** One persisted account row (metadata only — token lives in the secret store). */
@@ -1016,7 +1025,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    * accounts already connected.
    */
   const addFromToken = useCallback(
-    async (tok: string): Promise<void> => {
+    async (tok: string): Promise<{ok: boolean; name: string | null}> => {
       activatingDepth.current += 1;
       // Seed the server blob from local state ONLY when this is the very first
       // account ever connected (nothing in the index at connect time). A later
@@ -1048,7 +1057,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setLastSyncedAt(null);
           presentBridgedIdentity(id, tok, bridged.expiresAt);
           setStatus('connected');
-          return;
+          return {ok: true, name: bridged.persona.name || bridged.persona.email};
         }
         setIdentityOnly(false);
         const updatedAt = await reconcileSettings(tok, firstAccount); // validates (401 ⇒ AccountError)
@@ -1078,6 +1087,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setToken(tok);
         setLastSyncedAt(updatedAt);
         setStatus('connected');
+        return {ok: true, name: persona?.name || persona?.email || null};
       } catch (err) {
         if (err instanceof AccountError && err.status === 401) {
           clearIdentity();
@@ -1088,6 +1098,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus(activeIdRef.current ? 'connected' : 'disconnected');
           setError(t('account.error.unreachable'));
         }
+        return {ok: false, name: null};
       } finally {
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
@@ -1108,7 +1119,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       if (!tok || !expected || !state || state !== expected) return;
       pendingState.current = null;
       clearPendingState();
-      void addFromToken(tok);
+      // Tell the sign-in window how it went, so it can name the person and close.
+      void addFromToken(tok).then((result) => answerSignInWindow({type: 'openbook-account-result', state, ...result}));
     },
     [addFromToken],
   );
@@ -1254,7 +1266,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     // Reserve the popup synchronously while this call still has user activation;
     // the capability probe below is async and browsers otherwise block it.
     const pendingPopup = !platform?.openSignIn && typeof window !== 'undefined'
-      ? window.open('about:blank', 'openbook-signin', 'width=520,height=720')
+      ? window.open('about:blank', SIGN_IN_WINDOW, 'width=520,height=720')
       : null;
     void (async () => {
       const redirectUri =
@@ -1276,7 +1288,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Web: a popup keeps the app mounted to receive the handoff; fall back to a
         // full navigation if the popup is blocked.
         if (pendingPopup) pendingPopup.location.replace(url);
-        else window.location.href = url;
+        else {
+          rememberReturnPlace();
+          window.location.href = url;
+        }
       }
     })();
   }, [client, name, platform, probeAbleMode]);

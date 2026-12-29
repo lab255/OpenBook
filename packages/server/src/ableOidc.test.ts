@@ -538,6 +538,49 @@ describe('able OIDC relying party', () => {
     expect(retained?.jwks).toBeUndefined();
   });
 
+  describe('a sign-in that fails in the browser', () => {
+    const HTML = {headers: {accept: 'text/html,application/xhtml+xml'}};
+    const mount = (idp: IdpHarness): ReturnType<typeof createApp> => createApp(store, undefined, new PageHub(), {ableOidc: idp.options});
+    const problem = (response: Response): string | null => {
+      expect(response.status).toBe(302);
+      return response.headers.get('location');
+    };
+
+    it('goes to the return page with one of our own words and nothing from the request', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const state = (await begin(app)).searchParams.get('state') ?? '';
+      const cancelled = await app.request(
+        `${API.ableOauthCallback}?error=access_denied&error_description=%3Cb%3Ehello%3C/b%3E&state=${state}`, HTML,
+      );
+      expect(problem(cancelled)).toBe('/account/callback#error=cancelled');
+      expect(problem(await app.request(`${API.ableOauthCallback}?error=//evil.test`, HTML))).toBe('/account/callback#error=failed');
+      expect(problem(await app.request(`${API.ableOauthCallback}?error=temporarily_unavailable`, HTML))).toBe('/account/callback#error=unavailable');
+      // Cancelling ended that sign-in: its state no longer takes a code.
+      expect(problem(await app.request(`${API.ableOauthCallback}?state=${state}&code=late`, HTML))).toBe('/account/callback#error=expired');
+      expect(idp.tokenCalls).toHaveLength(0);
+    });
+
+    it('tells a token that could not be checked from a service that is away', async () => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const target = await begin(app);
+      idp.setNonce(target.searchParams.get('nonce') ?? '');
+      idp.setTokenKind('bad-sig');
+      expect(problem(await app.request(`${API.ableOauthCallback}?state=${target.searchParams.get('state')}&code=c`, HTML)))
+        .toBe('/account/callback#error=failed');
+      const away = await idpHarness();
+      away.failDiscovery();
+      expect(problem(await mount(away).request(API.ableOauthAuthorize, HTML))).toBe('/account/callback#error=unavailable');
+    });
+
+    it('still answers other callers with JSON', async () => {
+      const response = await mount(await idpHarness()).request(`${API.ableOauthCallback}?error=access_denied`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({error: 'able authorization was not completed'});
+    });
+  });
+
   for (const kind of ['bad-iss', 'bad-aud', 'expired', 'bad-sig'] as const) {
     it(`rejects an ID token with ${kind}`, async () => {
       const idp = await idpHarness();

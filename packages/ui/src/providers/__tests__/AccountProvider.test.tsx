@@ -2,7 +2,7 @@ import React from 'react';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {renderHook, act, waitFor, cleanup} from '@testing-library/react';
 import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
-import {AccountProvider, useAccount} from '../AccountProvider';
+import {ACCOUNT_CHANNEL, AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
@@ -240,6 +240,44 @@ describe('AccountProvider — delegated able sign-in', () => {
     expect(result.current.ableMode).toBe(false);
     expect(new URL(expected).searchParams.get('state')).toBe(state);
     expect(state).not.toBe('');
+  });
+
+  it('tells the sign-in window whom it signed in, or that it couldn\'t, and answers no other window', async () => {
+    popupHarness();
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    const answers: unknown[] = [];
+    channel.addEventListener('message', (event) => answers.push(event.data));
+    const {result} = renderAccount();
+    const returnWith = (token: string): string => {
+      act(() => result.current.signIn());
+      const state = pendingState();
+      channel.postMessage({type: 'openbook-account-token', token, state: 'another sign-in'});
+      channel.postMessage({type: 'openbook-account-token', token, state});
+      return state;
+    };
+    const first = returnWith('tok-work');
+    await waitFor(() => expect(answers).toEqual([
+      {type: 'openbook-account-result', state: first, ok: true, name: 'Work User'},
+    ]));
+    const second = returnWith('refused-token');
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(answers[1]).toEqual({type: 'openbook-account-result', state: second, ok: false, name: null});
+    channel.close();
+  });
+
+  it('remembers the page only when the sign-in has to use this tab', async () => {
+    const replace = popupHarness();
+    history.replaceState(null, '', '/?page=p1#b2');
+    const {result} = renderAccount();
+    act(() => result.current.signIn());
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(sessionStorage.getItem('openbook.account.return')).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null); // blocked
+    vi.spyOn(console, 'error').mockImplementation(() => undefined); // jsdom can't navigate
+    act(() => result.current.signIn());
+    await waitFor(() => expect(sessionStorage.getItem('openbook.account.return')).toBe('/?page=p1#b2'));
+    history.replaceState(null, '', '/');
   });
 });
 
