@@ -4206,9 +4206,10 @@ export class PageStore {
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
     const data = stampSnapshotAuthors(null, stamped, verifiedSubject(author));
+    const visibility: PageVisibility = input.restrictIfPublic && (await this.reachesNonMembersTx(tx, databaseId)) ? 'restricted' : 'inherit';
     const rows = await tx.query<PageRow>(
-      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, position, updated_at)
-       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb,
+      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, visibility, position, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb, $7,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE database_id = $4), now())
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
       [
@@ -4218,9 +4219,18 @@ export class PageStore {
         databaseId,
         JSON.stringify(input.properties ?? {}),
         input.parentId ?? null,
+        visibility,
       ],
     );
-    return pageFromRow(rows[0]);
+    return visibility === 'restricted' ? {...pageFromRow(rows[0]), restricted: true} : pageFromRow(rows[0]);
+  }
+
+  /** Whether a row that inherits its visibility could be read by people who are not members. */
+  private async reachesNonMembersTx(tx: Db, databaseId: string): Promise<boolean> {
+    const [host] = await tx.query<{visibility: PageVisibility}>(
+      'SELECT p.visibility FROM databases d JOIN pages p ON p.id = d.page_id WHERE d.id = $1', [databaseId]);
+    const scope = host && host.visibility !== 'inherit' ? host.visibility : (await new PageStore(tx).getInstanceConfig()).defaultVisibility;
+    return scope === 'public' || scope === 'authenticated';
   }
 
   /**

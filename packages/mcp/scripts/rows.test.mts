@@ -62,6 +62,13 @@ try {
   ];
   check('a row with unusable blocks is refused and not created', wrong.every((r) => r.isError === true) && (await seed.listRows(database.id)).length === rowsBefore);
 
+  console.log('\nSuggest: a row in a public database is not public before someone accepts it');
+  await owner.setPageVisibility(host.id, {visibility: 'public'});
+  const hidden = await call('create_database_row', {pageId: host.id, name: 'Hidden', blocks: article});
+  const [show] = await owner.listSuggestions(idIn(hidden));
+  check('the row is restricted, and the answer says so', (await owner.getPageVisibility(idIn(hidden)))?.visibility === 'restricted' && textOf(hidden).includes('only the owner sees it'));
+  check('showing it is a suggestion on the row itself', show?.payload?.applyKind === 'show_row' && (await owner.listSuggestions(host.id)).length === 0);
+
   console.log('\nDirect: the block tools work on rows and on empty old-format pages');
   await owner.setInstancePolicy({agentEdits: 'direct'});
   check('append_blocks fills a row made over MCP', (await call('append_blocks', {pageId: bareId, blocks: article})).isError !== true
@@ -77,6 +84,8 @@ try {
     const result = await call(tool, {pageId: row.id, ...args});
     check(`${tool} converts an empty row`, result.isError !== true && typesOf(await seed.getPage(row.id)) === expected);
   }
+  const open = await call('create_database_row', {pageId: host.id, name: 'Open'});
+  check('on Direct a row in a public database is public at once', (await owner.getPageVisibility(idIn(open)))?.visibility === 'inherit' && !textOf(open).includes('restricted'));
   const old = {...emptyPageSnapshot(), editorjs: {blocks: [{id: 'l-0', type: 'paragraph', data: {text: 'Written long ago'}}]}};
   const kept = await seed.createRow(database.id, {name: 'Old', data: old});
   const before = (await seed.getPage(kept.id))!.data;

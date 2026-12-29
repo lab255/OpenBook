@@ -73,6 +73,7 @@ function makeClient(opts: {
     ] as never),
     movePage: vi.fn(async () => ({} as never)),
     setPageProperties: vi.fn(async () => ({} as never)),
+    setPageVisibility: vi.fn(async () => ({} as never)),
     getPage: vi.fn(async () => opts.storedPage ?? null),
     savePage: vi.fn(async (input: PageInput) => {
       saved.push(input);

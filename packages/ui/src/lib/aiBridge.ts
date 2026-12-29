@@ -165,7 +165,7 @@ export const getPageIdForDoc = (doc: Y.Doc): string | null => {
 // so the live-vs-stored branching is unit-testable against the doc registry.
 
 /** The subset of the data client the agent write path calls. */
-export type ApplyClient = Pick<DataClient, 'listPages' | 'updateRow' | 'getPage' | 'savePage' | 'applyPageUpdate' | 'createDatabase' | 'getDatabase' | 'updateDatabase' | 'deletePage' | 'setPageProperties' | 'movePage'>;
+export type ApplyClient = Pick<DataClient, 'listPages' | 'updateRow' | 'getPage' | 'savePage' | 'applyPageUpdate' | 'createDatabase' | 'getDatabase' | 'updateDatabase' | 'deletePage' | 'setPageProperties' | 'setPageVisibility' | 'movePage'>;
 
 /**
  * When deleting `found` would empty its table, the id of the TABLE to delete
@@ -550,6 +550,14 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
     // Appearance is a per-page viewing preference (localStorage), not CRDT
     // content — apply it directly here on the client.
     applyPageAppearance(pageId, payload);
+    return;
+  }
+  if (p.kind === 'show_row') {
+    // The page the card is shown on, never one the payload names; and only a row, whose
+    // database says who sees it.
+    const rowId = p.pageId ?? '';
+    if (!(await client.getPage(rowId))?.databaseId) throw new Error('This page is not a row of a database.');
+    await client.setPageVisibility(rowId, {visibility: 'inherit'});
     return;
   }
   if (p.kind === 'set_page_appearance' || p.kind === 'set_page_properties') {

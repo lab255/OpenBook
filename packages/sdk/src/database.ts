@@ -787,6 +787,12 @@ export interface RowInput {
   data?: PageSnapshot;
   /** Nest the new row under this row as a sub-item (same database). */
   parentId?: string | null;
+  /**
+   * A row follows the visibility of its database. When that reaches people who are not
+   * members of the library, keep this row restricted instead, until someone shows it.
+   * For what an agent adds where its changes are reviewed.
+   */
+  restrictIfPublic?: boolean;
 }
 
 /**

@@ -3077,6 +3077,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireDbAccess(c, store, 'write', id);
     rejectManaged(id);
     const input = await c.req.json<RowInput>().catch(() => ({}) as RowInput);
+    // Adding a row is not reviewed, but showing it to the public must be. Enforced here for
+    // agent tokens, whatever they send.
+    const host = c.get('principal').verifiedVia === 'pat' ? await store.getDatabase(id) : null;
+    if (host && !(await agentMayEditDirectly(store, host.pageId))) input.restrictIfPublic = true;
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
       body: await activeStore.createRow(id, input, c.get('principal')),

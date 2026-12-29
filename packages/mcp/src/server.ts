@@ -73,6 +73,8 @@ import {
   type FormSchema,
   type PageSnapshot,
   type SnapshotTableView,
+  type RowInput,
+  type StoredDatabase,
   type StoredPage,
   type StoredSuggestion,
   type SuggestionKind,
@@ -642,7 +644,7 @@ const blockPayloadError = (blocks: NestedBlockInput[]): string | null =>
  */
 type McpWriteKind = 'append_blocks' | 'insert_blocks' | 'move_block' | 'update_block' | 'set_kit_value' | 'set_db_cell' | 'delete_block' | 'set_block_props'
   | 'create_database' | 'update_database' | 'create_property' | 'update_property' | 'update_row' | 'delete_row'
-  | 'set_page_appearance' | 'move_page' | 'set_page_properties'
+  | 'set_page_appearance' | 'move_page' | 'set_page_properties' | 'show_row'
   | TableOpKind;
 
 const MCP_SUGGESTION_KIND: Record<McpWriteKind, SuggestionKind> = {
@@ -663,6 +665,7 @@ const MCP_SUGGESTION_KIND: Record<McpWriteKind, SuggestionKind> = {
   set_page_appearance: 'set-theme',
   move_page: 'page-op',
   set_page_properties: 'page-op',
+  show_row: 'page-op',
   // API-3: every table STRUCTURE op reviews as one `table-op` kind; the
   // `payload.applyKind` (the tool name, which is also the bridge's proposal kind)
   // says which op to replay.
@@ -1021,6 +1024,26 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
   const blocksSnapshot = (blocks: NestedBlockInput[]): PageSnapshot =>
     ({...textSnapshot(), blockdoc: {blocks: projectAppendBlocks(blocks, 'mcp')}});
 
+  /**
+   * Adding a row is not reviewed. In a public database it would be public at once, so
+   * where changes are reviewed it stays restricted until someone accepts showing it.
+   */
+  const createAgentRow = async (database: StoredDatabase, input: RowInput): Promise<{row: StoredPage; note: string}> => {
+    const reviewed = (await resolveWritePolicy(database.pageId)) !== 'direct';
+    const row = await client.createRow(database.id, {...input, ...(reviewed ? {restrictIfPublic: true} : {})});
+    if (!row.restricted) return {row, note: ''};
+    const name = row.name ?? 'Untitled';
+    const hidden = ' The database can be read by people outside the library and changes are reviewed here, so the row is restricted for now:';
+    try {
+      // Kept with the row: everyone who can read the public page could read a suggestion there.
+      const suggestion = await recordSuggestion({kind: 'show_row', pageId: row.id, summary: `Show the row "${name}" to everyone who can see its database`, target: {},
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row', payload: {}});
+      return {row, note: `${hidden} only the owner sees it until a human accepts showing it (suggestion ${suggestion.id} on the row's own page).`};
+    } catch { // a token of someone other than the owner cannot reach the row either
+      return {row, note: `${hidden} only the owner sees it, and can show it with Share on the row's own page.`};
+    }
+  };
+
   // Both enumerations below are generated from the catalogue (no drift).
   const artifactBlock = nestedBlockSchema(
     `Block type — one of: ${[...KNOWN_BLOCK_TYPE_IDS].join(' | ')}; or an installed plugin block "<pluginId>/<type>" (call list_block_types for the full catalogue).`,
@@ -1140,7 +1163,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     'create_database_row',
     {
       title: 'Create a database row',
-      description: 'Add a row to the database hosted on a page, optionally with a title, property values, and the content of the row\'s own page as typed `blocks` (the same shape as append_blocks). A row is a page: use its id with append_blocks, read_page and the other page tools. Adding a row is applied immediately, blocks included (creation is non-destructive); later edits to the row follow the agent-edits policy.',
+      description: 'Add a row to the database hosted on a page, optionally with a title, property values, and the content of the row\'s own page as typed `blocks` (the same shape as append_blocks). A row is a page: use its id with append_blocks, read_page and the other page tools. Adding a row is applied immediately, blocks included (creation is non-destructive). In a public database, where changes are reviewed, only the owner sees it until a human accepts showing it. Later edits to the row follow the agent-edits policy.',
       inputSchema: {
         pageId: z.string().describe('The id of the page that hosts the database.'),
         name: z.string().optional().describe('The row title.'),
@@ -1154,8 +1177,8 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const database = await client.getPageDatabase(pageId);
       if (!database) return failure('That page hosts no database.');
       try {
-        const row = await client.createRow(database.id, {name: name ?? null, properties, data: blocksSnapshot(blocks)});
-        return text(`Created row "${row.name ?? 'Untitled'}" with id ${row.id} in database "${database.name ?? 'Untitled'}"${blocks.length ? ` (${blocks.length} blocks)` : ''}.`);
+        const {row, note} = await createAgentRow(database, {name: name ?? null, properties, data: blocksSnapshot(blocks)});
+        return text(`Created row "${row.name ?? 'Untitled'}" with id ${row.id} in database "${database.name ?? 'Untitled'}"${blocks.length ? ` (${blocks.length} blocks)` : ''}.${note}`);
       } catch (err) {
         return failure(`Could not create the row: ${err instanceof Error ? err.message : String(err)}`);
       }
