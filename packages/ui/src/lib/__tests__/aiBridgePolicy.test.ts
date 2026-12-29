@@ -117,6 +117,21 @@ describe('database suggestions: accept replays the recorded operation payload', 
     expect(client.updateDatabase).toHaveBeenCalledTimes(2);
   });
 
+  it('makes the page of an accepted new database only then, and removes it if the database fails', async () => {
+    const client = makeClient({pagePolicy: () => 'inherit'});
+    vi.mocked(client.savePage).mockResolvedValue({id: 'new-host'} as StoredPage);
+    const schema = {properties: [], views: []};
+    const accepted = suggestionToProposal(suggestion('create_database', {parentId: 'shelf', title: 'Tasks', schema}));
+    await applyProposal(client, accepted);
+    expect(client.savePage).toHaveBeenCalledWith(expect.objectContaining({name: 'Tasks', parentId: 'shelf'}));
+    expect(client.createDatabase).toHaveBeenCalledWith({pageId: 'new-host', name: 'Tasks', schema});
+    expect(client.deletePage).not.toHaveBeenCalled();
+
+    vi.mocked(client.createDatabase).mockRejectedValueOnce(new Error('offline'));
+    await expect(applyProposal(client, accepted)).rejects.toThrow('offline');
+    expect(client.deletePage).toHaveBeenCalledWith('new-host');
+  });
+
   it('keeps a malformed proposal without a property ID for review', async () => {
     const client = makeClient({pagePolicy: () => 'inherit'});
     const patch = {schema: {properties: [], views: []}};

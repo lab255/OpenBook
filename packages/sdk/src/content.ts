@@ -119,6 +119,26 @@ export function textSnapshot(content = '', idPrefix = 'gen'): PageSnapshot {
 }
 
 /**
+ * The snapshot as a block page, or `null` when it holds content in the old
+ * editor's format.
+ *
+ * The app creates pages and database rows as an empty old-format snapshot
+ * ({@link emptyPageSnapshot}) and turns them into block pages when they are
+ * opened. A page that is still empty is converted here the same way, because
+ * there is nothing to lose. One with content (blocks, or live cell values and
+ * names) is left alone: only the editor knows how to carry that over.
+ */
+export function asBlockSnapshot(data: PageSnapshot): PageSnapshot | null {
+  if (data.editor === 'blocks') return data;
+  const stored = (data.editorjs as {blocks?: unknown} | undefined)?.blocks;
+  const empty = !data.blockdoc
+    && (stored === undefined || (Array.isArray(stored) && stored.length === 0))
+    && !data.values?.length
+    && !data.names?.length;
+  return empty ? {...data, editor: 'blocks', blockdoc: {blocks: []}} : null;
+}
+
+/**
  * Append plain text to a page snapshot as paragraph blocks, returning the new
  * snapshot (or `data` unchanged when there's nothing to add). Used by the agent
  * and the MCP server.

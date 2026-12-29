@@ -288,6 +288,30 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
     expect((suggestions[0].payload as {applyKind?: string}).applyKind).toBe('append_blocks');
   });
 
+  it('a WRITE PAT creates a row with content, but a new database waits for the owner in every mode', async () => {
+    const host = await store.upsertPage({name: 'Articles', data: snapshot()});
+    const database = await store.createDatabase({pageId: host.id, name: 'Articles'});
+    const a = app();
+    const pat = await mintPat('write');
+    const row = await rpc(a, pat, callMsg('create_database_row', {pageId: host.id, name: 'One', blocks: [{type: 'paragraph', text: 'Body'}]}));
+    expect(toolIsError(row.json)).toBe(false);
+    const [stored] = await store.listRows(database.id);
+    expect((await store.getPage(stored.id))?.data).toMatchObject({editor: 'blocks', blockdoc: {blocks: [{type: 'paragraph', text: [{t: 'Body'}]}]}});
+
+    // A token may not create a database itself, so trying must not leave an empty page.
+    for (const agentEdits of ['suggest', 'direct'] as const) {
+      await store.updateInstanceConfig({agentEdits});
+      const before = (await store.listPages()).length;
+      const refused = await rpc(a, pat, callMsg('create_database', {title: 'Loose'}));
+      expect(toolIsError(refused.json)).toBe(true);
+      const proposed = await rpc(a, pat, callMsg('create_database', {title: 'Inside', parentId: host.id}));
+      expect(toolText(proposed.json)).toContain('Suggested for review');
+      expect((await store.listPages()).length).toBe(before);
+      expect(await store.listTrash()).toEqual([]);
+    }
+    expect(await store.listSuggestions(host.id)).toHaveLength(2);
+  });
+
   it('a WRITE PAT may CREATE a page through the loop-back (creation is non-destructive)', async () => {
     const a = app();
     const pat = await mintPat('write');

@@ -6,6 +6,7 @@ import {
   AssetUploadError,
   appendTextToSnapshot,
   applyTableOpToSnapshot,
+  asBlockSnapshot,
   BlockSnapshotError,
   deleteBlock,
   findBlock as findSnapshotBlock,
@@ -546,6 +547,8 @@ const clip = (s: string, n = 4000): string => (s.length > n ? `${s.slice(0, n)}�
 const text = (value: string) => ({content: [{type: 'text' as const, text: value}]});
 const failure = (value: string) => ({content: [{type: 'text' as const, text: value}], isError: true});
 
+const OLD_FORMAT = 'That page has content in the old editor format, which only the app can convert: open it in OpenBook and make any edit. Until then, append_to_page can add plain paragraphs.';
+
 // ── Nested block payloads (API-1) ─────────────────────────────────────────────
 // The document model is ONE recursive shape — a container block (`columns` →
 // `column`, `table` → `row` → `cell`, `group`, `tabs` → `tab`, `accordion` →
@@ -735,6 +738,19 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       return effective === 'direct' ? 'direct' : 'suggest';
     } catch {
       return 'suggest';
+    }
+  };
+
+  /**
+   * The library-wide mode, for a new database: it has no page to ask about yet.
+   * `null` for an agent token. The server lets one neither read this setting nor
+   * create a database, so its proposal always waits for a human.
+   */
+  const libraryWritePolicy = async (): Promise<AgentEditsMode | null> => {
+    try {
+      return (await client.getInstanceInfo()).agentEdits === 'direct' ? 'direct' : 'suggest';
+    } catch {
+      return null;
     }
   };
 
@@ -994,6 +1010,17 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     }
   };
 
+  // What a new page's or row's blocks may not be. The type gate runs over EVERY
+  // level: a typo'd nested type would otherwise render as an "Unsupported block"
+  // placeholder inside an otherwise fine page.
+  const newPageBlocksError = async (blocks: NestedBlockInput[]): Promise<string | null> => blocks.length === 0
+    ? null
+    : blockPayloadError(blocks) ?? unknownBlockTypeMessage(findUnknownBlockType(blocks, {installedPluginIds: await installedPluginIds()})) ?? null;
+
+  /** A block page with these blocks. Same projection as append_blocks, so the two can't drift. */
+  const blocksSnapshot = (blocks: NestedBlockInput[]): PageSnapshot =>
+    ({...textSnapshot(), blockdoc: {blocks: projectAppendBlocks(blocks, 'mcp')}});
+
   // Both enumerations below are generated from the catalogue (no drift).
   const artifactBlock = nestedBlockSchema(
     `Block type — one of: ${[...KNOWN_BLOCK_TYPE_IDS].join(' | ')}; or an installed plugin block "<pluginId>/<type>" (call list_block_types for the full catalogue).`,
@@ -1014,20 +1041,10 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     async ({title, blocks}) => {
       const name = title.trim();
       if (!name) return failure('A title is required.');
-      const limit = blockPayloadError(blocks);
-      if (limit) return failure(limit);
-      // The type gate runs over EVERY level — a typo'd nested type would otherwise
-      // render as an "Unsupported block" placeholder inside an otherwise fine page.
-      const bad = unknownBlockTypeMessage(findUnknownBlockType(blocks, {installedPluginIds: await installedPluginIds()}));
-      if (bad) return failure(bad);
-      // Recursive projection (children preserved, text→runs at every level) — the
-      // same helper `append_blocks` uses, so the two paths can never drift.
-      const projected = projectAppendBlocks(blocks, 'mcp');
+      const invalid = await newPageBlocksError(blocks);
+      if (invalid) return failure(invalid);
       try {
-        const page = await client.savePage({
-          name,
-          data: {editorjs: {blocks: []}, values: [], names: [], editor: 'blocks', blockdoc: {blocks: projected}},
-        });
+        const page = await client.savePage({name, data: blocksSnapshot(blocks)});
         return text(`Created artifact page "${name}" with id ${page.id} (${blocks.length} blocks).`);
       } catch (err) {
         return failure(`Could not create the page: ${err instanceof Error ? err.message : String(err)}`);
@@ -1090,12 +1107,9 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         const s = await recordSuggestion({kind: 'append_blocks', pageId, summary, after: clip(content, 200), target: {}, payload: {pageId, blocks}});
         return suggested(summary, s);
       }
-      const data = appendTextToSnapshot(page.data, content, `mcp-${Date.now().toString(36)}`);
-      if (data === page.data) return failure('Nothing to append.');
       try {
         await modifyPage(client, page.id, latest => {
-          const data = appendTextToSnapshot(latest.data, content, `mcp-${Date.now().toString(36)}`);
-          if (!data) throw new Error('The edit target changed; re-read the page.');
+          const data = appendTextToSnapshot(asBlockSnapshot(latest.data) ?? latest.data, content, `mcp-${Date.now().toString(36)}`);
           return {id: latest.id, name: latest.name, data};
         }, page);
       } catch (err) {
@@ -1126,18 +1140,25 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     'create_database_row',
     {
       title: 'Create a database row',
-      description: 'Add a row to the database hosted on a page, optionally with a title and property values. Adding a row is applied immediately (creation is non-destructive); editing an EXISTING cell via set_db_cell is proposed as a reviewable suggestion instead.',
+      description: 'Add a row to the database hosted on a page, optionally with a title, property values, and the content of the row\'s own page as typed `blocks` (the same shape as append_blocks). A row is a page: use its id with append_blocks, read_page and the other page tools. Adding a row is applied immediately, blocks included (creation is non-destructive); later edits to the row follow the agent-edits policy.',
       inputSchema: {
         pageId: z.string().describe('The id of the page that hosts the database.'),
         name: z.string().optional().describe('The row title.'),
         properties: z.record(z.unknown()).optional().describe('Property values keyed by property id.'),
+        blocks: z.array(artifactBlock).optional().describe('The content of the row\'s page, top to bottom. Containers carry their contents in `children`.'),
       },
     },
-    async ({pageId, name, properties}) => {
+    async ({pageId, name, properties, blocks = []}) => {
+      const invalid = await newPageBlocksError(blocks);
+      if (invalid) return failure(invalid);
       const database = await client.getPageDatabase(pageId);
       if (!database) return failure('That page hosts no database.');
-      const row = await client.createRow(database.id, {name: name ?? null, properties});
-      return text(`Created row "${row.name ?? 'Untitled'}" with id ${row.id} in database "${database.name ?? 'Untitled'}".`);
+      try {
+        const row = await client.createRow(database.id, {name: name ?? null, properties, data: blocksSnapshot(blocks)});
+        return text(`Created row "${row.name ?? 'Untitled'}" with id ${row.id} in database "${database.name ?? 'Untitled'}"${blocks.length ? ` (${blocks.length} blocks)` : ''}.`);
+      } catch (err) {
+        return failure(`Could not create the row: ${err instanceof Error ? err.message : String(err)}`);
+      }
     },
   );
 
@@ -1499,9 +1520,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     async ({pageId, blocks}) => {
       const page = await client.getPage(pageId);
       if (!page) return failure('Page not found.');
-      if ((page.data as {editor?: string}).editor !== 'blocks') {
-        return failure('That page is a legacy editor page — use append_to_page instead.');
-      }
+      if (!asBlockSnapshot(page.data)) return failure(OLD_FORMAT);
       const limit = blockPayloadError(blocks);
       if (limit) return failure(limit);
       if ((await resolveWritePolicy(pageId)) !== 'direct') {
@@ -1516,11 +1535,10 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         const s = await recordSuggestion({kind: 'append_blocks', pageId, summary, after, target: {}, payload: {pageId, blocks}});
         return suggested(summary, s);
       }
-      const data = appendBlocksToSnapshot(page.data, blocks, `mcp-${Date.now().toString(36)}`);
-      if (!data) return failure('That page is a legacy editor page — use append_to_page instead.');
       try {
         await modifyPage(client, page.id, latest => {
-          const data = appendBlocksToSnapshot(latest.data, blocks, `mcp-${Date.now().toString(36)}`);
+          const current = asBlockSnapshot(latest.data);
+          const data = current && appendBlocksToSnapshot(current, blocks, `mcp-${Date.now().toString(36)}`);
           if (!data) throw new Error('The edit target changed; re-read the page.');
           return {id: latest.id, name: latest.name, data};
         }, page);
@@ -1771,8 +1789,10 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       const invalid = blockPayloadError(blocks);
       if (invalid) return failure(invalid);
       const position = {...(parentId === undefined ? {} : {parentId}), ...(index === undefined ? {} : {index}), ...(afterId === undefined ? {} : {afterId})};
+      const current = asBlockSnapshot(page.data);
+      if (!current) return failure(OLD_FORMAT);
       try {
-        insertBlocks(page.data, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
+        insertBlocks(current, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
       } catch (error) {
         return failure(error instanceof BlockSnapshotError ? error.message : `Could not insert blocks: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1791,7 +1811,8 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
       }
       try {
         await modifyPage(client, page.id, latest => {
-          const data = insertBlocks(latest.data, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
+          const current = asBlockSnapshot(latest.data);
+          const data = current && insertBlocks(current, {...position, blocks, idPrefix: `mcp-${Date.now().toString(36)}`});
           if (!data) throw new Error('The edit target changed; re-read the page.');
           return {id: latest.id, name: latest.name, data};
         }, page);
@@ -1918,20 +1939,39 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
 
   server.registerTool('create_database', {
     title: 'Create a database',
-    description: 'Create a database on a new host page, optionally with initial manual properties.',
-    inputSchema: {title: z.string().min(1).max(200), properties: z.array(z.object(databasePropertySchema).strict()).max(100).optional()},
-  }, async ({title, properties}) => {
+    description: 'Create a database on a new page of its own, optionally with initial manual properties. Pass parentId to put that page inside an existing one. Under the Suggest policy, and always with an agent token, parentId is required: the proposal is reviewed on that page, and nothing is created until a human accepts it.',
+    inputSchema: {
+      title: z.string().min(1).max(200),
+      parentId: z.string().min(1).optional().describe('An existing page to create the database inside. Under the Suggest policy the proposal is shown there.'),
+      properties: z.array(z.object(databasePropertySchema).strict()).max(100).optional(),
+    },
+  }, async ({title: rawTitle, parentId, properties}) => {
     try {
-      const page = await client.savePage({name: title.trim(), data: textSnapshot('', 'mcp')});
+      const title = rawTitle.trim();
+      if (!title) throw new DatabaseToolError('invalid_input', 'A title is required.');
+      if (parentId && !(await client.getPage(parentId))) return failure('Page not found.');
+      // Decide before anything is created, so a proposal never leaves a page behind.
+      const library = await libraryWritePolicy();
+      const mode = library && parentId ? await resolveWritePolicy(parentId) : library;
       const schema = {properties: (properties ?? []).map((p) => buildDatabaseToolProperty(p)),
         views: [{id: `v_${crypto.randomUUID().slice(0, 8)}`, name: 'Table', type: 'table' as const, filters: [], sorts: []}]};
-      if ((await resolveWritePolicy(page.id)) !== 'direct') {
-        const summary = `Create database "${title.trim()}"`;
-        const suggestion = await recordSuggestion({kind: 'create_database', pageId: page.id, summary, target: {},
-          after: JSON.stringify({name: title.trim(), properties: schema.properties}), payload: {pageId: page.id, title: title.trim(), schema}});
-        return suggested(`${summary} on host page ${page.id}`, suggestion);
+      if (mode !== 'direct') {
+        if (!parentId) {
+          return failure('Nothing was created. A new database needs a human to accept it here, and a proposal is reviewed on a page: pass parentId with the page the database belongs in.');
+        }
+        const summary = `Create database "${title}"`;
+        const suggestion = await recordSuggestion({kind: 'create_database', pageId: parentId, summary, target: {},
+          after: JSON.stringify({name: title, properties: schema.properties}), payload: {parentId, title, schema}});
+        return suggested(`${summary} inside page ${parentId}`, suggestion);
       }
-      const database = await createDatabaseTool(client, {pageId: page.id, title, properties});
+      const page = await client.savePage({name: title, data: textSnapshot(), ...(parentId ? {parentId} : {})});
+      let database;
+      try {
+        database = await createDatabaseTool(client, {pageId: page.id, title, properties});
+      } catch (error) {
+        await client.deletePage(page.id).catch(() => undefined); // don't leave its empty page behind
+        throw error;
+      }
       return text(JSON.stringify({pageId: page.id, databaseId: database.id, name: database.name, properties: database.schema.properties}));
     } catch (error) { return databaseFailure(error); }
   });

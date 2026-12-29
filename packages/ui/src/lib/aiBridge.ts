@@ -6,6 +6,7 @@ import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {richTextRuns, type RichTextInput} from '@book.dev/sdk';
 import {
   buildMovePlan,
+  emptyPageSnapshot,
   findBlock as findSnapshotBlock,
   insertBlocks as insertSnapshotBlocks,
   moveBlock as moveSnapshotBlock,
@@ -496,11 +497,22 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
   signal?.throwIfAborted();
   const payload = p.payload;
   if (p.kind === 'create_database') {
-    await client.createDatabase({
-      pageId: String(payload.pageId),
+    const create = (pageId: string) => client.createDatabase({
+      pageId,
       name: String(payload.title),
       schema: payload.schema as DatabaseSchema,
     });
+    if (payload.pageId) { // suggested by an older connector, which made the page first
+      await create(String(payload.pageId));
+      return;
+    }
+    const page = await client.savePage({name: String(payload.title), data: emptyPageSnapshot(), parentId: String(payload.parentId)});
+    try {
+      await create(page.id);
+    } catch (error) {
+      await client.deletePage(page.id).catch(() => undefined);
+      throw error;
+    }
     return;
   }
   if (p.kind === 'update_database') {
