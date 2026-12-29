@@ -31,18 +31,17 @@ mod sidecar_supervision;
 #[cfg(target_os = "macos")]
 mod terminate;
 
-use std::collections::VecDeque;
 use std::future::Future;
 use std::io::Read;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sidecar_supervision::{
-    FailureDecision, SidecarStatePayload, SidecarSupervisor, HEALTHY_UPTIME, STDERR_TAIL_LINES,
+    is_ready_line, ErrorOutput, FailureDecision, SidecarStatePayload, SidecarSupervisor, HEALTHY_UPTIME,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
@@ -91,7 +90,10 @@ struct AppState {
     restarting: Mutex<()>,
     /// Bounded-retry policy + generation gate. A deliberate stop advances the
     /// generation before signalling the child, so its Terminated event is stale.
-    supervision: Mutex<SidecarSupervisor>,
+    /// Also holds the secret of the current server start (the loopback-owner hatch): shared
+    /// with that server via `OPENBOOK_LOCAL_OWNER_SECRET` and stamped by the IPC bridge as
+    /// `X-OpenBook-Local` on this app's own requests, never on tunnel-forwarded traffic.
+    supervision: Arc<Mutex<SidecarSupervisor>>,
     /// App-data directory passed to the embedded server.
     data_dir: String,
     /// Unix socket the server listens on (the portless IPC transport).
@@ -99,13 +101,6 @@ struct AppState {
     /// Loopback TCP port used to reach the server on platforms without Unix
     /// sockets (Windows). Unused on Unix.
     local_port: u16,
-    /// Per-run local-owner secret (the loopback-owner hatch). Minted at launch,
-    /// shared with the sidecar via `OPENBOOK_LOCAL_OWNER_SECRET`, and stamped by
-    /// the IPC bridge as `X-OpenBook-Local` on exactly the requests that originate
-    /// in this app's own webview — never on tunnel-forwarded traffic — so the
-    /// server can grant the machine owner authority over their own instance even
-    /// when no (or a stale) account identity is present. Never persisted.
-    local_secret: String,
     /// Persisted preferences + where they live on disk.
     config: Mutex<HostConfig>,
     config_path: PathBuf,
@@ -243,7 +238,8 @@ fn build_info(state: &AppState) -> ServerInfo {
 ///   page. The ONLY gate on the published bind is `guestAccess` (write/read/off).
 /// - else `agent_local_tcp` → bind LOOPBACK `127.0.0.1:4319` only, so an
 ///   out-of-process local MCP/agent connector can reach this exact library. NO
-///   access token; the connector presents its own PAT for auth. Unlike the
+///   access token; `--tcp-key-required` makes every request on it need an agent
+///   token (this app's own requests are let through). Unlike the
 ///   FS-permissioned IPC socket, this loopback bind is reachable by any local
 ///   process — a real added surface, hence the explicit opt-in toggle. Cross-origin
 ///   BROWSER reach is closed (STAB-8): app-origin-only CORS + a first-party
@@ -265,6 +261,8 @@ fn tcp_bind_args(published: bool, agent_local_tcp: bool) -> Vec<String> {
         args.push("127.0.0.1".into());
         args.push("--port".into());
         args.push(DEFAULT_PORT.into());
+        // Every request on this port needs an agent token.
+        args.push("--tcp-key-required".into());
     }
     args
 }
@@ -324,10 +322,7 @@ fn spawn_sidecar(
     // cases, so add this fallback only when it produced nothing.
     #[cfg(not(unix))]
     if !cfg.published && !cfg.agent_local_tcp {
-        args.push("--host".into());
-        args.push("127.0.0.1".into());
-        args.push("--port".into());
-        args.push(DEFAULT_PORT.into());
+        args.extend(tcp_bind_args(false, true));
     }
 
     let mut command = app
@@ -341,7 +336,7 @@ fn spawn_sidecar(
         // otherwise indistinguishable from a sidecar and would self-terminate.
         .env("OPENBOOK_SIDECAR", "1")
         // The loopback-owner hatch: the sidecar trusts requests stamped with this
-        // per-run secret (see `AppState::local_secret`) as the machine owner.
+        // secret of this start (see `AppState::supervision`) as the machine owner.
         .env("OPENBOOK_LOCAL_OWNER_SECRET", local_secret);
 
     // Finder supplies a minimal PATH. Preserve inherited precedence and let
@@ -413,7 +408,7 @@ fn respawn(app: &AppHandle, state: &AppState) -> Result<(), String> {
     match launch_sidecar(app, state, generation) {
         Ok(()) => Ok(()),
         Err(error) => {
-            handle_sidecar_failure(app, generation, None, vec![error.clone()]);
+            handle_sidecar_failure(app, generation, None, vec![error.clone()].into());
             Err(error)
         }
     }
@@ -452,11 +447,17 @@ fn launch_sidecar(app: &AppHandle, state: &AppState, generation: u64) -> Result<
         Ok(false) => {}
         Err(error) => return Err(error),
     }
+    let secret = generate_token();
+    state
+        .supervision
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .starting(generation, secret.clone());
     let (rx, child) = spawn_sidecar(
         app,
         &state.data_dir,
         &state.socket_path,
-        &state.local_secret,
+        &secret,
         &cfg,
     )?;
 
@@ -508,7 +509,13 @@ fn schedule_socket_probe(app: AppHandle, generation: u64) {
                 report_ipc_connect_result(&app, generation, true);
                 return;
             }
-            if Instant::now() >= deadline {
+            let expired = Instant::now() >= deadline
+                && state
+                    .supervision
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .probe_expired(generation);
+            if expired {
                 fail_unresponsive_sidecar(
                     &app,
                     generation,
@@ -527,20 +534,27 @@ fn monitor_sidecar(
     mut rx: tauri::async_runtime::Receiver<CommandEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
-        let mut stderr_tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
+        let mut output = ErrorOutput::default();
         while let Some(event) = rx.recv().await {
             match event {
                 CommandEvent::Stdout(bytes) => {
-                    println!("[openbook-server] {}", String::from_utf8_lossy(&bytes).trim_end());
+                    let text = String::from_utf8_lossy(&bytes);
+                    println!("[openbook-server] {}", text.trim_end());
+                    if text.lines().any(is_ready_line) {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            state
+                                .supervision
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .announced(generation);
+                        }
+                    }
                 }
                 CommandEvent::Stderr(bytes) => {
                     let text = String::from_utf8_lossy(&bytes);
                     eprintln!("[openbook-server] {}", text.trim_end());
                     for line in text.lines() {
-                        if stderr_tail.len() == STDERR_TAIL_LINES {
-                            stderr_tail.pop_front();
-                        }
-                        stderr_tail.push_back(line.chars().take(2048).collect());
+                        output.push(line);
                     }
                 }
                 CommandEvent::Terminated(terminated) => {
@@ -549,7 +563,7 @@ fn monitor_sidecar(
                         generation,
                         terminated.code,
                         terminated.signal,
-                        stderr_tail.into_iter().collect(),
+                        output,
                     );
                     return;
                 }
@@ -564,7 +578,7 @@ fn monitor_sidecar(
             generation,
             None,
             None,
-            stderr_tail.into_iter().collect(),
+            output,
         );
     });
 }
@@ -574,7 +588,7 @@ fn handle_sidecar_terminated(
     generation: u64,
     exit_code: Option<i32>,
     signal: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -594,15 +608,15 @@ fn handle_sidecar_terminated(
 
     eprintln!(
         "[sidecar] terminated: exit_code={exit_code:?} signal={signal:?}; stderr tail ({} lines):",
-        stderr_tail.len()
+        output.tail().len()
     );
-    for line in &stderr_tail {
+    for line in output.tail() {
         eprintln!("[sidecar]   {line}");
     }
     if turn_off_refused_publish(app, &state, generation, exit_code) {
         return;
     }
-    handle_sidecar_failure(app, generation, exit_code, stderr_tail);
+    handle_sidecar_failure(app, generation, exit_code, output);
 }
 
 /// The server won't bind the network for a library without an owner. Retrying the
@@ -645,9 +659,9 @@ fn handle_sidecar_failure(
     app: &AppHandle,
     generation: u64,
     exit_code: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) {
-    let Some(decision) = record_sidecar_failure(app, generation, exit_code, stderr_tail) else {
+    let Some(decision) = record_sidecar_failure(app, generation, exit_code, output) else {
         return;
     };
     schedule_failure_decision(app, generation, decision);
@@ -657,7 +671,7 @@ fn record_sidecar_failure(
     app: &AppHandle,
     generation: u64,
     exit_code: Option<i32>,
-    stderr_tail: Vec<String>,
+    output: ErrorOutput,
 ) -> Option<FailureDecision> {
     let Some(state) = app.try_state::<AppState>() else {
         return None;
@@ -668,7 +682,7 @@ fn record_sidecar_failure(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some((payload, decision)) =
-            supervisor.failed(generation, Instant::now(), exit_code, stderr_tail)
+            supervisor.failed(generation, Instant::now(), exit_code, output)
         else {
             eprintln!("[sidecar] ignored expected/stale termination for generation {generation}");
             return None;
@@ -701,7 +715,7 @@ fn fail_unresponsive_sidecar(app: &AppHandle, generation: u64, reason: &str) {
         app,
         generation,
         None,
-        vec![reason.to_string()],
+        vec![reason.to_string()].into(),
     ) else {
         return;
     };
@@ -767,7 +781,7 @@ fn retry_sidecar(app: &AppHandle, expected_generation: u64) {
 
     if let Err(error) = launch_sidecar(app, &state, generation) {
         eprintln!("[sidecar] respawn attempt failed: {error}");
-        handle_sidecar_failure(app, generation, None, vec![error]);
+        handle_sidecar_failure(app, generation, None, vec![error].into());
     }
 }
 
@@ -1261,18 +1275,14 @@ fn main() {
                 save_config(&config_path, &config);
             }
             let managed = !cfg!(debug_assertions);
-            // Per-run local-owner secret (the loopback-owner hatch): shared with the
-            // sidecar via env and stamped on webview-originated IPC requests only.
-            let local_secret = generate_token();
 
             app.manage(AppState {
                 child: Mutex::new(None),
                 restarting: Mutex::new(()),
-                supervision: Mutex::new(SidecarSupervisor::new(managed)),
+                supervision: Arc::new(Mutex::new(SidecarSupervisor::new(managed))),
                 data_dir: data_dir.clone(),
                 socket_path: socket_path.clone(),
                 local_port,
-                local_secret: local_secret.clone(),
                 config: Mutex::new(config),
                 config_path,
                 managed,
@@ -1294,14 +1304,8 @@ fn main() {
                     // bounded dead state instead of bricking the whole launch.
                     eprintln!("[sidecar] initial launch failed: {error}");
                 }
-                ipc::start_live_bridge(
-                    handle,
-                    ipc::ConnInfo {
-                        socket_path,
-                        local_port,
-                        local_secret,
-                    },
-                );
+                let conn = ipc::ConnInfo::from_state(&app.state::<AppState>());
+                ipc::start_live_bridge(handle, conn);
             }
 
             // The UI draws its own title bar; macOS keeps native traffic lights
@@ -1920,7 +1924,8 @@ mod tcp_bind_tests {
         // Toggle on (not published) → loopback 127.0.0.1:4319, NEVER 0.0.0.0, and
         // NO access token (loopback-only; the connector presents its own PAT).
         let args = tcp_bind_args(false, true);
-        assert_eq!(args, vec!["--host", "127.0.0.1", "--port", "4319"]);
+        // Every request on it needs a key: the server refuses the rest.
+        assert_eq!(args, vec!["--host", "127.0.0.1", "--port", "4319", "--tcp-key-required"]);
         assert!(!args.iter().any(|a| a == "0.0.0.0"));
         assert!(!args.iter().any(|a| a == "--access-token"));
     }

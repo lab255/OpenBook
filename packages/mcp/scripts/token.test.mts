@@ -178,8 +178,19 @@ async function main(): Promise<void> {
     await none.client.close();
   }
 
-  front.close();
+  console.log('\nA port that needs a key, as the desktop app opens it');
   await server.close();
+  const keyed = await startServer({dataDir, host: '127.0.0.1', port: 0, tcpKeyRequired: true, localOwnerSecret: TEST_LOCAL_OWNER_SECRET});
+  {
+    const run = await connected(() => false, {OPENBOOK_URL: keyed.url, OPENBOOK_TOKEN: token});
+    check('a token works, with no library id to configure', (await run.listPages()).text.includes('Token note'));
+    await run.client.close();
+    const none = await refused(() => false, {OPENBOOK_URL: keyed.url});
+    check('without one, the connector says what to do', none.code === 1 && /needs an agent token.*OPENBOOK_TOKEN/s.test(none.stderr) && !/cannot reach/.test(none.stderr));
+  }
+
+  front.close();
+  await keyed.close();
   rmSync(dataDir, {recursive: true, force: true});
   console.log(`\n✅ ALL ${passed} CHECKS PASSED — connector token.`);
 }

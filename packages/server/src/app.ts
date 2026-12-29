@@ -127,6 +127,7 @@ import {mountMcpHttp} from './mcpHttp';
 import {agentMayEditDirectly, authoredSubject, resolveAgentEditsForPage} from './agentWriteGate';
 import {mountUi} from './ui';
 import {hostAllowlistGuard} from './hostGuard';
+import {portKeyGuard} from './portKey';
 import {InviteResolutionError, resolveInvitee, type HandleResolver} from './invites';
 import type {BackupController} from './backups';
 import type {RosterController} from './rosterSync';
@@ -855,6 +856,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     c.header('Cache-Control', 'no-store');
     await next();
   });
+
+  // The desktop's local port admits only requests that carry a key. Ahead of every route,
+  // stream and other gate, so nothing on that port has a way round it (see portKey.ts).
+  app.use('*', portKeyGuard(opts.localOwnerSecret));
 
   // A connector's check that this is the library that issued its token (see
   // AGENT_PROOF_PATH). It must work before the caller has authenticated, so it sits ahead
