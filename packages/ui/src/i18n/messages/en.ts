@@ -2822,6 +2822,7 @@ export const en = {
       signInButton: 'Continue with account.book.pub',
       connecting: 'Waiting for sign-in in your browser…',
       cancel: 'Cancel',
+      openAgain: 'Open browser again',
       connectedTitle: 'Synced',
       connectedAs: 'This device',
       lastSynced: 'Last synced',
@@ -2868,6 +2869,7 @@ export const en = {
     error: {
       rejected: 'That sign-in was rejected. Please try again.',
       rejectedReauth: 'That sign-in was rejected. Please sign in again.',
+      timedOut: 'Sign-in took too long, so OpenBook stopped waiting. Nothing has changed.',
       unreachable: 'Could not reach account.book.pub. Check your connection.',
       syncFailed: 'Sync failed — will retry on the next change.',
       invalidCode: 'That doesn’t look like a valid code. Paste the code (or the whole openbook:// link) from the browser.',
@@ -2876,6 +2878,8 @@ export const en = {
       title: 'Reconnect your account',
       body: 'Your verified sign-in expired and couldn’t refresh, so pages on a connected server may not load. Reconnect to restore access.',
       reconnect: 'Reconnect',
+      againBody: 'OpenBook can’t use {name} until you do. Nothing was removed from this device.',
+      again: 'Sign in again',
     },
     nudge: {
       title: 'Sync and publish',

@@ -72,6 +72,9 @@ export interface ConnectedAccount {
   identityOnly: boolean;
   /** The identity last seen for this account, as `issuer#subject`. */
   subject: string | null;
+  /** Its sign-in was refused, or its key is gone. It stays listed, and in use if it
+   *  was, until the person signs in again or removes it. */
+  needsSignIn: boolean;
 }
 
 interface AccountContextValue {
@@ -99,8 +102,10 @@ interface AccountContextValue {
    *  prompt and pastes the code instead). Accepts a bare token or the whole
    *  `openbook://auth-callback#token=…` URL. */
   submitCode: (raw: string) => void;
-  /** Abandon a pending sign-in (returns to disconnected when not yet connected). */
+  /** Stop waiting for a sign-in. An account already in use is not affected. */
   cancel: () => void;
+  /** A sign-in was started here and has not come back yet. */
+  signInPending: boolean;
   /** Forget the ACTIVE account's token. Able-backed slots also remove their
    * server-held refresh credential. If other accounts remain, switches to one. */
   signOut: () => void;
@@ -221,6 +226,8 @@ interface StoredIndexRow {
    * It authenticates data requests but deliberately does no settings sync or
    * forwarding-account API work. */
   identityOnly?: boolean;
+  /** See {@link ConnectedAccount.needsSignIn}. Kept so a restart still shows it. */
+  needsSignIn?: boolean;
 }
 
 /** Identity facts decoded from a freshly minted JWS (for labelling/dedup). */
@@ -411,20 +418,26 @@ function localStorageSecretStore(): AccountSecretStore {
 const PENDING_KEY = 'openbook.account.pending';
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
-function writePendingState(state: string): void {
+/** A sign-in we started: its CSRF nonce, and when. */
+interface PendingSignIn {
+  state: string;
+  at: number;
+}
+
+function writePendingState(pending: PendingSignIn): void {
   try {
-    sessionStorage.setItem(PENDING_KEY, JSON.stringify({state, at: Date.now()}));
+    sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
   } catch {
     /* ignore */
   }
 }
 
-function readPendingState(): string | null {
+function readPendingState(): PendingSignIn | null {
   try {
     const raw = sessionStorage.getItem(PENDING_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as {state?: unknown; at?: unknown};
-    if (typeof v.state === 'string' && typeof v.at === 'number' && Date.now() - v.at < PENDING_TTL_MS) return v.state;
+    if (typeof v.state === 'string' && typeof v.at === 'number') return {state: v.state, at: v.at};
   } catch {
     /* ignore */
   }
@@ -517,6 +530,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [accounts, setAccounts] = useState<StoredIndexRow[]>(() => readIndex());
   const [activeAccountId, setActiveAccountId] = useState<string | null>(() => readActiveId());
   const [ableMode, setAbleMode] = useState(false);
+  const [signInPending, setSignInPending] = useState(false);
   // The active account's synced library list (LM-4). Tracked separately from the
   // live LibraryProvider list so the switcher can label which libraries are
   // account-backed and offer to connect ones from another device. Reset on
@@ -536,7 +550,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   // The pending sign-in's CSRF state, and the JSON of the last blob we know the
   // server has (so adopting a pull doesn't immediately echo a push back).
-  const pendingState = useRef<string | null>(null);
+  const pendingState = useRef<PendingSignIn | null>(null);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signInWindow = useRef<Window | null>(null);
   const lastSyncedBlob = useRef<string | null>(null);
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
@@ -607,6 +623,23 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setActiveAccountId(id);
     writeActiveId(id);
   }, []);
+
+  /** What the status goes back to when a sign-in ends without an answer. */
+  const restingStatus = useCallback((): AccountStatus => {
+    const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
+    if (!row) return 'disconnected';
+    return row.needsSignIn || !tokensRef.current.has(row.id) ? 'error' : 'connected';
+  }, []);
+
+  /** The sign-in is over, one way or another: from here on no answer to it counts. */
+  const endPending = useCallback((): void => {
+    pendingState.current = null;
+    clearPendingState();
+    if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    pendingTimer.current = null;
+    setSignInPending(false);
+  }, []);
+  useEffect(() => () => void (pendingTimer.current && clearTimeout(pendingTimer.current)), []);
 
   /** Adopt a pulled blob into the live providers. */
   const adopt = useCallback(
@@ -780,13 +813,19 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setIdentityToken(null);
         identityExpiryRef.current = null;
         setIdentityExpired(true);
+        const active = activeIdRef.current;
+        if (active && err instanceof AccountError && err.status === 401 && tokensRef.current.get(active) === tok) {
+          patchRow(active, {needsSignIn: true});
+          setStatus('error');
+          setError(t('account.error.rejectedReauth'));
+        }
         // A revoked device token can't self-heal (it needs a fresh sign-in), so don't
         // spin a retry on it; a transient failure whose token merely expired retries.
         if (!revoked) identityTimer.current = setTimeout(() => void refreshRef.current(tok), identityRetryDelay());
         return null;
       }
     },
-    [client],
+    [client, patchRow],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
@@ -806,6 +845,26 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     // makes it unknown again until the next account's first mint answers.
     setIdentityIssuance('unknown');
   }, []);
+
+  /** The service no longer accepts this account's sign-in, or its key is gone. Keep
+   *  the account where it is and stop acting for it. Never move to another account:
+   *  only the person decides who they are here. */
+  const refuse = useCallback((id: string): void => {
+    patchRow(id, {needsSignIn: true});
+    if (activeIdRef.current !== id) return;
+    if (identityTimer.current) clearTimeout(identityTimer.current);
+    identityTimer.current = null;
+    setIdentityToken(null);
+    identityExpiryRef.current = null;
+    setIdentityExpired(true);
+    setIdentityIssuance('unknown');
+    lastSyncedBlob.current = null;
+    setToken(null);
+    setIdentityOnly(false);
+    setSyncedLibraries([]);
+    setStatus('error');
+    setError(t('account.error.rejectedReauth'));
+  }, [patchRow]);
 
   const ableRefreshRef = useRef<(id: string, assertion: string) => Promise<boolean>>(async () => false);
 
@@ -845,9 +904,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           email: renewed.persona.email,
           subject: renewed.persona.subject,
           name: renewed.persona.email ?? renewed.persona.name ?? row.name,
+          needsSignIn: false,
         });
         if (activeIdRef.current === id) {
           presentBridgedIdentity(id, body.identity, renewed.expiresAt);
+          setIdentityOnly(true);
           setStatus('connected');
           setError(null);
         }
@@ -872,6 +933,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setIdentityExpired(true);
         setStatus('error');
         if (rejected) {
+          patchRow(id, {needsSignIn: true});
           setError(t('account.error.rejectedReauth'));
         } else {
           identityTimer.current = setTimeout(
@@ -895,8 +957,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const activateRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
   const forgetRef = useRef<(id: string) => Promise<void>>(async () => {});
 
-  /** Forget account `id` locally (token + metadata). If it was active, fall back
-   *  to another connected account, else go disconnected. Never revokes server-side. */
+  /** Forget account `id` locally (token + metadata), because the person asked. If it
+   *  was active, fall back to another connected account, else go disconnected. Never
+   *  revokes server-side. */
   const forgetAccount = useCallback(
     async (id: string): Promise<void> => {
       // When forgetting the ACTIVE account, drop its live identity JWS (and refresh
@@ -927,7 +990,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const remaining = indexRef.current.filter((r) => r.id !== id);
       commitIndex(remaining);
       if (!wasActive) return; // a dormant account — active is untouched
-      const next = remaining[0];
+      const next = remaining.find((candidate) => !candidate.needsSignIn) ?? remaining[0];
       if (next) {
         const tok = tokensRef.current.get(next.id) ?? (await secretStoreRef.current.get(next.id));
         if (tok) {
@@ -965,7 +1028,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setToken(null);
           setIdentityOnly(true);
           setLastSyncedAt(null);
-          if (!bridged) {
+          // A refused sign-in is asked about again before it is used.
+          if (!bridged || row.needsSignIn) {
             await ableRefreshRef.current(id, tok);
             return;
           }
@@ -979,9 +1043,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // seed its (possibly empty) remote from the current — previous account's —
         // blob; an empty remote is treated as empty (OB-194).
         const updatedAt = await reconcileSettings(tok, false);
-        patchRow(id, {lastServerUpdatedAt: updatedAt});
+        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false});
         setLastSyncedAt(updatedAt);
         setStatus('connected');
+        setIdentityExpired(false);
         const persona = await refreshRef.current(tok); // mint the active identity JWS
         if (persona) {
           const current = indexRef.current.find((r) => r.id === id);
@@ -993,10 +1058,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
       } catch (err) {
         if (err instanceof AccountError && err.status === 401) {
-          // Token rejected/revoked — forget this account.
-          setStatus('error');
-          setError(t('account.error.rejectedReauth'));
-          await forgetRef.current(id);
+          refuse(id);
         } else {
           setStatus('error');
           setError(t('account.error.unreachable'));
@@ -1005,7 +1067,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
     },
-    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, clearIdentity, presentBridgedIdentity],
+    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, refuse, presentBridgedIdentity],
   );
   activateRef.current = activate;
 
@@ -1050,7 +1112,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus('connected');
           return;
         }
-        setIdentityOnly(false);
         const updatedAt = await reconcileSettings(tok, firstAccount); // validates (401 ⇒ AccountError)
         const persona = await refreshRef.current(tok); // mints + sets the live identity
         // Dedupe a re-sign-in of the same account into the same slot. Prefer the
@@ -1061,7 +1122,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const existing = persona?.subject
           ? indexRef.current.find((r) => r.subject === persona.subject)
           : indexRef.current.find((r) => r.subject === null && r.accountUrl === accountUrlDefault);
-        const id = existing?.id ?? newAccountId();
+        // An account refused before it ever named itself is the one being signed in to.
+        const unnamed = existing ?? indexRef.current.find(
+          (r) => r.needsSignIn && r.subject === null && !r.identityOnly && r.accountUrl === accountUrlDefault,
+        );
+        const id = unnamed?.id ?? newAccountId();
         const row: StoredIndexRow = {
           id,
           name: persona?.email ?? persona?.name ?? existing?.name ?? accountHostLabel(accountUrlDefault),
@@ -1075,24 +1140,25 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         tokensRef.current.set(id, tok);
         upsertRow(row);
         commitActiveId(id);
+        setIdentityOnly(false);
         setToken(tok);
         setLastSyncedAt(updatedAt);
         setStatus('connected');
       } catch (err) {
+        // Whoever was signed in before still is, whatever happened to the new one.
         if (err instanceof AccountError && err.status === 401) {
-          clearIdentity();
-          setStatus('error');
+          if (!activeIdRef.current) clearIdentity();
+          setStatus(activeIdRef.current ? restingStatus() : 'error');
           setError(t('account.error.rejected'));
         } else {
-          // Keep the existing active connection on a transient network error.
-          setStatus(activeIdRef.current ? 'connected' : 'disconnected');
+          setStatus(restingStatus());
           setError(t('account.error.unreachable'));
         }
       } finally {
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
     },
-    [reconcileSettings, secretStore, upsertRow, commitActiveId, clearIdentity, accountUrlDefault, presentBridgedIdentity],
+    [reconcileSettings, secretStore, upsertRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, presentBridgedIdentity],
   );
 
   /**
@@ -1105,12 +1171,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const receive = useCallback(
     (tok: string, state: string) => {
       const expected = pendingState.current ?? readPendingState();
-      if (!tok || !expected || !state || state !== expected) return;
-      pendingState.current = null;
-      clearPendingState();
+      if (!tok || !expected || !state || state !== expected.state) return;
+      // The timer can't be relied on alone: a sleeping computer doesn't run it.
+      if (Date.now() - expected.at >= PENDING_TTL_MS) return;
+      endPending();
       void addFromToken(tok);
     },
-    [addFromToken],
+    [addFromToken, endPending],
   );
 
   // ── Receive the token: desktop deep link, or web popup/callback handoff. ─────
@@ -1204,6 +1271,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setLastSyncedAt(target.lastServerUpdatedAt);
       const tok = await secretStoreRef.current.get(target.id);
       if (tok) await activateRef.current(target.id, tok);
+      else refuse(target.id);
     })();
     // Run once on mount; everything it touches is reached through stable refs.
   }, []);
@@ -1237,25 +1305,40 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           const aid = activeIdRef.current;
           if (aid) patchRow(aid, {lastServerUpdatedAt: res.updatedAt});
         })
-        .catch(() => {
+        .catch((err: unknown) => {
+          const aid = activeIdRef.current;
+          if (aid && err instanceof AccountError && err.status === 401 && tokensRef.current.get(aid) === token) {
+            refuse(aid);
+            return;
+          }
           setStatus('error');
           setError(t('account.error.syncFailed'));
         });
     }, 1200);
     return () => clearTimeout(id);
-  }, [token, preferences, libraries, client, patchRow]);
+  }, [token, preferences, libraries, client, patchRow, refuse]);
 
   const signIn = useCallback(() => {
     const state = rand();
-    pendingState.current = state;
-    writePendingState(state);
-    setStatus('connecting');
+    const pending: PendingSignIn = {state, at: Date.now()};
+    pendingState.current = pending;
+    writePendingState(pending);
+    if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    pendingTimer.current = setTimeout(() => {
+      endPending();
+      setStatus((s) => (s === 'connecting' ? restingStatus() : s));
+      setError(t('account.error.timedOut'));
+    }, PENDING_TTL_MS);
+    setSignInPending(true);
+    // An account in use keeps its own status while another is being added.
+    if (!token && !identityOnly) setStatus('connecting');
     setError(null);
     // Reserve the popup synchronously while this call still has user activation;
     // the capability probe below is async and browsers otherwise block it.
     const pendingPopup = !platform?.openSignIn && typeof window !== 'undefined'
       ? window.open('about:blank', 'openbook-signin', 'width=520,height=720')
       : null;
+    signInWindow.current = pendingPopup;
     void (async () => {
       const redirectUri =
         platform?.redirectUri ?? (typeof window !== 'undefined' ? `${window.location.origin}/account/callback` : '');
@@ -1270,6 +1353,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         url = delegated.toString();
       }
 
+      // Cancelled, or started again, while the probe was out.
+      if (pendingState.current !== pending) return;
       if (platform?.openSignIn) {
         platform.openSignIn(url);
       } else if (typeof window !== 'undefined') {
@@ -1279,7 +1364,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         else window.location.href = url;
       }
     })();
-  }, [client, name, platform, probeAbleMode]);
+  }, [client, name, platform, probeAbleMode, token, identityOnly, endPending, restingStatus]);
 
   /**
    * Sign in from a manually pasted code. Unlike {@link receive} this skips the
@@ -1296,26 +1381,26 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setError(t('account.error.invalidCode'));
         return;
       }
-      pendingState.current = null;
-      clearPendingState();
+      endPending();
       setStatus('connecting');
       setError(null);
       void addFromToken(tok);
     },
-    [addFromToken, token, identityOnly],
+    [addFromToken, endPending, token, identityOnly],
   );
 
   const cancel = useCallback(() => {
-    pendingState.current = null;
-    clearPendingState();
-    setStatus((s) => (token || identityOnly ? s : 'disconnected'));
+    endPending();
+    // Our own window, if the browser still lets us reach it.
+    try { signInWindow.current?.close(); } catch { /* it may belong to another site by now */ }
+    signInWindow.current = null;
+    setStatus((s) => (s === 'connecting' ? restingStatus() : s));
     setError(null);
-  }, [token, identityOnly]);
+  }, [endPending, restingStatus]);
 
   /** Sign out the ACTIVE account (forget its token; switch to another if any). */
   const signOut = useCallback(() => {
-    pendingState.current = null;
-    clearPendingState();
+    endPending();
     lastSyncedBlob.current = null;
     setError(null);
     const id = activeIdRef.current;
@@ -1328,7 +1413,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setLastSyncedAt(null);
       setStatus('disconnected');
     }
-  }, [clearIdentity]);
+  }, [clearIdentity, endPending]);
 
   const syncNow = useCallback(() => {
     const id = activeIdRef.current;
@@ -1351,13 +1436,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         clearIdentity(); // drop the prior account's live JWS at once
         const tok = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id));
         if (!tok) {
-          await forgetRef.current(id); // token vanished — drop the dangling slot
+          commitActiveId(id);
+          refuse(id);
           return;
         }
         await activateRef.current(id, tok);
       })();
     },
-    [clearIdentity],
+    [clearIdentity, commitActiveId, refuse],
   );
 
   const removeAccount = useCallback((id: string) => {
@@ -1371,7 +1457,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         name: r.name,
         email: r.email,
         accountUrl: r.accountUrl,
-        status: r.id === activeAccountId ? status : 'connected',
+        status: r.id === activeAccountId ? status : r.needsSignIn ? 'error' : 'connected',
+        needsSignIn: r.needsSignIn === true,
         identityOnly: r.identityOnly === true,
         subject: r.subject,
       })),
@@ -1403,6 +1490,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       signIn,
       submitCode,
       cancel,
+      signInPending,
       signOut,
       syncNow,
       accounts: exposedAccounts,
@@ -1427,6 +1515,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       signIn,
       submitCode,
       cancel,
+      signInPending,
       signOut,
       syncNow,
       exposedAccounts,

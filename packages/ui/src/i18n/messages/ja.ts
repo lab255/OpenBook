@@ -2472,11 +2472,14 @@ export const ja: PartialMessages = {
         title: 'アカウントを再接続',
         body: '認証の有効期限が切れ、更新できませんでした。接続先のページを読み込めない場合はアカウントを再接続してください。',
         reconnect: '再接続',
+        againBody: 'サインインするまで、OpenBook は {name} を使えません。この端末からは何も削除されていません。',
+        again: 'もう一度サインイン',
       },
     }),
     signin: {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
         cancel: 'キャンセル',
+        openAgain: 'ブラウザーをもう一度開く',
         connectedAs: 'この端末',
         lastSynced: '前回の同期',
         never: '未同期',
@@ -2525,6 +2528,7 @@ export const ja: PartialMessages = {
     error: {
       rejected: 'サインインが拒否されました。もう一度お試しください。',
       rejectedReauth: 'サインインが拒否されました。もう一度サインインしてください。',
+      timedOut: '時間がかかりすぎたため、サインインの待機を終了しました。何も変更されていません。',
       unreachable: 'account.book.pub に接続できませんでした。接続を確認してください。',
       syncFailed: '同期に失敗しました。次の変更時に再試行します。',
       invalidCode: '有効なコードではないようです。ブラウザからコード（または openbook:// リンク全体）を貼り付けてください。',
