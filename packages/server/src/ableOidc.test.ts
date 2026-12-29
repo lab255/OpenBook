@@ -747,6 +747,84 @@ describe('able OIDC relying party', () => {
       expect([...String(claims.name)]).toHaveLength(200);
     });
 
+    it('are left out of a name when nobody can see them, and kept where writing needs them', async () => {
+      const names: Array<[string, string | undefined]> = [
+        // Nothing to see, or nothing but marks without a letter.
+        ['\u200b\u200d\u2060\ufeff', undefined],
+        ['\u3164', undefined],
+        ['\u2800 \u00ad\u115f', undefined],
+        ['\u0301', undefined],
+        // Hidden characters inside a name.
+        ['Ow\u00adn\u200be\u200dr\u200c', 'Owner'],
+        ['Ada\u3164\ufe0f\u{e0041}\u{e0042} Able\ud800', 'Ada Able'],
+        // A joiner between Persian letters and after a virama, also at a word's end.
+        ['\u0639\u0644\u06cc\u200c\u0631\u0636\u0627', '\u0639\u0644\u06cc\u200c\u0631\u0636\u0627'],
+        ['\u0d05\u0d28\u0d4d\u200d', '\u0d05\u0d28\u0d4d\u200d'],
+        ['\u0dc1\u0dca\u200d\u0dbb\u0dd3', '\u0dc1\u0dca\u200d\u0dbb\u0dd3'],
+        ['\u0639\u0644\u06cc\u200c', '\u0639\u0644\u06cc'],
+        // The registered form of a Han character, and only one mark for it.
+        ['\u845b\u{e0100}\u{e0101}\u57ce', '\u845b\u{e0100}\u57ce'],
+        // Emoji made of several characters.
+        ['Ada \u{1f469}\u200d\u{1f469}\u200d\u{1f467}', 'Ada \u{1f469}\u200d\u{1f469}\u200d\u{1f467}'],
+        ['Ada \u2764\ufe0f', 'Ada \u2764\ufe0f'],
+        ['\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}'],
+        // Shortened in the middle of one: no joiner is left over.
+        [`${'x'.repeat(198)}\u{1f469}\u200d\u{1f467}`, `${'x'.repeat(198)}\u{1f469}`],
+        ['Zo\u0308e O\u2019Brien-\u674e', 'Zo\u0308e O\u2019Brien-\u674e'],
+      ];
+      const {idp, app, assertion} = await signInWith(ADA);
+      let current = assertion;
+      for (const [name, expected] of names) {
+        idp.setUserInfo({...ADA, name});
+        current = await renew(app, current);
+        expect(decodeJwt(current).name).toBe(expected);
+      }
+    });
+
+    it('ignore an email that is too long or not one plain address, and still sign in', async () => {
+      const longest = `${'a'.repeat(64)}@${'b'.repeat(251)}.org`;
+      expect(longest).toHaveLength(320);
+      expect((await signInWith({...ADA, email: longest})).claims.email).toBe(longest);
+
+      const {idp, app, assertion} = await signInWith(ADA);
+      let current = assertion;
+      for (const email of [
+        `a${longest}`, `${'a'.repeat(20_000)}@example.com`, '', ' ada@example.com', 'ada@example.com\n',
+        'ada\u0000@example.com', 'ada\u202e@example.com', 'ada\u200b@example.com', 'ada\u3164@example.com',
+      ]) {
+        idp.setUserInfo({...ADA, email});
+        current = await renew(app, current);
+        expect(decodeJwt(current)).toMatchObject({sub: 'able-user-7', name: 'Ada Able'});
+        expect(decodeJwt(current).email).toBeUndefined();
+        expect(current.length).toBeLessThan(2_000);
+      }
+    });
+
+    it('are read up to 64 KB, and no further', async () => {
+      const answer = (size: number) => () => new Response(JSON.stringify({...ADA, more: ''}).replace(
+        '"more":""', `"more":"${'x'.repeat(size)}"`,
+      ));
+      expect((await signInWith(answer(60_000))).claims.name).toBe('Ada Able');
+      expect((await signInWith(answer(70_000))).claims.name).toBeUndefined();
+
+      // An answer without an end is given up, not read until the time is over.
+      let sent = 0;
+      let stopped = false;
+      const {claims} = await signInWith(() => new Response(new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          sent += 1;
+          controller.enqueue(new Uint8Array(16 * 1024).fill(0x20));
+        },
+        cancel: () => {
+          stopped = true;
+        },
+      })));
+      expect(claims).toMatchObject({sub: 'able-user-7'});
+      expect(claims.name).toBeUndefined();
+      expect(stopped).toBe(true);
+      expect(sent).toBeLessThan(10);
+    });
+
     it('stay for a day while renewals get no answer, and follow a changed answer at once', async () => {
       const {idp, app, assertion} = await signInWith(ADA);
       let current = assertion;

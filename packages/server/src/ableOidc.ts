@@ -43,32 +43,81 @@ const EMAIL_CONFIRMATION_TTL_SEC = 24 * 60 * 60;
 /** How long signing in, and a renewal, wait for a name and an email. Other windows wait
  * three seconds for a renewal, so that one is short. */
 const USERINFO_TIMEOUT_MS = {signIn: 5_000, renewal: 1_500};
+/** Far more than a name and an email need. */
+const ANSWER_MAX_BYTES = 64 * 1024;
 const NAME_MAX_LENGTH = 200;
+/** The longest address there can be: 64 characters, an @ and a domain of 255. An
+ * assertion travels in a request header, so what it carries has to stay short. */
+const EMAIL_MAX_LENGTH = 320;
+
+/** Reads a JSON answer, and stops once it is longer than any real one. */
+async function readJson(response: Response): Promise<unknown> {
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > ANSWER_MAX_BYTES) throw new Error('the answer is too long');
+    text += decoder.decode(chunk, {stream: true});
+  }
+  return JSON.parse(text + decoder.decode());
+}
+
+/** An email that is one plain address. One with spaces, control characters or
+ * characters nobody can see is ignored rather than repaired: that would be a
+ * different address. */
+function plainEmail(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= EMAIL_MAX_LENGTH &&
+    !/[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value) ? value : undefined;
+}
 
 /** The email in an answer from the service: it counts only when the service says,
  * with a literal `true`, that it has been confirmed. */
 function confirmedEmail(answer: JWTPayload, now: number): EmailClaims {
-  return typeof answer.email === 'string' && answer.email_verified === true
-    ? {email: answer.email, email_confirmed_at: now}
-    : {};
+  const email = plainEmail(answer.email);
+  return email && answer.email_verified === true ? {email, email_confirmed_at: now} : {};
 }
 
 /** The email from this server's previous assertion, while its confirmation is
  * recent. Its time isn't renewed, so only another answer can extend it. */
 function carriedEmail(prior: JWTPayload | undefined, now: number): EmailClaims {
+  const email = plainEmail(prior?.email);
   const at = prior?.email_confirmed_at;
-  return typeof prior?.email === 'string' && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
-    ? {email: prior.email, email_confirmed_at: at}
+  return email && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
+    ? {email, email_confirmed_at: at}
     : {};
 }
 
+/** Scripts in which a joiner between two letters changes how a word is written. */
+const JOINING = `[${[
+  'Arab', 'Syrc', 'Nkoo', 'Mong', 'Adlm', 'Rohg', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya',
+  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Mymr', 'Khmr',
+].map((script) => String.raw`\p{Script_Extensions=${script}}`).join('')}]`;
+/** The sign that takes a letter's vowel away; a joiner after it counts at a word's end too. */
+const VIRAMA = String.raw`[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca]`;
+/** Characters nobody can see. The first group is what writing needs, and stays: whole
+ * emoji, joiners, and the marks that pick a form of a Han or Mongolian character. */
+const INVISIBLE = new RegExp([
+  String.raw`(\p{RGI_Emoji}`,
+  String.raw`(?<=${JOINING})[\u200c\u200d](?=${JOINING})`,
+  String.raw`(?<=${VIRAMA})[\u200c\u200d]`,
+  String.raw`(?<=\p{Script=Han})[\ufe00-\ufe02\u{e0100}-\u{e01ef}]`,
+  String.raw`(?<=\p{Script=Mongolian})[\u180b-\u180d\u180f])`,
+  String.raw`[\p{Default_Ignorable_Code_Point}\p{Surrogate}\ufff9-\ufffc]`,
+].join('|'), 'gv');
+
 /** A name as one line of plain text. People choose it themselves, so characters that
- * break a line or change the reading direction are left out. */
+ * break the line, change the reading direction or can't be seen are left out, and a
+ * name with nothing to see in it is none. */
 function plainName(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const name = [...value.replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/g, ' ').trim()]
-    .slice(0, NAME_MAX_LENGTH).join('');
-  return name || undefined;
+  const clean = (text: string): string => text
+    .replace(INVISIBLE, (_, needed?: string) => needed ?? '')
+    .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
+    .trim();
+  // Shortening can cut a sequence in two, so what is left is cleaned again.
+  const name = clean([...clean(value)].slice(0, NAME_MAX_LENGTH).join(''));
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) ? name : undefined;
 }
 
 /** What the service says about a person besides the ID token: `null` when it should
@@ -408,7 +457,7 @@ export class AbleOidcService {
         headers: {authorization: `Bearer ${accessToken}`, accept: 'application/json'},
       });
       if (!response.ok) return null;
-      const answer = await response.json() as JWTPayload | null;
+      const answer = await readJson(response) as JWTPayload | null;
       return answer && typeof answer === 'object' && safeStringEqual(answer.sub, subject) ? answer : null;
     } catch {
       return null;
