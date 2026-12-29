@@ -1,12 +1,14 @@
-import type {AccessForm, AccessPageRef, AccessSummary, AgentTokenMeta} from '@book.dev/sdk';
+import type {AccessForm, AccessPageRef, AccessSummary, AgentTokenMeta, Member} from '@book.dev/sdk';
 
 /**
  * Settings → Access as rows. Every grant in the {@link AccessSummary} ends up in
- * exactly one of them, however odd its state: a grant this screen doesn't show is
- * one nobody will think of removing.
+ * one of them, however odd its state: a grant this screen doesn't show is one
+ * nobody will think of removing. The line at the top is made from the same rows,
+ * so it can't say less than the list.
  */
 
-export type AccessLevel = 'view' | 'edit' | 'manage';
+/** Reading as a signed-in person includes commenting; a guest needs guest access to write for that. */
+export type AccessLevel = 'view' | 'comment' | 'edit' | 'manage' | 'answer';
 
 /** A page in the list behind a row, with what is particular about it there. */
 export interface PageEntry {
@@ -19,87 +21,137 @@ export interface PageEntry {
 export interface PersonRow {
   key: string;
   subject: string | null;
-  email: string | null;
-  state: 'active' | 'waiting' | 'suspended';
-  /** What their role on the whole library lets them do; null without one. */
-  library: 'view' | 'manage' | null;
+  emails: string[];
+  /** Nobody has signed in as this person yet. */
+  waiting: boolean;
+  /** Every membership of theirs is suspended. Pages shared with them stay open. */
+  suspended: boolean;
+  /** What membership gives: `manage` is every page, `comment` the pages open to members. */
+  library: 'comment' | 'manage' | null;
   /** Pages shared with them by name, on top of {@link library}. */
   pages: PageEntry[];
 }
 
 export interface AudienceRow {
-  who: 'link' | 'signedIn';
-  /** True when pages follow a library default that is open; {@link pages} then has the others. */
-  library: boolean;
+  /** `reach` is everyone who gets as far as the server, `formLink` and `formPage` are people sending a form. */
+  who: 'reach' | 'link' | 'signedIn' | 'formLink' | 'formPage';
+  level: AccessLevel;
+  /** `all` pages, or those that follow an open library default; {@link pages} has the others. */
+  library: 'all' | 'default' | null;
   pages: PageEntry[];
 }
 
 export interface AccessRows {
+  /** Those who can open something first. */
   people: PersonRow[];
+  /** Widest first. */
   audiences: AudienceRow[];
-  forms: PageEntry[];
 }
 
 const entry = (page: AccessPageRef, level?: AccessLevel): PageEntry => ({key: page.id, page, level});
 
+/** Whether a person can open anything as themselves, beyond what is open to everyone. */
+export const hasAccess = (person: PersonRow): boolean => person.library !== null || person.pages.length > 0;
+
+interface Identity {
+  subject: string | null;
+  emails: string[];
+  members: Member[];
+  pages: PageEntry[];
+}
+
+/**
+ * One person can have several entries: a membership by account, others by each of
+ * their emails, and pages shared with any of those. Entries belong together when
+ * they name the same account, or the same email and no two different accounts.
+ */
+function identities(summary: AccessSummary): Identity[] {
+  let known: Identity[] = [];
+  const add = (one: Identity) => {
+    for (const other of known) {
+      const sameAccount = one.subject !== null && other.subject === one.subject;
+      const sameEmail = (one.subject === null || other.subject === null) && other.emails.some((e) => one.emails.includes(e));
+      if (!sameAccount && !sameEmail) continue;
+      known = known.filter((k) => k !== other);
+      one = {
+        subject: other.subject ?? one.subject,
+        emails: [...new Set([...other.emails, ...one.emails])],
+        members: [...other.members, ...one.members],
+        pages: [...other.pages, ...one.pages],
+      };
+    }
+    known.push(one);
+  };
+  const emails = (email: string | null) => (email === null ? [] : [email.toLowerCase()]);
+  for (const m of summary.members) add({subject: m.subject, emails: emails(m.email), members: [m], pages: []});
+  for (const g of summary.pageGrants) {
+    add({subject: g.subject, emails: emails(g.email), members: [], pages: [entry(g.page, g.level === 'write' ? 'edit' : 'comment')]});
+  }
+  return known;
+}
+
 function personRows(summary: AccessSummary): PersonRow[] {
-  const rows: PersonRow[] = [];
-  // A person is known by sign-in, by email, or by both once they accepted.
-  const rowFor = (subject: string | null, email: string | null): PersonRow => {
-    const known = rows.find((r) => (subject !== null && r.subject === subject)
-      || (email !== null && r.email?.toLowerCase() === email.toLowerCase()));
-    if (known) {
-      known.subject ??= subject;
-      known.email ??= email;
-      return known;
-    }
-    const row: PersonRow = {key: subject ?? `mailto:${email}`, subject, email, state: 'active', library: null, pages: []};
-    rows.push(row);
-    return row;
-  };
-  for (const member of summary.members) {
-    const row = rowFor(member.subject, member.email);
-    if (member.status === 'suspended') row.state = 'suspended';
-    else {
-      row.library = member.role === 'admin' ? 'manage' : 'view';
-      if (member.status === 'invited') row.state = 'waiting';
-    }
-  }
-  for (const grant of summary.pageGrants) {
-    const row = rowFor(grant.subject, grant.email);
-    row.pages.push(entry(grant.page, grant.level === 'write' ? 'edit' : 'view'));
-    // Suspending a member leaves the pages shared with them open.
-    if (row.state === 'suspended') row.state = 'active';
-    if (row.subject === null) row.state = 'waiting';
-  }
-  return rows.filter((r) => summary.ownerSubject === null || r.subject !== summary.ownerSubject);
+  const highest = (members: Member[]): PersonRow['library'] =>
+    members.length === 0 ? null : members.some((m) => m.role === 'admin') ? 'manage' : 'comment';
+  const rows = identities(summary)
+    .filter(({subject}) => summary.ownerSubject === null || subject !== summary.ownerSubject)
+    .map(({subject, emails, members, pages}): PersonRow => {
+      const active = members.filter((m) => m.status === 'active');
+      const invited = members.filter((m) => m.status === 'invited');
+      return {
+        key: subject ?? `mailto:${emails[0]}`,
+        subject,
+        emails,
+        waiting: subject === null && members.every((m) => m.status !== 'suspended'),
+        suspended: members.length > 0 && members.every((m) => m.status === 'suspended'),
+        // An invitation counts as soon as they sign in, so a higher one is already theirs to take.
+        library: highest([...active, ...invited]),
+        pages,
+      };
+    });
+  return [...rows.filter(hasAccess), ...rows.filter((r) => !hasAccess(r))];
 }
 
-function audienceRows(summary: AccessSummary): AudienceRow[] {
-  // With guests turned off, a public page still opens for everyone who signs in.
-  const audience = (visibility: string) => visibility === 'public' && summary.guestAccess !== 'off' ? 'link' : 'signedIn';
-  const isOpen = summary.defaultVisibility === 'public' || summary.defaultVisibility === 'authenticated';
-  return (['link', 'signedIn'] as const)
-    .map((who) => ({
+function audienceRows(summary: AccessSummary, reachable: boolean): AudienceRow[] {
+  const {guestAccess, defaultVisibility} = summary;
+  const forms = (kind: AccessForm['kind']) => summary.forms
+    .filter((f) => f.kind === kind)
+    .map(({id, page, accepting}): PageEntry => ({key: `${page.id}:${id}`, page, form: {kind, accepting}}));
+  const formRows: AudienceRow[] = [
+    {who: 'formLink', level: 'answer', library: null, pages: forms('database')},
+    {who: 'formPage', level: 'answer', library: null, pages: forms('page')},
+  ];
+  const pageRows = (): AudienceRow[] => {
+    if (summary.ownerSubject === null && reachable) {
+      // Without an owner, page settings don't apply yet: guest access decides for every page.
+      const everyone: AudienceRow = {who: 'reach', level: guestAccess === 'write' ? 'edit' : 'view', library: 'all', pages: []};
+      const signedIn: AudienceRow = {who: 'signedIn', level: 'edit', library: 'all', pages: []};
+      return guestAccess === 'write' ? [everyone] : guestAccess === 'read' ? [everyone, signedIn] : [signedIn];
+    }
+    // With guests turned off, a public page still opens for everyone who signs in.
+    const audience = (visibility: string) => visibility === 'public' && guestAccess !== 'off' ? 'link' : 'signedIn';
+    const isOpen = defaultVisibility === 'public' || defaultVisibility === 'authenticated';
+    return (['link', 'signedIn'] as const).map((who) => ({
       who,
-      library: isOpen && audience(summary.defaultVisibility) === who,
+      level: who === 'signedIn' || guestAccess === 'write' ? 'comment' : 'view',
+      library: isOpen && audience(defaultVisibility) === who ? 'default' : null,
+      // Pages in the trash count: they left the lists, but they are not closed.
       pages: summary.openPages.filter((o) => audience(o.visibility) === who).map((o) => entry(o.page)),
-    }))
-    .filter((row) => row.library || row.pages.length > 0);
+    }));
+  };
+  return [...pageRows(), ...formRows].filter((row) => row.library !== null || row.pages.length > 0);
 }
 
-export function accessRows(summary: AccessSummary): AccessRows {
-  return {
-    people: personRows(summary),
-    audiences: audienceRows(summary),
-    forms: summary.forms.map(({id, page, kind, accepting}) => ({key: `${page.id}:${id}`, page, form: {kind, accepting}})),
-  };
-}
+/** @param reachable Whether others get as far as the library; it only matters while nobody owns it. */
+export const accessRows = (summary: AccessSummary, reachable: boolean): AccessRows => ({
+  people: personRows(summary),
+  audiences: audienceRows(summary, reachable),
+});
 
 /** The highest level a person holds on the pages shared with them. */
 export const pagesLevel = (pages: readonly PageEntry[]): AccessLevel =>
-  pages.some((p) => p.level === 'edit') ? 'edit' : 'view';
+  pages.some((p) => p.level === 'edit') ? 'edit' : 'comment';
 
-/** Whether a token also works from outside this computer, over the web address. */
+/** Whether a token is allowed over the web address, once that is on. */
 export const worksOverWeb = (token: AgentTokenMeta, agents: AccessSummary['agents']): boolean =>
   agents.enabled && agents.remote && token.remote;
