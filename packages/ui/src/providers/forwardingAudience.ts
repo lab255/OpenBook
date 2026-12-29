@@ -214,12 +214,13 @@ export const CLAIM_FAILED_REASON =
  * to dial out when there is no verified identity to claim with. Idempotent: a
  * re-enable on an already-claimed instance is a no-op.
  *
- * `sharer` is the subject of the account the address belongs to. While another account is
- * in use, the library is neither claimed for that one nor handed over to it.
+ * `sharer` is the subject of the account the address belongs to, or null when that isn't
+ * known. The library is claimed for that account and handed over to it, never to another
+ * one that happens to be in use.
  */
 export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?: string | null): Promise<ForwardingClaimOutcome> {
   const info = await deps.getInstanceInfo();
-  const other = !!sharer && info.you.verifiedVia === 'jws' && info.you.subject !== sharer;
+  const mine = info.you.verifiedVia === 'jws' && (sharer === undefined || info.you.subject === sharer);
   if (info.ownerSubject) {
     // Ownership drift repair. The instance is claimed — safe to expose — but when
     // it is claimed to a different subject than the verified identity enabling
@@ -231,7 +232,7 @@ export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?
     // a refused/failed repair still returns `already` (the claim itself keeps the
     // exposure safe), and the downstream owner-gated steps surface their own
     // notices as before.
-    if (!other && info.localOwner && info.you.verifiedVia === 'jws' && info.you.subject !== info.ownerSubject) {
+    if (mine && info.localOwner && info.you.subject !== info.ownerSubject) {
       try {
         const next = await deps.setInstancePolicy({ownerSubject: info.you.subject});
         if (next.ownerSubject === info.you.subject) return {status: 'repaired'};
@@ -242,7 +243,7 @@ export async function ensureClaimedForForwarding(deps: AudienceBindDeps, sharer?
     return {status: 'already'}; // claim is one-way; already safe to expose
   }
   // Unclaimed: only a verified (jws) identity may claim — and publish requires one.
-  if (other || info.you.verifiedVia !== 'jws') {
+  if (!mine) {
     // Distinguish "verify and retry" from "can never verify here": when the account
     // service has identity issuance disabled (a terminal 501), the refusal must say
     // so — the generic `unverified` notice offers a refresh that would loop forever.

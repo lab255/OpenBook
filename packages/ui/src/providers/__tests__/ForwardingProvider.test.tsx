@@ -44,7 +44,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../AccountProvider', () => ({useAccount: () => h.account}));
 vi.mock('../PlatformCapabilitiesProvider', () => ({
-  usePlatformCapabilities: () => ({forwarding: {keyStore: {load: async () => null}, localFetch: async () => new Response('{}')}}),
+  usePlatformCapabilities: () => ({forwarding: {keyStore: {load: async () => null}, localFetch: async () => new Response('{"ownerSubject":null,"claimed":false}')}}),
 }));
 vi.mock('@/data/DataProvider', () => ({
   useData: () => h.data,

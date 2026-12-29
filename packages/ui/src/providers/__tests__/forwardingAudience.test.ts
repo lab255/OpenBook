@@ -397,6 +397,8 @@ describe('ensureClaimedForForwarding — publish implies claim (OB-209)', () => 
   ])('while another account than the address’s own is in use, the library %s', async (_words, ownerSubject, expected) => {
     const {deps, state} = makeFake({ownerSubject, you: verifiedYou('https://account.book.pub#in-use'), localOwner: true});
     expect(await ensureClaimedForForwarding(deps, 'https://account.book.pub#sharer')).toMatchObject(expected);
+    // Nor when nobody can tell whose account the address belongs to.
+    expect(await ensureClaimedForForwarding(deps, null)).toMatchObject(expected);
     expect(state.ownerSubject).toBe(ownerSubject);
     expect(state.ops.some((o) => o.startsWith('policy:'))).toBe(false);
   });

@@ -2612,6 +2612,11 @@ export const zh: PartialMessages = {
     saveError: '无法更新访问权限 — {error}',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      waitsForAccount: '网址已关闭。以 {account} 登录即可重新开启。',
+      waitsForOwner: '网址已关闭，因为此设备上的资料库属于一个未在此登录的账户。以该账户登录即可重新开启。',
+      waitsSwitch: '如要改用 {account}，请将开关关闭后再打开。网址会随之改变。',
+    }),
     partialUnscoped:
       '发布已开启，但你的账户未签发限定到本站点的所有者令牌，因此严格的受众隔离仍处于关闭状态（为其他站点签发的令牌仍会被拒绝，隧道可正常使用）。',
     ensureRescope:

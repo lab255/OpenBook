@@ -588,6 +588,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
   const tokensRef = useRef<Map<string, string>>(new Map());
+  /** Accounts being signed out: their keys are given to nobody any more. */
+  const leavingRef = useRef(new Set<string>());
   // >0 while an account is being activated (settings reconcile + identity mint in
   // flight). During that window `token` has already flipped to the new account but
   // the live blob may still be the previous account's, so the debounced push must
@@ -1061,6 +1063,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
       const wasActive = activeIdRef.current === id;
       if (wasActive) clearIdentity();
+      leavingRef.current.add(id);
       const row = indexRef.current.find((candidate) => candidate.id === id);
       const storedToken = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id));
       if (row?.identityOnly && storedToken) {
@@ -1082,6 +1085,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
       const remaining = indexRef.current.filter((r) => r.id !== id);
       commitIndex(remaining);
+      leavingRef.current.delete(id);
       if (!wasActive) return; // a dormant account — active is untouched
       const next = remaining.find((candidate) => !candidate.needsSignIn) ?? remaining[0];
       if (next) {
@@ -1569,8 +1573,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
 
   const keyOf = useCallback(async (id: string): Promise<string | null> => {
     const row = indexRef.current.find((candidate) => candidate.id === id);
-    if (!row || row.identityOnly || row.needsSignIn) return null;
-    return tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id)) ?? null;
+    if (!row || row.identityOnly || row.needsSignIn || leavingRef.current.has(id)) return null;
+    const key = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id)) ?? null;
+    return leavingRef.current.has(id) || !indexRef.current.some((candidate) => candidate.id === id) ? null : key;
   }, []);
 
   const exposedAccounts = useMemo<ConnectedAccount[]>(

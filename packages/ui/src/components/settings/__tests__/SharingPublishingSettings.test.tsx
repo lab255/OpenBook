@@ -6,6 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
   capabilities: {} as Record<string, unknown>,
+  account: {connected: true, signIn: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
 }));
 
 vi.mock('@/providers', async () => {
@@ -22,7 +23,8 @@ vi.mock('@/providers', async () => {
 
   return {
     useForwarding: () => h.forwarding,
-    useAccount: () => ({connected: true, remintIdentity: vi.fn()}),
+    useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
+    useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
     useTranslation: () => ({t: translate}),
   };
@@ -70,6 +72,31 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 };
 
 afterEach(cleanup);
+
+describe('ForwardingSection while the account of the address is away', () => {
+  const show = (waitsFor: {account: string | null}, connected = true) => {
+    h.account.connected = connected;
+    h.account.signIn.mockClear();
+    h.forwarding = {supported: true, enabled: true, status: 'offline', host: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: null, signInPending: false, waitsFor, enable: vi.fn(), disable: vi.fn()};
+    return render(<ForwardingSection />);
+  };
+
+  it('says whom to sign in as, and how to use the account in use instead', () => {
+    show({account: 'mira@example.com'});
+    expect(screen.getByText('The web address is off. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
+    expect(screen.getByText(/^To use firm@example.com instead, turn the switch off and on/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
+    expect(h.account.signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when only the library knows the account, and offers no other one when signed out', () => {
+    show({account: null}, false);
+    expect(screen.getByText(/belongs to an account that isn’t signed in here/)).toBeTruthy();
+    expect(screen.queryByText(/instead/)).toBeNull();
+    expect(screen.queryByText(/Sign in to your account first/)).toBeNull();
+    h.account.connected = true;
+  });
+});
 
 describe('ForwardingSection failure copy', () => {
   it.each([

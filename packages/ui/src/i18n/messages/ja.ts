@@ -2617,6 +2617,11 @@ export const ja: PartialMessages = {
     saveError: 'アクセスを更新できませんでした — {error}',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      waitsForAccount: 'Webアドレスはオフです。再びオンにするには、{account} でサインインしてください。',
+      waitsForOwner: 'このデバイスのライブラリは、ここでサインインしていないアカウントのものです。そのため、Webアドレスはオフです。再びオンにするには、そのアカウントでサインインしてください。',
+      waitsSwitch: '代わりに {account} を使うには、スイッチをいったんオフにしてからオンにしてください。アドレスは変わります。',
+    }),
     partialUnscoped:
       '公開は有効ですが、アカウントがサイト用にスコープされたオーナートークンを発行しなかったため、厳格なオーディエンス分離はオフのままです（別のサイト向けに発行されたトークンは引き続き拒否され、トンネルは正常に動作します）。',
     ensureRescope:

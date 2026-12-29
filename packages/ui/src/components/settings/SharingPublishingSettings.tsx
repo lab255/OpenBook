@@ -15,6 +15,7 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
+import {AddressWaits} from '@/components/AddressWaits';
 
 /**
  * The one Sharing tab — every control that decides who can reach this library,
@@ -51,7 +52,7 @@ function ForwardingStatusBadge({status}: {status: ForwardingStatus}) {
  * running when this panel closes; here we just drive it and show status.
  */
 export function ForwardingSection() {
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, enable, disable} =
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, enable, disable} =
     useForwarding();
   const {connected, remintIdentity} = useAccount();
   // Defense-in-depth owner guard for the address-scope control, matching the
@@ -89,7 +90,8 @@ export function ForwardingSection() {
           region is mounted PERSISTENTLY (only its text swaps) because content arriving
           together with a fresh `role="status"` node isn't announced by most screen
           readers (same a11y rule as the toast layer). */}
-      {!connected && (
+      <AddressWaits canSwitch />
+      {!connected && !waitsFor && (
         <p role="status" className="text-xs text-muted-foreground">
           {signInPending ? t('forwarding.signInPending') : t('forwarding.signInHint')}
         </p>

@@ -2901,6 +2901,11 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsSwitch: string} : {
+      waitsForAccount: 'The web address is off. Sign in as {account} to turn it on again.',
+      waitsForOwner: 'The web address is off, because the library on this device belongs to an account that isn’t signed in here. Sign in with that account to turn it on again.',
+      waitsSwitch: 'To use {account} instead, turn the switch off and on again. The address then changes.',
+    }),
     title: 'Publish to the web',
     description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.',
     toggle: 'Publish this library',

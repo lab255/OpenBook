@@ -2619,6 +2619,11 @@ export const de: PartialMessages = {
     saveError: 'Zugriff konnte nicht aktualisiert werden — {error}',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      waitsForAccount: 'Die Webadresse ist aus. Melde dich als {account} an, um sie wieder einzuschalten.',
+      waitsForOwner: 'Die Webadresse ist aus, weil die Bibliothek auf diesem Gerät einem Konto gehört, das hier nicht angemeldet ist. Melde dich mit diesem Konto an, um sie wieder einzuschalten.',
+      waitsSwitch: 'Um stattdessen {account} zu verwenden, schalte den Schalter aus und wieder ein. Die Adresse ändert sich dann.',
+    }),
     title: __OB_SAFE_EXPORT_VIEWER__ ? 'Im Web veröffentlichen' : 'Im Web publizieren',
     description:
       __OB_SAFE_EXPORT_VIEWER__ ? 'Sichere dir eine private ✦.book.cloud-Adresse, die die Bücher dieses Geräts in jedem Browser öffnet — nichts zu hosten, nichts im Netzwerk freizugeben.' : 'Sichere dir eine private ✦.book.cloud-Adresse, die diese Bibliothek in jedem Browser öffnet — nichts zu hosten, nichts im Netzwerk freizugeben.',

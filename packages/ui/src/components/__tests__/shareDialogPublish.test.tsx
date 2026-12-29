@@ -13,6 +13,7 @@ import {closeKitPanel, getKitPanel} from '@/blockeditor/kit/kitPanel';
 // actually reachable at a *.book.cloud address.
 let mockHost: string | null = null;
 let mockSiteVisibility: SiteVisibility | null = null;
+let mockWaitsFor: {account: string | null} | null = null;
 const setSiteVisibility = vi.fn(async () => undefined);
 vi.mock('@/providers', async (orig) => {
   const actual = await orig<typeof import('@/providers')>();
@@ -26,6 +27,7 @@ vi.mock('@/providers', async (orig) => {
         siteVisibility: mockSiteVisibility,
         siteVisibilityBusy: false,
         setSiteVisibility,
+        waitsFor: mockWaitsFor,
       }) as ReturnType<typeof actual.useForwarding>,
   };
 });
@@ -104,11 +106,28 @@ const formPage = (over: {
 beforeEach(() => {
   mockHost = 'rae.book.cloud';
   mockSiteVisibility = 'published';
+  mockWaitsFor = null;
   setSiteVisibility.mockClear();
 });
 afterEach(() => {
   cleanup();
   closeKitPanel({keepPane: true});
+});
+
+describe('ShareDialog — an address that waits for its account', () => {
+  it('says whom to sign in as instead of offering to turn it on', async () => {
+    mockHost = null;
+    wrap('inherit');
+    open();
+    await screen.findByRole('button', {name: 'Publish this library'});
+    cleanup();
+
+    mockWaitsFor = {account: 'mira@example.com'};
+    wrap('inherit');
+    open();
+    expect(await screen.findByText('The web address is off. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Publish this library'})).toBeNull();
+  });
 });
 
 describe('ShareDialog — page discovery (UP-3)', () => {
