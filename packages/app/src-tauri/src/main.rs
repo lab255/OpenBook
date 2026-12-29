@@ -48,6 +48,11 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 const DEFAULT_PORT: &str = "4319";
+/// The server's exit code when it refuses network access because the library has
+/// no owner (`EXIT_NEEDS_OWNER` in `packages/server/src/server.ts`).
+const EXIT_NEEDS_OWNER: i32 = 78;
+/// How long to wait for the running server to say whether its library has an owner.
+const OWNER_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const SOCKET_PROBE_WINDOW: Duration = Duration::from_secs(30);
 const SOCKET_PROBE_INTERVAL: Duration = Duration::from_millis(250);
 /// Service name for OS-keychain entries (the forwarding site key lives here).
@@ -119,6 +124,8 @@ struct ServerInfo {
     address: Option<String>,
     managed: bool,
     published: bool,
+    /// The library needs an owner before it can be published. `None` = unknown.
+    lan_needs_owner: Option<bool>,
     lan_address: Option<String>,
     book_dir: Option<String>,
     /// Whether the loopback TCP listener for a local MCP/agent connector is on (STAB-5).
@@ -169,7 +176,37 @@ fn generate_token() -> String {
     )
 }
 
-fn build_info(state: &AppState) -> ServerInfo {
+/// Ask the running server whether this library has an owner. `None` = no clear
+/// answer (starting, stopped, too slow).
+async fn library_has_owner(state: &AppState) -> Option<bool> {
+    if !state.managed {
+        return None;
+    }
+    let conn = ipc::ConnInfo::from_state(state);
+    let check = tauri::async_runtime::spawn_blocking(move || ipc::library_has_owner(&conn));
+    tokio::time::timeout(OWNER_CHECK_TIMEOUT, check).await.ok()?.ok()?
+}
+
+/// Turning network access on needs a library that is known to have an owner;
+/// turning it off is always allowed.
+fn may_set_published(enabled: bool, has_owner: Option<bool>) -> bool {
+    !enabled || has_owner == Some(true)
+}
+
+/// Whether this exit is the server refusing network access for want of an owner.
+/// Only while `published`: without it there is nothing to turn off, so the exit
+/// goes through ordinary bounded supervision and can never loop here.
+fn refused_for_no_owner(exit_code: Option<i32>, published: bool) -> bool {
+    published && exit_code == Some(EXIT_NEEDS_OWNER)
+}
+
+/// Publishing is opt-in each run, so a launch always starts with it off. Returns
+/// whether the saved preference has to be rewritten to match.
+fn reset_published_for_launch(cfg: &mut HostConfig) -> bool {
+    std::mem::take(&mut cfg.published)
+}
+
+fn build_info(state: &AppState, has_owner: Option<bool>) -> ServerInfo {
     // Snapshot the config and release its lock before taking any other, so this
     // never holds `config` while waiting on `child` (publish/respawn hold `child`
     // and would otherwise deadlock against it).
@@ -190,6 +227,7 @@ fn build_info(state: &AppState) -> ServerInfo {
         address: None,
         managed: state.managed,
         published,
+        lan_needs_owner: has_owner.map(|owned| !owned),
         lan_address,
         book_dir: Some(book_dir),
         agent_local_tcp,
@@ -554,7 +592,46 @@ fn handle_sidecar_terminated(
     for line in &stderr_tail {
         eprintln!("[sidecar]   {line}");
     }
+    if turn_off_refused_publish(app, &state, generation, exit_code) {
+        return;
+    }
     handle_sidecar_failure(app, generation, exit_code, stderr_tail);
+}
+
+/// The server won't bind the network for a library without an owner. Retrying the
+/// same start would only be refused again and leave the library closed, so turn
+/// network access off, remember that, and start normally. The settings screen says
+/// why (`ServerInfo::lan_needs_owner`). Returns whether it took over this exit.
+fn turn_off_refused_publish(
+    app: &AppHandle,
+    state: &AppState,
+    generation: u64,
+    exit_code: Option<i32>,
+) -> bool {
+    let current = state
+        .supervision
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation();
+    if current != generation {
+        return false; // a deliberate restart already replaced this process
+    }
+    {
+        let mut cfg = state
+            .config
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !refused_for_no_owner(exit_code, cfg.published) {
+            return false;
+        }
+        cfg.published = false;
+        save_config(&state.config_path, &cfg);
+    }
+    eprintln!("[sidecar] network access needs a library with an owner; starting with it off");
+    if let Err(error) = respawn(app, state) {
+        eprintln!("[sidecar] restart without network access failed: {error}");
+    }
+    true
 }
 
 fn handle_sidecar_failure(
@@ -711,8 +788,9 @@ fn emit_sidecar_state(app: &AppHandle, payload: SidecarStatePayload) {
 }
 
 #[tauri::command]
-fn server_info(state: State<AppState>) -> ServerInfo {
-    build_info(&state)
+async fn server_info(state: State<'_, AppState>) -> Result<ServerInfo, String> {
+    let has_owner = library_has_owner(&state).await;
+    Ok(build_info(&state, has_owner))
 }
 
 /// Query the same stable payload emitted through the `sidecar-state` event.
@@ -740,11 +818,13 @@ fn restart_sidecar(app: AppHandle, state: State<AppState>) -> Result<SidecarStat
 /// socket-only. The LAN bind is TOKENLESS by owner decision (STAB-7) — publishing
 /// always serves the UI, and the ONLY gate on it is `guestAccess` (write/read/off).
 /// The local UI uses IPC throughout, so there is no data hand-off and no client
-/// switch — only the LAN listener changes.
+/// switch — only the LAN listener changes. A library without an owner is left as it
+/// is: the server would refuse that start, so ask before restarting anything.
 #[tauri::command]
-fn publish_server(app: AppHandle, state: State<AppState>, enabled: bool) -> Result<ServerInfo, String> {
-    if !state.managed {
-        return Ok(build_info(&state));
+async fn publish_server(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<ServerInfo, String> {
+    let has_owner = library_has_owner(&state).await;
+    if !state.managed || !may_set_published(enabled, has_owner) {
+        return Ok(build_info(&state, has_owner));
     }
     {
         let mut cfg = state.config.lock().unwrap();
@@ -752,7 +832,7 @@ fn publish_server(app: AppHandle, state: State<AppState>, enabled: bool) -> Resu
         save_config(&state.config_path, &cfg);
     }
     respawn(&app, &state)?;
-    Ok(build_info(&state))
+    Ok(build_info(&state, has_owner))
 }
 
 /// Bind (or unbind) the loopback TCP listener (`127.0.0.1:4319`) for an
@@ -764,18 +844,18 @@ fn publish_server(app: AppHandle, state: State<AppState>, enabled: bool) -> Resu
 #[tauri::command]
 fn set_agent_local_tcp(app: AppHandle, state: State<AppState>, enabled: bool) -> Result<ServerInfo, String> {
     if !state.managed {
-        return Ok(build_info(&state));
+        return Ok(build_info(&state, None));
     }
     {
         let mut cfg = state.config.lock().unwrap();
         if cfg.agent_local_tcp == enabled {
-            return Ok(build_info(&state)); // no change — don't churn the sidecar
+            return Ok(build_info(&state, None)); // no change — don't churn the sidecar
         }
         cfg.agent_local_tcp = enabled;
         save_config(&state.config_path, &cfg);
     }
     respawn(&app, &state)?;
-    Ok(build_info(&state))
+    Ok(build_info(&state, None))
 }
 
 /// Open a native folder picker for the book-mirror directory. Persists the choice
@@ -799,7 +879,7 @@ async fn choose_book_dir(app: AppHandle, state: State<'_, AppState>) -> Result<S
             }
         }
     }
-    Ok(build_info(&state))
+    Ok(build_info(&state, None))
 }
 
 /// Reveal the book-mirror folder in the OS file manager (Finder/Explorer).
@@ -1164,7 +1244,9 @@ fn main() {
             // never auto-resumes across a relaunch — the LAN bind is opt-in each run.
             let socket_path = Path::new(&data_dir).join("openbook.sock").to_string_lossy().to_string();
             let local_port: u16 = 4319;
-            config.published = false;
+            if reset_published_for_launch(&mut config) {
+                save_config(&config_path, &config);
+            }
             let managed = !cfg!(debug_assertions);
             // Per-run local-owner secret (the loopback-owner hatch): shared with the
             // sidecar via env and stamped on webview-originated IPC requests only.
@@ -1760,6 +1842,49 @@ mod nav_guard_tests {
         assert!(!rate_limit_allows(1_000, 1_000 + OPEN_EXTERNAL_MIN_GAP_MS - 1));
         assert!(!rate_limit_allows(1_000, 1_000)); // same instant
         assert!(!rate_limit_allows(5_000, 1_000)); // clock went backwards → saturating_sub → 0
+    }
+}
+
+#[cfg(test)]
+mod publish_owner_tests {
+    use super::{
+        may_set_published, refused_for_no_owner, reset_published_for_launch, HostConfig,
+        EXIT_NEEDS_OWNER,
+    };
+
+    #[test]
+    fn network_access_turns_on_only_for_a_library_known_to_have_an_owner() {
+        assert!(may_set_published(true, Some(true)));
+        assert!(!may_set_published(true, Some(false)));
+        assert!(!may_set_published(true, None));
+    }
+
+    #[test]
+    fn network_access_can_always_be_turned_off() {
+        for has_owner in [Some(true), Some(false), None] {
+            assert!(may_set_published(false, has_owner));
+        }
+    }
+
+    #[test]
+    fn only_the_owner_refusal_of_a_published_start_turns_network_access_off() {
+        assert!(refused_for_no_owner(Some(EXIT_NEEDS_OWNER), true));
+        assert!(!refused_for_no_owner(Some(EXIT_NEEDS_OWNER), false));
+        assert!(!refused_for_no_owner(Some(1), true));
+        assert!(!refused_for_no_owner(None, true));
+    }
+
+    #[test]
+    fn a_saved_published_setting_starts_off_and_keeps_the_rest() {
+        let mut cfg: HostConfig = serde_json::from_str(
+            r#"{"published":true,"bookDir":"/tmp/books","agentLocalTcp":true}"#,
+        )
+        .unwrap();
+        assert!(reset_published_for_launch(&mut cfg));
+        assert!(!cfg.published);
+        assert_eq!(cfg.book_dir, "/tmp/books");
+        assert!(cfg.agent_local_tcp);
+        assert!(!reset_published_for_launch(&mut cfg));
     }
 }
 

@@ -650,6 +650,12 @@ export interface ServerInfo {
    * only gate is the library's guest-access setting (write/read/off). Off by default.
    */
   published?: boolean;
+  /**
+   * Whether the local library still needs an owner before it can be published on
+   * the LAN. The host asks its own server, so this is about the library that would
+   * be published, whichever library is open. Null or absent when unknown.
+   */
+  lanNeedsOwner?: boolean | null;
   /** The shareable LAN URL (`http://<ip>:<port>`) when published; else null. */
   lanAddress?: string | null;
   /** Folder the on-disk book mirror writes to (durable mode). */
@@ -680,7 +686,8 @@ export interface ServerControls {
   /** Publish (or unpublish) the server on the LAN — adds the `0.0.0.0` bind and
    *  serves the web UI there. Tokenless (STAB-7): the library's guest-access
    *  setting is the only gate. The local UI keeps using IPC; resolves the new
-   *  status. */
+   *  status. A library without an owner is not published: the status comes back
+   *  unchanged, with {@link ServerInfo.lanNeedsOwner} set. */
   publish?(enabled: boolean): Promise<ServerInfo>;
   /** Open a native folder picker to choose the book-mirror directory. Resolves
    *  the new status (with the chosen `bookDir`), or unchanged if cancelled. */

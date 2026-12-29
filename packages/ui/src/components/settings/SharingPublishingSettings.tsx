@@ -198,13 +198,24 @@ function LanPublishSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Publishing to the web gives the library its owner, so read the status again
+  // when that changes: the guard below must lift without reopening this screen.
+  const {status: webStatus} = useForwarding();
   useEffect(() => {
     if (!serverControls) return;
+    let cancelled = false;
     serverControls
       .info()
-      .then(setInfo)
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, [serverControls]);
+      .then((next) => {
+        if (!cancelled) setInfo(next);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [serverControls, webStatus]);
 
   const togglePublish = useCallback(
     async (enabled: boolean) => {
@@ -212,14 +223,17 @@ function LanPublishSection() {
       setBusy(true);
       setError(null);
       try {
-        setInfo(await serverControls.publish(enabled));
+        const next = await serverControls.publish(enabled);
+        setInfo(next);
+        // The host leaves it off when it can't tell whether there is an owner.
+        if (enabled && !next.published && !next.lanNeedsOwner) setError(t('connection.networkCheckFailed'));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [serverControls],
+    [serverControls, t],
   );
 
   const [copied, setCopied] = useState<string | null>(null);
@@ -241,6 +255,9 @@ function LanPublishSection() {
     ) : null;
   }
   if (!info.managed) return null;
+  // The server never opens a library without an owner to the network. Turning it
+  // off stays possible whatever the status says.
+  const needsOwner = info.lanNeedsOwner === true && !info.published;
 
   return (
     // Advanced/rare surface (SET2-8): the LAN listener is collapsed by default so
@@ -249,7 +266,7 @@ function LanPublishSection() {
       <SettingsToggle
         label={t('connection.publishToggle')}
         checked={info?.published === true}
-        disabled={busy}
+        disabled={busy || needsOwner}
         onCheckedChange={(v) => void togglePublish(v)}
       />
       {info?.published ? (
@@ -274,7 +291,11 @@ function LanPublishSection() {
           </SettingsField>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">{t('connection.notPublished')}</p>
+        <p className="text-xs text-muted-foreground">
+          {needsOwner
+            ? t('connection.networkNeedsOwner', {toggle: t('forwarding.toggle')})
+            : t('connection.notPublished')}
+        </p>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </SettingsAdvancedSection>

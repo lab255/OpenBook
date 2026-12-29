@@ -246,7 +246,37 @@ fn blocking_request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<ApiResponse, String> {
-    let mut stream = connect_retry(conn, 60).map_err(|e| format!("ipc connect failed: {e}"))?;
+    let stream = connect_retry(conn, 60).map_err(|e| format!("ipc connect failed: {e}"))?;
+    send_request(stream, conn, method, path, headers, body)
+}
+
+/// Whether the library behind `conn` has an owner, asked of the server itself.
+/// `None` when it can't be told: one connection attempt, no waiting for a server
+/// that is still starting.
+pub(crate) fn library_has_owner(conn: &ConnInfo) -> Option<bool> {
+    let stream = connect(conn).ok()?;
+    let response = send_request(stream, conn, "GET", "/api/instance", &[], None).ok()?;
+    parse_has_owner(response.status, &response.body)
+}
+
+fn parse_has_owner(status: u16, body: &str) -> Option<bool> {
+    if status != 200 {
+        return None;
+    }
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("claimed")?
+        .as_bool()
+}
+
+fn send_request(
+    mut stream: Box<dyn Stream>,
+    conn: &ConnInfo,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<ApiResponse, String> {
     let body = body.unwrap_or("");
     // The host owns the framing headers (Host/Connection/Content-Length); forward
     // everything else from the caller (per the bridge's header policy) and default
@@ -682,6 +712,16 @@ mod chunk_codec_tests {
     /// `tauriStreamFetch`'s `base64ToBytes` decodes it back. Prove the wire form
     /// round-trips EVERY byte value — including non-UTF-8 bytes a raw `Vec<u8>`
     /// would have survived — so the swap stays byte-exact.
+    #[test]
+    fn library_owner_is_known_only_from_a_clear_answer() {
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":true}"#), Some(true));
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":false}"#), Some(false));
+        assert_eq!(super::parse_has_owner(200, r#"{"guestAccess":"write"}"#), None);
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":"yes"}"#), None);
+        assert_eq!(super::parse_has_owner(200, "not json"), None);
+        assert_eq!(super::parse_has_owner(503, r#"{"claimed":true}"#), None);
+    }
+
     #[test]
     fn base64_chunk_roundtrip_is_byte_exact() {
         let original: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
