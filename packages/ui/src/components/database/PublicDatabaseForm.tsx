@@ -11,6 +11,7 @@ import {
 } from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import type {TKey} from '@/i18n';
+import {useClientViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 
@@ -337,6 +338,7 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
   capability,
 }) => {
   const {t, locale} = useTranslation();
+  const viewOnly = useClientViewOnly(client);
   useEffect(() => { document.title = t('database.options.form'); }, [locale, t]);
   const [descriptor, setDescriptor] = useState<DatabaseFormDescriptor | null>(null);
   const [surface, setSurface] = useState<SurfaceState>('loading');
@@ -390,7 +392,7 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
 
   const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
-    if (!descriptor || submitting || !descriptor.acceptingResponses) return;
+    if (!descriptor || submitting || viewOnly || !descriptor.acceptingResponses) return;
     const requiredErrors = initialRequiredErrors(descriptor.fields, values, files);
     if (requiredErrors.length > 0) {
       setErrors(requiredErrors);
@@ -497,7 +499,7 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
       {surface === 'error' && (
         <section className="mx-auto max-w-lg rounded-xl border border-border bg-card p-8 text-center shadow-sm" role="alert">
           <h1 className="text-xl font-semibold">{t('database.publicForm.unavailableTitle')}</h1>
-          <p className="mt-3 text-sm text-muted-foreground">{t('database.publicForm.unavailableDescription')}</p>
+          <p className="mt-3 text-sm text-muted-foreground">{t(viewOnly ? 'networkView.form' : 'database.publicForm.unavailableDescription')}</p>
         </section>
       )}
       {surface === 'exhausted' && (
@@ -549,14 +551,18 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
               />
             ))}
           </div>
-          {(errors.length > 0 || serverMessage) && (
+          {viewOnly ? (
+            <p className="mt-6 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground" role="status" data-form-view-only>{t('networkView.form')}</p>
+          ) : (errors.length > 0 || serverMessage) && (
             <div className="mt-6 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
               {serverMessage ? t(serverMessage) : t('database.formView.validationSummary')}
             </div>
           )}
-          <Button className="mt-7" type="submit" disabled={submitting}>
-            {submitting ? t('database.publicForm.submitting') : descriptor.submitLabel}
-          </Button>
+          {!viewOnly && (
+            <Button className="mt-7" type="submit" disabled={submitting}>
+              {submitting ? t('database.publicForm.submitting') : descriptor.submitLabel}
+            </Button>
+          )}
         </form>
       )}
     </main>

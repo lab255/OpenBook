@@ -8,7 +8,7 @@ import {HudProvider, I18nProvider, PlatformCapabilitiesProvider, useHud, type Pl
 
 const OWNER = 'https://account.example#ana';
 const web = {supported: true, enabled: false, status: 'idle', host: null as string | null, errorClass: null as string | null, siteVisibility: null as string | null, retryPending: false, ownedByOther: null as object | null, waitsFor: null as object | null, needsTurn: null as object | null};
-const account = {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'ana@example.com', subject: OWNER}]};
+const account = {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'sign-in server', email: 'ana@example.com', personName: 'Ana', subject: OWNER}]};
 const selectPage = vi.fn();
 vi.mock('@/providers', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/providers')>(),
@@ -30,16 +30,17 @@ const token = (t: Partial<AgentTokenMeta>): AgentTokenMeta => ({
 });
 const summaryOf = (s: Partial<AccessSummary> = {}): AccessSummary => ({
   ownerSubject: OWNER, guestAccess: 'read', defaultVisibility: 'members', trustedIssuers: [DEFAULT_ACCOUNT_URL],
-  emailAuthority: DEFAULT_ACCOUNT_URL, membersFollowLibrary: false, members: [], pageGrants: [], openPages: [], forms: [], ...s,
+  emailAuthority: DEFAULT_ACCOUNT_URL, membersFollowLibrary: false, members: [], pageGrants: [], openPages: [], closedPages: 0, forms: [], ...s,
   agents: {enabled: true, remote: false, edits: 'suggest', directPages: [], tokens: [], ...s.agents},
 });
 
 const you = {kind: 'user', subject: OWNER, issuer: '', name: 'Ana Ortiz', email: 'ana@example.com', verifiedVia: 'jws'};
+const LAN = 'http://192.168.1.50:4319';
 const desktop = (published: boolean | Error = false): PlatformCapabilities => ({
   serverControls: {
     info: vi.fn(async () => {
       if (published instanceof Error) throw published;
-      return {managed: true, running: true, address: null, published};
+      return {managed: true, running: true, address: null, published, lanAddress: published ? LAN : null};
     }),
     publish: async () => ({}),
   } as unknown as ServerControls,
@@ -74,7 +75,7 @@ const strip = () => screen.getAllByRole('status')[0].textContent;
 
 beforeEach(() => {
   Object.assign(web, {supported: true, enabled: false, status: 'idle', host: null, errorClass: null, siteVisibility: null, retryPending: false, ownedByOther: null, waitsFor: null, needsTurn: null});
-  Object.assign(account, {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'ana@example.com', subject: OWNER}]});
+  Object.assign(account, {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'sign-in server', email: 'ana@example.com', personName: 'Ana', subject: OWNER}]});
   localStorage.clear();
   selectPage.mockClear();
 });
@@ -132,7 +133,7 @@ describe('people', () => {
   it('doesn’t say that a suspended person can’t open what everyone can', async () => {
     await open(summaryOf({
       members: [member({email: 'gone@example.com', status: 'suspended'})],
-      openPages: [{page: page('Guide'), visibility: 'authenticated', listed: true}],
+      openPages: [{page: page('Guide'), visibility: 'authenticated', listed: true, rows: 0}],
     }));
     expect(row('gone@example.com')).toMatch(/SuspendedOnly what’s open to everyone$/);
   });
@@ -141,9 +142,9 @@ describe('people', () => {
     await open(summaryOf({
       members: Array.from({length: 12}, (_, i) => member({email: `p${i}@example.com`})),
       openPages: [
-        {page: page('Guide'), visibility: 'public', listed: true},
-        {page: page('Hidden'), visibility: 'public', listed: false},
-        {page: page('Staff'), visibility: 'authenticated', listed: true},
+        {page: page('Guide'), visibility: 'public', listed: true, rows: 0},
+        {page: page('Hidden'), visibility: 'public', listed: false, rows: 0},
+        {page: page('Staff'), visibility: 'authenticated', listed: true, rows: 0},
       ],
       forms: [{id: 'f', page: page('Sign-up'), kind: 'database', accepting: true}],
     }));
@@ -198,7 +199,7 @@ describe('people', () => {
   });
 
   it('says in the list of public pages who can comment on them', async () => {
-    await open(summaryOf({openPages: [{page: page('Guide'), visibility: 'public', listed: true}]}));
+    await open(summaryOf({openPages: [{page: page('Guide'), visibility: 'public', listed: true, rows: 0}]}));
     fireEvent.click(screen.getByRole('button', {name: 'Anyone with the link, 1 page: Can view'}));
     expect((await screen.findByRole('dialog', {description: 'Can comment once signed in'})).textContent).toContain('Guide');
   });
@@ -209,7 +210,7 @@ describe('people', () => {
   });
 
   describe('whose sign-ins count', () => {
-    const openPages = [{page: page('Guide'), visibility: 'authenticated' as const, listed: true}];
+    const openPages = [{page: page('Guide'), visibility: 'authenticated' as const, listed: true, rows: 0}];
 
     it('names no service while it is only OpenBook’s own', async () => {
       await open(summaryOf({openPages}));
@@ -291,7 +292,7 @@ describe('agents and apps', () => {
 describe('from where it can be opened', () => {
   const shared = summaryOf({
     members: [member({email: 'maya@example.com'}), member({email: 'jon@example.com'})],
-    openPages: [{page: page('Guide'), visibility: 'public', listed: true}, {page: page('Old', true), visibility: 'public', listed: true}],
+    openPages: [{page: page('Guide'), visibility: 'public', listed: true, rows: 0}, {page: page('Old', true), visibility: 'public', listed: true, rows: 0}],
     agents: {enabled: true, remote: true, edits: 'suggest', directPages: [], tokens: [token({}), token({name: 'Cloud', remote: true})]},
   });
   const online = () => Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', siteVisibility: 'published'});
@@ -321,7 +322,7 @@ describe('from where it can be opened', () => {
     expect(strip()).toContain('On the web: you, everyone signed in, 1 form, 2 people');
     cleanup();
     // Both kinds of page open for the same people, so they are named once.
-    await open({...shared, openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true}]});
+    await open({...shared, openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true, rows: 0}]});
     expect(strip()).toContain('On the web: you, everyone signed in, 2 people');
   });
 
@@ -342,7 +343,7 @@ describe('from where it can be opened', () => {
     account.connected = false;
     await open(shared, {platform: desktop(true)});
     expect(strip()).toContain('Sign in to your account again');
-    expect(strip()).toContain('Other devices on this network can connect too.');
+    expect(strip()).toContain('Anyone on this network can view 1 page.');
     cleanup();
     // While the app starts, the account isn't there yet either.
     Object.assign(web, {status: 'idle'});
@@ -363,20 +364,56 @@ describe('from where it can be opened', () => {
 
   it('stays private on this computer, and says what waits', async () => {
     await open(shared);
-    expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address or network access is on.`);
+    expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address is on. This network shows only the pages that anyone with the link can open.`);
     expect(row('Other devices on this network')).toMatch(/Off$/);
   });
 
-  it('names everyone who gets in from the network, apps included', async () => {
-    await open(shared, {platform: desktop(true)});
-    expect(strip()).toContain('On this network: you, 2 public links, 2 people, 2 appsThe web address is off.');
-    expect(row('Other devices on this network')).toContain('Everyone with access above, and every app');
-    expect(row('Claude Code')).toContain('Also on this network');
-    cleanup();
-    // Private pages open there too, for people with access: nothing has to be public.
-    await open(summaryOf({members: [member({email: 'maya@example.com'})]}), {platform: desktop(true)});
-    expect(row('Other devices on this network')).toContain('Everyone with access above can use the library here too.');
-    expect(document.body.textContent).not.toMatch(/Nothing to open|No sign-in/);
+  describe('from the network', () => {
+    const network = () => row(LAN);
+
+    it('opens public pages for viewing, and nothing for people and apps', async () => {
+      await open(shared, {platform: desktop(true)});
+      // Of the two public pages, one is in the trash and doesn't open.
+      expect(strip()).toBe(`Anyone on this network can view 1 pageThe web address is off. Works while OpenBook is open and this ${DEVICE} is awake.`);
+      expect(network()).toMatch(/View only: 1 page(?!s| and)/);
+      expect(row('Claude Code')).not.toContain('network');
+    });
+
+    it('says that an open library default opens every page there', async () => {
+      await open({...shared, defaultVisibility: 'public', closedPages: 2}, {platform: desktop(true)});
+      expect(strip()).toContain('Anyone on this network can view every page except 2');
+      expect(network()).toContain('View only: every page except 2');
+    });
+
+    it('counts the rows of a public database', async () => {
+      await open({...shared, openPages: [{page: page('CRM'), visibility: 'public', listed: true, rows: 40}]}, {platform: desktop(true)});
+      expect(strip()).toContain('Anyone on this network can view 1 page and 40 database rows');
+      expect(network()).toContain('View only: 1 page and 40 database rows');
+      expect(row('Anyone with the link')).toContain('1 page · 40 database rows');
+      fireEvent.click(screen.getByRole('button', {name: /^Anyone with the link, 1 page/}));
+      expect((await screen.findByRole('dialog')).textContent).toContain('40 database rows');
+    });
+
+    it.each<[string, Partial<AccessSummary>]>([
+      ['only people have access', {openPages: []}],
+      ['pages open only for people who sign in', {openPages: [{page: page('Guide'), visibility: 'authenticated', listed: true, rows: 0}], defaultVisibility: 'authenticated'}],
+      ['the only public page is in the trash', {openPages: [{page: page('Old', true), visibility: 'public', listed: true, rows: 0}]}],
+      ['guests are turned off', {guestAccess: 'off', defaultVisibility: 'public'}],
+    ])('opens nothing while %s', async (_, part) => {
+      await open({...shared, ...part}, {platform: desktop(true)});
+      expect(strip()).toContain('Open to this network, but no page opens there');
+      expect(network()).toContain('On, but no page is open to anyone with the link');
+    });
+
+    it('gives the address to copy', async () => {
+      const writeText = vi.fn(async () => {});
+      const clipboard = vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({writeText} as unknown as Clipboard);
+      await open(shared, {platform: desktop(true)});
+      fireEvent.click(screen.getByRole('button', {name: 'Copy'}));
+      await screen.findByRole('button', {name: 'Copied'});
+      expect(writeText).toHaveBeenCalledWith(LAN);
+      clipboard.mockRestore();
+    });
   });
 
   describe('when the network can’t be checked', () => {
@@ -387,7 +424,7 @@ describe('from where it can be opened', () => {
       ['the web address is online', online],
       ['the web address reconnects', () => Object.assign(web, {enabled: true, status: 'reconnecting', host: 'amber.example', retryPending: true})],
       ['the web address connects', () => Object.assign(web, {enabled: true, status: 'connecting'})],
-      ['another account is in use', () => Object.assign(account, {activeAccountId: 'b', accounts: [...account.accounts, {id: 'b', name: 'ana@work.example', subject: 'x#work'}]})],
+      ['another account is in use', () => Object.assign(account, {activeAccountId: 'b', accounts: [...account.accounts, {id: 'b', name: 'sign-in server', email: 'ana@work.example', personName: 'Ana', subject: 'x#work'}]})],
     ])('says so while %s, and never “only”', async (_, arrange) => {
       arrange();
       await open(shared, {platform: broken()});
@@ -401,7 +438,7 @@ describe('from where it can be opened', () => {
       await open(shared, {platform});
       vi.mocked(platform.serverControls!.info).mockResolvedValue({managed: true, running: true, address: null, published: true});
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
-      await waitFor(() => expect(strip()).toContain('On this network:'));
+      await waitFor(() => expect(strip()).toContain('Anyone on this network can view'));
       // An answer from before says nothing about now.
       vi.mocked(platform.serverControls!.info).mockRejectedValue(new Error('no answer'));
       comeBack();
@@ -416,17 +453,19 @@ describe('from where it can be opened', () => {
   });
 
   it('names the owner while another account is in use', async () => {
-    account.accounts.push({id: 'b', name: 'ana@work.example', subject: 'x#work'});
+    account.accounts.push({id: 'b', name: 'sign-in server', email: 'ana@work.example', personName: 'Ana', subject: 'x#work'});
     account.activeAccountId = 'b';
     await open(shared, {info: {you: {...you, subject: 'x#work'} as InstanceInfo['you']}});
     expect(strip()).toContain('This library belongs to ana@example.com');
     expect(strip()).toContain('Its web address stays with ana@example.com.');
+    expect(strip()).toContain('ana@work.example');
+    expect(document.body.textContent).not.toContain('sign-in server');
     expect(row('ana@example.com')).toContain('Owner');
     expect(row('ana@example.com')).not.toContain('You');
   });
 
   it.each([true, false])('doesn’t say the address is the owner’s while it is another account’s (owner known: %s)', async (known) => {
-    account.accounts = [{id: 'b', name: 'ana@work.example', subject: 'x#work'}, ...(known ? account.accounts : [])];
+    account.accounts = [{id: 'b', name: 'sign-in server', email: 'ana@work.example', personName: 'Ana', subject: 'x#work'}, ...(known ? account.accounts : [])];
     account.activeAccountId = 'b';
     Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', ownedByOther: {account: 'ana@work.example', id: 'b', pending: false}});
     await open(shared, {info: {you: {...you, subject: 'x#work'} as InstanceInfo['you']}});
@@ -480,8 +519,8 @@ describe('from where it can be opened', () => {
 describe('the line at the top', () => {
   const people = [member({email: 'maya@example.com'}), member({email: 'gone@example.com', status: 'suspended'})];
   const openPages = [
-    {page: page('Guide'), visibility: 'public' as const, listed: true}, {page: page('Old', true), visibility: 'public' as const, listed: true},
-    {page: page('Staff'), visibility: 'authenticated' as const, listed: true},
+    {page: page('Guide'), visibility: 'public' as const, listed: true, rows: 0}, {page: page('Old', true), visibility: 'public' as const, listed: true, rows: 0},
+    {page: page('Staff'), visibility: 'authenticated' as const, listed: true, rows: 0},
   ];
   const forms = [
     {id: 'a', page: page('Sign-up'), kind: 'database' as const, accepting: false}, {id: 'b', page: page('Poll'), kind: 'page' as const, accepting: true},

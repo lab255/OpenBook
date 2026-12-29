@@ -8,6 +8,7 @@ import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, 
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {copyText} from '@/lib/pageActions';
 import {useTranslation} from '@/providers';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {CommentThread} from './CommentThread';
 
@@ -54,6 +55,7 @@ export function SuggestionCard({
   onDeleteComment,
 }: SuggestionCardProps) {
   const {t} = useTranslation();
+  const viewOnly = useNetworkViewOnly();
   const [showThread, setShowThread] = useState(comments.length > 0);
   const open = s.status === 'open';
   const Chevron = showThread ? ChevronDown : ChevronRight;
@@ -109,7 +111,7 @@ export function SuggestionCard({
             </div>
           )}
 
-          {open && (
+          {open && !viewOnly && (
             <div className="flex items-center gap-2">
               <Button size="sm" data-suggestion-accept disabled={busy} onClick={() => void onAccept(s)}>
                 <Check className="size-3.5" />

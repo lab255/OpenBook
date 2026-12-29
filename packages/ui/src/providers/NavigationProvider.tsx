@@ -1,4 +1,4 @@
-import {hasPageLeaveGuard, confirmPageLeave} from '@/lib/pageDocActions';
+import {conflictedPageIds, hasPageLeaveGuard, confirmPageLeave} from '@/lib/pageDocActions';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
@@ -10,7 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {defaultDatabaseSchema, emptyPageSnapshot, type PageMeta} from '@book.dev/sdk';
+import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type PageMeta} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
@@ -832,8 +832,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const removed = [...prevTopLevelIds.current].filter((id) => !newIds.has(id));
       prevTopLevelIds.current = newIds;
       if (removed.length === 0) return;
-      removed.forEach(removeFavorite); // drop deleted pages from favourites
+      // A library that turned view only shows fewer pages. They aren't deleted, and one that
+      // holds the only copy of what was typed stays open.
+      const viewOnly = isNetworkViewOnly(client);
+      if (!viewOnly) removed.forEach(removeFavorite); // drop deleted pages from favourites
       const removedSet = new Set(removed);
+      if (viewOnly) conflictedPageIds().forEach((id) => removedSet.delete(id));
       update(w => W.reconcile(w, id => !removedSet.has(id), list[0]?.id ?? HOME_PAGE_ID));
     });
   }, [client, update]);

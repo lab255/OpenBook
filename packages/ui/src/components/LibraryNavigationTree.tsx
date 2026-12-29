@@ -8,6 +8,7 @@ import {IconButton} from '@/components/ui/icon-button';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
 import {LayoutTemplate, MoreHorizontal, Plus, Table2} from 'lucide-react';
 import {t} from '@/i18n';
@@ -51,6 +52,7 @@ export default function LibraryNavigationTree() {
   // Sidebar navigation always drives the primary (left) pane — the split pane
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
+  const editable = !useNetworkViewOnly();
   const {setHud} = useHud();
   const showTemplates = (event: React.MouseEvent<HTMLButtonElement>) => {
     templatesFocus.remember(event.currentTarget);
@@ -74,7 +76,7 @@ export default function LibraryNavigationTree() {
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
         <span className="text-xs font-medium text-muted-foreground">{t('nav.pages')}</span>
-        <div className="flex items-center gap-0.5">
+        {editable && <div className="flex items-center gap-0.5">
           <IconButton
             size="sm"
             className="ob-compact"
@@ -90,13 +92,15 @@ export default function LibraryNavigationTree() {
           <IconButton size="sm" className="ob-compact" onClick={() => void createPage()} aria-label={t('nav.newPage')} title={t('nav.newPage')}>
             <Plus className="h-4 w-4" />
           </IconButton>
-        </div>
+        </div>}
       </div>
       {loading ? (
         // Still listing pages (initial load, or a no-reload library switch): render
         // nothing rather than flash the empty-state starters over a library that
         // does have pages — the tree fills in the moment `listPages()` resolves.
         <div className="flex-1" />
+      ) : data.length === 0 && !editable ? (
+        <p className="px-3 py-2 text-sm text-muted-foreground">{t('networkView.noPages')}</p>
       ) : data.length === 0 ? (
         // A brand-new (or emptied-out) library: the empty tree would just be a
         // blank gap, so lead with the same starters Home offers — a plain new
@@ -138,14 +142,14 @@ export default function LibraryNavigationTree() {
           renderItemContextMenu={(item) => <PageMenuItems pageId={item.id} />}
           renderRowActions={(item, {openMenu}) => (
             <>
-              <IconButton
+              {editable && <IconButton
                 size="inline"
                 aria-label={t('menu.addSubpage')}
                 title={t('menu.addSubpage')}
                 onClick={() => void createSubpage(item.id, 'page').then(openPrimary)}
               >
                 <Plus className="h-3.5 w-3.5" />
-              </IconButton>
+              </IconButton>}
               <IconButton
                 size="inline"
                 aria-label={t('nav.more')}
@@ -156,7 +160,7 @@ export default function LibraryNavigationTree() {
               </IconButton>
             </>
           )}
-          onMove={onMove}
+          onMove={editable ? onMove : undefined}
         />
       )}
     </div>

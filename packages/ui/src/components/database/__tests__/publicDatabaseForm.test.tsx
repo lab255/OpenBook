@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {
   DatabaseFormRequestError,
+  HttpDataClient,
   type DataClient,
   type DatabaseFormDescriptor,
 } from '@book.dev/sdk';
@@ -155,6 +156,21 @@ describe('public database form surface', () => {
     expect(await screen.findByText('Form unavailable')).toBeTruthy();
     expect(screen.getByText('The form could not be loaded. Try again later.')).toBeTruthy();
     expect(document.querySelector('[data-public-form-not-found]')).toBeNull();
+  });
+
+  it('says where the form can be sent from instead of offering to send it, once the library is view only', async () => {
+    renderPublic(new HttpDataClient('http://mac.local:4319', undefined, {
+      fetchImpl: (async (url: string) => !url.endsWith('/submissions')
+        ? Response.json(descriptor)
+        : Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403})) as never,
+    }));
+    await screen.findByText('Public intake');
+    fireEvent.change(screen.getByRole('textbox', {name: 'Your name'}), {target: {value: 'Grace Hopper'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Send response'}));
+
+    expect((await screen.findByRole('status')).textContent).toBe('This form can only be sent from the library’s web address.');
+    expect(screen.queryByRole('button', {name: 'Send response'})).toBeNull();
+    expect(screen.getByRole<HTMLInputElement>('textbox', {name: 'Your name'}).value).toBe('Grace Hopper');
   });
 
   it('replaces the form with the exhausted surface after the response ceiling returns 429', async () => {

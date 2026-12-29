@@ -128,6 +128,7 @@ import {mountMcpHttp} from './mcpHttp';
 import {agentMayEditDirectly, authoredSubject, resolveAgentEditsForPage} from './agentWriteGate';
 import {mountUi} from './ui';
 import {hostAllowlistGuard} from './hostGuard';
+import {networkViewGuard} from './networkView';
 import {portKeyGuard} from './portKey';
 import {webAddress} from './webAddress';
 import {InviteResolutionError, resolveInvitee, type HandleResolver} from './invites';
@@ -863,6 +864,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // stream and other gate, so nothing on that port has a way round it (see portKey.ts).
   app.use('*', portKeyGuard(opts.localOwnerSecret));
 
+  // What other devices on the network reach is view only, and only the public pages (see
+  // networkView.ts). Ahead of every route and credential for the same reason.
+  app.use('*', networkViewGuard(opts.localOwnerSecret, async () => (await store.getInstanceConfig()).ownerSubject !== undefined));
+
   // While the library is off the web, nothing that came through its address is answered.
   // Ahead of the routes for the same reason (see webAddress.ts).
   const web = webAddress(store);
@@ -944,6 +949,13 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // With no identity provider configured the instance stays legacy: everyone is
   // an anonymous guest with full access.
   app.use('/api/*', async (c, next) => {
+    // A view-only listener signs nobody in: everyone it lets through is a guest.
+    if (c.get('viewOnly')) {
+      const guest = guestPrincipal();
+      c.set('principal', guest);
+      const gate = opts.identity ? guestGate(guest, (await opts.identity.policy()).guestAccess, c.req.method) : null;
+      return gate ? c.json({error: gate.error}, gate.status) : next();
+    }
     // Login/renewal entry routes must remain reachable when guest access is `off`.
     // Each route performs its own OAuth-state or signed-assertion authentication.
     if (isAbleOidcPublicRequest(c.req.method, c.req.path) && !bearerAgentToken(c)) {
@@ -2185,7 +2197,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const showIdentity = isAuthenticatedPrincipal(c) || config.ownerSubject === undefined;
     const info: InstanceInfo = {
       writeContract: 1,
-      guestAccess: config.guestAccess,
+      // Where only viewing is possible, a client must not offer guests more than that.
+      guestAccess: c.get('viewOnly') && config.guestAccess === 'write' ? 'read' : config.guestAccess,
+      ...(c.get('viewOnly') && {networkViewOnly: true as const}),
       // The instance-wide agent-edits mode (AGED-1) — so a client can render the
       // policy and resolve a page's `inherit` without a second probe.
       agentEdits: config.agentEdits,

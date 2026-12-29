@@ -821,6 +821,7 @@ export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './
 export type {TrashPurgeResult} from './pageTrash.js';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash.js';
 export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js';
+export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView, onNetworkViewRefusal} from './networkView.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';

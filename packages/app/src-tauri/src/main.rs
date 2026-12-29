@@ -25,7 +25,6 @@
 
 mod ipc;
 mod quit;
-#[cfg(target_os = "macos")]
 mod sidecar_env;
 mod sidecar_supervision;
 #[cfg(target_os = "macos")]
@@ -65,7 +64,7 @@ const KEYCHAIN_SERVICE: &str = "pub.book.openbook";
 #[serde(rename_all = "camelCase", default)]
 struct HostConfig {
     /// Publish on the LAN (also bind `0.0.0.0` + serve the web UI). Off by default.
-    /// The LAN bind is tokenless — `guestAccess` is the only gate (STAB-7).
+    /// Other devices can only view the public pages there (`--network-view-only`).
     published: bool,
     /// Folder the on-disk book mirror writes to (defaults to ~/Documents/OpenBook).
     book_dir: String,
@@ -231,11 +230,12 @@ fn build_info(state: &AppState) -> ServerInfo {
 
 /// The TCP-bind CLI args for the sidecar. Pure + unit-tested (STAB-5).
 ///
-/// - `published` → bind `0.0.0.0:4319` for the LAN. NO `--access-token`: a LAN
-///   publish is TOKENLESS by owner decision (STAB-7). Publishing always serves the
-///   web UI, and a shared-secret gate runs BEFORE `guestAccess` — so a token would
-///   401 every `/api` call the served (tokenless) shell makes, leaving an empty
-///   page. The ONLY gate on the published bind is `guestAccess` (write/read/off).
+/// - `published` → bind `0.0.0.0:4319` for the LAN, with `--network-view-only`: other
+///   devices can view what anyone with the link can open, and nothing else. Requests
+///   from this computer that carry a key still work there, so agents keep going. NO
+///   `--access-token`: a LAN publish is TOKENLESS by owner decision (STAB-7).
+///   Publishing always serves the web UI, and a shared-secret gate runs first, so a
+///   token would 401 every `/api` call the served shell makes, leaving an empty page.
 /// - else `agent_local_tcp` → bind LOOPBACK `127.0.0.1:4319` only, so an
 ///   out-of-process local MCP/agent connector can reach this exact library. NO
 ///   access token; `--tcp-key-required` makes every request on it need an agent
@@ -256,6 +256,8 @@ fn tcp_bind_args(published: bool, agent_local_tcp: bool) -> Vec<String> {
         args.push("0.0.0.0".into());
         args.push("--port".into());
         args.push(DEFAULT_PORT.into());
+        // Other devices only view, and only the public pages.
+        args.push("--network-view-only".into());
     } else if agent_local_tcp {
         args.push("--host".into());
         args.push("127.0.0.1".into());
@@ -284,7 +286,7 @@ fn resolve_ui_dir(app: &AppHandle) -> Option<String> {
 
 /// Spawn the server sidecar from the current config. It always listens on the
 /// Unix socket (the portless IPC transport); when published it *also* binds
-/// `0.0.0.0` for LAN access (tokenless — `guestAccess` is the only gate, STAB-7),
+/// `0.0.0.0` for LAN access (tokenless and view only, see `tcp_bind_args`),
 /// and when the local-MCP/agent toggle is on it *also* binds loopback `127.0.0.1`
 /// for the connector (STAB-5).
 fn spawn_sidecar(
@@ -330,14 +332,7 @@ fn spawn_sidecar(
         .sidecar("openbook-server")
         .map_err(|e| format!("failed to locate server sidecar: {e}"))?
         .args(args)
-        // The ONLY thing that arms the sidecar's parent-death watch (stdin-EOF +
-        // ppid poll → graceful shutdown). It must be an explicit host signal: a
-        // headless/e2e/docker run with `--data-dir` over a /dev/null stdin is
-        // otherwise indistinguishable from a sidecar and would self-terminate.
-        .env("OPENBOOK_SIDECAR", "1")
-        // The loopback-owner hatch: the sidecar trusts requests stamped with this
-        // secret of this start (see `AppState::supervision`) as the machine owner.
-        .env("OPENBOOK_LOCAL_OWNER_SECRET", local_secret);
+        .envs(sidecar_env::for_server(local_secret));
 
     // Finder supplies a minimal PATH. Preserve inherited precedence and let
     // Homebrew tools serve as fallback after the server's overrides/managed tools.
@@ -1934,10 +1929,10 @@ mod tcp_bind_tests {
     fn published_binds_lan_tokenless_and_wins_over_mcp() {
         // Published binds 0.0.0.0 and it WINS over the MCP toggle (0.0.0.0:4319
         // already covers loopback — no double-bind). The LAN bind is TOKENLESS by
-        // owner decision (STAB-7): `guestAccess` is the only gate, and a token would
-        // 401 every /api call the served (tokenless) UI shell makes.
+        // owner decision (STAB-7): a token would 401 every /api call the served
+        // (tokenless) UI shell makes. The server lets other devices only view.
         let args = tcp_bind_args(true, true);
-        assert_eq!(args, vec!["--host", "0.0.0.0", "--port", "4319"]);
+        assert_eq!(args, vec!["--host", "0.0.0.0", "--port", "4319", "--network-view-only"]);
         assert!(!args.iter().any(|a| a == "--access-token"));
     }
 
@@ -1945,9 +1940,9 @@ mod tcp_bind_tests {
     fn published_never_passes_an_access_token() {
         // Regression guard for the tokenless posture: a plain publish (no MCP) binds
         // the LAN and passes NO `--access-token`, so the served shell's /api calls
-        // clear the gate and only `guestAccess` decides.
+        // clear the gate, and never opens it without `--network-view-only`.
         let args = tcp_bind_args(true, false);
-        assert_eq!(args, vec!["--host", "0.0.0.0", "--port", "4319"]);
+        assert_eq!(args, vec!["--host", "0.0.0.0", "--port", "4319", "--network-view-only"]);
         assert!(!args.iter().any(|a| a == "--access-token"));
     }
 }

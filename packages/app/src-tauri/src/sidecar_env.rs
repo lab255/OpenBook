@@ -1,7 +1,30 @@
+use std::collections::HashMap;
+#[cfg(target_os = "macos")]
 use std::ffi::{OsStr, OsString};
+
+/// What the app tells every server it starts, besides its arguments.
+pub fn for_server(local_secret: &str) -> HashMap<String, String> {
+    [
+        // The ONLY thing that arms the sidecar's parent-death watch (stdin-EOF +
+        // ppid poll → graceful shutdown). It must be an explicit host signal: a
+        // headless/e2e/docker run with `--data-dir` over a /dev/null stdin is
+        // otherwise indistinguishable from a sidecar and would self-terminate.
+        ("OPENBOOK_SIDECAR", "1"),
+        // The loopback-owner hatch: the sidecar trusts requests stamped with this
+        // secret of this start (see `AppState::supervision`) as the machine owner.
+        ("OPENBOOK_LOCAL_OWNER_SECRET", local_secret),
+        // The server also takes its address from here, and it inherits the app's
+        // environment. Only the app's own switches decide where it listens, and the
+        // shell plugin can't unset a variable. The server ignores an empty one.
+        ("OPENBOOK_BIND", ""),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .into()
+}
 
 /// Append Homebrew locations without changing inherited entries or their order.
 /// Keep OS strings so a non-UTF-8 directory does not discard the original PATH.
+#[cfg(target_os = "macos")]
 pub fn macos_path(inherited: Option<&OsStr>) -> OsString {
     let inherited = inherited.unwrap_or_default();
     let entries: Vec<_> = std::env::split_paths(inherited).collect();
@@ -21,6 +44,19 @@ pub fn macos_path(inherited: Option<&OsStr>) -> OsString {
 }
 
 #[cfg(test)]
+mod server_tests {
+    use super::for_server;
+
+    #[test]
+    fn an_inherited_address_never_reaches_the_server() {
+        let env = for_server("secret");
+        assert_eq!(env["OPENBOOK_BIND"], "");
+        assert_eq!(env["OPENBOOK_SIDECAR"], "1");
+        assert_eq!(env["OPENBOOK_LOCAL_OWNER_SECRET"], "secret");
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;

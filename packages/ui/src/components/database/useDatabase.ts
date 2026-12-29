@@ -9,6 +9,7 @@ import {
   FORM_SUBMISSION_PROPERTY_ID,
   FormulaError,
   isDatabaseViewType,
+  isNetworkViewOnly,
   relationSides,
   removeProperty,
   rowValue,
@@ -39,6 +40,7 @@ import {useSchemaSaveStatus} from './useSchemaSaveStatus';
 import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type ColumnInsertion} from './saveDatabaseSchema';
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
+import {keepUnsavedCell} from './unsavedCells';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -740,9 +742,28 @@ export function useDatabase(
         // instead of letting the rejection bubble up as an unhandled crash.
         setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: prevName} : r)));
         setPageHint(rowId, prevName ?? '');
+        if (isNetworkViewOnly(client)) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, next);
       }
     },
     [client, database, setPageHint],
+  );
+
+  // Save values already shown in a row. A library that can only be viewed refuses them: the row
+  // goes back to what it has, and the cells keep what was put in. `false` if so.
+  const saveValues = useCallback(
+    async (rowId: string, properties: Record<string, unknown>, before: Record<string, unknown>, changed: string[]): Promise<boolean> => {
+      try {
+        await client.updateRow(database!.id, rowId, {properties});
+        return true;
+      } catch (error) {
+        if (!isNetworkViewOnly(client)) throw error;
+        const had = Object.fromEntries(changed.map((id) => [id, before[id]]));
+        setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
+        for (const id of changed) keepUnsavedCell(client, rowId, id, before[id], properties[id]);
+        return false;
+      }
+    },
+    [client, database],
   );
 
   const setRowProperty = useCallback(
@@ -754,7 +775,7 @@ export function useDatabase(
       // Optimistic: reflect the edit immediately, the stream confirms it.
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      await client.updateRow(database.id, rowId, {properties});
+      if (!(await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]))) return;
 
       // Two-way dependency: mirror the change onto the related rows' inverse column.
       const prop = database.schema.properties.find((p) => p.id === propertyId);
@@ -800,7 +821,7 @@ export function useDatabase(
         }
       }
     },
-    [client, database],
+    [client, database, saveValues],
   );
 
   // Several properties of one row in a single optimistic update + PATCH.
@@ -815,9 +836,9 @@ export function useDatabase(
       const properties = {...(row?.properties ?? {}), ...patch};
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      await client.updateRow(database.id, rowId, {properties});
+      await saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch));
     },
-    [client, database],
+    [database, saveValues],
   );
 
   const reorderRows = useCallback(

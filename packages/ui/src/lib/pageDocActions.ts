@@ -16,10 +16,10 @@ export type ExportKind =
   | 'plugin';
 
 export interface PageDocActions {
-  /** Recovery is registered only while this live document has a save conflict. */
+  /** Registered only while this live document holds changes that can't be saved as they are. */
   conflict?: {
     exportLocal(): Promise<void>;
-    reload(): Promise<void>;
+    reload?(): Promise<void>;
     confirmLeave(): Promise<boolean>;
   };
   /** Which export formats this document offers (order = menu order). */

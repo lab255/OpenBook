@@ -33,6 +33,7 @@ import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/
 import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -198,6 +199,9 @@ export function PageMenuItems({
   // the Share item then shows disabled-with-hint rather than vanishing.
   const sharing = useSharingCapability();
 
+  // Over the network the library can only be viewed: what changes it isn't offered.
+  const editable = !useNetworkViewOnly();
+
   const id = pageId ?? null;
   const isHome = id === HOME_PAGE_ID;
   // Present/full-width apply to editable document pages, not to database hosts.
@@ -261,7 +265,7 @@ export function PageMenuItems({
   // Share/Publish (PUB-DISC): kept visible even when the server doesn't support
   // sharing — disabled with a hint, rather than the cluster icon's vanish. Opens the
   // modal Share dialog via its imperative store.
-  const shareItem = (
+  const shareItem = editable && (
     <C.Item
       disabled={!pageScoped || sharing.supported === false}
       title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
@@ -310,7 +314,7 @@ export function PageMenuItems({
         </>
       )}
       {!folded && favoriteItem}
-      <C.Item disabled={!pageScoped} onSelectAfterClose={onRename}>
+      {editable && <><C.Item disabled={!pageScoped} onSelectAfterClose={onRename}>
         <Pencil className="mr-2 h-4 w-4" />
         {t('menu.rename')}
       </C.Item>
@@ -321,7 +325,7 @@ export function PageMenuItems({
       <C.Item disabled={!pageScoped} onSelectAfterClose={() => id && requestMovePage(id)}>
         <CornerUpRight className="mr-2 h-4 w-4" />
         {t('menu.moveTo')}
-      </C.Item>
+      </C.Item></>}
       {/* Copy link (COPYLINK-AUDIT): on the compact `row` surface (sidebar /
           favorites / tree), the sole way to copy a link to a page you're NOT
           looking at. The `page` surface renders alongside the actions cluster,
@@ -364,18 +368,18 @@ export function PageMenuItems({
         </C.Item>
       )}
 
-      <C.Separator />
-      <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
-        <FilePlus2 className="mr-2 h-4 w-4" />
-        {t('menu.addSubpage')}
-      </C.Item>
-      <C.Item
-        disabled={!id}
-        onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
-      >
-        <Table2 className="mr-2 h-4 w-4" />
-        {t('menu.addDatabase')}
-      </C.Item>
+      {editable && <><C.Separator />
+        <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
+          <FilePlus2 className="mr-2 h-4 w-4" />
+          {t('menu.addSubpage')}
+        </C.Item>
+        <C.Item
+          disabled={!id}
+          onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
+        >
+          <Table2 className="mr-2 h-4 w-4" />
+          {t('menu.addDatabase')}
+        </C.Item></>}
 
       {isPage && (
         <>
@@ -394,7 +398,7 @@ export function PageMenuItems({
             {t('menu.fullWidth')}
             <C.Shortcut combo={SHORTCUTS.toggleFullWidth} />
           </C.CheckboxItem>
-          <C.Item
+          {editable && <C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -404,12 +408,12 @@ export function PageMenuItems({
           >
             <Palette className="mr-2 h-4 w-4" />
             {t('command.customisePage')}
-          </C.Item>
+          </C.Item>}
           <C.Item disabled={!pageScoped} onSelect={() => openInSplit(FLOW_PANE_ID)}>
             <GitFork className="mr-2 h-4 w-4" />
             {t('flow.open')}
           </C.Item>
-          <C.Item
+          {editable && <><C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -430,7 +434,7 @@ export function PageMenuItems({
           >
             <History className="mr-2 h-4 w-4" />
             {t('command.versionHistory')}
-          </C.Item>
+          </C.Item></>}
 
           {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
           {canPresent && !folded && <PageMenuListRow list="present" pageId={id} menu={menu} />}
@@ -438,15 +442,15 @@ export function PageMenuItems({
         </>
       )}
 
-      <C.Separator />
-      <C.Item
-        disabled={!pageScoped}
-        {...(preferences.general.confirmOnTrash ? {onSelectAfterClose: onDelete} : {onSelect: onDelete})}
-        className={MENU_DESTRUCTIVE_CLASS}
-      >
-        <Trash2 className="mr-2 h-4 w-4" />
-        {t('menu.moveToTrash')}
-      </C.Item>
+      {editable && <><C.Separator />
+        <C.Item
+          disabled={!pageScoped}
+          {...(preferences.general.confirmOnTrash ? {onSelectAfterClose: onDelete} : {onSelect: onDelete})}
+          className={MENU_DESTRUCTIVE_CLASS}
+        >
+          <Trash2 className="mr-2 h-4 w-4" />
+          {t('menu.moveToTrash')}
+        </C.Item></>}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {XMarkIcon} from '@heroicons/react/24/outline';
 import {Button} from '@/components/ui/button';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {useAccount, useHud, usePlatformCapabilities, useTheme, useTranslation} from '@/providers';
 
 /** Persisted so a dismissal sticks across reloads (and never nags again). */
@@ -20,6 +21,7 @@ export default function OnboardingNudge() {
   const {t} = useTranslation();
   const {connected, accounts} = useAccount();
   const {servedSameOrigin} = usePlatformCapabilities();
+  const viewOnly = useNetworkViewOnly();
   const {setHud} = useHud();
   const {appearance} = useTheme();
   // Hidden until we've read storage on the client, so the server-rendered HTML
@@ -39,7 +41,7 @@ export default function OnboardingNudge() {
   // Never on the sidecar-served LAN UI (STAB-9): its CTA opens a sign-in that
   // can't complete over a plain-LAN origin (insecure context → identity JWS
   // won't bind), so the whole upsell is a dead end for a network guest.
-  if (dismissed || connected || accounts.length > 0 || servedSameOrigin) return null;
+  if (dismissed || connected || accounts.length > 0 || servedSameOrigin || viewOnly) return null;
 
   const dismiss = (): void => {
     setDismissed(true);

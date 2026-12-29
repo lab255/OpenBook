@@ -27,8 +27,9 @@ function everything(guestAccess: AccessSummary['guestAccess'], defaultVisibility
       ...person, pageId: `g${i}-${level}-${trashed}`, issuer: 'iss', level, invitedBy: null, createdAt: '', page: page(`g${i}-${level}-${trashed}`, trashed),
     })))),
     openPages: (['public', 'authenticated'] as const).flatMap((visibility) => [true, false].flatMap((listed) => [true, false].map((trashed) => ({
-      page: page(`o-${visibility}-${listed}-${trashed}`, trashed), visibility, listed,
+      page: page(`o-${visibility}-${listed}-${trashed}`, trashed), visibility, listed, rows: 0,
     })))),
+    closedPages: 0,
     forms: (['database', 'page'] as const).flatMap((kind) => [true, false].map((accepting) => ({
       id: 'form', page: page(`f-${kind}-${accepting}`), kind, accepting,
     }))),

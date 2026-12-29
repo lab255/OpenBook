@@ -223,6 +223,8 @@ export interface InstanceInfo {
   /** Optimistic-concurrency token; absent only when reading from a legacy server. */
   rev?: EntityRev;
   guestAccess: GuestAccess;
+  /** The library was reached over the local network, where it can only be viewed. */
+  networkViewOnly?: true;
   /**
    * The instance-wide agent-edits mode (AGED-1) — see {@link InstanceConfig.agentEdits}.
    * Read-only here; a client changes it via `PUT /api/instance` (owner only). Exposed

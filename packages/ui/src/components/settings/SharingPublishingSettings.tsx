@@ -1,7 +1,8 @@
 import {cn} from '@/lib/utils';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useState} from 'react';
-import type {ServerControls, ServerInfo} from '@book.dev/sdk';
+import {followWrites, type AccessSummary, type ServerControls, type ServerInfo} from '@book.dev/sdk';
+import {useData} from '@/data';
 import {useAccount, useForwarding, useHud, usePlatformCapabilities, useTranslation, type ForwardingStatus} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {
@@ -16,6 +17,7 @@ import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
+import {isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
 
 /**
@@ -24,7 +26,7 @@ import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
  *   • Publish to the web (`✦.book.cloud` forwarding, desktop),
  *   • Default access (the library guest gate),
  *   • People (the member roster: invite, roles, status),
- *   • Advanced — local network (the LAN listener; tokenless, guest-gated).
+ *   • This network (the LAN listener; view only, public pages).
  * Server *plumbing* (which server, remote URL, tokens) lives in the Libraries &
  * servers screen (SET2-1 folded the old Connection tab in there) — splitting
  * policy from plumbing is the point (IA review, 2026-07).
@@ -188,17 +190,56 @@ export function ForwardingSection() {
   );
 }
 
+/** Writes that change who can open what. */
+const CHANGES_ACCESS = /^\/api\/(?:instance$|pages(?:\/|$)|databases(?:\/|$))/;
+
 /**
- * Publish the desktop's local server on the LAN — a network listener that also
- * serves the web UI. Tokenless (STAB-7): the library's Default access (guest) gate
- * is the only thing standing between a reachable browser and the library. Distinct
- * from forwarding: this exposes the server on the local network directly, no relay.
+ * Who has access to this computer's library, or null while that is unknown: it may not be the
+ * open one. Read again when it changes on this screen, or while another window was in front.
  */
+function useOwnAccess(webStatus: ForwardingStatus): AccessSummary | null {
+  const client = useData();
+  const [summary, setSummary] = useState<AccessSummary | null>(null);
+  useEffect(() => {
+    if (!isThisComputersLibrary(client)) {
+      setSummary(null);
+      return;
+    }
+    let live = true;
+    let reads = 0;
+    const read = () => {
+      const own = ++reads;
+      client.getAccessSummary().then(
+        (next) => { if (live && own === reads) setSummary(next); },
+        // Better the general rule than numbers that may be wrong by now.
+        () => { if (live && own === reads) setSummary(null); },
+      );
+    };
+    read();
+    const unfollow = followWrites(({path, done}) => {
+      if (CHANGES_ACCESS.test(path)) void done.then((saved) => { if (live && saved) read(); });
+    });
+    window.addEventListener('focus', read);
+    return () => {
+      live = false;
+      unfollow();
+      window.removeEventListener('focus', read);
+    };
+  }, [client, webStatus]);
+  return summary;
+}
+
 /** Whether the local library has no owner yet; null when that can't be told. */
 async function askOwnerMissing(controls: ServerControls | undefined): Promise<boolean | null> {
   return (await controls?.lanNeedsOwner?.().catch(() => null)) ?? null;
 }
 
+/**
+ * Publish the desktop's local server on the LAN: a network listener that also
+ * serves the web UI (STAB-7). Other devices can view what anyone with the link can
+ * open, and nothing else; the server refuses the rest (its `networkView.ts`). Distinct
+ * from forwarding: this exposes the server on the local network directly, no relay.
+ */
 function LanPublishSection() {
   const {serverControls} = usePlatformCapabilities();
   const {t} = useTranslation();
@@ -222,7 +263,8 @@ function LanPublishSection() {
   // it one, so ask again when that changes: the guard below must lift without reopening
   // this screen.
   const [ownerMissing, setOwnerMissing] = useState<boolean | null>(null);
-  const {status: webStatus} = useForwarding();
+  const {enabled: webOn, status: webStatus, siteVisibility} = useForwarding();
+  const summary = useOwnAccess(webStatus);
   useEffect(() => {
     let cancelled = false;
     void askOwnerMissing(serverControls).then((missing) => {
@@ -279,6 +321,17 @@ function LanPublishSection() {
   // off stays possible whatever the status says.
   const needsOwner = ownerMissing === true && !info.published;
 
+  // Say what the switch does before it is turned on, for this library where its access is known.
+  const audience = summary && networkAudience(summary);
+  const opens = !audience || !opensNothing(audience);
+  const webSignsIn = webOn && siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
+  const consequence = !opens ? t('networkView.nothing') : [
+    t(info.published ? 'networkView.opens' : 'networkView.willOpen', {pages: audience ? networkPages(t, audience) : t('networkView.linkPages')}),
+    audience?.every && (summary?.guestAccess === 'write'
+      ? t('networkView.becauseEdit', {level: t('sharing.accessEdit')})
+      : t('networkView.because', {level: t('sharing.accessView')})),
+  ].filter(Boolean).join(' ');
+
   return (
     // Advanced/rare surface (SET2-8): the LAN listener is collapsed by default so
     // the common Sharing path (publish to web · default access · people) stays quiet.
@@ -289,33 +342,27 @@ function LanPublishSection() {
         disabled={busy || needsOwner}
         onCheckedChange={(v) => void togglePublish(v)}
       />
-      {info?.published ? (
-        <div className="flex flex-col gap-3">
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">
-            {t('connection.publishWarning')}
-          </p>
-          <SettingsField label={t('connection.lanAddress')} className="max-w-lg">
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-                {info.lanAddress ?? '—'}
-              </code>
-              <Button variant="outline" size="sm" disabled={!info.lanAddress} onClick={() => copy('addr', info.lanAddress ?? '')}>
-                {copied === 'addr' ? t('connection.copied') : t('connection.copy')}
-              </Button>
-            </div>
-            {/* STAB-7 (LAN-hosted web UI): the sidecar now also serves the full web
-                app at this address, so anyone on the network can just open it in a
-                browser (no OpenBook install). Say so — and flag the guest-first
-                posture + the raw-LAN account sign-in caveat right where the URL is. */}
-            <p className="mt-1 text-xs text-muted-foreground">{t('connection.openInBrowserHint')}</p>
-          </SettingsField>
-        </div>
+      {needsOwner ? (
+        <p className="text-xs text-muted-foreground">{t('connection.networkNeedsOwner', {toggle: t('forwarding.toggle')})}</p>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          {needsOwner
-            ? t('connection.networkNeedsOwner', {toggle: t('forwarding.toggle')})
-            : t('connection.notPublished')}
-        </p>
+        <div className="flex flex-col gap-1.5 text-xs text-muted-foreground" data-network-consequence>
+          <p className="text-sm text-foreground">{consequence}</p>
+          {opens && webSignsIn && <p>{t('networkView.webSignsIn')}</p>}
+          <p>{t('connection.openInBrowserHint')}</p>
+          <p>{t('connection.publishWarning')}</p>
+        </div>
+      )}
+      {info.published && (
+        <SettingsField label={t('connection.lanAddress')} className="max-w-lg">
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+              {info.lanAddress ?? '—'}
+            </code>
+            <Button variant="outline" size="sm" disabled={!info.lanAddress} onClick={() => copy('addr', info.lanAddress ?? '')}>
+              {copied === 'addr' ? t('connection.copied') : t('connection.copy')}
+            </Button>
+          </div>
+        </SettingsField>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </SettingsAdvancedSection>

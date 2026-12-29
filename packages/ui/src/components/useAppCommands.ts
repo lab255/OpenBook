@@ -47,6 +47,7 @@ import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/
 import {pluginCommands, subscribePluginCommands} from '@/plugins';
 import {EXPORT_ITEMS} from '@/components/PageContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
+import {useNetworkViewOnly, useSettingsTabWorks} from '@/lib/networkView';
 
 /** A command's bucket in the palette (each renders as a labelled group). */
 export type CommandGroup = 'create' | 'view' | 'navigation' | 'app';
@@ -69,6 +70,9 @@ export interface AppCommand {
    *  (the per-pane "Settings: …" deep links). */
   searchOnly?: boolean;
 }
+
+/** Commands outside the "create" group that change the library, or show what only its people see. */
+const CHANGES: ReadonlySet<string> = new Set(['ask-assistant', 'customise-page', 'review-suggestions', 'version-history', 'share-page', 'open-trash']);
 
 /**
  * The single source of truth for app-level commands. The command palette
@@ -98,6 +102,8 @@ export function useAppCommands(): AppCommand[] {
   // Sharing capability gates the Share command (disabled, not hidden, when the
   // server predates sharing) — parity with the "…" menu's Share item.
   const sharing = useSharingCapability();
+  const viewOnly = useNetworkViewOnly();
+  const tabWorks = useSettingsTabWorks();
 
   // Re-derive the favourite command's label/icon when the pin state changes.
   const [favVersion, setFavVersion] = React.useState(0);
@@ -134,7 +140,7 @@ export function useAppCommands(): AppCommand[] {
     // Re-read on every `docActionsVersion` bump so export formats track the page.
     void docActionsVersion;
     const docActions = pageDocActions(currentPageId);
-    return [
+    const commands: AppCommand[] = [
       // ── Create ──────────────────────────────────────────────────────────
       {
         id: 'new-page',
@@ -415,7 +421,7 @@ export function useAppCommands(): AppCommand[] {
       },
       // A "Settings: <pane>" deep link per settings tab, so the palette opens the
       // right screen directly. Search-only so they don't crowd the default list.
-      ...SETTINGS_TABS.map(
+      ...SETTINGS_TABS.filter(tabWorks).map(
         (settingsTab): AppCommand => ({
           id: `settings-${settingsTab}`,
           group: 'app',
@@ -453,7 +459,10 @@ export function useAppCommands(): AppCommand[] {
           }),
       },
     ];
+    return viewOnly ? commands.filter(({id, group}) => group !== 'create' && !CHANGES.has(id)) : commands;
   }, [
+    viewOnly,
+    tabWorks,
     t,
     colorScheme,
     splitOpen,
