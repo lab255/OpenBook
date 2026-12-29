@@ -64,6 +64,7 @@ import type {
 import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
+import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
@@ -4427,7 +4428,8 @@ export class PageStore {
 
   // ── Suggestions + comments (the review layer) ────────────────────────────────
 
-  /** A page's suggestions, newest first. Optionally filtered by status. */
+  /** A page's suggestions, newest first. Optionally filtered by status. An open one that
+   *  doesn't fit the page is left out: nobody can accept it. */
   async listSuggestions(pageId: string, status?: SuggestionStatus): Promise<StoredSuggestion[]> {
     const rows = status
       ? await this.db.query<SuggestionRow>(
@@ -4438,7 +4440,55 @@ export class PageStore {
         `SELECT ${SUGGESTION_COLS} FROM suggestions WHERE page_id = $1 ORDER BY created_at DESC`,
         [pageId],
       );
-    return rows.map(suggestionFromRow);
+    const all = rows.map(suggestionFromRow);
+    const open = all.filter((s) => s.status === 'open');
+    if (open.length === 0) return all;
+    const places = async (sql: string, key: 'databaseId' | 'rowId'): Promise<Map<string, string | null>> => {
+      const ids = [...new Set(open.flatMap(({payload}) => { const id = payload?.[key]; return (typeof id === 'string' && canonicalId(id)) || []; }))];
+      return new Map(ids.length ? (await this.db.query<{id: string; place: string | null}>(sql, [ids])).map(({id, place}) => [id, place]) : []);
+    };
+    const databases = await places('SELECT id, page_id AS place FROM databases WHERE id = ANY($1::uuid[])', 'databaseId');
+    const tableRows = await places('SELECT id, database_id AS place FROM pages WHERE id = ANY($1::uuid[])', 'rowId');
+    const fits = new Set<string>();
+    for (const s of open) {
+      if (await suggestionFit(pageId, s.payload ?? {}, {
+        databasePage: async (id) => databases.get(canonicalId(id) ?? ''), rowDatabase: async (id) => tableRows.get(canonicalId(id) ?? ''),
+      }) === 'fits') fits.add(s.id);
+    }
+    return all.filter((s) => s.status !== 'open' || fits.has(s.id));
+  }
+
+  /** Whether somebody may see a suggestion on a page they can read. One about a row is only
+   *  for those who find that row in the database. */
+  async canSeeSuggestion(principal: Principal, suggestion: Pick<StoredSuggestion, 'payload'>, base?: AccessBase): Promise<boolean> {
+    const row = suggestedRow(suggestion.payload);
+    if (row === null) return true;
+    const b = base ?? (await this.accessBase(principal));
+    if (await this.canListUnlisted(principal, b)) return true;
+    return row !== 'unknown' && this.canListPage(principal, row.id, b);
+  }
+
+  /** {@link listSuggestions}, as somebody who can read the page sees them. */
+  async listSuggestionsFor(principal: Principal, pageId: string, status?: SuggestionStatus): Promise<StoredSuggestion[]> {
+    const base = await this.accessBase(principal);
+    const seen: StoredSuggestion[] = [];
+    for (const suggestion of await this.listSuggestions(pageId, status)) {
+      if (await this.canSeeSuggestion(principal, suggestion, base)) seen.push(suggestion);
+    }
+    return seen;
+  }
+
+  /** {@link listComments}, without those on a suggestion that the reader doesn't see. */
+  async listCommentsFor(principal: Principal, pageId: string): Promise<StoredComment[]> {
+    const comments = await this.listComments(pageId);
+    if (!comments.some((comment) => comment.suggestionId)) return comments;
+    const suggestions = new Set((await this.listSuggestionsFor(principal, pageId)).map(({id}) => id));
+    const hidden = new Set<string>();
+    return comments.filter(({id, suggestionId, parentId}) => {
+      if ((!suggestionId || suggestions.has(suggestionId)) && !(parentId && hidden.has(parentId))) return true;
+      hidden.add(id);
+      return false;
+    });
   }
 
   async getSuggestion(id: string): Promise<StoredSuggestion | null> {
@@ -4449,21 +4499,39 @@ export class PageStore {
     return rows.length > 0 ? suggestionFromRow(rows[0]) : null;
   }
 
+  /** A suggestion changes the page it is filed under, and nothing else. */
+  private async assertSuggestionFitsTx(tx: Db, input: SuggestionInput): Promise<void> {
+    const one = async (sql: string, id: string) => {
+      const known = canonicalId(id);
+      return known && (await tx.query<{id: string | null}>(sql, [known]))[0]?.id;
+    };
+    const fit = await suggestionFit(input.pageId, input.payload ?? {}, {
+      databasePage: (id) => one('SELECT page_id AS id FROM databases WHERE id = $1', id),
+      rowDatabase: (id) => one('SELECT database_id AS id FROM pages WHERE id = $1', id),
+    });
+    if (fit === 'malformed') throw new HTTPException(400, {message: 'This suggestion does not say what it changes in a way that can be read'});
+    if (fit === 'elsewhere') throw notOnThisPage();
+  }
+
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
     // Text would be read back as the object it spells, past every check made on it here.
     if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
       throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
     }
     // Accepting this one changes who can see a page, so its card must say exactly that.
-    // Nothing of it is left to whoever proposes it, and a token goes by its own name.
+    // Nothing of it is left to whoever proposes it.
     if (input.payload?.applyKind === 'show_row') {
       input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
-        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row',
-        ...(author?.verifiedVia === 'pat' ? {authorKind: 'ai', authorName: author.name ?? 'Agent token'} : {})};
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row'};
     }
+    if (author?.verifiedVia === 'pat') input = {...input, authorKind: 'ai', authorName: author.name ?? 'Agent token'};
+    // A row that its author can't read is, to them, not there.
+    const row = author && suggestedRow(input.payload);
+    if (row && row !== 'unknown' && !(await this.canReadPage(author, row.id))) throw notOnThisPage();
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
+      await this.assertSuggestionFitsTx(tx, input);
       const rows = await tx.query<SuggestionRow>(
         `INSERT INTO suggestions
            (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
@@ -4524,6 +4592,7 @@ export class PageStore {
   }
 
   async createComment(input: CommentInput, author?: Principal): Promise<StoredComment> {
+    if (author?.verifiedVia === 'pat') input = {...input, authorName: author.name ?? 'Agent token'};
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
@@ -7029,6 +7098,8 @@ function pluginFromRow(row: PluginRow): StoredPlugin {
     installedAt: new Date(row.installed_at).toISOString(),
   };
 }
+
+const notOnThisPage = (): HTTPException => new HTTPException(400, {message: 'A suggestion can only change the page it is filed under'});
 
 // ── Suggestions + comments row mappers ───────────────────────────────────────
 

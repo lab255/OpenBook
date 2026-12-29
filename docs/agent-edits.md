@@ -76,6 +76,9 @@ included, until you accept showing it. That suggestion waits on the row's own pa
 the people who can read the database cannot read it. On **Direct**, the row is public at
 once, as if you had added it.
 
+A suggestion to change a row, and the comments on it, are shown only to people who can
+read that row.
+
 A **new database** is different, because a token may not create one itself. It is always
 proposed, on the page the agent wants to put it in, and nothing appears in your library
 until you accept it.
@@ -97,6 +100,8 @@ Every agent change is accountable — there is no hidden write path:
   token** (shown as an "(agent)" author), never silently credited to you.
 - **Suggestions** are visible in the **review pane** until you accept or reject
   them; accepting one replays it through the same editor path a manual edit takes.
+  A suggestion can only change the page it is filed under, or the database that page
+  hosts, and its card shows what accepting it would change there.
 
 Direct mode leaves **no shadow suggestion** behind: the change is applied and its
 provisional review row removed, so the edit log and block authorship are the

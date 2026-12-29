@@ -1,16 +1,18 @@
 import {t} from '@/i18n';
-import {saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
+import {mergeSchema, saveDatabaseSchema} from '@/components/database/saveDatabaseSchema';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import * as Y from 'yjs';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {richTextRuns, type RichTextInput} from '@book.dev/sdk';
 import {
   buildMovePlan,
+  defaultDatabaseSchema,
   findBlock as findSnapshotBlock,
   insertBlocks as insertSnapshotBlocks,
   moveBlock as moveSnapshotBlock,
   resolveAgentEdits,
   resolveTableOp,
+  suggestionFit,
   tableOpError,
   tableShapeOf,
   TABLE_OP_KINDS,
@@ -138,12 +140,22 @@ export const suggestionToProposal = (s: StoredSuggestion): AgentProposal => {
 // here (before the apply path) so {@link applyProposal} can consult it.
 
 const editorDocs = new Map<string, Y.Doc>();
+const editorDocListeners = new Set<() => void>();
+
+/** Hears when an editor opens or closes a page. */
+export const subscribeBlockEditorDocs = (cb: () => void): (() => void) => {
+  editorDocListeners.add(cb);
+  return () => { editorDocListeners.delete(cb); };
+};
 
 /** A mounted block editor registers its live doc. Returns an unregister fn. */
 export const registerBlockEditorDoc = (pageId: string, doc: Y.Doc): (() => void) => {
   editorDocs.set(pageId, doc);
+  editorDocListeners.forEach((cb) => cb());
   return () => {
-    if (editorDocs.get(pageId) === doc) editorDocs.delete(pageId);
+    if (editorDocs.get(pageId) !== doc) return;
+    editorDocs.delete(pageId);
+    editorDocListeners.forEach((cb) => cb());
   };
 };
 
@@ -486,6 +498,63 @@ const applyToStoredPage = async (client: ApplyClient, pageId: string, p: AgentPr
   } finally { doc.destroy(); }
 };
 
+/** The page a proposal is filed under. It may change that one, or the database it hosts. */
+const filedUnder = (p: AgentProposal): string => String(p.pageId ?? p.payload.pageId ?? '');
+
+/** What a suggestion may change is held against the library's own rule, by what is there now. */
+export const fitsItsPage = async (client: Pick<DataClient, 'getDatabase' | 'getPage'>, p: AgentProposal): Promise<boolean> => {
+  const pageId = filedUnder(p);
+  return pageId !== '' && (await suggestionFit(pageId, {...p.payload, applyKind: p.kind}, {
+    databasePage: async (id) => (await client.getDatabase(id))?.pageId,
+    rowDatabase: async (id) => (await client.getPage(id))?.databaseId,
+  })) === 'fits';
+};
+
+/** Rows hold the id of an option, not its label: one that keeps its label keeps its id. */
+const keepOptionIds = (column: DatabaseProperty, current: DatabaseProperty | undefined): DatabaseProperty => {
+  if (!column.options || !current?.options) return column;
+  const label = (option: {label: string}): string => String(option.label).trim().toLowerCase();
+  const taken = new Set(column.options.map(({id}) => id));
+  return {...column, options: column.options.map((option) => {
+    if (current.options!.some(({id}) => id === option.id)) return option;
+    const was = current.options!.find((item) => !taken.has(item.id) && label(item) === label(option));
+    if (!was) return option;
+    taken.add(was.id);
+    return {...option, id: was.id};
+  })};
+};
+
+/** A new database is made of the columns its card lists, in a plain table. */
+export const newDatabaseSchema = (p: AgentProposal): DatabaseSchema => ({
+  properties: ((p.payload.schema as DatabaseSchema | undefined)?.properties ?? []).map((column) => ({...column, groupId: undefined})),
+  views: defaultDatabaseSchema().views.slice(0, 1),
+});
+
+/**
+ * The column a proposal adds or changes. MCP records the reviewed property separately, even
+ * on legacy servers. Reconstruct the original snapshot so only that property's delta is
+ * merged over the fresh read, including when the recorded rev is stale.
+ */
+export const proposedColumn = (p: AgentProposal, current: DatabaseSchema): {id: string; base: DatabaseSchema; edit: DatabaseSchema; requiredPropertyId: string | undefined} => {
+  const {schema} = payloadPatch(p);
+  const proposed: DatabaseProperty = JSON.parse(p.after || 'null');
+  const after = proposed && keepOptionIds(proposed, current.properties.find((item) => item.id === proposed.id));
+  const before: DatabaseProperty | null = p.kind === 'update_property' ? JSON.parse(p.before || 'null') : null;
+  if (!schema || !after?.id || (p.kind === 'update_property' && before?.id !== after.id)
+    || schema.properties.filter((item) => item.id === after.id).length !== 1) throw new Error(t('page.saveFailed'));
+  const properties = schema.properties.flatMap((item) => item.id !== after.id ? [item] : before ? [before] : []);
+  const edit = {...schema, properties: schema.properties.map((item) => item.id === after.id ? after : item)};
+  return {id: after.id, base: {...schema, properties}, edit, requiredPropertyId: before?.id};
+};
+const payloadPatch = (p: AgentProposal): DatabaseUpdate => (p.payload.patch ?? {}) as DatabaseUpdate;
+
+/** The database as accepting would leave it. Throws when it has changed too much since. */
+export const schemaWithColumn = (p: AgentProposal, current: DatabaseSchema): {id: string; schema: DatabaseSchema} => {
+  const {id, base, edit, requiredPropertyId} = proposedColumn(p, current);
+  if (requiredPropertyId && !current.properties.some((item) => item.id === requiredPropertyId)) throw new Error(t('page.saveFailed'));
+  return {id, schema: mergeSchema(base, edit, current)};
+};
+
 /**
  * Apply ONE proposal (CRDT-first, server fallback). DB cells are page
  * properties (never in the editor CRDT); appearance is a per-page localStorage
@@ -495,9 +564,13 @@ const applyToStoredPage = async (client: ApplyClient, pageId: string, p: AgentPr
 export const applyProposal = async (client: ApplyClient, p: AgentProposal, signal?: AbortSignal): Promise<void> => {
   signal?.throwIfAborted();
   const payload = p.payload;
+  const pageId = filedUnder(p);
+  if (!pageId) throw new Error('proposal has no target page');
+  if (!(await fitsItsPage(client, p))) throw new Error(t('review.elsewhere'));
+  signal?.throwIfAborted();
   if (p.kind === 'create_database') {
     const name = String(payload.title);
-    const schema = payload.schema as DatabaseSchema;
+    const schema = newDatabaseSchema(p);
     // An older connector made the page first. Otherwise the page takes the id of the
     // suggestion, so accepting it again, here or on another device, finds the first one.
     await client.createDatabase(payload.pageId
@@ -506,24 +579,18 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
     return;
   }
   if (p.kind === 'update_database') {
-    const {name, expectedRev} = payload.patch as DatabaseUpdate;
+    const {name, expectedRev} = payloadPatch(p);
     if (name === undefined) throw new Error(t('page.saveFailed'));
     await client.updateDatabase(String(payload.databaseId), {name, expectedRev});
     return;
   }
   if (p.kind === 'create_property' || p.kind === 'update_property') {
-    // MCP records the reviewed property separately, even on legacy servers.
-    // Reconstruct the original snapshot so only that property's delta is
-    // merged over the fresh read, including when the recorded rev is stale.
-    const {schema} = payload.patch as DatabaseUpdate;
-    const after: DatabaseProperty = JSON.parse(p.after || 'null');
-    const before: DatabaseProperty | null = p.kind === 'update_property' ? JSON.parse(p.before || 'null') : null;
-    if (!schema || !after?.id || (p.kind === 'update_property' && before?.id !== after.id)
-      || schema.properties.filter((item) => item.id === after.id).length !== 1) throw new Error(t('page.saveFailed'));
-    const properties = schema.properties.flatMap((item) => item.id !== after.id ? [item] : before ? [before] : []);
-    const edit = {...schema, properties: schema.properties.map((item) => item.id === after.id ? after : item)};
+    const id = String(payload.databaseId);
+    const current = await client.getDatabase(id);
+    if (!current) throw new Error(t('page.saveFailed'));
+    const {base, edit, requiredPropertyId} = proposedColumn(p, current.schema);
     await saveDatabaseSchema(client, {
-      id: String(payload.databaseId), schema: {...schema, properties}, requiredPropertyId: before?.id, signal,
+      id, schema: base, requiredPropertyId, signal,
     }, edit);
     return;
   }
@@ -543,9 +610,6 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
     return;
   }
 
-  const pageId = String(payload.pageId ?? p.pageId ?? '');
-  if (!pageId) throw new Error('proposal has no target page');
-
   if (p.kind === 'set_page_theme') {
     // Appearance is a per-page viewing preference (localStorage), not CRDT
     // content — apply it directly here on the client.
@@ -553,11 +617,9 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
     return;
   }
   if (p.kind === 'show_row') {
-    // The page the card is shown on, never one the payload names; and only a row, whose
-    // database says who sees it.
-    const rowId = p.pageId ?? '';
-    if (!(await client.getPage(rowId))?.databaseId) throw new Error('This page is not a row of a database.');
-    await client.setPageVisibility(rowId, {visibility: 'inherit'});
+    // Only a row, whose database says who sees it.
+    if (!(await client.getPage(pageId))?.databaseId) throw new Error('This page is not a row of a database.');
+    await client.setPageVisibility(pageId, {visibility: 'inherit'});
     return;
   }
   if (p.kind === 'set_page_appearance' || p.kind === 'set_page_properties') {

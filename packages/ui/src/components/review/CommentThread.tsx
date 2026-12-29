@@ -15,6 +15,7 @@ import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {copyText} from '@/lib/pageActions';
+import {shownName} from '@/lib/shownName';
 import {useTranslation} from '@/providers';
 import {useCommentDraft} from './useCommentDraft';
 
@@ -70,7 +71,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
               <ContextMenuTrigger asChild onContextMenu={(event) => event.stopPropagation()}>
                 <li className="group rounded-md border border-border bg-muted px-2.5 py-2">
                   <div className="mb-1 flex items-center gap-2">
-                    <span className="text-xs font-medium">{c.authorName}</span>
+                    <span className="min-w-0 break-words text-xs font-medium">{shownName(c.authorName)}</span>
                     <span className="text-[11px] text-muted-foreground">{fmtTime(c.createdAt)}</span>
                     <span className="flex-1" />
                     {!viewOnly && <IconButton

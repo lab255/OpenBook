@@ -69,7 +69,7 @@ for (const actor of ['human', 'PAT'] as const) {
   });
 }
 
-test('R6 existing findings: membership removal retains tokens and review display authors are caller supplied', async () => {
+test('R6 existing finding: membership removal retains tokens. In a review, an agent goes by the name of its token', async () => {
   const f = await accessFixture();
   try {
     const {ISS} = await import('./testUtils/accessFixture');
@@ -86,6 +86,6 @@ test('R6 existing findings: membership removal retains tokens and review display
       body: JSON.stringify({authorKind: 'human', authorName: 'Forged human name', kind: 'replace-text', target: {}, payload: {}}),
     });
     expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({authorKind: 'human', authorName: 'Forged human name', authorVerified: 'pat', authorSubject: `${ISS}#viewer`});
+    expect(await response.json()).toMatchObject({authorKind: 'ai', authorName: 'verification (agent)', authorVerified: 'pat', authorSubject: `${ISS}#viewer`});
   } finally { await f.close(); }
 });

@@ -136,7 +136,7 @@ export interface ColumnInsertion {
   propertyId: string;
 }
 
-function mergeSchema(base: DatabaseSchema, edit: DatabaseSchema, current: DatabaseSchema, insertion?: ColumnInsertion) {
+export function mergeSchema(base: DatabaseSchema, edit: DatabaseSchema, current: DatabaseSchema, insertion?: ColumnInsertion) {
   const schema = editedFields(base, edit, current, ['properties', 'views', 'propertyGroups', 'templates']);
   schema.properties = editedList(base.properties, edit.properties, current.properties, (original, changed, stored) => {
     const property = editedFields(original, changed, stored, changed.options ? ['options'] : []);

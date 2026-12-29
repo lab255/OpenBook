@@ -56,6 +56,7 @@ import {
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
+  type StoredSuggestion,
   type SuggestionInput,
   type SuggestionStatus,
   type SuggestionUpdate,
@@ -79,6 +80,8 @@ import {
   type LedgerReverseOptions,
   type LedgerTransactionState,
   guestPrincipal,
+  canonicalId,
+  suggestedRow,
   localPrincipal,
 } from '@book.dev/sdk';
 import {
@@ -3598,10 +3601,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // client concern (the editor bridge replays its payload as one CRDT
   // transaction) — the server just records the accepted/rejected status.
 
+  /** The page whose readers see a suggestion, and so may see in its history that there is one. */
+  const reviewedPage = (suggestion: StoredSuggestion): string => {
+    const row = suggestedRow(suggestion.payload);
+    return row && row !== 'unknown' ? row.id : suggestion.pageId;
+  };
+
   app.get(`${API.pages}/:id/suggestions`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const status = c.req.query('status') as SuggestionStatus | undefined;
-    return c.json(await store.listSuggestions(c.req.param('id'), status));
+    return c.json(await store.listSuggestionsFor(c.get('principal'), c.req.param('id'), status));
   });
 
   app.post(`${API.pages}/:id/suggestions`, async (c) => {
@@ -3610,7 +3619,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<SuggestionInput>();
     const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
-    logEdit(c, c.req.param('id'), 'suggestion.create', input.authorName ?? '');
+    logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);
   });
 
@@ -3620,7 +3629,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // drive an accept/reject (OB-190 follow-up, [MED-HIGH]). A missing suggestion
     // and an unreadable parent both 404 (no existence oracle).
     const existing = await store.getSuggestion(c.req.param('id'));
-    if (!existing) return c.json({error: 'suggestion not found'}, 404);
+    if (!existing || !(await store.canSeeSuggestion(c.get('principal'), existing))) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const patch = await c.req.json<SuggestionUpdate>();
@@ -3631,7 +3640,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.delete('/api/suggestions/:id', async (c) => {
     const existing = await store.getSuggestion(c.req.param('id'));
-    if (!existing) return c.json({error: 'suggestion not found'}, 404);
+    if (!existing || !(await store.canSeeSuggestion(c.get('principal'), existing))) return c.json({error: 'suggestion not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteSuggestion(c.req.param('id'));
@@ -3641,15 +3650,21 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.get(`${API.pages}/:id/comments`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
-    return c.json(await store.listComments(c.req.param('id')));
+    return c.json(await store.listCommentsFor(c.get('principal'), c.req.param('id')));
   });
 
   app.post(`${API.pages}/:id/comments`, async (c) => {
     // Commenting inherits the host page's READ decision (a reader may comment).
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<CommentInput>();
-    const comment = await store.createComment({...input, pageId: c.req.param('id')}, c.get('principal'));
-    logEdit(c, c.req.param('id'), 'comment.create', input.authorName ?? '');
+    const pageId = c.req.param('id');
+    if (input.suggestionId && !(typeof input.suggestionId === 'string' && canonicalId(input.suggestionId))) return c.json({error: 'suggestionId must be an id'}, 400);
+    const suggestion = input.suggestionId ? await store.getSuggestion(input.suggestionId) : null;
+    if (input.suggestionId && (suggestion?.pageId !== pageId || !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) {
+      return c.json({error: 'suggestion not found'}, 404);
+    }
+    const comment = await store.createComment({...input, pageId}, c.get('principal'));
+    logEdit(c, suggestion ? reviewedPage(suggestion) : pageId, 'comment.create', comment.authorName);
     return c.json(comment, 201);
   });
 
@@ -3657,7 +3672,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // Gate deletion on WRITE of the parent page (OB-190 follow-up, [MED]). A
     // missing comment and an unreadable parent both 404 (no existence oracle).
     const existing = await store.getComment(c.req.param('id'));
-    if (!existing) return c.json({error: 'comment not found'}, 404);
+    const suggestion = existing?.suggestionId ? await store.getSuggestion(existing.suggestionId) : null;
+    if (!existing || (suggestion && !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) return c.json({error: 'comment not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteComment(c.req.param('id'));

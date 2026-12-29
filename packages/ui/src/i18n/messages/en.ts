@@ -89,14 +89,40 @@ export const en = {
     page: string;
     accepted: string;
     rejected: string;
-    nothing: string;
-    removed: string;
     accept: string;
     reject: string;
     discuss: string;
     one: string;
     many: string;
     showRow: string;
+    block: string;
+    changeText: string;
+    addBlocks: string;
+    moveBlock: string;
+    removeBlock: string;
+    changeBlock: string;
+    changeTable: string;
+    changeLook: string;
+    changeDetails: string;
+    changeRow: string;
+    changeColumn: string;
+    changeColumns: string;
+    createDatabase: string;
+    columnType: string;
+    columnOptions: string;
+    placeAfter: string;
+    placeFirst: string;
+    placeIn: string;
+    elsewhere: string;
+    noChange: string;
+    unknown: string;
+    wrote: string;
+    mention: string;
+    optionName: string;
+    removesOption: string;
+    renamesOption: string;
+    optionColor: string;
+    changedSince: string;
   }} : {
     review: {
       noPage: 'No page selected',
@@ -128,14 +154,40 @@ export const en = {
       page: 'Page change',
       accepted: 'Accepted',
       rejected: 'Rejected',
-      nothing: '- (nothing)',
-      removed: '+ (removed)',
       accept: 'Accept',
       reject: 'Reject',
       discuss: 'Discuss',
       one: '{count} comment',
       many: '{count} comments',
       showRow: 'Make this row visible to everyone who can see its database.',
+      block: 'Block change',
+      changeText: 'Change text in “{page}”',
+      addBlocks: 'Add to “{page}”',
+      moveBlock: 'Move something within “{page}”',
+      removeBlock: 'Remove from “{page}”',
+      changeBlock: 'Change a block in “{page}”',
+      changeTable: 'Change a table in “{page}”',
+      changeLook: 'Change how “{page}” looks',
+      changeDetails: 'Change the details of “{page}”',
+      changeRow: 'Change the row “{row}” in “{database}”',
+      changeColumn: 'Change the column “{column}” in “{database}”',
+      changeColumns: 'Change the columns of “{database}”',
+      createDatabase: 'Create the database “{name}” in “{page}”',
+      columnType: 'Type',
+      columnOptions: 'Options',
+      placeAfter: '“{block}” after “{previous}”',
+      placeFirst: '“{block}” at the start',
+      placeIn: '“{block}” at the start of “{container}”',
+      elsewhere: 'This suggestion is about something that isn’t on this page, so it can’t be accepted.',
+      noChange: 'There is nothing left here for it to change.',
+      unknown: 'Couldn’t find out what this would change.',
+      wrote: '{name} wrote:',
+      mention: '{page} (page)',
+      optionName: '“{option}”',
+      removesOption: 'Removes the option {option}',
+      renamesOption: 'The option {from} becomes {to}',
+      optionColor: 'Colour of {option}',
+      changedSince: 'This has changed since you last looked. Check it, then accept.',
     },
   }),
   common: {

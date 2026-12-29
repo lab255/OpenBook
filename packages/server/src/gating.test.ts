@@ -96,6 +96,63 @@ describe('maintenance/compact (instance-writer only, DoS shield)', () => {
   });
 });
 
+describe('a suggestion about a row is for those who can read the row', () => {
+  it('stays out of every answer to the others, with its comments and its place in the history', async () => {
+    const a = app();
+    const page = (await store.upsertPage({name: `plants-${seq}`, data: snapshot()})).id;
+    await store.setPageVisibility(page, 'members');
+    await store.addMember({subject: `${ISS}#editor`, role: 'viewer', status: 'active'});
+    await store.setPageAcl(page, {subject: `${ISS}#editor`, level: 'write'});
+    const database = (await store.createDatabase({pageId: page, name: 'Plants', schema: {properties: [], views: []}})).id;
+    const row = async (visibility: 'restricted' | 'inherit') => {
+      const {id} = (await store.createRow(database, {name: `row ${visibility}`}))!;
+      await store.setPageVisibility(id, visibility);
+      return id;
+    };
+    const [closed, open] = [await row('restricted'), await row('inherit')];
+    const as = async (who: string | null, method: string, path: string, body?: unknown) => {
+      const res = await req(a, method, path, who ? await idFor(who) : undefined, body);
+      return {status: res.status, body: res.status === 204 ? null : await res.json()};
+    };
+    const suggest = (who: string, rowId: string) => as(who, 'POST', `/api/pages/${page}/suggestions`,
+      {authorKind: 'human', authorName: who, kind: 'database-op', target: {}, before: '', after: '', payload: {applyKind: 'update_row', databaseId: database, rowId, patch: {name: 'New'}}});
+    const about = (await suggest('owner', closed)).body.id as string;
+    const other = (await suggest('owner', open)).body.id as string;
+    const settled = (await suggest('owner', closed)).body.id as string;
+    await as('owner', 'PATCH', `/api/suggestions/${settled}`, {status: 'rejected'});
+    const comment = (who: string, suggestionId: string) => as(who, 'POST', `/api/pages/${page}/comments`, {authorName: who, body: [{t: 'Well'}], suggestionId});
+    const said = (await comment('owner', about)).body.id as string;
+    const reply = (await as('owner', 'POST', `/api/pages/${page}/comments`, {authorName: 'owner', body: [], parentId: said})).body.id as string;
+    const plain = (await comment('owner', other)).body.id as string;
+    await new Promise((resolve) => { setTimeout(resolve, 50); }); // the history is written after the answer
+
+    const ids = async (who: string, list: string) => ((await as(who, 'GET', `/api/pages/${page}/${list}`)).body as Array<{id: string}>).map(({id}) => id).sort();
+    const history = async (who: string, of: string) => ((await as(who, 'GET', `/api/pages/${of}/edits`)).body as Array<{kind: string}>).map(({kind}) => kind);
+    expect(await ids('owner', 'suggestions')).toEqual([about, other, settled].sort());
+    expect(await ids('owner', 'comments')).toEqual([said, reply, plain].sort());
+    expect(await history('owner', closed)).toEqual(expect.arrayContaining(['suggestion.create', 'comment.create']));
+    for (const who of ['viewer', 'editor']) {
+      expect(await ids(who, 'suggestions'), who).toEqual([other]);
+      expect(await ids(who, 'suggestions?status=rejected'), who).toEqual([]);
+      expect(await ids(who, 'comments'), who).toEqual([plain]);
+      expect((await comment(who, about)).status, who).toBe(404);
+      // As for a row that isn't there.
+      expect(await suggest(who, closed), who).toEqual(await suggest(who, page));
+      expect((await suggest(who, closed)).status, who).toBe(400);
+      for (const [method, path] of [['PATCH', `suggestions/${about}`], ['DELETE', `suggestions/${about}`], ['DELETE', `comments/${said}`]]) {
+        expect((await as(who, method, `/api/${path}`, {status: 'accepted'})).status, `${who} ${method} ${path}`).toBe(404);
+      }
+    }
+    for (const id of ['nonsense', 7]) expect((await as('viewer', 'POST', `/api/pages/${page}/comments`, {authorName: 'viewer', body: [], suggestionId: id})).status).toBe(400);
+    // The page itself tells of nothing but the comment and the suggestion everyone sees.
+    expect((await history('viewer', page)).filter((kind) => kind === 'suggestion.create')).toHaveLength(0);
+    expect((await as('editor', 'PATCH', `/api/suggestions/${other}`, {status: 'accepted'})).status).toBe(200);
+    // A row that is gone for good is known to nobody but the owner.
+    await store.purgePage(closed);
+    expect(await ids('viewer', 'suggestions')).toEqual([other]);
+  });
+});
+
 describe('suggestion + comment routes gate on parent-page write', () => {
   let mem: string;
   let suggestionId: string;

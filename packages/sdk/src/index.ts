@@ -619,6 +619,7 @@ export type {
   StoredComment,
   CommentInput,
 } from './suggestions.js';
+export {SUGGESTION_SCOPE, canonicalId, sameId, suggestedRow, suggestionFit, suggestionKind, type SuggestionFit, type SuggestionPlaces, type SuggestionScope} from './suggestionTargets.js';
 export {PAGE_TEMPLATES, STARTUP_BOOKS_CHART, instantiateTemplate, startupBooksTransactions, type PageTemplate, type TemplateTag} from './templates.js';
 export {
   imagePlaceholderBlock,

@@ -43,7 +43,7 @@ export function ApprovalCard({title, allowLabel, disabled, onAnswer, outcome, re
   );
 }
 
-const COLUMN_TYPE: Partial<Record<AgentColumn['type'], TKey>> = {
+export const COLUMN_TYPE: Partial<Record<AgentColumn['type'], TKey>> = {
   text: 'database.formView.types.text',
   number: 'database.formView.types.number',
   rating: 'database.formView.types.rating',
@@ -122,7 +122,7 @@ function describe(change: AgentChange, t: Translate): {text: string; details: st
 /** How many lines a change shows before the rest is folded. */
 const SHOWN = 4;
 
-function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) => void; more: string}) {
+export function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) => void; more: string}) {
   const {t} = useTranslation();
   return (
     <button type="button" aria-expanded={open} onClick={() => onToggle(!open)} className={cn('rounded-md py-1 font-medium text-foreground underline-offset-2 hover:underline', APP_FOLD)}>
@@ -132,7 +132,7 @@ function Fold({open, onToggle, more}: {open: boolean; onToggle: (open: boolean) 
 }
 
 /** What a new page would say: its start, and all of it on request. */
-function NewText({text}: {text: string}) {
+export function NewText({text}: {text: string}) {
   const {t} = useTranslation();
   const [open, setOpen] = useState(false);
   const lines = text.split(/\r\n|[\r\n\u2028\u2029]/);
