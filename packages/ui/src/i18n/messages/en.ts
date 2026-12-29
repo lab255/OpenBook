@@ -3076,7 +3076,9 @@ export const en = {
     publish: 'Local network access (advanced)',
     publishDescription: 'Spin up a shareable server so other devices on your network can open this library.',
     publishToggle: 'Turn on local network access',
-    publishWarning: 'No login required: anyone on your network who can reach the address below gets in at your library’s Default access level (set above) — at Write, that means they can read and edit everything. Only turn this on for networks you trust.',
+    publishWarning: __OB_SAFE_EXPORT_VIEWER__
+      ? 'No login required: anyone on your network who can reach the address below gets in at your library’s Default access level (set above) — at Write, that means they can read and edit everything. Only turn this on for networks you trust.'
+      : 'No sign-in needed: anyone on your network who opens the address below can read whatever your library’s Default access (set above) allows. They can’t edit pages. Only turn this on for networks you trust.',
     lanAddress: 'Network address',
     openInBrowserHint:
       'Open this address in any browser on your network to use OpenBook there — no install needed. It opens with the library’s guest access (see Default access above). Signing in to an account over a plain LAN address isn’t supported yet.',
@@ -3084,6 +3086,10 @@ export const en = {
     copy: 'Copy',
     copied: 'Copied',
     notPublished: 'Not shared — this device only.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkNeedsOwner: string; networkCheckFailed: string} : {
+      networkNeedsOwner: 'Network access stays off until this library has an owner. Turning on “{toggle}” above gives it one and links it to your OpenBook account for good; you can turn it off again afterwards.',
+      networkCheckFailed: 'Couldn’t check whether this library has an owner, so network access is still off. Try again in a moment.',
+    }),
     bookFiles: 'Library folder',
     bookFilesDescription: 'The on-disk folder your library is mirrored to — a readable HTML page per document, for backup and external sync.',
     bookFolder: 'Folder',

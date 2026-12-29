@@ -1,34 +1,42 @@
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import React from 'react';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
+  capabilities: {} as Record<string, unknown>,
 }));
 
 vi.mock('@/providers', async () => {
   const {en} = await import('@/i18n/messages/en');
-  const translate = (key: string): string => {
+  const translate = (key: string, vars: Record<string, string> = {}): string => {
     const value = key.split('.').reduce<unknown>(
       (messages, segment) => messages && typeof messages === 'object'
         ? (messages as Record<string, unknown>)[segment]
         : undefined,
       en,
     );
-    return typeof value === 'string' ? value : key;
+    return typeof value === 'string' ? value.replace(/\{(\w+)\}/g, (raw, name) => vars[name] ?? raw) : key;
   };
 
   return {
     useForwarding: () => h.forwarding,
     useAccount: () => ({connected: true, remintIdentity: vi.fn()}),
-    usePlatformCapabilities: () => ({}),
+    usePlatformCapabilities: () => h.capabilities,
     useTranslation: () => ({t: translate}),
   };
 });
 vi.mock('@/components/settings/primitives', () => ({
   SettingsSection: ({children}: {children: React.ReactNode}) => <section>{children}</section>,
-  SettingsToggle: ({label, checked}: {label: React.ReactNode; checked: boolean}) => <div data-checked={checked}>{label}</div>,
+  SettingsToggle: ({label, checked, disabled, onCheckedChange}: {
+    label: React.ReactNode;
+    checked: boolean;
+    disabled?: boolean;
+    onCheckedChange: (checked: boolean) => void;
+  }) => (
+    <button data-checked={checked} disabled={disabled} onClick={() => onCheckedChange(!checked)}>{label}</button>
+  ),
   SettingsField: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
   SettingsScreen: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
   SettingsAdvancedSection: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
@@ -39,7 +47,8 @@ vi.mock('@/components/SiteVisibilityControl', () => ({SiteVisibilityControl: () 
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({canManage: false})}));
 
 import type {ForwardingErrorClass} from '@/providers';
-import {ForwardingSection} from '../SharingPublishingSettings';
+import type {ServerInfo} from '@book.dev/sdk';
+import SharingPublishingSettings, {ForwardingSection} from '../SharingPublishingSettings';
 
 const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryPending = false) => {
   h.forwarding = {
@@ -87,5 +96,90 @@ describe('ForwardingSection failure copy', () => {
     expect(notice?.className).not.toContain('text-destructive');
     expect(screen.getByText('Check the local-service banner, or use Restart in Diagnostics.')).toBeTruthy();
     expect(container.querySelector('[data-checked="true"]')).toBeTruthy();
+  });
+});
+
+describe('Local network access', () => {
+  const info = (over: Partial<ServerInfo>): ServerInfo => ({running: true, address: null, managed: true, published: false, ...over});
+  const NEEDS_OWNER = /Network access stays off until this library has an owner\. Turning on “Publish this library” above/;
+  const CHECK_FAILED = /Couldn’t check whether this library has an owner/;
+  const toggle = () => screen.findByRole<HTMLButtonElement>('button', {name: 'Turn on local network access'});
+
+  /** `needsOwner` is the host's answer about the owner; an error stands for no answer. */
+  const renderScreen = (current: ServerInfo, needsOwner: boolean | null | Error, afterPublish: ServerInfo = current) => {
+    const controls = {
+      info: vi.fn(async () => current),
+      publish: vi.fn(async () => afterPublish),
+      lanNeedsOwner: vi.fn(async (): Promise<boolean | null> => {
+        if (needsOwner instanceof Error) throw needsOwner;
+        return needsOwner;
+      }),
+    };
+    h.capabilities = {serverControls: controls};
+    h.forwarding = {supported: false, status: 'idle'};
+    return {controls, ...render(<SharingPublishingSettings />)};
+  };
+
+  it('can’t be turned on for a library without an owner, and says why', async () => {
+    const {controls} = renderScreen(info({}), true);
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
+    expect((await toggle()).disabled).toBe(true);
+    fireEvent.click(await toggle());
+    expect(controls.publish).not.toHaveBeenCalled();
+  });
+
+  it('turns on for a library with an owner and shows its address', async () => {
+    const {controls} = renderScreen(
+      info({}),
+      false,
+      info({published: true, lanAddress: 'http://192.0.2.7:4319'}),
+    );
+    expect(screen.queryByText(NEEDS_OWNER)).toBeNull();
+    fireEvent.click(await toggle());
+    expect(await screen.findByText('http://192.0.2.7:4319')).toBeTruthy();
+    expect(controls.publish).toHaveBeenCalledWith(true);
+    expect(screen.getByText(/They can’t edit pages/)).toBeTruthy();
+  });
+
+  it('can always be turned off', async () => {
+    const {controls} = renderScreen(info({published: true}), true, info({}));
+    expect((await toggle()).disabled).toBe(false);
+    fireEvent.click(await toggle());
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
+    expect(controls.publish).toHaveBeenCalledWith(false);
+    expect(screen.queryByText(CHECK_FAILED)).toBeNull();
+  });
+
+  it.each([[null], [new Error('no answer')]])('stays off and says so when the owner can’t be checked (%s)', async (answer) => {
+    renderScreen(info({}), answer);
+    fireEvent.click(await toggle());
+    expect(await screen.findByText(CHECK_FAILED)).toBeTruthy();
+    expect((await toggle()).dataset.checked).toBe('false');
+  });
+
+  it('shows the reason, without an error, when the owner turns out to be missing', async () => {
+    const {controls} = renderScreen(info({}), null);
+    await toggle();
+    controls.lanNeedsOwner.mockResolvedValue(true);
+    fireEvent.click(await toggle());
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
+    expect(screen.queryByText(CHECK_FAILED)).toBeNull();
+  });
+
+  it('lifts the guard once publishing to the web has given the library an owner', async () => {
+    const {controls, rerender} = renderScreen(info({}), true);
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
+    controls.lanNeedsOwner.mockResolvedValue(false);
+    h.forwarding = {...h.forwarding, status: 'online'};
+    rerender(<SharingPublishingSettings />);
+    await waitFor(async () => expect((await toggle()).disabled).toBe(false));
+  });
+
+  it('shows the switch without waiting for the answer about the owner', async () => {
+    const {controls} = renderScreen(info({}), null);
+    cleanup();
+    controls.lanNeedsOwner.mockReturnValue(new Promise(() => undefined));
+    render(<SharingPublishingSettings />);
+    expect((await toggle()).disabled).toBe(false);
   });
 });

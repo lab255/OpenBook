@@ -227,6 +227,23 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 /**
+ * Process exit code for a start refused by {@link assertExposureSafe}, used for
+ * nothing else. The desktop host keys off it (`EXIT_NEEDS_OWNER` in `main.rs`) to
+ * start again without network access instead of retrying the same refused start.
+ */
+export const EXIT_NEEDS_OWNER = 78;
+
+/** The refusal thrown by {@link assertExposureSafe}. */
+export class ExposureNeedsOwnerError extends Error {
+  readonly exitCode = EXIT_NEEDS_OWNER;
+}
+
+/** The exit code for an error that stopped the server from starting. */
+export function startFailureExitCode(err: unknown): number {
+  return err instanceof ExposureNeedsOwnerError ? err.exitCode : 1;
+}
+
+/**
  * The §2.6 boot backstop (B2). A reachable-but-unclaimed instance is rule-0
  * anonymous-world-writable; the exposure invariant forbids it. The publish/forward
  * FLOW requires a claim, but an operator hand-running the server bound to a
@@ -255,7 +272,7 @@ export function assertExposureSafe(args: {
     console.error(`WARNING: ${msg}`);
     return;
   }
-  throw new Error(msg);
+  throw new ExposureNeedsOwnerError(msg);
 }
 const DEFAULT_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const DEFAULT_TRASH_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour

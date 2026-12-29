@@ -1,7 +1,7 @@
 import {cn} from '@/lib/utils';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useState} from 'react';
-import type {ServerInfo} from '@book.dev/sdk';
+import type {ServerControls, ServerInfo} from '@book.dev/sdk';
 import {useAccount, useForwarding, usePlatformCapabilities, useTranslation, type ForwardingStatus} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {
@@ -190,6 +190,11 @@ export function ForwardingSection() {
  * is the only thing standing between a reachable browser and the library. Distinct
  * from forwarding: this exposes the server on the local network directly, no relay.
  */
+/** Whether the local library has no owner yet; null when that can't be told. */
+async function askOwnerMissing(controls: ServerControls | undefined): Promise<boolean | null> {
+  return (await controls?.lanNeedsOwner?.().catch(() => null)) ?? null;
+}
+
 function LanPublishSection() {
   const {serverControls} = usePlatformCapabilities();
   const {t} = useTranslation();
@@ -206,20 +211,42 @@ function LanPublishSection() {
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [serverControls]);
 
+  // Whether the library lacks an owner; null while unknown. Publishing to the web gives
+  // it one, so ask again when that changes: the guard below must lift without reopening
+  // this screen.
+  const [ownerMissing, setOwnerMissing] = useState<boolean | null>(null);
+  const {status: webStatus} = useForwarding();
+  useEffect(() => {
+    let cancelled = false;
+    void askOwnerMissing(serverControls).then((missing) => {
+      if (!cancelled) setOwnerMissing(missing);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [serverControls, webStatus]);
+
   const togglePublish = useCallback(
     async (enabled: boolean) => {
       if (!serverControls?.publish) return;
       setBusy(true);
       setError(null);
       try {
-        setInfo(await serverControls.publish(enabled));
+        const next = await serverControls.publish(enabled);
+        setInfo(next);
+        if (enabled && !next.published) {
+          // The host left it off: there is no owner, or it couldn't tell.
+          const missing = await askOwnerMissing(serverControls);
+          setOwnerMissing(missing);
+          if (!missing) setError(t('connection.networkCheckFailed'));
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [serverControls],
+    [serverControls, t],
   );
 
   const [copied, setCopied] = useState<string | null>(null);
@@ -241,6 +268,9 @@ function LanPublishSection() {
     ) : null;
   }
   if (!info.managed) return null;
+  // The server never opens a library without an owner to the network. Turning it
+  // off stays possible whatever the status says.
+  const needsOwner = ownerMissing === true && !info.published;
 
   return (
     // Advanced/rare surface (SET2-8): the LAN listener is collapsed by default so
@@ -249,7 +279,7 @@ function LanPublishSection() {
       <SettingsToggle
         label={t('connection.publishToggle')}
         checked={info?.published === true}
-        disabled={busy}
+        disabled={busy || needsOwner}
         onCheckedChange={(v) => void togglePublish(v)}
       />
       {info?.published ? (
@@ -274,7 +304,11 @@ function LanPublishSection() {
           </SettingsField>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">{t('connection.notPublished')}</p>
+        <p className="text-xs text-muted-foreground">
+          {needsOwner
+            ? t('connection.networkNeedsOwner', {toggle: t('forwarding.toggle')})
+            : t('connection.notPublished')}
+        </p>
       )}
       {error && <p className="text-sm text-destructive">{error}</p>}
     </SettingsAdvancedSection>

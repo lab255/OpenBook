@@ -680,8 +680,14 @@ export interface ServerControls {
   /** Publish (or unpublish) the server on the LAN — adds the `0.0.0.0` bind and
    *  serves the web UI there. Tokenless (STAB-7): the library's guest-access
    *  setting is the only gate. The local UI keeps using IPC; resolves the new
-   *  status. */
+   *  status. A library without an owner is not published: the status comes back
+   *  unchanged (see {@link ServerControls.lanNeedsOwner}). */
   publish?(enabled: boolean): Promise<ServerInfo>;
+  /** Whether the local library still needs an owner before it can be published on
+   *  the LAN; null when unknown. The host asks its own server, so this is about the
+   *  library that would be published, whichever library is open. It can take a few
+   *  seconds, so ask only where the answer is shown. */
+  lanNeedsOwner?(): Promise<boolean | null>;
   /** Open a native folder picker to choose the book-mirror directory. Resolves
    *  the new status (with the chosen `bookDir`), or unchanged if cancelled. */
   chooseBookDir?(): Promise<ServerInfo>;
