@@ -2620,9 +2620,16 @@ export const de: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      waitsForAccount: 'Die Webadresse ist aus. Melde dich als {account} an, um sie wieder einzuschalten.',
-      waitsForOwner: 'Die Webadresse ist aus, weil die Bibliothek auf diesem Gerät einem Konto gehört, das hier nicht angemeldet ist. Melde dich mit diesem Konto an, um sie wieder einzuschalten.',
-      waitsSwitch: 'Um stattdessen {account} zu verwenden, schalte den Schalter aus und wieder ein. Die Adresse ändert sich dann.',
+      waitsForAccount: 'Die Webadresse wartet auf {account}. Melde dich als {account} an, um sie wieder einzuschalten.',
+      waitsForOwner: 'Die Webadresse ist aus. Diese Bibliothek gehört einem Konto, das {here} nicht angemeldet ist. Melde dich damit an, um die Adresse wieder einzuschalten.',
+      waitsHere: {mac: 'auf diesem Mac', computer: 'auf diesem Computer'},
+      waitsInstead: 'Um stattdessen {account} zu verwenden, schalte „{toggle}“ aus und wieder ein. Die Adresse ändert sich dann, und geteilte Links funktionieren nicht mehr.',
+      waitsSignIn: 'Als {account} anmelden',
+      waitsAdd: 'Konto hinzufügen',
+      waitsToSwitch: 'Diese Bibliothek gehört noch niemandem. Wechsle zu {account}, damit sie diesem Konto gehört und die Webadresse wieder an ist.',
+      waitsSwitchTo: 'Zu {account} wechseln',
+      waitsNoAddress: '{account} dient nur dazu, dich auszuweisen, und kann keine Webadresse haben.',
+      waitsOther: 'Um ein anderes Konto zu verwenden, füge es hinzu und schalte dann „{toggle}“ aus und wieder ein.',
     }),
     title: __OB_SAFE_EXPORT_VIEWER__ ? 'Im Web veröffentlichen' : 'Im Web publizieren',
     description:

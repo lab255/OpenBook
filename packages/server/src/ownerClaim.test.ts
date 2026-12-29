@@ -113,11 +113,15 @@ describe('claimOwnership CAS (store, §2.6 B2)', () => {
 });
 
 describe('PUT /api/instance owner-claim (route)', () => {
-  it('binds the verified claimer’s subject (not the request body)', async () => {
+  it('binds the verified claimer’s subject, and refuses a claim for anybody else', async () => {
     const a = app();
-    const first = await putInstance(a, {ownerSubject: 'ignored-by-server'}, await idFor('alice'));
+    for (const other of [`${ISS}#bob`, 'alice', '', null]) {
+      expect((await putInstance(a, {ownerSubject: other}, await idFor('alice'))).status).toBe(403);
+    }
+    expect((await store.getInstanceConfig()).ownerSubject).toBeUndefined();
+    const first = await putInstance(a, {ownerSubject: `${ISS}#alice`}, await idFor('alice'));
     expect(first.status).toBe(200);
-    expect((await first.json()).ownerSubject).toBe(`${ISS}#alice`); // bound to the verified subject, not the body
+    expect((await first.json()).ownerSubject).toBe(`${ISS}#alice`);
 
     // Once claimed, a later claim by a different identity is rejected (not owner).
     const second = await putInstance(a, {ownerSubject: 'whatever'}, await idFor('bob'));
@@ -128,8 +132,8 @@ describe('PUT /api/instance owner-claim (route)', () => {
   it('two concurrent route claims → exactly one wins; the loser is rejected', async () => {
     const a = app();
     const [r1, r2] = await Promise.all([
-      putInstance(a, {ownerSubject: 'x'}, await idFor('alice')),
-      putInstance(a, {ownerSubject: 'x'}, await idFor('bob')),
+      putInstance(a, {ownerSubject: `${ISS}#alice`}, await idFor('alice')),
+      putInstance(a, {ownerSubject: `${ISS}#bob`}, await idFor('bob')),
     ]);
     const statuses = [r1.status, r2.status].sort();
     // One 200 (the winner); the loser is rejected (409 if it raced past the read,
@@ -154,7 +158,7 @@ describe('PUT /api/instance owner-claim (route)', () => {
   });
 
   it('a remote claim cannot carry extra policy fields through the claim exception', async () => {
-    const res = await putInstance(app(), {ownerSubject: 'x', guestAccess: 'off'}, await idFor('alice'));
+    const res = await putInstance(app(), {ownerSubject: `${ISS}#alice`, guestAccess: 'off'}, await idFor('alice'));
     expect(res.status).toBe(403);
     const cfg = await store.getInstanceConfig();
     expect(cfg.ownerSubject).toBeUndefined();
@@ -181,7 +185,7 @@ describe('PUT /api/instance owner-claim (route)', () => {
         [IDENTITY_HEADER]: await idFor('alice'),
         ...headers,
       },
-      body: JSON.stringify({ownerSubject: 'ignored-by-server'}),
+      body: JSON.stringify({ownerSubject: `${ISS}#alice`}),
     });
     expect(claim.status).toBe(200);
     expect((await store.getInstanceConfig()).ownerSubject).toBe(`${ISS}#alice`);
@@ -197,7 +201,7 @@ describe('PUT /api/instance owner-claim (route)', () => {
         [LOCAL_OWNER_HEADER]: LOCAL_OWNER_SECRET,
         [IDENTITY_HEADER]: await idFor('alice'),
       },
-      body: JSON.stringify({ownerSubject: 'ignored-by-server', guestAccess: 'off'}),
+      body: JSON.stringify({ownerSubject: `${ISS}#alice`, guestAccess: 'off'}),
     });
     expect(res.status).toBe(200);
     const cfg = await store.getInstanceConfig();

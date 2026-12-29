@@ -109,7 +109,7 @@ export function ForwardingSection() {
       {/* A precondition, not a crash: the owner is signed in but their identity isn't
           verified yet. Render it muted (like `signInHint`) with a refresh affordance —
           reserve the destructive red below for a genuine claim failure. */}
-      {claimRefusal === 'unverified' && (
+      {claimRefusal === 'unverified' && !waitsFor && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}{' '}
           <button

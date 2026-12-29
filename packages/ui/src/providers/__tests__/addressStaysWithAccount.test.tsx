@@ -38,6 +38,8 @@ const answer = (status: number, body: unknown): Response => new Response(JSON.st
 let sites: Array<{id: string; host: string; publicKey: string; owner: string}>;
 let secrets: Map<string, string>;
 let network: boolean;
+/** The keychain can't be read. */
+let locked: boolean;
 let refused: Set<string>;
 /** Holds the relay's look at the address back until it resolves. */
 let settingUp: Promise<void> | null;
@@ -107,6 +109,14 @@ function openApp() {
     getAccountId,
   });
   const platform: PlatformCapabilities = {
+    account: {secretStore: {
+      get: async (id) => {
+        if (locked) throw new Error('the keychain is locked');
+        return secrets.get(`token ${id}`) ?? null;
+      },
+      set: async (id, key) => void secrets.set(`token ${id}`, key),
+      delete: async (id) => void secrets.delete(`token ${id}`),
+    }},
     forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch: async () => h.says?.() ?? answer(200, {ownerSubject: h.library.owner, claimed: h.library.owner !== null})},
   };
   return renderHook(() => ({account: useAccount(), web: useForwarding()}), {
@@ -143,16 +153,19 @@ async function sharedByMira(): Promise<{app: App; mira: string; firm: string}> {
   return {app, mira, firm};
 }
 const RECORD = 'openbook.forwarding.account';
+const change = (key: string, to: (value: never) => unknown): void =>
+  localStorage.setItem(key, JSON.stringify(to(JSON.parse(localStorage.getItem(key)!) as never)));
 /** The account is gone from this device, as if signed out before the app was updated. */
-const forget = (id: string): void => localStorage.setItem('openbook.accounts', JSON.stringify(
-  (JSON.parse(localStorage.getItem('openbook.accounts')!) as Array<{id: string}>).filter((row) => row.id !== id),
-));
+const forget = (id: string): void => change('openbook.accounts', (rows: Array<{id: string}>) => rows.filter((row) => row.id !== id));
+const changeRow = (id: string, to: object): void =>
+  change('openbook.accounts', (rows: Array<{id: string}>) => rows.map((row) => (row.id === id ? {...row, ...to} : row)));
 /** Quits the app and opens it again. */
-async function restart(app: App): Promise<App> {
+async function restart(app: App, status = network ? 'connected' : 'error', closed = (): void => undefined): Promise<App> {
   app.unmount();
   expect(onTheWeb()).toEqual([]);
+  closed();
   const again = openApp();
-  await waitFor(() => expect(again.result.current.account.status).toBe(network ? 'connected' : 'error'));
+  await waitFor(() => expect(again.result.current.account.status).toBe(status));
   await settle();
   return again;
 }
@@ -166,6 +179,7 @@ beforeEach(() => {
   sites = [];
   secrets = new Map();
   network = true;
+  locked = false;
   refused = new Set();
   Socket.open = [];
   vi.stubGlobal('fetch', vi.fn(accountService));
@@ -209,7 +223,7 @@ describe('the web address stays with the account that turned it on', () => {
     expect(onTheWeb()).toEqual([]);
     expect(localStorage.getItem(RECORD)).toBeNull();
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
-    expect(again.result.current.web.waitsFor).toEqual({account: null});
+    expect(again.result.current.web.waitsFor).toEqual({reason: 'signIn', account: null, id: null});
     // "Publish" in the Share dialog is not a choice of account while it is on.
     await act(async () => again.result.current.web.enable());
     await settle();
@@ -252,12 +266,10 @@ describe('the web address stays with the account that turned it on', () => {
 
   it('without claiming the library, or handing it over, when that account has no subject', async () => {
     const {app, mira} = await sharedByMira();
-    const noSubject = (key: string, change: (value: never) => unknown): void =>
-      localStorage.setItem(key, JSON.stringify(change(JSON.parse(localStorage.getItem(key)!) as never)));
-    noSubject('openbook.accounts', (rows: Array<{id: string}>) => rows.map((row) => (row.id === mira ? {...row, subject: null} : row)));
+    changeRow(mira, {subject: null});
     const first = await restart(app);
     expect(localStorage.getItem(RECORD)).toContain(`${ISSUER}#mira`); // what is known stays
-    noSubject(RECORD, (record: object) => ({...record, subject: null}));
+    change(RECORD, (record: object) => ({...record, subject: null}));
     const again = await restart(first);
     expect(onTheWeb()).toEqual(['mira.book.cloud']);
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
@@ -276,6 +288,78 @@ describe('the web address stays with the account that turned it on', () => {
     await settle();
     expect(onTheWeb()).toEqual([]);
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
+  });
+
+  it('without going to whoever signs in to that account’s nameless entry', async () => {
+    const {app, mira, firm} = await sharedByMira();
+    forget(firm);
+    localStorage.setItem('openbook.accounts.active', mira);
+    changeRow(mira, {subject: null, email: null, name: 'account.book.pub', needsSignIn: true});
+    change(RECORD, (record: object) => ({...record, subject: null}));
+    h.library.owner = null;
+    refused.add('mira-1');
+    const again = await restart(app, 'error');
+    expect(await signIn(again, 'firm-2')).toBe(mira); // the entry is taken over
+    await settle();
+    expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({id: mira, subject: null});
+    expect(h.library.owner).toBeNull();
+    expect(onTheWeb()).toEqual([]);
+  });
+
+  it('and a library without an owner waits for a switch to it', async () => {
+    const {app, mira} = await sharedByMira();
+    h.library.owner = null;
+    const again = await restart(app);
+    expect(onTheWeb()).toEqual([]);
+    expect(h.library.owner).toBeNull();
+    expect(again.result.current.web.waitsFor).toEqual({reason: 'switch', account: 'mira@example.com', id: mira});
+    act(() => again.result.current.account.setActiveAccount(mira));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']), {timeout: 4000});
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    expect(again.result.current.web.waitsFor).toBeNull();
+  });
+
+  it('and says so when that account is listed but its key is gone', async () => {
+    const {app, mira} = await sharedByMira();
+    const again = await restart(app, 'connected', () => void secrets.delete(`token ${mira}`));
+    expect(onTheWeb()).toEqual([]);
+    expect(again.result.current.web.waitsFor).toEqual({reason: 'signIn', account: 'mira@example.com', id: mira});
+    await signIn(again, 'mira-2');
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    expect(again.result.current.web.waitsFor).toBeNull();
+  });
+
+  it.each([true, false])('and says so when that account is signed in only for its identity (recorded: %s)', async (recorded) => {
+    const {app, mira} = await sharedByMira();
+    if (!recorded) localStorage.removeItem(RECORD);
+    changeRow(mira, {identityOnly: true});
+    const again = await restart(app);
+    expect(onTheWeb()).toEqual([]);
+    expect(again.result.current.web.waitsFor).toEqual({reason: 'noAddress', account: 'mira@example.com', id: mira});
+  });
+
+  it('and shows no old error beside that', async () => {
+    const {app, mira} = await sharedByMira();
+    network = false;
+    const again = await restart(app);
+    await waitFor(() => expect(again.result.current.web.status).toBe('stalled'), {timeout: 5000});
+    expect(again.result.current.web.error).toBeTruthy();
+    act(() => again.result.current.account.removeAccount(mira));
+    await waitFor(() => expect(again.result.current.web.waitsFor).toBeTruthy());
+    await settle();
+    expect(again.result.current.web).toMatchObject({status: 'offline', error: null, errorClass: null});
+  });
+
+  it('and can come back after it was removed while its key couldn’t be read', async () => {
+    const {app, mira} = await sharedByMira();
+    const again = await restart(app);
+    locked = true;
+    act(() => again.result.current.account.removeAccount(mira));
+    await waitFor(() => expect(again.result.current.account.accounts).toHaveLength(1));
+    expect(onTheWeb()).toEqual([]);
+    locked = false;
+    await signIn(again, 'mira-2');
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
   });
 
   it('when “Publish” is pressed during an outage, with the other account in use', async () => {
@@ -299,7 +383,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual([]));
     await settle();
     expect(onTheWeb()).toEqual([]);
-    expect(app.result.current.web.waitsFor).toEqual({account: 'mira@example.com'});
+    expect(app.result.current.web.waitsFor).toEqual({reason: 'signIn', account: 'mira@example.com', id: null});
     expect(app.result.current.web.publishedHost).toBeNull();
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     // Turning it off forgets the account.
@@ -319,7 +403,7 @@ describe('the web address stays with the account that turned it on', () => {
     go();
     await settle();
     expect(onTheWeb()).toEqual([]);
-    expect(again.result.current.web.waitsFor).toEqual({account: 'mira@example.com'});
+    expect(again.result.current.web.waitsFor).toEqual({reason: 'signIn', account: 'mira@example.com', id: null});
   });
 
   it('when the connection is lost and has to be set up anew', async () => {

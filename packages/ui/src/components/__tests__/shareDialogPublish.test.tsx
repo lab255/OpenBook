@@ -13,7 +13,7 @@ import {closeKitPanel, getKitPanel} from '@/blockeditor/kit/kitPanel';
 // actually reachable at a *.book.cloud address.
 let mockHost: string | null = null;
 let mockSiteVisibility: SiteVisibility | null = null;
-let mockWaitsFor: {account: string | null} | null = null;
+let mockWaitsFor: {reason: 'signIn'; account: string | null; id: null} | null = null;
 const setSiteVisibility = vi.fn(async () => undefined);
 vi.mock('@/providers', async (orig) => {
   const actual = await orig<typeof import('@/providers')>();
@@ -122,11 +122,12 @@ describe('ShareDialog — an address that waits for its account', () => {
     await screen.findByRole('button', {name: 'Publish this library'});
     cleanup();
 
-    mockWaitsFor = {account: 'mira@example.com'};
+    mockWaitsFor = {reason: 'signIn', account: 'mira@example.com', id: null};
     wrap('inherit');
     open();
-    expect(await screen.findByText('The web address is off. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
+    expect(await screen.findByText('The web address is waiting for mira@example.com. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
     expect(screen.queryByRole('button', {name: 'Publish this library'})).toBeNull();
+    expect(screen.queryByText('This link only works on this device.')).toBeNull(); // in other languages it says to publish
   });
 });
 

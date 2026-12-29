@@ -2901,10 +2901,17 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsSwitch: string} : {
-      waitsForAccount: 'The web address is off. Sign in as {account} to turn it on again.',
-      waitsForOwner: 'The web address is off, because the library on this device belongs to an account that isn’t signed in here. Sign in with that account to turn it on again.',
-      waitsSwitch: 'To use {account} instead, turn the switch off and on again. The address then changes.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; waitsHere: {mac: string; computer: string}} : {
+      waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
+      waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
+      waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
+      waitsInstead: 'To use {account} instead, turn “{toggle}” off and on again. The address then changes, and links you shared stop working.',
+      waitsSignIn: 'Sign in as {account}',
+      waitsAdd: 'Add account',
+      waitsToSwitch: 'This library has no owner yet. Switch to {account}, so that it belongs to that account and the web address turns on again.',
+      waitsSwitchTo: 'Switch to {account}',
+      waitsNoAddress: '{account} is only used to confirm who you are, so it can’t have a web address.',
+      waitsOther: 'To use another account, add it, then turn “{toggle}” off and on again.',
     }),
     title: 'Publish to the web',
     description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.',

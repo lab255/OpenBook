@@ -2613,9 +2613,16 @@ export const zh: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      waitsForAccount: '网址已关闭。以 {account} 登录即可重新开启。',
-      waitsForOwner: '网址已关闭，因为此设备上的资料库属于一个未在此登录的账户。以该账户登录即可重新开启。',
-      waitsSwitch: '如要改用 {account}，请将开关关闭后再打开。网址会随之改变。',
+      waitsForAccount: '网址正在等待 {account}。以 {account} 登录即可重新开启。',
+      waitsForOwner: '网址已关闭。此资料库属于一个未{here}登录的账户。以该账户登录即可重新开启网址。',
+      waitsHere: {mac: '在这台 Mac 上', computer: '在这台电脑上'},
+      waitsInstead: '如要改用 {account}，请将“{toggle}”关闭后再打开。网址会随之改变，已共享的链接将失效。',
+      waitsSignIn: '以 {account} 登录',
+      waitsAdd: '添加账户',
+      waitsToSwitch: '此资料库还没有所有者。切换到 {account}，资料库便归该账户所有，网址也会重新开启。',
+      waitsSwitchTo: '切换到 {account}',
+      waitsNoAddress: '{account} 只用于确认你的身份，不能拥有网址。',
+      waitsOther: '如要使用其他账户，请先添加该账户，再将“{toggle}”关闭后重新打开。',
     }),
     partialUnscoped:
       '发布已开启，但你的账户未签发限定到本站点的所有者令牌，因此严格的受众隔离仍处于关闭状态（为其他站点签发的令牌仍会被拒绝，隧道可正常使用）。',

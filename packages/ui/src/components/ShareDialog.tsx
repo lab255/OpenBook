@@ -160,16 +160,15 @@ function InlinePublish() {
   const remintIdentity = account?.remintIdentity;
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-4">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-muted-foreground">{t('share.publish.hint')}</span>
-        {!waitsFor && (
+      {waitsFor ? <AddressWaits /> : (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">{t('share.publish.hint')}</span>
           <Button variant="outline" size="xs" className="shrink-0" disabled={busy} onClick={() => void enable()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
             {t(busy ? 'forwarding.registering' : 'forwarding.toggle')}
           </Button>
-        )}
-      </div>
-      <AddressWaits />
+        </div>
+      )}
       {/* Forewarn before the first publish — the same irreversible-claim warning
           as the Settings toggle. Hidden once a refusal explains the real blocker,
           and once an enable is already in progress (`enabled` but not yet
@@ -189,7 +188,7 @@ function InlinePublish() {
       )}
       {/* Precondition (muted, with a refresh) vs terminal vs genuine failure —
           mirrors the severity split in the Settings ForwardingSection. */}
-      {claimRefusal === 'unverified' && (
+      {claimRefusal === 'unverified' && !waitsFor && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}
           {remintIdentity && (

@@ -83,7 +83,7 @@ async function startPublishedInstance(workerIndex: number): Promise<PublishedIns
     const claim = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: ownerHeaders,
-      body: JSON.stringify({ownerSubject: 'server-binds-the-verified-subject'}),
+      body: JSON.stringify({ownerSubject: `${ISSUER}#form5-owner-${workerIndex}`}),
     });
     if (!claim.ok) throw new Error(`could not claim FORM-5 instance: ${claim.status}`);
     const policy = (await claim.json()) as {guestAccess?: string; defaultVisibility?: string};

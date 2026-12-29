@@ -2618,9 +2618,16 @@ export const ja: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      waitsForAccount: 'Webアドレスはオフです。再びオンにするには、{account} でサインインしてください。',
-      waitsForOwner: 'このデバイスのライブラリは、ここでサインインしていないアカウントのものです。そのため、Webアドレスはオフです。再びオンにするには、そのアカウントでサインインしてください。',
-      waitsSwitch: '代わりに {account} を使うには、スイッチをいったんオフにしてからオンにしてください。アドレスは変わります。',
+      waitsForAccount: 'Webアドレスは {account} を待っています。再びオンにするには、{account} でサインインしてください。',
+      waitsForOwner: 'Webアドレスはオフです。このライブラリは、{here}サインインしていないアカウントのものです。アドレスを再びオンにするには、そのアカウントでサインインしてください。',
+      waitsHere: {mac: 'この Mac で', computer: 'このコンピューターで'},
+      waitsInstead: '代わりに {account} を使うには、「{toggle}」をオフにしてからもう一度オンにしてください。アドレスが変わり、共有したリンクは使えなくなります。',
+      waitsSignIn: '{account} でサインイン',
+      waitsAdd: 'アカウントを追加',
+      waitsToSwitch: 'このライブラリにはまだ所有者がいません。{account} に切り替えると、ライブラリがそのアカウントのものになり、Webアドレスが再びオンになります。',
+      waitsSwitchTo: '{account} に切り替える',
+      waitsNoAddress: '{account} は本人確認のためだけに使うアカウントなので、Webアドレスを持てません。',
+      waitsOther: '別のアカウントを使うには、そのアカウントを追加してから、「{toggle}」をオフにしてもう一度オンにしてください。',
     }),
     partialUnscoped:
       '公開は有効ですが、アカウントがサイト用にスコープされたオーナートークンを発行しなかったため、厳格なオーディエンス分離はオフのままです（別のサイト向けに発行されたトークンは引き続き拒否され、トンネルは正常に動作します）。',

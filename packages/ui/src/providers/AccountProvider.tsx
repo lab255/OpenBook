@@ -1064,28 +1064,33 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const wasActive = activeIdRef.current === id;
       if (wasActive) clearIdentity();
       leavingRef.current.add(id);
-      const row = indexRef.current.find((candidate) => candidate.id === id);
-      const storedToken = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id));
-      if (row?.identityOnly && storedToken) {
-        try {
-          await fetch(API.ableOauthRefresh, {
-            method: 'DELETE',
-            headers: {authorization: `Bearer ${storedToken}`},
-          });
-        } catch {
-          /* best-effort cleanup: local sign-out must still complete while offline */
-        }
-      }
+      let remaining: StoredIndexRow[];
       try {
-        await secretStoreRef.current.delete(id);
-      } catch {
-        /* best-effort */
+        const row = indexRef.current.find((candidate) => candidate.id === id);
+        // Without its key, as in a locked keychain, the account can still be removed.
+        const storedToken = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id).catch(() => null));
+        if (row?.identityOnly && storedToken) {
+          try {
+            await fetch(API.ableOauthRefresh, {
+              method: 'DELETE',
+              headers: {authorization: `Bearer ${storedToken}`},
+            });
+          } catch {
+            /* best-effort cleanup: local sign-out must still complete while offline */
+          }
+        }
+        try {
+          await secretStoreRef.current.delete(id);
+        } catch {
+          /* best-effort */
+        }
+        tokensRef.current.delete(id);
+        if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+        remaining = indexRef.current.filter((r) => r.id !== id);
+        commitIndex(remaining);
+      } finally {
+        leavingRef.current.delete(id); // whatever happened, or its address would stay off
       }
-      tokensRef.current.delete(id);
-      if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-      const remaining = indexRef.current.filter((r) => r.id !== id);
-      commitIndex(remaining);
-      leavingRef.current.delete(id);
       if (!wasActive) return; // a dormant account — active is untouched
       const next = remaining.find((candidate) => !candidate.needsSignIn) ?? remaining[0];
       if (next) {

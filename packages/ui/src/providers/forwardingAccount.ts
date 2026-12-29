@@ -13,14 +13,14 @@ const SHARER_KEY = 'openbook.forwarding.account';
  *  name is for saying whom to sign in as once it is gone from this device. */
 interface Sharer {id: string; subject: string | null; name: string | null}
 
-export function writeSharer(account: ConnectedAccount | null): void {
+/** Records the account. `subject` is given for one that is recorded already: an entry
+ *  without a subject takes that of whoever signs in to it next, so the record never does. */
+export function writeSharer(account: ConnectedAccount | null, subject = account?.subject ?? null): void {
   try {
     if (!account) {
       localStorage.removeItem(SHARER_KEY);
       return;
     }
-    const before = readSharer(); // an entry can lose its subject; what is known of it stays
-    const subject = account.subject ?? (before?.id === account.id ? before.subject : null);
     localStorage.setItem(SHARER_KEY, JSON.stringify({id: account.id, subject, name: account.email ?? account.name}));
   } catch {
     /* it is then decided again next time */
@@ -38,6 +38,9 @@ function readSharer(): Sharer | null {
 
 /** What to call the account the address belongs to when it isn't signed in here. */
 export const sharerName = (): string | null => readSharer()?.name ?? null;
+
+/** The subject the address was recorded with, or null when it wasn't known. */
+export const sharerSubject = (): string | null => readSharer()?.subject ?? null;
 
 /** The account the address belongs to: `undefined` when that isn't recorded yet, `null`
  *  when that account is not signed in here. */
