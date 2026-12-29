@@ -105,6 +105,9 @@ export interface ForwardingPlatform {
    * fall back to a normal `fetch` against a real `localOrigin`.
    */
   localFetch?: FetchLike;
+  /** The same store for one account, whichever is in use. Without it, the address is only
+   *  served while its own account is in use. */
+  keyStoreFor?: (accountId: string) => KeyStore;
 }
 
 /**

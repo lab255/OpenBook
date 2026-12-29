@@ -61,12 +61,28 @@ export function usePlace(): {place: string; title: string} {
   return {place, title: place.charAt(0).toUpperCase() + place.slice(1).trimEnd()};
 }
 
+/** What a question says. That the library leaves the web comes first, on its own. */
+function useQuestion(): (account: ConnectedAccount, rest: Array<string | false | undefined>) => ReactNode {
+  const {t} = useTranslation();
+  const {leavesWeb} = useForwarding();
+  return (account, rest) => {
+    const text = rest.filter(Boolean).join(' ');
+    if (!leavesWeb?.(account.id)) return text;
+    const web = t('account.person.signOutWeb', {
+      library: t(isMacPlatform ? 'account.person.webLibrary.mac' : 'account.person.webLibrary.computer'),
+      account: accountPerson(account, t).label,
+    });
+    return [createElement('span', {key: 'web', className: 'mb-2 block text-foreground'}, web), text];
+  };
+}
+
 /** Takes an account off this device, after saying what that changes. */
 export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void> {
   const {t} = useTranslation();
   const confirm = useConfirm();
   const {accounts, activeAccountId, removeAccount} = useAccount();
-  const {leavesWeb} = useForwarding();
+  const {supported} = useForwarding();
+  const question = useQuestion();
   const {place} = usePlace();
   return async (account) => {
     const inUse = account.id === activeAccountId;
@@ -74,11 +90,11 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
     const name = accountPerson(account, t).label;
     const ok = await confirm({
       title: t('account.switcher.removeConfirmTitle', {name}),
-      description: [
-        leavesWeb?.(account.id) && t('account.person.signOutWeb'),
+      description: question(account, [
         t('account.switcher.removeConfirmBody', {name, here: place}),
+        supported && !account.identityOnly && t('account.person.keepsAddress', {here: place}),
         next && !next.needsSignIn && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
-      ].filter(Boolean).join(' '),
+      ]),
       confirmText: t('common.remove'),
       cancelText: t('common.cancel'),
       destructive: true,
@@ -95,7 +111,7 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
   const confirm = useConfirm();
   const remove = useRemoveAccount();
   const {accounts, activeAccountId, signOut} = useAccount();
-  const {leavesWeb} = useForwarding();
+  const question = useQuestion();
   const active = accounts.find((account) => account.id === activeAccountId);
   if (!active) return null;
   const label = accountPerson(active, t).label;
@@ -104,11 +120,10 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
     const next = accountAfter(accounts, active.id);
     const ok = await confirm({
       title: t('account.person.signOutTitle', {account: label}),
-      description: [
-        leavesWeb?.(active.id) && t('account.person.signOutWeb'),
+      description: question(active, [
         t(active.identityOnly ? 'account.person.signOutHere' : 'account.person.signOutSync'),
         next && !next.needsSignIn && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
-      ].filter(Boolean).join(' '),
+      ]),
       confirmText: t('account.signin.signOut'),
       cancelText: t('common.cancel'),
       returnFocus: document.activeElement,

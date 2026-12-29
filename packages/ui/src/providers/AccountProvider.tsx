@@ -129,8 +129,11 @@ interface AccountContextValue {
   /** Forget account `id` locally (token + metadata). Switches active away from it. */
   removeAccount: (id: string) => void;
   /** Hear of an account being signed out or removed here, before anything of it is
-   *  forgotten. `email` is null when it is removed: then nothing should name it later. */
-  onLeave?: (listener: (id: string, email: string | null) => void) => () => void;
+   *  forgotten. When it is `removed`, nothing should name it later. */
+  onLeave?: (listener: (id: string, removed: boolean) => void) => () => void;
+  /** The key of a signed-in account, in use or not. The web address needs its own
+   *  account's key while another is in use. Null when there is none here. */
+  keyOf?: (id: string) => Promise<string | null>;
   /** Re-mint the active identity JWS now (e.g. after forwarding on/off changes the
    *  required audience, OB-202). Resolves to the audience the issuer scoped the new
    *  token to, or null when unscoped / nothing minted / disconnected. */
@@ -604,7 +607,7 @@ function dataServerAudience(): string | undefined {
 }
 
 export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
-  const {account: platform} = usePlatformCapabilities();
+  const {account: platform, forwarding} = usePlatformCapabilities();
   const {preferences, update: updatePreferences} = usePreferences();
   const {libraries, replaceLibraries} = useLibrary();
 
@@ -643,6 +646,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
   const tokensRef = useRef<Map<string, string>>(new Map());
+  /** Accounts being signed out: their keys are given to nobody any more. */
+  const leavingRef = useRef(new Set<string>());
   // >0 while an account is being activated (settings reconcile + identity mint in
   // flight). During that window `token` has already flipped to the new account but
   // the live blob may still be the previous account's, so the debounced push must
@@ -1137,10 +1142,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // each can call the latest of the other without a declaration-order cycle.
   const activateRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
   const forgetRef = useRef<(id: string, removed?: boolean) => Promise<void>>(async () => {});
-  const leaving = useRef(new Set<(id: string, email: string | null) => void>());
-  const onLeave = useCallback((listener: (id: string, email: string | null) => void) => {
-    leaving.current.add(listener);
-    return () => void leaving.current.delete(listener);
+  const leaveListeners = useRef(new Set<(id: string, removed: boolean) => void>());
+  const onLeave = useCallback((listener: (id: string, removed: boolean) => void) => {
+    leaveListeners.current.add(listener);
+    return () => void leaveListeners.current.delete(listener);
   }, []);
 
   /** Forget account `id` locally (token + metadata), because the person asked. If it
@@ -1149,8 +1154,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const forgetAccount = useCallback(
     async (id: string, removed = false): Promise<void> => {
       const leaver = indexRef.current.find((candidate) => candidate.id === id);
-      for (const listener of leaving.current) listener(id, removed ? null : leaver?.email ?? null);
-      rememberId(leaver);
+      for (const listener of leaveListeners.current) listener(id, removed);
+      if (forwarding) rememberId(leaver); // elsewhere it has no web address to find again
       // When forgetting the ACTIVE account, drop its live identity JWS (and refresh
       // timer) up front — before activating any fallback — so the removed account's
       // verified identity never lingers for a round-trip, and never survives a
@@ -1164,27 +1169,33 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setIdentityToken(null);
         identityExpiryRef.current = null;
       }
-      const cached = tokensRef.current.get(id);
-      tokensRef.current.delete(id); // from here on no answer to it counts
-      const storedToken = cached ?? (await secretStoreRef.current.get(id));
-      if (leaver?.identityOnly && storedToken) {
-        try {
-          await fetch(API.ableOauthRefresh, {
-            method: 'DELETE',
-            headers: {authorization: `Bearer ${storedToken}`},
-          });
-        } catch {
-          /* best-effort cleanup: local sign-out must still complete while offline */
-        }
-      }
+      leavingRef.current.add(id);
       try {
-        await secretStoreRef.current.delete(id);
-      } catch {
-        /* best-effort */
+        const cached = tokensRef.current.get(id);
+        tokensRef.current.delete(id); // from here on no answer to it counts
+        // Without its key, as in a locked keychain, the account can still be removed.
+        const storedToken = cached ?? (await secretStoreRef.current.get(id).catch(() => null));
+        if (leaver?.identityOnly && storedToken) {
+          try {
+            await fetch(API.ableOauthRefresh, {
+              method: 'DELETE',
+              headers: {authorization: `Bearer ${storedToken}`},
+            });
+          } catch {
+            /* best-effort cleanup: local sign-out must still complete while offline */
+          }
+        }
+        try {
+          await secretStoreRef.current.delete(id);
+        } catch {
+          /* best-effort */
+        }
+        tokensRef.current.delete(id);
+        if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+        changeIndex((rows) => rows.filter((r) => r.id !== id));
+      } finally {
+        leavingRef.current.delete(id); // whatever happened, or its address would stay off
       }
-      tokensRef.current.delete(id);
-      if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-      changeIndex((rows) => rows.filter((r) => r.id !== id));
       // A dormant account, or another one came into use meanwhile: that one stays.
       if (!wasActive || activeIdRef.current !== id || arriving.current) return;
       // The first one that can be used. One whose key is gone waits for a new sign-in.
@@ -1209,7 +1220,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setSyncedLibraries([]); // signed out — nothing to discover (LM-4)
       setStatus('disconnected');
     },
-    [changeIndex, commitActiveId, clearIdentity, refuse],
+    [changeIndex, commitActiveId, clearIdentity, refuse, forwarding],
   );
   forgetRef.current = forgetAccount;
 
@@ -1709,6 +1720,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     [clearIdentity, commitActiveId, leaveActive, refuse],
   );
 
+  const keyOf = useCallback(async (id: string): Promise<string | null> => {
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    if (!row || row.identityOnly || row.needsSignIn || leavingRef.current.has(id)) return null;
+    const key = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id)) ?? null;
+    return leavingRef.current.has(id) || !indexRef.current.some((candidate) => candidate.id === id) ? null : key;
+  }, []);
+
   const exposedAccounts = useMemo<ConnectedAccount[]>(
     () =>
       accounts.map((r) => ({
@@ -1759,6 +1777,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       addAccount: signIn,
       removeAccount,
       onLeave,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,
@@ -1784,6 +1803,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setActiveAccount,
       removeAccount,
       onLeave,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,

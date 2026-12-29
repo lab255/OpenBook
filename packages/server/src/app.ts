@@ -2271,12 +2271,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
     // Owner-claim (OB-182 §2.6 B2). Setting `ownerSubject` on a still-unclaimed
     // instance is the ONE-TIME claim: route it through the atomic compare-and-set
-    // and bind the VERIFIED claimer's own subject — never a client-supplied value,
-    // and only a verified (jws) identity may claim. The CAS makes first-writer-wins
+    // and bind the VERIFIED claimer's own subject — a request that names another one is
+    // refused, and only a verified (jws) identity may claim. The CAS makes first-writer-wins
     // race-safe; a second concurrent claim 409s rather than silently overwriting.
     if (!current.ownerSubject && patch.ownerSubject !== undefined) {
       if (principal.verifiedVia !== 'jws') {
         return c.json({error: 'only a verified identity can claim instance ownership'}, 403);
+      }
+      // As with a repair below. The app can have another account in use by the time its
+      // request leaves, and the library must not go to that one.
+      if (patch.ownerSubject !== principal.subject) {
+        return c.json({error: 'ownership can only be claimed for your own verified identity'}, 403);
       }
       const response = await executeDurableWrite(c, async (activeStore) => {
         const {config, claimed} = await activeStore.claimOwnership(principal.subject);

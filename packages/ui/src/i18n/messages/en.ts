@@ -2818,7 +2818,7 @@ export const en = {
     },
   },
   account: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; signOutWeb: string; webSignedOut: string; webSignedOutHint: string; webSignedOutSame: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; signOutWeb: string; webLibrary: {mac: string; computer: string}; keepsAddress: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
       person: {
         you: {
           mac: 'You, on this Mac',
@@ -2837,10 +2837,9 @@ export const en = {
         signOutSync: 'Your settings stop syncing here. No pages are deleted.',
         signOutHere: 'You’re then signed out of this library’s server. No pages are deleted.',
         signOutNext: 'OpenBook then uses {account}.',
-        signOutWeb: 'Nobody can open this library on the web until you sign in again. That includes shared links, forms, agents and your other devices.',
-        webSignedOut: 'Web address off while you’re signed out',
-        webSignedOutHint: 'Nobody can open this library on the web until you sign in as {account} again. The address is kept.',
-        webSignedOutSame: 'Nobody can open this library on the web until you sign in with the same account again. The address is kept.',
+        signOutWeb: 'Nobody can open {library} on the web until you sign in as {account} again. Shared links, forms, apps and your other devices stop too.',
+        webLibrary: {mac: 'the library on this Mac', computer: 'the library on this computer'},
+        keepsAddress: 'If the account has a web address, {here} remembers it in case you add the account again.',
         without: 'Without an account',
         withoutWrite: 'Write, organise and search',
         withoutOffline: 'Work offline',
@@ -2930,6 +2929,18 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; waitsHere: {mac: string; computer: string}} : {
+      waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
+      waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
+      waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
+      waitsInstead: 'To use {account} instead, turn “{toggle}” off and on again. The address then changes, and links you shared stop working.',
+      waitsSignIn: 'Sign in as {account}',
+      waitsAdd: 'Add account',
+      waitsToSwitch: 'This library has no owner yet. Switch to {account}, so that it belongs to that account and the web address turns on again.',
+      waitsSwitchTo: 'Switch to {account}',
+      waitsNoAddress: '{account} is only used to confirm who you are, so it can’t have a web address.',
+      waitsOther: 'To use another account, add it, then turn “{toggle}” off and on again.',
+    }),
     title: 'Publish to the web',
     description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.',
     toggle: 'Publish this library',

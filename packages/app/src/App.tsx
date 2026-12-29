@@ -60,6 +60,8 @@ if (typeof document !== 'undefined') {
 const newWindowLabel = (): string =>
   `win-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().slice(0, 8) : `${Date.now()}`}`;
 
+const createKeyStore = import.meta.env.DEV ? createLocalStorageKeyStore : createTauriKeyStore;
+
 /** Open `pageId` in a separate OS window. */
 function openWindow(pageId: string): void {
   const url = new URL(window.location.href);
@@ -160,7 +162,8 @@ const platform: PlatformCapabilities = {
     // Namespaced per account (NAME-2): the slot is resolved from the ACTIVE
     // account id at each call, so switching accounts switches site identities
     // instead of overwriting one address with another.
-    keyStore: import.meta.env.DEV ? createLocalStorageKeyStore(readActiveAccountId) : createTauriKeyStore(readActiveAccountId),
+    keyStore: createKeyStore(readActiveAccountId),
+    keyStoreFor: (accountId) => createKeyStore(() => accountId),
     // Serve forwarded requests over the SAME transport the local data client uses
     // (see createDesktopClient): the Unix-socket IPC bridge in a managed release
     // build, but plain loopback HTTP in dev — the `pnpm dev` server is TCP-only and

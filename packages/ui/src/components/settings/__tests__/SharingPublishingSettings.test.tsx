@@ -6,7 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
   capabilities: {} as Record<string, unknown>,
-  connected: true,
+  account: {connected: true, signIn: vi.fn(), setActiveAccount: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
 }));
 
 vi.mock('@/providers', async () => {
@@ -23,7 +23,8 @@ vi.mock('@/providers', async () => {
 
   return {
     useForwarding: () => h.forwarding,
-    useAccount: () => ({connected: h.connected, remintIdentity: vi.fn()}),
+    useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
+    useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
     useTranslation: () => ({t: translate}),
   };
@@ -72,23 +73,46 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 
 afterEach(cleanup);
 
-describe('ForwardingSection after signing out', () => {
-  afterEach(() => { h.connected = true; });
+describe('ForwardingSection while the account of the address is away', () => {
+  type Waits = {reason: 'signIn' | 'switch' | 'noAddress'; account: string | null; id: string | null};
+  const show = (waitsFor: Waits, connected = true) => {
+    h.account.connected = connected;
+    h.account.signIn.mockClear();
+    h.forwarding = {supported: true, enabled: true, status: 'offline', host: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: 'unverified', signInPending: false, waitsFor, enable: vi.fn(), disable: vi.fn()};
+    const {container} = render(<ForwardingSection />);
+    // Refreshing the identity in use would not help.
+    expect(screen.queryByRole('button', {name: 'Refresh identity'})).toBeNull();
+    return container.querySelector('[role=status]')!;
+  };
+  const INSTEAD = 'To use firm@example.com instead, turn “Publish this library” off and on again. The address then changes, and links you shared stop working.';
 
-  it.each([
-    ['mira@example.com', 'as mira@example.com again'],
-    [null, 'with the same account again'],
-  ])('keeps the switch on and says who has to sign in (%s)', (email, words) => {
-    h.connected = false;
-    const disable = vi.fn();
-    h.forwarding = {supported: true, enabled: false, status: 'offline', webSignedOut: {id: 'a1', email}, enable: vi.fn(), disable};
-    const view = render(<ForwardingSection />);
-    expect(view.container.textContent).toContain('Web address off while you’re signed out');
-    expect(view.container.textContent).toContain(words);
-    const toggle = screen.getByRole('button', {name: 'Publish this library'});
-    expect(toggle.dataset.checked).toBe('true');
-    fireEvent.click(toggle);
-    expect(disable).toHaveBeenCalledTimes(1);
+  it('says whom to sign in as, and how to use the account in use instead', () => {
+    const box = show({reason: 'signIn', account: 'mira@example.com', id: null});
+    expect(box.textContent).toContain('The web address is waiting for mira@example.com. Sign in as mira@example.com to turn it on again.');
+    expect(box.textContent).toContain(INSTEAD);
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in as mira@example.com'}));
+    expect(h.account.signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when only the library knows the account, and offers no other one when signed out', () => {
+    const box = show({reason: 'signIn', account: null, id: null}, false);
+    expect(box.textContent).toMatch(/^The web address is off. This library belongs to an account that isn’t signed in on this (Mac|computer). Sign in with it to turn the address on again.Add account$/);
+    expect(screen.queryByText(/Sign in to your account first/)).toBeNull();
+  });
+
+  it('offers to switch when only that account can become the owner', () => {
+    show({reason: 'switch', account: 'mira@example.com', id: 'mira'});
+    fireEvent.click(screen.getByRole('button', {name: 'Switch to mira@example.com'}));
+    expect(h.account.setActiveAccount).toHaveBeenCalledWith('mira');
+  });
+
+  it('says that an account signed in only for its identity can’t have an address', () => {
+    expect(show({reason: 'noAddress', account: 'mira@example.com', id: 'mira'}).textContent)
+      .toBe(`mira@example.com is only used to confirm who you are, so it can’t have a web address.${INSTEAD}Add account`);
+    cleanup();
+    // In use itself, so there is no other one to offer.
+    expect(show({reason: 'noAddress', account: 'firm@example.com', id: 'firm'}).textContent)
+      .toContain('To use another account, add it, then turn “Publish this library” off and on again.');
   });
 });
 

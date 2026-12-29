@@ -14,7 +14,7 @@ export interface ConfirmOptions {
   /** Bold heading, e.g. "Move page to trash?". */
   title: string;
   /** Supporting line under the title. */
-  description?: string;
+  description?: React.ReactNode;
   /** Confirm button label (default "Confirm"). */
   confirmText?: string;
   /** Cancel button label (default "Cancel"). */

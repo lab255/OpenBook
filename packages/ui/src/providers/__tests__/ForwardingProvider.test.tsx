@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
     status: 'disconnected' as string,
     signInPending: false,
     activeAccountId: null as string | null,
+    accounts: ['a1', 'a2'].map((id) => ({id, subject: `issuer#${id}`, accountUrl: 'https://account.example', needsSignIn: false, identityOnly: false})),
     // Mirror the real AccountProvider.signIn(): it synchronously moves status to
     // 'connecting' (same React batch as the flip), so the resume guard never sees a
     // terminal 'disconnected' while the attempt is genuinely in flight.
@@ -56,7 +57,7 @@ const h = vi.hoisted(() => ({
       h.library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
       h.library.writes.push(h.library.off);
     }
-    return new Response(JSON.stringify({webAddressOff: h.library.off}));
+    return new Response(JSON.stringify({webAddressOff: h.library.off, ownerSubject: null, claimed: false}));
   }),
 }));
 
@@ -74,8 +75,8 @@ vi.mock('../forwardingAudience', () => ({
   reconcileForwardingAudience: h.reconcileSpy,
 }));
 vi.mock('@book.dev/sdk', () => ({
-  setForwardingAudience: vi.fn(),
   API: {instance: '/api/instance'},
+  setForwardingAudience: vi.fn(),
   CLIENT_HEADER: 'X-OpenBook-Client',
   getIdentityCredential: () => ({jws: null, guestName: null}),
   ForwardingApiError: class extends Error {
@@ -144,6 +145,7 @@ describe('classifyForwardingError', () => {
 
 /** Flip the fake account to a connected/signed-in state. */
 function signIn(token = 'tok', status = 'connected'): void {
+  h.account.activeAccountId ??= 'a1';
   h.account.connected = true;
   h.account.token = token;
   h.account.status = status;

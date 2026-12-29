@@ -2529,10 +2529,9 @@ export const ja: PartialMessages = {
         signOutSync: 'ここでの設定の同期が止まります。ページは削除されません。',
         signOutHere: 'このライブラリのサーバーからサインアウトします。ページは削除されません。',
         signOutNext: 'その後、OpenBook は {account} を使います。',
-        signOutWeb: '再度サインインするまで、Webからは誰もこのライブラリを開けません。共有リンク、フォーム、エージェント、ほかのデバイスも同様です。',
-        webSignedOut: 'サインアウト中のためWebアドレスはオフ',
-        webSignedOutHint: '{account} で再度サインインするまで、Webからは誰もこのライブラリを開けません。アドレスは保持されます。',
-        webSignedOutSame: '同じアカウントで再度サインインするまで、Webからは誰もこのライブラリを開けません。アドレスは保持されます。',
+        signOutWeb: '{account} で再度サインインするまで、Webからは誰も{library}を開けません。共有リンク、フォーム、アプリ、ほかのデバイスも使えなくなります。',
+        webLibrary: {mac: 'この Mac のライブラリ', computer: 'このコンピューターのライブラリ'},
+        keepsAddress: 'アカウントにWebアドレスがある場合は、もう一度追加するときのために{here}に残ります。',
         without: 'アカウントなし',
         withoutWrite: '書く、整理する、探す',
         withoutOffline: 'オフラインで作業',
@@ -2649,6 +2648,18 @@ export const ja: PartialMessages = {
     saveError: 'アクセスを更新できませんでした — {error}',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      waitsForAccount: 'Webアドレスは {account} を待っています。再びオンにするには、{account} でサインインしてください。',
+      waitsForOwner: 'Webアドレスはオフです。このライブラリは、{here}サインインしていないアカウントのものです。アドレスを再びオンにするには、そのアカウントでサインインしてください。',
+      waitsHere: {mac: 'この Mac で', computer: 'このコンピューターで'},
+      waitsInstead: '代わりに {account} を使うには、「{toggle}」をオフにしてからもう一度オンにしてください。アドレスが変わり、共有したリンクは使えなくなります。',
+      waitsSignIn: '{account} でサインイン',
+      waitsAdd: 'アカウントを追加',
+      waitsToSwitch: 'このライブラリにはまだ所有者がいません。{account} に切り替えると、ライブラリがそのアカウントのものになり、Webアドレスが再びオンになります。',
+      waitsSwitchTo: '{account} に切り替える',
+      waitsNoAddress: '{account} は本人確認のためだけに使うアカウントなので、Webアドレスを持てません。',
+      waitsOther: '別のアカウントを使うには、そのアカウントを追加してから、「{toggle}」をオフにしてもう一度オンにしてください。',
+    }),
     partialUnscoped:
       '公開は有効ですが、アカウントがサイト用にスコープされたオーナートークンを発行しなかったため、厳格なオーディエンス分離はオフのままです（別のサイト向けに発行されたトークンは引き続き拒否され、トンネルは正常に動作します）。',
     ensureRescope:

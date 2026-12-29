@@ -8,14 +8,9 @@ import {API, CLIENT_HEADER, getIdentityCredential, type FetchLike} from '@book.d
 /** Set anew each time the address is turned off. A connection that began before that has
  *  ended, in whichever window it is. */
 export const STOPPED_KEY = 'openbook.forwarding.stopped';
-/** The account that was signed out while its library was on the web. */
-const SIGNED_OUT_KEY = 'openbook.forwarding.signedOut';
-
-export interface SignedOutAccount {
-  id: string;
-  /** Null when the account gave no address, or was removed. */
-  email: string | null;
-}
+/** The account that was signed out here while its library was on the web. The address stays
+ *  on, but off the web until that account has signed in anew. */
+export const SIGNED_OUT_KEY = 'openbook.forwarding.signedOut';
 
 const stored = (key: string): string | null => {
   try {
@@ -36,16 +31,8 @@ const store = (key: string, value: string | null): void => {
 export const readStopped = (): string | null => stored(STOPPED_KEY);
 export const markStopped = (): void => store(STOPPED_KEY, `${Date.now()}-${Math.random()}`);
 
-export function readSignedOut(): SignedOutAccount | null {
-  try {
-    const value = JSON.parse(stored(SIGNED_OUT_KEY) ?? 'null') as Partial<SignedOutAccount> | null;
-    return typeof value?.id === 'string' ? {id: value.id, email: typeof value.email === 'string' ? value.email : null} : null;
-  } catch {
-    return null;
-  }
-}
-export const writeSignedOut = (account: SignedOutAccount | null): void =>
-  store(SIGNED_OUT_KEY, account && JSON.stringify(account));
+export const readSignedOut = (): string | null => stored(SIGNED_OUT_KEY);
+export const writeSignedOut = (id: string | null): void => store(SIGNED_OUT_KEY, id);
 
 /** The library's switch, asked over the app's own way to it, so it needs no network and
  *  no account. */

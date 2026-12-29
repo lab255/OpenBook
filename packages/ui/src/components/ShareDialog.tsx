@@ -14,6 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import {AddressWaits} from '@/components/AddressWaits';
 import {IconButton} from '@/components/ui/icon-button';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -153,19 +154,21 @@ function granteeOf(grant: PageAcl): {name: string; key: {subject: string} | {ema
  */
 function InlinePublish() {
   const {t} = useTranslation();
-  const {enable, enabled, busy, claimRefusal, signInPending, error} = useForwarding();
+  const {enable, enabled, busy, claimRefusal, signInPending, waitsFor, error} = useForwarding();
   const account = useOptionalAccount();
   const connected = account?.connected ?? false;
   const remintIdentity = account?.remintIdentity;
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-4">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-muted-foreground">{t('share.publish.hint')}</span>
-        <Button variant="outline" size="xs" className="shrink-0" disabled={busy} onClick={() => void enable()}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
-          {t(busy ? 'forwarding.registering' : 'forwarding.toggle')}
-        </Button>
-      </div>
+      {waitsFor ? <AddressWaits /> : (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">{t('share.publish.hint')}</span>
+          <Button variant="outline" size="xs" className="shrink-0" disabled={busy} onClick={() => void enable()}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
+            {t(busy ? 'forwarding.registering' : 'forwarding.toggle')}
+          </Button>
+        </div>
+      )}
       {/* Forewarn before the first publish — the same irreversible-claim warning
           as the Settings toggle. Hidden once a refusal explains the real blocker,
           and once an enable is already in progress (`enabled` but not yet
@@ -178,14 +181,14 @@ function InlinePublish() {
       )}
       {/* A signed-out publish starts the sign-in handoff and auto-resumes once the
           account connects (same as the Settings toggle) — say so, don't snap back. */}
-      {!connected && (
+      {!connected && !waitsFor && (
         <p className="text-xs text-muted-foreground">
           {signInPending ? t('forwarding.signInPending') : t('forwarding.signInHint')}
         </p>
       )}
       {/* Precondition (muted, with a refresh) vs terminal vs genuine failure —
           mirrors the severity split in the Settings ForwardingSection. */}
-      {claimRefusal === 'unverified' && (
+      {claimRefusal === 'unverified' && !waitsFor && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}
           {remintIdentity && (

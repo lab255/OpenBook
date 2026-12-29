@@ -2527,10 +2527,9 @@ export const zh: PartialMessages = {
         signOutSync: '此处将停止同步设置。不会删除任何页面。',
         signOutHere: '你将退出此资料库的服务器。不会删除任何页面。',
         signOutNext: '之后 OpenBook 将使用 {account}。',
-        signOutWeb: '在你重新登录之前，任何人都无法在网络上打开此资料库，包括通过共享链接、表单、智能体和你的其他设备。',
-        webSignedOut: '你已退出登录，网址已关闭',
-        webSignedOutHint: '在你重新以 {account} 登录之前，任何人都无法在网络上打开此资料库。网址会保留。',
-        webSignedOutSame: '在你重新以同一账户登录之前，任何人都无法在网络上打开此资料库。网址会保留。',
+        signOutWeb: '在你重新以 {account} 登录之前，任何人都无法在网络上打开{library}。共享链接、表单、应用和你的其他设备也会停用。',
+        webLibrary: {mac: '这台 Mac 上的资料库', computer: '这台电脑上的资料库'},
+        keepsAddress: '如果该账户有网址，{here}会保留它，以便你再次添加该账户时使用。',
         without: '没有账户',
         withoutWrite: '书写、整理和搜索',
         withoutOffline: '离线工作',
@@ -2644,6 +2643,18 @@ export const zh: PartialMessages = {
     saveError: '无法更新访问权限 — {error}',
   },
   forwarding: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      waitsForAccount: '网址正在等待 {account}。以 {account} 登录即可重新开启。',
+      waitsForOwner: '网址已关闭。此资料库属于一个未{here}登录的账户。以该账户登录即可重新开启网址。',
+      waitsHere: {mac: '在这台 Mac 上', computer: '在这台电脑上'},
+      waitsInstead: '如要改用 {account}，请将“{toggle}”关闭后再打开。网址会随之改变，已共享的链接将失效。',
+      waitsSignIn: '以 {account} 登录',
+      waitsAdd: '添加账户',
+      waitsToSwitch: '此资料库还没有所有者。切换到 {account}，资料库便归该账户所有，网址也会重新开启。',
+      waitsSwitchTo: '切换到 {account}',
+      waitsNoAddress: '{account} 只用于确认你的身份，不能拥有网址。',
+      waitsOther: '如要使用其他账户，请先添加该账户，再将“{toggle}”关闭后重新打开。',
+    }),
     partialUnscoped:
       '发布已开启，但你的账户未签发限定到本站点的所有者令牌，因此严格的受众隔离仍处于关闭状态（为其他站点签发的令牌仍会被拒绝，隧道可正常使用）。',
     ensureRescope:
