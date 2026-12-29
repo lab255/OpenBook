@@ -16,6 +16,8 @@ export interface PageEntry {
   page: AccessPageRef;
   level?: AccessLevel;
   form?: Pick<AccessForm, 'kind' | 'accepting'>;
+  /** An invitation that can't be accepted any more. It opens nothing. */
+  invalid?: boolean;
 }
 
 export interface PersonRow {
@@ -26,6 +28,8 @@ export interface PersonRow {
   waiting: boolean;
   /** Every membership of theirs is suspended. Pages shared with them stay open. */
   suspended: boolean;
+  /** Has an invitation that names another email service than the library uses now. */
+  invalid: boolean;
   /** What membership gives: `manage` is every page, `comment` the pages open to members. */
   library: 'comment' | 'manage' | null;
   /** Pages shared with them by name, on top of {@link library}. */
@@ -51,7 +55,14 @@ export interface AccessRows {
 const entry = (page: AccessPageRef, level?: AccessLevel): PageEntry => ({key: page.id, page, level});
 
 /** Whether a person can open anything as themselves, beyond what is open to everyone. */
-export const hasAccess = (person: PersonRow): boolean => person.library !== null || person.pages.length > 0;
+export const hasAccess = (person: PersonRow): boolean => person.library !== null || person.pages.some((p) => !p.invalid);
+
+/**
+ * An invitation by email counts only while the service it was made for says who owns an
+ * email address. Once an account took it, the account is what counts.
+ */
+const isInvalid = ({emailAuthority}: AccessSummary, {subject, issuer}: {subject: string | null; issuer: string | null}): boolean =>
+  subject === null && emailAuthority !== null && issuer !== emailAuthority;
 
 interface Identity {
   subject: string | null;
@@ -68,11 +79,15 @@ interface Identity {
 function identities(summary: AccessSummary): Identity[] {
   let known: Identity[] = [];
   const add = (one: Identity) => {
-    for (const other of known) {
+    // Someone with several entries keeps the place of the first.
+    let place = known.length;
+    const merged = new Set<Identity>();
+    for (const [i, other] of known.entries()) {
       const sameAccount = one.subject !== null && other.subject === one.subject;
       const sameEmail = (one.subject === null || other.subject === null) && other.emails.some((e) => one.emails.includes(e));
       if (!sameAccount && !sameEmail) continue;
-      known = known.filter((k) => k !== other);
+      place = Math.min(place, i);
+      merged.add(other);
       one = {
         subject: other.subject ?? one.subject,
         emails: [...new Set([...other.emails, ...one.emails])],
@@ -80,12 +95,14 @@ function identities(summary: AccessSummary): Identity[] {
         pages: [...other.pages, ...one.pages],
       };
     }
-    known.push(one);
+    known[place] = one;
+    known = known.filter((k) => !merged.has(k));
   };
   const emails = (email: string | null) => (email === null ? [] : [email.toLowerCase()]);
   for (const m of summary.members) add({subject: m.subject, emails: emails(m.email), members: [m], pages: []});
   for (const g of summary.pageGrants) {
-    add({subject: g.subject, emails: emails(g.email), members: [], pages: [entry(g.page, g.level === 'write' ? 'edit' : 'comment')]});
+    const page = entry(g.page, g.level === 'write' ? 'edit' : 'comment');
+    add({subject: g.subject, emails: emails(g.email), members: [], pages: [isInvalid(summary, g) ? {...page, invalid: true} : page]});
   }
   return known;
 }
@@ -97,13 +114,14 @@ function personRows(summary: AccessSummary): PersonRow[] {
     .filter(({subject}) => summary.ownerSubject === null || subject !== summary.ownerSubject)
     .map(({subject, emails, members, pages}): PersonRow => {
       const active = members.filter((m) => m.status === 'active');
-      const invited = members.filter((m) => m.status === 'invited');
+      const invited = members.filter((m) => m.status === 'invited' && !isInvalid(summary, m));
       return {
         key: subject ?? `mailto:${emails[0]}`,
         subject,
         emails,
         waiting: subject === null && members.every((m) => m.status !== 'suspended'),
         suspended: members.length > 0 && members.every((m) => m.status === 'suspended'),
+        invalid: members.some((m) => m.status === 'invited' && isInvalid(summary, m)) || pages.some((p) => p.invalid),
         // An invitation counts as soon as they sign in, so a higher one is already theirs to take.
         library: highest([...active, ...invited]),
         pages,
@@ -150,7 +168,7 @@ export const accessRows = (summary: AccessSummary, reachable: boolean): AccessRo
 
 /** The highest level a person holds on the pages shared with them. */
 export const pagesLevel = (pages: readonly PageEntry[]): AccessLevel =>
-  pages.some((p) => p.level === 'edit') ? 'edit' : 'comment';
+  pages.some((p) => p.level === 'edit' && !p.invalid) ? 'edit' : 'comment';
 
 /** Whether a token is allowed over the web address, once that is on. */
 export const worksOverWeb = (token: AgentTokenMeta, agents: AccessSummary['agents']): boolean =>

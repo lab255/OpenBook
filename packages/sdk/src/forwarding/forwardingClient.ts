@@ -30,10 +30,11 @@ export interface SiteIdentity {
  * server). Two scopes admit anonymous traffic at the edge:
  *   - `public` — the whole library is anonymous-readable; the edge forwards every
  *     request and the origin's per-page gate governs from there.
- *   - `published` — the edge admits anonymous traffic too, but the origin exposes
- *     ONLY pages whose visibility resolves to `public`; everything else 404s
- *     (fail-safe). This is the recommended default for a new site: "share the
- *     pages I publish, keep the rest private" with no whole-library exposure.
+ *   - `published` — the edge admits anonymous traffic too, and the origin shows a
+ *     visitor who isn't signed in ONLY pages whose visibility resolves to `public`;
+ *     everything else 404s for them (fail-safe). People who sign in still open what
+ *     they have access to. This is the recommended default for a new site: no
+ *     whole-library exposure to visitors.
  * The remaining three (`authenticated`/`members`/`restricted`) require a signed-in
  * principal (fail-closed). A fresh site defaults to `published` on the account, and
  * {@link ForwardingClient.setSiteVisibility} flips the scope through the existing

@@ -139,4 +139,22 @@ describe('accessRows', () => {
     expect(pagesLevel([at('comment'), at('edit')])).toBe('edit');
     expect(pagesLevel([at('comment')])).toBe('comment');
   });
+
+  it('keeps a person with several entries where the first one is', () => {
+    const base = everything('read', 'members');
+    const issuer = 'iss';
+    const invited = (email: string) => ({id: email, subject: null, email, issuer, role: 'viewer' as const, status: 'invited' as const, invitedBy: null, createdAt: ''});
+    const shared = (id: string, email: string) => ({pageId: id, subject: null, email, issuer, level: 'read' as const, invitedBy: null, createdAt: '', page: page(id)});
+    const {people} = accessRows({...base, members: [invited('a@x.example'), invited('b@x.example'), invited('c@x.example')],
+      pageGrants: [shared('1', 'B@x.example'), shared('2', 'a@x.example')]}, false);
+    expect(people.map((p) => p.emails[0])).toEqual(['a@x.example', 'b@x.example', 'c@x.example']);
+  });
+
+  it('takes no level from an invitation that is no longer valid, next to one that is', () => {
+    const base = everything('read', 'members');
+    const grant = (id: string, issuer: string, level: 'read' | 'write') => (
+      {pageId: id, subject: null, email: 'a@x.example', issuer, level, invitedBy: null, createdAt: '', page: page(id)});
+    const [person] = accessRows({...base, members: [], pageGrants: [grant('1', 'old', 'write'), grant('2', 'iss', 'read')]}, false).people;
+    expect([person.invalid, hasAccess(person), pagesLevel(person.pages)]).toEqual([true, true, 'comment']);
+  });
 });

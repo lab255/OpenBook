@@ -1,10 +1,10 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, UserCheck, Wifi} from 'lucide-react';
-import type {AccessSummary, AgentTokenMeta, InstanceInfo, ServerInfo} from '@book.dev/sdk';
+import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, UserCheck, UserRound, Wifi} from 'lucide-react';
+import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type InstanceInfo, type ServerInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {Button} from '@/components/ui/button';
-import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
+import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
 import {SettingsScreen} from '@/components/settings/primitives';
 import {isForbidden, isSignedOut} from '@/components/settings/adminGate';
@@ -37,6 +37,9 @@ const AUDIENCE: Record<AudienceRow['who'], {name: TKey; icon: ReactNode}> = {
   formPage: {name: 'access.anyoneFormPage', icon: <FileInput />},
 };
 
+/** The least time between two reads because the window came to the front. */
+const FOCUS_READ_MS = 30_000;
+
 /** A list folds to this many rows, so that one long group doesn't bury the others. */
 const FOLD_AT = 8;
 
@@ -46,6 +49,8 @@ const LOCAL_ORIGIN = 'http://127.0.0.1:4319';
 /** What the "n pages" button of a row opens. */
 interface PageList {
   title: string;
+  /** What holds for all of them, beyond the row they came from. */
+  note?: string;
   pages: PageEntry[];
 }
 
@@ -70,7 +75,7 @@ const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
 
 function Row({icon, name, detail, action, inline, dim}: {
   icon?: ReactNode;
-  name: string;
+  name: ReactNode;
   detail?: string;
   action?: ReactNode;
   /** Keep the action beside the text in a narrow window: it is short. */
@@ -125,10 +130,9 @@ function ShowAll({count, onClick}: {count: number; onClick: () => void}) {
   );
 }
 
-/** An `iss#sub` sign-in without the issuer's address, for people without an email here. */
-const shortSubject = (subject: string): string => subject.slice(subject.indexOf('#') + 1) || subject;
-
-/** A sign-in provider by its address, without the "https://". */
+/** Whether people sign in there with an OpenBook account. */
+const isOpenBook = (issuer: string): boolean => issuer.replace(/\/$/, '') === DEFAULT_ACCOUNT_URL;
+/** Another sign-in service by its address, without the "https://". */
 const providerName = (issuer: string): string => issuer.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
 /** What anyone may read about a library that nobody owns, for a caller who can't read the rest. */
@@ -155,11 +159,13 @@ export default function AccessSettings() {
   const [copied, setCopied] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const reads = useRef(0);
+  const lastRead = useRef(0);
 
   const load = useCallback(async () => {
     const read = ++reads.current;
     const [summary, info, network] = await Promise.allSettled([client.getAccessSummary(), client.getInstanceInfo(), serverControls?.info()]);
     if (read !== reads.current) return;
+    lastRead.current = Date.now();
     // Nobody may read the summary over a server until someone owns the library. That everyone can
     // get in is the most important thing to know then, and the library says so to anyone.
     const unowned = info.status === 'fulfilled' && info.value.claimed === false;
@@ -178,10 +184,19 @@ export default function AccessSettings() {
   }, [client, serverControls]);
   // Turning the web address on gives the library an owner, so read again when it changes.
   useEffect(() => { void load(); }, [load, status]);
+  // Something may have changed while another window was in front. Reading is slow for a large
+  // library, so a return soon after the last read only makes the next one due.
   useEffect(() => {
-    const again = () => { void load(); };
+    let due: ReturnType<typeof setTimeout> | undefined;
+    const again = () => {
+      clearTimeout(due);
+      due = setTimeout(() => void load(), Math.max(0, lastRead.current + FOCUS_READ_MS - Date.now()));
+    };
     window.addEventListener('focus', again);
-    return () => window.removeEventListener('focus', again);
+    return () => {
+      clearTimeout(due);
+      window.removeEventListener('focus', again);
+    };
   }, [load]);
 
   const manage = (tab: SettingsTab, section: string | null = null) => () => setHud((draft) => {
@@ -227,7 +242,7 @@ export default function AccessSettings() {
   // ── What can get in from outside ──────────────────────────────────────────
   /** Null where this app has no say in it. A server it doesn't run itself may listen anywhere. */
   const lan = !here ? null : !network?.managed || network.published === undefined ? 'unknown' : network.published ? 'on' : 'off';
-  const {people, audiences} = accessRows(summary, !here || lan === 'on');
+  const {people, audiences} = accessRows(summary, lan !== 'off');
   const open = people.filter(hasAccess);
   const {agents} = summary;
   const apps = agents.enabled ? agents.tokens : [];
@@ -235,19 +250,22 @@ export default function AccessSettings() {
   // Unread counts as open: better to name someone who can't get in than to leave someone out.
   const signInOnly = siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
 
-  /** Everyone in the rows below, widest first. Over a web address, only who that lets in. */
+  /** You, then everyone in the rows below, widest first. Over a web address, only who that lets in. */
   const openTo = (overWeb: boolean): string => {
-    const shown = overWeb && signInOnly ? audiences.filter((a) => a.who !== 'link' && a.who !== 'formLink') : audiences;
+    // An address for anyone signed in opens to them what is open to everyone.
+    const membersOnly = overWeb && signInOnly && siteVisibility !== 'authenticated';
+    const shown = membersOnly ? audiences.filter((a) => a.who !== 'link' && a.who !== 'formLink') : audiences;
     const reaching = !overWeb ? apps : signInOnly ? [] : apps.filter((token) => worksOverWeb(token, agents));
     const forms = shown.filter((a) => a.level === 'answer').reduce((n, a) => n + a.pages.length, 0);
     const everyone = shown.some((a) => a.who === 'reach');
+    const names = shown.map(({who, library, level, pages}) =>
+      who === 'reach' ? t(level === 'edit' ? 'access.allReachingEdit' : 'access.allReachingView')
+        : who === 'link' && !(overWeb && signInOnly) ? (library ? t('access.everyone') : count(pages.length, 'access.oneLink', 'access.links'))
+          : (who === 'link' || who === 'signedIn') && t(library === 'all' ? 'access.allSignedInEdit' : 'access.everyoneSignedIn'));
     return [
-      ...shown.map(({who, library, level, pages}) =>
-        who === 'reach' ? t(level === 'edit' ? 'access.allReachingEdit' : 'access.allReachingView')
-          : who === 'link' ? (library ? t('access.everyone') : count(pages.length, 'access.oneLink', 'access.links'))
-            : who === 'signedIn' && t(library === 'all' ? 'access.allSignedInEdit' : 'access.everyoneSignedIn')),
-      forms > 0 && count(forms, 'access.oneForm', 'access.forms'),
       !everyone && t('access.you'),
+      ...new Set(names),
+      forms > 0 && count(forms, 'access.oneForm', 'access.forms'),
       open.length > 0 && count(open.length, 'access.onePerson', 'access.people'),
       reaching.length > 0 && count(reaching.length, 'access.oneApp', 'access.apps'),
     ].filter(Boolean).join(comma);
@@ -258,8 +276,8 @@ export default function AccessSettings() {
     const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
     const lanHint = lan === 'on' ? t('access.lanToo') : lan === 'unknown' && t('access.lanUnknownHint');
     if (browserLocalLibrary) return {dot: off, title: t('access.browser'), hint: t('access.browserHint')};
-    if (summary.ownerSubject === null && (!here || lan === 'on')) {
-      return {dot: STATUS_DOT_CLASS.warn, title: t('access.openTo', {who: openTo(false)}), hint: t('access.noOwner')};
+    if (summary.ownerSubject === null && lan !== 'off') {
+      return {dot: STATUS_DOT_CLASS.warn, title: t('access.openTo', {who: openTo(false)}), hint: hints(t('access.noOwner'), lan === 'unknown' && t('access.lanUnknownHint'))};
     }
     if (!here) return {dot: null, title: t('access.openTo', {who: openTo(false)}), hint: t('access.elsewhereHint')};
     if (elsewhere) {
@@ -303,17 +321,21 @@ export default function AccessSettings() {
     return n > 0 && t('access.someInTrash', {n});
   };
   const personRow = (person: PersonRow) => {
-    const name = person.emails.join(comma) || shortSubject(person.subject ?? '');
+    const nameless = person.emails.length === 0;
+    const name = nameless ? t(person.library || person.suspended ? 'access.memberNoEmail' : 'access.personNoEmail') : person.emails.join(comma);
+    const usable = person.pages.some((p) => !p.invalid);
     // An admin already has every page; for the others, name what comes on top.
     const pages = person.library === 'manage' ? [] : person.pages;
-    const editable = pages.filter((p) => p.level === 'edit').length;
-    const level = person.library ?? (pages.length > 0 ? pagesLevel(pages) : null);
-    const nothing = person.suspended && pages.length === 0;
+    const editable = pages.filter((p) => p.level === 'edit' && !p.invalid).length;
+    const level = person.library ?? (usable ? pagesLevel(pages) : null);
+    // Even a suspended person can open what is open to everyone.
+    const label = level ? t(LEVEL[level]) : t(audiences.length > 0 ? 'access.onlyOpen' : 'access.nothing');
+    const nothing = (person.suspended || person.invalid) && !hasAccess(person);
     return (
       <Row
         key={person.key}
-        icon={<Monogram name={name} round />}
-        name={name}
+        icon={nameless ? <Glyph><UserRound /></Glyph> : <Monogram name={name} round />}
+        name={nameless ? <span title={person.subject ?? undefined}>{name}</span> : name}
         dim={nothing}
         detail={dots(
           person.library && t(person.library === 'manage' ? 'access.wholeLibrary' : 'access.memberPages'),
@@ -321,21 +343,22 @@ export default function AccessSettings() {
           pages.length > 0 && (person.suspended ? count(pages.length, 'access.stillOnePage', 'access.stillPages')
             : person.library && editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length)),
           inTrash(pages),
-          person.waiting && t('access.waiting'),
+          person.invalid ? t('access.inviteInvalid') : person.waiting && t('access.waiting'),
         )}
         action={pages.length > 0
-          ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={t(LEVEL[level ?? 'view'])} onClick={show({title: name, pages})} />
-          // Even a suspended person can open what is open to everyone.
-          : <Level>{level ? t(LEVEL[level]) : t(audiences.length > 0 ? 'access.onlyOpen' : 'access.nothing')}</Level>}
+          ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={label} onClick={show({title: name, pages})} />
+          : <Level>{label}</Level>}
       />
     );
   };
-  const providers = summary.trustedIssuers.map(providerName).join(comma);
+  const ownSignIn = summary.trustedIssuers.some(isOpenBook);
+  const otherSignIns = summary.trustedIssuers.filter((issuer) => !isOpenBook(issuer)).map(providerName).join(comma);
   const audienceRow = ({who, level, library, pages}: AudienceRow) => {
     const name = t(AUDIENCE[who].name);
     const closed = pages.filter((p) => p.form && !p.form.accepting).length;
     const total = level === 'answer' ? count(pages.length, 'access.oneForm', 'access.forms') : countPages(pages.length);
     const label = t(closed > 0 && closed === pages.length ? 'access.formClosed' : LEVEL[level]);
+    const note = who === 'link' && level === 'view' && t('access.commentSignedIn');
     return (
       <Row
         key={who}
@@ -346,11 +369,11 @@ export default function AccessSettings() {
           pages.length > 0 && total,
           inTrash(pages),
           closed > 0 && closed < pages.length && t('access.someClosed', {n: closed}),
-          who === 'link' && level === 'view' && t('access.commentSignedIn'),
-          who === 'signedIn' && providers !== '' && t('access.through', {list: providers}),
+          pages.length === 0 && note,
+          who === 'signedIn' && (ownSignIn ? t('access.withAccount') : otherSignIns !== '' && t('access.through', {list: otherSignIns})),
         )}
         action={pages.length > 0
-          ? <PagesButton name={`${name}, ${total}`} label={label} onClick={show({title: name, pages})} />
+          ? <PagesButton name={`${name}, ${total}`} label={label} onClick={show({title: name, pages, note: note || undefined})} />
           : <Level>{label}</Level>}
       />
     );
@@ -415,6 +438,12 @@ export default function AccessSettings() {
         {shownPeople.map(personRow)}
         {shownPeople.length < people.length && <ShowAll count={people.length} onClick={() => setAllPeople(true)} />}
         {audiences.map(audienceRow)}
+        {otherSignIns !== '' && (
+          <Row icon={<Glyph><LogIn /></Glyph>} name={t(ownSignIn ? 'access.otherSignIns' : 'access.onlySignIns', {list: otherSignIns})} />
+        )}
+        {summary.emailAuthority !== null && !isOpenBook(summary.emailAuthority) && (
+          <Row icon={<Glyph><Mail /></Glyph>} name={t('access.emailVia', {service: providerName(summary.emailAuthority)})} />
+        )}
         {summary.membersFollowLibrary && (
           <Row icon={<Glyph><Library /></Glyph>} name={t('access.linkedLibrary')} detail={t('access.linkedLibraryHint')} />
         )}
@@ -439,15 +468,6 @@ export default function AccessSettings() {
           />
         )}
       </Group>}
-
-      {!browserLocalLibrary && !partial && summary.trustedIssuers.length > 0 && (
-        <Group title={t('access.signInTitle')}>
-          {summary.trustedIssuers.map((issuer) => (
-            <Row key={issuer} icon={<Glyph><LogIn /></Glyph>} name={providerName(issuer)}
-              detail={t(issuer === summary.emailAuthority ? 'access.providerEmail' : 'access.provider')} />
-          ))}
-        </Group>
-      )}
 
       {hasWebAddress && here && (
         <Group title={t('access.webTitle')} onManage={manage('sharing')}>
@@ -480,16 +500,19 @@ export default function AccessSettings() {
       <Dialog open={list !== null} onOpenChange={(open) => { if (!open) setList(null); }}>
         <DialogContent
           size="sm"
-          aria-describedby={undefined}
+          {...(!list?.note && {'aria-describedby': undefined})}
           className="grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
           // Without a trigger of its own, the dialog doesn't know where to return.
           onCloseAutoFocus={(e) => { e.preventDefault(); opener.current?.focus(); }}
         >
-          <DialogHeader><DialogTitle className="pr-6 wrap-anywhere">{list?.title}</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle className="pr-6 wrap-anywhere">{list?.title}</DialogTitle>
+            {list?.note && <DialogDescription>{list.note}</DialogDescription>}
+          </DialogHeader>
           <ul className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto p-0.5">
-            {list?.pages.map(({key, page, level, form}) => {
+            {list?.pages.map(({key, page, level, form, invalid}) => {
               const note = [
-                level && t(LEVEL[level]),
+                invalid ? t('access.inviteInvalid') : level && t(LEVEL[level]),
                 form && t(form.kind === 'database' ? 'access.formLink' : 'access.formPage'),
                 form && !form.accepting && t('access.formClosed'),
                 page.trashed && t('access.inTrash'),
