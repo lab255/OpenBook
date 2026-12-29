@@ -2639,6 +2639,9 @@ export const ja: PartialMessages = {
     dead: 'ローカルサービスが停止しました',
     respawning: 'ローカルサービスを再起動しています（{attempts} 回目）',
     notReady: 'ローカルサービスは起動しましたが応答していません',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      portTaken: 'OpenBook に必要なポート {port} を別のプログラムが使用しています。そのプログラムを終了してから「再起動」をクリックしてください。',
+    }),
     exitCode: '終了コード {code}',
     restart: '再起動',
     restarting: '再起動中…',

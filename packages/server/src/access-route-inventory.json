@@ -210,6 +210,16 @@
   },
   {
     "method": "GET",
+    "path": "/api/agent-proof",
+    "gate": "public",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/api/agent-tokens",
     "gate": "admin",
     "enumeration": false,

@@ -26,7 +26,7 @@
  *    `agentApi` setting AND the `OPENBOOK_AGENT_API=0` kill-switch env is unset.
  */
 
-import {createHash, randomBytes} from 'node:crypto';
+import {createHash, createHmac, randomBytes} from 'node:crypto';
 import type {Context} from 'hono';
 import {API, type AgentTokenScope, type Principal} from '@book.dev/sdk';
 
@@ -53,6 +53,9 @@ export const MAX_REMOTE_AGENT_TOKEN_EXPIRY_DAYS = 90;
 export const AGENT_TOKEN_RATE_LIMIT = 120;
 /** Per-IP FAILED-PAT budget (fixed window) so the hash space can't be brute-forced. */
 export const AGENT_FAILED_RATE_LIMIT = 10;
+/** Proof requests from all callers together (see {@link AGENT_PROOF_PATH}): enough for every
+ *  token a library can have, each at its full request budget. */
+export const AGENT_PROOF_RATE_LIMIT = AGENT_TOKEN_RATE_LIMIT * 25;
 /** The fixed rate-limit window, in ms. */
 export const AGENT_RATE_WINDOW_MS = 60_000;
 
@@ -152,6 +155,31 @@ export async function remoteMcpAdmitted(c: Context, store: SettingReader, remote
  *  preimage, so an attacker can't reverse a stolen hash into a usable credential. */
 export function hashAgentToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/**
+ * Lets a connector check it reached the library that issued its token BEFORE it sends
+ * the token. The caller names the token by {@link agentTokenProofId} and picks a random
+ * nonce; the server answers with an HMAC that takes the token's stored hash to compute. Neither message reveals the token, its hash, or anything about the library.
+ *
+ * `packages/mcp/src/bin.ts` computes the same two values; its tests run against this route.
+ */
+export const AGENT_PROOF_PATH = '/api/agent-proof';
+const PROOF_NONCE = /^[0-9a-f]{64}$/;
+
+export function agentTokenProofId(tokenHash: string): string {
+  return createHash('sha256').update(`openbook-agent-proof-id:${tokenHash}`).digest('hex');
+}
+
+export function agentTokenProof(tokenHash: string, nonce: string): string {
+  return createHmac('sha256', tokenHash).update(`openbook-agent-proof:${nonce}`).digest('hex');
+}
+
+/** The proof for one of the live tokens, or `null` when none matches. */
+export function answerAgentProof(liveHashes: string[], id: string, nonce: string): string | null {
+  if (!PROOF_NONCE.test(nonce)) return null;
+  const hash = liveHashes.find((candidate) => agentTokenProofId(candidate) === id);
+  return hash === undefined ? null : agentTokenProof(hash, nonce);
 }
 
 /** A freshly minted token: the plaintext (shown ONCE), its at-rest hash, and a short
