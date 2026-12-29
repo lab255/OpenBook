@@ -130,6 +130,11 @@ interface ForwardingContextValue {
    * "anyone with the link" works when it doesn't.
    */
   siteVisibility: SiteVisibility | null;
+  /**
+   * The address is online, but its audience couldn't be read, so nobody can say who gets
+   * in. Optional, so the default below, which exported pages carry, keeps its bytes.
+   */
+  siteVisibilityUnread?: boolean;
   /** A {@link setSiteVisibility} PATCH is in flight. */
   siteVisibilityBusy: boolean;
   /**
@@ -259,6 +264,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [audienceNotice, setAudienceNotice] = useState<{code: AudienceNoticeCode; detail?: string} | null>(null);
   const [claimRefusal, setClaimRefusal] = useState<'unverified' | 'issuance-disabled' | 'claim-failed' | null>(null);
   const [siteVisibility, setSiteVis] = useState<SiteVisibility | null>(null);
+  const [siteVisibilityUnread, setSiteVisUnread] = useState(false);
   const [siteVisibilityBusy, setSiteVisBusy] = useState(false);
   const [signInPending, setSignInPending] = useState(false);
   // The auto-resume (P1-6) can complete with Settings closed / off-screen, so flag
@@ -520,6 +526,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // "anyone with the link" works. Cleared the moment we're not published.
   useEffect(() => {
     const client = clientRef.current;
+    setSiteVisUnread(false);
     if (!publishedHost || !client) {
       setSiteVis(null);
       return;
@@ -528,7 +535,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     client
       .getSiteVisibility()
       .then((v) => live && setSiteVis(v))
-      .catch(() => undefined); // a read failure just leaves the control unshown; no false claim
+      .catch(() => live && setSiteVisUnread(true)); // the control stays unshown; no false claim
     return () => {
       live = false;
     };
@@ -544,6 +551,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     setSiteVisBusy(true);
     try {
       setSiteVis(await client.setSiteVisibility(v));
+      setSiteVisUnread(false);
     } catch {
       // Leave the shown value as the last-known server truth (never optimistic) and
       // tell the owner it didn't stick, so the UI can't imply a change that didn't land.
@@ -693,12 +701,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const value = useMemo<ForwardingContextValue>(
     () => ({
       supported, enabled, status, host, publishedHost,
-      siteVisibility, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost,
-      siteVisibility, siteVisibilityBusy, setSiteVisibility,
+      siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, enable, disable, resetSiteIdentity,
     ],
   );

@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   clientCtor: vi.fn(),
   clientStart: vi.fn(),
   clientStop: vi.fn(),
+  /** The account default; the load effect reads this once online. */
+  readVisibility: vi.fn(async () => 'restricted' as const),
   clientCallbacks: {} as {onStatus?: (s: string) => void; onDialError?: (error: unknown) => void; onHost?: (host: string) => void},
   showToastSpy: vi.fn(),
   setHud: vi.fn(),
@@ -79,7 +81,7 @@ vi.mock('@book.dev/sdk', () => ({
       return h.clientStart(this.onStatus);
     }
     async getSiteVisibility() {
-      return 'restricted' as const; // account default; the load effect reads this once online
+      return h.readVisibility();
     }
     async setSiteVisibility(v: 'public' | 'restricted') {
       return v;
@@ -256,6 +258,32 @@ describe('ForwardingProvider — signed-out flip resume (P1-6)', () => {
     await waitFor(() => expect(h.claimSpy).toHaveBeenCalledTimes(1));
     expect(h.clientCtor).toHaveBeenCalledTimes(1);
     expect(result.current.signInPending).toBe(false);
+  });
+});
+
+describe('ForwardingProvider — who the address lets in', () => {
+  const online = async () => {
+    signIn();
+    const view = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => { await view.result.current.enable(); });
+    await waitFor(() => expect(view.result.current.publishedHost).toBe('abc.book.cloud'));
+    return view;
+  };
+
+  it('reports the setting once it is read', async () => {
+    const {result} = await online();
+    await waitFor(() => expect(result.current.siteVisibility).toBe('restricted'));
+    expect(result.current.siteVisibilityUnread).toBe(false);
+  });
+
+  it('says that it couldn’t be read, until it is set', async () => {
+    h.readVisibility.mockRejectedValueOnce(new Error('unavailable'));
+    const {result} = await online();
+    await waitFor(() => expect(result.current.siteVisibilityUnread).toBe(true));
+    expect(result.current.siteVisibility).toBeNull();
+    await act(async () => { await result.current.setSiteVisibility('public'); });
+    expect(result.current.siteVisibilityUnread).toBe(false);
+    expect(result.current.siteVisibility).toBe('public');
   });
 });
 
