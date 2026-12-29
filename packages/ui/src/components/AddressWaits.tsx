@@ -1,4 +1,4 @@
-import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
+import {useConfirm, useForwarding, useOptionalAccount, useTranslation} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {isMacPlatform} from '@/lib/shortcuts';
 
@@ -6,24 +6,35 @@ import {isMacPlatform} from '@/lib/shortcuts';
  *  than the ones that can serve it now. `canSwitch`: the switch for it is beside this. */
 export function AddressWaits({canSwitch = false}: {canSwitch?: boolean}) {
   const {t} = useTranslation();
-  const {waitsFor, signInPending, ownedByOther} = useForwarding();
+  const {waitsFor, signInPending, ownedByOther, needsTurn} = useForwarding();
   const account = useOptionalAccount();
   if (__OB_SAFE_EXPORT_VIEWER__) return null;
   const toggle = t('forwarding.toggle');
+  const active = account?.accounts.find((one) => one.id === account.activeAccountId);
+  if (!waitsFor && needsTurn) {
+    if (!active || active.identityOnly) return <Box why={t('forwarding.waitsOther', {toggle})} instead={null} action={null} />;
+    // To the account in use it is somebody else's library only if that is certain.
+    const moves = needsTurn.owner && active.subject && needsTurn.owner !== active.subject;
+    return <Box why={t(moves ? 'forwarding.ownedMove' : 'forwarding.turnWith', {account: active.email ?? active.name, toggle})} instead={null} action={null} />;
+  }
   if (!waitsFor) {
     if (!ownedByOther) return null;
     const {id, pending} = ownedByOther;
     const own = {account: ownedByOther.account, toggle};
-    const inUse = account?.accounts.find((one) => one.id === account.activeAccountId);
-    return (
+    const why = t('forwarding.ownedByOther', own);
+    // Without confirmed identities nothing can move the library.
+    if (!account || account.identityIssuance === 'unconfigured') return <Box why={why} instead={null} action={null} />;
+    return active?.id === id ? (
       <Box
-        why={t('forwarding.ownedByOther', own)}
-        instead={inUse?.id === id ? t(pending ? 'forwarding.ownedConfirm' : 'forwarding.ownedOffOn', own)
-          : pending ? t('forwarding.ownedSwitch', own)
-            : inUse && !inUse.identityOnly ? t('forwarding.waitsInstead', {account: inUse.email ?? inUse.name, toggle}) : null}
-        action={!account || !pending ? null
-          : inUse?.id === id ? {label: t('forwarding.refreshIdentity'), run: () => void account.remintIdentity()}
-            : {label: t('forwarding.waitsSwitchTo', own), run: () => account.setActiveAccount(id)}}
+        why={why}
+        instead={t(pending ? 'forwarding.ownedConfirm' : 'forwarding.ownedOffOn', own)}
+        action={pending ? {label: t('forwarding.checkAgain'), run: () => void account.remintIdentity()} : null}
+      />
+    ) : (
+      <Box
+        why={why}
+        instead={t(pending ? 'forwarding.ownedSwitch' : 'forwarding.ownedSwitchOffOn', own)}
+        action={{label: t('forwarding.waitsSwitchTo', own), run: () => account.setActiveAccount(id)}}
       />
     );
   }
@@ -57,4 +68,17 @@ function Box({why, instead, action}: {why: string; instead: string | null; actio
       )}
     </div>
   );
+}
+
+/** Turns the web address on. Asks first if the library would leave another owner. */
+export function useShareLibrary(): () => Promise<void> {
+  const {t} = useTranslation();
+  const {enable} = useForwarding();
+  const confirm = useConfirm();
+  return () => enable((account) => confirm({
+    title: t('forwarding.moveTitle', {account}),
+    description: t('forwarding.moveBody', {account}),
+    confirmText: t('forwarding.move'),
+    cancelText: t('common.cancel'),
+  }));
 }

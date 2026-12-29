@@ -1,4 +1,4 @@
-import {API, type InstanceInfo} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, getIdentityCredential, type FetchLike, type InstanceConfig, type InstanceInfo} from '@book.dev/sdk';
 import type {ConnectedAccount} from './AccountProvider';
 
 /**
@@ -11,10 +11,9 @@ const SHARER_KEY = 'openbook.forwarding.account';
 
 /** The subject finds the account again when it has signed in anew under another id. The
  *  name is for saying whom to sign in as once it is gone from this device. `print` stands
- *  for the key it was recorded with, only while the subject isn't known. `takes`: turning
- *  the address on hasn't given the library to this account yet. It is then the owner whose
- *  library it was at that time, or true before that one has been seen. */
-interface Sharer {id: string; subject: string | null; name: string | null; print?: string; takes?: true | string}
+ *  for the key it was recorded with, only while the subject isn't known. `takes`: a person
+ *  agreed to move the library to this account from this owner, and that hasn't happened yet. */
+interface Sharer {id: string; subject: string | null; name: string | null; print?: string; takes?: string}
 
 /** The same for the same key, which can't be worked out from it. Null where there is no way. */
 export async function printOf(key: string): Promise<string | null> {
@@ -26,8 +25,8 @@ export async function printOf(key: string): Promise<string | null> {
   }
 }
 
-/** Records the account of a new choice, or none. `takes`: a person just made it. */
-export function writeSharer(account: ConnectedAccount | null, takes?: true): void {
+/** Records the account of a new choice, or none. */
+export function writeSharer(account: ConnectedAccount | null, takes?: string): void {
   store(account && {id: account.id, subject: account.subject, name: account.email ?? account.name, takes});
 }
 
@@ -72,13 +71,28 @@ export function findSharer(accounts: ConnectedAccount[]): ConnectedAccount | nul
     ?? null;
 }
 
+/** The library on this device, asked as whoever is in use. The window can show one from
+ *  another server, and that one has nothing to do with this device's web address. */
+export function libraryHere(localFetch: FetchLike = (input, init) => fetch(input, init)) {
+  const ask = async <T,>(init?: {method: string; body: string}): Promise<T> => {
+    const {jws} = getIdentityCredential();
+    const res = await localFetch(API.instance, {
+      ...init,
+      headers: {'content-type': 'application/json', [CLIENT_HEADER]: '1', ...(jws ? {'X-OpenBook-Identity': jws} : {})},
+    });
+    if (!res.ok) throw new Error(`the library answered ${res.status}`);
+    return await res.json() as T;
+  };
+  return {
+    getInstanceInfo: () => ask<InstanceInfo>(),
+    setInstancePolicy: (patch: Partial<InstanceConfig>) => ask<InstanceConfig>({method: 'PUT', body: JSON.stringify(patch)}),
+  };
+}
+
 /** Who owns the library on this device, or null when nobody does. Throws when it doesn't
- *  say: that must never be taken for a library without an owner. Asked of the library on
- *  this device, because the window can show one from another server. */
-export async function ownerHere(localFetch: typeof fetch): Promise<string | null> {
-  const res = await localFetch(API.instance);
-  if (!res.ok) throw new Error(`the library answered ${res.status}`);
-  const info = await res.json() as Partial<InstanceInfo> | null;
+ *  say: that must never be taken for a library without an owner. */
+export async function ownerHere(library: Pick<ReturnType<typeof libraryHere>, 'getInstanceInfo'>): Promise<string | null> {
+  const info = await library.getInstanceInfo() as Partial<InstanceInfo> | null;
   if (info?.ownerSubject) return info.ownerSubject;
   if (info?.ownerSubject !== null || info.claimed) throw new Error('the library did not say who owns it');
   return null;

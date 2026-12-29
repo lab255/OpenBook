@@ -14,7 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {AddressWaits} from '@/components/AddressWaits';
+import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {IconButton} from '@/components/ui/icon-button';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -153,16 +153,17 @@ function granteeOf(grant: PageAcl): {name: string; key: {subject: string} | {ema
  */
 function InlinePublish() {
   const {t} = useTranslation();
-  const {enable, enabled, busy, claimRefusal, signInPending, waitsFor, error} = useForwarding();
+  const {enabled, busy, claimRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
+  const share = useShareLibrary();
   const account = useOptionalAccount();
   const connected = account?.connected ?? false;
   const remintIdentity = account?.remintIdentity;
   return (
     <div className="flex flex-col gap-2 border-t border-border pt-4">
-      {waitsFor ? <AddressWaits /> : (
+      {waitsFor || needsTurn ? <AddressWaits /> : (
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">{t('share.publish.hint')}</span>
-          <Button variant="outline" size="xs" className="shrink-0" disabled={busy} onClick={() => void enable()}>
+          <Button variant="outline" size="xs" className="shrink-0" disabled={busy} onClick={() => void share()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
             {t(busy ? 'forwarding.registering' : 'forwarding.toggle')}
           </Button>
@@ -187,7 +188,7 @@ function InlinePublish() {
       )}
       {/* Precondition (muted, with a refresh) vs terminal vs genuine failure —
           mirrors the severity split in the Settings ForwardingSection. */}
-      {claimRefusal === 'unverified' && !waitsFor && (
+      {claimRefusal === 'unverified' && !waitsFor && !needsTurn && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}
           {remintIdentity && (

@@ -27,7 +27,7 @@ import {
   STOPPED_KEY,
   writeSignedOut,
 } from './webSwitch';
-import {findSharer, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
+import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
 import {useData} from '@/data/DataProvider';
 import {push as pushError} from '@/lib/errorLog';
 import {setShareLinkOrigin} from '@/lib/pageActions';
@@ -117,6 +117,8 @@ const recordForwardingError = (error: unknown): ReturnType<typeof describeForwar
 /** Combined provisioning/tunnel status. `idle` = never started this session. */
 export type ForwardingStatus = TunnelStatus | 'idle';
 
+type MayMove = (account: string) => Promise<boolean>;
+
 interface ForwardingContextValue {
   /** The host can forward (desktop with keychain + IPC fetch). */
   supported: boolean;
@@ -198,10 +200,16 @@ interface ForwardingContextValue {
   waitsFor?: {reason: 'signIn' | 'switch' | 'noAddress'; account: string | null; id: string | null} | null;
   /** The library still belongs to another account than its web address, which is this one.
    *  `pending`: it is handed over once this account is in use with a confirmed identity,
-   *  because a person turned the address on. */
+   *  because a person agreed to that. Only said while the address is online. */
   ownedByOther?: {account: string; id: string; pending: boolean} | null;
-  /** Turn forwarding on: claim the address (sign-in first if needed) + dial out. */
-  enable: () => Promise<void>;
+  /** Nobody knows for whom the address was turned on, and confirming the account in use
+   *  can't tell. It takes turning it off and on again. `owner`: whose the library is, or
+   *  null when it has none or doesn't say. */
+  needsTurn?: {owner: string | null} | null;
+  /** Turn forwarding on: claim the address (sign-in first if needed) + dial out.
+   *  `mayMove` asks the person before the library leaves another owner for the account
+   *  named. A no turns nothing on. Without it the library stays with its owner. */
+  enable: (mayMove?: MayMove) => Promise<void>;
   /** Turn forwarding off: drop the tunnel but keep the site key (stable address). */
   disable: () => void;
   /**
@@ -300,6 +308,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
    *  repeated try for an earlier one doesn't count. */
   const turnRef = useRef(0);
   const [turn, setTurn] = useState(0);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
   const [enabled, setEnabled] = useState<boolean>(() => readEnabled());
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
@@ -324,6 +334,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const [keyGone, setKeyGone] = useState<string | null>(null);
   /** The library went on the web without belonging to the account of the address. */
   const [otherOwner, setOtherOwner] = useState<'pending' | 'stays' | null>(null);
+  /** The record names nobody. `sameKey`: its entry still has the key it was recorded with. */
+  const [nameless, setNameless] = useState<{sameKey: boolean; owner: string | null} | null>(null);
   // The auto-resume (P1-6) can complete with Settings closed / off-screen, so flag
   // the resume so we can announce it with a toast once the address is live.
   const resumedRef = useRef(false);
@@ -367,6 +379,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     }),
     [data, remintIdentity],
   );
+  const here = useMemo(() => libraryHere(forwarding?.localFetch), [forwarding]);
 
   // Bind the instance's identity audience to the canonical forwarded host (OB-202).
   // Once exposed, the edge mints aud-scoped viewer tokens for this host, so the
@@ -496,26 +509,33 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     const current = () => enabledRef.current && !signedOutRef.current && findSharer(accountsRef.current)?.id === sharer.id;
     let subject = sharerSubject();
     let print: string | undefined;
+    let sameKey = true;
     if (!subject) {
       print = readSharer()?.print;
       const own = await printOf(key);
-      if (recordedKeyRef.current === key || (own !== null && own === print)) {
+      sameKey = recordedKeyRef.current === key || (own !== null && own === print);
+      if (sameKey) {
         print = own ?? undefined;
         if (!keyOf || await keyOf(sharer.id) === key) subject = entry();
       }
     }
     if (!current()) return null;
     updateSharer({id: sharer.id, name: sharer.email ?? sharer.name, subject, print: subject ? undefined : print});
-    const claim = await ensureClaimedForForwarding(audienceDeps, {subject, now: entry(), takes: readSharer()?.takes});
+    const agreed = readSharer()?.takes;
+    const claim = await ensureClaimedForForwarding({...audienceDeps, ...here}, {subject, now: entry(), takes: agreed});
+    // What the person agreed to is done, even if the account has left by now.
+    const got = claim.status === 'repaired' || claim.status === 'claimed';
+    const record = readSharer();
+    if (got && record?.id === sharer.id && record.takes === agreed) updateSharer({takes: undefined});
     if (!current()) return null;
-    // Turning the address on gives the library to its account, from the owner it has now. If
-    // that isn't possible yet, it still may be later, unless the owner has changed by then.
-    const other = claim.status === 'already' || claim.status === 'refused' ? claim.otherOwner : undefined;
+    const owner = claim.status === 'refused' ? claim.owner : claim.status === 'already' ? claim.otherOwner ?? null : null;
+    // It was about another owner than there is now, or there is none to take it from.
     const {takes} = readSharer() ?? {};
-    if (takes && (other || claim.status !== 'refused')) updateSharer({takes: other && (takes === true || takes === other) ? other : undefined});
-    if (claim.status !== 'refused') setOtherOwner(!other ? null : readSharer()?.takes ? 'pending' : 'stays');
+    if (takes && owner !== undefined && owner !== takes) updateSharer({takes: undefined});
+    if (claim.status !== 'refused') setOtherOwner(!owner ? null : readSharer()?.takes ? 'pending' : 'stays');
+    setNameless(subject || claim.status !== 'refused' ? null : {sameKey, owner: owner ?? null});
     return claim;
-  }, [keyOf, audienceDeps]);
+  }, [keyOf, audienceDeps, here]);
 
   const startTunnel = useCallback(async () => {
     if (!forwarding || clientRef.current || startingRef.current) return;
@@ -541,7 +561,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         // Turned on before this was recorded. The library's owner is the account that last
         // put it on the web; it may not be the one in use by now. Only a library without an
         // owner takes that one.
-        const owner = await ownerHere((forwarding.localFetch ?? fetch) as typeof fetch);
+        const owner = await ownerHere(here);
         const known = accountsRef.current;
         sharer = findSharer(known); // turned on in another window meanwhile
         if (sharer === undefined) {
@@ -655,6 +675,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     keyOf,
     storeOf,
     claimFor,
+    here,
     activeAccountId,
     accountUrl,
     reconcileAudience,
@@ -746,11 +767,15 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       return undefined;
     }).catch(recordForwardingError); // asked again with the next identity
   }, [otherOwner, identities, status, host, activeSubject, activeAccountId, claimFor, reconcileAudience]);
-  const splitId = enabled && !waiting && otherOwner && sharer ? sharer.id : null;
+  const splitId = enabled && status === 'online' && otherOwner && sharer ? sharer.id : null;
   const splitName = splitId && sharer ? sharer.email ?? sharer.name : null;
   const ownedByOther = useMemo(
     () => (splitId && splitName ? {account: splitName, id: splitId, pending: otherOwner === 'pending'} : null),
     [splitId, splitName, otherOwner],
+  );
+  const needsTurn = useMemo(
+    () => (enabled && claimRefusal === 'unverified' && nameless && (!nameless.sameKey || sharer?.id !== activeAccountId) ? {owner: nameless.owner} : null),
+    [enabled, claimRefusal, nameless, sharer?.id, activeAccountId],
   );
 
   // Resume on launch / once the account connects, when forwarding is enabled. This
@@ -859,14 +884,14 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
 
   /** Turned on by a person: the address is that of the account in use. One that is on
    *  already keeps its account, and is only tried again. */
-  const shareAsActive = useCallback(() => {
+  const shareAsActive = useCallback((takes?: string) => {
     if (enabledRef.current) {
       cancelStartRetry();
       void startTunnelRef.current();
       return;
     }
-    writeSharer(accountsRef.current.find((account) => account.id === activeAccountId) ?? null, true);
-    recordedKeyRef.current = token;
+    writeSharer(accountsRef.current.find((account) => account.id === activeAccountIdRef.current) ?? null, takes);
+    recordedKeyRef.current = tokenRef.current;
     setOwnerAway(null);
     turnRef.current += 1;
     setTurn(turnRef.current); // off and on in one go still opens a new connection
@@ -876,9 +901,37 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     enabledRef.current = true;
     setEnabled(true);
     writeEnabled(true);
-  }, [activeAccountId, token, cancelStartRetry]);
+  }, [cancelStartRetry]);
 
-  const enable = useCallback(async () => {
+  /** Asks first if that would take the library from another owner. One that can't say who
+   *  owns it, or an account that isn't known yet, moves nothing. */
+  const turningOnRef = useRef(false);
+  const turnOn = useCallback(async (mayMove?: MayMove): Promise<boolean> => {
+    if (turningOnRef.current) return false;
+    turningOnRef.current = true;
+    try {
+      let takes: string | undefined;
+      const id = activeAccountIdRef.current;
+      const account = accountsRef.current.find((one) => one.id === id);
+      if (!enabledRef.current && mayMove && account?.subject) {
+        const owner = await ownerHere(here).catch(() => null);
+        if (owner && owner !== account.subject) {
+          if (!await mayMove(account.email ?? account.name)) return false;
+          takes = owner;
+        }
+        if (activeAccountIdRef.current !== id) return false; // it was asked about that one
+      }
+      clearAllPendingUnbinds();
+      terminalStartErrorRef.current = false;
+      shareAsActive(takes);
+      return true;
+    } finally {
+      turningOnRef.current = false;
+    }
+  }, [here, shareAsActive]);
+  const mayMoveRef = useRef<MayMove | undefined>(undefined);
+
+  const enable = useCallback(async (mayMove?: MayMove) => {
     const own = enabledRef.current ? findSharer(accountsRef.current) : null;
     if (own && !own.needsSignIn) {
       // On, and its account is signed in: a sign-in wouldn't help, whatever is wrong.
@@ -893,15 +946,14 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       // The intent is deliberately not persisted (unlike ENABLED_KEY) and is bounded
       // (cleared on a cancelled/failed attempt, and after a TTL) so a later, unrelated
       // sign-in in the same session can't silently perform the irreversible claim.
+      mayMoveRef.current = mayMove;
       setSignInPending(true);
       signIn();
       return;
     }
     setSignInPending(false);
-    clearAllPendingUnbinds();
-    terminalStartErrorRef.current = false;
-    shareAsActive();
-  }, [connected, token, signIn, shareAsActive]);
+    await turnOn(mayMove);
+  }, [connected, token, signIn, shareAsActive, turnOn]);
 
   // Auto-resume the interrupted first flip (P1-6): the user flipped "Forward this
   // device" while signed out and we sent them off to sign in — complete the enable
@@ -916,9 +968,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     if (!signInPending || !connected || !token) return;
     setSignInPending(false);
     resumedRef.current = true; // announce it once the address is live (may be off-screen)
-    clearAllPendingUnbinds();
-    shareAsActive();
-  }, [signInPending, connected, token, shareAsActive]);
+    void turnOn(mayMoveRef.current).then((on) => { if (!on) resumedRef.current = false; });
+  }, [signInPending, connected, token, turnOn]);
 
   // The account whose signing out took the library off the web is back, so the address is
   // too, still under that account. Another account never brings it back.
@@ -1010,6 +1061,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       setOwnerAway(null);
       setKeyGone(null);
       setOtherOwner(null);
+      setNameless(null);
     }
     awayRef.current = false;
     signedOutRef.current = leaver;
@@ -1087,12 +1139,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     () => ({
       supported, enabled, status, host, publishedHost,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, leavesWeb, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, leavesWeb, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );
 

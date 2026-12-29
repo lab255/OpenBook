@@ -4,7 +4,7 @@ import type {DataClient, InstanceInfo, PageAcl} from '@book.dev/sdk';
 import {guestPrincipal} from '@book.dev/sdk';
 import ShareDialog from '../ShareDialog';
 import {DataProvider} from '@/data/DataProvider';
-import {HudProvider, I18nProvider, useHud} from '@/providers';
+import {ConfirmProvider, HudProvider, I18nProvider, useHud} from '@/providers';
 
 // The forwarded page link is only known while the workspace is published —
 // drive it per-test so we can assert the delivery-help affordance (P0-2)
@@ -58,9 +58,9 @@ const formPage = (ready: boolean) => ({
 const wrap = (client: Partial<DataClient>) =>
   render(
     <I18nProvider>
-      <DataProvider client={{getPage: async () => null, ...client} as DataClient}>
+      <DataProvider client={{getPage: async () => null, ...client} as DataClient}><ConfirmProvider>
         <ShareDialog pageId="p1" />
-      </DataProvider>
+      </ConfirmProvider></DataProvider>
     </I18nProvider>,
   );
 
@@ -157,7 +157,7 @@ describe('ShareDialog and Settings → Access', () => {
     };
     render(
       <I18nProvider><HudProvider>
-        <DataProvider client={client as unknown as DataClient}><ShareDialog pageId="p1" /></DataProvider>
+        <DataProvider client={client as unknown as DataClient}><ConfirmProvider><ShareDialog pageId="p1" /></ConfirmProvider></DataProvider>
         <Where />
       </HudProvider></I18nProvider>,
     );

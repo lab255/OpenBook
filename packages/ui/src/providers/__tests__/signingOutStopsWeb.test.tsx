@@ -24,6 +24,7 @@ vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 const b64 = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const answer = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {status});
 
+const MIRA = 'https://account.book.pub#mira';
 let network: boolean;
 let sites: string[];
 let library: {off: boolean; visits: string[]};
@@ -82,7 +83,7 @@ const localFetch: FetchLike = async (input, init) => {
   if (input === API.instance && init?.method === 'PUT') {
     library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
   }
-  return answer(200, {webAddressOff: library.off, ownerSubject: 'https://account.book.pub#mira', claimed: true});
+  return answer(200, {webAddressOff: library.off, ownerSubject: MIRA, claimed: true, you: {verifiedVia: 'jws', subject: MIRA}});
 };
 
 function app() {
