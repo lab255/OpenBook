@@ -62,6 +62,7 @@ import type {
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
+import {trackWrite} from './pendingWrites.js';
 import type {
   LedgerAccount,
   LedgerAccountInput,
@@ -1290,7 +1291,10 @@ export class HttpDataClient implements DataClient {
    * the verifiable user assertion. Identity is read fresh per request.
    */
   private authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-    return this.fetchImpl(input, {...init, headers: this.authHeaders(init)});
+    const response = this.fetchImpl(input, {...init, headers: this.authHeaders(init)});
+    // The standalone viewer never writes; keep its transport as it was.
+    if (typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) return response;
+    return trackWrite(init.method ?? 'GET', input.slice(this.baseUrl.length), response);
   }
 
   private authHeaders(init: RequestInit): Record<string, string> {

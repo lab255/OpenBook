@@ -25,7 +25,7 @@ import {
   subscribeMajorUpgrade,
   UPGRADE_PROGRESS,
 } from '@/lib/majorUpgrade';
-import {installErrorKey, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {UpgradeCancelled, installErrorKey, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {getLatestMajorSeen} from '@/lib/updateScheduler';
 import {semverMajor} from '@/lib/updateCheck';
 import {UPGRADE_ROW} from '@/screens/page-app-classes';
@@ -167,7 +167,7 @@ export function UpdatesSection() {
         setInstallNote(t('updates.installNoop'));
         return;
       }
-      if (anyPageSavePending()) {
+      if (!updates.savesBeforeRestart && anyPageSavePending()) {
         const ok = await confirm({
           title: t('updates.restartConfirmTitle'),
           description: t('updates.restartConfirmBody'),
@@ -180,10 +180,13 @@ export function UpdatesSection() {
         }
       }
       setInstallPhase('installing');
-      await updates.relaunch(); // on desktop the process ends here
+      await updates.relaunch(); // on desktop the process ends here ...
+      setInstallPhase(null); // ... unless they kept the app open
     } catch (e) {
-      console.error('OpenBook: update install failed:', e);
-      setInstallError(t(installErrorKey(e)));
+      if (!(e instanceof UpgradeCancelled)) { // they kept the app open
+        console.error('OpenBook: update install failed:', e);
+        setInstallError(t(installErrorKey(e)));
+      }
       setInstallPhase(null);
     }
   }, [updates, installPhase, result, confirm, t]);

@@ -159,6 +159,24 @@ export const en = {
     noOptions: 'No options',
     moreInfo: 'More info',
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {leave: {
+    title: string;
+    body: string;
+    keep: string;
+    quit: string;
+    restart: string;
+    close: string;
+  }} : {
+    // Shown by the desktop app when a save can't finish before it quits.
+    leave: {
+      title: 'Your latest changes aren’t saved yet',
+      body: 'OpenBook couldn’t save them in time. If you leave now, they may be lost.',
+      keep: 'Keep open',
+      quit: 'Quit anyway',
+      restart: 'Restart anyway',
+      close: 'Close anyway',
+    },
+  }),
   comments: {
     delete: 'Delete comment',
   },

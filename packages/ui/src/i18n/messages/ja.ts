@@ -17,6 +17,14 @@ export const ja: PartialMessages = {
     },
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    leave: {
+      title: '最新の変更がまだ保存されていません',
+      body: '時間内に保存できませんでした。このまま続けると、変更が失われる可能性があります。',
+      keep: '開いたままにする',
+      quit: 'それでも終了',
+      restart: 'それでも再起動',
+      close: 'それでも閉じる',
+    },
     librarySettings: {
       title: 'ライブラリとサーバー',
       description: 'この端末で開けるサーバーを追加、改名、接続先変更、削除できます。切り替えにはライブラリメニューを使います。',

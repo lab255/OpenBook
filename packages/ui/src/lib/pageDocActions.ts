@@ -64,21 +64,8 @@ export const pageDocActionsVersion = (): number => version;
 export function hasPageLeaveGuard(ids: Iterable<string>): boolean {
   return [...ids].some(id => !!registry.get(id)?.conflict);
 }
+export const conflictedPageIds = (): string[] => [...registry.keys()].filter(id => registry.get(id)?.conflict);
 export async function confirmPageLeave(ids: Iterable<string>): Promise<boolean> {
   for (const id of new Set(ids)) if (registry.get(id)?.conflict && !await registry.get(id)!.conflict!.confirmLeave()) return false;
   return true;
-}
-
-/** Native windows do not reliably dispatch browser beforeunload. */
-export function createPageCloseGuard(close: () => Promise<void>, beforeClose: () => void) {
-  let approved = false;
-  return (event: {preventDefault(): void}): void => {
-    if (approved || !hasPageLeaveGuard(registry.keys())) {beforeClose(); return;}
-    event.preventDefault();
-    void confirmPageLeave(registry.keys()).then(async accepted => {
-      if (!accepted) return;
-      approved = true;
-      try {await close();} catch {approved = false;}
-    });
-  };
 }

@@ -20,8 +20,7 @@ import {getVersion} from '@tauri-apps/api/app';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {invoke} from '@tauri-apps/api/core';
 import {check} from '@tauri-apps/plugin-updater';
-import {relaunch} from '@tauri-apps/plugin-process';
-import {checkForUpdateViaAccount, type UpdateCheckResult, type UpdatesPlatform} from '@book.dev/ui';
+import {checkForUpdateViaAccount, UpgradeCancelled, type UpdateCheckResult, type UpdatesPlatform} from '@book.dev/ui';
 
 /** What the Rust `update_target` command reports: the compile-time build
  *  target in the check API's vocabulary (`darwin`/`linux`/`windows` +
@@ -93,11 +92,13 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
         // For major upgrades beforeInstall waits for Restart and pending edits.
         const handoff = update.rawJson?.openbookMacBundleId === 'pub.book.open'
           && (await invoke<UpdateTarget>('update_target')).target === 'darwin';
+        // The Windows installer ends the app itself, so save before it starts.
+        const installerQuits = /Windows/i.test(navigator.userAgent);
         if (handoff && getCurrentWindow().label !== 'main') {
           await invoke('focus_update_window').catch(() => undefined);
           throw new Error('OPENBOOK_UPDATE_IN_MAIN');
         }
-        if (upgrade || handoff) {
+        if (upgrade || handoff || installerQuits) {
           await update.download();
           await upgrade?.beforeInstall(update.version);
           if (handoff) {
@@ -106,6 +107,7 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
               .catch(() => false);
             if (!ready) throw new Error('OPENBOOK_SETTINGS_SAVE_FAILED');
           }
+          if (installerQuits && !await invoke<boolean>('save_before_install')) throw new UpgradeCancelled();
           await update.install();
         } else {
           await update.downloadAndInstall();
@@ -123,7 +125,8 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
       return update.version;
     },
 
-    // Apply a staged update by relaunching (tauri-plugin-process).
-    relaunch: () => relaunch(),
+    // The host saves in every window first, and asks there if it can't.
+    savesBeforeRestart: true,
+    relaunch: () => invoke('restart_app'),
   };
 }

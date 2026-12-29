@@ -17,6 +17,14 @@ export const de: PartialMessages = {
     },
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+    leave: {
+      title: 'Deine letzten Änderungen sind noch nicht gespeichert',
+      body: 'OpenBook konnte sie nicht rechtzeitig speichern. Wenn du jetzt fortfährst, gehen sie möglicherweise verloren.',
+      keep: 'Geöffnet lassen',
+      quit: 'Trotzdem beenden',
+      restart: 'Trotzdem neu starten',
+      close: 'Trotzdem schließen',
+    },
     librarySettings: {
       title: 'Bibliotheken & Server',
       description: 'Hier kannst du Server hinzufügen, umbenennen, ändern oder entfernen. Wechsle im Bibliotheksmenü zwischen den Servern dieses Geräts.',

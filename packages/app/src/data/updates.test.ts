@@ -1,8 +1,9 @@
 import {beforeEach, expect, it, vi} from 'vitest';
+import {clearMocks, mockIPC} from '@tauri-apps/api/mocks';
 import {check} from '@tauri-apps/plugin-updater';
 import {createDesktopUpdates} from './updates';
 
-vi.mock('@book.dev/ui', () => ({checkForUpdateViaAccount: vi.fn()}));
+vi.mock('@book.dev/ui', () => ({checkForUpdateViaAccount: vi.fn(), UpgradeCancelled: class extends Error {}}));
 vi.mock('@tauri-apps/plugin-updater', () => ({check: vi.fn()}));
 
 const install = vi.fn();
@@ -58,4 +59,21 @@ it.each([
   expect(download).not.toHaveBeenCalled();
   expect(install).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(version ? 1 : 0);
+});
+
+it.each([true, false])('on Windows, where the installer ends the app, it saves first (saved: %s)', async (saved) => {
+  vi.stubGlobal('navigator', {userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'});
+  vi.stubGlobal('window', {crypto});
+  const calls: string[] = [];
+  mockIPC((cmd) => { calls.push(cmd); return saved; });
+  vi.mocked(check).mockResolvedValue({
+    currentVersion: '4.4.0', version: '4.5.0', downloadAndInstall: () => { calls.push('at once'); },
+    download: () => { calls.push('download'); }, install: () => { calls.push('install'); }, close,
+  } as unknown as Awaited<ReturnType<typeof check>>);
+  try {
+    const done = createDesktopUpdates().downloadAndInstall();
+    if (saved) await expect(done).resolves.toBe(true);
+    else await expect(done).rejects.toThrow();
+    expect(calls).toEqual(['download', 'save_before_install', ...(saved ? ['install'] : [])]);
+  } finally { clearMocks(); vi.unstubAllGlobals(); }
 });

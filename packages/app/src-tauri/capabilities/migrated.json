@@ -29,7 +29,6 @@
     "shell:allow-open",
     "shell:default",
     "deep-link:default",
-    "updater:default",
-    "process:allow-restart"
+    "updater:default"
   ]
 }
