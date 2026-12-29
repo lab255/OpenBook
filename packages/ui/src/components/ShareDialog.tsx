@@ -4,6 +4,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore}
 import {Check, FileText, Globe, Info, Link2, Loader2, Share2, Trash2} from 'lucide-react';
 import {PAGE_VISIBILITIES, type AclLevel, type GuestAccess, type InstanceInfo, type PageAcl, type PageVisibility} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {useInstanceAnswer} from '@/lib/useCanWrite';
 import {useForwarding, useHud, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {DIALOG_EXIT_MS} from './ui/dialog';
 import {
@@ -98,7 +99,7 @@ export function canManageSharing(info: InstanceInfo): boolean {
 
 /**
  * Whether the current user may manage page sharing (gates the Share control).
- * `null` while the one-shot `/api/instance` lookup is in flight; `false` if the
+ * `null` until the server has said who is asking; `false` if the
  * server predates multi-user (no endpoint) so the control simply stays hidden.
  * @deprecated Use {@link useSharingCapability} — it distinguishes "unsupported
  * server" from "not a manager" so non-managers can get the read-only view.
@@ -110,29 +111,17 @@ export function useCanManageSharing(): boolean | null {
 
 /**
  * The sharing capability of this instance and user: `supported` is `null`
- * while the one-shot `/api/instance` lookup is in flight and `false` when the
+ * until the server has said who is asking (see {@link useInstanceAnswer}), and `false` when the
  * server predates multi-user sharing (no endpoint — the Share control stays
  * hidden entirely). When supported, everyone gets the Share entry — a
  * non-manager sees a read-only "who can access" view instead of nothing
  * (hidden was indistinguishable from broken).
  */
 export function useSharingCapability(): {supported: boolean | null; canManage: boolean} {
-  const client = useData();
-  const [state, setState] = useState<{supported: boolean | null; canManage: boolean}>({
-    supported: null,
-    canManage: false,
-  });
-  useEffect(() => {
-    let live = true;
-    client
-      .getInstanceInfo()
-      .then((info) => live && setState({supported: true, canManage: canManageSharing(info)}))
-      .catch(() => live && setState({supported: false, canManage: false}));
-    return () => {
-      live = false;
-    };
-  }, [client]);
-  return state;
+  const {info, said} = useInstanceAnswer();
+  const canManage = info !== null && canManageSharing(info);
+  // Until it is known who asks, only a yes counts.
+  return {supported: canManage ? true : said ? info !== null : null, canManage};
 }
 
 /** The display name + revoke key for one ACL grant (email persona XOR subject). */

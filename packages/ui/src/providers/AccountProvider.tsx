@@ -19,7 +19,7 @@ import {t} from '@/i18n';
 import {answerWithin} from '@/lib/answerWithin';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
-import {identityUnavailable, opensSignedIn, personLeft, signingOut, signInStarts, trackPerson} from '@/lib/person';
+import {accountIsHere, identityUnavailable, opensSignedIn, personLeft, signingOut, signInStarts, trackPerson} from '@/lib/person';
 
 /**
  * Signs the app in to account.book.pub via the deep-link flow and keeps the
@@ -1043,6 +1043,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   refreshRef.current = refreshIdentity;
 
   useEffect(() => { if (!__OB_SAFE_EXPORT_VIEWER__) trackPerson(); }, []);
+  const hadAccount = useRef(false); // an earlier one isn't on the list before it is moved there
+  useEffect(() => {
+    if (__OB_SAFE_EXPORT_VIEWER__) return;
+    if (accounts.length > 0) hadAccount.current = true;
+    if (hadAccount.current) accountIsHere(accounts.length > 0);
+  }, [accounts.length]);
 
   const clearIdentity = useCallback((): void => {
     hereRef.current = null;

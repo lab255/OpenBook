@@ -316,7 +316,10 @@ export interface DataClient {
    * own echo can be dropped. Ephemeral — never persisted (durability stays with
    * {@link savePage}'s debounced snapshot).
    */
-  /** Durably merge a delta. False only when the transport/server lacks support.
+  /** Durably merge a delta. `false`: nothing was written, because the transport/server
+   * lacks support or because the sign-in changed before the write. The change is still the
+   * caller's then: read the page again and save it whole, or report an error. Before saving,
+   * check that whoever made the change is still signed in.
    * A page-level 403/404 rejects; callers must never fall back after that failure.
    * `leaving`: the page is going away, so send at once and don't ask for support first. */
   applyPageUpdate?(id: string, update: string, clientId: number, leaving?: boolean): Promise<boolean>;
@@ -1580,9 +1583,12 @@ export class HttpDataClient implements DataClient {
     // Probe outside the page namespace: an old server and a deleted page must
     // never be confused. Do not cache across server upgrades or store switches.
     if (!leaving) {
+      const asked = this.getIdentity?.()?.jws;
       const health = await this.authFetch(`${this.baseUrl}${API.health}`, {cache: 'no-store'});
       await throwIfNotOk(health);
       if (health.headers.get('X-OpenBook-Stored-Updates') !== '1') return false;
+      // Somebody else may be signed in by now. Whether it is still to be stored, the caller knows.
+      if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && this.getIdentity?.()?.jws !== asked) return false;
     }
     const res = await this.authFetch(`${this.baseUrl}${API.pageUpdateApply(id)}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},

@@ -72,7 +72,7 @@ export async function saveBeforeLeaving(report: (state: LeaveState) => void = ()
       await nextTask();
       // A conflict found just now needs an answer in the window, not another try.
       if (refused || schemaSaves.failed() > failedBefore || newConflicts().length) break;
-      if (!pendingWrites().length && !schemaSaves.running() && !meetingSessionsStoring() && !unsaved().length) return answer('saved');
+      if (!pendingWrites().length && !schemaSaves.running() && !meetingSessionsStoring(given) && !unsaved().length) return answer('saved');
       await nextTask(RETRY_MS);
     }
   } finally { unfollow(); }

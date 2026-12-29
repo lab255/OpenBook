@@ -83,7 +83,7 @@ export default function HomeScreen() {
   const {t, locale} = useTranslation();
   const editable = !useNetworkViewOnly();
   const {setHud} = useHud();
-  const {pages, selectPage, createPage, createDatabasePage, reload} = useNavigation();
+  const {pages, asVisitor, selectPage, createPage, createDatabasePage, reload} = useNavigation();
   const {profile} = usePreferences().preferences;
   const client = useData();
   const seedingRef = useRef(false);
@@ -92,7 +92,7 @@ export default function HomeScreen() {
   // (NavigationProvider falls back to it), so it carries the guided start.
   // An emptied-out library (everything in the trash) is NOT a newcomer:
   // greet normally and lead with the recovery path instead of "Welcome".
-  const firstRun = pages.length === 0;
+  const firstRun = pages.length === 0 && !asVisitor;
   const [trashCount, setTrashCount] = useState(0);
   useEffect(() => {
     if (!firstRun || !editable) return;

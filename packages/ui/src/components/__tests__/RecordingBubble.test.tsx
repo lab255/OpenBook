@@ -4,7 +4,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {setLocale, t} from '@/i18n';
 import PresentMode from '../PresentMode';
 import {createDoc} from '@/blockeditor/model';
-import {registerOpenDoc} from '@/lib/openDocs';
+import {holdDoc, registerOpenDoc} from '@/lib/openDocs';
 import {MeetingSessionHost, RecordingBubble} from '../MeetingSessionHost';
 
 const state = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   access: 'yes',
   present: true,
   setClient: vi.fn(),
-  sessions: [] as {pageId: string; blockId: string; chunks: {phase: string}[]; unsaved?: boolean; error?: string; active?: boolean; discard?: ReturnType<typeof vi.fn>; visible: boolean; readOnly: boolean; mode: string; elapsedMs: number; pause: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>}[],
+  sessions: [] as {pageId: string; blockId: string; chunks: {phase: string}[]; waits?: boolean; unsaved?: boolean; error?: string; active?: boolean; discard?: ReturnType<typeof vi.fn>; visible: boolean; readOnly: boolean; mode: string; elapsedMs: number; pause: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>}[],
 }));
 vi.mock('@/data', () => ({useData: () => state.client}));
 vi.mock('@/lib/useCanWrite', () => ({useWriteAccess: () => state.access}));
@@ -27,6 +27,7 @@ vi.mock('@/blockeditor/meetingSessions', async (original) => ({
   setMeetingSessionClient: state.setClient,
   activeSessions: () => state.sessions,
   meetingSessions: () => state.sessions,
+  waitsForAuthor: (one: {waits?: boolean}) => !!one.waits,
 }));
 afterEach(() => { cleanup(); state.sessions = []; state.access = 'yes'; state.present = true; state.go.mockClear(); state.confirm.mockClear(); setLocale('en'); vi.useRealTimers(); });
 const session = (blockId = 'block') => ({pageId: 'page', blockId, chunks: [], visible: false, readOnly: false, active: true, mode: 'recording', elapsedMs: 2000, pause: vi.fn(), resume: vi.fn(), stop: vi.fn()});
@@ -60,6 +61,18 @@ describe('recording bubble', () => {
     second.readOnly = false; second.mode = 'done'; view.rerender(<RecordingBubble canWrite />); expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('keeps two recordings of the same block apart', () => {
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const first = {...session(), waits: true}; const second = session(); state.sessions = [first, second];
+    const view = render(<RecordingBubble canWrite />);
+    expect(screen.getAllByText(/Not saved|^Recording$/, {selector: 'div > span'})).toHaveLength(2);
+    state.sessions = [second]; view.rerender(<RecordingBubble canWrite />);
+    expect(screen.queryByRole('button', {name: 'Discard'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Stop'})); expect(second.stop).toHaveBeenCalledOnce();
+    expect(complaints).not.toHaveBeenCalled();
+    complaints.mockRestore();
+  });
+
   it.each(['en', 'de', 'ja', 'zh'] as const)('labels the region and navigation in %s', (locale) => {
     setLocale(locale); state.sessions = [session()];
     render(<RecordingBubble canWrite />);
@@ -88,6 +101,22 @@ it('shows detached failed recordings and confirms discard', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Discard'})); });
   expect(current.discard).toHaveBeenCalledOnce();
   expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({description: 'This audio hasn\'t been saved to the page and can\'t be recovered.'}));
+});
+
+it('says only that a recording of somebody else isn’t saved, unless their page is open and says so', async () => {
+  const current = {...session(), active: false, mode: 'processing', waits: true, visible: true, unsaved: true, error: 'Upload to Board meeting failed', discard: vi.fn()};
+  state.sessions = [current];
+  const view = render(<RecordingBubble canWrite={false} />);
+  expect(screen.getByRole('status').textContent).toBe('Not saved: a recording from another account');
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Discard']);
+  expect(view.container.textContent).not.toContain('Board');
+  await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Discard'})); });
+  expect(state.confirm).toHaveBeenCalledOnce();
+  expect(current.discard).toHaveBeenCalledOnce();
+  const release = holdDoc('page', createDoc(), 'i#mira');
+  view.rerender(<RecordingBubble canWrite={false} />);
+  expect(screen.queryByRole('button')).toBeNull();
+  release();
 });
 
 it('keeps attached recording controls operable in present mode without a meeting block', () => {

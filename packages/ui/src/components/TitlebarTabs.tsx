@@ -2,7 +2,8 @@ import {useEffect, useState} from 'react';
 import {AppWindow, CopyPlus, Plus, X} from 'lucide-react';
 import {useNavigation, usePlatformCapabilities, useTranslation} from '@/providers';
 import {HOME_PAGE_ID} from '@/lib/homePage';
-import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
+import {DEFAULT_PAGE_ICON, readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
+import {isCovered} from '@/lib/pageDocActions';
 import {PageIcon} from '@/components/PageIcon';
 import {cn} from '@/lib/utils';
 import LibrarySelectMenu from '@/components/LibrarySelectMenu';
@@ -104,7 +105,7 @@ export default function TitlebarTabs() {
                       : 'mb-1 h-control-sm rounded-md border border-b-0 border-transparent text-muted-foreground hover:bg-background/40 hover:text-foreground',
                   )}
                 >
-                  <PageIcon value={readPageIcon(tab.pageId)} className="shrink-0 text-[0.95em] leading-none" />
+                  <PageIcon value={isCovered(tab.pageId) ? DEFAULT_PAGE_ICON : readPageIcon(tab.pageId)} className="shrink-0 text-[0.95em] leading-none" />
                   <span className="truncate">{pageLabel(tab.pageId)}</span>
                   {multiple && (
                     <button

@@ -1,4 +1,4 @@
-import {conflictedPageIds, hasPageLeaveGuard, confirmPageLeave} from '@/lib/pageDocActions';
+import {conflictedPageIds, keptPageIds, hasPageLeaveGuard, confirmPageLeave, useCoveredPages, useHeldPages} from '@/lib/pageDocActions';
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
@@ -10,8 +10,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type PageMeta} from '@book.dev/sdk';
+import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type DataClient, type PageMeta} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {isSigningIn, isSignInMissing, onArrival, present, signInSettles, watchPerson} from '@/lib/person';
+import {canWriteFromInstance} from '@/lib/useCanWrite';
+import {isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
@@ -38,6 +42,10 @@ export interface NavigationContextValue {
    *  review, dataflow) act on, regardless of which pane is focused. */
   primaryPageId: string | null;
   loading: boolean;
+  /** The pages are only what a visitor sees: the app opened with an account whose sign-in
+   *  isn't there yet. An empty list says nothing about the library then, and nothing new is
+   *  offered. */
+  asVisitor: boolean;
   error: string | null;
   /** True when the initial load failed because the publishing relay reports its site offline. */
   siteOffline: boolean;
@@ -174,6 +182,30 @@ export const useOptionalNavigation = (): NavigationContextValue | null => useCon
 
 const LAST_PAGE_KEY = 'openbook.currentPageId';
 
+/** How long a page that a visitor can't open waits for a sign-in on its way. After that the
+ *  start page shows, and the page still opens when the sign-in arrives. */
+const SIGN_IN_WAIT_MS = 10_000;
+
+/** When the pages are asked for again that couldn't be read behind an open one. */
+const AGAIN_MS = 4_000;
+
+/** What somebody finds who isn't let in. */
+const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null, target: null};
+
+/** Side panes that are about the page beside them. */
+const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID]);
+
+/** Whether a sign-in could show more than this library shows as it is. Not to an owner it
+ *  knows anyway, and not where it takes none. */
+async function signInHelps(client: DataClient): Promise<boolean> {
+  try {
+    const info = await Promise.race([client.getInstanceInfo(), new Promise<never>((_, reject) => { setTimeout(reject, SIGN_IN_WAIT_MS / 2); })]);
+    return !info.networkViewOnly && !canWriteFromInstance(info);
+  } catch {
+    return true;
+  }
+}
+
 // ── URL <-> window state ──────────────────────────────────────────────────────
 // A window's pages live in the query string so it restores on refresh and new
 // native tabs open by URL: `?page=<primary>&split=<secondary>`.
@@ -302,6 +334,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const [error, setError] = useState<string | null>(null);
   const [siteOffline, setSiteOffline] = useState(false);
   const [initialLoadAttempt, setInitialLoadAttempt] = useState(0);
+  // The start page that stands in while the sign-in is missing. The address keeps the page
+  // that was asked for, so that it opens once somebody is signed in, or with a reload.
+  const [asVisitor, setAsVisitor] = useState(false);
+  const standIn = useRef<WindowState | null>(null);
   // The active database view of the primary page, mirrored to `?view=`. Seeded
   // from the URL so a deep link (`?page=…&view=…`) lands on that view.
   const [viewParam, setViewParam] = useState<string | null>(() => readUrl().view);
@@ -349,6 +385,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     return () => unsubs.forEach((u) => u());
   }, []);
 
+  // Pages that show nothing of themselves here; nor do the address, the title and the menus.
+  const coveredPages = useCoveredPages();
+  const isCovered = useCallback((id: string | null) => !!id && coveredPages.split('\n').includes(id), [coveredPages]);
+
   // Mirror the window into the URL whenever it changes. The block-settings and
   // agent panes are ephemeral (their state lives in in-memory bridges with no
   // page target), so they never go in the URL — a reload would otherwise reopen
@@ -356,16 +396,17 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   // as `?split=…` plus `?paneTarget=<pageId>` (homePage.ts / lib/paneTarget.ts
   // document each pane's persistence).
   useEffect(() => {
-    if (!win) return;
+    if (!win || win === standIn.current) return;
     const split = W.activeTab(win).split;
-    const ephemeral = split === CONFIG_PANE_ID || split === AGENT_PANE_ID;
-    const primary = W.primaryPage(win);
+    const ephemeral = split === CONFIG_PANE_ID || split === AGENT_PANE_ID || isCovered(split);
+    const covered = isCovered(W.primaryPage(win));
+    const primary = covered ? HOME_PAGE_ID : W.primaryPage(win);
     // A page-targeting pane records its target — but only when it differs from
     // the primary page, since restore defaults an absent param to the primary.
     let paneTarget: string | null = null;
     if (paneHasTarget(split)) {
       const target = PANE_TARGET_STORES[split].get();
-      if (target && target !== primary) paneTarget = target;
+      if (target && target !== primary && !isCovered(target)) paneTarget = target;
     }
     // On the web, mirror the active tab's primary-history index into browser
     // history: a *forward* move (the index grew past what the browser reflects)
@@ -377,12 +418,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     writeUrl(
       primary,
       ephemeral ? null : split,
-      viewParam,
+      covered ? null : viewParam,
       paneTarget,
       webHistory ? {push, index} : undefined,
     );
     if (webHistory) browserIndexRef.current = index;
-  }, [win, viewParam, paneTargetTick, webHistory]);
+  }, [win, asVisitor, viewParam, paneTargetTick, webHistory, isCovered]);
 
   const update = useCallback((fn: (w: WindowState) => WindowState, settled?: (accepted: boolean) => void) => {
     const before = winRef.current;
@@ -521,11 +562,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (id === GRAPH_PANE_ID) return bareT('pane.graph');
       if (id === AGENT_PANE_ID) return bareT('pane.agent');
       if (id === HISTORY_PANE_ID) return bareT('pane.history');
+      if (isCovered(id)) return bareT('unsaved.changes');
       const meta = pages.find((p) => p.id === id);
       if (meta) return meta.name && meta.name.trim().length > 0 ? meta.name : bareT('common.untitled');
       return titleHints[id] ?? bareT('common.untitled');
     },
-    [pages, titleHints],
+    [pages, titleHints, isCovered],
   );
 
   const createPage = useCallback(
@@ -765,48 +807,76 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   // (the shared promise survives StrictMode's double-mount).
   useEffect(() => {
     if (initRef.current) return;
+    const own = isOwnLibrary(client, !!platform.serverControls);
+    const look = async () => {
+      const list = await client.listPages();
+      const known = new Set(list.map((p) => p.id));
+      // Pages that threw while rendering earlier this session (STAB-3). The
+      // resolver must NOT auto-open a quarantined page — that's the crash loop
+      // (poison persists on disk, startup re-opens the last page, app dies
+      // again). Skipped here so the app lands on Home instead; the page stays
+      // in the sidebar and reachable by an explicit click.
+      const crashed = readCrashedPages();
+      let missing = false;
+      const resolve = async (id: string | null): Promise<string | null> => {
+        if (!id) return null;
+        // Pseudo-pages: Home, Trash, dataflow, and the page-targeting side panes
+        // (customise/review) that now round-trip through the URL.
+        if (id === HOME_PAGE_ID || id === TRASH_PAGE_ID || id === FLOW_PANE_ID || paneHasTarget(id)) return id;
+        if (crashed.has(id)) return null;
+        if (known.has(id) || (await client.getPage(id)) !== null) return id;
+        missing = true;
+        return null;
+      };
+
+      const {page, split, paneTarget} = readUrl();
+      const wanted = (await resolve(page)) ?? (await resolve(readLastPage()));
+      // Fall back to the first NON-quarantined page (or Home) rather than
+      // list[0], so a poisoned first page can't re-crash the app on startup.
+      const primary = wanted ?? list.find((p) => !crashed.has(p.id))?.id ?? HOME_PAGE_ID;
+      const secondary = await resolve(split && split !== primary ? split : null);
+      const target = paneHasTarget(secondary) ? (await resolve(paneTarget)) ?? primary : null;
+      const place = primary === HOME_PAGE_ID || primary === TRASH_PAGE_ID;
+      return {list, primary, secondary, target, found: wanted !== null && !missing && (!place || list.length > 0)};
+    };
     initRef.current = (async () => {
+      const until = Date.now() + SIGN_IN_WAIT_MS;
       try {
-        const list = await client.listPages();
+        let view: Omit<Awaited<ReturnType<typeof look>>, 'found'> | undefined;
+        let visitor = false;
+        while (!view) {
+          const who = present();
+          const answer = await look().catch((error: unknown) => ({error}));
+          if (!own && present() !== who) continue; // that was the answer to somebody else
+          const found = 'found' in answer && answer.found;
+          if (!own && !found && isSigningIn() && await signInSettles(until - Date.now())) continue;
+          const failed = 'error' in answer;
+          visitor = !own && !found && isSignInMissing() && (failed ? isSignedOut(answer.error) : await signInHelps(client));
+          if (!own && present() !== who) continue;
+          if (failed && !visitor) throw answer.error;
+          view = failed ? NOTHING : answer;
+        }
+        const {list, primary, secondary, target} = view;
+        setError(null);
+        setSiteOffline(false);
         setPages(list);
         prevTopLevelIds.current = new Set(list.map((p) => p.id));
-
-        const known = new Set(list.map((p) => p.id));
-        // Pages that threw while rendering earlier this session (STAB-3). The
-        // resolver must NOT auto-open a quarantined page — that's the crash loop
-        // (poison persists on disk, startup re-opens the last page, app dies
-        // again). Skipped here so the app lands on Home instead; the page stays
-        // in the sidebar and reachable by an explicit click.
-        const crashed = readCrashedPages();
-        const resolve = async (id: string | null): Promise<string | null> => {
-          if (!id) return null;
-          // Pseudo-pages: Home, Trash, dataflow, and the page-targeting side panes
-          // (customise/review) that now round-trip through the URL.
-          if (id === HOME_PAGE_ID || id === TRASH_PAGE_ID || id === FLOW_PANE_ID || paneHasTarget(id)) return id;
-          if (crashed.has(id)) return null;
-          if (known.has(id)) return id;
-          return (await client.getPage(id)) !== null ? id : null;
-        };
-
-        const {page, split, paneTarget} = readUrl();
-        let primary = await resolve(page);
-        if (!primary) primary = await resolve(readLastPage());
-        // Fall back to the first NON-quarantined page (or Home) rather than
-        // list[0], so a poisoned first page can't re-crash the app on startup.
-        if (!primary) primary = list.find((p) => !crashed.has(p.id))?.id ?? HOME_PAGE_ID;
-        const secondary = await resolve(split && split !== primary ? split : null);
-
         // Seed a restored side pane's target from the URL (falling back to the
         // primary page) BEFORE the window — hence the pane body — mounts, so it
         // renders pointed at the right page instead of an empty bridge.
-        if (paneHasTarget(secondary)) {
-          const target = (await resolve(paneTarget)) ?? primary;
-          PANE_TARGET_STORES[secondary].set(target);
-        }
-
+        if (!visitor && target && paneHasTarget(secondary)) PANE_TARGET_STORES[secondary].set(target);
+        const next = visitor ? W.initWindow(HOME_PAGE_ID) : W.initWindow(primary, secondary);
+        const stoodIn = standIn.current;
+        standIn.current = visitor ? next : null;
+        setAsVisitor(visitor);
         // What is open stays open when the library is only read again.
-        setWin((open) => open ?? W.initWindow(primary, secondary));
+        setWin((open) => open && open !== stoodIn ? open : next);
       } catch (e) {
+        if (winRef.current && winRef.current !== standIn.current) { // it can stay as it is
+          againTimer.current = setTimeout(() => { initRef.current = null; setInitialLoadAttempt((attempt) => attempt + 1); }, AGAIN_MS);
+          return;
+        }
+        setAsVisitor(false);
         const message = e instanceof Error ? e.message : String(e);
         setError(message);
         setSiteOffline(/\b502\b|site[\s_-]*offline/i.test(message));
@@ -815,6 +885,22 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       }
     })();
   }, [client, initialLoadAttempt]);
+
+  const againTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(againTimer.current), [initialLoadAttempt]);
+
+  // The missing sign-in arrived after all, or never will.
+  useEffect(() => {
+    if (!asVisitor) return;
+    const look = () => {
+      if (isSignInMissing()) return;
+      initRef.current = null;
+      setInitialLoadAttempt((attempt) => attempt + 1);
+    };
+    look();
+    const stops = [watchPerson(look), onArrival(look)];
+    return () => stops.forEach((stop) => stop());
+  }, [asVisitor]);
 
   // Icons travel on the page list now (page.properties), so hydrate the shared
   // icon cache whenever the list changes — the sidebar, tabs, mentions, etc. read
@@ -838,7 +924,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const viewOnly = isNetworkViewOnly(client);
       if (!viewOnly) removed.forEach(removeFavorite); // drop deleted pages from favourites
       const removedSet = new Set(removed);
-      if (viewOnly) conflictedPageIds().forEach((id) => removedSet.delete(id));
+      (viewOnly ? conflictedPageIds() : keptPageIds()).forEach((id) => removedSet.delete(id));
       update(w => W.reconcile(w, id => !removedSet.has(id), list[0]?.id ?? HOME_PAGE_ID));
     });
   }, [client, update]);
@@ -910,16 +996,23 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const currentPageId = win ? W.currentPageId(win) : null;
   const primaryPageId = win ? W.primaryPage(win) : null;
 
+  // A side pane about a page would still show or change it, so it closes when the page is held.
+  const heldPages = useHeldPages();
+  useEffect(() => {
+    const split = winRef.current && W.activeTab(winRef.current).split;
+    if (heldPages && split && ABOUT_A_PAGE.has(split)) update(W.closeSplit);
+  }, [heldPages, update]);
+
   // A `?view=` names a view of the PRIMARY page's database, so it only survives
   // while that page stays put. When the primary pane navigates to a different
   // page (a non-db page, or another database) the param is stale — drop it. The
   // first observation (init) is preserved so a deep-linked `?view=` still lands.
   useEffect(() => {
-    if (primaryPageId === null) return; // window not ready yet
+    if (primaryPageId === null || winRef.current === standIn.current) return; // window not ready yet
     const prev = prevPrimaryRef.current;
     prevPrimaryRef.current = primaryPageId;
     if (prev !== null && prev !== primaryPageId) setViewParam(null);
-  }, [primaryPageId]);
+  }, [primaryPageId, asVisitor]);
 
   const setActiveViewParam = useCallback(
     (viewId: string | null) => {
@@ -961,9 +1054,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const value = useMemo<NavigationContextValue>(
     () => ({
       pages,
-      currentPageId,
-      primaryPageId,
+      currentPageId: isCovered(currentPageId) ? null : currentPageId,
+      primaryPageId: isCovered(primaryPageId) ? null : primaryPageId,
       loading,
+      asVisitor,
       error,
       siteOffline,
       retryInitialLoad,
@@ -1010,7 +1104,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       searchRows,
     }),
     [
-      pages, currentPageId, primaryPageId, loading, error, siteOffline, retryInitialLoad, inWindowTabs, tabs, activeTabId, selectTab, closeTab,
+      pages, currentPageId, primaryPageId, isCovered, loading, asVisitor, error, siteOffline, retryInitialLoad, inWindowTabs, tabs, activeTabId, selectTab, closeTab,
       panes, focusedPaneId, splitOpen, focusPane, openInSplit,
       closeSplit, closePane, openInNew, newPageIn, closePage, pageLabel, setPageHint, viewParam, setActiveViewParam,
       rowAnchor, groupAnchor, blockAnchor, clearRowAnchor, clearGroupAnchor, clearBlockAnchor,

@@ -6,6 +6,7 @@ import {cn} from '@/lib/utils';
 import {Button} from '@/components/ui/button';
 import {LibraryClosed} from '@/components/LibraryClosed';
 import {useLibraryClosed} from '@/lib/libraryClosed';
+import WaitingForSignIn from '@/components/WaitingForSignIn';
 import {CloudOff} from 'lucide-react';
 import {t} from '@/i18n';
 import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
@@ -18,7 +19,7 @@ import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
  * primary keeps the NavBar and full width when alone.
  */
 export default function DocumentArea() {
-  const {panes, focusedPaneId, splitOpen, focusPane, loading, error, siteOffline, retryInitialLoad} = useNavigation();
+  const {panes, focusedPaneId, splitOpen, focusPane, loading, asVisitor, error, siteOffline, retryInitialLoad} = useNavigation();
   const {library} = useLibrary();
   const {covers} = useLibraryClosed();
 
@@ -51,6 +52,7 @@ export default function DocumentArea() {
   }
   if (panes.length === 0) return null;
   const pane = panes[0];
+  if (asVisitor && pane.pageId === HOME_PAGE_ID) return <WaitingForSignIn />;
 
   return (
     <section

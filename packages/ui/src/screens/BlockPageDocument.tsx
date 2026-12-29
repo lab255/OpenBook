@@ -25,7 +25,7 @@ import {resolveExportAssets} from '@/export/exportAssets';
 import {downloadBlob} from '@/lib/download';
 import {useData} from '@/data';
 import {useCanWrite, useWriteAccess} from '@/lib/useCanWrite';
-import {lastPerson} from '@/lib/person';
+import {isAway, useLastPerson} from '@/lib/person';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
 import {connectPageSaver, SaveRetryLimitError, type SaverConnection} from '@/blockeditor/saver';
@@ -48,12 +48,17 @@ import {PageCoverBanner} from '@/components/PageCover';
 import {usePageThemeStyle, usePageHasBackground} from '@/components/appearance/PageCustomiseBody';
 import {usePageFullWidth} from '@/lib/pageFullWidth';
 import {pageFontStyle, usePageFonts} from '@/lib/pageFont';
-import {pageHasUnsavedEdits, setPageSaveStatus, registerPageSaver} from '@/lib/pageSaveStatus';
+import {pageHasUnsavedEdits, setPageSaveStatus, registerPageSaver, subscribePageSaveStatus} from '@/lib/pageSaveStatus';
 import {showToast} from '@/components/ui/toast';
 import {pageHasPluginManifest} from '@/plugins';
-import {registerPageDocActions, type ExportKind} from '@/lib/pageDocActions';
-import {registerOpenDoc} from '@/lib/openDocs';
+import {registerPageDocActions, type ExportKind, type PageDocActions} from '@/lib/pageDocActions';
+import {holdDoc, registerOpenDoc} from '@/lib/openDocs';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
+import HeldPageCover from '@/components/HeldPageCover';
+import {useCover} from './useCover';
 import {registerBlockEditorDoc} from '@/lib/aiBridge';
+import {discardRecordings, hasRecording} from '@/blockeditor/meetingSessions';
 import {SuggestHost} from '@/components/review/SuggestHost';
 import {BlockReviewMarkers} from '@/components/review/BlockReviewMarkers';
 import {useConfirm, useNavigation, usePreferences, useTheme, useTranslation} from '@/providers';
@@ -147,6 +152,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   onLoad,
   title = '',
   onTitleChange,
+  onDiscard,
   icon = '📄',
   onIconChange,
   onDelete,
@@ -165,12 +171,23 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // edit chrome, interactive widgets still live (OB-205). Coarse + server-enforced
   // — see useCanWrite. Until the server has said so nothing is locked for good.
   const access = useWriteAccess();
-  const canWrite = access === 'yes';
+  // Text stays with the person who typed it: until they are back, nobody else can save it.
+  const person = useLastPerson();
+  const [typedBy, setTypedBy] = useState<string | null | undefined>(undefined);
+  const heldFor = typeof typedBy === 'string' && typedBy !== person ? typedBy : undefined;
+  const held = heldFor !== undefined;
+  const canWrite = access === 'yes' && !held;
+  const covered = useCover(pageId, heldFor, () => onDiscard?.(null));
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   // Someone else may convert an old page differently, until one conversion is stored. This
   // one stays out of live editing for so long: no edits and no saving duty are shared.
+  // Nor is what somebody typed who isn't here any more.
   const [unstored, setUnstored] = useState<Y.Doc | null>(null);
-  const shared = doc !== unstored;
+  const shared = doc !== unstored && !held;
+  // Tabs share what isn't saved yet, so only with the same person. In the library kept on
+  // this device it doesn't matter who is signed in.
+  const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
+  const channel = own || person === null ? `page:${pageId}` : `page:${pageId}:${person}`;
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict'>('idle');
   const repairWritable = useCanWrite({defaultWritable: false});
   const writePermission = useRef(canWrite); writePermission.current = canWrite;
@@ -188,14 +205,43 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     keep();
     return onNetworkView(keep);
   }, [client, pageId]);
-  // The same goes for what somebody typed who signed out before it was saved.
+  // Whose text it is that wasn't saved when writing ended. Undefined if there is none.
   const writer = useRef<string | null | undefined>(undefined);
+  const returned = useRef(false);
   useLayoutEffect(() => { // while the saver still knows
-    const left = !canWrite && writer.current !== undefined && writer.current !== lastPerson();
-    if (left && pageId && pageHasUnsavedEdits(pageId)) setStranded(strandedRef.current = true);
-    else if (canWrite && !isNetworkViewOnly(client)) setStranded(strandedRef.current = false);
-    writer.current = canWrite ? lastPerson() : undefined;
-  }, [canWrite, client, pageId]);
+    if (canWrite) {
+      writer.current = person;
+      if (typedBy !== undefined) returned.current = true;
+      setTypedBy(undefined);
+      if (!isNetworkViewOnly(client)) setStranded(strandedRef.current = false);
+      return;
+    }
+    const by = writer.current;
+    writer.current = undefined;
+    // A recording that isn't finished counts too: its text is still to come.
+    if (by !== undefined && pageId && (pageHasUnsavedEdits(pageId) || hasRecording(pageId, by))) {
+      textUnsaved.current = saverRef.current?.hasUnsavedEdits?.() ?? false;
+      setTypedBy(by ?? person);
+    }
+    // Who signs in after typing goes on with it.
+    else setTypedBy((before) => before === null ? person : before);
+  }, [canWrite, person, client, pageId]);
+  /** Ends it once nothing is unsaved any more: a save can still succeed after its person left. */
+  const textUnsaved = useRef(false);
+  const release = useCallback(() => {
+    if (!textUnsaved.current && !(pageId && (pageHasUnsavedEdits(pageId) || hasRecording(pageId, typedBy)))) setTypedBy(undefined);
+  }, [pageId, typedBy]);
+  useEffect(() => typedBy === undefined ? undefined : subscribePageSaveStatus(release), [typedBy, release]);
+  // The saver doesn't look while its person is away, so what a recording adds is noted here.
+  useEffect(() => {
+    if (!doc || typedBy === undefined || canWrite) return;
+    const note = (_update: Uint8Array, origin: unknown) => { if (origin === 'local') textUnsaved.current = true; };
+    doc.on('update', note);
+    return () => doc.off('update', note);
+  }, [doc, typedBy, canWrite]);
+  const onlyCopy = useRef(false);
+  onlyCopy.current = typedBy !== undefined && !canWrite;
+  const unsavable = stranded || (typedBy !== undefined && access === 'no');
   const pendingReplacement = useRef<PageSnapshot | null>(null);
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const documentBase = useRef<PageSnapshot | null>(null);
@@ -282,8 +328,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const bytes = blockdoc?.update ? Uint8Array.from(atob(blockdoc.update), c => c.charCodeAt(0)) : undefined;
     if (bytes) Y.decodeUpdate(bytes);
     const ownSeedRepair = loadedBinary.current === null && bytes && sharesHistory(doc, bytes);
-    if ((force && !ownSeedRepair) || (bytes && !sharesHistory(doc, bytes))) {
-      if (strandedRef.current) return false; // the only copy of what was typed
+    if ((force && (!ownSeedRepair || heldFor !== undefined)) || (bytes && !sharesHistory(doc, bytes))) {
+      if ((strandedRef.current || onlyCopy.current) && !discardLocal) return false; // the only copy of what was typed
       // Decide against the pre-replacement baseline. A saved writer may
       // silently adopt; a covering replacement may also resolve dirty state.
       const pendingBefore = saverRef.current?.hasUnsavedChanges?.() ?? true;
@@ -299,6 +345,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       saverRef.current?.suspendConflict(error); // old history must not flush during cleanup
       if (unsaved && !discardLocal) { pendingReplacement.current = snapshot; setStatus(confirmedWritePermission.current ? 'conflict' : 'saving'); return false; }
       pendingReplacement.current = null;
+      textUnsaved.current = false;
+      release();
       retiredDocs.current.add(doc);
       saveSeqRef.current++;
       lastSnapshot.current = snapshot;
@@ -319,15 +367,15 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     saverRef.current?.observeServerSnapshot(bytes);
     if (!saverRef.current?.hasUnsavedChanges?.()) pendingReplacement.current = null;
     return true;
-  }, [doc, pageId, canWrite]);
+  }, [doc, pageId, canWrite, heldFor, release]);
 
   useEffect(() => {
-    if (access === 'waiting') return;
+    if (access === 'waiting' || onlyCopy.current) return;
     if (!canWrite) {
       if (pendingReplacement.current && !strandedRef.current) acceptCanonical(pendingReplacement.current, true, true);
       setStatus('saved');
     } else if (repairWritable && pendingReplacement.current) setStatus('conflict');
-  }, [access, canWrite, repairWritable, acceptCanonical]);
+  }, [access, canWrite, repairWritable, acceptCanonical, heldFor]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single
@@ -375,7 +423,12 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
         try { Y.applyUpdate(sent, Uint8Array.from(atob(update), c => c.charCodeAt(0))); return Y.equalSnapshots(Y.snapshot(sent), Y.snapshot(doc)); }
         finally { sent.destroy(); }
       };
-      if (pendingReplacement.current && captureStillCurrent()) {
+      const complete = captureStillCurrent();
+      if (complete && textUnsaved.current) {
+        textUnsaved.current = false;
+        release();
+      }
+      if (pendingReplacement.current && complete) {
         // A response confirms the exact outstanding local state was committed.
         // If it predates a replacement, there is no unsaved typing to strand.
         acceptCanonical(pendingReplacement.current, true, true);
@@ -412,7 +465,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       } else setStatus(isPageTrashedError(e) ? 'trashed' : 'save failed');
       throw e;
     }
-  }, [doc, onSave, acceptCanonical]);
+  }, [doc, onSave, acceptCanonical, release]);
   // The controller calls the latest projection without re-subscribing every render.
   const performSaveRef = useRef(performSave);
   performSaveRef.current = performSave;
@@ -509,9 +562,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // Same-browser tabs sync instantly (and presence rides along).
   useEffect(() => {
     if (!doc || !pageId || !shared) return;
-    const conn = connectBroadcast(doc, `page:${pageId}`, 'Guest', acceptRemote);
+    const conn = connectBroadcast(doc, channel, 'Guest', acceptRemote);
     return () => conn.disconnect();
-  }, [doc, pageId, shared, acceptRemote]);
+  }, [doc, pageId, channel, shared, acceptRemote]);
 
   // Cross-device live collaboration (Collab T2): incremental Yjs updates over the
   // existing SSE-down / POST-up transport — a late-joiner sync handshake on connect,
@@ -537,7 +590,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // label; the server re-stamps identity for everyone else, so it can't be spoofed.
   const presenceName = (preferences.profile.displayName || preferences.profile.name || 'You').trim() || 'You';
   useEffect(() => {
-    if (!doc || !pageId) return;
+    if (!doc || !pageId || held) return;
     let conn: ReturnType<typeof connectPageAwareness> | null = null;
     let unregister: (() => void) | null = null;
     let cancelled = false;
@@ -558,7 +611,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       conn?.disconnect();
       if (awarenessRef.current === conn) awarenessRef.current = null;
     };
-  }, [doc, pageId, client, presenceName]);
+  }, [doc, pageId, client, presenceName, held]);
 
   // The editor's local caret → presence: publish this user's selection (built as
   // Y.RelativePositions so it survives concurrent edits) so peers render it as a
@@ -601,6 +654,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     booksResolverRef.current = null;
     setBooksDialog(null);
   }, []);
+  useEffect(() => { if (covered) settleExportBooks(null); }, [covered, settleExportBooks]);
 
   // ── Export ────────────────────────────────────────────────────────────────
   // The block document projects into the EditorJS shape, then rides the same
@@ -608,7 +662,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // interactive HTML site (live sliders/formulas, navigable subtree). A page
   // authored as a plugin additionally exports the install-ready zip itself.
   const handleExport = async (kind: ExportKind): Promise<void> => {
-    if (!doc) return;
+    if (!doc || covered) return;
     if (kind === 'plugin') {
       try {
         const {pageToPluginZip} = await import('@/plugins');
@@ -751,34 +805,39 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     }
   };
 
-  // Expose the live doc to sibling surfaces (the dataflow split view).
+  // Expose the live doc to sibling surfaces (the dataflow split view). While it is held they
+  // get a copy, so that nothing done there gets into it, and none while it is covered.
   useEffect(() => {
     if (!pageId || !doc) return;
-    return registerOpenDoc(pageId, doc);
-  }, [pageId, doc]);
+    if (heldFor === undefined) return registerOpenDoc(pageId, doc);
+    const copy = covered ? null : decodeSnapshot(encodeSnapshot(doc));
+    const stops = [holdDoc(pageId, doc, heldFor), ...copy ? [registerOpenDoc(pageId, copy)] : []];
+    return () => { stops.forEach((stop) => stop()); copy?.destroy(); };
+  }, [pageId, doc, heldFor, covered]);
 
   // Expose the live doc to the AI write path so approved agent proposals apply
   // as one undoable CRDT transaction against this editor (rather than the
-  // savePage fallback). Unregisters on unmount / page change.
+  // savePage fallback). Unregisters on unmount / page change, and while the page is held.
   useEffect(() => {
-    if (!pageId || !doc) return;
+    if (!pageId || !doc || held) return;
     return registerBlockEditorDoc(pageId, doc);
-  }, [pageId, doc]);
+  }, [pageId, doc, held]);
 
   const inConflict = status === 'conflict' && repairWritable;
   useEffect(() => {
-    if (!inConflict && !stranded) return;
+    if (!inConflict && !unsavable && !held) return;
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
-  }, [inConflict, stranded]);
+  }, [inConflict, unsavable, held]);
 
-  const recoveryRef = useRef({
+  const givenUp = useRef(false);
+  const recoveryRef = useRef<Required<Omit<NonNullable<PageDocActions['conflict']>, 'typedBy'>>>({
     exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => false,
   });
   recoveryRef.current = {
     exportLocal: async () => {
-      if (!doc) return;
+      if (!doc || covered) return;
       const base = lastSnapshot.current ?? {editorjs: {blocks: []}, values: [], names: []};
       // Recovery must still download the source if sandbox initialization fails.
       const snapshot = await projectBlockPageSnapshot(doc, base).catch(() => ({
@@ -786,22 +845,28 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       }));
       downloadText(`${safeFilename(title)}-local-copy.json`, JSON.stringify(snapshot, null, 2), 'application/json');
     },
-    reload: async () => {
+    reload: async (whose) => {
       if (!pageId || !doc) return;
-      const ask = () => confirm({title: t('page.conflictReload'), description: t('page.conflictDiscard'), confirmText: t('page.conflictReload'), destructive: true});
+      // Who is here now may not be able to open the page at all. Then it closes.
+      const closes = covered || (held && await client.getPage(pageId).catch(() => undefined) === null);
+      const ask = () => confirm(held ? {title: whose ? t('unsaved.discardTitleBy', {name: whose}) : t('unsaved.discardTitle'), description: t(closes ? 'unsaved.discardClose' : 'unsaved.discardBody'), confirmText: t('unsaved.discardConfirm'), destructive: true} : {title: t('page.conflictReload'), description: t('page.conflictDiscard'), confirmText: t('page.conflictReload'), destructive: true});
       let approved = Y.snapshot(doc);
       if (!await ask()) return;
       try {
-        const page = await client.getPage(pageId);
+        const page = covered ? null : await client.getPage(pageId);
+        const giveUp = () => { if (heldFor !== undefined) discardRecordings(pageId, heldFor); };
+        if (held && !page) { giveUp(); givenUp.current = true; onDiscard?.(null); return; }
         if (!page || retiredDocs.current.has(doc)) return;
         while (!Y.equalSnapshots(approved, Y.snapshot(doc))) {
           approved = Y.snapshot(doc);
           if (!await ask()) return;
         }
+        giveUp();
         acceptCanonical(page.data, true, true);
+        if (held) { onDiscard?.(page); release(); }
       } catch (error) { console.error('BlockPageDocument: conflict reload failed:', error); }
     },
-    confirmLeave: () => confirm({title: t('page.conflictLeave'), description: t('page.conflictDiscard'), confirmText: t('page.conflictLeave'), destructive: true}),
+    confirmLeave: async () => givenUp.current || confirm({title: t('page.conflictLeave'), description: t('page.conflictDiscard'), confirmText: t('page.conflictLeave'), destructive: true}),
   };
 
   // Publish this document's capabilities to the shell page menu (NavContextMenu).
@@ -816,23 +881,30 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const kinds: ExportKind[] = ['md', 'html', 'html-slides', 'pdf-paged', 'pdf-continuous', 'pdf-slides'];
     if (isPlugin) kinds.push('plugin');
     return registerPageDocActions(pageId, {
-      exportKinds: kinds,
-      conflict: inConflict || stranded ? {
-        exportLocal: () => recoveryRef.current.exportLocal(),
+      covered,
+      keepsText: () => {
+        const unsaved = pageHasUnsavedEdits(pageId);
+        returned.current &&= unsaved;
+        return onlyCopy.current || (unsaved && (returned.current || isAway()));
+      },
+      exportKinds: covered ? [] : kinds,
+      conflict: inConflict || unsavable || held ? {
+        exportLocal: covered ? undefined : () => recoveryRef.current.exportLocal(),
         // Reloading is only of use to someone who can go on writing.
-        reload: stranded ? undefined : () => recoveryRef.current.reload(),
+        reload: unsavable && !held ? undefined : (whose) => recoveryRef.current.reload(whose),
         confirmLeave: () => recoveryRef.current.confirmLeave(),
+        typedBy: heldFor,
       } : undefined,
       runExport: (kind) => exportRef.current(kind),
-      deletePage: onDelete ? () => deleteRef.current?.() : undefined,
+      deletePage: onDelete && !covered ? () => deleteRef.current?.() : undefined,
     });
-  }, [pageId, doc, isPlugin, !!onDelete, inConflict, stranded]);
+  }, [pageId, doc, isPlugin, !!onDelete, inConflict, unsavable, heldFor, held, covered]);
 
   // Publish the save status to the shell so the page-actions cluster can show it
   // (it tracks the right pane's page when the split view is open).
   useEffect(() => {
-    setPageSaveStatus(pageId, stranded ? 'view only' : status);
-  }, [pageId, status, stranded]);
+    setPageSaveStatus(pageId, held ? 'not yours' : unsavable ? 'view only' : status);
+  }, [pageId, status, unsavable, held]);
   useEffect(() => () => setPageSaveStatus(pageId, null), [pageId]);
 
   // Full width is a per-page choice (see lib/pageFullWidth); database-hosting
@@ -849,11 +921,15 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const fontStyle = pageFontStyle(usePageFonts(pageId ?? ''));
   const hasBackground = usePageHasBackground(pageId ?? '');
 
+  if (covered) return <div style={{height: 'calc(100dvh - var(--ob-titlebar-height, 0px) - 4rem)'}}>{heldFor !== undefined && <HeldPageCover typedBy={heldFor} onDiscard={(whose) => void recoveryRef.current.reload(whose)} />}</div>;
+
   // Right-clicking the page body opens the shared page actions (favorite,
   // open in split, rename, duplicate, trash, …) — same menu as classic pages.
   const body = (
     <div
       data-document-page={pageId}
+      // Not even its sliders and fields: what is changed here would be saved by its author.
+      inert={held}
       className={cn(
         'obe-editor-pane w-full pb-40',
         !canWrite && 'obe-readonly',
@@ -909,7 +985,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           >
             {doc && (
               <FormOriginContext.Provider value={formOriginUrl(pageId)}>
-                <IdentityRepairPermission.Provider value={repairWritable}>
+                <IdentityRepairPermission.Provider value={repairWritable && !held}>
                   <BlockEditor
                     doc={doc}
                     readOnly={!canWrite}

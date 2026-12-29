@@ -48,11 +48,11 @@ export function buildTree(pages: PageMeta[]): TreeDataItem[] {
 }
 
 export default function LibraryNavigationTree() {
-  const {pages, loading, currentPageId, selectPageInPane, createPage, createDatabasePage, createSubpage, movePage} = useNavigation();
+  const {pages, loading, asVisitor, currentPageId, selectPageInPane, createPage, createDatabasePage, createSubpage, movePage} = useNavigation();
   // Sidebar navigation always drives the primary (left) pane — the split pane
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
-  const editable = !useNothingToChange();
+  const editable = !useNothingToChange() && !asVisitor;
   const closed = useLibraryClosed().refusal !== null;
   const {setHud} = useHud();
   const showTemplates = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -95,7 +95,7 @@ export default function LibraryNavigationTree() {
           </IconButton>
         </div>}
       </div>
-      {loading || (closed && data.length === 0) ? (
+      {loading || ((closed || asVisitor) && data.length === 0) ? (
         // Still listing pages (initial load, or a no-reload library switch): render
         // nothing rather than flash the empty-state starters over a library that
         // does have pages — the tree fills in the moment `listPages()` resolves. The

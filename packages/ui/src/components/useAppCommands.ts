@@ -96,6 +96,7 @@ export function useAppCommands(): AppCommand[] {
     reload,
     selectPage,
     pages,
+    asVisitor,
   } = useNavigation();
   const {colorScheme, setMode} = useTheme();
   const {t} = useTranslation();
@@ -103,7 +104,7 @@ export function useAppCommands(): AppCommand[] {
   // Sharing capability gates the Share command (disabled, not hidden, when the
   // server predates sharing) — parity with the "…" menu's Share item.
   const sharing = useSharingCapability();
-  const fixed = useNothingToChange();
+  const fixed = useNothingToChange() || asVisitor;
   const tabWorks = useSettingsTabWorks();
 
   // Re-derive the favourite command's label/icon when the pin state changes.

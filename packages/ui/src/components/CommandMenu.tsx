@@ -90,9 +90,9 @@ const isPending = (query: string, answer: AsyncResults) =>
 
 export function CommandMenu() {
   const {hud, setHud} = useHud();
-  const fixed = useNothingToChange();
+  const {asVisitor, pages, currentPageId, selectPage, selectPageAtBlock, searchRows, setPageHint, createPage} = useNavigation();
+  const fixed = useNothingToChange() || asVisitor;
   const {refusal} = useLibraryClosed();
-  const {pages, currentPageId, selectPage, selectPageAtBlock, searchRows, setPageHint, createPage} = useNavigation();
   const {t} = useTranslation();
   const client = useData();
   const commands = useAppCommands();

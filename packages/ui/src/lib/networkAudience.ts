@@ -40,3 +40,8 @@ export const databaseRows = (t: (key: TKey, vars?: Record<string, string | numbe
  *  switches are about. The app opens that one without an address. Whatever was opened by
  *  address is another library, also on this computer. */
 export const isThisComputersLibrary = ({connectionBaseUrl}: Pick<DataClient, 'connectionBaseUrl'>): boolean => !connectionBaseUrl;
+
+/** Whether the open library is kept on this device, by the desktop app or in the browser. It
+ *  opens for whoever uses the device, signed in or not. `serverControls`: this is the desktop app. */
+export const isOwnLibrary = (client: DataClient, serverControls: boolean): boolean =>
+  client.connectionBaseUrl === undefined || (serverControls && isThisComputersLibrary(client));

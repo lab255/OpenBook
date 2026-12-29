@@ -9,7 +9,7 @@ import {LibraryProvider, useLibrary} from '../LibraryProvider';
 import {ConfirmProvider} from '../ConfirmProvider';
 import {I18nProvider} from '../I18nProvider';
 import {useSignOut} from '@/components/account/accountPerson';
-import {isAway, isSigningIn, watchPerson} from '@/lib/person';
+import {isAway, isSigningIn, isSignInMissing, watchPerson} from '@/lib/person';
 
 // ── A fake account.book.pub, keyed by device token. Each token resolves to a
 //    distinct identity (issuer#sub + persona email), so the provider can label
@@ -1036,6 +1036,42 @@ describe('AccountProvider — answers that come too late', () => {
     await waitFor(() => expect(result.current.status).not.toBe('syncing'));
     await waitFor(() => expect(isSigningIn()).toBe(false));
     expect(identity()).toBe(sub);
+  });
+
+  it('waits ten seconds for a sign-in that doesn’t answer, and still takes it afterwards', async () => {
+    const first = both();
+    await signInAs(first.result, 'tok-work');
+    first.unmount();
+    setIdentityToken(null);
+    const mint = hold(holdIdentity, 'tok-work');
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      const {result} = both();
+      await act(async () => vi.advanceTimersByTimeAsync(9_900));
+      expect(isSigningIn()).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(isSigningIn()).toBe(false);
+      expect(result.current.account.accounts).toHaveLength(1); // nobody is signed out
+      expect(result.current.account.activeAccountId).toBe(result.current.account.accounts[0].id);
+      vi.useRealTimers();
+      await mint();
+      await waitFor(() => expect(identity()).toBe(PERSONAS['tok-work'].sub));
+      expect(result.current.account.activeAccountId).toBe(result.current.account.accounts[0].id);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('nobody waits for a sign-in any more once the account is signed out', async () => {
+    const first = both();
+    await signInAs(first.result, 'tok-work');
+    first.unmount();
+    setIdentityToken(null);
+    revokeIdentityMint.add('tok-work');
+    const {result} = both();
+    await waitFor(() => expect(isSigningIn()).toBe(false));
+    expect(isSignInMissing()).toBe(true);
+    act(() => result.current.account.signOut());
+    await waitFor(() => expect(result.current.account.accounts).toHaveLength(0));
+    expect(isSignInMissing()).toBe(false);
   });
 
   it('expects nobody where there is no account', async () => {

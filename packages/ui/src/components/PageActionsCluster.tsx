@@ -4,6 +4,8 @@ import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
 import {useHud, useNavigation, useTranslation} from '@/providers';
+import {useOptionalAccount} from '@/providers/AccountProvider';
+import {accountPerson} from '@/components/account/accountPerson';
 import {useOpenAddress} from '@/lib/useOpenAddress';
 import {useData} from '@/data';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
@@ -31,9 +33,10 @@ const STATUS_LABEL: Record<string, TKey | ''> = {
   trashed: 'page.saveTrashed',
   conflict: 'page.saveConflict',
   'view only': 'networkView.unsaved',
+  'not yours': 'unsaved.otherAccount',
 };
 
-const isProblem = (status: SaveStatus): boolean => status === 'save failed' || status === 'trashed' || status === 'conflict' || status === 'view only';
+const isProblem = (status: SaveStatus): boolean => status === 'save failed' || status === 'trashed' || status === 'conflict' || status === 'view only' || status === 'not yours';
 
 /** A failed save retries by itself every few seconds. The problem stays up until a save
  *  succeeds, or it would blink with every try and close its menu. */
@@ -76,6 +79,26 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
 
+  // Changes of another account: by the name the app shows for it, as long as it does.
+  const account = useOptionalAccount();
+  const author = account?.accounts.find(({subject}) => subject !== undefined && subject === recovery?.typedBy);
+  const whose = author && accountPerson(author, t).label;
+  const statusText = !statusKey ? '' : whose ? t('unsaved.byAccount', {name: whose}) : t(statusKey);
+  const elses = status === 'not yours';
+  const reloadText = t(elses ? 'unsaved.discard' : 'page.conflictReload');
+  const problemMenu = (
+    <DropdownMenuContent align="end" className={SAVE_STATUS.menu}>
+      <DropdownMenuLabel className={SAVE_STATUS.message}>{statusText}</DropdownMenuLabel>
+      {account && author && author.id !== account.activeAccountId && (
+        <DropdownMenuItem onSelect={() => account.setActiveAccount(author.id)}>{t('account.switcher.switchTo', {name: whose!})}</DropdownMenuItem>
+      )}
+      {recovery && <>
+        {recovery.exportLocal && <DropdownMenuItem onSelect={() => { void recovery.exportLocal?.(); }}>{t('page.conflictExport')}</DropdownMenuItem>}
+        {recovery.reload && <DropdownMenuItem onSelectAfterClose={() => { void recovery.reload?.(whose); }}>{reloadText}</DropdownMenuItem>}
+      </>}
+    </DropdownMenuContent>
+  );
+
   const fav = useSyncExternalStore(
     subscribeFavorites,
     () => actionable && isFavorite(targetPageId!),
@@ -97,16 +120,30 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
     <div className="flex items-center gap-0.5">
       {statusKey && (
         <span
-          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', problem && 'text-destructive', long ? SAVE_STATUS.long : SAVE_STATUS.short)}
+          className={cn('px-1.5 text-xs text-muted-foreground transition-opacity', problem && 'text-destructive', elses ? 'sr-only' : long ? SAVE_STATUS.long : SAVE_STATUS.short)}
           aria-live="polite"
         >
-          {t(statusKey)}
+          {statusText}
         </span>
       )}
-      {recovery && (
+      {/* That sentence and its actions need more room than a header has, so they are in a menu. */}
+      {elses && (
         <span className={SAVE_STATUS.actions}>
-          <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
-          {recovery.reload && <Button variant="ghost" size="sm" onClick={() => { void recovery.reload?.(); }}>{t('page.conflictReload')}</Button>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className={SAVE_STATUS.icon}>
+                <TriangleAlert className="h-4 w-4" />
+                <span className={SAVE_STATUS.who}>{whose ? t('unsaved.shortBy', {name: whose}) : t('unsaved.shortOther')}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            {problemMenu}
+          </DropdownMenu>
+        </span>
+      )}
+      {recovery && !elses && (
+        <span className={SAVE_STATUS.actions}>
+          {recovery.exportLocal && <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal?.(); }}>{t('page.conflictExport')}</Button>}
+          {recovery.reload && <Button variant="ghost" size="sm" onClick={() => { void recovery.reload?.(); }}>{reloadText}</Button>}
         </span>
       )}
       {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
@@ -130,17 +167,11 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
       {problem && statusKey && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton aria-label={t(statusKey)} title={t(statusKey)} className={cn(SAVE_STATUS.icon, long ? SAVE_STATUS.longIcon : SAVE_STATUS.shortIcon)}>
+            <IconButton aria-label={statusText} title={statusText} className={cn(SAVE_STATUS.icon, long ? SAVE_STATUS.longIcon : SAVE_STATUS.shortIcon)}>
               <TriangleAlert className="h-4 w-4" />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className={SAVE_STATUS.menu}>
-            <DropdownMenuLabel className={SAVE_STATUS.message}>{t(statusKey)}</DropdownMenuLabel>
-            {recovery && <>
-              <DropdownMenuItem onSelect={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</DropdownMenuItem>
-              {recovery.reload && <DropdownMenuItem onSelectAfterClose={() => { void recovery.reload?.(); }}>{t('page.conflictReload')}</DropdownMenuItem>}
-            </>}
-          </DropdownMenuContent>
+          {problemMenu}
         </DropdownMenu>
       )}
       {/* Present (IA-8): a visible one-click way into the slide deck — it was

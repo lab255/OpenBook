@@ -26,6 +26,17 @@ export function registerOpenDoc(pageId: string, doc: Y.Doc): () => void {
 export const openDoc = (pageId: string | null | undefined): Y.Doc | undefined =>
   pageId ? docs.get(pageId) : undefined;
 
+/** Documents with unsaved text of somebody who isn't here. They aren't open to anything that
+ *  shows or changes pages, but what their author still records has its place in them. */
+const held = new Map<string, {doc: Y.Doc; by: string}>();
+export function holdDoc(pageId: string, doc: Y.Doc, by: string): () => void {
+  const entry = {doc, by};
+  held.set(pageId, entry);
+  return () => { if (held.get(pageId) === entry) held.delete(pageId); };
+}
+/** The held document of a page, and whose text is in it. */
+export const heldDoc = (pageId: string): {doc: Y.Doc; by: string} | undefined => held.get(pageId);
+
 /** Fires when a doc is registered/removed (not on edits — subscribe to the doc). */
 export const subscribeOpenDocs = (cb: () => void): (() => void) => {
   subscribers.add(cb);

@@ -1,10 +1,10 @@
-import {useCallback, useSyncExternalStore} from 'react';
+import {useCallback, useEffect, useSyncExternalStore} from 'react';
 import {markNetworkViewOnly, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {isSignedOut} from '@/components/settings/adminGate';
-import {isThisComputersLibrary} from '@/lib/networkAudience';
+import {isOwnLibrary} from '@/lib/networkAudience';
 import {useNetworkViewOnly} from '@/lib/networkView';
-import {isAway, isSigningIn, lastPerson, onArrival, watchPerson} from '@/lib/person';
+import {isAway, isSigningIn, lastPerson, onArrival, present, watchPerson} from '@/lib/person';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
 /**
@@ -44,8 +44,9 @@ import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider'
  * ### Until the server has answered
  * The answer is about whoever asked. It is asked for again whenever that changes, and one
  * to an earlier question is dropped. Meanwhile it is `waiting`: nothing can be edited yet,
- * and nothing says that it can't. This computer's own library doesn't wait, because its
- * owner always writes. Neither does a server that can't be reached, takes too long or gives
+ * and nothing says that it can't. The library kept on this device doesn't wait, because its
+ * owner always writes. Somebody without a sign-in who isn't let in can't write. Nobody waits
+ * either for a server that can't be reached, takes too long or gives
  * an answer that says nothing: an offline owner can still edit.
  */
 export type WriteAccess = 'yes' | 'no' | 'waiting';
@@ -53,7 +54,7 @@ export type WriteAccess = 'yes' | 'no' | 'waiting';
 export function useWriteAccess(): WriteAccess {
   const client = useData();
   const viewOnly = useNetworkViewOnly();
-  const own = !!usePlatformCapabilities().serverControls && isThisComputersLibrary(client);
+  const own = isOwnLibrary(client, !!usePlatformCapabilities().serverControls);
   const access = useAnswer(client, own);
   return viewOnly ? 'no' : access;
 }
@@ -72,6 +73,24 @@ export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean
   return defaultWritable ? access === 'yes' : confirmed && !viewOnly;
 }
 
+/** What the open library says about itself and about who asks, kept current like the write
+ *  access. `said`: whether it has said anything yet, or can't be asked. */
+export function useInstanceAnswer(): {info: InstanceInfo | null; said: boolean} {
+  const client = useData();
+  const listen = useCallback((listener: () => void) => subscribe(client, listener), [client]);
+  const info = useSyncExternalStore(listen, () => questionOf(client).info, () => null);
+  const failed = useSyncExternalStore(listen, () => questionOf(client).failed !== null, () => false);
+  const expected = useSyncExternalStore(listen, () => isSigningIn() || isAway(), () => false);
+  // An owner can change what others may do, so what shows it asks anew.
+  useEffect(() => {
+    const question = questionOf(client);
+    if (question.done !== question.turn || isAway()) return;
+    question.turn++;
+    ask(question);
+  }, [client]);
+  return {info, said: !expected && (info !== null || failed)};
+}
+
 /** How long a library may take before it counts as one that can't be reached. */
 const ANSWER_WITHIN_MS = 10_000;
 
@@ -80,7 +99,8 @@ interface Question {
   client: DataClient;
   /** Who asked. */
   who: string | null;
-  /** What the server said last to them, or null. */
+  /** What the server said last to them, or null, and whether they may write by that. */
+  info: InstanceInfo | null;
   answer: boolean | null;
   /** Why there is no newer answer. */
   failed: 'refused' | 'unreachable' | null;
@@ -102,7 +122,7 @@ let watching = false;
 function questionOf(client: DataClient): Question {
   let question = questions.get(client);
   if (!question) {
-    question = {client, who: lastPerson(), answer: null, failed: null, turn: 1, asked: 0, done: 0, changes, listeners: new Set()};
+    question = {client, who: lastPerson(), info: null, answer: null, failed: null, turn: 1, asked: 0, done: 0, changes, listeners: new Set()};
     questions.set(client, question);
   }
   return question;
@@ -143,12 +163,12 @@ function askAgain(question: Question): void {
   if (question.failed === 'refused' || who !== question.who) question.failed = null;
   if (who !== question.who) {
     // What everybody may do, somebody who signs in may do too.
-    question.answer = question.who === null && question.answer ? true : null;
+    if (question.who !== null || !question.answer) question.answer = question.info = null;
     question.who = who;
     tell(question);
   }
   // Away for a moment: what a stranger may do says nothing about them.
-  if (isAway() && question.answer !== null) question.asked = question.turn;
+  if (isAway() && question.answer !== null) question.asked = question.done = question.turn;
   // A sign-out clears the sign-in first and the person after that; ask once.
   else queueMicrotask(() => { if (question.asked !== question.turn) ask(question); });
 }
@@ -163,10 +183,11 @@ function ask(question: Question): void {
   }, ANSWER_WITHIN_MS);
   client.getInstanceInfo().then((info) => {
     if (info.networkViewOnly) markNetworkViewOnly(client);
-    return canWriteFromInstance(info); // or throws, when what it needs isn't there
-  }).finally(() => clearTimeout(late)).then((answer) => {
+    return {info, answer: canWriteFromInstance(info)}; // or throws, when what it needs isn't there
+  }).finally(() => clearTimeout(late)).then(({info, answer}) => {
     if (turn !== question.turn) return;
     question.done = turn;
+    question.info = info;
     question.answer = answer;
     question.failed = null;
     tell(question);
@@ -184,7 +205,10 @@ function useAnswer(client: DataClient, own: boolean): WriteAccess {
     () => {
       const {answer, failed} = questionOf(client);
       if (answer) return 'yes';
-      if (answer === false) return isSigningIn() || isAway() ? 'waiting' : 'no';
+      const expected = isSigningIn() || isAway();
+      if (answer === false) return expected ? 'waiting' : 'no';
+      // The library lets nobody in without a sign-in, and none is coming.
+      if (!own && failed === 'refused' && present() === null && !expected) return 'no';
       return own || (failed === 'unreachable' && !isSigningIn()) ? 'yes' : 'waiting';
     },
     () => 'waiting',

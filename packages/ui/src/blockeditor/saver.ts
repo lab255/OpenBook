@@ -421,6 +421,8 @@ export function connectPageSaver(doc: Y.Doc, awareness: Awareness | null, opts: 
       const clock = change.sv.get(doc.clientID);
       if (clock && change.ds.clients.size) checkpoint.ownDeleteProofs.push({clock, deletions: change.ds});
     }
+    // Typed by the same person in another tab, which saves it. Until it has, it is unsaved here too.
+    else if (origin === 'bc-remote') checkpoint.edits = union(checkpoint.edits, change);
     publishEvidence();
     checkpoint.failures = 0; checkpoint.retryAt = 0;
     if (checkpoint.trashed) probeTrash();

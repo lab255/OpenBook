@@ -16,6 +16,7 @@ import {useLibraryClosed} from '@/lib/libraryClosed';
 import {usePaneFocus} from '@/components/usePaneFocus';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
+import {useCovered} from '@/lib/pageDocActions';
 import {HEADER_BAR, PANE_DIVIDER, PANE_COVERS} from '@/screens/page-app-classes';
 import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
@@ -119,6 +120,7 @@ export function SplitPane() {
   const covering = narrow && splitOpen;
   usePaneFocus({paneRef, splitOpen, covering, contents: panes[1]?.pageId, closeSplit});
 
+  const covered = useCovered(panes[1]?.pageId);
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
   const focused = pane.id === focusedPaneId;
@@ -179,7 +181,7 @@ export function SplitPane() {
             </IconButton>
           )}
         </div>
-        {isPage && <PageActionsCluster pageId={pane.pageId} />}
+        {isPage && !covered && <PageActionsCluster pageId={pane.pageId} />}
       </div>
       {isFlow ? (
         // react-flow owns its own pan/zoom viewport — no ScrollArea around it.
