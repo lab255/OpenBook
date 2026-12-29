@@ -11,7 +11,7 @@ const linkedPages = (blocks: LegacyBlocks): string[] =>
 const HISTORY = '_jsonSeed'; // the mark that the server and every editor compare before they merge
 
 /** 52 bits of a text, for telling two conversions apart. Not for anything secret. */
-function fingerprint(text: string): number {
+export function fingerprint(text: string): number {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
     a = Math.imul(a ^ text.charCodeAt(i), 2654435761);

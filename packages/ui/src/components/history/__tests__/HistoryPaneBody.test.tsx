@@ -128,4 +128,11 @@ describe('a version whose document leaves older text out', () => {
     await restoreIt();
     expect(savePage).not.toHaveBeenCalled();
   });
+
+  it('counts as restored when what came back cannot be read', async () => {
+    restoreVersion.mockResolvedValueOnce({id: 'page-1', data: {...hidden(), editorjs: {blocks: [null]}}});
+    render(<HistoryPaneBody />);
+    await restoreIt();
+    expect(savePage).not.toHaveBeenCalled();
+  });
 });

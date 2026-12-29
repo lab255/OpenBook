@@ -148,6 +148,30 @@ describe('putting older text back', () => {
     expect(isOlderTextSettled(doc)).toBe(true);
   });
 
+  it('is offered again after that undo, also when the page was saved in between', async () => {
+    const page = accepted(), doc = open(page), history = editor(doc);
+    (await readOlderText(client(), 'page', page))(doc);
+    const shown = await projectBlockPageSnapshot(doc, page);
+    history.undo();
+    expect(await find(client(shown, page, OLD), await projectBlockPageSnapshot(doc, shown))).toBe(page);
+  });
+
+  it('is not offered again when something else is undone after it was deleted on purpose', async () => {
+    const page = accepted(), doc = open(page), history = editor(doc);
+    const step = (change: () => void) => { history.stopCapturing(); doc.transact(change, 'local'); };
+    (await readOlderText(client(), 'page', page))(doc);
+    step(() => rootBlocks(doc).delete(0, 3));
+    step(() => rootBlocks(doc).push([makeBlock({type: 'paragraph', text: 'Typed'})]));
+    history.undo(); // the typing
+    expect([lines(doc), isOlderTextSettled(doc)]).toEqual([['Accepted suggestion'], true]);
+    history.undo(); // the deletion
+    expect([lines(doc), isOlderTextSettled(doc)]).toEqual([all, true]);
+    history.redo();
+    expect([lines(doc), isOlderTextSettled(doc)]).toEqual([['Accepted suggestion'], true]);
+    history.undo(); history.undo(); // and the older text itself
+    expect([lines(doc), isOlderTextSettled(doc)]).toEqual([['Accepted suggestion'], false]);
+  });
+
   it('takes out only what it put in', async () => {
     const page = accepted(), doc = open(page);
     const hide = (await readOlderText(client(), 'page', page))(doc);
@@ -181,6 +205,39 @@ describe('putting older text back', () => {
     const ids = JSON.stringify(docToJSON(doc)).match(/"id":"[^"]+"/g)!;
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.join()).not.toContain('mig-');
+  });
+});
+
+describe('older text that two devices put back before they heard of each other', () => {
+  const rich = accepted({editorjs: {blocks: [
+    paragraph('p', 'First <b>older</b> line'), {id: 't', type: 'table', data: {content: [['a', 'b'], ['c', 'd']]}}, {id: 'l', type: 'list', data: {items: ['One', 'Two']}},
+  ]}, values: [], names: []});
+  const twice = async (page: PageSnapshot) => {
+    const docs = [open(page), open(page)];
+    const hide = await Promise.all(docs.map(async (doc) => (await readOlderText(client(), 'page', page))(doc)));
+    const meet = () => { for (const [to, from] of [[0, 1], [1, 0], [0, 1]]) Y.applyUpdate(docs[to], Y.encodeStateAsUpdate(docs[from]), 'net'); };
+    return {docs, hide, meet};
+  };
+  it('is there once, in order, and goes and comes back as one', async () => {
+    const {docs, hide, meet} = await twice(rich);
+    const content = (doc: Y.Doc) => JSON.parse(JSON.stringify(docToJSON(doc), (key, value) => (key === 'id' ? undefined : value)));
+    const once = docToJSON(docs[0]), all = content(docs[0]);
+    expect(docToJSON(docs[1]).map(({id}) => id)).toEqual(once.map(({id}) => id));
+    meet();
+    expect(docToJSON(docs[1])).toEqual(docToJSON(docs[0]));
+    for (const doc of docs) expect(content(doc)).toEqual(all);
+    hide[1]();
+    meet();
+    for (const doc of docs) { expect(lines(doc)).toEqual(['Accepted suggestion']); expect(await find(client(), rich, doc)).toBe(rich); }
+    (await readOlderText(client(), 'page', rich))(docs[0]);
+    meet();
+    for (const doc of docs) { expect(content(doc)).toEqual(all); expect(isOlderTextSettled(doc)).toBe(true); }
+  });
+  it('keeps both of a block that one of them has changed since', async () => {
+    const {docs, meet} = await twice(accepted());
+    docs[1].transact(() => blockText(rootBlocks(docs[1]).get(1))!.insert(0, 'My '), 'local');
+    meet();
+    for (const doc of docs) expect(lines(doc).sort()).toEqual(['Accepted suggestion', 'First older line', 'My Second older line', 'Second older line', 'Third older line']);
   });
 });
 

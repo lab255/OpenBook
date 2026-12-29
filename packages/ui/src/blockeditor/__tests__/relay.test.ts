@@ -4,6 +4,7 @@ import {connectPageSaver} from '../saver';
 import * as Y from 'yjs';
 import type {DataClient} from '@book.dev/sdk';
 import {connectPageRelay, isRemoteOrigin} from '../relay';
+import {declineOlderText} from '../olderText';
 import {blockText, createDoc, decodeSnapshot, encodeSnapshot, findBlock, moveBlock, createSeededDoc, docToJSON} from '../model';
 
 /**
@@ -328,4 +329,25 @@ it('R5 unconfigured identity readers cause no relay POST or saver PUT',async()=>
   const save=vi.fn();const saver=connectPageSaver(doc,null,{canWrite:true,initialSnapshot:Y.encodeStateAsUpdate(doc),save});let writes=0;doc.on('update',()=>writes++);
   try{docToJSON(doc);await vi.advanceTimersByTimeAsync(10000);expect(writes).toBe(0);expect(hub.posts()).toBe(0);expect(save).not.toHaveBeenCalled();}
   finally{relay.disconnect();saver.disconnect();[base,...movers,doc].forEach(d=>d.destroy());vi.clearAllTimers();vi.useRealTimers();}
+});
+
+it('sends the decision about older text and its undo, so that nothing typed afterwards waits', async () => {
+  const {client} = fakeRelay();
+  const {docA, docB} = twoLoaded();
+  const relays = [connectPageRelay(docA, 'p1', client), connectPageRelay(docB, 'p1', client)];
+  const type = (text: string) => docA.transact(() => blockText(findBlock(docA, 'b1')!.block)!.insert(0, text), 'local');
+  try {
+    await wait(20);
+    const undo = declineOlderText(docA);
+    type('One ');
+    await wait(120);
+    expect(textOf(docB)).toBe('One ');
+    expect(docB.getMap('_olderText').toJSON()).toEqual({notNeeded: expect.any(Number)});
+    undo();
+    type('Two ');
+    await wait(120);
+    expect(textOf(docB)).toBe('Two One ');
+    expect(docB.getMap('_olderText').toJSON()).toEqual({notNeeded: false});
+    expect(docB.store.pendingStructs).toBeNull();
+  } finally { relays.forEach((relay) => relay.disconnect()); }
 });

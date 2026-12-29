@@ -130,14 +130,20 @@ export function losesOlderText(before: PageSnapshot, after: PageSnapshot): boole
     return seed === undefined && !clocks.has(1);
   } catch { return null; }
 }
-/** Whether somebody had the older text put back, or said that it isn't needed. The app marks that in the document (`olderText.ts`). */
-export function olderTextSettled(data: PageSnapshot | string): boolean {
+/**
+ * When somebody had the older text put back or said that it isn't needed, in milliseconds, or
+ * `null` when nobody did. The app marks that in the document (`olderText.ts`). It is 0 when
+ * the mark doesn't say when.
+ */
+export function olderTextDecided(data: PageSnapshot | string): number | null {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, bytes(binary(typeof data === 'string' ? JSON.parse(data) as PageSnapshot : data) ?? ''));
     const decision = doc.getMap('_olderText');
-    return decision.get('shown') === true || decision.get('notNeeded') === true;
-  } catch { return false; } finally { doc.destroy(); }
+    const at = decision.get('notNeeded');
+    if (at) return typeof at === 'number' && at > 0 && at <= Date.now() ? at : 0;
+    return decision.get('shown') === true ? 0 : null;
+  } catch { return null; } finally { doc.destroy(); }
 }
 /** Compare overlapping immutable struct payloads, not just client clocks.
  * Splits are normalized to the same clock interval. GC/deleted content may

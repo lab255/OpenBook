@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextSettled, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -252,8 +252,13 @@ export const PAGE_VERSION_COALESCE_SECONDS = 45;
 export const PAGE_VERSION_KEEP = 50;
 export const PAGE_VERSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 export const PAGE_VERSION_KEEP_MIN = 3;
-/** Leaves out a version kept for text that its page doesn't show ({@link PageStore.prunePageVersions}). */
-const HIDE_KEPT = 'AND (protected_until IS NULL OR protected_until < \'infinity\')';
+/** A version that is or was kept for text that its page doesn't show ({@link PageStore.prunePageVersions}).
+ *  Its date is far from its making; the other protected ones have {@link PAGE_VERSION_COALESCE_SECONDS}. */
+const KEPT = 'protected_until > created_at + interval \'1 day\'';
+/** Leaves these out, for as long as they exist. */
+const HIDE_KEPT = `AND (protected_until IS NULL OR NOT ${KEPT})`;
+/** How long one stays after somebody has decided about its text. The app says so (`page.olderTextNotNeeded`). */
+const KEPT_AFTER_DECISION = 'interval \'30 days\'';
 
 /**
  * How {@link PageStore.upsertPage} snapshots the state it replaces (PVH-1):
@@ -4727,7 +4732,8 @@ export class PageStore {
    * DELETE over a `ROW_NUMBER()` window — no per-row loop. Returns rows pruned.
    *
    * A version kept for its older text ({@link losesOlderText}) stays until somebody has had
-   * that text put back into the page. From then on it is a version like any other.
+   * that text put back into the page, or has said that it isn't needed, and for 30 days more.
+   * If they undo that, it stays for good again. Its date is only ever moved later.
    */
   async prunePageVersions(
     keep = PAGE_VERSION_KEEP,
@@ -4769,28 +4775,35 @@ export class PageStore {
     return rows.length;
   }
 
-  /** Protects, among the versions about to go, each that alone holds older text nobody was
-   *  shown: the page lost it before its saves began to protect the version themselves.
-   *  Once somebody decided about the text, its version goes like any other.
+  /** Protects, among the versions about to go, each that alone holds a page's older text: the
+   *  page lost it before its saves began to protect the version themselves. Each protected
+   *  one stays for good, or for a time once somebody has decided about the text.
    *  Returns each version that can't be judged, because it or what replaced it can't be read. */
   private async protectOlderText(doomed: string, limits: number[]): Promise<string[]> {
-    const decided = new Map<string, boolean>();
-    const settled = async (pageId: string): Promise<boolean> => {
-      if (!decided.has(pageId)) {
+    const decisions = new Map<string, number | null>();
+    const decided = async (pageId: string): Promise<number | null> => {
+      if (!decisions.has(pageId)) {
         const [page] = await this.db.query<{data: PageSnapshot | string}>('SELECT data FROM pages WHERE id = $1', [pageId]);
-        decided.set(pageId, !!page && olderTextSettled(page.data));
+        decisions.set(pageId, page ? olderTextDecided(page.data) : null);
       }
-      return decided.get(pageId)!;
+      return decisions.get(pageId)!;
     };
-    for (const {id, page_id: pageId} of await this.db.query<{id: string; page_id: string}>('SELECT id, page_id FROM page_versions WHERE protected_until = \'infinity\'')) {
-      if (await settled(pageId)) await this.db.query('UPDATE page_versions SET protected_until = NULL WHERE id = $1', [id]);
-    }
+    /** The time runs from the first clean-up that sees the decision, or from a newer decision. */
+    const keep = async (id: string, pageId: string): Promise<void> => {
+      const at = await decided(pageId);
+      if (at === null) await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1 AND protected_until IS DISTINCT FROM \'infinity\'', [id]);
+      else {
+        await this.db.query(`UPDATE page_versions SET protected_until = CASE WHEN ${KEPT} AND protected_until < 'infinity' THEN $2::timestamptz ELSE now() END + ${KEPT_AFTER_DECISION}
+          WHERE id = $1 AND (protected_until IS NULL OR NOT ${KEPT} OR protected_until = 'infinity' OR protected_until < $2::timestamptz + ${KEPT_AFTER_DECISION})`, [id, new Date(at).toISOString()]);
+      }
+    };
+    for (const {id, page_id: pageId} of await this.db.query<{id: string; page_id: string}>(`SELECT id, page_id FROM page_versions WHERE ${KEPT}`)) await keep(id, pageId);
     const candidates = await this.db.query<{id: string; page_id: string}>(
       `SELECT id, page_id FROM page_versions WHERE ${doomed}
          AND jsonb_path_exists(data, '$.editorjs.blocks[0]')
          AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(data, '$.editorjs.blocks[*].id') old
            JOIN jsonb_path_query(data, '$.blockdoc.blocks[*].id') own ON own = old)
-         AND NOT EXISTS (SELECT 1 FROM page_versions kept WHERE kept.page_id = page_versions.page_id AND kept.protected_until = 'infinity')
+         AND page_id NOT IN (SELECT page_id FROM page_versions WHERE ${KEPT})
        ORDER BY page_id, created_at DESC, id DESC`, limits);
     const done = new Set<string>();
     const unread: string[] = [];
@@ -4807,8 +4820,8 @@ export class PageStore {
       try { loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data)); }
       catch { /* not a page at all: this one can't be judged, and the others still are */ }
       if (loses === null) unread.push(id);
-      if (!loses || await settled(pageId)) continue;
-      await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [id]);
+      if (!loses) continue;
+      await keep(id, pageId);
       done.add(pageId);
     }
     return unread;

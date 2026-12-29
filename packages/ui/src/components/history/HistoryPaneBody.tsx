@@ -208,12 +208,13 @@ export function HistoryPaneBody() {
           await refetch();
           return;
         }
-        if (versionHidesOlderText(restored.data)) {
-          // The preview showed this text, so it belongs in the page. If this fails, the page
-          // itself offers it.
-          const show = await readOlderText(client, pageId, restored.data);
-          await saveStoredPageUpdate(client, pageId, show).then(({doc}) => doc.destroy(), () => undefined);
-        }
+        try {
+          // The preview showed this text, so it belongs in the page.
+          if (versionHidesOlderText(restored.data)) {
+            const show = await readOlderText(client, pageId, restored.data);
+            (await saveStoredPageUpdate(client, pageId, show)).doc.destroy();
+          }
+        } catch { /* The version is restored all the same, and the page itself offers the text. */ }
         await refetch();
         showToast({message: t('history.restored')});
       } catch {
