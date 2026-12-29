@@ -1,7 +1,7 @@
 import {existsSync} from 'node:fs';
 import {delimiter, join, resolve} from 'node:path';
 import type {PGliteOptions} from '@electric-sql/pglite';
-import {BackgroundDrainTimeout, startServer} from './server';
+import {BackgroundDrainTimeout, PortTakenError, startServer} from './server';
 import {installSidecarParentDeath} from './parentDeath';
 import {createPgliteDb, PostgresDb, type Db} from './db';
 import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
@@ -15,6 +15,9 @@ import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
  *   --data-dir <path>   | OPENBOOK_DATA_DIR        embedded mode: PGlite location
  *   OPENBOOK_DATABASE_URL | DATABASE_URL           server mode: external Postgres
  *   --host <host>  --port <port>  | --bind <h:p> | OPENBOOK_BIND
+ *   --tcp-key-required                       refuse every request on the TCP port that
+ *                                            carries no agent token (the desktop app's
+ *                                            local port)
  *   --book-dir <path>   | OPENBOOK_BOOK_DIR        on-disk book-file mirror folder
  *   --access-token <t>  | OPENBOOK_ACCESS_TOKEN    require this token on /api/*
  *   ABLE_OAUTH_CLIENT_ID / ABLE_OAUTH_CLIENT_SECRET
@@ -178,7 +181,22 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   // (the desktop default); the LAN bind is added later by passing `--host`/`--port`.
   const wantTcp = host !== undefined || port !== undefined || !socketPath;
 
+  // Parent-death notifications can race each other and explicit signals.
+  // Only an explicit second signal should interrupt the shared drain.
+  let shuttingDown = false;
+
+  // Machine-readable readiness line the desktop host parses from stdout. It sends nothing
+  // to a TCP port before this line, so don't make it wait for the library folder.
+  // Nothing before it on stdout may come from a page: the host must not mistake it for this.
+  const onListening = (url: string): void => {
+    // Don't advertise a server that has already been asked to quit.
+    if (shuttingDown) return;
+    console.log(`OpenBook server listening on ${url}`);
+    console.log(`OPENBOOK_READY ${url}`);
+  };
+
   const starting = startServer({
+    onListening,
     ableOauthClientId,
     ableOauthClientSecret,
     ableOauthIssuer: process.env.ABLE_OAUTH_ISSUER || undefined,
@@ -194,6 +212,7 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     // Headless defaults to all interfaces; embedded desktop to loopback.
     host: wantTcp ? host ?? (databaseUrl ? '0.0.0.0' : '127.0.0.1') : undefined,
     port: wantTcp ? port ?? 4319 : undefined,
+    tcpKeyRequired: process.argv.includes('--tcp-key-required'),
     // LGR-7 S2: extra directories the ledger auto-export may write into. Only
     // the operator can widen this (flag/env) — never a request.
     ledgerExportRoots: pathListFlag('ledger-export-root'),
@@ -201,9 +220,6 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     trashCleanupIntervalMs: numeric(process.env.OPENBOOK_TRASH_CLEANUP_INTERVAL_MS),
   });
 
-  // Parent-death notifications can race each other and explicit signals.
-  // Only an explicit second signal should interrupt the shared drain.
-  let shuttingDown = false;
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -241,11 +257,10 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
   // headless CLI and tests — see isSidecarMode().
   installSidecarParentDeath(shutdown);
 
-  // A signal during migrations must close the fully initialized server once,
-  // without advertising a sidecar that has already been asked to quit.
-  const running = await starting;
-  if (shuttingDown) return;
-  console.log(`OpenBook server listening on ${running.url}`);
-  // Machine-readable readiness line the desktop host parses from stdout.
-  console.log(`OPENBOOK_READY ${running.url}`);
+  // A signal during migrations must close the fully initialized server once.
+  await starting.catch((err: unknown) => {
+    // Machine-readable, like OPENBOOK_READY: the desktop app turns it into a plain message.
+    if (err instanceof PortTakenError) console.error(`OPENBOOK_PORT_TAKEN ${err.port}`);
+    throw err;
+  });
 }

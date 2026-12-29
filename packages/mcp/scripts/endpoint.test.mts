@@ -130,7 +130,7 @@ async function main(): Promise<void> {
   console.log('\nRefusal: nothing listening on the target port');
   const unreachable = await runConnector({OPENBOOK_URL: 'http://127.0.0.1:4599', OPENBOOK_INSTANCE_ID: instanceId});
   check('connector exits non-zero when the endpoint is unreachable', unreachable.code === 1);
-  check('the error is a clear reachability message', /cannot reach an OpenBook server/i.test(unreachable.stderr));
+  check('the error is a clear reachability message', /can't be reached/i.test(unreachable.stderr));
 
   await server.close();
   await foreign.close();
