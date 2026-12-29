@@ -90,6 +90,60 @@ export function snapshotText(data: PageSnapshot | null | undefined): string {
     .trim();
 }
 
+/** A stretch of a longer text. `start` and `end` are character offsets, `end` exclusive. */
+export interface TextPart {
+  text: string;
+  start: number;
+  end: number;
+  total: number;
+}
+
+/**
+ * Up to `limit` characters of `full` from `offset`. Prefers to end after a line,
+ * or after a word, and never splits a character in two. Reading on from `end`
+ * until it reaches `total` gives back exactly the whole text.
+ */
+export function textPart(full: string, offset: number, limit: number): TextPart {
+  const total = full.length;
+  const splits = (at: number): boolean => /[\uDC00-\uDFFF]/.test(full.charAt(at)) && /[\uD800-\uDBFF]/.test(full.charAt(at - 1));
+  let start = Math.min(Math.max(0, offset), total);
+  if (splits(start)) start -= 1;
+  let end = Math.min(total, start + Math.max(2, limit));
+  if (end < total) {
+    const earliest = start + Math.floor((end - start) * 0.8);
+    const line = full.lastIndexOf('\n', end - 1);
+    const word = full.lastIndexOf(' ', end - 1);
+    if (line >= earliest) end = line + 1;
+    else if (word >= earliest) end = word + 1;
+    else if (splits(end)) end -= 1;
+  }
+  return {text: full.slice(start, end), start, end, total};
+}
+
+/** What to pass to read_page for the next part. The revision is missing with a server that doesn't tell. */
+export const continueReading = (offset: number, revision?: number): string =>
+  (revision === undefined ? `read_page and offset ${offset}` : `read_page, offset ${offset} and revision ${revision}`);
+
+/**
+ * Whether a page is no longer the one an earlier part came from. False when either side
+ * doesn't say. Small models fill in optional arguments, so a revision only counts when an
+ * earlier part could have named it: past the start, and a whole number above 0.
+ */
+export const hasMovedOn = (current: number | undefined, expected: unknown, offset: number): boolean => {
+  const named = typeof expected === 'string' ? Number(expected) : expected;
+  return current !== undefined && offset > 0 && Number.isInteger(named) && (named as number) > 0 && named !== current;
+};
+
+/** What read_page answers then. A part cut from the new text could repeat or skip some of it. */
+export const PAGE_CHANGED = 'This page was changed since the last part you read, so the parts no longer fit together. Start again with offset 0 and no revision.';
+
+/** Says which part of a text this is and how to get the next one; empty for a whole text. */
+export function textPartNote({start, end, total}: TextPart, continueWith: string): string {
+  if (start === 0 && end === total) return '';
+  const span = start === 0 ? `The first ${end} of ${total} characters` : `Characters ${start} to ${end} of ${total}`;
+  return `[${span}. ${end < total ? `Continue with ${continueWith}` : 'This is the end'}.]`;
+}
+
 /**
  * Turn plain text into block-native paragraph blocks (one per non-empty line):
  * the JSON-projection shape a `blockdoc` stores (`{id, type, text: runs}`), NOT

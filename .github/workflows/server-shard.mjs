@@ -41,7 +41,8 @@ const normal = {
   agents: ['agentProof', 'portKey',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
-    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
+    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',
+    'ai/resultBudget'],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.

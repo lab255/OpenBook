@@ -23,7 +23,7 @@ import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API, CLIENT_HEADER, guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, guestPrincipal, textSnapshot, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
@@ -88,6 +88,24 @@ const runCapture = async (
     events.push(ev);
   });
   return events;
+};
+
+/** What the model is shown of one tool's result. */
+const seenByModel = async (tool: string, args: Record<string, unknown>, opts: Partial<AgentRunOptions> = {}): Promise<string> => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  let seen = '';
+  ai.scripted = {
+    ...scriptEngine(tool, args),
+    async generate(prompt, {onToken}) {
+      const at = prompt.indexOf('TOOL RESULT (');
+      if (at >= 0) seen = prompt.slice(at);
+      const out = JSON.stringify(at >= 0 ? {final: 'ok'} : {tool, args});
+      onToken(out);
+      return out;
+    },
+  };
+  await new AgentRunner(ai, store, {principal: principal('alice'), thinking: false, ...opts}).run([{role: 'user', content: 'go'}], () => undefined);
+  return seen;
 };
 
 /** A multi-step JSON-protocol engine: play `steps[n]` on the nth turn (counted by
@@ -966,4 +984,89 @@ it('disconnect during model generation aborts the provider even before its first
     server.closeAllConnections();
     server.close();
   }
+});
+
+describe('long results are never cut without saying so', () => {
+  it('read_page gives a long page in parts that add up to the whole text', async () => {
+    const lines = Array.from({length: 300}, (_, i) => `Line ${i} of a rather long page.`);
+    const page = await store.upsertPage({name: 'Long', data: textSnapshot(lines.join('\n'))});
+    let offset = 0;
+    let read = '';
+    for (let part = 0; part < 9; part += 1) {
+      const seen = await seenByModel('read_page', {pageId: page.id, offset});
+      expect(seen).not.toContain('[Cut here');
+      const [, text, note] = /Title: Long\n\n([\s\S]*?)\n\n(\[[^\]]*\])/.exec(seen)!;
+      read += text;
+      const next = /offset (\d+) and revision \d+\.\]$/.exec(note);
+      if (!next) {
+        expect(note).toContain('This is the end');
+        break;
+      }
+      offset = Number(next[1]);
+    }
+    expect(read).toBe(lines.join('\n'));
+  });
+
+  it('read_page says so when the page changed between two parts', async () => {
+    const page = await store.upsertPage({name: 'Long', data: textSnapshot('One line of text.\n'.repeat(400))});
+    const revision = Number(/revision (\d+)/.exec(await seenByModel('read_page', {pageId: page.id}))![1]);
+    expect(await seenByModel('read_page', {pageId: page.id, offset: 3000, revision})).toContain('Characters 3000 to');
+    await store.upsertPage({id: page.id, name: 'Long', data: textSnapshot('Another text.\n'.repeat(400))});
+    expect(await seenByModel('read_page', {pageId: page.id, offset: 3000, revision})).toContain('Start again with offset 0');
+    expect(await seenByModel('read_page', {pageId: page.id, offset: 3000})).toContain('Characters 3000 to');
+    // Small models fill in optional arguments.
+    expect(await seenByModel('read_page', {pageId: page.id, offset: 0, revision})).toContain('The first ');
+    for (const filled of [null, '', 0, -1, 1.5, 'none']) {
+      expect(await seenByModel('read_page', {pageId: page.id, offset: 3000, revision: filled})).toContain('Characters 3000 to');
+    }
+  });
+
+  it('a run whose last step brings nothing says that it ran out of steps', async () => {
+    for (const nothing of ['', '  \n', '<think>Hmm.</think>', '{"final":""}', '{"final":null}']) {
+      const ai = new ScriptedAi(db, join(dir, 'models'));
+      ai.scripted = {
+        kind: 'llama', ensureReady: async () => undefined, dispose: async () => undefined,
+        generate: async (prompt: string) => (prompt.includes('You have no steps left.') ? nothing : '{"tool":"list_pages","args":{}}'),
+      } as never;
+      const events: AgentEvent[] = [];
+      await new AgentRunner(ai, store, {principal: principal('alice'), thinking: false}).run([{role: 'user', content: 'go'}], (event) => void events.push(event));
+      expect(events.at(-1)).toEqual({type: 'final', text: 'I ran out of steps before finishing — try a more specific request.'});
+    }
+  });
+
+  it('a run that only reads keeps its last step for an answer', async () => {
+    for (const native of [false, true]) {
+      const page = await store.upsertPage({name: 'Long', data: textSnapshot('One line of text.\n'.repeat(4000))});
+      const ai = new ScriptedAi(db, join(dir, 'models'));
+      const prompts: string[] = [];
+      let offered: unknown;
+      ai.scripted = {
+        kind: 'llama', ensureReady: async () => undefined, dispose: async () => undefined, ...(native ? {supportsTools: async () => true} : {}),
+        async generate(prompt: string, opts: {tools?: unknown; onToolCalls?: (calls: unknown[]) => void}) {
+          prompts.push(prompt);
+          offered = opts.tools;
+          if (prompt.includes('You have no steps left.')) return native ? 'What I know so far.' : '{"final":"What I know so far."}';
+          const args = {pageId: page.id, offset: (prompts.length - 1) * 3000};
+          if (!native) return JSON.stringify({tool: 'read_page', args});
+          opts.onToolCalls!([{name: 'read_page', args}]);
+          return '';
+        },
+      } as never;
+      const events: AgentEvent[] = [];
+      await new AgentRunner(ai, store, {principal: principal('alice'), thinking: false}).run([{role: 'user', content: 'go'}], (event) => void events.push(event));
+      expect(events.at(-1)).toEqual({type: 'final', text: 'What I know so far.'});
+      expect(prompts).toHaveLength(12);
+      expect(offered).toBeUndefined();
+      // A built-in model of unknown size is never sent more than before.
+      expect(Math.max(...prompts.map((prompt) => prompt.length))).toBeLessThan(20_000);
+      expect(prompts.at(-1)).toContain('[Shortened to make room: the first 200 of');
+    }
+  });
+
+  it('a list or an outside result that is cut says how much is missing', async () => {
+    for (let i = 0; i < 42; i += 1) await store.upsertPage({name: `Page ${i}`, data: snapshot()});
+    expect(await seenByModel('list_pages', {})).toContain('[The first 40 of 42 pages.');
+    const external: ExternalAgentTool = {name: 'mcp__a__dump', description: 'dump', run: async () => 'x'.repeat(9000)} as never;
+    expect(await seenByModel('mcp__a__dump', {}, {externalTools: [external], allowExternalTools: true})).toContain('[Cut here: the first 4500 of 9000 characters.]');
+  });
 });
