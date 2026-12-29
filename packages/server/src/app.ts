@@ -102,6 +102,7 @@ import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwa
 import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
+import {accessSummary} from './accessSummary';
 import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
@@ -2350,6 +2351,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // claim-on-sign-in middleware) or by handle/subject (granted immediately). The
   // roster is instance-wide, so managing it is gated like creating at the root
   // (owner / admin / loopback); a page's ACL is gated on write of that page.
+
+  // Names every page that is shared or open, so it takes the roster gate: owner,
+  // admins and the machine owner, never an agent token, and closed to everyone
+  // else while nobody owns the library.
+  app.get(API.access, async (c) => {
+    await requireRosterMutation(c, store);
+    return c.json(await accessSummary(store));
+  });
 
   app.get(API.members, async (c) => {
     await requireCreate(c, store);

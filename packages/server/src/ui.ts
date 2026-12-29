@@ -36,6 +36,7 @@ import type {AppEnv} from './appEnv';
 export function mountUi(app: Hono<AppEnv>, uiDir: string): void {
   const root = path.resolve(uiDir);
   const indexPath = path.join(root, 'index.html');
+  const signInReturn = path.join(root, 'account', 'callback.html');
 
   app.get('*', async (c, next) => {
     const pathname = decodePathname(c.req.url);
@@ -49,7 +50,13 @@ export function mountUi(app: Hono<AppEnv>, uiDir: string): void {
 
     // Try a concrete asset first (hashed JS/CSS/img/font), else fall back to the
     // SPA shell so a client-routed deep link (`/some/page`) still boots the app.
-    const asset = resolveWithinRoot(root, pathname);
+    // The sign-in return page is the one page that must open without the app around it:
+    // the app would take the token first. The static export writes it as a `.html` file.
+    const asset = pathname === '/account/callback' ? signInReturn : resolveWithinRoot(root, pathname);
+    if (asset === signInReturn) {
+      c.header('Content-Security-Policy', 'frame-ancestors \'none\'');
+      c.header('Referrer-Policy', 'no-referrer');
+    }
     // Base the immutable-cache decision on the RESOLVED path (relative to root),
     // never the raw request: a `..`-normalized or oddly-encoded request that lands
     // on a non-hashed file must not be able to spoof a 1-year immutable hint from a

@@ -8,7 +8,7 @@ import {
   MixerHorizontalIcon,
   UpdateIcon,
 } from '@radix-ui/react-icons';
-import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, WrenchIcon} from '@heroicons/react/24/outline';
+import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -24,6 +24,7 @@ import ProfileSettings from '@/components/settings/ProfileSettings';
 import {ProfileAvatar} from '@/components/ProfileAvatar';
 import CustomisationSettings from '@/components/settings/CustomisationSettings';
 import LibrarySettings from '@/components/settings/LibrarySettings';
+import AccessSettings from '@/components/settings/AccessSettings';
 import SharingPublishingSettings from '@/components/settings/SharingPublishingSettings';
 import AdminSettings from '@/components/settings/AdminSettings';
 import AccountSettings from '@/components/settings/AccountSettings';
@@ -35,7 +36,7 @@ import {useMediaQuery} from '@/lib/useMediaQuery';
 import {useHud, useSelfIdentity, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
 import {SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
-import {filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
+import {ADMIN_ONLY_TABS, filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
 
 const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{className?: string}>}> = {
   general: {labelKey: 'settings.tab.general', icon: WrenchIcon},
@@ -44,6 +45,7 @@ const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{classN
   appearance: {labelKey: 'settings.tab.appearance', icon: PaintBrushIcon},
   customisation: {labelKey: 'settings.tab.customisation', icon: MixerHorizontalIcon},
   signin: {labelKey: 'settings.tab.signin', icon: UpdateIcon},
+  access: {labelKey: 'settings.tab.access', icon: UsersIcon},
   sharing: {labelKey: 'settings.tab.sharing', icon: GlobeAltIcon},
   extensions: {labelKey: 'settings.tab.extensions', icon: PuzzlePieceIcon},
   ai: {labelKey: 'settings.tab.ai', icon: CpuChipIcon},
@@ -67,6 +69,7 @@ const PANELS: Record<SettingsTab, ComponentType> = {
   appearance: AppearanceSettings,
   customisation: CustomisationSettings,
   signin: AccountSettings,
+  access: AccessSettings,
   sharing: SharingPublishingSettings,
   extensions: ExtensionsSettings,
   admin: AdminSettings,
@@ -109,12 +112,12 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   const Panel = PANELS[tab];
   // Fetched as Settings opens, so they are ready by the tab or dialog that shows them.
   useEffect(() => { void loadChoiceControls(); }, []);
-  // The "Agents & AI admin" tab is admin-only: hide it from the rail entirely for
-  // a confirmed non-admin (the panel still self-gates for a deep-link). Shown only
+  // Access and "Agents & AI admin" are admin-only: hide them from the rail entirely
+  // for a confirmed non-admin (the panels still self-gate for a deep-link). Shown only
   // on an explicit `true`, so it never flashes for a viewer while the probe runs.
   const isAdmin = useIsSettingsAdmin();
   const canSeeAgents = isAdmin === true;
-  const tabVisible = (id: SettingsTab) => id !== 'agents' || canSeeAgents;
+  const tabVisible = (id: SettingsTab) => !ADMIN_ONLY_TABS.has(id) || canSeeAgents;
 
   // Generic in-tab landing (SET2-3): a search result (or any deep-link) sets the
   // transient `hud.settings.section` anchor; once the target tab's panel has

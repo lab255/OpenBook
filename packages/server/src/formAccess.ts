@@ -212,18 +212,16 @@ export function constantTimeSubmissionKeyEqual(provided: string, expected: strin
 }
 
 /**
- * Locate one form in the raw `PageSnapshot.blockdoc.blocks` JSON projection
- * written by the block editor's `encodeSnapshot`. The retained `editorjs` field
- * is an export projection and is not authoritative for block props or children.
- * Nested block children are scanned iteratively. A missing/malformed blockdoc,
- * duplicate matching ids, or malformed matching props fail closed.
+ * The props of every form block in the raw `PageSnapshot.blockdoc.blocks` JSON
+ * projection written by the block editor's `encodeSnapshot`. The retained
+ * `editorjs` field is an export projection and is not authoritative for block
+ * props or children. Nested block children are scanned iteratively.
  */
-export function findFormInPage(page: Pick<StoredPage, 'data'>, formId: string): StoredFormDefinition | null {
+function* formProps(page: Pick<StoredPage, 'data'>): Generator<JsonRecord> {
   const blockdoc = isRecord(page.data.blockdoc) ? page.data.blockdoc : null;
   const roots = blockdoc && Array.isArray(blockdoc.blocks) ? blockdoc.blocks : [];
   const stack: unknown[] = [...roots].reverse();
   const seen = new Set<object>();
-  let found: StoredFormDefinition | null = null;
 
   while (stack.length > 0) {
     const value = stack.pop();
@@ -233,10 +231,27 @@ export function findFormInPage(page: Pick<StoredPage, 'data'>, formId: string): 
     if (Array.isArray(value.children)) {
       for (let i = value.children.length - 1; i >= 0; i -= 1) stack.push(value.children[i]);
     }
-    if (value.type !== 'form' || !isRecord(value.props) || value.props.formId !== formId) continue;
+    if (value.type === 'form' && isRecord(value.props)) yield value.props;
+  }
+}
+
+/** Every form id used on a page, in document order. */
+export function formIdsInPage(page: Pick<StoredPage, 'data'>): string[] {
+  const ids = [...formProps(page)].map((props) => props.formId).filter((id): id is string => typeof id === 'string');
+  return [...new Set(ids)];
+}
+
+/**
+ * Locate one form on a page. A missing/malformed blockdoc, duplicate matching
+ * ids, or malformed matching props fail closed.
+ */
+export function findFormInPage(page: Pick<StoredPage, 'data'>, formId: string): StoredFormDefinition | null {
+  let found: StoredFormDefinition | null = null;
+
+  for (const props of formProps(page)) {
+    if (props.formId !== formId) continue;
     if (found) return null;
 
-    const props = value.props;
     const schema = props.schema;
     if (
       typeof props.formId !== 'string' ||

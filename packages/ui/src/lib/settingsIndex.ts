@@ -39,6 +39,8 @@ export const SETTINGS_SECTION_AGENTS_EDITS = 'settings-agents-edits';
 export const SETTINGS_SECTION_LEDGER_AUTOEXPORT = 'settings-admin-ledger-autoexport';
 export const SETTINGS_SECTION_AGENTS_MCP = 'settings-agents-mcp';
 export const SETTINGS_SECTION_AGENTS_USAGE = 'settings-agents-usage';
+/** The local network group of the Sharing tab, which opens when Access links to it. */
+export const SETTINGS_SECTION_NETWORK = 'settings-sharing-network';
 
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // ── Preferences ───────────────────────────────────────────────────────────
@@ -95,6 +97,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     keywords: 'account sync sign in login connect device',
   },
   // ── Library ───────────────────────────────────────────────────────────────
+  {
+    tab: 'access',
+    sectionId: 'settings-access',
+    labelKey: 'access.title',
+    hintKey: 'access.description',
+    keywords: 'access who can open people apps agents links shared permissions web address network',
+  },
   {
     tab: 'sharing',
     sectionId: 'settings-sharing',
@@ -182,9 +191,9 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   },
 ];
 
-/** The admin-only tab: its sections (agent tokens, MCP, AI usage) are hidden
- *  from a confirmed non-admin — matching the settings rail's own gate. */
-const ADMIN_ONLY_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>(['agents']);
+/** Tabs with nothing for a confirmed non-admin (who has access, agent tokens, MCP,
+ *  AI usage). The settings rail and the search both leave them out. */
+export const ADMIN_ONLY_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>(['access', 'agents']);
 
 /**
  * The palette's per-tab keyword blob: every index entry's keywords for that tab,

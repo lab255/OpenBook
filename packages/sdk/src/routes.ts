@@ -226,6 +226,8 @@ export const API = {
   pageEdits: (id: string): string => `/api/pages/${encodeURIComponent(id)}/edits`,
 
   // ── Sharing: roster invites + per-page ACL — OB-191 ──────────────────────────
+  /** Every grant in the library ({@link AccessSummary}): `GET`, owner and admins only. */
+  access: '/api/access',
   /**
    * The member roster: `GET` (list) / `POST` (invite by email or handle/subject).
    * Instance-writer (owner/admin/loopback) only — managing or even seeing the

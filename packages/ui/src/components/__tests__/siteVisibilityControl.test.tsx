@@ -63,7 +63,7 @@ describe('SiteVisibilityControl — third "Only published pages" option (GATE-5)
     wrap();
     // The closed combobox shows the current scope (published, recommended).
     expect(screen.getByText('Only published pages (Recommended)')).toBeTruthy();
-    expect(screen.getByText('Anyone with the link can open the pages you publish. Everything else stays private.')).toBeTruthy();
+    expect(screen.getByText('Anyone with the link can open the pages you publish. Other pages open only for people with access.')).toBeTruthy();
     // The dropdown offers Private + Public too.
     fireEvent.click(screen.getByRole('combobox'));
     expect(screen.getByRole('option', {name: 'Private'})).toBeTruthy();
