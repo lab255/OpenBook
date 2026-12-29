@@ -4,8 +4,7 @@ import {
   LOCAL_OWNER_HEADER,
   getServerUrlOverride,
   getServerTokenOverride,
-  getIdentityCredential,
-  onIdentityChange,
+  identityFor,
   type DataClient,
   type FetchLike,
   type ServerInfo,
@@ -23,16 +22,22 @@ import {tauriFetch, createTauriLiveSource} from './ipc';
  */
 export const DEV_SERVER_URL = 'http://127.0.0.1:4319';
 
+/** This device's own library, which only a development build reaches at an address. */
+class OwnLibraryClient extends HttpDataClient {
+  override readonly connectionBaseUrl = '';
+}
+
 export const createDesktopClient = async (): Promise<DataClient> => {
   const override = getServerUrlOverride();
+  // Before anything is awaited: from here on the window's identity is this library's.
+  const identity = identityFor(override);
   if (override) {
     // Remote/different data-server: rebuild the live nav stream when the account
     // identity refreshes or lapses, so the streamed list can't keep asserting a
     // stale identity while one-shot content fetches use the current one
     // (cross-server "titles show, content blank").
     return new HttpDataClient(override, getServerTokenOverride() ?? undefined, {
-      getIdentity: getIdentityCredential,
-      subscribeIdentity: onIdentityChange,
+      ...identity,
     });
   }
 
@@ -50,10 +55,12 @@ export const createDesktopClient = async (): Promise<DataClient> => {
     return new HttpDataClient('', undefined, {
       fetchImpl: tauriFetch,
       createLiveSource: createTauriLiveSource,
-      getIdentity: getIdentityCredential,
-      subscribeIdentity: onIdentityChange,
+      ...identity,
     });
   }
+
+  // Only a development build knows that its own library is at that address.
+  if (!import.meta.env.DEV) return new HttpDataClient(DEV_SERVER_URL, undefined, identityFor(DEV_SERVER_URL));
 
   // Dev (unmanaged): no host bridge to stamp the local-owner secret, so attach it
   // here when the dev setup shares one (export OPENBOOK_LOCAL_OWNER_SECRET to the
@@ -67,9 +74,8 @@ export const createDesktopClient = async (): Promise<DataClient> => {
       return fetch(input, {...init, headers});
     }
     : undefined;
-  return new HttpDataClient(DEV_SERVER_URL, undefined, {
-    getIdentity: getIdentityCredential,
-    subscribeIdentity: onIdentityChange,
+  return new OwnLibraryClient(DEV_SERVER_URL, undefined, {
+    ...identity,
     fetchImpl: devFetch,
   });
 };

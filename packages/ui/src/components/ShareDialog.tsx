@@ -15,6 +15,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
+import {useOpenAddress} from '@/lib/useOpenAddress';
 import {IconButton} from '@/components/ui/icon-button';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -412,7 +413,7 @@ export default function ShareDialog({
   // UNLESS the library is published, in which case `pageLinkUrl` emits the
   // forwarded host (`publishedHost` is the same predicate that drives the
   // share-link origin registration in ForwardingProvider).
-  const {supported: canPublish, publishedHost, siteVisibility, siteVisibilityBusy, setSiteVisibility} = useForwarding();
+  const {supported: canPublish, publishedHost, siteVisibility, siteVisibilityBusy, setSiteVisibility} = useOpenAddress();
   const linkIsLocalOnly = canPublish && !publishedHost;
   // The standalone web app's in-browser store (P0-4): the library lives only in
   // this browser profile, so nothing set here can reach another person and a

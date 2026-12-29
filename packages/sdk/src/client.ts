@@ -63,6 +63,7 @@ import type {
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
+import {heedAddressRefusal} from './addressRefusal.js';
 import {heedNetworkView, isNetworkViewOnly, NETWORK_VIEW_CODE} from './networkView.js';
 import {isChange, sendTracked} from './pendingWrites.js';
 import type {
@@ -1302,7 +1303,8 @@ export class HttpDataClient implements DataClient {
     const method = init.method ?? 'GET';
     const path = input.slice(this.baseUrl.length);
     const signedIn = Boolean(request.headers[IDENTITY_HEADER] ?? request.headers.Authorization);
-    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).then((res) => res.status !== 403 ? res : heedNetworkView(
+    const heedAnswer = heedAddressRefusal(this, request.headers[IDENTITY_HEADER], method, path);
+    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).then((res) => res.status !== 403 ? heedAnswer(res) : heedNetworkView(
       this, res, isChange(method, path), () => this.live?.updateUrl(this.buildLiveUrl()),
       method === 'GET' && signedIn ? () => this.fetchImpl(input, {...init, headers: this.authHeaders(init)}) : undefined,
     ));

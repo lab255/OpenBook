@@ -3,7 +3,8 @@ import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
-import {useForwarding, useHud, useNavigation, useTranslation} from '@/providers';
+import {useHud, useNavigation, useTranslation} from '@/providers';
+import {useOpenAddress} from '@/lib/useOpenAddress';
 import {useData} from '@/data';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
@@ -219,7 +220,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
 function usePublishedLabel(pageId: string | null): string | null {
   const {t} = useTranslation();
   const client = useData();
-  const {publishedHost, siteVisibility} = useForwarding();
+  const {publishedHost, siteVisibility} = useOpenAddress();
   const siteServesPublic = siteVisibility === 'public' || siteVisibility === 'published';
   const [isPublic, setIsPublic] = useState(false);
 

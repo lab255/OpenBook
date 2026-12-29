@@ -16,7 +16,7 @@ it('gives up on a library that doesn’t answer, ends that request, and goes on 
     if (init?.method === 'PUT') off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
     return new Response(JSON.stringify({webAddressOff: off}));
   };
-  const web = librarySwitch(localFetch);
+  const web = librarySwitch(() => null, localFetch);
   const first = web.turnOff().then(() => null, (error: unknown) => error);
   const next = web.turnOn();
   await vi.advanceTimersByTimeAsync(9_900);

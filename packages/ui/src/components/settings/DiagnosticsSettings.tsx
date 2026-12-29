@@ -334,7 +334,7 @@ export function DiagnosticsBody({issuance, onRefreshIdentity}: DiagnosticsBodyPr
               />
               {localAudience && <DiagnosticRow label={t('diagnostics.localAudience')} value={localAudience} tone="muted" />}
             </div>
-            {forwarding.host && info.audience && info.audience !== forwarding.host && (
+            {!forwarding.otherLibrary && forwarding.host && info.audience && info.audience !== forwarding.host && (
               <p className={cn('text-xs', STATUS_INK_CLASS.warn)}>{t('diagnostics.audienceMismatch')}</p>
             )}
           </SettingsSection>

@@ -3,7 +3,8 @@ import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 
 import {Check, Link2, Loader2, Trash2, UserPlus} from 'lucide-react';
 import type {InstanceInfo, Member, MemberRole, MemberStatus, Principal} from '@book.dev/sdk';
 import {useData} from '@/data';
-import {useConfirm, useForwarding, useHud, usePlatformCapabilities, useTranslation} from '@/providers';
+import {useConfirm, useHud, usePlatformCapabilities, useTranslation} from '@/providers';
+import {useOpenAddress} from '@/lib/useOpenAddress';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {IconButton} from '@/components/ui/icon-button';
@@ -126,7 +127,7 @@ export function PeopleSection() {
   // The forwarded root address, known only while the library is published
   // (P0-2). Inviting a member sends no email, so when there's a reachable
   // address we hand the owner that link to deliver by hand.
-  const {publishedHost} = useForwarding();
+  const {publishedHost} = useOpenAddress();
 
   const [info, setInfo] = useState<InstanceInfo | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);

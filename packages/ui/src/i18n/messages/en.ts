@@ -1524,6 +1524,17 @@ export const en = {
     transcribed: 'Transcribed',
     retryTranscription: 'Retry transcription',
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {otherAddress: {title: string; offer: string; accept: string; accepted: string; refused: string; failed: string; stays: string; appsTitle: string; apps: {mac: string; computer: string}}} : {otherAddress: {
+    title: 'This library isn’t accepting your sign-in',
+    offer: 'It only accepts sign-ins for a different web address. Accepting yours turns that rule off for everyone.',
+    accept: 'Accept my sign-in',
+    accepted: 'The library accepts your sign-in now.',
+    refused: 'Only its owner can change that, on the computer that holds the library.',
+    failed: 'That didn’t work. Check your connection and try again.',
+    stays: 'It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.',
+    appsTitle: 'This address is only for apps',
+    apps: {mac: 'If it belongs to this Mac, choose this Mac’s library in the library menu.', computer: 'If it belongs to this computer, choose this computer’s library in the library menu.'},
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; becauseEdit: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
     bar: 'View only on this network. To edit or comment, ask the owner for the web address.',
     notSaved: 'Not saved. On this network the library can only be viewed.',
@@ -3042,7 +3053,7 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
       waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
       waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
@@ -3062,6 +3073,9 @@ export const en = {
       turnWith: 'The web address is off. To turn it on with {account}, turn “{toggle}” off and on again. This links the library to {account}. It stays linked when you turn the address off.',
       checkAgain: 'Check again',
       moveTitle: 'Move this library to {account}?',
+      moveTitleHere: {mac: 'Move the library on this Mac to {account}?', computer: 'Move the library on this computer to {account}?'},
+      hereOnly: {mac: 'These settings are for the library on this Mac, not the one that is open.', computer: 'These settings are for the library on this computer, not the one that is open.'},
+      visitorsHere: {mac: 'To change who can visit, open the library on this Mac.', computer: 'To change who can visit, open the library on this computer.'},
       moveBody: 'It belongs to another account now. After the move it belongs to {account} only.',
       move: 'Move',
     }),

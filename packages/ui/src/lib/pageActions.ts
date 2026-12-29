@@ -21,16 +21,17 @@ let shareLinkOrigin: string | null = null;
  * origin/URL; the stored value is normalized to a bare `https://<host>` origin —
  * any path/query is stripped and any other scheme is upgraded (published sites
  * are https-only). An unparseable value clears the registry rather than storing
- * something `pageLinkUrl` would later throw on.
+ * something `pageLinkUrl` would later throw on. `asIs`: for the server of an open
+ * library, which can be a plain http one in the same network, or be kept under a path.
  */
-export function setShareLinkOrigin(origin: string | null): void {
+export function setShareLinkOrigin(origin: string | null, asIs = false): void {
   if (!origin) {
     shareLinkOrigin = null;
     return;
   }
   try {
     const url = new URL(origin.includes('://') ? origin : `https://${origin}`);
-    shareLinkOrigin = url.host ? `https://${url.host}` : null;
+    shareLinkOrigin = !url.host ? null : asIs ? url.origin + url.pathname.replace(/\/+$/, '') : `https://${url.host}`;
   } catch {
     shareLinkOrigin = null;
   }
@@ -60,7 +61,7 @@ function buildPageLink(pageId: string, anchor?: {row?: string; group?: string}):
     else if (anchor?.group) url.searchParams.set('group', anchor.group);
   };
   if (shareLinkOrigin) {
-    const url = new URL('/', shareLinkOrigin);
+    const url = new URL(__OB_SAFE_EXPORT_VIEWER__ ? '/' : `${shareLinkOrigin}/`, shareLinkOrigin);
     applyAnchor(url);
     return url.toString();
   }

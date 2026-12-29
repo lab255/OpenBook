@@ -36,8 +36,7 @@ export function networkPages(t: (key: TKey, vars?: Record<string, string | numbe
 export const databaseRows = (t: (key: TKey, vars?: Record<string, string | number>) => string, n: number): string =>
   t(n === 1 ? 'networkView.oneRow' : 'networkView.rows', {n});
 
-/** Where a development build finds this computer's library; the app itself uses no address. */
-const LOCAL_ORIGIN = 'http://127.0.0.1:4319';
-
-/** In the desktop app: whether the open library is the one this computer keeps, which its own switches are about. */
-export const isThisComputersLibrary = ({connectionBaseUrl}: DataClient): boolean => !connectionBaseUrl || connectionBaseUrl === LOCAL_ORIGIN;
+/** In the desktop app: whether the open library is the one this computer keeps, which its own
+ *  switches are about. The app opens that one without an address. Whatever was opened by
+ *  address is another library, also on this computer. */
+export const isThisComputersLibrary = ({connectionBaseUrl}: Pick<DataClient, 'connectionBaseUrl'>): boolean => !connectionBaseUrl;

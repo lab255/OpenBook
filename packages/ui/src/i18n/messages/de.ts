@@ -1795,6 +1795,17 @@ export const de: PartialMessages = {
     transcribed: 'Transkribiert',
     retryTranscription: 'Transkription wiederholen'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
+    title: 'Diese Bibliothek nimmt deine Anmeldung nicht an',
+    offer: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an. Wenn du deine annimmst, entfällt diese Regel für alle.',
+    accept: 'Meine Anmeldung annehmen',
+    accepted: 'Die Bibliothek nimmt deine Anmeldung jetzt an.',
+    refused: 'Ändern kann das nur, wem sie gehört, und zwar auf dem Computer, auf dem die Bibliothek liegt.',
+    failed: 'Das hat nicht geklappt. Prüfe deine Verbindung und versuch es noch einmal.',
+    stays: 'Sie nimmt nur Anmeldungen für eine andere Webadresse an, und das lässt sich nur auf dem Computer ändern, auf dem die Bibliothek liegt.',
+    appsTitle: 'Diese Adresse ist nur für Apps',
+    apps: {mac: 'Wenn sie zu diesem Mac gehört, wähle die Bibliothek dieses Macs im Bibliotheksmenü.', computer: 'Wenn sie zu diesem Computer gehört, wähle die Bibliothek dieses Computers im Bibliotheksmenü.'},
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {networkView: {
     bar: 'In diesem Netzwerk nur zum Ansehen. Zum Bearbeiten oder Kommentieren frag nach der Webadresse.',
     notSaved: 'Nicht gespeichert. In diesem Netzwerk kann die Bibliothek nur angesehen werden.',
@@ -2899,6 +2910,9 @@ export const de: PartialMessages = {
       turnWith: 'Die Webadresse ist aus. Um sie mit {account} einzuschalten, schalte „{toggle}“ aus und wieder ein. Das verknüpft die Bibliothek mit {account}. Sie bleibt verknüpft, wenn du die Adresse ausschaltest.',
       checkAgain: 'Erneut prüfen',
       moveTitle: 'Diese Bibliothek zu {account} verschieben?',
+      moveTitleHere: {mac: 'Die Bibliothek auf diesem Mac zu {account} verschieben?', computer: 'Die Bibliothek auf diesem Computer zu {account} verschieben?'},
+      hereOnly: {mac: 'Diese Einstellungen gelten für die Bibliothek auf diesem Mac, nicht für die geöffnete.', computer: 'Diese Einstellungen gelten für die Bibliothek auf diesem Computer, nicht für die geöffnete.'},
+      visitorsHere: {mac: 'Um zu ändern, wer sie besuchen darf, öffne die Bibliothek auf diesem Mac.', computer: 'Um zu ändern, wer sie besuchen darf, öffne die Bibliothek auf diesem Computer.'},
       moveBody: 'Sie gehört jetzt einem anderen Konto. Nach dem Verschieben gehört sie nur noch {account}.',
       move: 'Verschieben',
     }),

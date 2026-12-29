@@ -29,7 +29,7 @@ vi.mock('@/providers', async () => {
   return {
     useForwarding: () => h.forwarding,
     useConfirm: () => h.confirm,
-    useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
+    useAccount: () => ({connected: h.account.connected, identityHere: {remint: vi.fn()}}),
     useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
     useHud: () => ({hud: {settings: {section: h.section}}}),
@@ -59,6 +59,7 @@ vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({canMan
 
 import type {ForwardingErrorClass} from '@/providers';
 import type {AccessSummary, ServerInfo} from '@book.dev/sdk';
+import {isMacPlatform} from '@/lib/shortcuts';
 import SharingPublishingSettings, {ForwardingSection} from '../SharingPublishingSettings';
 
 const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryPending = false) => {
@@ -136,6 +137,41 @@ describe('ForwardingSection while the library belongs to another account than th
     await waitFor(() => expect(h.confirm).toHaveBeenCalledWith({
       title: `Move this library to ${FIRM}?`, description: `It belongs to another account now. After the move it belongs to ${FIRM} only.`, confirmText: 'Move', cancelText: 'Cancel',
     }));
+  });
+});
+
+describe('ForwardingSection while a library from another server is open', () => {
+  const here = isMacPlatform ? 'this Mac' : 'this computer';
+  const about = `These settings are for the library on ${here}, not the one that is open.`;
+  const visitors = `To change who can visit, open the library on ${here}.`;
+
+  it('names the library that it is about, and asks about that one', async () => {
+    const enable = vi.fn(async (mayMove: (account: string) => Promise<boolean>) => { await mayMove('firm@example.com'); });
+    h.forwarding = {...online, enabled: false, status: 'offline', enable, otherLibrary: 'https://other.example'};
+    h.confirm.mockClear();
+    render(<ForwardingSection />);
+    expect(screen.getByText(about)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Publish this library'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledWith(expect.objectContaining({title: `Move the library on ${here} to firm@example.com?`})));
+  });
+
+  it('says where to change who can visit, once the address is on', () => {
+    const show = (enabled: boolean) => {
+      h.forwarding = {...online, enabled, otherLibrary: 'https://other.example'};
+      render(<ForwardingSection />);
+      const line = screen.queryByText(visitors);
+      cleanup();
+      return line !== null;
+    };
+    expect(show(true)).toBe(true);
+    expect(show(false)).toBe(false);
+  });
+
+  it('doesn’t say so while that one is open', () => {
+    h.forwarding = {...online, otherLibrary: null};
+    render(<ForwardingSection />);
+    expect(screen.queryByText(about)).toBeNull();
+    expect(screen.queryByText(visitors)).toBeNull();
   });
 });
 

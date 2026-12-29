@@ -4,6 +4,8 @@ import {useNavigation} from '@/providers';
 import {HOME_PAGE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {cn} from '@/lib/utils';
 import {Button} from '@/components/ui/button';
+import {LibraryClosed} from '@/components/LibraryClosed';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {CloudOff} from 'lucide-react';
 import {t} from '@/i18n';
 import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
@@ -18,7 +20,9 @@ import {libraryHostLabel, useLibrary} from '@/providers/LibraryProvider';
 export default function DocumentArea() {
   const {panes, focusedPaneId, splitOpen, focusPane, loading, error, siteOffline, retryInitialLoad} = useNavigation();
   const {library} = useLibrary();
+  const {covers} = useLibraryClosed();
 
+  if (covers) return <LibraryClosed />;
   if (loading) return null;
   if (error) {
     const host = library.serverUrl ? libraryHostLabel(library.serverUrl) : null;

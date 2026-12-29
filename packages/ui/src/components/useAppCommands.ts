@@ -47,7 +47,8 @@ import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/
 import {pluginCommands, subscribePluginCommands} from '@/plugins';
 import {EXPORT_ITEMS} from '@/components/PageContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
-import {useNetworkViewOnly, useSettingsTabWorks} from '@/lib/networkView';
+import {useNothingToChange} from '@/lib/libraryClosed';
+import {useSettingsTabWorks} from '@/lib/networkView';
 
 /** A command's bucket in the palette (each renders as a labelled group). */
 export type CommandGroup = 'create' | 'view' | 'navigation' | 'app';
@@ -102,7 +103,7 @@ export function useAppCommands(): AppCommand[] {
   // Sharing capability gates the Share command (disabled, not hidden, when the
   // server predates sharing) — parity with the "…" menu's Share item.
   const sharing = useSharingCapability();
-  const viewOnly = useNetworkViewOnly();
+  const fixed = useNothingToChange();
   const tabWorks = useSettingsTabWorks();
 
   // Re-derive the favourite command's label/icon when the pin state changes.
@@ -459,9 +460,9 @@ export function useAppCommands(): AppCommand[] {
           }),
       },
     ];
-    return viewOnly ? commands.filter(({id, group}) => group !== 'create' && !CHANGES.has(id)) : commands;
+    return fixed ? commands.filter(({id, group}) => group !== 'create' && !CHANGES.has(id)) : commands;
   }, [
-    viewOnly,
+    fixed,
     tabWorks,
     t,
     colorScheme,

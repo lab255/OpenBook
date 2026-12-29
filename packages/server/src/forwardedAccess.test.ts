@@ -17,7 +17,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
+  HttpDataClient,
   mintIdentityKeypair,
+  refusedIdentity,
   signIdentity,
   type IdentityClaims,
   type IdentityKeypair,
@@ -317,6 +319,26 @@ describe('loopback-owner recovery from an audience lockout (relax only)', () => 
     // a patch whose SOLE key is `requireAudience:false`, so a locked owner can't smuggle
     // a `guestAccess` (or any) change through the relax escape hatch (Sasha #3 / Quinn #1).
     expect((await putInstance(a, {requireAudience: false, guestAccess: 'off'}, lockedOwner)).status).toBe(401);
+  });
+
+  it('the app’s client hears of the refusal, and only the owner can end it', async () => {
+    const a = app();
+    const clientOf = async (sub: string) => {
+      const jws = await fwd(sub, {aud: undefined});
+      return {jws, client: new HttpDataClient('', undefined, {fetchImpl: async (input, init) => a.request(input, init), getIdentity: () => ({jws})})};
+    };
+    const owner = await clientOf('owner');
+    const stranger = await clientOf('stranger');
+    for (const {client, jws} of [owner, stranger]) {
+      await expect(client.listPages()).rejects.toThrow('401');
+      expect(refusedIdentity(client)).toBe(jws);
+    }
+    await expect(stranger.client.setInstancePolicy({requireAudience: false})).rejects.toThrow('403');
+    expect((await store.getInstanceConfig()).requireAudience).toBe(true);
+    await owner.client.setInstancePolicy({requireAudience: false});
+    expect(await owner.client.getInstanceInfo()).toMatchObject({requireAudience: false, you: {verifiedVia: 'jws'}});
+    expect(refusedIdentity(owner.client)).toBeNull();
+    expect((await owner.client.getPage(page))?.id).toBe(page);
   });
 
   it('a NON-owner audience-mismatched token cannot relax (the owner-check still gates who)', async () => {

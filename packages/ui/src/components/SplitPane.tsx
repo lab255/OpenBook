@@ -12,6 +12,7 @@ import {LinksPaneBody} from '@/components/links/LinksPaneBody';
 import {GraphPaneBody} from '@/components/graph/GraphPaneBody';
 import {HistoryPaneBody} from '@/components/history/HistoryPaneBody';
 import {AgentPanel} from '@/components/AgentPanel';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {usePaneFocus} from '@/components/usePaneFocus';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
@@ -64,6 +65,7 @@ const normalWidth = () => (typeof window === 'undefined' ? 480 : Math.min(560, M
 export function SplitPane() {
   const {t} = useTranslation();
   const {panes, focusedPaneId, splitOpen, focusPane, closeSplit, closePane, activeTabId, primaryPageId} = useNavigation();
+  const {refusal} = useLibraryClosed();
   const narrow = useMediaQuery(NARROW);
   const paneRef = useRef<HTMLElement>(null);
   // Pane width in px; the drag clamps it between a readable minimum and most
@@ -215,7 +217,7 @@ export function SplitPane() {
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1">
-          {pane.pageId === HOME_PAGE_ID ? <HomeScreen /> : <ConnectedPageDocument key={pane.pageId} pageId={pane.pageId} />}
+          {pane.pageId === HOME_PAGE_ID ? !refusal && <HomeScreen /> : <ConnectedPageDocument key={pane.pageId} pageId={pane.pageId} />}
         </ScrollArea>
       )}
     </aside>

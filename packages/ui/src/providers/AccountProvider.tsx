@@ -5,10 +5,13 @@ import {
   AccountError,
   decodeIdentity,
   getForwardingAudience,
+  getIdentityCredential,
+  getIdentityServer,
   getServerUrlOverride,
   resolveAccountUrl,
   setIdentityToken,
 } from '@book.dev/sdk';
+import {audienceOf, keepsThisLibrary, servesThisPage, takesIdentity} from './identityTarget';
 import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabilitiesProvider';
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {useLibrary, type Library} from './LibraryProvider';
@@ -140,6 +143,7 @@ interface AccountContextValue {
    *  required audience, OB-202). Resolves to the audience the issuer scoped the new
    *  token to, or null when unscoped / nothing minted / disconnected. */
   remintIdentity: () => Promise<string | null>;
+  identityHere: IdentityHere;
   /** Whether the active account's service issues identities at all — see
    *  {@link IdentityIssuance}. `unconfigured` means a refresh can never succeed. */
   identityIssuance: IdentityIssuance;
@@ -163,6 +167,19 @@ interface AccountContextValue {
 }
 
 const AccountContext = createContext<AccountContextValue | null>(null);
+
+/** The active account's identity for the library on this computer. The window can show a
+ *  library from another server, and each library gets its own identity. */
+export interface IdentityHere {
+  /** The identity, made now if there is none. Null when none can be made. */
+  ask: () => Promise<string | null>;
+  /** The one there is, without asking anybody. */
+  kept: () => string | null;
+  /** Makes a new one, and resolves to whom it is really made out, if to anybody. */
+  remint: () => Promise<string | null>;
+  /** Counts the ones made while another library is open. */
+  made: number;
+}
 
 /** Base backoff before retrying a FAILED identity refresh, so a transient outage
  *  can't kill the refresh loop and let the JWS silently expire (cross-server blank
@@ -547,6 +564,8 @@ function localStorageSecretStore(): AccountSecretStore {
 // deep link that arrives with no sign-in in flight is rejected.
 const PENDING_KEY = 'openbook.account.pending';
 const PENDING_TTL_MS = 10 * 60 * 1000;
+/** How long the account service may take to say who somebody is to this computer's library. */
+const IDENTITY_LIMIT_MS = 10_000;
 /** Longer than another window needs to store the able key it is renewing. */
 const ABLE_RENEWAL_WAIT_MS = 3_000;
 
@@ -638,24 +657,8 @@ function sentIds(blob: string | null): string[] | null {
   return blob === null ? null : (JSON.parse(blob) as SyncBlob).libraries.map((lib) => lib.id);
 }
 
-/**
- * The data server this client talks to, as an audience for the identity JWS
- * (OB-177 confused-deputy protection). When connected to an *external* server we
- * scope the assertion to that host so it can't be replayed elsewhere; the local
- * embedded server is the single-server model and stays unscoped (as before).
- */
-function dataServerAudience(): string | undefined {
-  const url = getServerUrlOverride();
-  if (!url) return undefined;
-  try {
-    return new URL(url).host || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
-  const {account: platform, forwarding} = usePlatformCapabilities();
+  const {account: platform, forwarding, forwardedHost} = usePlatformCapabilities();
   const {preferences, update: updatePreferences} = usePreferences();
   const {libraries, replaceLibraries} = useLibrary();
 
@@ -931,16 +934,29 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Epoch-ms expiry of the identity JWS currently handed to the data client, so a
   // failed refresh can tell "still valid, keep it" from "dead, stop presenting it".
   const identityExpiryRef = useRef<number | null>(null);
+  // This provider still runs. Going to another library ends it, and a new one takes over:
+  // from then on nothing it learns is presented to anybody.
+  const running = useRef(true);
+  useEffect(() => {
+    running.current = true;
+    return () => { running.current = false; };
+  }, []);
+  /** See {@link IdentityHere}: only filled while another library is open. */
+  const hereRef = useRef<{key: string; asked: string | null; identity: string; until: number} | null>(null);
+  const [madeHere, setMadeHere] = useState(0);
   // The key the identity in use was made with.
   const identityOf = useRef<string | null>(null);
   const rejectedRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
   const refreshIdentity = useCallback(
     async (tok: string): Promise<Persona | null> => {
       try {
-        // Forwarding (OB-202) scopes the owner's own token to the forwarded host;
-        // otherwise fall back to the connected data-server's host (OB-177).
-        const aud = getForwardingAudience() ?? dataServerAudience();
-        let res = await client.getIdentityToken(tok, aud);
+        // Made out to the server of the open library, so that no other one takes it
+        // (OB-177). For this device's library that is its web address, if it has one
+        // (OB-202).
+        const server = getIdentityServer();
+        // A page that came from a web address is at that address without choosing a server.
+        const given = takesIdentity(server) && !(forwardedHost && !server);
+        let res = await client.getIdentityToken(tok, given ? audienceOf(server) : undefined);
         if (res.status === 'audRejected') {
           // The issuer refused the AUDIENCE, not the user (no allowlist configured
           // — the account default — or an allowlist miss). An unscoped token keeps
@@ -952,7 +968,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           // claimed instance.
           res = await client.getIdentityToken(tok);
         }
-        if (!inUse(tok)) return null;
+        if (!running.current || !inUse(tok) || getIdentityServer() !== server) return null;
         if (identityTimer.current) clearTimeout(identityTimer.current);
         if (res.status !== 'ok') {
           // A DEFINITIVE non-ok answer (a network blip throws and takes the catch
@@ -969,7 +985,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           return null;
         }
         setIdentityIssuance('ok');
-        setIdentityToken(res.identity);
+        setIdentityToken(given ? res.identity : null);
+        if (!given && !__OB_SAFE_EXPORT_VIEWER__) identityUnavailable();
         identityOf.current = tok;
         setIdentityExpired(false); // a verified identity is live again
         const expiryMs = new Date(res.expiresAt).getTime();
@@ -991,7 +1008,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // content fetch 401s — while the already-open `/api/live` SSE (its identity
         // baked into the URL at open) keeps streaming the stale nav list. That is
         // the cross-server "titles show, content blank" divergence.
-        if (!inUse(tok)) return null; // another account's loop runs now
+        if (!running.current || !inUse(tok)) return null; // another account's loop runs now
         if (identityTimer.current) clearTimeout(identityTimer.current);
         const revoked = err instanceof AccountError && (err.status === 401 || err.status === 403);
         const expiry = identityExpiryRef.current;
@@ -1020,7 +1037,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client, inUse, patchRow],
+    [client, inUse, patchRow, forwardedHost],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
@@ -1028,6 +1045,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   useEffect(() => { if (!__OB_SAFE_EXPORT_VIEWER__) trackPerson(); }, []);
 
   const clearIdentity = useCallback((): void => {
+    hereRef.current = null;
     if (identityTimer.current) clearTimeout(identityTimer.current);
     identityTimer.current = null;
     if (!__OB_SAFE_EXPORT_VIEWER__) signingOut();
@@ -1057,6 +1075,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     if (!here) return;
     if (identityTimer.current) clearTimeout(identityTimer.current);
     identityTimer.current = null;
+    hereRef.current = null;
     setIdentityToken(null);
     identityExpiryRef.current = null;
     setIdentityExpired(true);
@@ -1108,7 +1127,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    * same pre-expiry refresh cadence used by account-service identities. */
   const presentBridgedIdentity = useCallback((id: string, assertion: string, expiresAt: number): void => {
     if (identityTimer.current) clearTimeout(identityTimer.current);
-    setIdentityToken(assertion);
+    // It comes from this page's own server, and only that one gets it.
+    setIdentityToken(servesThisPage(getIdentityServer()) ? assertion : null);
     setIdentityIssuance('ok');
     setIdentityExpired(false);
     identityExpiryRef.current = expiresAt;
@@ -1142,7 +1162,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           name: renewed.persona.email ?? renewed.persona.name ?? row.name,
           needsSignIn: false,
         });
-        if (inUse(body.identity)) {
+        if (running.current && inUse(body.identity)) {
           presentBridgedIdentity(id, body.identity, renewed.expiresAt);
           setIdentityOnly(true);
           setStatus('connected');
@@ -1150,7 +1170,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
         return true;
       } catch (err) {
-        if (activeIdRef.current !== id || arriving.current) return false;
+        if (!running.current || activeIdRef.current !== id || arriving.current) return false;
         if (identityTimer.current) clearTimeout(identityTimer.current);
         const rejected = err instanceof AbleRefreshError && (err.status === 401 || err.status === 403);
         const decoded = decodeIdentity(assertion);
@@ -1293,6 +1313,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         } else if (identityOf.current !== arriving.current) {
           // A new sign-in is about to take over but has no identity yet. Only this
           // account's goes; the timer may already be the new one's.
+          hereRef.current = null;
           setIdentityToken(null);
           identityExpiryRef.current = null;
         }
@@ -1908,6 +1929,48 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     [token],
   );
 
+  const keptHere = useCallback((): string | null => {
+    if (keepsThisLibrary(getIdentityServer())) return getIdentityCredential().jws ?? null;
+    const made = hereRef.current;
+    return made && inUse(made.key) && made.asked === getForwardingAudience() && made.until > Date.now() ? made.identity : null;
+  }, [inUse]);
+  const makeHere = useCallback(async (): Promise<string | null> => {
+    const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
+    const key = row && !arriving.current ? tokensRef.current.get(row.id) : undefined;
+    if (!row || !key || row.identityOnly || row.needsSignIn) return null;
+    const asked = getForwardingAudience();
+    try {
+      const res = await answerWithin(IDENTITY_LIMIT_MS, async (signal) => {
+        const ended = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once: true}));
+        const make = async () => {
+          const named = await client.getIdentityToken(key, asked ?? undefined);
+          // As for the open library: refused the name, not the person.
+          return named.status === 'audRejected' ? client.getIdentityToken(key) : named;
+        };
+        return Promise.race([make(), ended]);
+      });
+      if (res.status !== 'ok' || !running.current || !inUse(key)) return null;
+      // Until a minute before it ends, but at least for a while: this clock can be wrong.
+      const until = Math.max(Date.now() + 30_000, (new Date(res.expiresAt).getTime() || 0) - 60_000);
+      hereRef.current = {key, asked, identity: res.identity, until};
+      setMadeHere((count) => count + 1);
+      return res.identity;
+    } catch (err) {
+      if (running.current && inUse(key) && err instanceof AccountError && err.status === 401) void rejectedRef.current(row.id, key);
+      return null; // asked again with the next request
+    }
+  }, [client, inUse]);
+  const identityHere = useMemo<IdentityHere>(() => ({
+    ask: async () => keptHere() ?? (keepsThisLibrary(getIdentityServer()) ? null : makeHere()),
+    kept: keptHere,
+    remint: async () => {
+      if (keepsThisLibrary(getIdentityServer())) return remintIdentity();
+      const made = await makeHere();
+      return (made && personaOf(made)?.aud) || null;
+    },
+    made: madeHere,
+  }), [keptHere, makeHere, remintIdentity, madeHere]);
+
   const value = useMemo<AccountContextValue>(
     () => ({
       status,
@@ -1932,6 +1995,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       onLeave,
       keyOf,
       remintIdentity,
+      identityHere,
       identityIssuance,
       identityExpired,
       syncedLibraries,
@@ -1959,6 +2023,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       onLeave,
       keyOf,
       remintIdentity,
+      identityHere,
       identityIssuance,
       identityExpired,
       syncedLibraries,

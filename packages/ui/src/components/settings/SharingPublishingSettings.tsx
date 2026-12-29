@@ -16,9 +16,10 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
-import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
+import {AddressWaits, HereOnly, useShareLibrary} from '@/components/AddressWaits';
 import {isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
+import {isMacPlatform} from '@/lib/shortcuts';
 
 /**
  * The one Sharing tab — every control that decides who can reach this library,
@@ -55,10 +56,10 @@ function ForwardingStatusBadge({status}: {status: ForwardingStatus}) {
  * running when this panel closes; here we just drive it and show status.
  */
 export function ForwardingSection() {
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, needsTurn, disable} =
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, needsTurn, otherLibrary, disable} =
     useForwarding();
   const share = useShareLibrary();
-  const {connected, remintIdentity} = useAccount();
+  const {connected, identityHere} = useAccount();
   // Defense-in-depth owner guard for the address-scope control, matching the
   // ShareDialog gating: `publishedHost` already implies this device is the owner,
   // but gate the exposure control explicitly on manage capability too (Quinn F6).
@@ -78,6 +79,7 @@ export function ForwardingSection() {
   return (
     <SettingsSection title={t('forwarding.title')}>
       <p className="text-sm text-muted-foreground">{t('forwarding.description')}</p>
+      <HereOnly />
       <SettingsToggle
         label={
           <span className="flex items-center gap-2">
@@ -118,7 +120,7 @@ export function ForwardingSection() {
           {t('forwarding.claimRefusedUnverified')}{' '}
           <button
             type="button"
-            onClick={() => void remintIdentity()}
+            onClick={() => void identityHere.remint()}
             className="font-medium underline underline-offset-2 hover:text-foreground"
           >
             {t('forwarding.refreshIdentity')}
@@ -152,7 +154,10 @@ export function ForwardingSection() {
           only serves a Public address anonymously. Let the owner flip it here (and
           the Share dialog surfaces the same control + an actionable notice when a
           page is public but the address isn't). Renders only while online + owned. */}
-      {canManage && <SiteVisibilityControl />}
+      {canManage && !otherLibrary && <SiteVisibilityControl />}
+      {enabled && otherLibrary && (
+        <p className="text-xs text-muted-foreground">{t(isMacPlatform ? 'forwarding.visitorsHere.mac' : 'forwarding.visitorsHere.computer')}</p>
+      )}
       {error && (
         <div className={enabled && errorClass === 'ipc' ? STATUS_INK_CLASS.warn : 'text-destructive'}>
           <p className="text-sm">
@@ -337,6 +342,7 @@ function LanPublishSection() {
     // Advanced/rare surface (SET2-8): the LAN listener is collapsed by default so
     // the common Sharing path (publish to web · default access · people) stays quiet.
     <SettingsAdvancedSection id={SETTINGS_SECTION_NETWORK} defaultOpen={linkedTo} title={t('connection.publish')} description={t('connection.publishDescription')}>
+      <HereOnly />
       <SettingsToggle
         label={t('connection.publishToggle')}
         checked={info?.published === true}

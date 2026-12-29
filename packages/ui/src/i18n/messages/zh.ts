@@ -1792,6 +1792,17 @@ export const zh: PartialMessages = {
     transcribed: '已转写',
     retryTranscription: '重试转写'
   },
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {otherAddress: {
+    title: '此资料库不接受你的登录',
+    offer: '它只接受针对另一个网址的登录。接受你的登录后，此限制将对所有人取消。',
+    accept: '接受我的登录',
+    accepted: '资料库现在接受你的登录了。',
+    refused: '只有其所有者可以在存放该资料库的电脑上更改。',
+    failed: '操作未成功。请检查网络连接后重试。',
+    stays: '它只接受针对另一个网址的登录，并且只能在存放该资料库的电脑上更改。',
+    appsTitle: '此地址仅供应用使用',
+    apps: {mac: '如果它属于这台 Mac，请在资料库菜单中选择这台 Mac 的资料库。', computer: '如果它属于这台电脑，请在资料库菜单中选择这台电脑的资料库。'},
+  }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {networkView: {
     bar: '在此网络上只能查看。如需编辑或评论，请向所有者索取网址。',
     notSaved: '未保存。在此网络上只能查看此资料库。',
@@ -2892,6 +2903,9 @@ export const zh: PartialMessages = {
       turnWith: '网址已关闭。如要以 {account} 开启，请将“{toggle}”关闭后重新打开。这会将资料库与 {account} 关联。即使关闭网址，也会保持关联。',
       checkAgain: '重新检查',
       moveTitle: '要将此资料库移到 {account} 吗？',
+      moveTitleHere: {mac: '要将这台 Mac 上的资料库移到 {account} 吗？', computer: '要将这台电脑上的资料库移到 {account} 吗？'},
+      hereOnly: {mac: '这些设置针对这台 Mac 上的资料库，而不是当前打开的资料库。', computer: '这些设置针对这台电脑上的资料库，而不是当前打开的资料库。'},
+      visitorsHere: {mac: '要更改谁可以访问，请打开这台 Mac 上的资料库。', computer: '要更改谁可以访问，请打开这台电脑上的资料库。'},
       moveBody: '它目前属于另一个账户。移动后仅归 {account} 所有。',
       move: '移动',
     }),

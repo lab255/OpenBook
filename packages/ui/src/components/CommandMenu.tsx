@@ -17,7 +17,7 @@ import {EnterCap} from '@/components/ui/key-cap';
 import {useData} from '@/data';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {useAppCommands, type AppCommand, type CommandGroup as CmdGroup} from '@/components/useAppCommands';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import type {PageLinkResult} from '@/lib/pageLinks';
@@ -90,7 +90,8 @@ const isPending = (query: string, answer: AsyncResults) =>
 
 export function CommandMenu() {
   const {hud, setHud} = useHud();
-  const viewOnly = useNetworkViewOnly();
+  const fixed = useNothingToChange();
+  const {refusal} = useLibraryClosed();
   const {pages, currentPageId, selectPage, selectPageAtBlock, searchRows, setPageHint, createPage} = useNavigation();
   const {t} = useTranslation();
   const client = useData();
@@ -324,7 +325,7 @@ export function CommandMenu() {
   const nothing = searching && found === 0;
   // The offer to create a page is shown but not lit: a typo and Enter must not make
   // one. Only a move made while it is showing lights it, so earlier moves are dropped.
-  const offering = nothing && !pending && !viewOnly;
+  const offering = nothing && !pending && !fixed;
   const [offered, setOffered] = React.useState(offering);
   if (offering !== offered) {
     setOffered(offering);
@@ -407,7 +408,7 @@ export function CommandMenu() {
         {commandsLead && commandGroups}
         {pageGroup}
         {!commandsLead && !keywordsOnly && commandGroups}
-        {pages.length === 0 && !searching && (
+        {pages.length === 0 && !searching && !refusal && (
           <CommandGroup heading={t('command.pages')}>
             <CommandItem disabled value="__no_pages__">
               <FileText className="mr-2 h-4 w-4 text-muted-foreground" />

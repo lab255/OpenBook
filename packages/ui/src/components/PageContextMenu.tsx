@@ -33,7 +33,7 @@ import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/
 import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useNothingToChange} from '@/lib/libraryClosed';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -200,7 +200,7 @@ export function PageMenuItems({
   const sharing = useSharingCapability();
 
   // Over the network the library can only be viewed: what changes it isn't offered.
-  const editable = !useNetworkViewOnly();
+  const editable = !useNothingToChange();
 
   const id = pageId ?? null;
   const isHome = id === HOME_PAGE_ID;

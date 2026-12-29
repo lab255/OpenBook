@@ -804,7 +804,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           PANE_TARGET_STORES[secondary].set(target);
         }
 
-        setWin(W.initWindow(primary, secondary));
+        // What is open stays open when the library is only read again.
+        setWin((open) => open ?? W.initWindow(primary, secondary));
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         setError(message);

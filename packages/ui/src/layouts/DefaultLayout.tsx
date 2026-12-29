@@ -1,4 +1,5 @@
 import {NavBar, SideNav} from '@/components';
+import {LibraryClosed} from '@/components/LibraryClosed';
 import NetworkViewBar from '@/components/NetworkViewBar';
 import {CommandMenu} from '@/components/CommandMenu';
 import GlobalShortcuts from '@/components/GlobalShortcuts';
@@ -28,6 +29,7 @@ import WindowControls from '@/components/WindowControls';
 import {useEffect, useRef} from 'react';
 import {useHud, useNavigation} from '@/providers';
 import {ConfirmProvider} from '@/providers/ConfirmProvider';
+import {LibraryClosedProvider, useLibraryClosed} from '@/lib/libraryClosed';
 import {cn} from '@/lib/utils';
 import {PAGE_UNDER_PANE} from '@/screens/page-app-classes';
 
@@ -36,6 +38,11 @@ export interface DefaultLayoutProps {
 }
 
 export default function DefaultLayout(props: DefaultLayoutProps) {
+  return <LibraryClosedProvider><Layout {...props} /></LibraryClosedProvider>;
+}
+
+function Layout(props: DefaultLayoutProps) {
+  const {covers} = useLibraryClosed();
   const {hud, setHud} = useHud();
   const {currentPageId, inWindowTabs} = useNavigation();
   const closeSidebar = (): void => setHud((draft) => {
@@ -180,6 +187,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
               <div className={cn('ob-sheet flex min-h-0 w-full min-w-0 flex-col', PAGE_UNDER_PANE)}>
                 <NavBar/>
                 <NetworkViewBar/>
+                {!covers && <LibraryClosed/>}
                 {/* The document area owns scrolling, one ScrollArea per pane, so the
                   split panes can scroll independently. */}
                 <main tabIndex={-1} className="min-h-0 flex-1 overflow-hidden">

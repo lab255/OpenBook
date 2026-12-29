@@ -339,7 +339,7 @@ export {
   type DatabaseFormSubmissionMarker,
   type VerificationValue,
 } from './pageProperties.js';
-export {getServerUrlOverride, setServerUrlOverride, getServerTokenOverride, setServerTokenOverride, getIdentityCredential, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
+export {getServerUrlOverride, setServerUrlOverride, getServerTokenOverride, setServerTokenOverride, getIdentityCredential, getIdentityServer, identityFor, setIdentityToken, setGuestName, onIdentityChange, onServerOverrideChange, getForwardingAudience, setForwardingAudience, isMixedContentBlocked} from './connection.js';
 export {
   AccountClient,
   AccountError,
@@ -824,6 +824,7 @@ export {liveBlockIdentities, BLOCK_CONSTITUENT, blockInsertionIdentity} from './
 export type {TrashPurgeResult} from './pageTrash.js';
 export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from './pageTrash.js';
 export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js';
+export {isForAgentsOnly, onAddressRefusal, refusedIdentity} from './addressRefusal.js';
 export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView, onNetworkViewRefusal} from './networkView.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 export {noticeWebSources, WEB_SOURCE_BLOCK, WEB_SOURCE_DIFFERS, WEB_SOURCE_LIST_NOTE, WEB_SOURCE_LOCKED, WEB_SOURCE_NOTE, WEB_SOURCE_ORDER, webSourceNote, webSourceRefusal, webSourceSaveRefusal, withWebSourceNote, type BlockChange} from './webSource.js';

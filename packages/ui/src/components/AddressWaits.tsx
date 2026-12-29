@@ -28,7 +28,7 @@ export function AddressWaits({canSwitch = false}: {canSwitch?: boolean}) {
       <Box
         why={why}
         instead={t(pending ? 'forwarding.ownedConfirm' : 'forwarding.ownedOffOn', own)}
-        action={pending ? {label: t('forwarding.checkAgain'), run: () => void account.remintIdentity()} : null}
+        action={pending ? {label: t('forwarding.checkAgain'), run: () => void account.identityHere.remint()} : null}
       />
     ) : (
       <Box
@@ -70,13 +70,21 @@ function Box({why, instead, action}: {why: string; instead: string | null; actio
   );
 }
 
+/** Says which library a setting of this device is about while another one is open. */
+export function HereOnly() {
+  const {t} = useTranslation();
+  const {otherLibrary} = useForwarding();
+  if (__OB_SAFE_EXPORT_VIEWER__ || !otherLibrary) return null;
+  return <p className="text-sm">{t(isMacPlatform ? 'forwarding.hereOnly.mac' : 'forwarding.hereOnly.computer')}</p>;
+}
+
 /** Turns the web address on. Asks first if the library would leave another owner. */
 export function useShareLibrary(): () => Promise<void> {
   const {t} = useTranslation();
-  const {enable} = useForwarding();
+  const {enable, otherLibrary} = useForwarding();
   const confirm = useConfirm();
   return () => enable((account) => confirm({
-    title: t('forwarding.moveTitle', {account}),
+    title: t(!otherLibrary ? 'forwarding.moveTitle' : isMacPlatform ? 'forwarding.moveTitleHere.mac' : 'forwarding.moveTitleHere.computer', {account}),
     description: t('forwarding.moveBody', {account}),
     confirmText: t('forwarding.move'),
     cancelText: t('common.cancel'),

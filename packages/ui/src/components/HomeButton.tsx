@@ -2,6 +2,7 @@ import {House} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {useNavigation, useTranslation} from '@/providers';
 import {HOME_PAGE_ID} from '@/lib/homePage';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {SIDEBAR_HOVER, SIDEBAR_SELECTED_ROW} from '@/lib/sidebarStyles';
 import {cn} from '@/lib/utils';
 
@@ -9,7 +10,8 @@ import {cn} from '@/lib/utils';
 export default function HomeButton() {
   const {currentPageId, selectPageInPane} = useNavigation();
   const {t} = useTranslation();
-  const selected = currentPageId === HOME_PAGE_ID;
+  const {covers} = useLibraryClosed();
+  const selected = currentPageId === HOME_PAGE_ID && !covers;
   return (
     <Button
       variant="ghost"

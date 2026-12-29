@@ -4,6 +4,7 @@ import BreadcrumbCluster from '@/components/BreadcrumbCluster';
 import PageActionsCluster from '@/components/PageActionsCluster';
 import WindowActionsCluster from '@/components/WindowActionsCluster';
 import {useAssistant} from '@/components/useAssistant';
+import {useLibraryClosed} from '@/lib/libraryClosed';
 import {useNavigation} from '@/providers';
 import {HEADER_ACTIONS_WAITING, PAGE_HEADER_BAR} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
@@ -15,7 +16,8 @@ export default function NavBar() {
   // split view's right pane carries its own cluster (see SplitPane).
   const {inWindowTabs, panes, currentPageId} = useNavigation();
   const assistant = useAssistant();
-  const primaryPageId = panes[0]?.pageId ?? currentPageId;
+  const {covers} = useLibraryClosed();
+  const primaryPageId = covers ? null : panes[0]?.pageId ?? currentPageId;
   return (
     <nav className={cn('sticky top-0 z-overlay flex h-12 items-center justify-between gap-2 border-b border-border bg-background/80 px-2 backdrop-blur-md print:hidden', PAGE_HEADER_BAR)}>
       <div className="flex min-w-0 flex-1 items-center gap-1">

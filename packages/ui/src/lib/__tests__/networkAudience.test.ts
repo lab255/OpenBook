@@ -23,7 +23,7 @@ it('opens nothing without an owner, without visitors or without such a page', ()
   expect(opensNothing(audience({openPages: [page('authenticated', 7), page('public', 9, true)]}))).toBe(true);
 });
 
-it('knows this computer’s library from another', () => {
+it('knows this computer’s library from any that was opened by address', () => {
   const at = (connectionBaseUrl?: string) => isThisComputersLibrary({connectionBaseUrl} as DataClient);
-  expect([at(), at('http://127.0.0.1:4319'), at('http://192.168.1.50:4319'), at('https://books.example')]).toEqual([true, true, false, false]);
+  expect([at(), at('http://127.0.0.1:4319'), at('http://192.168.1.50:4319'), at('https://books.example')]).toEqual([true, false, false, false]);
 });

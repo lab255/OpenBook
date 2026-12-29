@@ -31,6 +31,7 @@ import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sha
 import {useData} from '@/data/DataProvider';
 import {push as pushError} from '@/lib/errorLog';
 import {setShareLinkOrigin} from '@/lib/pageActions';
+import {otherLibraryAddress} from '@/lib/otherLibrary';
 import {showToast} from '@/components/ui/toast';
 import {t} from '@/i18n';
 
@@ -135,6 +136,8 @@ interface ForwardingContextValue {
    * both the share-link origin registry and the Share dialog's link hint.
    */
   publishedHost: string | null;
+  /** The server of the open library, when that isn't the library of this address. */
+  otherLibrary?: string | null;
   /**
    * The published site's real audience scope, read from the account (`SiteView.visibility`)
    * once the tunnel is online — `null` until loaded or when not published. A fresh
@@ -275,10 +278,11 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const {setHud} = useHud();
   const {
     connected, token, accountUrl, activeAccountId, status: accountStatus, signIn, signInPending: accountSignInPending,
-    remintIdentity, identityIssuance, accounts, keyOf, onLeave,
+    identityHere, identityIssuance, accounts, keyOf, onLeave,
   } = useAccount();
   const data = useData();
   const supported = !!forwarding;
+  const otherLibrary = supported ? otherLibraryAddress(data) : null;
 
   const clientRef = useRef<ForwardingClient | null>(null);
   const clientKeyRef = useRef<{account: string | null; token: string} | null>(null);
@@ -303,7 +307,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const awayRef = useRef(true);
   /** The key it had here. */
   const leftKeyRef = useRef<string | null>(null);
-  const web = useMemo(() => (forwarding ? librarySwitch(forwarding.localFetch) : null), [forwarding]);
+  const {ask: askIdentity, kept: keptIdentity, remint: remintHere, made: madeHere} = identityHere;
+  const web = useMemo(() => (forwarding ? librarySwitch(keptIdentity, forwarding.localFetch) : null), [forwarding, keptIdentity]);
   /** Counts the times the address was turned on or off here, so a late answer or a
    *  repeated try for an earlier one doesn't count. */
   const turnRef = useRef(0);
@@ -365,21 +370,20 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       .catch(() => undefined);
   }, [forwarding, storeOf]);
 
+  const here = useMemo(() => libraryHere(askIdentity, forwarding?.localFetch), [forwarding, askIdentity]);
   // The side effects the audience-bind drives — the data-server policy writes
   // (`PUT /api/instance`), the owner-token re-mint, and the local scoping seam.
   // Bundled here so the orchestration (in `./forwardingAudience`) stays pure and
   // unit-tested without React.
   const audienceDeps = useMemo<AudienceBindDeps>(
     () => ({
-      setInstancePolicy: (patch) => data.setInstancePolicy(patch),
-      getInstanceInfo: () => data.getInstanceInfo(),
-      remintIdentity: () => remintIdentity(),
+      ...here, // never the open library, which can be one from another server
+      remintIdentity: remintHere, // the open library's is another one, and stays as it is
       setLocalAudience: setForwardingAudience,
       identityIssuance: () => identityIssuanceRef.current,
     }),
-    [data, remintIdentity],
+    [here, remintHere],
   );
-  const here = useMemo(() => libraryHere(forwarding?.localFetch), [forwarding]);
 
   // Bind the instance's identity audience to the canonical forwarded host (OB-202).
   // Once exposed, the edge mints aud-scoped viewer tokens for this host, so the
@@ -522,7 +526,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     if (!current()) return null;
     updateSharer({id: sharer.id, name: sharer.email ?? sharer.name, subject, print: subject ? undefined : print});
     const agreed = readSharer()?.takes;
-    const claim = await ensureClaimedForForwarding({...audienceDeps, ...here}, {subject, now: entry(), takes: agreed});
+    const claim = await ensureClaimedForForwarding(audienceDeps, {subject, now: entry(), takes: agreed});
     // What the person agreed to is done, even if the account has left by now.
     const got = claim.status === 'repaired' || claim.status === 'claimed';
     const record = readSharer();
@@ -766,7 +770,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       if (claim?.status === 'repaired' && host && clientRef.current === client) return reconcileAudience(host);
       return undefined;
     }).catch(recordForwardingError); // asked again with the next identity
-  }, [otherOwner, identities, status, host, activeSubject, activeAccountId, claimFor, reconcileAudience]);
+  }, [otherOwner, identities, madeHere, status, host, activeSubject, activeAccountId, claimFor, reconcileAudience]);
   const splitId = enabled && status === 'online' && otherOwner && sharer ? sharer.id : null;
   const splitName = splitId && sharer ? sharer.email ?? sharer.name : null;
   const ownedByOther = useMemo(
@@ -835,9 +839,10 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // pageActions) so plain-module callers resolve it too; cleared the moment the
   // tunnel isn't actually serving, so we never hand out a link that 502s.
   useEffect(() => {
-    setShareLinkOrigin(publishedHost);
+    if (otherLibrary) setShareLinkOrigin(otherLibrary, true);
+    else setShareLinkOrigin(publishedHost);
     return () => setShareLinkOrigin(null);
-  }, [publishedHost]);
+  }, [publishedHost, otherLibrary]);
 
   // Reflect the REAL published-site visibility from the account while online. A
   // fresh site defaults to `restricted`, and the edge serves ONLY `public`
@@ -1137,12 +1142,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
 
   const value = useMemo<ForwardingContextValue>(
     () => ({
-      supported, enabled, status, host, publishedHost,
+      supported, enabled, status, host, publishedHost, otherLibrary,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
-      supported, enabled, status, host, publishedHost,
+      supported, enabled, status, host, publishedHost, otherLibrary,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
       busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],

@@ -370,6 +370,14 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     expect(readIndex()[0]).toMatchObject({subject: subjectOf('tok-work')});
   });
 
+  it('presents a bridged identity only to the server this page came from', async () => {
+    localStorage.setItem('openbook.serverUrl', 'https://books.example');
+    const {result} = renderAccount();
+    act(() => result.current.submitCode(fakeJws('tok-work')));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    expect(getIdentityCredential().jws).toBeUndefined();
+  });
+
   it('auto-renews an able identity before expiry and rotates its local assertion', async () => {
     const {result} = renderAccount();
     const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');

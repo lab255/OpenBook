@@ -1,55 +1,71 @@
 import React from 'react';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi, type Mock} from 'vitest';
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
-import {createNamespacedKeyStore, decodeIdentity, getIdentityCredential, mintSiteKeypair, setIdentityToken, type FetchLike} from '@book.dev/sdk';
+import {createNamespacedKeyStore, decodeIdentity, getIdentityCredential, HttpDataClient, identityFor, mintSiteKeypair, setIdentityToken, setServerUrlOverride, type FetchLike} from '@book.dev/sdk';
 import {AccountProvider, readActiveAccountId, useAccount} from '../AccountProvider';
 import {ForwardingProvider, useForwarding} from '../ForwardingProvider';
 import {PlatformCapabilitiesProvider, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider} from '../PreferencesProvider';
 import {LibraryProvider} from '../LibraryProvider';
+import {pageLinkUrl} from '@/lib/pageActions';
 
 // The accounts, the web address and its connection are real. Stand-ins: the account
 // service, the relay's socket and the library's server.
 
 const ISSUER = 'https://account.book.pub';
 const h = vi.hoisted(() => ({
-  library: {} as {owner: string | null; off: boolean},
-  /** Who asks, by the identity in use. */
-  you: (): string | null => null,
+  library: {} as {owner: string | null; off: boolean; policy: {audience?: string; requireAudience?: boolean}},
   /** What the library on this device says instead, when asked who owns it. */
   says: null as null | (() => Response),
   /** Runs before the library on this device changes anything. */
   changing: null as null | (() => Promise<void>),
+  /** What was changed in the library on this device. */
+  changes: [] as object[],
   /** The library that the window shows: the one on this device, unless a test says otherwise. */
-  data: {getInstanceInfo: vi.fn(), setInstancePolicy: vi.fn()},
+  data: {getInstanceInfo: vi.fn(), setInstancePolicy: vi.fn()} as {getInstanceInfo: Mock; setInstancePolicy: Mock; connectionBaseUrl?: string},
+  /** A real client in its place. */
+  client: null as object | null,
 }));
-vi.mock('@/data/DataProvider', () => ({useData: () => h.data}));
+vi.mock('@/data/DataProvider', () => ({useData: () => h.client ?? h.data}));
 vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
 vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 
 const b64 = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-h.you = () => {
-  const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
+const whoIs = (jws: string | null | undefined): string | null => {
+  const claims = decodeIdentity(jws ?? '')?.claims;
   return claims ? `${claims.iss}#${claims.sub}` : null;
 };
-const info = () => ({
-  ownerSubject: h.library.owner, claimed: h.library.owner !== null, localOwner: true, webAddressOff: h.library.off,
-  you: h.you() ? {verifiedVia: 'jws', subject: h.you()} : {verifiedVia: 'local', subject: 'local'},
+const info = (you = whoIs(getIdentityCredential().jws)) => ({
+  ownerSubject: h.library.owner, claimed: h.library.owner !== null, localOwner: true, webAddressOff: h.library.off, ...h.library.policy,
+  you: you ? {verifiedVia: 'jws', subject: you} : {verifiedVia: 'local', subject: 'local'},
 });
-const setPolicy = (patch: {ownerSubject?: string}) => {
+const setPolicy = (patch: {ownerSubject?: string; audience?: string; requireAudience?: boolean}) => {
   if (patch.ownerSubject) h.library.owner = patch.ownerSubject;
   return {ownerSubject: h.library.owner, ...patch};
 };
 /** The way to the library on this device. */
-const localFetch: FetchLike = async (_input, init) => {
-  const patch = init?.method === 'PUT' ? JSON.parse(String(init.body)) as {ownerSubject?: string; webAddressOff?: boolean} : null;
+const localFetch: FetchLike = async (input, init) => {
+  const jws = took('here', input, init);
+  const patch = init?.method === 'PUT' ? JSON.parse(String(init.body)) as {ownerSubject?: string; webAddressOff?: boolean; audience?: string; requireAudience?: boolean} : null;
   if (patch?.webAddressOff !== undefined) h.library.off = patch.webAddressOff;
   else if (patch) {
     await h.changing?.();
+    h.changes.push(patch);
+    const {audience, requireAudience} = {...h.library.policy, ...patch};
+    h.library.policy = {audience, requireAudience};
     return answer(200, setPolicy(patch));
   }
-  return h.says?.() ?? answer(200, info());
+  return h.says?.() ?? answer(200, info(whoIs(jws)));
 };
+/** Every identity a library's server was sent, and to whom it is made out. Null: to nobody. */
+let received: Array<{server: string; to: string | null; sub: string}>;
+/** Notes the identity of a request, in its headers or in its address, and returns it. */
+function took(server: string, input: Parameters<FetchLike>[0], init?: RequestInit): string | null {
+  const jws = new Headers(init?.headers).get('X-OpenBook-Identity') ?? new URL(String(input), 'http://here').searchParams.get('identity');
+  const claims = decodeIdentity(jws ?? '')?.claims;
+  if (claims) received.push({server, to: (claims.aud as string | undefined) ?? null, sub: String(claims.sub)});
+  return jws;
+}
 const answer = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {status});
 
 /** Every address there is, and whose. */
@@ -58,6 +74,12 @@ let secrets: Map<string, string>;
 let network: boolean;
 /** The account service can say who somebody is. */
 let identities: boolean;
+/** Whom it was asked to make identities out to. */
+let asked: Array<string | null>;
+/** The servers it makes identities out to besides a person's own address. */
+let names: Set<string>;
+/** Holds its answer back until it resolves. */
+let saying: ((aud: string | null) => Promise<void> | undefined) | null;
 /** The keychain can't be read. */
 let locked: boolean;
 let refused: Set<string>;
@@ -93,14 +115,18 @@ const onTheWeb = (): string[] => Socket.open.map((socket) => sites.find((site) =
 /** A key is "<person>-<anything>". */
 const accountService: typeof fetch = async (input, init) => {
   if (!network) throw new TypeError('fetch failed');
-  const {pathname} = new URL(String(input), 'http://localhost');
+  const {pathname, searchParams} = new URL(String(input), 'http://localhost');
   const key = new Headers(init?.headers).get('authorization')?.slice(7) ?? '';
   if (refused.has(key)) return answer(401, {error: 'unauthorized'});
   const person = key.split('-')[0];
   if (pathname === '/api/settings') return answer(200, {settings: {}, updatedAt: null});
   if (pathname === '/api/identity/token') {
     if (!identities) return answer(503, {error: 'unavailable'});
-    const claims = {iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
+    const aud = searchParams.get('aud') ?? undefined;
+    asked.push(aud ?? null);
+    await saying?.(aud ?? null);
+    if (aud && aud !== `${person}.book.cloud` && !names.has(aud)) return answer(400, {error: 'not a name of yours'});
+    const claims = {aud, iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
     return answer(200, {identity: `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
   if (pathname === '/api/sites') {
@@ -110,8 +136,8 @@ const accountService: typeof fetch = async (input, init) => {
     return answer(201, {site: {...site, prefix: person}, privateKey: keys.privateKey});
   }
   if (pathname === '/api/sites/challenge') return answer(200, {nonce: 'n', ts: Date.now()});
-  const asked = JSON.parse(String(init?.body ?? '{}')) as {siteId?: string; publicKey?: string};
-  const site = sites.find((one) => one.id === asked.siteId || one.publicKey === asked.publicKey);
+  const body = JSON.parse(String(init?.body ?? '{}')) as {siteId?: string; publicKey?: string};
+  const site = sites.find((one) => one.id === body.siteId || one.publicKey === body.publicKey);
   if (site && site.owner !== person) return answer(403, {error: 'not yours'});
   if (pathname === '/api/sites/reattach') {
     await settingUp;
@@ -121,8 +147,16 @@ const accountService: typeof fetch = async (input, init) => {
   return answer(200, {site: {visibility: 'restricted'}});
 };
 
+/** As the app's shell: another library starts everything about the open one anew. */
+let reopen = (): void => undefined;
+function Shell({children}: {children: React.ReactNode}) {
+  const [opened, setOpened] = React.useState(0);
+  reopen = () => setOpened((count) => count + 1);
+  return <React.Fragment key={opened}>{children}</React.Fragment>;
+}
+
 /** Opens the app, on the settings and keys that the last one left. */
-function openApp() {
+function openApp(more: PlatformCapabilities = {}) {
   const keysOf = (getAccountId: () => string | null) => createNamespacedKeyStore({
     backend: {
       get: async (key) => secrets.get(key) ?? null,
@@ -133,6 +167,7 @@ function openApp() {
     getAccountId,
   });
   const platform: PlatformCapabilities = {
+    ...more,
     account: {secretStore: {
       get: async (id) => {
         if (locked) throw new Error('the keychain is locked');
@@ -154,7 +189,7 @@ function openApp() {
       <PreferencesProvider>
         <PlatformCapabilitiesProvider value={platform}>
           <LibraryProvider>
-            <AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider>
+            <Shell><AccountProvider><ForwardingProvider>{children}</ForwardingProvider></AccountProvider></Shell>
           </LibraryProvider>
         </PlatformCapabilitiesProvider>
       </PreferencesProvider>
@@ -205,8 +240,13 @@ beforeEach(() => {
   localStorage.clear();
   h.library.owner = null;
   h.library.off = false;
+  h.library.policy = {};
   h.says = null;
   h.changing = null;
+  h.changes = [];
+  h.client = null;
+  identityFor(null);
+  h.data.connectionBaseUrl = '';
   h.data.getInstanceInfo.mockReset().mockImplementation(async () => info());
   h.data.setInstancePolicy.mockReset().mockImplementation(async (patch: object) => setPolicy(patch));
   settingUp = null;
@@ -216,6 +256,10 @@ beforeEach(() => {
   secrets = new Map();
   network = true;
   identities = true;
+  asked = [];
+  names = new Set();
+  saying = null;
+  received = [];
   locked = false;
   refused = new Set();
   Socket.open = [];
@@ -418,7 +462,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(app.result.current.account).toMatchObject({token: 'firm-1', status: 'connected'}));
     await settle();
     expect(app.result.current.account.accounts.map((one) => one.email)).toEqual(['firm@example.com']);
-    expect(h.you()).toBe(`${ISSUER}#firm`); // the removal took only its own identity along
+    expect(whoIs(getIdentityCredential().jws)).toBe(`${ISSUER}#firm`); // the removal took only its own identity along
     // The firm neither serves that address nor gets one, and the library stays Mira's.
     expect(onTheWeb()).toEqual([]);
     expect(sites.map((site) => site.owner)).toEqual(['mira']);
@@ -696,12 +740,12 @@ describe('the web address stays with the account that turned it on', () => {
   it('and the library goes to it too once its identity arrives', async () => {
     const {app} = await sharedBeforeTheIdentity();
     identities = true;
-    h.data.setInstancePolicy.mockClear();
+    h.changes = [];
     await act(async () => void app.result.current.account.remintIdentity());
     await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
     await waitFor(() => expect(app.result.current.web.ownedByOther).toBeNull());
     // What only the owner may set for the address is set now.
-    await waitFor(() => expect(h.data.setInstancePolicy.mock.calls[0]).toEqual([{audience: 'mira.book.cloud', requireAudience: false}]));
+    await waitFor(() => expect(h.changes).toEqual([{ownerSubject: `${ISSUER}#mira`}, {audience: 'mira.book.cloud', requireAudience: false}, {requireAudience: true}]));
     expect(onTheWeb()).toEqual(['mira.book.cloud']);
     expect(sites).toHaveLength(2);
   });
@@ -853,6 +897,39 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
   });
 
+  it('turning it on and off changes only the library on this device while the window shows another one', async () => {
+    h.data.getInstanceInfo.mockImplementation(async () => ({...info(), ownerSubject: `${ISSUER}#mira`, claimed: true, audience: 'other.example', requireAudience: true}));
+    h.data.connectionBaseUrl = 'https://other.example';
+    const app = openApp();
+    expect(app.result.current.web.otherLibrary).toBe('https://other.example');
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    await waitFor(() => expect(h.changes).toContainEqual({audience: 'mira.book.cloud', requireAudience: false}));
+    // A copied link leads to the page's own library, not to this device's address.
+    expect(pageLinkUrl('p')).toBe('https://other.example/?page=p');
+    h.changes = [];
+    await act(async () => app.result.current.web.disable());
+    await waitFor(() => expect(h.changes).toEqual([{requireAudience: false}]));
+    expect(h.data.setInstancePolicy).not.toHaveBeenCalled();
+  });
+
+  it('what was left to undo after turning it off is undone in the library on this device', async () => {
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    h.changing = async () => { throw new Error('the library is not there'); };
+    await act(async () => app.result.current.web.disable());
+    await settle();
+    h.changing = null;
+    h.changes = [];
+    h.data.setInstancePolicy.mockClear();
+    await restart(app); // now with another library in the window
+    await waitFor(() => expect(h.changes).toContainEqual({requireAudience: false}));
+    expect(h.data.setInstancePolicy).not.toHaveBeenCalled();
+  });
+
   it('goes by the library on this device while the window shows one from another server', async () => {
     h.data.getInstanceInfo.mockImplementation(async () => ({...info(), ownerSubject: `${ISSUER}#anna`, claimed: true}));
     const {app} = await sharedBeforeTheIdentity();
@@ -952,5 +1029,251 @@ describe('the web address stays with the account that turned it on', () => {
     await settle();
     expect(onTheWeb()).toEqual(['mira.book.cloud']);
     expect(h.library.off).toBe(false);
+  });
+});
+
+describe('each library gets its own identity', () => {
+  const OTHER = 'https://books.example';
+  const MINE = 'mira.book.cloud';
+  let client: HttpDataClient;
+  let closeLive = (): void => undefined;
+
+  /** Opens the library of `server` in the window, or with null the one on this device. */
+  function open(server: string | null): void {
+    closeLive();
+    client?.dispose();
+    setServerUrlOverride(server);
+    const name = server ?? 'here';
+    client = new HttpDataClient(server ?? '', undefined, {
+      ...identityFor(server),
+      fetchImpl: server ? async (input, init) => {
+        took(name, input, init);
+        return answer(200, info());
+      } : localFetch,
+      createLiveSource: (url) => {
+        took(name, url);
+        return {addEventListener: () => undefined, close: () => undefined} as never;
+      },
+    });
+    h.client = client;
+    closeLive = client.subscribePages(() => undefined);
+  }
+  const goTo = (server: string | null) => act(async () => { open(server); reopen(); });
+  /** What each library's server is sent from now on: whom the identities are made out to. */
+  async function sent(): Promise<Record<string, Array<string | null>>> {
+    await settle();
+    received = [];
+    await act(async () => { await client.getInstanceInfo(); });
+    const open = [...received];
+    return Object.fromEntries([...new Set(open.map((one) => one.server))].map((server) => [server, open.filter((one) => one.server === server).map((one) => one.to)]));
+  }
+  /** Every one that a server was sent so far, each once. */
+  const everSent = (server: string) => [...new Set(received.filter((one) => one.server === server).map((one) => one.to))];
+  const online = (app: App) => waitFor(() => expect(app.result.current.web.publishedHost).toBe(MINE));
+  const strict = () => waitFor(() => expect(h.library.policy).toEqual({audience: MINE, requireAudience: true}));
+
+  beforeEach(() => { names.add('books.example'); });
+  afterEach(() => {
+    closeLive();
+    closeLive = () => undefined;
+    client.dispose();
+    setServerUrlOverride(null);
+    identityFor(null);
+  });
+
+  it('when the address is turned on and off while another library is open', async () => {
+    open(OTHER);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    expect(await sent()).toEqual({[OTHER]: ['books.example']});
+    received = [];
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    expect(received.filter((one) => one.server === 'here').pop()?.to).toBe(MINE); // the strict rule came with it
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent(OTHER)).toEqual(['books.example']);
+
+    received = [];
+    await act(async () => app.result.current.web.disable());
+    await waitFor(() => expect(h.library.policy.requireAudience).toBe(false));
+    await settle();
+    expect(everSent('here')).toContain(MINE);
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent(OTHER)).toEqual(['books.example']);
+  });
+
+  it('when the other library is opened after that, and after a restart', async () => {
+    open(null);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable());
+    await online(app);
+    await strict();
+    expect(await sent()).toEqual({here: [MINE]}); // its own requests too
+
+    received = [];
+    await goTo(OTHER);
+    await act(async () => { await client.getInstanceInfo(); }); // before there is one for it
+    await online(app);
+    expect(await sent()).toEqual({[OTHER]: ['books.example']});
+    await goTo(null);
+    await online(app);
+    expect(await sent()).toEqual({here: [MINE]});
+
+    await goTo(OTHER);
+    received = [];
+    const again = await restart(app);
+    await online(again);
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent(OTHER)).toEqual(['books.example']);
+    expect(everSent('here').pop()).toBe(MINE);
+    expect(h.library.policy).toEqual({audience: MINE, requireAudience: true});
+  });
+
+  it('also when the other one is on this computer, at the address of one in development', async () => {
+    const NEAR = 'http://localhost:4319';
+    names.add('localhost:4319');
+    open(null);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable());
+    await online(app);
+    await strict();
+    received = [];
+    await goTo(NEAR);
+    await act(async () => { await client.getInstanceInfo(); });
+    await online(app);
+    await act(async () => void await app.result.current.account.remintIdentity());
+    expect(await sent()).toEqual({[NEAR]: ['localhost:4319']});
+    expect(everSent(NEAR)).toEqual(['localhost:4319']);
+    expect(pageLinkUrl('p')).toBe(`${NEAR}/?page=p`);
+    const again = await restart(app);
+    await online(again);
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent(NEAR)).toEqual(['localhost:4319']);
+    expect(h.library.policy).toEqual({audience: MINE, requireAudience: true});
+  });
+
+  it.each([[undefined, [null]], ['anna.book.cloud', []]])('and a page that came from a web address presents none there (%s)', async (forwardedHost, to) => {
+    open(null);
+    const app = openApp({forwardedHost});
+    await signIn(app, 'mira-1');
+    await act(async () => void await app.result.current.account.remintIdentity());
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent('here')).toEqual(to);
+    expect(app.result.current.account.status).toBe('connected');
+  });
+
+  it('when they are renewed', async () => {
+    open(OTHER);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    received = [];
+    await act(async () => void await app.result.current.account.remintIdentity());
+    await act(async () => { await client.getInstanceInfo(); });
+    let to: string | null = null;
+    await act(async () => { to = await app.result.current.account.identityHere.remint(); });
+    expect(to).toBe(MINE);
+    expect(asked.slice(-2)).toEqual(['books.example', MINE]);
+    expect(everSent(OTHER)).toEqual(['books.example']);
+    expect(decodeIdentity(app.result.current.account.identityHere.kept()!)?.claims.aud).toBe(MINE);
+  });
+
+  it('one for no particular server where the account service refuses the server’s name', async () => {
+    names.clear();
+    open(OTHER);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    await act(async () => { await client.getInstanceInfo(); });
+    expect(everSent(OTHER)).toEqual([null]);
+  });
+
+  it('and one that isn’t confirmed for the address keeps the strict rule off, whatever the open library has', async () => {
+    open(OTHER);
+    saying = (aud) => (aud === MINE ? Promise.reject(new TypeError('fetch failed')) : undefined);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await waitFor(() => expect(app.result.current.web.audienceNotice).toMatchObject({code: 'partialUnscoped'}));
+    expect(h.changes).not.toContainEqual({requireAudience: true});
+    expect(await sent()).toEqual({[OTHER]: ['books.example']});
+  });
+
+  it.each(['https://anna.book.cloud', `https://${MINE}`])('and none is sent to a web address, which says itself who asks (%s)', async (address) => {
+    open(address);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await waitFor(() => expect(app.result.current.account).toMatchObject({status: 'connected', identityExpired: false, identityIssuance: 'ok'}));
+    expect(app.result.current.account.accounts[0].email).toBe('mira@example.com');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    expect(await sent()).toEqual({});
+    expect(everSent(address)).toEqual([]);
+  });
+
+  it('and signing out ends both, also while they are being made', async () => {
+    open(OTHER);
+    const app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    let go = (): void => undefined;
+    const held = new Promise<void>((done) => { go = done; });
+    const before = asked.length;
+    saying = () => held;
+    const {remintIdentity, identityHere} = app.result.current.account;
+    const late = Promise.all([remintIdentity(), identityHere.remint()]);
+    await waitFor(() => expect(asked).toHaveLength(before + 2));
+    act(() => app.result.current.account.signOut(mira));
+    await waitFor(() => expect(app.result.current.account.status).toBe('disconnected'));
+    go();
+    await act(async () => { expect(await late).toEqual([null, null]); });
+    expect(identityHere.kept()).toBeNull();
+    expect(await identityHere.ask()).toBeNull();
+    expect(await sent()).toEqual({});
+  });
+
+  it('and so does going on with another account', async () => {
+    open(OTHER);
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await online(app);
+    await strict();
+    await signIn(app, 'firm-1');
+    received = [];
+    await act(async () => { await client.getInstanceInfo(); await app.result.current.account.identityHere.ask(); });
+    await settle();
+    expect(received.map((one) => one.sub)).not.toContain('mira');
+    expect(decodeIdentity(app.result.current.account.identityHere.kept()!)?.claims.sub).toBe('firm');
+  });
+
+  it('and one that arrives after the window went to another library is presented to nobody', async () => {
+    open(OTHER);
+    names.add('second.example');
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    let go = (): void => undefined;
+    const held = new Promise<void>((done) => { go = done; });
+    saying = (aud) => (aud === 'books.example' ? held : undefined);
+    const before = asked.length;
+    const late = app.result.current.account.remintIdentity();
+    await waitFor(() => expect(asked).toHaveLength(before + 1));
+    received = [];
+    await goTo('https://second.example');
+    await settle();
+    go();
+    await act(async () => { expect(await late).toBeNull(); });
+    expect(await sent()).toEqual({'https://second.example': ['second.example']});
   });
 });
