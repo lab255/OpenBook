@@ -829,6 +829,7 @@ export const de: PartialMessages = {
     saving: 'Speichern…',
     saved: 'Gespeichert',
     saveFailed: 'Speichern fehlgeschlagen',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeNotFound: string} : {changeNotFound: 'Diese Änderung passt nicht mehr zur Seite. Öffne die Seite und bitte noch einmal darum.'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Speicherkonflikt — Änderungen vor dem Neuladen kopieren'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'Lokale Kopie exportieren', conflictReload: 'Serverversion neu laden', conflictDiscard: 'Beim Neuladen oder Verlassen gehen ungespeicherte Änderungen verloren. Exportiere zuerst eine lokale Kopie.', conflictLeave: 'Ohne Speichern verlassen?'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite oder eine übergeordnete Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),

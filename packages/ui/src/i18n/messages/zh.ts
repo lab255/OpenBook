@@ -827,6 +827,7 @@ export const zh: PartialMessages = {
     saving: '保存中…',
     saved: '已保存',
     saveFailed: '无法保存',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeNotFound: string} : {changeNotFound: '此更改已不适用于该页面。请打开页面后重新提出。'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: '保存冲突，请先复制你的更改再重新加载'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: '导出本地副本', conflictReload: '重新加载服务器版本', conflictDiscard: '重新加载或离开将丢弃未保存的更改。请先导出本地副本。', conflictLeave: '不保存并离开？'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: '此页面或上级页面在回收站中 — 最新更改尚未保存'}),

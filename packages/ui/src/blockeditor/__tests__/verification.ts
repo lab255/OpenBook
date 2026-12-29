@@ -10,3 +10,5 @@ export * from './extendedFixtures';
 export {runMoveFuzz, runOnlineIdentityFuzz} from './moveFuzz';
 
 export {seedJsonPage} from '../jsonSeed';
+export {convertLegacyPage} from '../legacyPage';
+export {createSeededDoc, migrateLegacyBlocks} from '../model';

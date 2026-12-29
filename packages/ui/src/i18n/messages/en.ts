@@ -761,6 +761,7 @@ export const en = {
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Couldn’t save',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeNotFound: string} : {changeNotFound: 'This change doesn’t fit the page any more. Open the page and ask for it again.'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Save conflict — keep a copy of your changes before reloading'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'Export local copy', conflictReload: 'Reload server version', conflictDiscard: 'Reloading or leaving will discard changes that have not been saved. Export a local copy first.', conflictLeave: 'Leave without saving?'}),
     // Editing is absent from the standalone viewer; keep this editor-only copy out.
