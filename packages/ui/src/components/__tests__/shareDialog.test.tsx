@@ -4,7 +4,7 @@ import type {DataClient, InstanceInfo, PageAcl} from '@book.dev/sdk';
 import {guestPrincipal} from '@book.dev/sdk';
 import ShareDialog from '../ShareDialog';
 import {DataProvider} from '@/data/DataProvider';
-import {I18nProvider} from '@/providers';
+import {ConfirmProvider, I18nProvider} from '@/providers';
 
 // The forwarded page link is only known while the workspace is published —
 // drive it per-test so we can assert the delivery-help affordance (P0-2)
@@ -58,9 +58,9 @@ const formPage = (ready: boolean) => ({
 const wrap = (client: Partial<DataClient>) =>
   render(
     <I18nProvider>
-      <DataProvider client={{getPage: async () => null, ...client} as DataClient}>
+      <DataProvider client={{getPage: async () => null, ...client} as DataClient}><ConfirmProvider>
         <ShareDialog pageId="p1" />
-      </DataProvider>
+      </ConfirmProvider></DataProvider>
     </I18nProvider>,
   );
 

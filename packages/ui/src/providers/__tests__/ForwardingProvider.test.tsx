@@ -57,6 +57,8 @@ vi.mock('@book.dev/sdk', () => ({
   API: {instance: '/api/instance'},
   setForwardingAudience: vi.fn(),
   onIdentityChange: () => () => undefined,
+  CLIENT_HEADER: 'X-OpenBook-Client',
+  getIdentityCredential: () => ({}),
   ForwardingApiError: class extends Error {
     constructor(
       public readonly path: string,

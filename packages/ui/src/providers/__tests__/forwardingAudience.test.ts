@@ -391,11 +391,10 @@ describe('ensureClaimedForForwarding — publish implies claim (OB-209)', () => 
     expect(state.ops).toContain(`policy:${JSON.stringify({ownerSubject: 'https://account.book.pub#new-owner'})}`);
   });
 
-  it.each<[string, true | string | undefined, string]>([
+  it.each<[string, string | undefined, string]>([
     ['by a plain start', undefined, 'already'],
-    ['once a person turned the address on', true, 'repaired'],
-    ['later on, while it is still the same owner’s', 'https://account.book.pub#old', 'repaired'],
-    ['later on, once it is somebody else’s', 'https://account.book.pub#before', 'already'],
+    ['once a person agreed to that', 'https://account.book.pub#old', 'repaired'],
+    ['once it is somebody else’s than the person agreed to', 'https://account.book.pub#before', 'already'],
   ])('hands a library over or not: %s', async (_words, takes, status) => {
     const me = 'https://account.book.pub#sharer';
     const {deps, state} = makeFake({ownerSubject: 'https://account.book.pub#old', you: verifiedYou(me), localOwner: true});
@@ -408,7 +407,7 @@ describe('ensureClaimedForForwarding — publish implies claim (OB-209)', () => 
     const owner = 'https://account.book.pub#owner';
     const {deps} = makeFake({ownerSubject: owner, you: verifiedYou(owner), localOwner: true});
     for (const now of [null, 'https://account.book.pub#other']) {
-      expect(await ensureClaimedForForwarding(deps, {subject: null, now})).toMatchObject({status: 'refused', code: 'unverified', otherOwner: owner});
+      expect(await ensureClaimedForForwarding(deps, {subject: null, now})).toMatchObject({status: 'refused', code: 'unverified', owner});
     }
     expect(await ensureClaimedForForwarding(deps, {subject: null, now: owner})).toEqual({status: 'already'});
   });
@@ -418,7 +417,7 @@ describe('ensureClaimedForForwarding — publish implies claim (OB-209)', () => 
     ['is not claimed', null, {status: 'refused', code: 'unverified'}],
   ])('while another account than the address’s own is in use, the library %s', async (_words, ownerSubject, expected) => {
     const {deps, state} = makeFake({ownerSubject, you: verifiedYou('https://account.book.pub#in-use'), localOwner: true});
-    expect(await ensureClaimedForForwarding(deps, {subject: 'https://account.book.pub#sharer', now: 'https://account.book.pub#sharer', takes: true})).toMatchObject(expected);
+    expect(await ensureClaimedForForwarding(deps, {subject: 'https://account.book.pub#sharer', now: 'https://account.book.pub#sharer', takes: ownerSubject ?? undefined})).toMatchObject(expected);
     // Nor when nobody can tell whose account the address belongs to.
     expect(await ensureClaimedForForwarding(deps, {subject: null, now: ownerSubject})).toMatchObject(expected);
     expect(state.ownerSubject).toBe(ownerSubject);

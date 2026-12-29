@@ -5,6 +5,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
+  confirm: vi.fn(async () => true),
   capabilities: {} as Record<string, unknown>,
   account: {connected: true, signIn: vi.fn(), setActiveAccount: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
 }));
@@ -23,6 +24,7 @@ vi.mock('@/providers', async () => {
 
   return {
     useForwarding: () => h.forwarding,
+    useConfirm: () => h.confirm,
     useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
     useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
@@ -73,19 +75,60 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 
 afterEach(cleanup);
 
+const online = {supported: true, enabled: true, status: 'online', host: 'x.book.cloud', publishedHost: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: null, signInPending: false, waitsFor: null, enable: vi.fn(), disable: vi.fn()};
+
 describe('ForwardingSection while the library belongs to another account than the address', () => {
-  const OTHER = 'but this library still belongs to another account.';
-  it.each<[string, string, string, boolean, string, string | null]>([
-    ['the account of the address, soon', 'firm', 'firm@example.com', true, 'Once your identity is confirmed, the library belongs to firm@example.com too.', 'Refresh identity'],
-    ['the account of the address', 'firm', 'firm@example.com', false, 'If the library should belong to firm@example.com too, turn “Publish this library” off and on again.', null],
-    ['another one, soon', 'mira', 'mira@example.com', true, 'Switch to mira@example.com, so that the library belongs to it too.', 'Switch to mira@example.com'],
-    ['another one', 'mira', 'mira@example.com', false, 'To use firm@example.com instead, turn “Publish this library” off and on again. The address then changes, and links you shared stop working.', null],
-  ])('says so with %s in use, and what helps', (_words, id, account, pending, what, button) => {
-    h.account.connected = true;
-    h.forwarding = {supported: true, enabled: true, status: 'online', host: 'x.book.cloud', publishedHost: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: null, signInPending: false, waitsFor: null, ownedByOther: {account, id, pending}, enable: vi.fn(), disable: vi.fn()};
+  const box = (forwarding: object, account: object = {}) => {
+    const before = {...h.account};
+    Object.assign(h.account, {connected: true}, account);
+    h.forwarding = {...online, ...forwarding};
     const {container} = render(<ForwardingSection />);
-    const box = container.querySelector('[role=status]')!;
-    expect(box.textContent).toBe(`The web address belongs to ${account}, ${OTHER}${what}${button ?? ''}`);
+    Object.assign(h.account, before);
+    return container.querySelector('[role=status]')!.textContent;
+  };
+  const fact = (account: string) => `The web address is on and belongs to ${account}. This library still belongs to another account.`;
+  const FIRM = 'firm@example.com';
+  const MIRA = 'mira@example.com';
+
+  it.each<[string, string, string, boolean, string]>([
+    ['its account in use, soon', 'firm', FIRM, true, `OpenBook is checking your sign-in. After that the library belongs to ${FIRM}, like the address.Check again`],
+    ['its account in use', 'firm', FIRM, false, `To move the library to ${FIRM}, turn “Publish this library” off and on again. The address stays the same. The library then belongs to ${FIRM} only, and stays linked to it when you turn the address off.`],
+    ['another one in use, soon', 'mira', MIRA, true, `Switch to ${MIRA}, and the library belongs to that account, like the address.Switch to ${MIRA}`],
+    ['another one in use', 'mira', MIRA, false, `To change that, switch to ${MIRA}, then turn “Publish this library” off and on again.Switch to ${MIRA}`],
+  ])('says so and what helps, with %s', (_words, id, account, pending, what) => {
+    expect(box({ownedByOther: {account, id, pending}})).toBe(fact(account) + what);
+  });
+
+  it.each([
+    ['nobody in use', {activeAccountId: null}],
+    ['an account in use that only confirms who you are', {accounts: [{id: 'firm', email: FIRM, name: 'Firm', identityOnly: true}]}],
+  ])('offers to switch with %s', (_words, account) => {
+    expect(box({ownedByOther: {account: MIRA, id: 'mira', pending: false}}, account)).toMatch(/Switch to mira@example\.com$/);
+  });
+
+  it('says only the fact where the account service confirms nobody', () => {
+    expect(box({ownedByOther: {account: FIRM, id: 'firm', pending: true}}, {identityIssuance: 'unconfigured'})).toBe(fact(FIRM));
+  });
+
+  const OFF_ON = `The web address is off. To turn it on with ${FIRM}, turn “Publish this library” off and on again.`;
+  it.each([
+    ['somebody else’s library', 'issuer#mira', `The web address is off, because this library belongs to another account. If that account is yours, use it instead. To move the library to ${FIRM}, turn “Publish this library” off and on again. It then belongs to ${FIRM} only, no longer to the other account.`],
+    ['a library without an owner', null, OFF_ON],
+    ['its own library', 'issuer#firm', OFF_ON],
+  ])('says how to turn the address on when nobody knows whose it was, for %s', (_words, owner, text) => {
+    const off = {status: 'offline', claimRefusal: 'unverified', needsTurn: {owner}};
+    expect(box(off, {accounts: [{id: 'firm', email: FIRM, name: 'Firm', subject: 'issuer#firm'}]})).toBe(text);
+    expect(screen.queryByRole('button', {name: 'Refresh identity'})).toBeNull();
+  });
+
+  it('asks before the library moves', async () => {
+    const enable = vi.fn(async (mayMove: (account: string) => Promise<boolean>) => { await mayMove(FIRM); });
+    h.forwarding = {...online, enabled: false, status: 'offline', enable};
+    render(<ForwardingSection />);
+    fireEvent.click(screen.getByRole('button', {name: 'Publish this library'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledWith({
+      title: `Move this library to ${FIRM}?`, description: `It belongs to another account now. After that it belongs to ${FIRM} only.`, confirmText: 'Move', cancelText: 'Cancel',
+    }));
   });
 });
 

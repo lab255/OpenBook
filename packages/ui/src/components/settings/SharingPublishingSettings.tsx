@@ -15,7 +15,7 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
-import {AddressWaits} from '@/components/AddressWaits';
+import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 
 /**
  * The one Sharing tab — every control that decides who can reach this library,
@@ -52,8 +52,9 @@ function ForwardingStatusBadge({status}: {status: ForwardingStatus}) {
  * running when this panel closes; here we just drive it and show status.
  */
 export function ForwardingSection() {
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, enable, disable} =
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, needsTurn, disable} =
     useForwarding();
+  const share = useShareLibrary();
   const {connected, remintIdentity} = useAccount();
   // Defense-in-depth owner guard for the address-scope control, matching the
   // ShareDialog gating: `publishedHost` already implies this device is the owner,
@@ -83,7 +84,7 @@ export function ForwardingSection() {
         }
         checked={enabled}
         disabled={busy}
-        onCheckedChange={(v) => void (v ? enable() : disable())}
+        onCheckedChange={(v) => void (v ? share() : disable())}
       />
       {/* A signed-out flip isn't a silent snap-back: the sign-in handoff is in flight
           and the enable auto-resumes once the account connects — say so. The live
@@ -109,7 +110,7 @@ export function ForwardingSection() {
       {/* A precondition, not a crash: the owner is signed in but their identity isn't
           verified yet. Render it muted (like `signInHint`) with a refresh affordance —
           reserve the destructive red below for a genuine claim failure. */}
-      {claimRefusal === 'unverified' && !waitsFor && (
+      {claimRefusal === 'unverified' && !waitsFor && !needsTurn && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}{' '}
           <button

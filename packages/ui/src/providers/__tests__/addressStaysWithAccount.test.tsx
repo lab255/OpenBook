@@ -1,7 +1,7 @@
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
-import {createNamespacedKeyStore, decodeIdentity, getIdentityCredential, mintSiteKeypair, setIdentityToken} from '@book.dev/sdk';
+import {createNamespacedKeyStore, decodeIdentity, getIdentityCredential, mintSiteKeypair, setIdentityToken, type FetchLike} from '@book.dev/sdk';
 import {AccountProvider, readActiveAccountId, useAccount} from '../AccountProvider';
 import {ForwardingProvider, useForwarding} from '../ForwardingProvider';
 import {PlatformCapabilitiesProvider, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
@@ -18,16 +18,10 @@ const h = vi.hoisted(() => ({
   you: (): string | null => null,
   /** What the library on this device says instead, when asked who owns it. */
   says: null as null | (() => Response),
-  data: {
-    getInstanceInfo: vi.fn(async () => ({
-      ownerSubject: h.library.owner, localOwner: true,
-      you: h.you() ? {verifiedVia: 'jws', subject: h.you()} : {verifiedVia: 'local', subject: 'local'},
-    })),
-    setInstancePolicy: vi.fn(async (patch: {ownerSubject?: string}) => {
-      if (patch.ownerSubject) h.library.owner = patch.ownerSubject;
-      return {ownerSubject: h.library.owner, ...patch};
-    }),
-  },
+  /** Runs before the library on this device changes anything. */
+  changing: null as null | (() => Promise<void>),
+  /** The library that the window shows: the one on this device, unless a test says otherwise. */
+  data: {getInstanceInfo: vi.fn(), setInstancePolicy: vi.fn()},
 }));
 vi.mock('@/data/DataProvider', () => ({useData: () => h.data}));
 vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
@@ -37,6 +31,20 @@ const b64 = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g
 h.you = () => {
   const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
   return claims ? `${claims.iss}#${claims.sub}` : null;
+};
+const info = () => ({
+  ownerSubject: h.library.owner, claimed: h.library.owner !== null, localOwner: true,
+  you: h.you() ? {verifiedVia: 'jws', subject: h.you()} : {verifiedVia: 'local', subject: 'local'},
+});
+const setPolicy = (patch: {ownerSubject?: string}) => {
+  if (patch.ownerSubject) h.library.owner = patch.ownerSubject;
+  return {ownerSubject: h.library.owner, ...patch};
+};
+/** The way to the library on this device. */
+const localFetch: FetchLike = async (_input, init) => {
+  if (init?.method !== 'PUT') return h.says?.() ?? answer(200, info());
+  await h.changing?.();
+  return answer(200, setPolicy(JSON.parse(String(init.body)) as {ownerSubject?: string}));
 };
 const answer = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {status});
 
@@ -125,7 +133,7 @@ function openApp() {
       set: async (id, key) => void secrets.set(`token ${id}`, key),
       delete: async (id) => void secrets.delete(`token ${id}`),
     }},
-    forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch: async () => h.says?.() ?? answer(200, {ownerSubject: h.library.owner, claimed: h.library.owner !== null})},
+    forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch},
   };
   return renderHook(() => ({account: useAccount(), web: useForwarding()}), {
     wrapper: ({children}: {children: React.ReactNode}) => (
@@ -160,6 +168,7 @@ async function sharedByMira(): Promise<{app: App; mira: string; firm: string}> {
   expect(app.result.current.account.activeAccountId).toBe(firm);
   return {app, mira, firm};
 }
+const agrees = async (): Promise<boolean> => true;
 const RECORD = 'openbook.forwarding.account';
 const change = (key: string, to: (value: never) => unknown): void =>
   localStorage.setItem(key, JSON.stringify(to(JSON.parse(localStorage.getItem(key)!) as never)));
@@ -182,6 +191,9 @@ beforeEach(() => {
   localStorage.clear();
   h.library.owner = null;
   h.says = null;
+  h.changing = null;
+  h.data.getInstanceInfo.mockReset().mockImplementation(async () => info());
+  h.data.setInstancePolicy.mockReset().mockImplementation(async (patch: object) => setPolicy(patch));
   settingUp = null;
   sites = [];
   secrets = new Map();
@@ -524,7 +536,7 @@ describe('the web address stays with the account that turned it on', () => {
     identities = false;
     act(() => app.result.current.account.setActiveAccount(mira));
     await waitFor(() => expect(app.result.current.account.token).toBe('mira-1'));
-    await act(async () => app.result.current.web.enable());
+    await act(async () => app.result.current.web.enable(agrees));
     await waitFor(() => expect(app.result.current.web.publishedHost).toBe('mira.book.cloud'));
     expect(h.library.owner).toBe(`${ISSUER}#firm`);
     expect(app.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: true});
@@ -539,9 +551,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
     await waitFor(() => expect(app.result.current.web.ownedByOther).toBeNull());
     // What only the owner may set for the address is set now.
-    await waitFor(() => expect(h.data.setInstancePolicy.mock.calls.slice(0, 2)).toEqual([
-      [{ownerSubject: `${ISSUER}#mira`}], [{audience: 'mira.book.cloud', requireAudience: false}],
-    ]));
+    await waitFor(() => expect(h.data.setInstancePolicy.mock.calls[0]).toEqual([{audience: 'mira.book.cloud', requireAudience: false}]));
     expect(onTheWeb()).toEqual(['mira.book.cloud']);
     expect(sites).toHaveLength(2);
   });
@@ -587,7 +597,7 @@ describe('the web address stays with the account that turned it on', () => {
     await settle();
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     await act(async () => again.result.current.web.disable());
-    await act(async () => again.result.current.web.enable());
+    await act(async () => again.result.current.web.enable(agrees));
     await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#firm`));
     await waitFor(() => expect(again.result.current.web.ownedByOther).toBeNull());
     expect(onTheWeb()).toEqual(['firm.book.cloud']);
@@ -608,6 +618,111 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     expect(onTheWeb()).toEqual([]);
     expect(sites.map((site) => site.owner)).toEqual(['mira']);
-    expect(again.result.current.web.claimRefusal).toBe('unverified');
+    expect(again.result.current.web).toMatchObject({claimRefusal: 'unverified', needsTurn: {owner: `${ISSUER}#mira`}});
+    // Off and on is a choice: now the firm is asked whether to move the library.
+    const asked = vi.fn(agrees);
+    await act(async () => again.result.current.web.disable());
+    await act(async () => again.result.current.web.enable(asked));
+    expect(asked).toHaveBeenCalledWith('firm@example.com');
+    await waitFor(() => expect(onTheWeb()).toEqual(['firm.book.cloud']));
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    expect(again.result.current.web).toMatchObject({claimRefusal: null, needsTurn: null, ownedByOther: null});
+  });
+
+  it.each([true, false])('but takes no library that got its owner after that (after a restart: %s)', async (anew) => {
+    const {app, mira} = await sharedByNobodyKnown(); // it had no owner then
+    h.library.owner = `${ISSUER}#firm`;
+    const now = anew ? await restart(app) : app;
+    await act(async () => void now.result.current.account.remintIdentity());
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    await settle();
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    expect(now.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: false});
+  });
+
+  it('also when somebody whom the app knows turned it on, and the owner came later', async () => {
+    const app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    await signIn(app, 'firm-1');
+    identities = false;
+    act(() => app.result.current.account.setActiveAccount(mira));
+    await waitFor(() => expect(app.result.current.account.token).toBe('mira-1'));
+    const asked = vi.fn(agrees);
+    await act(async () => app.result.current.web.enable(asked));
+    await waitFor(() => expect(app.result.current.web.claimRefusal).toBe('unverified'));
+    expect(asked).not.toHaveBeenCalled(); // nobody owns the library
+    h.library.owner = `${ISSUER}#firm`;
+    identities = true;
+    const again = await restart(app);
+    await act(async () => void again.result.current.account.remintIdentity());
+    await settle();
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+  });
+
+  it('takes a library once: not again after its account left just as it got it', async () => {
+    const app = openApp();
+    const firm = await signIn(app, 'firm-1');
+    await act(async () => app.result.current.web.enable(agrees));
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#firm`));
+    await act(async () => app.result.current.web.disable());
+    const mira = await signIn(app, 'mira-1');
+    let go = (): void => undefined;
+    const changing = vi.fn(() => new Promise<void>((done) => { go = done; }));
+    h.changing = changing;
+    await act(async () => app.result.current.web.enable(agrees));
+    await waitFor(() => expect(changing).toHaveBeenCalled());
+    act(() => app.result.current.account.removeAccount(mira));
+    await waitFor(() => expect(app.result.current.account.activeAccountId).toBe(firm));
+    h.changing = null;
+    go();
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
+    await settle();
+    h.library.owner = `${ISSUER}#firm`; // taken back
+    await signIn(app, 'mira-2');
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    await settle();
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+  });
+
+  it('asks before the library leaves another owner, and a no turns nothing on', async () => {
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    h.library.owner = `${ISSUER}#mira`;
+    const asked = vi.fn(async () => false);
+    await act(async () => app.result.current.web.enable(asked));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    expect(asked).not.toHaveBeenCalled(); // it is hers already
+    await act(async () => app.result.current.web.disable());
+    await signIn(app, 'firm-1');
+    await act(async () => app.result.current.web.enable(asked));
+    await settle();
+    expect(asked).toHaveBeenCalledWith('firm@example.com');
+    expect(app.result.current.web.enabled).toBe(false);
+    expect(localStorage.getItem(RECORD)).toBeNull();
+    expect(onTheWeb()).toEqual([]);
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+  });
+
+  it('goes by the library on this device while the window shows one from another server', async () => {
+    h.data.getInstanceInfo.mockImplementation(async () => ({...info(), ownerSubject: `${ISSUER}#anna`, claimed: true}));
+    const {app} = await sharedBeforeTheIdentity();
+    identities = true;
+    await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
+    expect(h.data.setInstancePolicy.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ownerSubject: expect.anything()}));
+  });
+
+  it('and says what helps when that account signed in anew before anybody could say who it is', async () => {
+    const {app} = await sharedByNobodyKnown();
+    refused.add('mira-1');
+    await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(app.result.current.account.accounts[0].needsSignIn).toBe(true));
+    await signIn(app, 'mira-2'); // another key, so nobody can tell that it is the same person
+    await waitFor(() => expect(app.result.current.web.needsTurn).toEqual({owner: null}));
+    expect(onTheWeb()).toEqual([]);
+    await act(async () => app.result.current.web.disable());
+    await act(async () => app.result.current.web.enable(agrees));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    known();
   });
 });
