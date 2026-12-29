@@ -73,6 +73,22 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 
 afterEach(cleanup);
 
+describe('ForwardingSection while the library belongs to another account than the address', () => {
+  const OTHER = 'but this library still belongs to another account.';
+  it.each<[string, string, string, boolean, string, string | null]>([
+    ['the account of the address, soon', 'firm', 'firm@example.com', true, 'Once your identity is confirmed, the library belongs to firm@example.com too.', 'Refresh identity'],
+    ['the account of the address', 'firm', 'firm@example.com', false, 'If the library should belong to firm@example.com too, turn “Publish this library” off and on again.', null],
+    ['another one, soon', 'mira', 'mira@example.com', true, 'Switch to mira@example.com, so that the library belongs to it too.', 'Switch to mira@example.com'],
+    ['another one', 'mira', 'mira@example.com', false, 'To use firm@example.com instead, turn “Publish this library” off and on again. The address then changes, and links you shared stop working.', null],
+  ])('says so with %s in use, and what helps', (_words, id, account, pending, what, button) => {
+    h.account.connected = true;
+    h.forwarding = {supported: true, enabled: true, status: 'online', host: 'x.book.cloud', publishedHost: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: null, signInPending: false, waitsFor: null, ownedByOther: {account, id, pending}, enable: vi.fn(), disable: vi.fn()};
+    const {container} = render(<ForwardingSection />);
+    const box = container.querySelector('[role=status]')!;
+    expect(box.textContent).toBe(`The web address belongs to ${account}, ${OTHER}${what}${button ?? ''}`);
+  });
+});
+
 describe('ForwardingSection while the account of the address is away', () => {
   type Waits = {reason: 'signIn' | 'switch' | 'noAddress'; account: string | null; id: string | null};
   const show = (waitsFor: Waits, connected = true) => {

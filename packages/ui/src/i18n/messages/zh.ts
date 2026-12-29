@@ -2654,6 +2654,10 @@ export const zh: PartialMessages = {
       waitsSwitchTo: '切换到 {account}',
       waitsNoAddress: '{account} 只用于确认你的身份，不能拥有网址。',
       waitsOther: '如要使用其他账户，请先添加该账户，再将“{toggle}”关闭后重新打开。',
+      ownedByOther: '网址属于 {account}，但此资料库仍属于另一个账户。',
+      ownedSwitch: '切换到 {account}，资料库便也归该账户所有。',
+      ownedConfirm: '你的身份通过验证后，资料库也将归 {account} 所有。',
+      ownedOffOn: '如要让资料库也归 {account} 所有，请将“{toggle}”关闭后重新打开。',
     }),
     partialUnscoped:
       '发布已开启，但你的账户未签发限定到本站点的所有者令牌，因此严格的受众隔离仍处于关闭状态（为其他站点签发的令牌仍会被拒绝，隧道可正常使用）。',

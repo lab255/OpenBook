@@ -486,15 +486,15 @@ describe('AccountProvider — multi-account (OB-194)', () => {
   });
 
   it('gives an account that signs in again the id it had, and another person never', async () => {
-    const {result} = renderAccount();
+    const {result} = renderAccount({forwarding: {keyStore: {load: async () => null}}} as unknown as PlatformCapabilities);
     await addAccount(result, 'tok-work');
     const work = result.current.activeAccountId!;
     const heard: unknown[] = [];
-    const stop = result.current.onLeave!((id, email) => {
-      heard.push([id, email, localStorage.getItem(tokenKey(id)) !== null]);
+    const stop = result.current.onLeave!((id, removed) => {
+      heard.push([id, removed, localStorage.getItem(tokenKey(id)) !== null]);
     });
     act(() => result.current.signOut());
-    expect(heard).toEqual([[work, 'work@corp.example', true]]); // told before the key is gone
+    expect(heard).toEqual([[work, false, true]]); // told before the key is gone
     await waitFor(() => expect(result.current.status).toBe('disconnected'));
 
     await addAccount(result, 'tok-personal');
@@ -504,11 +504,19 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     expect(result.current.activeAccountId).toBe(work);
 
     act(() => result.current.removeAccount(work)); // a removed account isn't named later
-    expect(heard[1]).toEqual([work, null, true]);
+    expect(heard[1]).toEqual([work, true, true]);
     stop();
     await waitFor(() => expect(result.current.activeAccountId).toBe(personal));
     act(() => result.current.signOut());
     expect(heard).toHaveLength(2);
+  });
+
+  it('keeps nothing of a former account where it can’t have a web address', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    act(() => result.current.signOut());
+    await waitFor(() => expect(result.current.status).toBe('disconnected'));
+    expect(localStorage.getItem('openbook.accounts.former')).toBeNull();
   });
 
   it('signing out removes the comments that person has not sent, and nobody else’s', async () => {

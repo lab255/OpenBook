@@ -1,4 +1,5 @@
 import {isMacPlatform} from '@/lib/shortcuts';
+import {createElement, type ReactNode} from 'react';
 import {useAccount, useConfirm, usePlatformCapabilities, useTranslation, type ConnectedAccount} from '@/providers';
 import {accountAfter} from '@/providers/AccountProvider';
 import {useForwarding} from '@/providers/ForwardingProvider';

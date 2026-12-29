@@ -2659,6 +2659,10 @@ export const ja: PartialMessages = {
       waitsSwitchTo: '{account} に切り替える',
       waitsNoAddress: '{account} は本人確認のためだけに使うアカウントなので、Webアドレスを持てません。',
       waitsOther: '別のアカウントを使うには、そのアカウントを追加してから、「{toggle}」をオフにしてもう一度オンにしてください。',
+      ownedByOther: 'Webアドレスは {account} のものですが、このライブラリはまだ別のアカウントのものです。',
+      ownedSwitch: '{account} に切り替えると、ライブラリもそのアカウントのものになります。',
+      ownedConfirm: 'アイデンティティが検証されると、ライブラリも {account} のものになります。',
+      ownedOffOn: 'ライブラリも {account} のものにするには、「{toggle}」をオフにしてもう一度オンにしてください。',
     }),
     partialUnscoped:
       '公開は有効ですが、アカウントがサイト用にスコープされたオーナートークンを発行しなかったため、厳格なオーディエンス分離はオフのままです（別のサイト向けに発行されたトークンは引き続き拒否され、トンネルは正常に動作します）。',

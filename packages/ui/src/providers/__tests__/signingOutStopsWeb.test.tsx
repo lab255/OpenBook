@@ -82,7 +82,7 @@ const localFetch: FetchLike = async (input, init) => {
   if (input === API.instance && init?.method === 'PUT') {
     library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
   }
-  return answer(200, {webAddressOff: library.off});
+  return answer(200, {webAddressOff: library.off, ownerSubject: 'https://account.book.pub#mira', claimed: true});
 };
 
 function app() {
@@ -156,7 +156,7 @@ it.each([['with', true], ['without', false]])('takes the library off the web at 
   await act(async () => { await new Promise((done) => setTimeout(done, 700)); }); // past the first redial
   expect(library.visits).toHaveLength(1);
   expect(Socket.all).toHaveLength(1);
-  expect(result.current.web).toMatchObject({enabled: false, publishedHost: null, webSignedOut: {email: 'mira@example.com'}});
+  expect(result.current.web).toMatchObject({enabled: true, publishedHost: null, waitsFor: {reason: 'signIn', account: 'mira@example.com'}});
   expect(result.current.account.accounts).toEqual([]);
 
   network = true;
