@@ -44,8 +44,8 @@ export class LocalSearchIndex {
   async search(query: string, limit = 8): Promise<AiSearchResponse> {
     if (!query.trim()) return {results: [], mode: 'lexical'};
     const index = await this.ensureIndex();
-    const ranked = bm25Scores(index, query).slice(0, limit * 4);
-    return {results: await assembleSearchResults(index, ranked, query, limit), mode: 'lexical'};
+    const ranked = bm25Scores(index, query, null).slice(0, limit * 4);
+    return {results: assembleSearchResults(index, ranked, query, limit), mode: 'lexical'};
   }
 
   /** Force a rebuild and report its size — backs `aiIndex()`. */

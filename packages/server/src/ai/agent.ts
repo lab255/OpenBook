@@ -504,11 +504,7 @@ export class AgentRunner {
         run: async (args) => {
           const principal = this.principal;
           if (!principal) return 'No matching notes.';
-          // Filter ranked hits to the pages THIS caller may read and discover,
-          // amortising the roster lookup across the candidates — same gate as the
-          // /api/ai/search route, so the agent can't surface restricted snippets.
-          const base = await this.store.accessBase(principal);
-          const res = await this.ai.search(String(args.query ?? ''), 5, (pageId) => this.store.canListPage(principal, pageId, base), this.options.signal);
+          const res = await this.ai.search(String(args.query ?? ''), 5, () => this.store.listablePageIds(principal), this.options.signal);
           if (res.results.length === 0) return 'No matching notes.';
           return res.results.map((r) => `- [${r.pageId}] ${r.title}: ${r.snippet}`).join('\n');
         },
@@ -810,14 +806,20 @@ export class AgentRunner {
           const next = options && buildOptions(options, prop.options ?? []);
           const kept = new Set(next?.map((o) => o.id));
           const dropped = next ? (prop.options ?? []).filter((o) => !kept.has(o.id)) : [];
-          // Every row counts, also those the caller can't see: they lose the option too.
-          const cells = dropped.length ? (await this.store.listRows(db.id)).map((row) => [row.properties[prop.id]].flat()) : [];
+          // Rows the caller can't see lose the option too: that is said, without a number.
+          const [all, seen] = dropped.length ? await Promise.all([this.store.listRows(db.id), this.readableRows(db.id)]) : [[], []];
+          const visible = new Set(seen.map((row) => row.id));
+          const rowsWith = (optionId: string) => all.filter((row) => [row.properties[prop.id]].flat().includes(optionId));
           return {
             changes: [
               ...(name ? [{op: 'rename_column' as const, database, from: prop.name, to: name, ...was}] : []),
               ...(next ? [{
                 op: 'column_options' as const, database, ...was, column: prop.name, options: next.map((o) => o.label),
-                removed: dropped.map((o) => ({name: o.label, rows: cells.filter((cell) => cell.includes(o.id)).length})),
+                removed: dropped.map((o) => {
+                  const rows = rowsWith(o.id);
+                  const shown = rows.filter((row) => visible.has(row.id)).length;
+                  return {name: o.label, rows: shown, ...(shown < rows.length ? {unseen: true} : {})};
+                }),
               }] : []),
             ],
             state: [db.id, prop],
@@ -1794,6 +1796,7 @@ export class AgentRunner {
         failed.push(...prepared.changes);
         result = `Not done: ${err instanceof Error ? err.message : String(err)}`;
       }
+      this.ai.invalidateIndex();
       await emit({type: 'tool_result', name: call.tool, result: clip(result, 400)});
       toolTrace.push(`APPROVED by the user. TOOL RESULT (${call.tool}):\n${resultForModel(result)}`);
     }
@@ -1935,6 +1938,7 @@ export class AgentRunner {
         const message = err instanceof Error ? err.message : String(err);
         result = `Error: the "${tool.name}" tool failed — ${message}. Check the arguments and try again or take a different approach.`;
       }
+      if (tool.prepare || tool.effect === 'now') this.ai.invalidateIndex();
       signal?.throwIfAborted();
       await emitSeq({type: 'tool_result', name: tool.name, result: clip(result, tool.fullResult ? FULL_RESULT_CLIP : 400)});
       return result;

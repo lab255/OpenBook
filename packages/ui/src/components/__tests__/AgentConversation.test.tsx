@@ -719,7 +719,7 @@ it('shows earlier names, how many rows lose an option, and long text only on req
     {op: 'trash_rows', pageId: 'db', database: 'Tasks', rows: [{name: 'Empty\u202Edraft', was: 'Budget 2026', inside: 0}]},
     {op: 'column_options', database: 'Tasks', column: 'State', options: ['Todo'], removed: [{name: 'Done', rows: 3}, {name: 'Later', rows: 0}]},
     {op: 'create_page', name: 'Notes', content: 'One.\nTwo.\nThree.\nFour.\nFive\nSix\nthe end'},
-    {op: 'column_options', database: 'Tasks', column: 'Kind', options: [], removed: [{name: 'Old', rows: 0}]},
+    {op: 'column_options', database: 'Tasks', column: 'Kind', options: [], removed: [{name: 'Old', rows: 0}, {name: 'A', rows: 0, unseen: true}, {name: 'B', rows: 1, unseen: true}, {name: 'C', rows: 2, unseen: true}]},
     {op: 'create_page', name: 'Long', content: `${'long '.repeat(100)}end`},
   ]});
   await finish();
@@ -728,8 +728,9 @@ it('shows earlier names, how many rows lose an option, and long text only on req
   expect(lines[1]).toContain('Removed: Done (in 3 rows), Later (not used)');
   expect(lines[2]).toMatch(/Four…Show all$/);
   expect(lines[4]).toMatch(/long…Show all$/);
-  // Red marks: the trashed row, and the option that rows still use.
-  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => Boolean(line.querySelector('svg')))).toEqual([true, true, false, false, false]);
+  expect(lines[3]).toContain('Removed: Old (not used), A (in rows you can’t see), B (in 1 row, and in rows you can’t see), C (in 2 rows, and in rows you can’t see)');
+  // Red marks: the trashed row, and the options that rows still use.
+  expect([...document.querySelectorAll('[data-agent-change]')].map((line) => Boolean(line.querySelector('svg')))).toEqual([true, true, false, true, false]);
   fireEvent.click(screen.getAllByRole('button', {name: 'Show all'})[0]);
   expect(document.querySelectorAll('[data-agent-change]')[2].textContent).toContain('the end');
 });

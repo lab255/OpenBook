@@ -440,7 +440,7 @@ export default function AiSettings() {
             {indexing ? t('ai.indexing') : t('ai.reindex')}
           </Button>
           <span className="text-xs text-muted-foreground">
-            {status?.index.builtAt ? t('ai.indexed', {pages: String(status.index.pages)}) : t('ai.notIndexed')}
+            {status && (status.index.builtAt || status.index.pages > 0) ? t('ai.indexed', {pages: String(status.index.pages)}) : t('ai.notIndexed')}
           </span>
         </div>
       </SettingsSection>

@@ -722,6 +722,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         runtimeBundle: opts.viewerRuntime ?? resolveViewerRuntime() ?? undefined,
         // A re-imported page must reach open clients, so publish it on the hub.
         onImported: async (page) => {
+          ai.invalidateIndex();
           hub.publishPage(page);
           hub.publishList(await store.listPages());
         },

@@ -92,7 +92,7 @@ it('enabling local provisions runtime and model; disposal aborts the active fetc
   await enabled.dispose();
   expect(provision).toHaveBeenCalledOnce();
   expect(signal?.aborted).toBe(true);
-  expect((await enabled.status()).download?.error).toContain('abort');
+  expect((await enabled.status(null)).download?.error).toContain('abort');
 });
 
 it('rechecks persisted local enablement on startup and refreshes an obsolete model receipt', async () => {
@@ -105,7 +105,7 @@ it('rechecks persisted local enablement on startup and refreshes an obsolete mod
     dir, undefined, {provision, status: vi.fn(), dispose: vi.fn(async () => undefined)});
   try {
     await restarted.getConfig();
-    await expect.poll(async () => (await restarted.status()).download?.done).toBe(true);
+    await expect.poll(async () => (await restarted.status(null)).download?.done).toBe(true);
     expect(provision).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(await readFile(receipt, 'utf8')).version).toBe(WHISPER_MODEL_PIN.version);

@@ -56,7 +56,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // key — returning it only widens the leak surface. We strip every stored key for
     // EVERY principal and swap in an `apiKeySet` flag, so the settings form can show
     // a "key set" state and write a replacement without ever holding the secret.
-    const status = await ai.status();
+    const status = await ai.status(await store.listablePageIds(c.get('principal')));
     return c.json({...status, config: redactAiConfig(status.config)});
   });
 
@@ -111,14 +111,7 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
     // when the configured provider is paid. This is ADDITIVE to the per-principal read
     // filtering below (cost control), not a replacement for it.
     await requirePaidInferenceAccess(c, store, (await ai.getConfig()).provider);
-    // The index spans every page; filter ranked hits to the ones THIS principal may
-    // read and discover so search can't surface restricted or unlisted snippets.
-    // The access base is resolved once and amortised across the per-page checks.
-    const principal = c.get('principal');
-    const base = await store.accessBase(principal);
-    return c.json(
-      await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), (pageId) => store.canListPage(principal, pageId, base)),
-    );
+    return c.json(await ai.search(query, Math.min(Math.max(limit ?? 8, 1), 25), () => store.listablePageIds(c.get('principal'))));
   });
 
   app.post(API.aiTasks, async (c) => {

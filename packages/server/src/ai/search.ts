@@ -53,21 +53,20 @@ export interface IndexedDoc {
   embedding?: number[];
 }
 
+/**
+ * Word counts and the average length are not kept here: they depend on who asks
+ * ({@link bm25Scores}).
+ */
 export interface Bm25Index {
   docs: IndexedDoc[];
-  df: Map<string, number>;
-  avgLen: number;
   tokens: string[][];
 }
 
+/** The pages a search may use, by id; `null` for all of them. */
+export type SearchablePages = ReadonlySet<string> | null;
+
 export function buildIndex(docs: IndexedDoc[]): Bm25Index {
-  const tokens = docs.map((d) => tokenize(`${d.title} ${d.text}`));
-  const df = new Map<string, number>();
-  for (const ts of tokens) {
-    for (const t of new Set(ts)) df.set(t, (df.get(t) ?? 0) + 1);
-  }
-  const avgLen = tokens.length > 0 ? tokens.reduce((n, ts) => n + ts.length, 0) / tokens.length : 0;
-  return {docs, df, avgLen, tokens};
+  return {docs, tokens: docs.map((d) => tokenize(`${d.title} ${d.text}`))};
 }
 
 /** A live page row as stored: id, optional title, and the block-doc snapshot. */
@@ -75,11 +74,10 @@ export interface IndexablePage {
   id: string;
   name: string | null;
   data: unknown;
-  /** Discovery posture is retained in the raw index input. Per-principal
-   * filtering still happens after ranking because owners/admins may discover
-   * unlisted pages while every other principal may not. */
-  listed?: boolean;
 }
+
+/** In a fixed order, which decides between equal scores. */
+export const INDEXABLE_PAGES_SQL = 'SELECT id, name, data FROM pages WHERE deleted_at IS NULL ORDER BY created_at, id';
 
 /**
  * Turn stored page rows into BM25 index docs. One doc per block chunk, so a hit
@@ -112,27 +110,23 @@ export function pageRowsToDocs(rows: IndexablePage[]): IndexedDoc[] {
 }
 
 /**
- * Collapse a ranked candidate list to one result per page (best chunk wins),
- * gated by an optional per-principal inclusion check (read + discovery for
- * shared-server callers). Walks the whole candidate set so the caller still
- * gets up to `limit` eligible hits, with no existence oracle — an excluded page
- * is silently skipped.
+ * Collapse a ranked candidate list to one result per page (best chunk wins).
+ * The list must come from {@link bm25Scores}, which already left out the pages
+ * the caller may not open.
  * Shared by {@link AiService.search} and {@link LocalSearchIndex.search}.
  */
-export async function assembleSearchResults(
+export function assembleSearchResults(
   index: Bm25Index,
   ranked: Array<{i: number; score: number}>,
   query: string,
   limit: number,
-  canInclude?: (pageId: string) => Promise<boolean>,
-): Promise<AiSearchResponse['results']> {
+): AiSearchResponse['results'] {
   const seen = new Set<string>();
   const results: AiSearchResponse['results'] = [];
   for (const {i, score} of ranked) {
     const doc = index.docs[i];
     if (seen.has(doc.pageId)) continue;
     seen.add(doc.pageId);
-    if (canInclude && !(await canInclude(doc.pageId))) continue;
     results.push({
       pageId: doc.pageId,
       title: doc.title,
@@ -148,28 +142,45 @@ export async function assembleSearchResults(
 const K1 = 1.4;
 const B = 0.75;
 
-/** BM25 score of every doc for a query; returns doc indices with scores > 0. */
-export function bm25Scores(index: Bm25Index, query: string): Array<{i: number; score: number}> {
-  const qTokens = [...new Set(tokenize(query))];
-  if (qTokens.length === 0 || index.docs.length === 0) return [];
-  const n = index.docs.length;
-  const results: Array<{i: number; score: number}> = [];
-  for (let i = 0; i < n; i += 1) {
+/**
+ * BM25 score of the docs for a query; returns doc indices with scores > 0.
+ *
+ * Search ranks only pages the person may open: the word counts, the average
+ * length and the scores all come from `pages`, so the answer is the one a
+ * library with only those pages would give.
+ */
+export function bm25Scores(index: Bm25Index, query: string, pages: SearchablePages): Array<{i: number; score: number}> {
+  const words = new Map([...new Set(tokenize(query))].map((word, at) => [word, at]));
+  if (words.size === 0) return [];
+  let n = 0;
+  let length = 0;
+  const df = new Array<number>(words.size).fill(0);
+  const hits: Array<{i: number; counts: number[]}> = [];
+  for (let i = 0; i < index.docs.length; i += 1) {
+    if (pages && !pages.has(index.docs[i].pageId)) continue;
     const ts = index.tokens[i];
-    if (ts.length === 0) continue;
-    const tf = new Map<string, number>();
-    for (const t of ts) tf.set(t, (tf.get(t) ?? 0) + 1);
-    let score = 0;
-    for (const q of qTokens) {
-      const f = tf.get(q) ?? 0;
-      if (f === 0) continue;
-      const df = index.df.get(q) ?? 0;
-      const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
-      score += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * ts.length) / index.avgLen)));
+    n += 1;
+    length += ts.length;
+    let counts: number[] | undefined;
+    for (const t of ts) {
+      const at = words.get(t);
+      if (at === undefined) continue;
+      counts ??= new Array<number>(words.size).fill(0);
+      if (counts[at] === 0) df[at] += 1;
+      counts[at] += 1;
     }
-    if (score > 0) results.push({i, score});
+    if (counts) hits.push({i, counts});
   }
-  return results.sort((a, b) => b.score - a.score);
+  const avgLen = length / n;
+  return hits.map(({i, counts}) => {
+    let score = 0;
+    counts.forEach((f, at) => {
+      if (f === 0) return;
+      const idf = Math.log(1 + (n - df[at] + 0.5) / (df[at] + 0.5));
+      score += idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * index.tokens[i].length) / avgLen)));
+    });
+    return {i, score};
+  }).sort((a, b) => b.score - a.score);
 }
 
 export function cosine(a: number[], b: number[]): number {

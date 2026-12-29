@@ -385,8 +385,8 @@ export type AgentChange =
   | AgentChangedDatabase & {op: 'add_column'; column: AgentColumn}
   | AgentChangedDatabase & {op: 'rename_column'; from: string; to: string}
   /** `options` is the whole new list; `removed` are the ones it drops, and how many
-   *  rows have each. */
-  | AgentChangedDatabase & {op: 'column_options'; column: string; options: string[]; removed: Array<{name: string; rows: number}>}
+   *  rows that the person can see have each. `unseen`: other rows have it too. */
+  | AgentChangedDatabase & {op: 'column_options'; column: string; options: string[]; removed: Array<{name: string; rows: number; unseen?: boolean}>}
   | {op: 'rename_database'; from: string | null; to: string; databaseWas?: string | null}
   | {op: 'create_database'; name: string; columns: AgentColumn[]}
   | {op: 'create_page'; name: string; content: string}

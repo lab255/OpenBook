@@ -67,7 +67,7 @@ import {compareSemver, isSemver} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
 import type {Db} from './dbCore';
-import type {IndexablePage} from './ai/search';
+import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import type {AgentTokenRow} from './agentTokens';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
@@ -1456,7 +1456,7 @@ export class PageStore {
    * lexical content search works with no server.
    */
   async indexablePages(): Promise<IndexablePage[]> {
-    return this.db.query<IndexablePage>('SELECT id, name, data FROM pages WHERE deleted_at IS NULL');
+    return this.db.query<IndexablePage>(INDEXABLE_PAGES_SQL);
   }
 
   // ── Whole-space backup ───────────────────────────────────────────────────────
@@ -6013,13 +6013,7 @@ export class PageStore {
 
   /** The per-page ACL grants as `authorize()` consumes them (nulls → absent). */
   private async aclEntries(pageId: string): Promise<AclEntry[]> {
-    const acl = await this.getPageAcl(pageId);
-    return acl.map((a) => ({
-      ...(a.subject ? {subject: a.subject} : {}),
-      ...(a.email ? {email: a.email} : {}),
-      ...(a.issuer ? {issuer: a.issuer} : {}),
-      level: a.level,
-    }));
+    return (await this.getPageAcl(pageId)).map(aclEntry);
   }
 
   /**
@@ -6143,6 +6137,53 @@ export class PageStore {
     const b = base ?? (await this.accessBase(principal));
     const {decision, exists, listed} = await this.decidePageAccess(principal, pageId, b);
     return exists && decision.canRead && (listed || this.listingPrivileged(principal, b));
+  }
+
+  /**
+   * Every live page for which {@link canListPage} says yes, or `null` when that is
+   * all of them. For work over the whole library, such as search, which has to know
+   * the pages before it counts or ranks anything. Two queries, however many pages.
+   */
+  async listablePageIds(principal: Principal, base?: AccessBase): Promise<ReadonlySet<string> | null> {
+    const b = base ?? (await this.accessBase(principal));
+    const all = this.listingPrivileged(principal, b);
+    const blanket = this.blanketRead(principal, b);
+    if (blanket === false) return new Set();
+    if (blanket && all) return null;
+    const pages = await this.db.query<{id: string; visibility: string; host: string | null}>(
+      `SELECT p.id, p.visibility, h.visibility AS host
+         FROM pages p
+         LEFT JOIN databases d ON d.id = p.database_id
+         LEFT JOIN pages h ON h.id = d.page_id
+        WHERE p.deleted_at IS NULL${all ? '' : ' AND p.listed = TRUE'}`,
+    );
+    if (blanket) return new Set(pages.map((page) => page.id));
+    const grants = new Map<string, AclEntry[]>();
+    for (const row of await this.db.query<AclRow>(
+      `SELECT ${ACL_COLS} FROM page_acl WHERE subject = $1 OR lower(email) = lower($2)`,
+      [principal.subject ?? null, principal.email ?? null],
+    )) {
+      const entry = aclEntry(aclFromRow(row));
+      grants.set(row.page_id, [...(grants.get(row.page_id) ?? []), entry]);
+    }
+    const inherited = (b.full.defaultVisibility ?? 'members') as EffectiveVisibility;
+    const reads = (effectiveVisibility: EffectiveVisibility, acl: AclEntry[]): boolean => authorize(
+      principal,
+      {visibility: effectiveVisibility, acl},
+      {config: b.config, role: b.role, effectiveVisibility, emailIsAuthoritative: b.emailIsAuthoritative},
+    ).canRead;
+    // Without a grant of its own, a page's scope decides alone.
+    const byScope = new Map<EffectiveVisibility, boolean>();
+    const ids = new Set<string>();
+    for (const {id, visibility, host} of pages) {
+      const own = [visibility, host].find((scope) => scope && scope !== 'inherit') as EffectiveVisibility | undefined;
+      const scope = own ?? inherited;
+      const acl = grants.get(id);
+      let readable = acl ? reads(scope, acl) : byScope.get(scope);
+      if (readable === undefined) byScope.set(scope, readable = reads(scope, []));
+      if (readable) ids.add(id);
+    }
+    return ids;
   }
 
   /** May the principal read this database? Inherits its HOST PAGE's read decision. */
@@ -6957,6 +6998,16 @@ function aclFromRow(row: AclRow): PageAcl {
     level: row.level as AclLevel,
     invitedBy: row.invited_by ?? null,
     createdAt: toIso(row.created_at),
+  };
+}
+
+/** A grant as `authorize()` takes it (nulls → absent). */
+function aclEntry(grant: PageAcl): AclEntry {
+  return {
+    ...(grant.subject ? {subject: grant.subject} : {}),
+    ...(grant.email ? {email: grant.email} : {}),
+    ...(grant.issuer ? {issuer: grant.issuer} : {}),
+    level: grant.level,
   };
 }
 

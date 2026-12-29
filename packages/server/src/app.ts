@@ -761,6 +761,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // live). Skipped when nobody is watching to avoid a needless row query on
   // every row-page content save.
   const broadcastRows = async (databaseId: string): Promise<void> => {
+    ai?.invalidateIndex(); // rows are pages too
     if (!hub.hasRowsListeners(databaseId)) return;
     hub.publishRows(databaseId, await store.listRows(databaseId));
   };
@@ -3304,6 +3305,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       const section = await c.req.json<LedgerExportSection>();
       const before = await store.ledgerIds();
       const result = await store.ledger.restoreExportSection(section, c.get('principal'));
+      ai?.invalidateIndex(); // entries are pages too
       if (!before) await broadcastList();
       logEdit(c, null, 'ledger.restore', `${result.restored.transactions} entries, ${result.restored.accounts} accounts`);
       return c.json(result);

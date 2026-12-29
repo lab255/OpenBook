@@ -1258,7 +1258,7 @@ export const en = {
     permissionDeclined: 'Kept the review flow.',
     permissionGrantedMsg: 'Yes — you may apply changes directly, without the review step.',
     permissionDeniedMsg: 'No — please keep proposing changes for me to review.',
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; changesBusy: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; databaseWas: string; optionUnused: string; optionRow: string; optionRows: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeTitle: string; changesTitle: string; appliedOne: string; changesPartial: string; changesAllow: string; changesAllowed: string; changesDeclined: string; changesAllowedMsg: string; changesDeniedMsg: string; changesUnavailable: string; changesAnswered: string; changesBusy: string; change: {trashRow: string; trashRows: string; trashRowPage: string; trashRowPages: string; trashRowsPage: string; trashRowsPages: string; subpage: string; subpages: string; rowName: string; rowWas: string; lineWas: string; databaseWas: string; optionUnused: string; optionRow: string; optionRows: string; optionUnseen: string; optionRowUnseen: string; optionRowsUnseen: string; showAll: string; fewer: string; addColumn: string; renameColumn: string; columnOptions: string; optionsAfter: string; optionsRemoved: string; renameDatabase: string; createDatabase: string; createPage: string; moveInto: string; moveIntoBefore: string; moveTop: string; moveTopBefore: string; moveBefore: string; moveLast: string}} : {
       changeTitle: 'Make this change?',
       changesTitle: 'Make these {count} changes?',
       appliedOne: 'Applied 1 change.',
@@ -1287,6 +1287,9 @@ export const en = {
         optionUnused: '{option} (not used)',
         optionRow: '{option} (in 1 row)',
         optionRows: '{option} (in {count} rows)',
+        optionUnseen: '{option} (in rows you can’t see)',
+        optionRowUnseen: '{option} (in 1 row, and in rows you can’t see)',
+        optionRowsUnseen: '{option} (in {count} rows, and in rows you can’t see)',
         showAll: 'Show all',
         fewer: 'Show fewer',
         addColumn: 'Add the column “{column}” to “{database}”',

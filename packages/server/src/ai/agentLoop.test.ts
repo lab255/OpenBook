@@ -146,8 +146,8 @@ const runSeq = async (
 };
 
 /** Run the steps, then allow what they ask about. */
-const askThen = async (steps: Array<{tool: string; args?: Record<string, unknown>}>, meanwhile: () => unknown = () => {}, answer: AgentRunOptions = {}) => {
-  const opts = {principal: guestPrincipal(), asksFirst: true, approvals: new PendingApprovals()};
+const askThen = async (steps: Array<{tool: string; args?: Record<string, unknown>}>, meanwhile: () => unknown = () => {}, answer: AgentRunOptions = {}, who: Principal = guestPrincipal()) => {
+  const opts = {principal: who, asksFirst: true, approvals: new PendingApprovals()};
   const asked = await runSeq(steps, opts);
   const request = asked.find((e) => e.type === 'change_request');
   await meanwhile();
@@ -629,6 +629,31 @@ describe('changes to databases and the page tree ask first', () => {
     expect(after).not.toBe(before);
     expect(await repeat()).toMatchObject([{type: 'error', code: 'approval_used'}]);
     expect(await library()).toBe(after);
+  });
+
+  it('counts the rows of a dropped option that the person can see, and only says that there are others', async () => {
+    const editor = principal('editor');
+    await store.updateInstanceConfig({ownerSubject: principal('owner').subject});
+    await store.setPageAcl(host, {subject: editor.subject, level: 'write'});
+    await store.setPageVisibility(host, 'public');
+    const ask = [calls().update_property].map(([args]) => ({tool: 'update_property', args}));
+    const removed = async (who: Principal) =>
+      (await askThen(ask, undefined, {denied: true}, who)).changes?.map((change) => 'removed' in change && change.removed);
+    expect(await removed(editor)).toEqual([[{name: 'Done', rows: 3}]]);
+    await store.setPageVisibility(rows[0], 'restricted');
+    expect(await removed(editor)).toEqual([[{name: 'Done', rows: 2, unseen: true}]]);
+    expect(await removed(principal('owner'))).toEqual([[{name: 'Done', rows: 3}]]);
+    for (const row of rows) await store.setPageVisibility(row, 'restricted');
+    expect(await removed(editor)).toEqual([[{name: 'Done', rows: 0, unseen: true}]]);
+  });
+
+  it('finds what it has just added or renamed', async () => {
+    const events = await runSeq([
+      {tool: 'search_notes', args: {query: 'Uno'}}, {tool: 'update_row', args: {pageId: host, rowId: rows[0], name: 'Uno'}},
+      {tool: 'search_notes', args: {query: 'Uno'}}, {tool: 'search_notes', args: {query: 'One'}},
+    ], {principal: guestPrincipal()});
+    const searches = events.filter((e) => e.type === 'tool_result' && e.name === 'search_notes') as Array<{result: string}>;
+    expect(searches.map(({result}) => result.includes(rows[0]))).toEqual([false, true, false]);
   });
 
   it('adds pages, databases and rows, and edits rows, without asking, unless the user has just said no', async () => {

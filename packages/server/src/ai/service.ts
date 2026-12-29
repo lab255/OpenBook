@@ -3,7 +3,7 @@ import path from 'node:path';
 import {providerSettings, type AiConfig, type AiProvider, type AiProviderSettings, type AiSearchResponse, type AiStatus, type AiTasksResponse} from '@book.dev/sdk';
 import type {Db} from '../db';
 import {createEngine, MockEngine, OpenAiCompatEngine, type TranscriptionEngine, type AiEngine, type GenerateOptions} from './providers';
-import {assembleSearchResults, bm25Scores, buildIndex, cosine, pageRowsToDocs, parseTaskList, type Bm25Index} from './search';
+import {INDEXABLE_PAGES_SQL, assembleSearchResults, bm25Scores, buildIndex, cosine, pageRowsToDocs, parseTaskList, type Bm25Index, type SearchablePages} from './search';
 import {WHISPER_MODEL} from './whisper';
 import {SkillStore} from './skills';
 import {downloadFile} from './download';
@@ -101,10 +101,15 @@ interface DownloadState {
 export class TranscriptionConfigError extends Error {}
 export class ModelDownloadConfigError extends Error {}
 
+const onBoth = (a: SearchablePages, b: SearchablePages): SearchablePages =>
+  a && b ? new Set([...a].filter((id) => b.has(id))) : a ?? b;
+
 export class AiService {
   private config: AiConfig = DEFAULT_CONFIG;
   private engine: AiEngine | null = null;
   private index: Bm25Index | null = null;
+  /** The build under way, and the version of the pages it began with. */
+  private building: {version: number; index: Promise<Bm25Index>} | null = null;
   private indexBuiltAt: Date | null = null;
   private indexVersion = 0; // bumped by page writes → stale index rebuilds
   private indexedVersion = -1;
@@ -176,7 +181,8 @@ export class AiService {
     throw new TranscriptionConfigError('Local transcription is unavailable. Download the Whisper model and check the local runtime in Settings → AI.');
   }
 
-  async status(): Promise<AiStatus> {
+  /** `pages` are the ones the caller may find ({@link PageStore.listablePageIds}). */
+  async status(pages: SearchablePages): Promise<AiStatus> {
     await this.loadConfig();
     let ready = false;
     let detail: string | undefined;
@@ -197,8 +203,9 @@ export class AiService {
       embeddings,
       detail,
       index: {
-        pages: this.index ? new Set(this.index.docs.map((d) => d.pageId)).size : 0,
-        builtAt: this.indexBuiltAt?.toISOString() ?? null,
+        pages: this.index ? new Set(this.index.docs.map((d) => d.pageId).filter((id) => !pages || pages.has(id))).size : 0,
+        // This covers the whole library, so only somebody who may open all of it sees it.
+        builtAt: pages ? null : (this.indexBuiltAt?.toISOString() ?? null),
       },
       download: this.download ?? undefined,
     };
@@ -206,31 +213,62 @@ export class AiService {
 
   // ── Note search ────────────────────────────────────────────────────────────
 
-  /** Build (or reuse) the lexical index over every live page. */
-  async ensureIndex(force = false): Promise<Bm25Index> {
-    await this.loadConfig();
-    if (!force && this.index && this.indexedVersion === this.indexVersion) return this.index;
-    const version = this.indexVersion;
-    // Every live page — including database rows (they're pages too).
-    const rows = await this.db.query<{id: string; name: string | null; data: unknown}>(
-      'SELECT id, name, data FROM pages WHERE deleted_at IS NULL',
-    );
-    this.index = buildIndex(pageRowsToDocs(rows));
-    this.indexBuiltAt = new Date();
-    this.indexedVersion = version;
-    return this.index;
+  /** The index, unless a page changed since it was built. */
+  private currentIndex(): Bm25Index | null {
+    return this.indexedVersion === this.indexVersion ? this.index : null;
   }
 
   /**
-   * Rank the index for a query. `canInclude`, when supplied, is the
-   * per-principal access + discovery gate: a page is only emitted as a result
-   * when it passes, so a shared instance can't leak restricted or unlisted
-   * snippets. Filtering happens during per-page dedup so the caller still gets
-   * up to `limit` eligible hits, with no existence oracle.
+   * Build (or reuse) the lexical index over every live page. Whoever waits for the same
+   * build shares it, but nobody gets one that began before a change they came after.
    */
-  async search(query: string, limit = 8, canInclude?: (pageId: string) => Promise<boolean>, signal?: AbortSignal): Promise<AiSearchResponse> {
-    const index = await this.ensureIndex();
-    const lexical = bm25Scores(index, query).slice(0, limit * 4);
+  async ensureIndex(force = false): Promise<Bm25Index> {
+    await this.loadConfig();
+    const current = !force && this.currentIndex();
+    if (current) return current;
+    const version = this.indexVersion;
+    if (!force && this.building?.version === version) return this.building.index;
+    const building = {version, index: this.readPages(version)};
+    this.building = building;
+    try {
+      return await building.index;
+    } finally {
+      if (this.building === building) this.building = null;
+    }
+  }
+
+  private async readPages(version: number): Promise<Bm25Index> {
+    // Every live page — including database rows (they're pages too).
+    const rows = await this.db.query<{id: string; name: string | null; data: unknown}>(
+      INDEXABLE_PAGES_SQL,
+    );
+    const index = buildIndex(pageRowsToDocs(rows));
+    // A newer build may have finished first.
+    if (version >= this.indexedVersion) {
+      this.index = index;
+      this.indexBuiltAt = new Date();
+      this.indexedVersion = version;
+    }
+    return index;
+  }
+
+  /**
+   * Rank the pages the caller may open and find for a query. `findable` asks for them
+   * ({@link PageStore.listablePageIds}). Everything here (counts, scores, the cut, what
+   * is embedded, `mode`) uses those pages only.
+   *
+   * A page counts when it was on the list before its text was read and still is
+   * afterwards. After the model call, a page that has left the list is dropped.
+   */
+  async search(query: string, limit: number, findable: () => Promise<SearchablePages>, signal?: AbortSignal): Promise<AiSearchResponse> {
+    await this.loadConfig();
+    let pages = await findable();
+    let index = this.currentIndex();
+    if (!index) {
+      index = await this.ensureIndex();
+      pages = onBoth(pages, await findable());
+    }
+    const lexical = bm25Scores(index, query, pages).slice(0, limit * 4);
 
     let mode: AiSearchResponse['mode'] = 'lexical';
     let ranked = lexical;
@@ -255,10 +293,12 @@ export class AiService {
       } catch {
         // engine hiccup → lexical results still stand
       }
+      const now = await findable();
+      ranked = ranked.filter(({i}) => !now || now.has(index.docs[i].pageId));
     }
 
-    // One result per page (best chunk wins), gated to what the caller may enumerate.
-    return {results: await assembleSearchResults(index, ranked, query, limit, canInclude), mode};
+    // One result per page (best chunk wins).
+    return {results: assembleSearchResults(index, ranked, query, limit), mode};
   }
 
   // ── Generation ─────────────────────────────────────────────────────────────

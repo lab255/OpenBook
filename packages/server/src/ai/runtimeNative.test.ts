@@ -14,7 +14,7 @@ it.skipIf(process.env.OPENBOOK_TEST_RUNTIME !== '1')('native provisioning: enabl
   const service = new AiService({query: vi.fn(async () => [])} as unknown as Db, models, () => local.resolve(), local);
   try {
     await service.setConfig({provider: 'off', transcription: {provider: 'local'}});
-    await expect.poll(async () => (await service.status()).download, {timeout: 240_000, interval: 500}).toMatchObject({done: true});
+    await expect.poll(async () => (await service.status(null)).download, {timeout: 240_000, interval: 500}).toMatchObject({done: true});
     const status = await local.status();
     expect(status.modelPresent).toBe(true);
     const tools = Object.values(status.runtime!.tools);
