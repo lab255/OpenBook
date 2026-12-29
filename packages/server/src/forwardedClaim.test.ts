@@ -20,7 +20,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
+  API,
   FORWARDED_HEADER,
+  LOCAL_OWNER_HEADER,
   mintIdentityKeypair,
   signIdentity,
   type IdentityKeypair,
@@ -32,6 +34,7 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
 import {IDENTITY_HEADER} from './principal';
+import {WEB_ADDRESS_OFF} from './webAddress';
 
 const ISS = 'https://account.book.pub';
 
@@ -149,5 +152,103 @@ describe('claimed instance: the forwarded path is served (the backstop is unclai
     const res = await createPage(a, fwdHeaders());
     expect(res.status).toBe(403);
     expect((await store.listPages()).length).toBe(0);
+  });
+});
+
+describe('the library is taken off the web (webAddressOff)', () => {
+  const SECRET = 'machine-owner-secret';
+  const instance = (body: unknown, headers: Record<string, string> = {}) => ({
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', ...headers},
+    body: JSON.stringify(body),
+  });
+  const here = {[LOCAL_OWNER_HEADER]: SECRET};
+  const open = () => createApp(store, undefined, new PageHub(), {
+    identity: new IdentityService(store), localOwnerSecret: SECRET,
+  });
+  const web = (off: boolean) => instance({webAddressOff: off}, here);
+  /** Reads a live stream until it ends or breaks. */
+  const toEnd = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> => {
+    try {
+      for (;;) if ((await reader.read()).done) return 'ended';
+    } catch {
+      return 'broken off';
+    }
+  };
+
+  beforeEach(async () => {
+    await store.updateInstanceConfig({trustedIssuers: [{issuer: ISS, jwks}]});
+    await store.claimOwnership(`${ISS}#owner`);
+  });
+
+  it('answers nothing that came through the web address, and everything on this device', async () => {
+    const a = open();
+    const paths = ['/api/pages', '/api/instance', '/api/mcp', '/health', '/'];
+    expect((await a.request('/api/pages', {headers: fwdHeaders()})).status).toBe(200);
+    expect((await a.request(API.instance, web(true))).status).toBe(200);
+    for (const path of paths) {
+      const res = await a.request(path, {headers: fwdHeaders()});
+      expect([path, res.status, await res.json()]).toEqual([path, 503, WEB_ADDRESS_OFF]);
+    }
+    expect((await a.request('/api/pages', {headers: here})).status).toBe(200);
+    expect(await (await a.request(API.instance, {headers: here})).json()).toMatchObject({webAddressOff: true});
+  });
+
+  it('stays off for a server that starts again, until it is turned on', async () => {
+    await open().request(API.instance, web(true));
+    const again = open();
+    expect((await again.request('/api/pages', {headers: fwdHeaders()})).status).toBe(503);
+    await again.request(API.instance, web(false));
+    expect((await again.request('/api/pages', {headers: fwdHeaders()})).status).toBe(200);
+  });
+
+  it('ends the live streams open through the web address, and no others', async () => {
+    const a = open();
+    const remote = (await a.request(API.live, {headers: fwdHeaders()})).body!.getReader();
+    const local = (await a.request(API.live, {headers: here})).body!.getReader();
+    expect((await remote.read()).done).toBe(false);
+    expect((await local.read()).done).toBe(false);
+    const remoteEnd = toEnd(remote);
+    let localEnded = false;
+    void toEnd(local).then(() => { localEnded = true; });
+    await a.request(API.instance, web(true));
+    expect(await remoteEnd).toBe('broken off');
+    expect(localEnded).toBe(false);
+    await local.cancel();
+  });
+
+  it('refuses a request that was still being answered', async () => {
+    const a = open();
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => { go = resolve; });
+    const list = store.listPagesFor.bind(store);
+    let reached!: () => void;
+    const working = new Promise<void>((resolve) => { reached = resolve; });
+    store.listPagesFor = async (...args) => {
+      reached();
+      await held;
+      return list(...args);
+    };
+    const answer = a.request('/api/pages', {headers: fwdHeaders()});
+    await working;
+    await a.request(API.instance, web(true));
+    go();
+    expect((await answer).status).toBe(503);
+  });
+
+  it('can only be changed on this device, by its owner, and by itself', async () => {
+    const a = open();
+    const jws = await signIdentity(kp.privateKey, {
+      iss: ISS, sub: 'owner', name: 'owner', jti: 'web-owner',
+      iat: Math.floor(Date.now() / 1000) - 30, exp: Math.floor(Date.now() / 1000) + 3600,
+    }, kp.publicJwk.kid);
+    const change = async (body: unknown, headers: Record<string, string>) =>
+      (await a.request(API.instance, instance(body, headers))).status;
+    expect(await change({webAddressOff: true}, {...fwdHeaders(), [IDENTITY_HEADER]: jws})).toBe(403);
+    expect(await change({webAddressOff: true}, {})).toBe(403);
+    expect(await change({webAddressOff: 'yes'}, here)).toBe(400);
+    expect(await change({webAddressOff: true, guestAccess: 'write'}, here)).toBe(400);
+    expect((await store.getInstanceConfig()).webAddressOff).toBeUndefined();
+    expect(await change({webAddressOff: true}, {[IDENTITY_HEADER]: jws})).toBe(200);
   });
 });

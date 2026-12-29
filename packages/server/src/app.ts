@@ -128,6 +128,7 @@ import {agentMayEditDirectly, authoredSubject, resolveAgentEditsForPage} from '.
 import {mountUi} from './ui';
 import {hostAllowlistGuard} from './hostGuard';
 import {portKeyGuard} from './portKey';
+import {webAddress} from './webAddress';
 import {InviteResolutionError, resolveInvitee, type HandleResolver} from './invites';
 import type {BackupController} from './backups';
 import type {RosterController} from './rosterSync';
@@ -860,6 +861,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // The desktop's local port admits only requests that carry a key. Ahead of every route,
   // stream and other gate, so nothing on that port has a way round it (see portKey.ts).
   app.use('*', portKeyGuard(opts.localOwnerSecret));
+
+  // While the library is off the web, nothing that came through its address is answered.
+  // Ahead of the routes for the same reason (see webAddress.ts).
+  const web = webAddress(store);
+  app.use('*', web.guard);
 
   // A connector's check that this is the library that issued its token (see
   // AGENT_PROOF_PATH). It must work before the caller has authenticated, so it sits ahead
@@ -2194,6 +2200,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       trustedIssuers: showIdentity ? config.trustedIssuers.map((i) => i.issuer) : [],
       audience: showIdentity ? (config.audience ?? null) : null,
       requireAudience: config.requireAudience ?? false,
+      webAddressOff: config.webAddressOff ?? false,
       // What `visibility='inherit'` resolves to at the root once claimed — so a
       // client can show the TRUE effective default behind "Library default"
       // (SHR-6), not just the unclaimed-only guest gate. Never `inherit`.
@@ -2227,6 +2234,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // `suggest` / `direct` are valid at the instance level (`inherit` is page-only).
     if (patch.requireJsonRevision !== undefined && typeof patch.requireJsonRevision !== 'boolean') {
       return c.json({error: 'requireJsonRevision must be a boolean'}, 400);
+    }
+    if (patch.webAddressOff !== undefined) {
+      // By itself, so that the claim and repair paths below never carry it along.
+      if (typeof patch.webAddressOff !== 'boolean' || Object.keys(patch).length !== 1) {
+        return c.json({error: 'webAddressOff must be a boolean, and sent by itself'}, 400);
+      }
+      // Decided where the library is. Through the address itself it could only be turned
+      // off, by somebody who then can't turn it on again.
+      if (c.req.header(FORWARDED_HEADER)) return c.json({error: 'webAddressOff can only be changed on the device that holds the library'}, 403);
     }
     if (patch.agentEdits !== undefined && !AGENT_EDITS_MODES.includes(patch.agentEdits)) {
       return c.json({error: 'agentEdits must be "suggest" or "direct"'}, 400);
@@ -2318,6 +2334,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       body: await activeStore.updateInstanceConfig(patch),
     }));
     const next = response.body;
+    if (next.webAddressOff) web.endOpen();
     // LGR-7 (S4): a change to where the book gets written must be VISIBLE.
     // The edit-log detail previously recorded only `guestAccess`, so an
     // exfiltration destination could be set and later cleared without leaving

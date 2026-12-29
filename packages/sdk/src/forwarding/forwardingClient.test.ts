@@ -215,3 +215,54 @@ describe('ForwardingClient site visibility', () => {
     expect(api.seen).toEqual([]); // never hit the network
   });
 });
+
+describe('ForwardingClient.stop', () => {
+  /** A client whose site lookup waits for `go`, and the sockets it opened. */
+  async function starting() {
+    const id = await makeIdentity();
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => { go = resolve; });
+    const {fetchImpl, calls} = fakeAccountApi({
+      '/api/sites/challenge': () => ({status: 200, body: {nonce: 'n', ts: Date.now()}}),
+      '/api/sites/reattach': () => ({status: 200, body: {}}),
+      '/api/sites/attach-ticket': () => ({status: 200, body: {ticket: 't', relayBase: 'wss://relay.test', host: id.host, region: 'sin1'}}),
+    });
+    const keyStore = new MemoryKeyStore();
+    await keyStore.save(id);
+    const sockets: string[] = [];
+    class Socket {
+      constructor(url: string) { sockets.push(url); }
+      close(): void { /* nothing to close */ }
+    }
+    const client = new ForwardingClient({
+      accountUrl: ACCOUNT, authToken: 'device-tok', keyStore, localOrigin: '',
+      fetchImpl: async (input, init) => {
+        if (input.endsWith('/reattach')) await held;
+        return fetchImpl(input, init);
+      },
+      webSocketImpl: Socket as unknown as typeof WebSocket,
+    });
+    return {client, go, sockets, calls};
+  }
+
+  it('also holds for a start that is still looking up the site', async () => {
+    const {client, go, sockets, calls} = await starting();
+    const started = client.start();
+    client.stop();
+    go();
+    expect(await started).toEqual({host: 'demo.book.cloud'});
+    await new Promise((done) => setTimeout(done, 50));
+    expect(calls['/api/sites/attach-ticket']).toBeUndefined();
+    expect(sockets).toEqual([]);
+  });
+
+  it('does not keep a later start from connecting', async () => {
+    const {client, go, sockets} = await starting();
+    go();
+    client.stop();
+    await client.start();
+    for (let i = 0; i < 100 && sockets.length === 0; i++) await new Promise((done) => setTimeout(done, 10));
+    expect(sockets).toHaveLength(1);
+    client.stop();
+  });
+});

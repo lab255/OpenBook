@@ -87,7 +87,15 @@ export class TunnelClient {
     this.clearHeartbeatTimers();
     this.consecutiveDialFailures = 0;
     this.setStatus('offline');
+    // Now, not when the socket reports that it closed: without a network that can take
+    // a while, and until then these would go on working for nobody.
+    this.abortInflight();
     this.ws?.close();
+  }
+
+  private abortInflight(): void {
+    for (const f of this.inflight.values()) f.controller.abort();
+    this.inflight.clear();
   }
 
   get currentStatus(): TunnelStatus {
@@ -135,8 +143,7 @@ export class TunnelClient {
 
   private onClose(): void {
     this.clearHeartbeatTimers();
-    for (const f of this.inflight.values()) f.controller.abort();
-    this.inflight.clear();
+    this.abortInflight();
     if (!this.stopped && !this.ready && !this.failureReportedForDial) {
       this.reportDialError(new Error('relay connection closed before the attach completed'));
     }
