@@ -61,7 +61,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
@@ -5588,6 +5588,71 @@ export class PageStore {
     return rows.map(aclFromRow);
   }
 
+  // Library-wide readers for Settings → Access. Trashed pages are included: their
+  // grants stay in place and apply again when the page is restored.
+
+  /** What the summary says about people and pages, without forms and agent tokens. */
+  async libraryAccess(): Promise<Omit<AccessSummary, 'forms' | 'agents'>> {
+    const [config, members, pageGrants, openPages] = await Promise.all([
+      this.getInstanceConfig(), this.listMembers(), this.listPageGrants(), this.listOpenPages(),
+    ]);
+    return {
+      ownerSubject: config.ownerSubject ?? null,
+      guestAccess: config.guestAccess,
+      defaultVisibility: config.defaultVisibility ?? 'members',
+      members,
+      pageGrants,
+      openPages,
+    };
+  }
+
+  /** Every page shared with a person, across the library. */
+  async listPageGrants(): Promise<AccessPageGrant[]> {
+    const rows = await this.db.query<AclRow & PageRefRow>(
+      `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id
+       ORDER BY lower(p.name), p.id, a.created_at`,
+    );
+    return rows.map((row) => ({...aclFromRow(row), page: pageRefFromRow(row)}));
+  }
+
+  /** Every page or row whose own setting opens it beyond the roster. */
+  async listOpenPages(): Promise<AccessOpenPage[]> {
+    const rows = await this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean}>(
+      `SELECT p.visibility, p.listed, ${PAGE_REF_COLS} FROM pages p
+       WHERE p.visibility IN ('public', 'authenticated') ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed}));
+  }
+
+  /** Every page that lets agents change it without review. */
+  async listDirectEditPages(): Promise<AccessPageRef[]> {
+    const rows = await this.db.query<PageRefRow>(
+      `SELECT ${PAGE_REF_COLS} FROM pages p WHERE p.agent_edits = 'direct' ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map(pageRefFromRow);
+  }
+
+  /** Pages with a database, the only place a form can work, with what tells a live form. */
+  async listFormHosts(): Promise<Array<{
+    page: AccessPageRef;
+    data: PageSnapshot;
+    database: StoredDatabase;
+    publishedViewIds: string[];
+  }>> {
+    const rows = await this.db.query<PageRefRow & {data: PageRow['data']; database: DatabaseRowRecord; view_ids: string[] | null}>(
+      `SELECT ${PAGE_REF_COLS}, p.data, to_jsonb(d) AS database,
+         (SELECT array_agg(f.view_id ORDER BY f.created_at) FROM database_form_capabilities f
+          WHERE f.database_id = d.id) AS view_ids
+       FROM databases d JOIN pages p ON p.id = d.page_id ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map((row) => ({
+      page: pageRefFromRow(row),
+      data: parseSnapshot(row.data),
+      database: databaseFromRow(row.database),
+      publishedViewIds: row.view_ids ?? [],
+    }));
+  }
+
   /**
    * Upsert a per-page ACL grant (OB-182 §2.3). Exactly one grantee key — `subject`
    * XOR `email`; an email grant pins the `issuer` (defaults to the instance's
@@ -6703,6 +6768,19 @@ function memberFromRow(row: MemberRow): Member {
 }
 
 const ACL_COLS = 'page_id, subject, email, issuer, level, invited_by, created_at';
+
+// Prefixed, so they can join a grant or a database without a name clash.
+const PAGE_REF_COLS = 'p.id AS ref_id, p.name AS ref_name, p.deleted_at IS NOT NULL AS ref_trashed';
+
+interface PageRefRow {
+  ref_id: string;
+  ref_name: string | null;
+  ref_trashed: boolean;
+}
+
+function pageRefFromRow(row: PageRefRow): AccessPageRef {
+  return {id: row.ref_id, name: row.ref_name, trashed: row.ref_trashed};
+}
 
 interface AclRow {
   page_id: string;

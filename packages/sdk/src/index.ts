@@ -396,6 +396,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
+export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary} from './access.js';
 export {
   authorize,
   isEmailAuthoritative,

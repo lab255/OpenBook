@@ -668,6 +668,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/access",
+    "gate": "roster",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
     "path": "/api/members",
     "gate": "create",
     "enumeration": false,
