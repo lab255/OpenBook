@@ -197,3 +197,47 @@ it('lets somebody go on while the library can’t be reached, without its own ye
   await mine.asked[0].fail(new Error('offline'));
   expect(now()).toEqual({access: 'yes', editing: true, repair: false});
 });
+
+it('doesn’t stop them when their sign-in is renewed meanwhile', async () => {
+  setIdentityToken(jws('mira', 'old'));
+  const mine = client = library();
+  const {seen} = open();
+  await mine.asked[0].fail(new Error('offline'));
+  for (const token of ['new', 'newer']) {
+    await change(() => setIdentityToken(null));
+    await change(() => setIdentityToken(jws('mira', token)));
+    await mine.asked[mine.asked.length - 1].fail(new Error('offline'));
+  }
+  expect(seen).toEqual(['waiting', 'yes']);
+  await change(() => { signOut(); setIdentityToken(jws('reader')); });
+  await mine.asked[mine.asked.length - 1].answer('reader');
+  expect(seen).toEqual(['waiting', 'yes', 'waiting', 'no']);
+});
+
+it('takes a library that doesn’t answer for one that can’t be reached, until it does', async () => {
+  vi.useFakeTimers();
+  try {
+    const mine = client = library();
+    const {seen, now} = open();
+    await act(async () => vi.advanceTimersByTime(9_900));
+    expect(seen).toEqual(['waiting']);
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(now()).toEqual({access: 'yes', editing: true, repair: false});
+    open(); // more of the page appears
+    expect(mine.asked).toHaveLength(1);
+    await mine.asked[0].answer('reader');
+    expect(now().access).toBe('no');
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  ['nothing about who asks', {ownerSubject: null, guestAccess: 'write'}],
+  ['nothing', undefined],
+])('takes an answer that says %s for none', async (_what, answer) => {
+  const mine = client = library();
+  mine.getInstanceInfo = async () => answer as unknown as InstanceInfo;
+  const {seen, now} = open();
+  await act(async () => undefined);
+  expect(seen).toEqual(['waiting', 'yes']);
+  expect(now().repair).toBe(false);
+});

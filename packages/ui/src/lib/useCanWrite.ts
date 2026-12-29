@@ -45,8 +45,8 @@ import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider'
  * The answer is about whoever asked. It is asked for again whenever that changes, and one
  * to an earlier question is dropped. Meanwhile it is `waiting`: nothing can be edited yet,
  * and nothing says that it can't. This computer's own library doesn't wait, because its
- * owner always writes. Neither does a server that can't be reached: an offline owner can
- * still edit.
+ * owner always writes. Neither does a server that can't be reached, takes too long or gives
+ * an answer that says nothing: an offline owner can still edit.
  */
 export type WriteAccess = 'yes' | 'no' | 'waiting';
 
@@ -72,6 +72,9 @@ export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean
   return defaultWritable ? access === 'yes' : confirmed && !viewOnly;
 }
 
+/** How long a library may take before it counts as one that can't be reached. */
+const ANSWER_WITHIN_MS = 10_000;
+
 /** What one client's server said, shared by everything that asks. */
 interface Question {
   client: DataClient;
@@ -83,8 +86,9 @@ interface Question {
   failed: 'refused' | 'unreachable' | null;
   /** Counts what makes an earlier answer worthless. */
   turn: number;
-  /** The turn that was asked for, and `changes` at that time. */
+  /** The turn that was asked for, the one the server is done with, and `changes` at that time. */
   asked: number;
+  done: number;
   changes: number;
   listeners: Set<() => void>;
 }
@@ -98,7 +102,7 @@ let watching = false;
 function questionOf(client: DataClient): Question {
   let question = questions.get(client);
   if (!question) {
-    question = {client, who: lastPerson(), answer: null, failed: null, turn: 1, asked: 0, changes, listeners: new Set()};
+    question = {client, who: lastPerson(), answer: null, failed: null, turn: 1, asked: 0, done: 0, changes, listeners: new Set()};
     questions.set(client, question);
   }
   return question;
@@ -120,7 +124,7 @@ function subscribe(client: DataClient, listener: () => void): () => void {
   open.add(question);
   if (question.changes !== changes) askAgain(question);
   else if (question.asked !== question.turn) ask(question);
-  else if (question.failed) { // it may be back by now
+  else if (question.failed && question.done === question.turn) { // it may be back by now
     question.turn++;
     ask(question);
   }
@@ -135,7 +139,8 @@ function askAgain(question: Question): void {
   const who = lastPerson();
   question.changes = changes;
   question.turn++;
-  question.failed = null;
+  // A new sign-in can end a refusal. It doesn't bring back a library that can't be reached.
+  if (question.failed === 'refused' || who !== question.who) question.failed = null;
   if (who !== question.who) {
     // What everybody may do, somebody who signs in may do too.
     question.answer = question.who === null && question.answer ? true : null;
@@ -151,14 +156,23 @@ function askAgain(question: Question): void {
 function ask(question: Question): void {
   const {client, turn} = question;
   question.asked = turn;
+  const late = setTimeout(() => {
+    if (turn !== question.turn) return;
+    question.failed = 'unreachable'; // until the answer comes after all
+    tell(question);
+  }, ANSWER_WITHIN_MS);
   client.getInstanceInfo().then((info) => {
     if (info.networkViewOnly) markNetworkViewOnly(client);
+    return canWriteFromInstance(info); // or throws, when what it needs isn't there
+  }).finally(() => clearTimeout(late)).then((answer) => {
     if (turn !== question.turn) return;
-    question.answer = canWriteFromInstance(info);
+    question.done = turn;
+    question.answer = answer;
     question.failed = null;
     tell(question);
   }, (error: unknown) => {
     if (turn !== question.turn) return;
+    question.done = turn;
     question.failed = isSignedOut(error) ? 'refused' : 'unreachable';
     tell(question);
   });
@@ -170,9 +184,8 @@ function useAnswer(client: DataClient, own: boolean): WriteAccess {
     () => {
       const {answer, failed} = questionOf(client);
       if (answer) return 'yes';
-      const expected = isSigningIn() || isAway();
-      if (answer === false) return expected ? 'waiting' : 'no';
-      return own || (failed === 'unreachable' && !expected) ? 'yes' : 'waiting';
+      if (answer === false) return isSigningIn() || isAway() ? 'waiting' : 'no';
+      return own || (failed === 'unreachable' && !isSigningIn()) ? 'yes' : 'waiting';
     },
     () => 'waiting',
   );
