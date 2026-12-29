@@ -89,3 +89,16 @@ files recursively under `packages/web/e2e`. It assigns each file to one shard,
 including new files without recorded timings. Every test in a selected file
 runs unless it matches `@flaky`, regardless of priority. For a local subset,
 run `pnpm --dir packages/web run test:e2e:core`.
+
+## Access and identity suites
+
+These 35 suites guard who may do what. The access workflow runs them in three groups of
+their own: `people`, `callers` and `credentials`. `ableOidc`, `agentTokens` and
+`invitationNotice` moved there from `shapes` and `revisions`. The others ran only at
+night before.
+
+`people` and `callers` each took about 420 seconds of test time on a busy Mac, and
+`credentials` about 480 at a higher load. CI needed roughly half the local time for
+suites measured in both places, so a group should take 210 to 260 seconds plus about
+35 seconds of setup. The longest server group, `writes`, took 277 to 374 seconds in
+recent runs.

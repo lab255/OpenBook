@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [routes, agents]
+        group: [routes, agents, people, callers, credentials]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/workflows/setup
