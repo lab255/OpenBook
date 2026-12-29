@@ -2631,6 +2631,9 @@ export const zh: PartialMessages = {
     dead: '本地服务已停止',
     respawning: '本地服务正在重启（第 {attempts} 次）',
     notReady: '本地服务已启动，但没有响应',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      portTaken: '另一个程序正在使用 OpenBook 需要的端口 {port}。请退出该程序，然后点按“重新启动”。',
+    }),
     exitCode: '退出代码 {code}',
     restart: '重新启动',
     restarting: '正在重新启动…',

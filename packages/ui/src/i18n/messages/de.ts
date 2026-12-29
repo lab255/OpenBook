@@ -2640,6 +2640,9 @@ export const de: PartialMessages = {
     dead: 'Der lokale Dienst wurde beendet',
     respawning: 'Der lokale Dienst wird neu gestartet (Versuch {attempts})',
     notReady: 'Der lokale Dienst wurde gestartet, antwortet aber nicht',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      portTaken: 'Ein anderes Programm verwendet Port {port}, den OpenBook braucht. Beende dieses Programm und klicke dann auf „Neu starten“.',
+    }),
     exitCode: 'Exit-Code {code}',
     restart: 'Neu starten',
     restarting: 'Wird neu gestartet…',

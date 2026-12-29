@@ -14,14 +14,17 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::Engine; // brings `.encode`/`.decode` into scope for the chunk codec
+use hmac::{Hmac, Mac};
 use serde::Serialize;
+use sha2::Sha256;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::sidecar_supervision::{ServerKey, SidecarSupervisor};
 use crate::{report_ipc_connect_result, AppState};
 
 /// How the host reaches the local server: a Unix socket path, or a loopback TCP
@@ -32,27 +35,77 @@ pub struct ConnInfo {
     /// Used only on the non-Unix (loopback TCP) fallback.
     #[cfg_attr(unix, allow(dead_code))]
     pub local_port: u16,
-    /// Per-run local-owner secret (the loopback-owner hatch). Stamped as
-    /// `X-OpenBook-Local` on webview-originated requests — and ONLY those: a
-    /// request already carrying the tunnel's `X-OpenBook-Forwarded` marker came
-    /// from a remote viewer and must never gain machine-owner authority, so the
-    /// bridge both withholds the stamp there and drops any inbound imitation.
-    pub local_secret: String,
+    /// Holds the current server's key, read for every connection: a restart changes it.
+    pub supervision: Arc<Mutex<SidecarSupervisor>>,
 }
+
+/// Whether requests go over a socket that only the server can answer on, rather than a port.
+const PRIVATE_SOCKET: bool = cfg!(unix);
 
 /// The tunnel client's forwarded-request marker (`FORWARDED_HEADER` in the SDK).
 const FORWARDED_HEADER: &str = "x-openbook-forwarded";
 /// The local-owner secret header (`LOCAL_OWNER_HEADER` in the SDK).
 const LOCAL_OWNER_HEADER: &str = "x-openbook-local";
+/// Proof that a request came through this bridge (`HOST_BRIDGE_HEADER` in the server's
+/// `portKey.ts`). It only lets the request onto the local port, which matters where there
+/// is no private socket (Windows). It grants nothing, so relayed requests carry it too, and
+/// its value is made for this one purpose ([`host_bridge_proof`]).
+const HOST_BRIDGE_HEADER: &str = "x-openbook-host";
 
 impl ConnInfo {
     pub fn from_state(state: &AppState) -> Self {
         ConnInfo {
             socket_path: state.socket_path.clone(),
             local_port: state.local_port,
-            local_secret: state.local_secret.clone(),
+            supervision: state.supervision.clone(),
         }
     }
+
+    fn server_key(&self) -> Option<ServerKey> {
+        self.supervision
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .server_key(PRIVATE_SOCKET)
+    }
+}
+
+/// The value of [`HOST_BRIDGE_HEADER`]. Nothing else can be done with it: the secret can't
+/// be worked out from it. The server makes the same one (`hostBridgeProof`).
+fn host_bridge_proof(secret: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes any key length");
+    mac.update(b"openbook-host-bridge");
+    mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// One of the characters HTTP allows in a method or header name.
+fn is_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Everything before the body of a request to the server. Every request is built here, so
+/// this is where a method, path or header that could end its line early is refused.
+fn request_head(
+    method: &str,
+    path: &str,
+    connection: &str,
+    headers: &[(String, String)],
+    body_len: usize,
+    secret: &str,
+) -> Result<String, String> {
+    if !is_token(method) {
+        return Err("refused a request with an invalid method".into());
+    }
+    if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("refused a request with an invalid path".into());
+    }
+    if headers.iter().any(|(name, value)| !is_token(name) || value.chars().any(char::is_control)) {
+        return Err("refused a request with an invalid header".into());
+    }
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: {connection}\r\n");
+    push_headers(&mut request, headers, secret);
+    request.push_str(&format!("Content-Length: {body_len}\r\n\r\n"));
+    Ok(request)
 }
 
 /// Append the caller's headers to a hand-built HTTP/1.1 request, applying the
@@ -71,7 +124,7 @@ fn push_headers(request: &mut String, headers: &[(String, String)], local_secret
             // below is the only source of truth (a forwarded request that smuggled
             // one in is dropped here; the server also ignores it on the forwarded
             // path — defence in depth).
-            LOCAL_OWNER_HEADER => continue,
+            LOCAL_OWNER_HEADER | HOST_BRIDGE_HEADER => continue,
             "content-type" => has_content_type = true,
             _ => {}
         }
@@ -80,8 +133,11 @@ fn push_headers(request: &mut String, headers: &[(String, String)], local_secret
     if !has_content_type {
         request.push_str("Content-Type: application/json\r\n");
     }
-    if !forwarded && !local_secret.is_empty() {
-        request.push_str(&format!("X-OpenBook-Local: {local_secret}\r\n"));
+    if !local_secret.is_empty() {
+        request.push_str(&format!("X-OpenBook-Host: {}\r\n", host_bridge_proof(local_secret)));
+        if !forwarded {
+            request.push_str(&format!("X-OpenBook-Local: {local_secret}\r\n"));
+        }
     }
 }
 
@@ -139,35 +195,38 @@ fn connect_with_shutdown(conn: &ConnInfo) -> std::io::Result<(Box<dyn Stream>, S
     Ok((Box::new(stream), shutdown))
 }
 
-fn connect(conn: &ConnInfo) -> std::io::Result<Box<dyn Stream>> {
-    Ok(connect_with_shutdown(conn)?.0)
+/// Connect only while there is a key, and hand both back only if the key is still the same
+/// afterwards: a connection made across a restart may not lead to the server it is for.
+fn with_current_key<K: PartialEq, T>(
+    key: impl Fn() -> Option<K>,
+    connect: impl FnOnce() -> std::io::Result<T>,
+) -> std::io::Result<(K, T)> {
+    let not_ready = || std::io::Error::new(std::io::ErrorKind::NotConnected, "the server isn't ready");
+    let before = key().ok_or_else(not_ready)?;
+    let connection = connect()?;
+    if key().as_ref() == Some(&before) {
+        Ok((before, connection))
+    } else {
+        Err(not_ready())
+    }
+}
+
+type Dialled = (ServerKey, (Box<dyn Stream>, ShutdownFn));
+
+/// The one way to reach the server: a connection, and the key of the server it leads to.
+fn dial(conn: &ConnInfo) -> std::io::Result<Dialled> {
+    with_current_key(|| conn.server_key(), || connect_with_shutdown(conn))
 }
 
 pub(crate) fn probe(conn: &ConnInfo) -> bool {
-    connect(conn).is_ok()
+    dial(conn).is_ok()
 }
 
-/// Connect, retrying briefly to ride out server startup / a publish respawn.
-fn connect_retry(conn: &ConnInfo, attempts: u32) -> std::io::Result<Box<dyn Stream>> {
+/// [`dial`], retrying briefly to ride out server startup / a publish respawn.
+fn dial_retry(conn: &ConnInfo, attempts: u32) -> std::io::Result<Dialled> {
     let mut last: Option<std::io::Error> = None;
     for _ in 0..attempts {
-        match connect(conn) {
-            Ok(s) => return Ok(s),
-            Err(e) => {
-                last = Some(e);
-                std::thread::sleep(Duration::from_millis(150));
-            }
-        }
-    }
-    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotConnected, "no server socket")))
-}
-
-/// Like [`connect_retry`], but also hands back the [`ShutdownFn`] the streaming
-/// path uses to cancel an in-flight read.
-fn connect_with_shutdown_retry(conn: &ConnInfo, attempts: u32) -> std::io::Result<(Box<dyn Stream>, ShutdownFn)> {
-    let mut last: Option<std::io::Error> = None;
-    for _ in 0..attempts {
-        match connect_with_shutdown(conn) {
+        match dial(conn) {
             Ok(v) => return Ok(v),
             Err(e) => {
                 last = Some(e);
@@ -246,16 +305,15 @@ fn blocking_request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<ApiResponse, String> {
-    let stream = connect_retry(conn, 60).map_err(|e| format!("ipc connect failed: {e}"))?;
-    send_request(stream, conn, method, path, headers, body)
+    let dialled = dial_retry(conn, 60).map_err(|e| format!("ipc connect failed: {e}"))?;
+    send_request(dialled, method, path, headers, body)
 }
 
 /// Whether the library behind `conn` has an owner, asked of the server itself.
 /// `None` when it can't be told: one connection attempt, no waiting for a server
 /// that is still starting.
 pub(crate) fn library_has_owner(conn: &ConnInfo) -> Option<bool> {
-    let stream = connect(conn).ok()?;
-    let response = send_request(stream, conn, "GET", "/api/instance", &[], None).ok()?;
+    let response = send_request(dial(conn).ok()?, "GET", "/api/instance", &[], None).ok()?;
     parse_has_owner(response.status, &response.body)
 }
 
@@ -270,20 +328,14 @@ fn parse_has_owner(status: u16, body: &str) -> Option<bool> {
 }
 
 fn send_request(
-    mut stream: Box<dyn Stream>,
-    conn: &ConnInfo,
+    (key, (mut stream, _)): Dialled,
     method: &str,
     path: &str,
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<ApiResponse, String> {
     let body = body.unwrap_or("");
-    // The host owns the framing headers (Host/Connection/Content-Length); forward
-    // everything else from the caller (per the bridge's header policy) and default
-    // the content type when absent.
-    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
-    push_headers(&mut request, headers, &conn.local_secret);
-    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    let request = request_head(method, path, "close", headers, body.len(), &key.secret)? + body;
     stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
     stream.flush().ok();
     let mut raw = Vec::new();
@@ -447,7 +499,7 @@ fn stream_request(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> std::io::Result<()> {
-    let (stream, shutdown) = match connect_with_shutdown_retry(conn, 60) {
+    let (key, (stream, shutdown)) = match dial_retry(conn, 60) {
         Ok(v) => v,
         Err(e) => {
             streams().lock().unwrap().remove(stream_id);
@@ -473,13 +525,11 @@ fn stream_request(
 
     let mut reader = BufReader::new(stream);
     // Keep-alive (not `close`): the server streams an infinite body (SSE) rather
-    // than being asked to end after one response. The host owns the framing
-    // headers; forward the rest and default the content type when absent — mirrors
-    // `blocking_request`.
+    // than being asked to end after one response.
     let body = body.unwrap_or("");
-    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n");
-    push_headers(&mut request, headers, &conn.local_secret);
-    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    let request = request_head(method, path, "keep-alive", headers, body.len(), &key.secret)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?
+        + body;
     reader.get_mut().write_all(request.as_bytes())?;
     reader.get_mut().flush().ok();
 
@@ -620,21 +670,16 @@ impl<R: BufRead> Read for ChunkedReader<R> {
 /// Stream `/api/live` over the socket once, emitting each SSE frame as a Tauri
 /// event. Returns when the connection ends (server restart / publish respawn).
 fn run_live_once(app: &AppHandle, conn: &ConnInfo) -> std::io::Result<()> {
-    let stream = connect_retry(conn, 60)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotConnected, e))?;
+    let (key, (stream, _)) = dial_retry(conn, 60)?;
     let mut reader = BufReader::new(stream);
     // The live bridge is the app's own subscription, so it carries the local-owner
     // stamp: without it the feed resolves as an anonymous guest and, on a claimed
     // instance, is silently filtered down to guest-readable pages (or rejected
     // outright under `guestAccess: 'off'`) — the desktop's own sidebar would stop
     // updating for restricted pages.
-    let mut request = String::from(
-        "GET /api/live HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n",
-    );
-    if !conn.local_secret.is_empty() {
-        request.push_str(&format!("X-OpenBook-Local: {}\r\n", conn.local_secret));
-    }
-    request.push_str("\r\n");
+    let accept = [("Accept".to_string(), "text/event-stream".to_string())];
+    let request = request_head("GET", "/api/live", "keep-alive", &accept, 0, &key.secret)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     reader.get_mut().write_all(request.as_bytes())?;
     reader.get_mut().flush().ok();
 
@@ -743,5 +788,117 @@ mod chunk_codec_tests {
         assert_eq!(super::parse_has_owner(200, r#"{"claimed":"yes"}"#), None);
         assert_eq!(super::parse_has_owner(200, "not json"), None);
         assert_eq!(super::parse_has_owner(503, r#"{"claimed":true}"#), None);
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::{host_bridge_proof, request_head, with_current_key};
+    use std::cell::{Cell, RefCell};
+
+    fn owned(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+    }
+
+    fn head(headers: &[(&str, &str)]) -> String {
+        request_head("GET", "/api/pages", "close", &owned(headers), 0, "s3cret").unwrap()
+    }
+
+    #[test]
+    fn the_bridge_proof_is_the_one_the_server_makes() {
+        // The same pair is in the server's `portKey.test.ts`.
+        assert_eq!(host_bridge_proof("s3cret"), "6519c10ae4b74cdf8bc6215f6e767c4cff6a0159739df12bc227bbd48810c5fb");
+    }
+
+    #[test]
+    fn the_apps_own_requests_carry_the_owner_secret_and_the_bridge_proof() {
+        let sent = head(&[("Accept", "application/json")]);
+        assert!(sent.contains("X-OpenBook-Local: s3cret\r\n"));
+        assert!(sent.contains(&format!("X-OpenBook-Host: {}\r\n", host_bridge_proof("s3cret"))));
+    }
+
+    #[test]
+    fn a_relayed_request_carries_the_proof_and_nothing_of_the_secret() {
+        let sent = head(&[("x-openbook-forwarded", "1")]);
+        assert!(sent.contains("X-OpenBook-Host: "));
+        assert!(!sent.to_ascii_lowercase().contains("x-openbook-local"));
+        assert!(!sent.contains("s3cret"));
+    }
+
+    #[test]
+    fn a_callers_own_copies_of_either_header_are_dropped() {
+        let sent = head(&[
+            ("X-OpenBook-Forwarded", "1"),
+            ("X-OpenBook-Host", "guess"),
+            ("x-openbook-local", "guess"),
+        ]);
+        assert!(!sent.contains("guess"));
+        assert_eq!(sent.matches("X-OpenBook-Host").count(), 1);
+    }
+
+    #[test]
+    fn a_request_is_one_request() {
+        let sent = request_head("POST", "/api/pages?q=a%20b", "close", &owned(&[("If-Match", "\"é\"")]), 7, "s3cret").unwrap();
+        assert!(sent.starts_with("POST /api/pages?q=a%20b HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"));
+        assert!(sent.ends_with("Content-Length: 7\r\n\r\n"));
+        assert_eq!(sent.matches("\r\n\r\n").count(), 1);
+    }
+
+    #[test]
+    fn what_could_end_a_line_early_is_refused() {
+        let build = |method: &str, path: &str, headers: &[(&str, &str)]| {
+            request_head(method, path, "close", &owned(headers), 0, "s3cret")
+        };
+        for path in [
+            "/api/pages HTTP/1.1\r\nHost: localhost\r\nContent-Length: 400\r\n\r\n",
+            "/api/pages HTTP/1.1",
+            "/api/\npages",
+            "/api/\rpages",
+            "/api/\tpages",
+            "/api/\0pages",
+            "/api/\u{85}pages",
+            "api/pages",
+            "",
+        ] {
+            assert!(build("GET", path, &[]).is_err(), "{path:?}");
+        }
+        for method in ["", "GET ", "GET /x HTTP/1.1\r\n", "GE\tT", "GET\0"] {
+            assert!(build(method, "/api/pages", &[]).is_err(), "{method:?}");
+        }
+        for header in [
+            ("X-A\r\nX-B", "1"),
+            ("X-A: 1\r\nX-B", "1"),
+            ("x-openbook-forwarded ", "1"),
+            ("", "1"),
+            ("X-A", "1\r\nX-B: 2"),
+            ("X-A", "1\n"),
+            ("X-A", "1\0"),
+        ] {
+            assert!(build("GET", "/api/pages", &[header]).is_err(), "{header:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_dialled_without_a_key() {
+        let dialled = Cell::new(false);
+        let result = with_current_key(
+            || None::<u8>,
+            || {
+                dialled.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.is_err() && !dialled.get());
+    }
+
+    #[test]
+    fn a_connection_made_across_a_restart_is_dropped() {
+        let across = |keys: Vec<Option<u8>>| {
+            let keys = RefCell::new(keys.into_iter());
+            with_current_key(|| keys.borrow_mut().next().unwrap(), || Ok(()))
+        };
+        assert!(across(vec![Some(1), Some(2)]).is_err());
+        assert!(across(vec![Some(1), None]).is_err());
+        assert_eq!(across(vec![Some(1), Some(1)]).unwrap().0, 1);
     }
 }

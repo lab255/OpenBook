@@ -2985,6 +2985,9 @@ export const en = {
     dead: 'The local service stopped',
     respawning: 'The local service is restarting (attempt {attempts})',
     notReady: 'The local service started but is not responding',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {portTaken: string} : {
+      portTaken: 'Another program is using port {port}, which OpenBook needs. Quit that program, then click “Restart”.',
+    }),
     exitCode: 'Exit code {code}',
     restart: 'Restart',
     restarting: 'Restarting…',
