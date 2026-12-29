@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Full verify (including server tests)
+    name: Full verify (without server tests)
     # Pinned: Playwright 1.60 can't install on ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -37,14 +37,46 @@ jobs:
           cache: "pnpm"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # Together with the server job below, the same checks as `pnpm run verify`.
+      - name: Checks
+        run: pnpm run verify:checks
+      - name: Tests outside the server package
+        run: pnpm -r --filter '!@book.dev/server' --if-present run test
+      - name: Command-line and motion end-to-end tests
+        run: pnpm run test:e2e && pnpm run test:e2e:motion
+
+  # On their own, so that a failure in another package can't keep them from running.
+  # Many of these files run nowhere else.
+  server:
+    name: Server tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Main/head differential checks read the pinned main source.
+      - name: Fetch pinned revision comparison baselines
+        run: git fetch origin a99c1acbf0a8d1f6a4031e47410494e11d35c210 f57ee2ac6f4b8a031fc3096b551899e112649923
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
       # Server vitest uses embedded PGlite; no Postgres service is needed.
-      - name: Verify
-        run: pnpm run verify
+      - name: Build libraries
+        run: pnpm run build:libs
+      - name: Server tests
+        run: pnpm --filter @book.dev/server run test
 
   report:
     name: Track nightly verify failures
-    needs: [verify]
-    if: always() && (needs.verify.result == 'failure' || needs.verify.result == 'success')
+    needs: [verify, server]
+    # Also after a cancelled or timed-out night: nothing was verified then either.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -55,6 +87,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERIFY_RESULT: ${{ needs.verify.result }}
+          SERVER_RESULT: ${{ needs.server.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
@@ -64,14 +97,18 @@ jobs:
           matches=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
             --jq '.[] | select(.pull_request == null and .title == "Nightly verify failing") | .number')
           issue=${matches%%$'\n'*}
-          if [[ "$VERIFY_RESULT" == failure ]]; then
-            printf 'Full verify failed: %s\n' "$RUN_URL" > "$RUNNER_TEMP/nightly-verify-issue.md"
+          if [[ "$VERIFY_RESULT" != success || "$SERVER_RESULT" != success ]]; then
+            printf 'Not everything passed: %s\n\n- Full verify: %s\n- Server tests: %s\n' \
+              "$RUN_URL" "$VERIFY_RESULT" "$SERVER_RESULT" > "$RUNNER_TEMP/nightly-verify-issue.md"
             if [[ -z "$issue" ]]; then
               issue_url=$(gh issue create --title "$title" --body-file "$RUNNER_TEMP/nightly-verify-issue.md")
               issue=${issue_url##*/}
             else
               gh issue comment "$issue" --body-file "$RUNNER_TEMP/nightly-verify-issue.md"
             fi
+            # The assignee is told about every comment, so a red night is noticed.
+            gh api -X POST "repos/$GH_REPO/issues/$issue/assignees" -f 'assignees[]=eliotlim' --silent \
+              || echo "::warning::could not assign the issue (non-fatal)"
             issue_id=$(gh api "repos/$GH_REPO/issues/$issue" --jq .node_id)
             pinned=$(gh api graphql -f id="$issue_id" \
               -f query='query($id: ID!) { node(id: $id) { ... on Issue { isPinned } } }' --jq .data.node.isPinned)
@@ -80,7 +117,7 @@ jobs:
                 -f query='mutation($id: ID!) { pinIssue(input: {issueId: $id}) { issue { id } } }' || echo "::warning::pinIssue failed (non-fatal)"
             fi
           elif [[ -n "$issue" ]]; then
-            printf 'Full verify recovered: %s\n' "$RUN_URL" > "$RUNNER_TEMP/nightly-verify-issue.md"
+            printf 'Everything passed again: %s\n' "$RUN_URL" > "$RUNNER_TEMP/nightly-verify-issue.md"
             gh issue comment "$issue" --body-file "$RUNNER_TEMP/nightly-verify-issue.md"
             issue_id=$(gh api "repos/$GH_REPO/issues/$issue" --jq .node_id)
             pinned=$(gh api graphql -f id="$issue_id" \

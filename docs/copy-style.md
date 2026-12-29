@@ -33,7 +33,7 @@ Shorter, never weaker. A caveat must keep saying what is exposed, what stays pri
 
 1. `agentEdits.modeHint`
    - Before: "Suggest keeps a human in the loop — every agent change waits as a suggestion for you to accept or reject. Direct lets MCP clients and the built-in AI edit pages immediately, with no suggestion step; the edits are attributed in the page's history."
-   - After: "Suggest holds every agent change as a suggestion for you to accept or reject. Direct lets agents edit pages immediately — every edit is still attributed in the page's history."
+   - After: "Suggest holds every change to an existing page as a suggestion for you to accept or reject. Direct lets agents edit pages immediately — every edit is still attributed in the page's history."
 
 2. `share.unclaimedNotice`
    - Before: "Sharing takes effect once you claim this library. Until then, anyone who can reach it can view and edit — these settings are saved but not yet enforced."

@@ -3906,9 +3906,22 @@ export class PageStore {
    * Create a database owned by an existing host page (1:1). The host page keeps
    * its own content; this only records the database definition and links it.
    */
-  async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
+  async createDatabase(input: DatabaseInput, author?: Principal): Promise<StoredDatabase> {
     const id = input.id ?? randomUUID();
     return this.pageWriteTx(async (tx) => {
+      if (input.newPage) {
+        // The lock upsertPageTx takes for a page that isn't there yet, taken before looking.
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [input.pageId]);
+        const there = await tx.query('SELECT 1 FROM pages WHERE id = $1', [input.pageId]);
+        if (there.length > 0) {
+          await this.assertPageLiveTx(tx, input.pageId);
+          const hosted = await new PageStore(tx).getDatabaseByPage(input.pageId);
+          if (hosted) return hosted;
+          throw new HTTPException(409, {message: 'that page exists and hosts no database'});
+        }
+        const {name, parentId} = input.newPage;
+        await this.upsertPageTx(tx, input.pageId, {id: input.pageId, name, data: emptyPageSnapshot(), ...(parentId ? {parentId} : {})}, author);
+      }
       await this.assertPageLiveTx(tx, input.pageId);
       const rows = await tx.query<DatabaseRowRecord>(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)
@@ -4194,9 +4207,10 @@ export class PageStore {
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
     const data = stampSnapshotAuthors(null, stamped, verifiedSubject(author));
+    const visibility: PageVisibility = input.restrictIfPublic && (await this.reachesNonMembersTx(tx, databaseId)) ? 'restricted' : 'inherit';
     const rows = await tx.query<PageRow>(
-      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, position, updated_at)
-       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb,
+      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, visibility, position, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb, $7,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE database_id = $4), now())
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
       [
@@ -4206,9 +4220,18 @@ export class PageStore {
         databaseId,
         JSON.stringify(input.properties ?? {}),
         input.parentId ?? null,
+        visibility,
       ],
     );
-    return pageFromRow(rows[0]);
+    return visibility === 'restricted' ? {...pageFromRow(rows[0]), restricted: true} : pageFromRow(rows[0]);
+  }
+
+  /** Whether a row that inherits its visibility could be read by people who are not members. */
+  private async reachesNonMembersTx(tx: Db, databaseId: string): Promise<boolean> {
+    const [host] = await tx.query<{visibility: PageVisibility}>(
+      'SELECT p.visibility FROM databases d JOIN pages p ON p.id = d.page_id WHERE d.id = $1', [databaseId]);
+    const scope = host && host.visibility !== 'inherit' ? host.visibility : (await new PageStore(tx).getInstanceConfig()).defaultVisibility;
+    return scope === 'public' || scope === 'authenticated';
   }
 
   /**
@@ -4406,6 +4429,17 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
+    // Text would be read back as the object it spells, past every check made on it here.
+    if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
+      throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
+    }
+    // Accepting this one changes who can see a page, so its card must say exactly that.
+    // Nothing of it is left to whoever proposes it, and a token goes by its own name.
+    if (input.payload?.applyKind === 'show_row') {
+      input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row',
+        ...(author?.verifiedVia === 'pat' ? {authorKind: 'ai', authorName: author.name ?? 'Agent token'} : {})};
+    }
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();

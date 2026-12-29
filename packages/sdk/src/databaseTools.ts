@@ -1,4 +1,5 @@
 import type {
+  DatabaseInput,
   DatabaseProperty,
   DatabasePropertyType,
   DatabaseRow,
@@ -33,7 +34,7 @@ export class DatabaseToolError extends Error {
 export interface DatabaseToolStore {
   getPageDatabase(pageId: string): Promise<StoredDatabase | null>;
   listRows(databaseId: string): Promise<DatabaseRow[]>;
-  createDatabase(input: {pageId: string; name: string | null; schema: DatabaseSchema}): Promise<StoredDatabase>;
+  createDatabase(input: {pageId: string; name: string | null; schema: DatabaseSchema; newPage?: DatabaseInput['newPage']}): Promise<StoredDatabase>;
   updateDatabase(id: string, patch: {name?: string | null; schema?: DatabaseSchema}): Promise<StoredDatabase | null>;
   updateRow(databaseId: string, rowId: string, patch: {name?: string | null; properties?: Record<string, unknown>}): Promise<DatabaseRow | null>;
   deletePage(rowId: string): Promise<boolean>;
@@ -129,7 +130,7 @@ export async function describeDatabaseTool(store: DatabaseToolStore, pageId: str
 
 export async function createDatabaseTool(
   store: DatabaseToolStore,
-  input: {pageId: string; title: string; properties?: Array<Record<string, unknown>>},
+  input: {pageId: string; title: string; properties?: Array<Record<string, unknown>>; newPage?: DatabaseInput['newPage']},
 ): Promise<StoredDatabase> {
   const title = input.title.trim();
   if (!title) throw new DatabaseToolError('invalid_input', 'A title is required.');
@@ -137,7 +138,7 @@ export async function createDatabaseTool(
     properties: (input.properties ?? []).map(buildDatabaseToolProperty),
     views: [{id: id('v'), name: 'Table', type: 'table', filters: [], sorts: []}],
   };
-  return store.createDatabase({pageId: input.pageId, name: title, schema});
+  return store.createDatabase({pageId: input.pageId, name: title, schema, ...(input.newPage ? {newPage: input.newPage} : {})});
 }
 
 // Both MCP and the built-in agent write from this exact tool read.

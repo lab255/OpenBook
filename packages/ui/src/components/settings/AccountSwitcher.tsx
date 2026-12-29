@@ -4,6 +4,7 @@ import {CheckIcon} from '@radix-ui/react-icons';
 import {Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {SettingsSection} from '@/components/settings/primitives';
+import SignInWaiting from '@/components/settings/SignInWaiting';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
 import {cn} from '@/lib/utils';
 import {useAccount, useConfirm, usePlatformCapabilities, useTranslation, type AccountStatus, type ConnectedAccount} from '@/providers';
@@ -33,6 +34,7 @@ export default function AccountSwitcher() {
     addAccount,
     removeAccount,
     signOut,
+    signInPending,
     syncNow,
   } = useAccount();
   const platform = usePlatformCapabilities();
@@ -59,6 +61,7 @@ export default function AccountSwitcher() {
 
   const lastSynced = lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : t('account.signin.never');
   const multiple = accounts.length > 1;
+  const activeNeedsSignIn = accounts.find((account) => account.id === activeAccountId)?.needsSignIn === true;
   const activeIdentityOnly = accounts.find((account) => account.id === activeAccountId)?.identityOnly === true;
 
   return (
@@ -99,7 +102,7 @@ export default function AccountSwitcher() {
                       {acc.identityOnly ? t('account.switcher.openBookIdentity') : accountHost(acc.accountUrl)}
                     </span>
                   </span>
-                  <StatusPill active={active} status={acc.status} />
+                  <StatusPill active={active} status={acc.needsSignIn ? 'error' : acc.status} />
                   {active && <CheckIcon className="h-4 w-4 shrink-0 text-brand" />}
                 </button>
                 {/* Only dormant rows get a trash: the active account is forgotten
@@ -119,11 +122,14 @@ export default function AccountSwitcher() {
             );
           })}
         </ul>
-        <Button variant="outline" size="sm" className="self-start" onClick={addAccount}>
-          <PlusIcon className="h-4 w-4" />
-          {t('account.switcher.addAnother')}
-        </Button>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {signInPending ? <SignInWaiting /> : (
+          <Button variant="outline" size="sm" className="self-start" onClick={addAccount}>
+            <PlusIcon className="h-4 w-4" />
+            {t('account.switcher.addAnother')}
+          </Button>
+        )}
+        {/* A refused account already has its own box above this list. */}
+        {error && !(activeNeedsSignIn && error === t('account.error.rejectedReauth')) && <p className="text-sm text-destructive">{error}</p>}
       </SettingsSection>
 
       <SettingsSection title={t('account.switcher.activeAccount')}>
@@ -141,7 +147,7 @@ export default function AccountSwitcher() {
           <div className="mt-1 flex flex-wrap gap-2">
             {!activeIdentityOnly && (
               <>
-                <Button variant="outline" size="sm" onClick={syncNow} disabled={status === 'syncing'}>
+                <Button variant="outline" size="sm" onClick={syncNow} disabled={status === 'syncing' || activeNeedsSignIn}>
                   <ArrowPathIcon className="h-4 w-4" />
                   {t('account.signin.syncNow')}
                 </Button>
@@ -193,11 +199,11 @@ function AccountMonogram({seed}: {seed: string}) {
  * The right-aligned status chip. The ACTIVE account reflects its live sync
  * status (syncing / needs attention / active); every other account is dormant
  * and reads as "Signed in" — it isn't talking to the server, so it never shows a
- * spinner or an error of its own.
+ * spinner. One whose sign-in was refused says so either way.
  */
 function StatusPill({active, status}: {active: boolean; status: AccountStatus}) {
   const {t} = useTranslation();
-  if (!active) {
+  if (!active && status !== 'error') {
     return (
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40" />

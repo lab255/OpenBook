@@ -743,6 +743,12 @@ export interface DatabaseInput {
   pageId: string;
   name?: string | null;
   schema?: DatabaseSchema;
+  /**
+   * Make the host page `pageId` in the same step: both exist afterwards, or neither.
+   * When that page is there already, nothing is written and the database it hosts is
+   * returned, so the same call can safely be made twice.
+   */
+  newPage?: {name: string | null; parentId?: string | null};
 }
 
 /** Payload for editing a database's name and/or schema in place. */
@@ -781,6 +787,12 @@ export interface RowInput {
   data?: PageSnapshot;
   /** Nest the new row under this row as a sub-item (same database). */
   parentId?: string | null;
+  /**
+   * A row follows the visibility of its database. When that reaches people who are not
+   * members of the library, keep this row restricted instead, until someone shows it.
+   * For what an agent adds where its changes are reviewed.
+   */
+  restrictIfPublic?: boolean;
 }
 
 /**

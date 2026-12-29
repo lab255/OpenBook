@@ -65,7 +65,7 @@ const MAX_EXTERNAL_TOOLS = 40;
 /** External tool descriptions are clipped to this many chars in the catalogue. */
 const DESC_CLIP = 300;
 /** External tool RESULTS are clipped to this many chars before the model sees them. */
-const RESULT_CLIP = 4_000;
+export const RESULT_CLIP = 4_000;
 export const DEFAULT_AUTH_ENV_VAR = 'MCP_AUTH_TOKEN';
 
 /**
@@ -113,6 +113,7 @@ function untrustedEnvelope(label: string, text: string): string {
     '<<<',
     clip(text, RESULT_CLIP),
     '>>>',
+    ...(text.length > RESULT_CLIP ? [`[Cut here: the first ${RESULT_CLIP} of ${text.length} characters.]`] : []),
   ].join('\n');
 }
 
