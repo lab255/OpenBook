@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -2996,6 +2996,7 @@ export class PageStore {
           base=(data.blockdoc as {update:string}).update;
         }
         // Missing JSON blocks heals to an empty base, as on ordinary writes.
+        if (base && bringsOtherConversion(Buffer.from(base,'base64'), update)) return 'stale' as const;
         if (base) Y.applyUpdate(doc,Buffer.from(base,'base64'));
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;
@@ -5061,6 +5062,26 @@ export class PageStore {
     );
     if (rows.length === 0) return null;
     return {tokenCiphertext: rows[0].token_ciphertext, tokenIv: rows[0].token_iv};
+  }
+
+  /** Store a refresh token in place of the one a renewal took: the next one, or the same
+   * again when the renewal didn't happen. One stored meanwhile, by a new sign-in, stays,
+   * and the answer is false. */
+  async replaceTakenAbleOidcRefreshToken(input: {
+    issuer: string;
+    subject: string;
+    tokenCiphertext: string;
+    tokenIv: string;
+    assertionJti: string;
+  }): Promise<boolean> {
+    const rows = await this.db.query(
+      `INSERT INTO able_oidc_refresh_tokens (issuer, subject, token_ciphertext, token_iv, assertion_jti)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (issuer, subject) DO NOTHING
+       RETURNING 1 AS stored`,
+      [input.issuer, input.subject, input.tokenCiphertext, input.tokenIv, input.assertionJti],
+    );
+    return rows.length > 0;
   }
 
   /** Remove any upstream refresh credential for a signed-out able subject. */
