@@ -2821,8 +2821,9 @@ export const de: PartialMessages = {
     accessEdit: 'Alle können bearbeiten',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       accessComment: 'Alle können ansehen und kommentieren',
-      commentsToo: 'Besucher können publizierte Seiten auch kommentieren.',
-      stopComments: 'Kommentare von Besuchern ausschalten',
+      commentsToo: 'Besucher können publizierte Seiten ohne Anmeldung kommentieren.',
+      stopComments: 'Kommentare ohne Anmeldung ausschalten',
+      commentsStopped: 'Zum Kommentieren ist jetzt eine Anmeldung nötig.',
     }),
     accessPrivateHint: 'Besucher können nichts öffnen — diese Bibliothek ist nur für Mitglieder.',
     accessPublishedHint:

@@ -273,11 +273,12 @@ describe('SharingSection (guest access)', () => {
     const base = client.getInstanceInfo!;
     wrap({...client, getInstanceInfo: async () => ({...(await base()), guestAccess, defaultVisibility})});
     expect((await screen.findByRole('combobox')).textContent).toBe('Only published pages');
-    screen.getByText('Visitors can also comment on published pages.');
-    fireEvent.click(screen.getByRole('button', {name: 'Turn off visitor comments'}));
-    await waitFor(() => expect(screen.queryByText('Visitors can also comment on published pages.')).toBeNull());
-    // One write, and never through a wider setting.
-    expect(setInstancePolicy.mock.calls).toEqual([[{defaultVisibility, guestAccess: 'read'}]]);
+    screen.getByText('Visitors can comment on published pages without signing in.');
+    fireEvent.click(screen.getByRole('button', {name: 'Turn off comments without sign-in'}));
+    await waitFor(() => expect(screen.queryByText('Visitors can comment on published pages without signing in.')).toBeNull());
+    // One write, which leaves alone who may read.
+    expect(setInstancePolicy.mock.calls).toEqual([[{guestAccess: 'read'}]]);
+    expect(screen.getByRole('status').textContent).toBe('Commenting now needs a sign-in.');
     expect(document.activeElement).toBe(screen.getByRole('combobox'));
   });
 
@@ -285,8 +286,8 @@ describe('SharingSection (guest access)', () => {
     const client = bootstrapClaimed(vi.fn() as unknown as DataClient['setInstancePolicy']);
     const base = client.getInstanceInfo!;
     wrap({...client, getInstanceInfo: async () => ({...(await base()), guestAccess: 'write', you: guestPrincipal(), youRole: null})});
-    await screen.findByText('Visitors can also comment on published pages.');
-    expect(screen.queryByRole('button', {name: 'Turn off visitor comments'})).toBeNull();
+    await screen.findByText('Visitors can comment on published pages without signing in.');
+    expect(screen.queryByRole('button', {name: 'Turn off comments without sign-in'})).toBeNull();
   });
 });
 

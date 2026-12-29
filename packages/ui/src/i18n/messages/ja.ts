@@ -2820,8 +2820,9 @@ export const ja: PartialMessages = {
     accessEdit: '誰でも編集できる',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       accessComment: '誰でも閲覧・コメントできる',
-      commentsToo: '訪問者は公開ページにコメントすることもできます。',
-      stopComments: '訪問者のコメントをオフにする',
+      commentsToo: '訪問者はサインインせずに公開ページにコメントできます。',
+      stopComments: 'サインインなしのコメントをオフにする',
+      commentsStopped: 'コメントするには、今後サインインが必要です。',
     }),
     accessPrivateHint: '訪問者は何も開けません — このライブラリはメンバー専用です。',
     accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__ ? '訪問者はあなたが公開したページだけを開けます。それ以外はすべて非公開のままです。' : '訪問者はあなたが明示的に公開したページだけを開けます。それ以外のページは、アクセス権のある人だけが開けます。',

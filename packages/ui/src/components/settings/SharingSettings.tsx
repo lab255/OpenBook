@@ -179,6 +179,7 @@ export function SharingSection() {
 
   const picker = useRef<HTMLButtonElement>(null);
   const toPicker = useRef(false);
+  const [stopped, setStopped] = useState(false);
 
   const refresh = useCallback(() => {
     client
@@ -223,6 +224,7 @@ export function SharingSection() {
       // fields, so `(members, read)` renders as its own `published` state instead
       // of masquerading as `view`. Every state is now reachable from every other.
       if (!info || state === accessStateFromConfig(info)) return;
+      setStopped(false);
       await save(accessStatePolicy(state));
     },
     [save, info],
@@ -301,8 +303,9 @@ export function SharingSection() {
                 onClick={() => {
                   if (busy) return;
                   toPicker.current = true;
-                  // Who may read stays as it is, also where this picker can't name it.
-                  void save({...accessStatePolicy('published'), defaultVisibility: info.defaultVisibility ?? 'members'});
+                  setStopped(true);
+                  // Who may read stays as it is, also where it was changed elsewhere in the meantime.
+                  void save({guestAccess: 'read'});
                 }}
               >
                 {t('sharing.stopComments')}
@@ -310,6 +313,10 @@ export function SharingSection() {
             )}
           </div>
         )}
+        {/* The picker reads the same as before, so this says what is different. */}
+        <div role="status">
+          {stopped && info.guestAccess === 'read' && <p className="mt-1.5 text-xs text-muted-foreground">{t('sharing.commentsStopped')}</p>}
+        </div>
       </SettingsField>
       {!isOwner && (
         <p id={OWNER_LOCKED_ID} className="text-xs text-muted-foreground">
