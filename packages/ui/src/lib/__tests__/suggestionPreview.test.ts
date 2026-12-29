@@ -173,6 +173,38 @@ describe('what a suggestion says it does', () => {
     expect(await listed(block, kind, payload)).toEqual(lines);
   });
 
+  it('says where what is added goes', async () => {
+    const where = async (kind: Kind, payload: Record<string, unknown>): Promise<string | undefined> => {
+      const preview = await look(library(), file(kind, payload));
+      return preview.state === 'ready' ? preview.where && bare(preview.where) : preview.state;
+    };
+    const blocks = [{type: 'heading', text: 'Summer', props: {level: 2}}, {type: 'paragraph', text: 'Rest'}];
+    expect(await where('append_blocks', {blocks})).toBe('At the end of the page');
+    expect(await where('insert_blocks', {afterId: 'list', blocks})).toBe('After “Prune”');
+    expect(await where('table_insert_row', {tableId: 'table', rowIndex: 1})).toBe('After “Month | Height”');
+    expect(await where('table_insert_row', {tableId: 'table', rowIndex: 0})).toBe('At the start of “Table”');
+    expect(await where('delete_block', {blockId: 'list'})).toBeUndefined();
+  });
+
+  it.each([
+    ['the only block', {id: 'b', type: 'paragraph', text: 'Only'}, 'delete_block', {blockId: 'b'}, ['- Only']],
+    ['the last row of the only table', {id: 'b', type: 'table', props: {'col:c1': 'a'}, children: [row('r1', 'a', [cell('c1', 'Month')])]}, 'table_delete_row', {tableId: 'b', rowIndex: 0, rowId: 'r1'}, ['- Table', '- Month']],
+  ] as Array<[string, NewBlock, Kind, Record<string, unknown>, string[]]>)('does not say that removing %s adds something', async (_name, block, kind, payload, lines) => {
+    const client = library();
+    const page = (await client.getPage('here'))!;
+    page.data = {...page.data, blockdoc: encodeSnapshot(createDoc([block]))};
+    const preview = await look(client, file(kind, payload));
+    if (preview.state !== 'ready') throw new Error(preview.state);
+    expect(preview.where).toBeUndefined();
+    expect(preview.lines.map(({sign, text}) => `${sign} ${text}`)).toEqual(lines);
+  });
+
+  it('tells of a table’s header only when that changes', async () => {
+    const table: NewBlock = {type: 'table', props: {header: true, 'col:c1': 'a'}, children: [row('r1', 'a', [cell('c1', 'Month')])]};
+    expect(await listed(table, 'delete_block', {blockId: 'b'})).toEqual(['- Table', '- Month']);
+    expect(await listed(table, 'set_block_props', props({header: false}))).toEqual(['- Table (header: true)', '+ Table (header: false)']);
+  });
+
   it('calls a page that is mentioned a page, by its own name', async () => {
     expect(await listed({type: 'paragraph', text: [{t: 'See '}, {t: 'Tools', a: {m: SHELF}}]}, 'delete_block', {blockId: 'b'})).toEqual(['- See Shelf (page)']);
     expect(await listed({type: 'paragraph', text: 'See'}, 'append_blocks', {blocks: [{type: 'paragraph', text: [{t: 'Tools', a: {m: SHELF}}]}]})).toEqual(['+ Shelf (page)']);

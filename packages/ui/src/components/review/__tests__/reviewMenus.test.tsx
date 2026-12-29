@@ -76,7 +76,6 @@ describe('review context menus', () => {
   it('says itself what accepting does when that lets others see a row', async () => {
     render(card({...suggestion, payload: {applyKind: 'show_row', summary: 'Fix a typo'}}));
     expect(await screen.findByText('Make this row visible to everyone who can see its database.')).toBeTruthy();
-    expect(screen.getByText('Page change')).toBeTruthy();
     expect(screen.queryByText(/old words|new words|Replace text/)).toBeNull();
   });
 
@@ -85,8 +84,7 @@ describe('review context menus', () => {
     expect(await screen.findByText('what it would really say')).toBeTruthy();
     expect(screen.getByText('what it says')).toBeTruthy();
     expect(screen.getByText(/Garden diary/)).toBeTruthy();
-    expect(screen.getByText('Replace text')).toBeTruthy();
-    expect(screen.queryByText(/old words|new words|Replace the words|Delete/)).toBeNull();
+    expect(screen.queryByText(/old words|new words|Replace|Delete/)).toBeNull();
   });
 
   it('can only reject one that is about another page', async () => {
@@ -97,6 +95,12 @@ describe('review context menus', () => {
     expect(screen.queryByText('Replace text')).toBeNull();
     fireEvent.click(screen.getByRole('button', {name: 'Reject'}));
     expect(onReject).toHaveBeenCalled();
+  });
+
+  it('is dismissed, not rejected, when nothing is left to change', async () => {
+    render(card({...suggestion, payload: {...suggestion.payload, blockId: 'gone'}}));
+    expect(await screen.findByRole('button', {name: 'Dismiss'})).toBeTruthy();
+    expect(screen.queryByRole('button', {name: /Accept|Reject/})).toBeNull();
   });
 
   it('says whose words are left once it is settled', () => {

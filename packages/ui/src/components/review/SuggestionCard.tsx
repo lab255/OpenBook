@@ -54,8 +54,8 @@ export function SuggestionCard({
   const Chevron = showThread ? ChevronDown : ChevronRight;
   const card = useRef<HTMLDivElement>(null);
   const {preview, retry, stillSo} = useSuggestionPreview(s, card);
-  // What kind it says it is means nothing for one that isn't about this page.
-  const label = open && preview.state === 'elsewhere' ? null : suggestionLabel(s);
+  // While it is open, the card has a whole sentence for this.
+  const label = open ? null : suggestionLabel(s);
   const [checking, setChecking] = useState(false);
   const [changed, setChanged] = useState(false);
   // Nobody accepts what the card can't say yet, and there is no accepting what can't be done.
@@ -118,7 +118,7 @@ export function SuggestionCard({
               )}
               <Button size="sm" variant="outline" className={TOUCH_HEIGHT} data-suggestion-reject disabled={busy} onClick={() => void onReject(s)}>
                 <X className="size-3.5" />
-                {t('review.reject')}
+                {t(preview.state === 'nothing' ? 'review.dismiss' : 'review.reject')}
               </Button>
             </div>
           )}
@@ -160,7 +160,7 @@ export function SuggestionCard({
               onSelect={() => void onReject(s)}
             >
               <X className="mr-2 h-4 w-4" />
-              {t('menu.rejectSuggestion')}
+              {t(preview.state === 'nothing' ? 'review.dismissSuggestion' : 'menu.rejectSuggestion')}
             </ContextMenuItem>
             <ContextMenuSeparator />
           </>

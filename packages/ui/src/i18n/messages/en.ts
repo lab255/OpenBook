@@ -122,6 +122,12 @@ export const en = {
     removesOption: string;
     renamesOption: string;
     optionColor: string;
+    dismiss: string;
+    dismissSuggestion: string;
+    addedAfter: string;
+    addedFirst: string;
+    addedLast: string;
+    addedIn: string;
     changedSince: string;
   }} : {
     review: {
@@ -187,6 +193,12 @@ export const en = {
       removesOption: 'Removes the option {option}',
       renamesOption: 'The option {from} becomes {to}',
       optionColor: 'Colour of {option}',
+      dismiss: 'Dismiss',
+      dismissSuggestion: 'Dismiss suggestion',
+      addedAfter: 'After “{previous}”',
+      addedFirst: 'At the start of the page',
+      addedLast: 'At the end of the page',
+      addedIn: 'At the start of “{container}”',
       changedSince: 'This has changed since you last looked. Check it, then accept.',
     },
   }),

@@ -58,6 +58,7 @@ export function SuggestionChange({preview, onRetry}: {preview: PreviewState; onR
           <span className="min-w-0 flex-1">{preview.what}</span>
         </p>
         {preview.state === 'nothing' && <p className="text-xs text-muted-foreground">{t('review.noChange')}</p>}
+        {preview.state === 'ready' && preview.where && <p className="break-words text-xs text-muted-foreground" data-suggestion-where>{preview.where}</p>}
         {preview.state === 'ready' && preview.lines.length > 0 && <Lines lines={preview.lines} />}
       </>
     );

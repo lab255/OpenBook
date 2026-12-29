@@ -30,8 +30,8 @@ export interface ChangeLine {
 }
 
 export type SuggestionPreview =
-  /** What it does, and to what. `loses`: something goes to the trash. */
-  | {state: 'ready'; what: string; lines: ChangeLine[]; loses?: boolean}
+  /** What it does, and to what. `where`: the place of what is added. `loses`: something goes to the trash. */
+  | {state: 'ready'; what: string; where?: string; lines: ChangeLine[]; loses?: boolean}
   /** What it names isn't on this page. */
   | {state: 'elsewhere'}
   /** What it was meant for is gone, has changed since, or is that way already. */
@@ -90,6 +90,9 @@ const NAMES: Partial<Record<string, TKey>> = {
 /** The settings a block's name already tells. */
 const TOLD: Partial<Record<string, string[]>> = {heading: ['level'], list: ['kind']};
 
+/** The settings nobody misses, unless they are what changes. */
+const USUAL: Partial<Record<string, Record<string, unknown>>> = {table: {header: true}};
+
 function blockName(block: BlockJSON, t: Translate): string {
   if (block.type === 'heading') {
     const level = Number(block.props?.level ?? 1);
@@ -136,7 +139,7 @@ function documentLines(blocks: BlockJSON[], t: Translate, mentioned: Mentioned):
     const named = block.type === 'paragraph' || row ? text : [blockName(block, t), text].filter(Boolean).join(': ');
     const words = [...(text || blockName(block, t))];
     const say = (keys: string[]): string => {
-      const told = [...new Set([...Object.keys(settings).filter((key) => !blank(settings[key]) && !TOLD[block.type]?.includes(key)), ...keys])]
+      const told = [...new Set([...Object.keys(settings).filter((key) => !blank(settings[key]) && !TOLD[block.type]?.includes(key) && settings[key] !== USUAL[block.type]?.[key]), ...keys])]
         .map((key) => `${setting(key)}: ${raw(settings[key])}`).join(', ');
       return [named || (told ? '' : EMPTY), told && `(${told})`].filter(Boolean).join(' ');
     };
@@ -180,6 +183,10 @@ function movedWithin(before: string[], after: string[], meant: unknown): string[
   return before.slice(start, end + 1);
 }
 
+/** An emptied page gets an empty paragraph, which nobody proposed. */
+const isFiller = (old: Line[], now: Line[]): boolean =>
+  now.length === 1 && now[0].text === EMPTY && old.length > 0 && !old.some(({id}) => id === now[0].id);
+
 /** Everything that differs between two states of a page. */
 function documentChanges(old: Line[], now: Line[], t: Translate, meant?: unknown): ChangeLine[] {
   const oldById = new Map(old.map((line) => [line.id, line]));
@@ -218,10 +225,28 @@ function documentChanges(old: Line[], now: Line[], t: Translate, meant?: unknown
       : container ? t('review.placeIn', {block: line.name, container: container.name}) : t('review.placeFirst', {block: line.name});
   };
   for (const id of moved) changes.push({sign: '-', text: place(old, oldById, id)}, {sign: '+', text: place(now, nowById, id)});
-  // An emptied page gets an empty paragraph, which nobody proposed.
-  const filler = removed.length > 0 && now.length === 1;
-  for (const line of now) if (!oldById.has(line.id) && !(filler && line.text === EMPTY)) changes.push({sign: '+', text: line.text});
+  if (!isFiller(old, now)) for (const line of now) if (!oldById.has(line.id)) changes.push({sign: '+', text: line.text});
   return changes;
+}
+
+/** Where the things are that have been added, if they are all in one place. */
+function addedWhere(old: Line[], now: Line[], t: Translate): string | undefined {
+  if (isFiller(old, now)) return undefined;
+  const known = new Set(old.map(({id}) => id));
+  const places: string[] = [];
+  for (const parent of new Set(now.map((line) => line.parent))) {
+    if (parent !== null && !known.has(parent)) continue;
+    const beside = now.filter((line) => line.parent === parent);
+    beside.forEach((line, i) => {
+      const previous = beside[i - 1];
+      if (known.has(line.id) || (previous && !known.has(previous.id))) return;
+      const container = parent === null ? undefined : now.find(({id}) => id === parent);
+      if (!container && beside.slice(i).every(({id}) => !known.has(id))) places.push(t('review.addedLast'));
+      else if (previous) places.push(t('review.addedAfter', {previous: shownName(previous.name)}));
+      else places.push(container ? t('review.addedIn', {container: shownName(container.name)}) : t('review.addedFirst'));
+    });
+  }
+  return places.length === 1 ? places[0] : undefined;
 }
 
 /** The pages that a document mentions, by their names now. */
@@ -484,6 +509,9 @@ export async function previewSuggestion({client, before}: PreviewRound, s: Store
     Y.applyUpdate(doc, update);
     try { applyProposalToDoc(doc, p); } catch { return {state: 'nothing', what}; }
     const after = docToJSON(doc);
-    return outcome(what, documentChanges(lines, documentLines(after, t, await mentionedIn(after, client)), t, payload.rowId ?? payload.blockId));
+    const now = documentLines(after, t, await mentionedIn(after, client));
+    const preview = outcome(what, documentChanges(lines, now, t, payload.rowId ?? payload.blockId));
+    const where = addedWhere(lines, now, t);
+    return preview.state === 'ready' && where ? {...preview, where} : preview;
   } finally { doc.destroy(); }
 }
