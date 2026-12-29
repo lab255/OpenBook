@@ -2466,17 +2466,17 @@ export const zh: PartialMessages = {
   account: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
+        again: '重新登录',
+        againBody: '重新登录之前，OpenBook 无法使用 {name}。此设备上没有删除任何内容。',
         title: '重新连接账户',
         body: '登录已过期且无法刷新，可能无法加载已连接服务器上的页面。请重新连接账户以恢复访问。',
         reconnect: '重新连接',
-        againBody: '重新登录之前，OpenBook 无法使用 {name}。此设备上没有删除任何内容。',
-        again: '重新登录',
       },
     }),
     signin: {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-        cancel: '取消',
         openAgain: '再次打开浏览器',
+        cancel: '取消',
         connectedAs: '此设备',
         lastSynced: '上次同步',
         never: '尚未同步',
@@ -2524,7 +2524,7 @@ export const zh: PartialMessages = {
     error: {
       rejected: '此次登录被拒绝。请重试。',
       rejectedReauth: '此次登录被拒绝。请重新登录。',
-      timedOut: '登录用时过长，OpenBook 已停止等待。没有任何更改。',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {timedOut: '登录用时过长，OpenBook 已停止等待。没有任何更改。', unreachableNow: '目前无法连接此账户。OpenBook 会继续尝试。'}),
       unreachable: '无法连接 account.book.pub。请检查你的网络连接。',
       syncFailed: '同步失败——将在下次更改时重试。',
       invalidCode: '这看起来不是有效的代码。请粘贴浏览器中的代码（或完整的 openbook:// 链接）。',

@@ -228,6 +228,12 @@ interface StoredIndexRow {
   identityOnly?: boolean;
   /** See {@link ConnectedAccount.needsSignIn}. Kept so a restart still shows it. */
   needsSignIn?: boolean;
+  /** Which libraries the account's list on the server had when the account was
+   *  refused while in use. Whatever is here beside them was added since. */
+  sentLibraryIds?: string[];
+  /** Libraries added while the account was refused, kept from the moment another
+   *  account's list took their place here. */
+  unsentLibraries?: Library[];
 }
 
 /** Identity facts decoded from a freshly minted JWS (for labelling/dedup). */
@@ -237,6 +243,21 @@ interface Persona {
   name: string | null;
   /** The audience the issuer actually scoped the minted token to (OB-202), or null. */
   aud: string | null;
+}
+
+/** Whom an account-service identity names, or null when it can't be read. */
+function personaOf(identity: string): Persona | null {
+  const decoded = decodeIdentity(identity);
+  if (!decoded) return null;
+  return {
+    subject: `${decoded.claims.iss}#${decoded.claims.sub}`,
+    email: decoded.claims.email ? decoded.claims.email.toLowerCase() : null,
+    name: decoded.claims.name ?? null,
+    // The aud the issuer ACTUALLY bound the token to (it only honours `aud`
+    // when it runs an allowlist) — the forwarding bind requires the audience
+    // only on a genuinely host-scoped token (OB-202).
+    aud: decoded.claims.aud ?? null,
+  };
 }
 
 function bridgedIdentity(token: string): {persona: Persona; issuer: string; expiresAt: number} | null {
@@ -417,6 +438,8 @@ function localStorageSecretStore(): AccountSecretStore {
 // deep link that arrives with no sign-in in flight is rejected.
 const PENDING_KEY = 'openbook.account.pending';
 const PENDING_TTL_MS = 10 * 60 * 1000;
+/** Longer than another window needs to store the able key it is renewing. */
+const ABLE_RENEWAL_WAIT_MS = 3_000;
 
 /** A sign-in we started: its CSRF nonce, and when. */
 interface PendingSignIn {
@@ -499,6 +522,11 @@ function readIncomingLibraries(settings: Record<string, unknown>): Library[] | n
 /** Build the outgoing blob, dual-writing the library list under both wire keys. */
 function makeSyncBlob(preferences: Preferences, libraries: Library[]): SyncBlob {
   return {preferences, libraries, workspaces: libraries};
+}
+
+/** The ids of the libraries in a serialized {@link SyncBlob}. */
+function sentIds(blob: string | null): string[] | null {
+  return blob === null ? null : (JSON.parse(blob) as SyncBlob).libraries.map((lib) => lib.id);
 }
 
 /**
@@ -678,7 +706,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  treated as empty and the local blob is never pushed. Returns the server
    *  timestamp. Throws `AccountError(401)` on a rejected token. */
   const reconcileSettings = useCallback(
-    async (tok: string, seedFromLocal: boolean): Promise<string | null> => {
+    async (tok: string, seedFromLocal: boolean, unsent: Library[] = []): Promise<string | null> => {
       const {settings, updatedAt} = await client.getSettings(tok); // 401 ⇒ AccountError
       // Remote is "empty" only when it carries neither preferences nor a library
       // list under EITHER wire key (`libraries` new / `workspaces` legacy, LIB-6).
@@ -709,8 +737,22 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // the raw server blob: adopt normalizes both sections, so the server JSON rarely
       // byte-matches the push's local serialization — a stale baseline fired one
       // redundant putSettings per activation (ER-9).
-      const adopted = adopt(settings);
+      const listed = readIncomingLibraries(settings) ?? [];
+      const missing = unsent.filter((lib, i) =>
+        ![...listed, ...unsent.slice(0, i)].some((other) => other.serverUrl === lib.serverUrl));
+      const adopted = adopt(missing.length > 0 ? {...settings, libraries: [...listed, ...missing]} : settings);
       lastSyncedBlob.current = JSON.stringify(adopted);
+      if (missing.length > 0) {
+        // The server's list wins, but it never had these: they were added here while
+        // it refused this account. Not sent now ⇒ sent with the next change.
+        try {
+          const sent = await client.putSettings(tok, adopted as unknown as Record<string, unknown>);
+          setSyncedLibraries(adopted.libraries);
+          return sent.updatedAt;
+        } catch {
+          lastSyncedBlob.current = null;
+        }
+      }
       // Surface the account's library list for signed-in discovery (LM-4).
       setSyncedLibraries(adopted.libraries);
       return updatedAt;
@@ -736,6 +778,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Epoch-ms expiry of the identity JWS currently handed to the data client, so a
   // failed refresh can tell "still valid, keep it" from "dead, stop presenting it".
   const identityExpiryRef = useRef<number | null>(null);
+  const rejectedRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
   const refreshIdentity = useCallback(
     async (tok: string): Promise<Persona | null> => {
       try {
@@ -777,17 +820,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Refresh a minute before expiry (but at least 30s out).
         const ms = Math.max(30_000, expiryMs - Date.now() - 60_000);
         identityTimer.current = setTimeout(() => void refreshRef.current(tok), ms);
-        const decoded = decodeIdentity(res.identity);
-        if (!decoded) return null;
-        return {
-          subject: `${decoded.claims.iss}#${decoded.claims.sub}`,
-          email: decoded.claims.email ? decoded.claims.email.toLowerCase() : null,
-          name: decoded.claims.name ?? null,
-          // The aud the issuer ACTUALLY bound the token to (it only honours `aud`
-          // when it runs an allowlist) — the forwarding bind requires the audience
-          // only on a genuinely host-scoped token (OB-202).
-          aud: decoded.claims.aud ?? null,
-        };
+        return personaOf(res.identity);
       } catch (err) {
         // A refresh FAILED before a definitive answer. NEVER let the refresh loop
         // die here: a one-shot timer fired to get us in, so without rescheduling the
@@ -815,9 +848,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         setIdentityExpired(true);
         const active = activeIdRef.current;
         if (active && err instanceof AccountError && err.status === 401 && tokensRef.current.get(active) === tok) {
-          patchRow(active, {needsSignIn: true});
-          setStatus('error');
-          setError(t('account.error.rejectedReauth'));
+          void rejectedRef.current(active, tok);
         }
         // A revoked device token can't self-heal (it needs a fresh sign-in), so don't
         // spin a retry on it; a transient failure whose token merely expired retries.
@@ -825,7 +856,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client, patchRow],
+    [client],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
@@ -850,7 +881,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    *  the account where it is and stop acting for it. Never move to another account:
    *  only the person decides who they are here. */
   const refuse = useCallback((id: string): void => {
-    patchRow(id, {needsSignIn: true});
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    const inUse = activeIdRef.current === id && !row?.identityOnly;
+    patchRow(id, {
+      needsSignIn: true,
+      ...(inUse && !row?.sentLibraryIds
+        ? {sentLibraryIds: sentIds(lastSyncedBlob.current) ?? blobRef.current.libraries.map((lib) => lib.id)}
+        : {}),
+    });
     if (activeIdRef.current !== id) return;
     if (identityTimer.current) clearTimeout(identityTimer.current);
     identityTimer.current = null;
@@ -860,11 +898,43 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setIdentityIssuance('unknown');
     lastSyncedBlob.current = null;
     setToken(null);
-    setIdentityOnly(false);
+    setIdentityOnly(row?.identityOnly === true);
     setSyncedLibraries([]);
     setStatus('error');
     setError(t('account.error.rejectedReauth'));
   }, [patchRow]);
+
+  /**
+   * The service rejected `tok` for account `id`. That says nothing about a newer
+   * key: this window may have signed in again since, or another one, which leaves the
+   * new key in the store they share. Only the key now in use can refuse the account.
+   */
+  const rejected = useCallback(async (id: string, tok: string): Promise<void> => {
+    const newerHere = (): boolean => (tokensRef.current.get(id) ?? tok) !== tok;
+    const read = async (): Promise<string | null> => {
+      try {
+        return (await secretStoreRef.current.get(id)) ?? null;
+      } catch {
+        return null; // it can't be read, so the rejected key is all there is
+      }
+    };
+    if (newerHere()) return;
+    let stored = await read();
+    // An able key works for one renewal. When another window is renewing it right
+    // now, the new one is stored a moment later.
+    if ((!stored || stored === tok) && indexRef.current.find((row) => row.id === id)?.identityOnly) {
+      await new Promise((resolve) => setTimeout(resolve, ABLE_RENEWAL_WAIT_MS));
+      stored = await read();
+    }
+    if (newerHere()) return;
+    if (!stored || stored === tok) {
+      refuse(id);
+      return;
+    }
+    tokensRef.current.set(id, stored);
+    if (activeIdRef.current === id) await activateRef.current(id, stored);
+  }, [refuse]);
+  rejectedRef.current = rejected;
 
   const ableRefreshRef = useRef<(id: string, assertion: string) => Promise<boolean>>(async () => false);
 
@@ -921,21 +991,22 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         const assertedExpiry = typeof decoded?.claims.exp === 'number' ? decoded.claims.exp * 1000 : null;
         const expiry = identityExpiryRef.current ?? assertedExpiry;
         const stillValid = !rejected && expiry != null && expiry - Date.now() > 30_000;
-        if (stillValid) {
+        const refused = indexRef.current.find((candidate) => candidate.id === id)?.needsSignIn;
+        if (stillValid && !refused) {
           identityTimer.current = setTimeout(
             () => void ableRefreshRef.current(id, assertion),
             identityRetryDelay(),
           );
           return false;
         }
-        setIdentityToken(null);
-        identityExpiryRef.current = null;
-        setIdentityExpired(true);
-        setStatus('error');
         if (rejected) {
-          patchRow(id, {needsSignIn: true});
-          setError(t('account.error.rejectedReauth'));
+          await rejectedRef.current(id, assertion);
         } else {
+          setIdentityToken(null);
+          identityExpiryRef.current = null;
+          setIdentityExpired(true);
+          setStatus('error');
+          setError(t('account.error.unreachableNow'));
           identityTimer.current = setTimeout(
             () => void ableRefreshRef.current(id, assertion),
             identityRetryDelay(),
@@ -951,6 +1022,25 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Never leak the identity-refresh timer past unmount: a queued retry that fired
   // after teardown would call a stale refresh (and, in tests, a torn-down fetch).
   useEffect(() => () => void (identityTimer.current && clearTimeout(identityTimer.current)), []);
+
+  /** Libraries added here that the list of account `id` on the server doesn't have. */
+  const unsentLibraries = useCallback((id: string): Library[] => {
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    const kept = row?.unsentLibraries ?? [];
+    if (activeIdRef.current !== id) return kept;
+    const sent = row?.sentLibraryIds ?? sentIds(lastSyncedBlob.current);
+    return sent ? [...kept, ...blobRef.current.libraries.filter((lib) => lib.serverUrl !== null && !sent.includes(lib.id))] : kept;
+  }, []);
+
+  /** Another account's list is about to take the place of this one's. */
+  const leaveActive = useCallback((): void => {
+    const row = indexRef.current.find((candidate) => candidate.id === activeIdRef.current);
+    if (row?.needsSignIn && !row.identityOnly) {
+      patchRow(row.id, {unsentLibraries: unsentLibraries(row.id), sentLibraryIds: undefined});
+    }
+    // What is here now belongs to the account being left, so it counts as sent.
+    lastSyncedBlob.current = JSON.stringify(currentBlob());
+  }, [currentBlob, patchRow, unsentLibraries]);
 
   // Mutually-recursive async actions (activate ⇄ forget) bound through refs so
   // each can call the latest of the other without a declaration-order cycle.
@@ -1019,6 +1109,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       activatingDepth.current += 1;
       setStatus('syncing');
       setError(null);
+      const unsent = unsentLibraries(id);
+      if (activeIdRef.current !== id) leaveActive();
       commitActiveId(id);
       tokensRef.current.set(id, tok);
       try {
@@ -1042,8 +1134,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // An already-stored account is never the genuine first connect, so never
         // seed its (possibly empty) remote from the current — previous account's —
         // blob; an empty remote is treated as empty (OB-194).
-        const updatedAt = await reconcileSettings(tok, false);
-        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false});
+        const updatedAt = await reconcileSettings(tok, false, unsent);
+        patchRow(id, {lastServerUpdatedAt: updatedAt, needsSignIn: false, sentLibraryIds: undefined, unsentLibraries: undefined});
         setLastSyncedAt(updatedAt);
         setStatus('connected');
         setIdentityExpired(false);
@@ -1058,8 +1150,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
       } catch (err) {
         if (err instanceof AccountError && err.status === 401) {
-          refuse(id);
-        } else {
+          await rejectedRef.current(id, tok);
+        } else if (tokensRef.current.get(id) === tok) {
           setStatus('error');
           setError(t('account.error.unreachable'));
         }
@@ -1067,7 +1159,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
     },
-    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, refuse, presentBridgedIdentity],
+    [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
   );
   activateRef.current = activate;
 
@@ -1103,6 +1195,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           };
           await secretStore.set(id, tok);
           tokensRef.current.set(id, tok);
+          if (activeIdRef.current !== id) leaveActive();
           upsertRow(row);
           commitActiveId(id);
           setToken(null);
@@ -1112,21 +1205,40 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus('connected');
           return;
         }
-        const updatedAt = await reconcileSettings(tok, firstAccount); // validates (401 ⇒ AccountError)
-        const persona = await refreshRef.current(tok); // mints + sets the live identity
-        // Dedupe a re-sign-in of the same account into the same slot. Prefer the
-        // identity subject; when the issuer asserts no identity (501/dev) fall back
-        // to the account URL, so re-signing-in the same dev account reuses its slot
-        // rather than piling up duplicates. Dev-only caveat: two *different*
-        // identity-less accounts on the same host then collapse into one slot.
-        const existing = persona?.subject
-          ? indexRef.current.find((r) => r.subject === persona.subject)
-          : indexRef.current.find((r) => r.subject === null && r.accountUrl === accountUrlDefault);
-        // An account refused before it ever named itself is the one being signed in to.
-        const unnamed = existing ?? indexRef.current.find(
-          (r) => r.needsSignIn && r.subject === null && !r.identityOnly && r.accountUrl === accountUrlDefault,
-        );
-        const id = unnamed?.id ?? newAccountId();
+        // With accounts here already, first ask who this is. Without an answer the new
+        // key could belong to one of them, and storing it would list that account twice.
+        let who: Persona | null = null;
+        const asked = indexRef.current.some((r) => !r.identityOnly);
+        if (asked) {
+          const res = await client.getIdentityToken(tok); // 401 ⇒ AccountError
+          who = res.status === 'ok' ? personaOf(res.identity) : null;
+        }
+        // Reuse the entry of an account that signs in again. Prefer the identity
+        // subject; when the issuer asserts no identity (501/dev) fall back to the
+        // account URL, so re-signing-in the same dev account reuses its slot rather
+        // than piling up duplicates. Dev-only caveat: two *different* identity-less
+        // accounts on the same host then collapse into one slot.
+        const slotOf = (person: Persona | null): StoredIndexRow | undefined =>
+          (person
+            ? indexRef.current.find((r) => r.subject === person.subject)
+            : indexRef.current.find((r) => r.subject === null && r.accountUrl === accountUrlDefault))
+          // An account refused before it ever named itself is the one being signed in to.
+          // So is the refused one in use, if the service names nobody any more.
+          ?? indexRef.current.find((r) => r.needsSignIn && !r.identityOnly && r.accountUrl === accountUrlDefault
+            && (r.subject === null || (!person && r.id === activeIdRef.current)));
+        const slot = asked ? slotOf(who) : undefined;
+        const unsent = slot ? unsentLibraries(slot.id) : [];
+        const active = indexRef.current.find((r) => r.id === activeIdRef.current);
+        const left = active?.needsSignIn && !active.identityOnly && active.id !== slot?.id
+          ? {id: active.id, unsentLibraries: unsentLibraries(active.id)}
+          : null;
+        const updatedAt = await reconcileSettings(tok, firstAccount, unsent); // validates (401 ⇒ AccountError)
+        const persona = (await refreshRef.current(tok)) ?? who; // mints + sets the live identity
+        const existing = slot ?? slotOf(persona);
+        if (left && existing?.id !== left.id) {
+          patchRow(left.id, {unsentLibraries: left.unsentLibraries, sentLibraryIds: undefined});
+        }
+        const id = existing?.id ?? newAccountId();
         const row: StoredIndexRow = {
           id,
           name: persona?.email ?? persona?.name ?? existing?.name ?? accountHostLabel(accountUrlDefault),
@@ -1158,7 +1270,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
     },
-    [reconcileSettings, secretStore, upsertRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, presentBridgedIdentity],
+    [client, reconcileSettings, secretStore, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
   );
 
   /**
@@ -1308,7 +1420,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         .catch((err: unknown) => {
           const aid = activeIdRef.current;
           if (aid && err instanceof AccountError && err.status === 401 && tokensRef.current.get(aid) === token) {
-            refuse(aid);
+            void rejectedRef.current(aid, token);
             return;
           }
           setStatus('error');
@@ -1316,7 +1428,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         });
     }, 1200);
     return () => clearTimeout(id);
-  }, [token, preferences, libraries, client, patchRow, refuse]);
+  }, [token, preferences, libraries, client, patchRow]);
 
   const signIn = useCallback(() => {
     const state = rand();

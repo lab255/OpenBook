@@ -232,12 +232,15 @@ const clearAllPendingUnbinds = (): void => {
 export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const {forwarding} = usePlatformCapabilities();
   const {setHud} = useHud();
-  const {connected, token, accountUrl, status: accountStatus, signIn, remintIdentity, identityIssuance} =
-    useAccount();
+  const {
+    connected, token, accountUrl, activeAccountId, status: accountStatus, signIn, signInPending: accountSignInPending,
+    remintIdentity, identityIssuance,
+  } = useAccount();
   const data = useData();
   const supported = !!forwarding;
 
   const clientRef = useRef<ForwardingClient | null>(null);
+  const clientKeyRef = useRef<{account: string | null; token: string} | null>(null);
   // Synchronous re-entrancy latch: `clientRef` isn't set until AFTER the claim
   // `await` inside `startTunnel`, so two entry points firing in the same tick (an
   // explicit flip + the resume effect, or a StrictMode double-invoke) could both
@@ -419,6 +422,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         },
       });
       clientRef.current = client;
+      clientKeyRef.current = {account: activeAccountId, token};
       const {host: assigned} = await client.start();
       setHost(assigned);
       startRetryDelayRef.current = START_RETRY_INITIAL_MS;
@@ -441,6 +445,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   }, [
     forwarding,
     token,
+    activeAccountId,
     accountUrl,
     reconcileAudience,
     audienceDeps,
@@ -450,6 +455,16 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     handleDialError,
   ]);
   startTunnelRef.current = startTunnel;
+
+  // The same account signed in again: the old key can't reconnect the tunnel, so let
+  // the effect below open it with the new one. Another account leaves it alone.
+  useEffect(() => {
+    const used = clientKeyRef.current;
+    if (!clientRef.current || !token || startingRef.current || used?.account !== activeAccountId || used.token === token) return;
+    clientRef.current.stop();
+    clientRef.current = null;
+    terminalStartErrorRef.current = false;
+  }, [token, activeAccountId]);
 
   // Resume on launch / once the account connects, when forwarding is enabled. This
   // is the SINGLE dial point for the intent-driven paths (relaunch, and the P1-6
@@ -600,13 +615,15 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // popup-abandon case where the account status can stick at `connecting` forever.
   useEffect(() => {
     if (!signInPending) return;
-    if (accountStatus === 'error' || accountStatus === 'disconnected') {
+    // The status alone doesn't say it: an account that can't be reached stays at
+    // `error` while its new sign-in is waiting.
+    if (!accountSignInPending && (accountStatus === 'error' || accountStatus === 'disconnected')) {
       setSignInPending(false);
       return;
     }
     const timer = setTimeout(() => setSignInPending(false), SIGN_IN_RESUME_TTL_MS);
     return () => clearTimeout(timer);
-  }, [signInPending, accountStatus]);
+  }, [signInPending, accountSignInPending, accountStatus]);
 
   // Announce an auto-resume once the address is actually live — it can complete with
   // Settings closed / off-screen, so a passing toast is the only feedback the user gets.
