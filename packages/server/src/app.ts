@@ -109,7 +109,7 @@ import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
 import {accessSummary} from './accessSummary';
-import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
+import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
   AGENT_PROOF_PATH,
@@ -1271,6 +1271,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       message: `Direct edits are disabled for this page; submit a suggestion via POST /api/pages/${pageId}/suggestions`,
     });
   };
+  const callerCanEdit = (c: Context<AppEnv>, pageId: string): Promise<boolean> =>
+    canEditPage(store, c.get('principal'), c.get('agentToken')?.scope, pageId);
 
   // Optional local-AI subsystem (status/search/generate). Mounted only when
   // the host passed a service; document APIs never depend on it.
@@ -1477,7 +1479,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.get(`${API.pages}/:id`, async (c) => {
     const page = await store.getPageFor(c.get('principal'), c.req.param('id'));
-    return page ? c.json(page) : c.json({error: 'page not found'}, 404);
+    return page ? c.json(await readableAs(page, () => callerCanEdit(c, page.id))) : c.json({error: 'page not found'}, 404);
   });
 
   app.put(`${API.pages}/:id`, async (c) => {
@@ -1994,10 +1996,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // hidden), and one who can read but not write can't restore (403). The store's
   // `page_id`-scoped queries also mean a version id from another page never resolves
   // here — no cross-page leak even for a caller who could read both pages.
-  // A version kept for text that the page doesn't show is only for those who can edit the
-  // page, in the list and by id.
-  const canEditPage = async (c: Context<AppEnv>, id: string): Promise<boolean> =>
-    c.get('agentToken')?.scope !== 'read' && (await store.decidePageAccess(c.get('principal'), id)).decision.canWrite;
+  // Text that the page didn't show at the time is only for those who can edit the page. The
+  // versions kept for it are left out for others, and any other comes without it.
 
   // List a page's captured versions (metadata only — no snapshot payload), newest
   // first. `?limit=` caps the page (store clamps 1..1000; default 100). Read-gated.
@@ -2006,7 +2006,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', id);
     const limitRaw = c.req.query('limit');
     const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : undefined;
-    return c.json(await store.listPageVersions(id, limit, await canEditPage(c, id)));
+    return c.json(await store.listPageVersions(id, limit, await callerCanEdit(c, id)));
   });
 
   // Read one captured version WITH its snapshot payload (the state to roll back to).
@@ -2016,8 +2016,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/versions/:vid`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    const version = await store.getPageVersion(id, c.req.param('vid'), await canEditPage(c, id));
-    return version ? c.json(version) : c.json({error: 'version not found'}, 404);
+    const canEdit = await callerCanEdit(c, id);
+    const version = await store.getPageVersion(id, c.req.param('vid'), canEdit);
+    return version ? c.json(await readableAs(version, async () => canEdit)) : c.json({error: 'version not found'}, 404);
   });
 
   // Roll the page back to a captured version. Write-gated on the page. Non-destructive
@@ -2638,7 +2639,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/edits`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const limit = Number(c.req.query('limit') ?? 100);
-    return c.json(await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100));
+    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100);
+    if (await callerCanEdit(c, c.req.param('id'))) return c.json(edits);
+    // Others see who changed the page and when. The details say more than the page does: who it
+    // is shared with, its earlier names, a file or version that they can't open.
+    return c.json(edits.map((edit) => ({...edit, summary: ''})));
   });
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
@@ -3710,7 +3715,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       // Initial snapshot uses the same envelope as live events so the client
       // parses every message uniformly.
@@ -3741,7 +3746,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       const pages = await store.listPagesFor(principal);
       if (!(await credentials.check())) return;
@@ -3773,9 +3778,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
-      const initial = await store.getPageFor(principal, id);
+      const stored = await store.getPageFor(principal, id);
+      const initial = stored && await readableAs(stored, () => callerCanEdit(c, id));
       if (!(await credentials.check())) return;
       if (initial) await stream.writeSSE({event: 'page', data: JSON.stringify(initial)});
       if (stream.aborted) return;
@@ -3809,7 +3815,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return streamSSE(c, async (stream) => {
       const credentials = watchAgentStream(store, principal, c.get('agentToken')?.scope, () => stream.abort());
       stream.onAbort(credentials.dispose);
-      const gates = streamGates(store, principal, credentials.check);
+      const gates = streamGates(store, principal, credentials.check, c.get('agentToken')?.scope);
       if (!(await credentials.check())) return;
       const rows = await store.listRowsFor(principal, id);
       if (!(await credentials.check())) return;
@@ -3851,7 +3857,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       return c.json(err.details, 409);
     }
     if (err instanceof PageRevisionConflictError) {
-      const page = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      const stored = err.page && await store.canReadPage(c.get('principal'), err.page.id) ? err.page : undefined;
+      const page = stored && await readableAs(stored, () => callerCanEdit(c, stored.id));
       return c.json({error: err.message, code: err.code, reason: err.reason, page}, 409);
     }
     if (err instanceof TrashOperationBlockedError) {

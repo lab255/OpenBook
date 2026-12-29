@@ -1084,7 +1084,7 @@ function pageIsland(rawSnapshot: PageSnapshot, title: string, icon: string, meta
     name: title,
     icon: icon || null,
     updatedAt: meta.updatedAt ?? '',
-    data: sanitizeSnapshotForExport(exportSource(rawSnapshot)),
+    data: sanitizeSnapshotForExport(exportSource(rawSnapshot), {fromEditor: true}),
   });
 }
 
@@ -1279,7 +1279,7 @@ export function toHtmlSite(
   // additionally carries the ledger records under their own `ledger` key.
   const islandSpace = {
     ...bundle.space,
-    pages: bundle.space.pages.map((page) => ({...page, data: sanitizeSnapshotForExport(page.data)})),
+    pages: bundle.space.pages.map((page) => ({...page, data: sanitizeSnapshotForExport(page.data, {fromEditor: page.id === bundle.rootId})})),
   };
   const island = libraryIslandScript(bundle.rootId, islandSpace, bundle.ledger ? {ledger: bundle.ledger} : {});
   // Hydrate through the viewer (its `#page=` hash nav replaces the legacy

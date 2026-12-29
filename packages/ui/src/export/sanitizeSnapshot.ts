@@ -1,4 +1,5 @@
-import type {PageSnapshot} from '@book.dev/sdk';
+import {canonicalJson, type PageSnapshot} from '@book.dev/sdk';
+import {projectSnapshotForExport} from '../blockeditor/exportBlocks';
 import {
   createDoc,
   resolvedBlocks,
@@ -98,13 +99,35 @@ function sanitizeEditorJsAlias(editorjs: unknown): {editorjs: unknown; stripped:
     : {editorjs, stripped: false};
 }
 
+/** Compared as stored: without undefined fields, and in any order of keys. */
+const asStored = (value: unknown): string => canonicalJson(JSON.parse(JSON.stringify(value ?? null)));
+
+/**
+ * What a stored page keeps beside its document, as far as the document shows it: `editorjs` is a
+ * copy of the document, and goes when it says anything else; results stay with their blocks.
+ */
+function besideDocument(snapshot: PageSnapshot): Pick<PageSnapshot, 'editorjs' | 'values' | 'names'> {
+  const {editorjs, values, names} = snapshot;
+  const ids = new Set<string>();
+  const collect = (blocks: BlockJSON[] = []): void => blocks.forEach((block) => { ids.add(block.id); collect(block.children); });
+  collect((snapshot.blockdoc as BlockDocSnapshot).blocks);
+  const own = <Pair extends [string, unknown]>(pairs: Pair[], at: 0 | 1): Pair[] =>
+    Array.isArray(pairs) ? pairs.filter((pair) => Array.isArray(pair) && ids.has(pair[at] as string)) : [];
+  const isCopy = asStored(editorjs) === asStored(projectSnapshotForExport({...snapshot, editor: 'blocks'}).editorjs);
+  return {editorjs: isCopy ? editorjs : {blocks: []}, values: own(values, 0), names: own(names, 1)};
+}
+
 /**
  * Remove form submission capabilities from a snapshot destined for a circulated
  * export. This is deliberately an export-only clone: the live page keeps its
  * key. A sanitized copy mints its own key on island import (see formBlock.ts),
  * so importing an export never reconnects it to the source form's write gate.
+ *
+ * A page with a document is exported as its document. `fromEditor`: the snapshot was made from
+ * the open document for this export, with the charts' current data, and has nothing else in it.
  */
-export function sanitizeSnapshotForExport(snapshot: PageSnapshot): PageSnapshot {
+export function sanitizeSnapshotForExport(stored: PageSnapshot, {fromEditor = false} = {}): PageSnapshot {
+  const snapshot = !fromEditor && record(stored.blockdoc) ? {...stored, ...besideDocument(stored)} : stored;
   const alias = sanitizeEditorJsAlias(snapshot.editorjs);
   let blockdoc = snapshot.blockdoc;
   let blockdocStripped = false;

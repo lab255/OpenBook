@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, documentOnly, hidesOlderText, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type BlockChange, type DatabaseConflict, PageRevisionConflictError, webSourceNote, webSourceRefusal, webSourceSaveRefusal} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -411,6 +411,11 @@ const parseJson = <T>(value: T | string | null | undefined, fallback: T): T => {
   return typeof value === 'string' ? (JSON.parse(value) as T) : value;
 };
 
+/** A link in text that the page doesn't show isn't one of its links. */
+const shownMentionIds = (value: PageSnapshot | string | null | undefined): string[] => {
+  const data = parseSnapshot(value), ids = extractMentionIds(data);
+  return ids.length > 0 && hidesOlderText(data) ? [] : ids;
+};
 const parseSnapshot = (value: PageSnapshot | string | null | undefined): PageSnapshot =>
   parseJson<PageSnapshot>(value, EMPTY_SNAPSHOT);
 
@@ -488,7 +493,10 @@ const databaseFromRow = (row: DatabaseRowRecord) => ({
 });
 
 const rowFromPage = (row: PageRow): DatabaseRow => {
-  const data = parseSnapshot(row.data);
+  const stored = parseSnapshot(row.data);
+  // Columns and all that is calculated from them show what the row's page shows. A page that was
+  // just converted keeps its results under the old ids until its next save.
+  const data = stored.names.length > 0 && hidesOlderText(stored) ? documentOnly(stored) : stored;
   return {
     id: row.id,
     name: row.name,
@@ -3330,7 +3338,7 @@ export class PageStore {
     return rows
       .filter(
         (row) =>
-          extractMentionIds(parseSnapshot(row.data)).includes(id) ||
+          shownMentionIds(row.data).includes(id) ||
           propertiesReferencePage(parseJson<Record<string, unknown>>(row.properties, {}), id),
       )
       .map(metaFromRow);
@@ -3386,7 +3394,7 @@ export class PageStore {
     };
 
     for (const row of rows) {
-      for (const to of extractMentionIds(parseSnapshot(row.data))) pushEdge(row.id, to, 'mention');
+      for (const to of shownMentionIds(row.data)) pushEdge(row.id, to, 'mention');
       for (const to of extractPropertyReferenceIds(parseJson<Record<string, unknown>>(row.properties, {})))
         pushEdge(row.id, to, 'relation');
     }

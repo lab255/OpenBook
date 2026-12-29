@@ -46,7 +46,7 @@ const normal = {
   people: [
     'sharing', 'enforcement', 'listedEnforcement', 'authorize', 'formAccess', 'multiUserClient',
     'forwardedAccess', 'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
-    'identityLifecycle', 'identityInAddress', 'lanUiGuestPosture',
+    'identityLifecycle', 'identityInAddress', 'lanUiGuestPosture', 'olderTextAccess',
   ],
   // Who is asking: owners, keys, identities and requests from other origins or hosts.
   callers: [

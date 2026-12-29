@@ -2,9 +2,12 @@ import {describe, it, expect} from 'vitest';
 import type {PageSnapshot, DatabaseSchema} from '@book.dev/sdk';
 import {readIsland, readLibraryIsland, OPENBOOK_ISLAND_MARKER} from '@book.dev/sdk';
 import {createDoc, encodeSnapshot, type NewBlock} from '../../blockeditor/model';
+import {projectSnapshotForExport} from '../../blockeditor/exportBlocks';
+import {projectBlockPageSnapshot} from '../../blockeditor/saveProjection';
 import {toHtml, toSlideDeck} from '../toHtml';
 import {toHtmlSite} from '../toHtml';
 import type {SiteBundle} from '../exportSite';
+import {PARITY_BLOCKS} from './parityFixtureDoc';
 
 /**
  * Every standalone HTML export ALWAYS embeds its lossless `openbook+json` source
@@ -94,6 +97,76 @@ describe('site export island', () => {
     expect(parsed.space.databases.map((d) => d.id)).toEqual(['db-1']);
     // Nesting survives (openbook.space.json structure — parentId preserved).
     expect(parsed.space.pages.find((p) => p.id === 'child')?.parentId).toBe('root');
+  });
+});
+
+describe('a page that another page links to', () => {
+  const NOTHING = {editorjs: {blocks: []}, values: [], names: []};
+  /** A page as the app saves it and the server gives it back: with its keys in another order. */
+  const saved = async (blocks: NewBlock[]): Promise<PageSnapshot> => {
+    const page = await projectBlockPageSnapshot(createDoc(blocks), NOTHING);
+    const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(reorder)
+      : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([key, entry]) => [key, reorder(entry)]))
+        : value;
+    return reorder(JSON.parse(JSON.stringify(page))) as PageSnapshot;
+  };
+  const site = (linked: PageSnapshot, root = blockSnapshot([])): SiteBundle => {
+    const record = (id: string, data: PageSnapshot) => ({
+      id, name: id, data, hostedDatabaseId: null, databaseId: null, parentId: null, properties: {}, deletedAt: null, createdAt: '', updatedAt: ''});
+    return {
+      rootId: 'root',
+      pages: [{id: 'root', title: 'Root', icon: '', snapshot: root}, {id: 'linked', title: 'Linked', icon: '', snapshot: projectSnapshotForExport(linked)}],
+      space: {pages: [record('root', root), record('linked', linked)], databases: []},
+    } as SiteBundle;
+  };
+  const exported = (bundle: SiteBundle, id = 'linked'): PageSnapshot =>
+    readLibraryIsland(toHtmlSite(bundle))!.space.pages.find((page) => page.id === id)!.data;
+
+  const RESULT: NewBlock[] = [
+    {id: 'price', type: 'slider', props: {name: 'price', label: 'Price', value: 21}},
+    {id: 'group', type: 'group', children: [{id: 'total', type: 'formula', props: {name: 'total', source: 'price * 2'}}]},
+  ];
+
+  it('is exported as it is stored, down to the byte', async () => {
+    const page = await saved([...PARITY_BLOCKS, ...RESULT,
+      {id: 'cols', type: 'columns', children: [{id: 'c1', type: 'column', children: [{id: 'in', type: 'paragraph', text: [{t: 'Inside'}]}]}]}]);
+    expect((page.editorjs as {blocks: unknown[]}).blocks.length).toBeGreaterThan(10);
+    expect(JSON.stringify(exported(site(page)))).toBe(JSON.stringify(page));
+  });
+
+  it('is exported with what its document shows, and nothing else', async () => {
+    const page = await saved(RESULT);
+    const html = toHtmlSite(site({
+      ...page,
+      editorjs: {blocks: [{id: 'old', type: 'paragraph', data: {text: 'Only in the old format'}}]},
+      values: [['old', 'Old result'], ...page.values],
+      names: [['Old name', 'old'], ...page.names],
+    }));
+    for (const text of ['Only in the old format', 'Old result', 'Old name']) expect(html.includes(text), text).toBe(false);
+    const {editorjs, values, names} = readLibraryIsland(html)!.space.pages.find((entry) => entry.id === 'linked')!.data;
+    expect(editorjs).toEqual({blocks: []});
+    expect(new Map(values).get('total')).toBe(42);
+    expect({values, names}).toEqual({values: page.values, names: page.names});
+    expect(html).toContain('42'); // in the page itself, before anything is calculated
+  });
+
+  it('is exported without what was deleted since the app last saved it', async () => {
+    const before = await saved([{id: 'kept', type: 'paragraph', text: [{t: 'Kept'}]}, {id: 'gone', type: 'paragraph', text: [{t: 'Deleted text'}]}]);
+    const html = toHtmlSite(site({...before, blockdoc: encodeSnapshot(createDoc([{id: 'kept', type: 'paragraph', text: [{t: 'Kept'}]}]))}));
+    expect([html.includes('Kept'), html.includes('Deleted text')]).toEqual([true, false]);
+  });
+
+  it('can be exported when what it keeps beside its document is damaged', () => {
+    const page = {...blockSnapshot([{id: 'a', type: 'paragraph', text: [{t: 'Text'}]}]), editorjs: null, values: [null, 'x'], names: 7} as never;
+    expect(exported(site(page))).toMatchObject({editorjs: {blocks: []}, values: [], names: []});
+  });
+
+  it('leaves the open page as the editor made it, with the current data of its charts', () => {
+    const doc = createDoc([{id: 'chart', type: 'kitchart', props: {sourceMode: 'database', kind: 'bar'}}]);
+    const root = projectSnapshotForExport({...NOTHING, editor: 'blocks', blockdoc: encodeSnapshot(doc)} as PageSnapshot,
+      new Map([['chart', {value: [7, 9], labels: ['Open', 'Done']}]]) as never);
+    expect(JSON.stringify(root.editorjs)).toContain('Open');
+    expect(exported(site(blockSnapshot([]), root), 'root').editorjs).toEqual(JSON.parse(JSON.stringify(root.editorjs)));
   });
 });
 

@@ -326,6 +326,7 @@ export interface StoredEdit {
   /** The signed credential that authorized it (users only). */
   assertionKid: string | null;
   assertionJti: string | null;
+  /** Details, by kind. The API leaves them empty for callers who can't edit the page. */
   summary: string;
   createdAt: string;
 }

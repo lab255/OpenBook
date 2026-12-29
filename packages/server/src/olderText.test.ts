@@ -144,13 +144,13 @@ describe('a version that alone holds older text', () => {
 
     it('stays for 30 days, which nothing shortens, and then goes; readers never see it', async () => {
       expect(await cleanUp()).toBe('for good');
-      await decide(decision === 'shown' ? true : Date.now());
+      await decide(Date.now());
       await yearLater(doc);
       expect(await cleanUp()).toBe(30);
       await passDays(20);
       await yearLater(doc); // more saves
       expect(await cleanUp()).toBe(10);
-      if (decision === 'notNeeded') await decide(Date.now() - 25 * DAY); // from a device that was offline
+      await decide(Date.now() - 25 * DAY); // from a device that was offline
       expect(await cleanUp()).toBe(10);
       expect(await forReaders()).toBe(false);
       await passDays(11);
@@ -159,25 +159,23 @@ describe('a version that alone holds older text', () => {
     });
 
     it('stays for good again when they undo that, and 30 days from a new decision', async () => {
-      await decide(decision === 'shown' ? true : Date.now());
+      await decide(Date.now());
       expect(await cleanUp()).toBe(30);
       await passDays(29);
       await decide(false);
       await yearLater(doc);
       expect(await cleanUp()).toBe('for good');
-      await decide(decision === 'shown' ? true : Date.now());
+      await decide(Date.now());
       expect(await cleanUp()).toBe(30);
-      if (decision === 'notNeeded') {
-        await passDays(20);
-        await decide(false);
-        await decide(Date.now()); // the clean-up saw neither
-        expect(await cleanUp()).toBe(30);
-      }
+      await passDays(20);
+      await decide(false);
+      await decide(Date.now()); // the clean-up saw neither
+      expect(await cleanUp()).toBe(30);
     });
 
     it('stays as long when nothing had protected it before they decided', async () => {
       await db.query('UPDATE page_versions SET protected_until = NULL WHERE page_id = $1', [page.id]);
-      await decide(decision === 'shown' ? true : Date.now());
+      await decide(Date.now());
       await yearLater(doc);
       await db.query('UPDATE page_versions SET protected_until = NULL WHERE page_id = $1', [page.id]);
       expect((await holders()).length).toBeGreaterThan(0);

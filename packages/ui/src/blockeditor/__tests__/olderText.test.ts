@@ -148,6 +148,20 @@ describe('putting older text back', () => {
     expect(isOlderTextSettled(doc)).toBe(true);
   });
 
+  it('notes when, for the version that is kept 30 days from then', async () => {
+    const page = accepted(), doc = open(page), history = editor(doc);
+    const noted = () => doc.getMap('_olderText').get('shown'), from = Date.now();
+    const now = () => { const at = noted() as number; expect(at).toBeGreaterThanOrEqual(from); expect(at).toBeLessThanOrEqual(Date.now()); };
+    const hide = (await readOlderText(client(), 'page', page))(doc);
+    now();
+    history.undo();
+    expect(noted()).toBe(false);
+    history.redo();
+    now();
+    hide();
+    expect(noted()).toBe(false);
+  });
+
   it('is offered again after that undo, also when the page was saved in between', async () => {
     const page = accepted(), doc = open(page), history = editor(doc);
     (await readOlderText(client(), 'page', page))(doc);
@@ -269,7 +283,8 @@ describe('an entry of the history', () => {
     const ordinary = await projectBlockPageSnapshot(createDoc([{type: 'paragraph', text: 'Body'}]), old());
     const decided = accepted(), doc = open(decided);
     declineOlderText(doc);
-    for (const [data, text] of [[ordinary, 'Body'], [{...decided, blockdoc: encodeSnapshot(doc)}, 'Accepted suggestion']] as const) {
+    const forReaders = {...accepted(), editorjs: {blocks: []}}; // how the server hands it to those who can't edit
+    for (const [data, text] of [[ordinary, 'Body'], [forReaders, 'Accepted suggestion'], [{...decided, blockdoc: encodeSnapshot(doc)}, 'Accepted suggestion']] as const) {
       expect(versionHidesOlderText(data)).toBe(false);
       expect(await read(data)).toEqual([text]);
     }
