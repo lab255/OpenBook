@@ -5020,20 +5020,23 @@ export class PageStore {
   }
 
   /** Store a refresh token in place of the one a renewal took: the next one, or the same
-   * again when the renewal didn't happen. One stored meanwhile, by a new sign-in, stays. */
+   * again when the renewal didn't happen. One stored meanwhile, by a new sign-in, stays,
+   * and the answer is false. */
   async replaceTakenAbleOidcRefreshToken(input: {
     issuer: string;
     subject: string;
     tokenCiphertext: string;
     tokenIv: string;
     assertionJti: string;
-  }): Promise<void> {
-    await this.db.query(
+  }): Promise<boolean> {
+    const rows = await this.db.query(
       `INSERT INTO able_oidc_refresh_tokens (issuer, subject, token_ciphertext, token_iv, assertion_jti)
        VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (issuer, subject) DO NOTHING`,
+       ON CONFLICT (issuer, subject) DO NOTHING
+       RETURNING 1 AS stored`,
       [input.issuer, input.subject, input.tokenCiphertext, input.tokenIv, input.assertionJti],
     );
+    return rows.length > 0;
   }
 
   /** Remove any upstream refresh credential for a signed-out able subject. */

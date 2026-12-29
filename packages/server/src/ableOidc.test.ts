@@ -73,6 +73,8 @@ interface IdpHarness {
   userInfoCalls: RequestInit[];
   setRefreshIdToken: (included: boolean) => void;
   setNow: (now: number) => void;
+  /** Makes able's address list longer than any real one. */
+  padDiscovery: () => void;
   failDiscovery: () => void;
   discoveryCalls: () => number;
 }
@@ -90,6 +92,7 @@ async function idpHarness(): Promise<IdpHarness> {
   let currentNow = NOW;
   let refreshes = 0;
   let discoveryDown = false;
+  let padding = '';
   let discoveries = 0;
   let tokenAnswer: ((init: RequestInit) => Response | Promise<Response>) | null = null;
   let userInfo: UserInfoAnswer | undefined;
@@ -120,6 +123,7 @@ async function idpHarness(): Promise<IdpHarness> {
       if (discoveryDown) throw new Error('offline');
       return Response.json({
         issuer: UPSTREAM_ISSUER,
+        ...(padding ? {padding} : {}),
         authorization_endpoint: AUTHORIZE_URL,
         token_endpoint: TOKEN_URL,
         ...(userInfo ? {userinfo_endpoint: userInfoUrl} : {}),
@@ -186,6 +190,9 @@ async function idpHarness(): Promise<IdpHarness> {
     },
     setNow: (value) => {
       currentNow = value;
+    },
+    padDiscovery: () => {
+      padding = 'x'.repeat(70_000);
     },
     failDiscovery: () => {
       discoveryDown = true;
@@ -268,6 +275,15 @@ describe('able OIDC relying party', () => {
     expect(saved.state_hash).toBe(createHash('sha256').update(rawState).digest('hex'));
     expect(saved.state_hash).not.toContain(rawState);
     expect(saved.code_verifier_ciphertext).not.toBe(target.searchParams.get('code_challenge'));
+  });
+
+  it('does not read an address list of more than 64 KB', async () => {
+    const idp = await idpHarness();
+    idp.padDiscovery();
+    const app = createApp(store, undefined, new PageHub(), {ableOidc: idp.options});
+    const response = await app.request(API.ableOauthAuthorize);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({error: 'able discovery is unavailable'});
   });
 
   it('rejects mismatched state before the token endpoint and consumes a valid state only once', async () => {
@@ -560,6 +576,21 @@ describe('able OIDC relying party', () => {
     expect(limited.headers.get('retry-after')).toBe('60');
     expect(await limited.json()).toEqual({error: 'too many able session requests'});
     expect(idp.tokenCalls).toHaveLength(0);
+  });
+
+  it('lets a person sign out after too many renewals, and limits sign-outs by themselves', async () => {
+    const idp = await idpHarness();
+    const app = createApp(store, undefined, new PageHub(), {ableOidc: idp.options});
+    const assertion = await signIn(app, idp);
+    const ask = async (method: string, token: string): Promise<number> =>
+      (await app.request(API.ableOauthRefresh, {method, headers: {authorization: `Bearer ${token}`}})).status;
+    for (let attempt = 0; attempt < 31; attempt += 1) await ask('POST', 'forged');
+    expect(await ask('POST', assertion)).toBe(429);
+    expect(await ask('DELETE', assertion)).toBe(204);
+    const db = (store as unknown as {db: {query(sql: string): Promise<unknown[]>}}).db;
+    expect(await db.query('SELECT 1 FROM able_oidc_refresh_tokens')).toHaveLength(0);
+    for (let attempt = 1; attempt < 30; attempt += 1) await ask('DELETE', 'forged');
+    expect(await ask('DELETE', assertion)).toBe(429);
   });
 
   it('does not replace an existing same-issuer JWKS URL with the bridge key', async () => {
@@ -1007,7 +1038,8 @@ describe('able OIDC relying party', () => {
       idp.setTokenAnswer(null);
       const newer = await signIn(app, idp);
       slow.release();
-      await renewed(await renewal);
+      // The earlier session is over: a key for it could never be renewed again.
+      expect((await renewal).status).toBe(401);
       await renewed(await ask(app, newer));
       expect(idp.tokenCalls.at(-1)?.body.get('refresh_token')).toBe('upstream-refresh-token-plaintext');
     });

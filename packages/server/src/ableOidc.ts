@@ -335,7 +335,7 @@ export class AbleOidcService {
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
+    return readJson(response);
   }
 
   private async discovery(): Promise<DiscoveryDocument> {
@@ -678,8 +678,12 @@ export class AbleOidcService {
 
       const userInfo = await this.userInfo(tokens.access_token, subject, 'renewal');
       const renewed = await this.mintBridgeAssertion(subject, describePerson(now, {idToken, userInfo, prior}));
-      if (signedOut()) throw new AbleOidcError(401, 'able session could not be renewed');
-      await this.store.replaceTakenAbleOidcRefreshToken({issuer: this.issuer, subject, ...held, assertionJti: renewed.jti});
+      // After signing out, or a new sign-in, an assertion from this renewal could never
+      // be renewed again. A new sign-in has its own.
+      if (signedOut() ||
+        !await this.store.replaceTakenAbleOidcRefreshToken({issuer: this.issuer, subject, ...held, assertionJti: renewed.jti})) {
+        throw new AbleOidcError(401, 'able session could not be renewed');
+      }
       return {
         identity: renewed.assertion,
         expiresAt: new Date(this.now() + ASSERTION_TTL_SEC * 1000).toISOString(),
