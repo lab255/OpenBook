@@ -63,7 +63,7 @@ import type {
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
-import {heedNetworkView, isNetworkViewOnly} from './networkView.js';
+import {heedNetworkView, isNetworkViewOnly, NETWORK_VIEW_CODE} from './networkView.js';
 import {isChange, sendTracked} from './pendingWrites.js';
 import type {
   LedgerAccount,
@@ -2215,8 +2215,13 @@ export class HttpDataClient implements DataClient {
   }
 
   async aiSearch(query: string, limit?: number): Promise<AiSearchResponse> {
-    // Refused there. Page titles can still be found.
-    if (isNetworkViewOnly(this)) return {results: [], mode: 'lexical'};
+    // Refused there, so it isn't asked again. An empty answer would say that nothing matches.
+    if (isNetworkViewOnly(this)) {
+      throw Object.assign(
+        new Error('On this network the library can only be viewed, not searched. Use the library\'s web address.'),
+        {status: 403, code: NETWORK_VIEW_CODE},
+      );
+    }
     return this.request<AiSearchResponse>('POST', API.aiSearch, {query, limit});
   }
 

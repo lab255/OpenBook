@@ -1,9 +1,10 @@
 import {cn} from '@/lib/utils';
 import {WARN_SURFACE_CLASS} from '@/lib/statusStyles';
-import {useCallback, useEffect, useState} from 'react';
-import type {EffectiveVisibility, GuestAccess, InstanceInfo} from '@book.dev/sdk';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import type {EffectiveVisibility, GuestAccess, InstanceConfig, InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data/DataProvider';
 import {useTranslation} from '@/providers';
+import {Button} from '@/components/ui/button';
 import {Select} from '@/components/ui/select';
 import {cleanError, isInstanceOwner} from '@/components/settings/adminGate';
 import {SettingsSection, SettingsField} from '@/components/settings/primitives';
@@ -30,7 +31,7 @@ export type DefaultAccess =
   | 'published'
   /** Anyone may read (but not edit) without signing in. */
   | 'view'
-  /** Anyone may read and edit without signing in. */
+  /** Anyone may read and edit without signing in; once the library has an owner, read and comment. */
   | 'edit';
 
 /**
@@ -176,6 +177,9 @@ export function SharingSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const picker = useRef<HTMLButtonElement>(null);
+  const toPicker = useRef(false);
+
   const refresh = useCallback(() => {
     client
       .getInstanceInfo()
@@ -186,6 +190,22 @@ export function SharingSection() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const save = useCallback(
+    async (policy: Partial<InstanceConfig>) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await client.setInstancePolicy(policy);
+        refresh();
+      } catch (e) {
+        setError(cleanError(e, t('share.error.generic')));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, refresh, t],
+  );
 
   const changeAccess = useCallback(
     async (state: DefaultAccess) => {
@@ -203,19 +223,20 @@ export function SharingSection() {
       // fields, so `(members, read)` renders as its own `published` state instead
       // of masquerading as `view`. Every state is now reachable from every other.
       if (!info || state === accessStateFromConfig(info)) return;
-      setBusy(true);
-      setError(null);
-      try {
-        await client.setInstancePolicy(accessStatePolicy(state));
-        refresh();
-      } catch (e) {
-        setError(cleanError(e, t('share.error.generic')));
-      } finally {
-        setBusy(false);
-      }
+      await save(accessStatePolicy(state));
     },
-    [client, refresh, info, t],
+    [save, info],
   );
+
+  // "Only published pages" can also be read from a library whose visitors may comment.
+  // Selecting it again writes nothing, so that has a line and a button of its own.
+  const visitorsComment = info?.guestAccess === 'write' && accessStateFromConfig(info) === 'published';
+  // Its button goes away with it; the picker is where to go on from there.
+  useEffect(() => {
+    if (visitorsComment || !toPicker.current) return;
+    toPicker.current = false;
+    picker.current?.focus();
+  }, [visitorsComment]);
 
   if (unavailable || !info) return null;
 
@@ -235,6 +256,7 @@ export function SharingSection() {
       <p className="text-sm text-muted-foreground">{youLine}</p>
       <SettingsField label={t('sharing.defaultAccess')} hint={t('sharing.defaultAccessHint')}>
         <Select
+          ref={picker}
           inputSize="sm"
           value={state}
           wrapperClassName="w-full max-w-[280px]"
@@ -246,7 +268,7 @@ export function SharingSection() {
           <option value="private">{t('sharing.accessPrivate')}</option>
           <option value="published">{t('sharing.accessPublished')}</option>
           <option value="view">{t('sharing.accessView')}</option>
-          <option value="edit">{t('sharing.accessEdit')}</option>
+          <option value="edit">{t(info.claimed ? 'sharing.accessComment' : 'sharing.accessEdit')}</option>
         </Select>
         {/* The honest one-liner for whatever is CURRENTLY selected. Four states that
             differ only in who sees what can't be told apart by their labels alone.
@@ -268,6 +290,26 @@ export function SharingSection() {
             </span>
           )}
         </p>
+        {visitorsComment && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{t('sharing.commentsToo')}</span>
+            {isOwner && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-foreground"
+                onClick={() => {
+                  if (busy) return;
+                  toPicker.current = true;
+                  // Who may read stays as it is, also where this picker can't name it.
+                  void save({...accessStatePolicy('published'), defaultVisibility: info.defaultVisibility ?? 'members'});
+                }}
+              >
+                {t('sharing.stopComments')}
+              </Button>
+            )}
+          </div>
+        )}
       </SettingsField>
       {!isOwner && (
         <p id={OWNER_LOCKED_ID} className="text-xs text-muted-foreground">

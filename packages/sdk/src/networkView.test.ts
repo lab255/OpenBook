@@ -47,12 +47,12 @@ describe('a library that can only be viewed over the network', () => {
     stop();
   });
 
-  it('is not searched, and a refused search is no lost change', async () => {
+  it('says that it is not searched instead of finding nothing, and a refused search is no lost change', async () => {
     const {client, sent} = library();
     const refused = vi.fn();
     const stop = onNetworkViewRefusal(refused);
     await expect(client.aiSearch('word')).rejects.toThrow('View only.');
-    expect(await client.aiSearch('word')).toEqual({results: [], mode: 'lexical'});
+    await expect(client.aiSearch('word')).rejects.toMatchObject({message: expect.stringContaining('can only be viewed'), status: 403, code: NETWORK_VIEW_CODE});
     expect(sent).toHaveLength(1);
     expect(refused).not.toHaveBeenCalled();
     stop();
