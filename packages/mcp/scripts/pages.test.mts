@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {rmSync} from 'node:fs';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {COVER_GRADIENTS, COVER_PROPERTY_ID, HttpDataClient} from '@book.dev/sdk';
+import {COVER_GRADIENTS, COVER_PROPERTY_ID, HttpDataClient, textSnapshot} from '@book.dev/sdk';
 import {startServer} from '@book.dev/server';
 import {localOwnerTestClient, TEST_LOCAL_OWNER_SECRET} from './localOwnerTestClient.mts';
 
@@ -44,6 +44,25 @@ async function main(): Promise<void> {
     JSON.stringify((await seed.getPage(child.id))?.properties[COVER_PROPERTY_ID]).includes(COVER_GRADIENTS.find(({id}) => id === 'ocean')!.css));
   const read = await connection.client.callTool({name: 'read_page', arguments: {pageId: child.id}});
   check('read_page reflects persisted appearance', resultText(read).includes('sys_icon') && resultText(read).includes('ocean'));
+
+  const lines = Array.from({length: 1200}, (_, i) => `Line ${i} of a page that is much longer than one answer.`);
+  const long = await seed.savePage({name: 'Long', data: textSnapshot(lines.join('\n'))});
+  const readLong = async (args: Record<string, unknown>) => connection.client.callTool({name: 'read_page', arguments: {pageId: long.id, ...args}});
+  let whole = '';
+  let parts = 0;
+  for (let offset: number | null = 0; offset !== null && parts < 20; parts += 1) {
+    const text = resultText(await readLong({offset}));
+    const note = /\n\n(\[[^\]]*\])$/.exec(text);
+    assert.ok(note, 'every part of a long page ends in a note');
+    const start = text.indexOf('Line ');
+    whole += text.slice(start, note.index);
+    const next = /offset (\d+)/.exec(note[1]);
+    if (parts === 0) check('read_page says how much of the page it returned', new RegExp(`of ${lines.join('\n').length} characters`).test(note[1]) && next !== null);
+    offset = next ? Number(next[1]) : null;
+  }
+  check('the parts of a long page add up to the whole text', parts > 1 && whole === lines.join('\n'));
+  check('read_page honours a smaller part size', resultText(await readLong({maxChars: 1000})).length < 1500);
+  check('read_page refuses an offset past the end', (await readLong({offset: 10_000_000})).isError === true);
 
   const moved = await connection.client.callTool({name: 'move_page', arguments: {pageId: child.id, parentId: parent.id, position: {index: 0}}});
   check('move_page reparents a page', moved.isError !== true && (await seed.getPage(child.id))?.parentId === parent.id);

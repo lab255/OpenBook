@@ -28,6 +28,8 @@ import {
   richTextRuns,
   snapshotText,
   shortId,
+  textPart,
+  textPartNote,
   tableOrderContractKey,
   tableOrderContractRefusal,
   textSnapshot,
@@ -53,7 +55,7 @@ import {
 import type {PageStore} from '../store';
 import {ASKS_FIRST, fingerprint, groupChanges, type PendingApproval, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
-import type {ExternalAgentTool} from './mcpClients';
+import {RESULT_CLIP, type ExternalAgentTool} from './mcpClients';
 import type {AiEngine, NativeTool, NativeToolCall, TokenUsage} from './providers';
 import type {AiService} from './service';
 import type {AiUsageLog} from './usage';
@@ -215,9 +217,11 @@ interface ToolInfo {
   /** True for third-party MCP tools (`mcp__*`): their first use pauses for
    *  consent (Q4) and TAINTS the run so later writes go through review (Q2). */
   external?: boolean;
+  /** How much of the result the model gets, when that isn't {@link RESULT_CHARS}. */
+  resultLimit?: number;
   /** True for tools whose whole result the model needs verbatim (e.g. the
    *  list_block_types catalogue) — clipped at a much larger bound than the
-   *  default 1500-char transcript clip. */
+   *  default {@link RESULT_CHARS} transcript clip. */
   fullResult?: boolean;
   /** `now`: changes the library at once, without asking. `asks`: puts a question to the user. */
   effect?: 'now' | 'asks';
@@ -229,7 +233,18 @@ type ToolDef = ToolInfo & (
   | {prepare: (args: Record<string, unknown>) => Promise<PreparedChange | string>; run?: undefined}
 );
 
-const clip = (s: string, n = 1500): string => (s.length > n ? `${s.slice(0, n)}…` : s);
+const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** How much of one tool result the model gets by default. */
+const RESULT_CHARS = 1500;
+/** How much of a page read_page returns at once. Small, for local models. */
+const READ_PAGE_CHARS = 3000;
+
+/** A tool result for the model. It is told when it gets only the start. */
+const resultForModel = (s: string, n = RESULT_CHARS): string => {
+  const part = textPart(s, 0, n);
+  return part.end < part.total ? `${part.text}\n[Cut here: the first ${part.end} of ${part.total} characters.]` : s;
+};
 
 /** Result-size bound for {@link ToolDef.fullResult} tools (fits the whole
  *  block-type catalogue with plugins; still bounded against runaway output). */
@@ -490,6 +505,7 @@ export class AgentRunner {
       },
       {
         name: 'list_pages',
+        resultLimit: 8000, // 40 lines of an id and a title
         description: 'List library pages as `[id] title`, most recently updated first (first 40 only — use search_notes to find a specific page in a large library).',
         args: '{}',
         schema: obj({}),
@@ -497,18 +513,27 @@ export class AgentRunner {
           if (!this.principal) return 'No pages.';
           const pages = await this.store.listPagesFor(this.principal);
           if (pages.length === 0) return 'No pages.';
-          return pages.slice(0, 40).map((p) => `- [${p.id}] ${p.name ?? 'Untitled'}`).join('\n');
+          return [
+            ...pages.slice(0, 40).map((p) => `- [${p.id}] ${p.name ?? 'Untitled'}`),
+            ...(pages.length > 40 ? [`[The first 40 of ${pages.length} pages. Find others with search_notes.]`] : []),
+          ].join('\n');
         },
       },
       {
         name: 'read_page',
-        description: 'Read the plain text of one page by id (long pages are truncated). For block ids/types/props to edit, use inspect_page_structure instead.',
-        args: '{"pageId": string}',
-        schema: obj({pageId: str('The page id.')}, ['pageId']),
+        description: `Read the plain text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; the last line then says which offset to continue with. For block ids/types/props to edit, use inspect_page_structure instead.`,
+        args: '{"pageId": string, "offset"?: number}',
+        schema: obj({pageId: str('The page id.'), offset: {type: 'integer', minimum: 0, description: 'Where to start, in characters (default 0).'}}, ['pageId']),
+        resultLimit: READ_PAGE_CHARS + 1000,
         run: async (args) => {
           const page = await this.readablePage(String(args.pageId ?? ''));
           if (!page) return 'Page not found.';
-          return `Title: ${page.name ?? 'Untitled'}\n\n${clip(snapshotText(page.data) || '(empty page)', 3000)}`;
+          const full = snapshotText(page.data);
+          const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
+          if (offset > 0 && offset >= full.length) return `There is nothing at offset ${offset}: this page has ${full.length} characters.`;
+          const part = textPart(full, offset, READ_PAGE_CHARS);
+          const note = textPartNote(part, `read_page and offset ${part.end}`);
+          return `Title: ${page.name ?? 'Untitled'}\n\n${part.text || '(empty page)'}${note ? `\n\n${note}` : ''}`;
         },
       },
       {
@@ -530,7 +555,7 @@ export class AgentRunner {
         args: '{}',
         schema: obj({}),
         // The catalogue must reach the model (and the activity pane) whole —
-        // a 400/1500-char clip would truncate it mid-list.
+        // the default clip would truncate it mid-list.
         fullResult: true,
         run: async () => blockCatalogueText((await this.installedPlugins()) ?? undefined),
       },
@@ -607,6 +632,7 @@ export class AgentRunner {
             ...(props.length ? props : ['  (none)']),
             `Rows (${description.rowCount}):`,
             ...(rowLines.length ? rowLines : ['  (none)']),
+            ...(description.rowCount > rowLines.length ? [`  [The first ${rowLines.length} of ${description.rowCount} rows.]`] : []),
           ].join('\n');
         },
       },
@@ -1494,6 +1520,7 @@ export class AgentRunner {
       schema: tool.schema ?? obj({}),
       write: false,
       external: true,
+      resultLimit: RESULT_CLIP + 500, // room for the envelope that marks it as untrusted
       run: (args) => tool.run(args, this.options.signal),
     }));
   }
@@ -1757,7 +1784,7 @@ export class AgentRunner {
         result = `Not done: ${err instanceof Error ? err.message : String(err)}`;
       }
       await emit({type: 'tool_result', name: call.tool, result: clip(result, 400)});
-      toolTrace.push(`APPROVED by the user. TOOL RESULT (${call.tool}):\n${clip(result)}`);
+      toolTrace.push(`APPROVED by the user. TOOL RESULT (${call.tool}):\n${resultForModel(result)}`);
     }
     const count = (changes: AgentChange[]) => groupChanges(changes).length;
     const total = count(ready.flatMap(({prepared}) => prepared.changes));
@@ -1904,8 +1931,10 @@ export class AgentRunner {
 
     // Transcript clip for one tool's result — `fullResult` tools get the large
     // bound so e.g. the block-type catalogue reaches the model whole.
-    const traceClip = (name: string, s: string): string =>
-      clip(s, this.tools.find((t) => t.name === name)?.fullResult ? FULL_RESULT_CLIP : undefined);
+    const traceClip = (name: string, s: string): string => {
+      const tool = this.tools.find((t) => t.name === name);
+      return resultForModel(s, tool?.fullResult ? FULL_RESULT_CLIP : tool?.resultLimit);
+    };
 
     // Flush whatever changes the write tools produced this run: directly-applied
     // edits (the user granted access) as one `apply`, reviewable ones as `suggestions`.
@@ -2149,8 +2178,8 @@ function blockTree(data: {editor?: string; blockdoc?: unknown; editorjs?: unknow
   if (blocks) {
     const walk = (list: AnyJsonBlock[], depth: number): void => {
       for (const b of list) {
-        const text = runText(b).slice(0, 60);
-        const props = b.props && Object.keys(b.props).length ? ` props=${JSON.stringify(b.props).slice(0, 120)}` : '';
+        const text = clip(runText(b), 60);
+        const props = b.props && Object.keys(b.props).length ? ` props=${clip(JSON.stringify(b.props), 120)}` : '';
         out.push(`${'  '.repeat(depth)}- [${b.id ?? '?'}] ${b.type ?? '?'}${text ? `: ${text}` : ''}${props}`);
         if (b.children) walk(b.children, depth + 1);
       }
@@ -2161,7 +2190,7 @@ function blockTree(data: {editor?: string; blockdoc?: unknown; editorjs?: unknow
   // Legacy EditorJS page.
   const ejs = (data?.editorjs as {blocks?: AnyJsonBlock[]} | undefined)?.blocks ?? [];
   for (const b of ejs) {
-    const text = typeof b.data?.text === 'string' ? String(b.data.text).replace(/<[^>]+>/g, '').slice(0, 60) : '';
+    const text = typeof b.data?.text === 'string' ? clip(String(b.data.text).replace(/<[^>]+>/g, ''), 60) : '';
     out.push(`- [${b.id ?? '?'}] ${b.type ?? '?'}${text ? `: ${text}` : ''}`);
   }
   return out;

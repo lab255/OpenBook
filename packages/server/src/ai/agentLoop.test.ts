@@ -23,7 +23,7 @@ import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API, CLIENT_HEADER, guestPrincipal, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, CLIENT_HEADER, guestPrincipal, textSnapshot, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {PgliteDb} from '../db';
 import {PageStore} from '../store';
 import {AiService} from './service';
@@ -88,6 +88,24 @@ const runCapture = async (
     events.push(ev);
   });
   return events;
+};
+
+/** What the model is shown of one tool's result. */
+const seenByModel = async (tool: string, args: Record<string, unknown>, opts: Partial<AgentRunOptions> = {}): Promise<string> => {
+  const ai = new ScriptedAi(db, join(dir, 'models'));
+  let seen = '';
+  ai.scripted = {
+    ...scriptEngine(tool, args),
+    async generate(prompt, {onToken}) {
+      const at = prompt.indexOf('TOOL RESULT (');
+      if (at >= 0) seen = prompt.slice(at);
+      const out = JSON.stringify(at >= 0 ? {final: 'ok'} : {tool, args});
+      onToken(out);
+      return out;
+    },
+  };
+  await new AgentRunner(ai, store, {principal: principal('alice'), thinking: false, ...opts}).run([{role: 'user', content: 'go'}], () => undefined);
+  return seen;
 };
 
 /** A multi-step JSON-protocol engine: play `steps[n]` on the nth turn (counted by
@@ -966,4 +984,33 @@ it('disconnect during model generation aborts the provider even before its first
     server.closeAllConnections();
     server.close();
   }
+});
+
+describe('long results are never cut without saying so', () => {
+  it('read_page gives a long page in parts that add up to the whole text', async () => {
+    const lines = Array.from({length: 300}, (_, i) => `Line ${i} of a rather long page.`);
+    const page = await store.upsertPage({name: 'Long', data: textSnapshot(lines.join('\n'))});
+    let offset = 0;
+    let read = '';
+    for (let part = 0; part < 9; part += 1) {
+      const seen = await seenByModel('read_page', {pageId: page.id, offset});
+      expect(seen).not.toContain('[Cut here');
+      const [, text, note] = /Title: Long\n\n([\s\S]*?)\n\n(\[[^\]]*\])/.exec(seen)!;
+      read += text;
+      const next = /offset (\d+)\.\]$/.exec(note);
+      if (!next) {
+        expect(note).toContain('This is the end');
+        break;
+      }
+      offset = Number(next[1]);
+    }
+    expect(read).toBe(lines.join('\n'));
+  });
+
+  it('a list or an outside result that is cut says how much is missing', async () => {
+    for (let i = 0; i < 42; i += 1) await store.upsertPage({name: `Page ${i}`, data: snapshot()});
+    expect(await seenByModel('list_pages', {})).toContain('[The first 40 of 42 pages.');
+    const external: ExternalAgentTool = {name: 'mcp__a__dump', description: 'dump', run: async () => 'x'.repeat(9000)} as never;
+    expect(await seenByModel('mcp__a__dump', {}, {externalTools: [external], allowExternalTools: true})).toContain('[Cut here: the first 4500 of 9000 characters.]');
+  });
 });

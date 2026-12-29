@@ -406,7 +406,7 @@ export {
   type AccessCtx,
   type Decision,
 } from './authorize.js';
-export {snapshotText, snapshotSegments, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content.js';
+export {snapshotText, snapshotSegments, textPart, textPartNote, type TextPart, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content.js';
 export {
   RichTextInputError,
   normalizeRuns,
