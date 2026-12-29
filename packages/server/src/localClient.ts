@@ -390,7 +390,7 @@ export class LocalDataClient implements DataClient {
   // ── Databases ──────────────────────────────────────────────────────────────
 
   async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
-    const database = await this.store.createDatabase(input);
+    const database = await this.store.createDatabase(input, localPrincipal());
     const host = await this.store.getPage(database.pageId);
     if (host) this.hub.publishPage(host);
     await this.broadcastList();

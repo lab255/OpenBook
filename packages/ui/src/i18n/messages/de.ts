@@ -275,6 +275,7 @@ export const de: PartialMessages = {
       discuss: 'Diskutieren',
       one: '{count} Kommentar',
       many: '{count} Kommentare',
+      showRow: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können.',
     },
   }),
   common: {
@@ -2751,7 +2752,7 @@ export const de: PartialMessages = {
     accessEdit: 'Alle können bearbeiten',
     accessPrivateHint: 'Besucher können nichts öffnen — diese Bibliothek ist nur für Mitglieder.',
     accessPublishedHint:
-      __OB_SAFE_EXPORT_VIEWER__ ? 'Besucher können nur die Seiten öffnen, die du ausdrücklich veröffentlichst. Alles andere bleibt privat.' : 'Besucher können nur die Seiten öffnen, die du ausdrücklich publizierst. Alles andere bleibt privat.',
+      __OB_SAFE_EXPORT_VIEWER__ ? 'Besucher können nur die Seiten öffnen, die du ausdrücklich veröffentlichst. Alles andere bleibt privat.' : 'Besucher können nur die Seiten öffnen, die du ausdrücklich publizierst. Andere Seiten öffnen sich nur für Personen mit Zugriff.',
     accessViewHint: 'Besucher können jede Seite dieser Bibliothek lesen, aber nichts ändern.',
     accessEditHint: 'Besucher können jede Seite dieser Bibliothek lesen und ändern.',
     accessEditHintClaimed:
@@ -2814,7 +2815,7 @@ export const de: PartialMessages = {
       authenticated: 'Alle Angemeldeten',
       members: 'Mitglieder',
       publicHint: 'Jeder mit dem Link kann jede Seite dieser Bibliothek öffnen, auch ohne Anmeldung.',
-      publishedHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Jeder mit dem Link kann die von dir veröffentlichten Seiten öffnen. Alles andere bleibt privat.' : 'Jeder mit dem Link kann die von dir publizierten Seiten öffnen. Alles andere bleibt privat.',
+      publishedHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Jeder mit dem Link kann die von dir veröffentlichten Seiten öffnen. Alles andere bleibt privat.' : 'Jeder mit dem Link kann die von dir publizierten Seiten öffnen. Andere Seiten öffnen sich nur für Personen mit Zugriff.',
       privateHint: 'Nur Mitglieder und Gäste der Bibliothek können diese Bibliothek öffnen — die Adresse bleibt für nicht angemeldete Besucher geschlossen.',
       authenticatedHint: 'Jede angemeldete Person kann diese Bibliothek sehen.',
       membersHint: 'Nur Mitglieder der Bibliothek können diese Bibliothek sehen.',

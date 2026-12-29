@@ -275,6 +275,7 @@ export const ja: PartialMessages = {
       discuss: '話し合う',
       one: 'コメント {count} 件',
       many: 'コメント {count} 件',
+      showRow: 'この行を、データベースを見られる全員に表示します。',
     },
   }),
   common: {
@@ -2749,7 +2750,7 @@ export const ja: PartialMessages = {
     accessView: '誰でも閲覧できる',
     accessEdit: '誰でも編集できる',
     accessPrivateHint: '訪問者は何も開けません — このライブラリはメンバー専用です。',
-    accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__ ? '訪問者はあなたが公開したページだけを開けます。それ以外はすべて非公開のままです。' : '訪問者はあなたが明示的に公開したページだけを開けます。それ以外はすべて非公開のままです。',
+    accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__ ? '訪問者はあなたが公開したページだけを開けます。それ以外はすべて非公開のままです。' : '訪問者はあなたが明示的に公開したページだけを開けます。それ以外のページは、アクセス権のある人だけが開けます。',
     accessViewHint: '訪問者はこのライブラリのすべてのページを閲覧できますが、編集はできません。',
     accessEditHint: '訪問者はこのライブラリのすべてのページを閲覧・編集できます。',
     accessEditHintClaimed:
@@ -2812,7 +2813,7 @@ export const ja: PartialMessages = {
       authenticated: 'サインイン済みの全員',
       members: 'メンバー',
       publicHint: 'リンクを知っている人なら、サインインしていなくてもこのライブラリのすべてのページを開けます。',
-      publishedHint: __OB_SAFE_EXPORT_VIEWER__ ? 'リンクを知っている人は、あなたが公開したページを開けます。それ以外はすべて非公開のままです。' : 'リンクを知っている人は、あなたが明示的に公開したページを開けます。それ以外はすべて非公開のままです。',
+      publishedHint: __OB_SAFE_EXPORT_VIEWER__ ? 'リンクを知っている人は、あなたが公開したページを開けます。それ以外はすべて非公開のままです。' : 'リンクを知っている人は、あなたが明示的に公開したページを開けます。それ以外のページは、アクセス権のある人だけが開けます。',
       privateHint: 'ライブラリのメンバーとゲストだけがこのライブラリを開けます。アドレスはサインインしていない訪問者には閉じたままです。',
       authenticatedHint: 'サインインしている人なら誰でもこのライブラリを見られます。',
       membersHint: 'ライブラリのメンバーだけがこのライブラリを見られます。',

@@ -96,6 +96,7 @@ export const en = {
     discuss: string;
     one: string;
     many: string;
+    showRow: string;
   }} : {
     review: {
       noPage: 'No page selected',
@@ -134,6 +135,7 @@ export const en = {
       discuss: 'Discuss',
       one: '{count} comment',
       many: '{count} comments',
+      showRow: 'Make this row visible to everyone who can see its database.',
     },
   }),
   common: {
@@ -2948,12 +2950,14 @@ export const en = {
       public: 'Public',
       private: 'Private',
       // The recommended default for a new site: anonymous visitors reach only the
-      // pages you publish; the rest of the library stays private.
+      // pages you publish; the rest opens only for people with access.
       publishedOption: 'Only published pages (Recommended)',
       authenticated: 'Anyone signed in',
       members: 'Members',
       publicHint: 'Anyone with the link can open every page in this library, even when not signed in.',
-      publishedHint: 'Anyone with the link can open the pages you publish. Everything else stays private.',
+      publishedHint: __OB_SAFE_EXPORT_VIEWER__
+        ? 'Anyone with the link can open the pages you publish. Everything else stays private.'
+        : 'Anyone with the link can open the pages you publish. Other pages open only for people with access.',
       privateHint: 'Only library members and guests can open this library — the address stays closed to signed-out visitors.',
       // Honest, read-only rows for the two in-between account scopes this desktop
       // control doesn’t set (but the account/edge honor distinctly) — never mislabel
@@ -3117,7 +3121,7 @@ export const en = {
     accessPrivate: 'Private (members only)',
     // PUB-1: the state a freshly-claimed library already sits in — the guest gate
     // is open to reading, but only pages the owner explicitly publishes resolve to
-    // `public`, so everything else stays private. Word-for-word the published
+    // `public`, so visitors open nothing else. Word-for-word the published
     // address's `forwarding.visibility.publishedOption` (minus its "(Recommended)"):
     // both controls can appear on the same screen, so an inverted word order would
     // read as a DIFFERENT concept. Keep the two in lockstep.
@@ -3127,11 +3131,12 @@ export const en = {
     // One honest line per state, shown beneath the picker for whichever is selected.
     // Visitor-first and strictly parallel ("Visitors can …") so the four read as one
     // scale. `defaultAccessHint` above already establishes "without signing in", so
-    // these never repeat it. "Everything else stays private." is the verbatim echo of
+    // these never repeat it. "Other pages open only for people with access." is the verbatim echo of
     // `forwarding.visibility.publishedHint` — keep it identical in every locale.
     accessPrivateHint: 'Visitors can’t open anything — this library is members-only.',
-    accessPublishedHint:
-      'Visitors can open only the pages you explicitly publish. Everything else stays private.',
+    accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Visitors can open only the pages you explicitly publish. Everything else stays private.'
+      : 'Visitors can open only the pages you explicitly publish. Other pages open only for people with access.',
     accessViewHint: 'Visitors can read every page in this library, but can’t change anything.',
     accessEditHint: 'Visitors can read and change every page in this library.',
     // Claimed libraries never let a guest write, whatever the guest gate says
