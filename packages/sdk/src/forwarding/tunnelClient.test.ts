@@ -136,6 +136,25 @@ describe('TunnelClient streaming', () => {
     expect(sock.controlFrames().some((f) => f.t === 'end')).toBe(false);
   });
 
+  it('ends what it is serving at once when it is stopped, before the socket reports it', async () => {
+    const {fetchImpl, handle} = streamingFetch();
+    const {client, ws} = makeClient(fetchImpl);
+    client.start();
+    await vi.waitFor(() => expect(ws()).toBeTruthy());
+    const sock = ws();
+    sock.close = () => undefined; // no network: the closing handshake never completes
+    sock.deliver({t: 'req', id: 8, method: 'GET', path: '/api/live', headers: []});
+    await vi.waitFor(() => expect(sock.controlFrames().some((f) => f.t === 'res')).toBe(true));
+
+    client.stop();
+    expect(handle.signal?.aborted).toBe(true);
+    const sent = sock.sent.length;
+    sock.deliver({t: 'req', id: 9, method: 'GET', path: '/api/pages', headers: []});
+    await new Promise((done) => setTimeout(done, 20));
+    expect(sock.sent).toHaveLength(sent);
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
   it('propagates a relay-side abort down to the localFetch (cancels the body stream)', async () => {
     const {fetchImpl, handle} = streamingFetch();
     const {client, ws} = makeClient(fetchImpl);

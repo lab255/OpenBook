@@ -2,10 +2,11 @@ import {fireEvent, render, screen, waitFor, within} from '@testing-library/react
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import AccountSwitcher from '../AccountSwitcher';
 
-const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, platform: {} as object, add: vi.fn(), cancel: vi.fn(), signOut: vi.fn(), confirm: vi.fn()}));
+const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, platform: {} as object, add: vi.fn(), cancel: vi.fn(), signOut: vi.fn(), remove: vi.fn(), confirm: vi.fn(), leavesWeb: vi.fn(() => false), supported: false}));
 vi.mock('@/providers/AccountProvider', async () => ({
   accountAfter: (accounts: Array<{id: string}>, id: string) => accounts.find((account) => account.id !== id),
 }));
+vi.mock('@/providers/ForwardingProvider', () => ({useForwarding: () => ({supported: h.supported, leavesWeb: h.leavesWeb})}));
 vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string, params?: Record<string, string>) => [key, ...Object.values(params ?? {})].join(' ')}),
   usePlatformCapabilities: () => h.platform,
@@ -24,7 +25,7 @@ describe('AccountSwitcher', () => {
     h.account = {
       accounts: [row('home'), row('work', true)], activeAccountId: 'home', status: 'connected', lastSyncedAt: null,
       error: null, deviceName: 'OpenBook Web · b311061085e6', accountUrl: 'https://account.example', signInPending: false, ableMode: false,
-      setActiveAccount: vi.fn(), addAccount: h.add, signIn: h.add, cancel: h.cancel, removeAccount: vi.fn(),
+      setActiveAccount: vi.fn(), addAccount: h.add, signIn: h.add, cancel: h.cancel, removeAccount: h.remove,
       signOut: h.signOut, syncNow: vi.fn(), submitCode: vi.fn(),
     };
   });
@@ -77,7 +78,7 @@ describe('AccountSwitcher', () => {
     h.confirm.mockResolvedValueOnce(true);
     render(<AccountSwitcher />);
     fireEvent.click(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'}));
-    await waitFor(() => expect(h.signOut).toHaveBeenCalledWith('work'));
+    await waitFor(() => expect(h.remove).toHaveBeenCalledWith('work'));
     expect(h.confirm.mock.calls[0][0]).toMatchObject({
       title: 'account.switcher.removeConfirmTitle work@example.com',
       description: 'account.switcher.removeConfirmBody work@example.com account.person.place.browser',
@@ -116,6 +117,41 @@ describe('AccountSwitcher', () => {
     expect(within(pillOf('home')).getByText('account.switcher.active')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'account.signin.cancel'}));
     expect(h.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('says first that the library leaves the web, for signing out and for removing', async () => {
+    h.leavesWeb.mockReturnValue(true);
+    h.supported = true;
+    h.confirm.mockResolvedValue(false);
+    render(<AccountSwitcher />);
+    fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
+    expect(h.leavesWeb).toHaveBeenLastCalledWith('home');
+    fireEvent.click(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(2));
+    expect(h.leavesWeb).toHaveBeenLastCalledWith('work');
+    for (const [index, name] of ['home@example.com', 'work@example.com'].entries()) {
+      const {container} = render(<div>{h.confirm.mock.calls[index][0].description}</div>);
+      const [first, ...others] = container.querySelectorAll('span');
+      expect(first.textContent).toMatch(new RegExp(`^account\\.person\\.signOutWeb .*${name}`)); // on its own, and not grey
+      expect(first.className).toContain('text-foreground');
+      expect(others).toHaveLength(0);
+      expect(container.textContent).toMatch(index ? /account\.person\.removeFromWeb\.(mac|computer) work@example\.com$/ : /account\.person\.signOutSync/);
+    }
+    h.supported = false;
+    h.leavesWeb.mockReturnValue(false);
+    h.confirm.mockReset();
+  });
+
+  it.each([true, false])('says when removing that the web address is remembered, where there can be one (%s)', async (supported) => {
+    h.supported = supported;
+    h.confirm.mockResolvedValue(false);
+    render(<AccountSwitcher />);
+    fireEvent.click(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
+    expect(h.confirm.mock.calls[0][0].description.includes('account.person.keepsAddress')).toBe(supported);
+    h.supported = false;
+    h.confirm.mockReset();
   });
 
   it('says why a wait ended, but does not repeat what the box above says', () => {

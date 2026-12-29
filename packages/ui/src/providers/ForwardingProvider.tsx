@@ -18,6 +18,15 @@ import {
   type AudienceNoticeCode,
   type ForwardingClaimOutcome,
 } from './forwardingAudience';
+import {
+  librarySwitch,
+  markStopped,
+  readSignedOut,
+  readStopped,
+  SIGNED_OUT_KEY,
+  STOPPED_KEY,
+  writeSignedOut,
+} from './webSwitch';
 import {findSharer, libraryHere, ownerHere, printOf, readSharer, sharerName, sharerSubject, updateSharer, writeSharer} from './forwardingAccount';
 import {useData} from '@/data/DataProvider';
 import {push as pushError} from '@/lib/errorLog';
@@ -179,6 +188,8 @@ interface ForwardingContextValue {
    * toggle silently snap back.
    */
   signInPending: boolean;
+  /** Signing out of account `id` would take this library off the web. */
+  leavesWeb?: (id: string) => boolean;
   /**
    * The address is on but stays off the web until its account can serve it. `signIn`: that
    * account isn't signed in here; `account` is null when only the library knows it.
@@ -239,6 +250,8 @@ const readEnabled = (): boolean =>
 const writeEnabled = (on: boolean): void => {
   if (typeof localStorage !== 'undefined') localStorage.setItem(ENABLED_KEY, on ? '1' : '0');
 };
+/** On for every window of the app, and its account wasn't signed out. */
+const sharedOn = (): boolean => readEnabled() && !readSignedOut();
 const pendingUnbindKey = (accountUrl: string): string =>
   `${PENDING_UNBIND_KEY_PREFIX}${encodeURIComponent(accountUrl)}`;
 const hasPendingUnbind = (accountUrl: string): boolean =>
@@ -262,7 +275,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const {setHud} = useHud();
   const {
     connected, token, accountUrl, activeAccountId, status: accountStatus, signIn, signInPending: accountSignInPending,
-    remintIdentity, identityIssuance, accounts, keyOf,
+    remintIdentity, identityIssuance, accounts, keyOf, onLeave,
   } = useAccount();
   const data = useData();
   const supported = !!forwarding;
@@ -283,6 +296,18 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   const failedKeyRef = useRef<string | null>(null);
   /** The key of the account when it was recorded. While it is the same, so is the account. */
   const recordedKeyRef = useRef<string | null>(null);
+  /** The account whose signing out took the address off the web, until it has signed in anew. */
+  const [signedOut, setSignedOut] = useState(readSignedOut);
+  const signedOutRef = useRef(signedOut);
+  /** That account is really gone by now. It is still listed until its key is deleted. */
+  const awayRef = useRef(true);
+  /** The key it had here. */
+  const leftKeyRef = useRef<string | null>(null);
+  const web = useMemo(() => (forwarding ? librarySwitch(forwarding.localFetch) : null), [forwarding]);
+  /** Counts the times the address was turned on or off here, so a late answer or a
+   *  repeated try for an earlier one doesn't count. */
+  const turnRef = useRef(0);
+  const [turn, setTurn] = useState(0);
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const [enabled, setEnabled] = useState<boolean>(() => readEnabled());
@@ -432,13 +457,56 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     }
   }, []);
 
+  /** Closes this window's connection, at once and for good. */
+  const closeHere = useCallback(() => {
+    turnRef.current += 1;
+    cancelStartRetry();
+    clientRef.current?.stop();
+    clientRef.current = null;
+    setStatus('offline');
+    terminalStartErrorRef.current = false;
+    outageFailureCountRef.current = 0;
+    outageToastShownRef.current = false;
+    setAudienceNotice(null);
+    setClaimRefusal(null);
+    setSignInPending(false); // an explicit "off" also cancels a pending auto-resume
+    resumedRef.current = false; // …and suppresses its (now-stale) "forwarding is on" toast
+  }, [cancelStartRetry]);
+
+  /** Another window turned the address off, or signed its account out. */
+  const followOthers = useCallback(() => {
+    closeHere();
+    enabledRef.current = readEnabled();
+    setEnabled(enabledRef.current);
+    signedOutRef.current = readSignedOut();
+    setSignedOut(signedOutRef.current);
+    awayRef.current = false; // this window can still have the key
+    leftKeyRef.current = null;
+    setTurn(turnRef.current); // if it is on again there, this window starts anew
+  }, [closeHere]);
+
+  /** The library's own switch covers the connections of the other windows. Tried again
+   *  until it holds or the address is on again. */
+  const keepOff = useCallback(() => {
+    const turn = turnRef.current;
+    const hold = (delay: number): void => {
+      if (turnRef.current !== turn || sharedOn()) return;
+      web?.turnOff().catch((switchError: unknown) => {
+        recordForwardingError(switchError);
+        const refused = Number((switchError as {status?: unknown} | null)?.status);
+        if (!(refused >= 400 && refused < 500)) setTimeout(() => hold(Math.min(delay * 2, START_RETRY_MAX_MS)), delay);
+      });
+    };
+    hold(START_RETRY_INITIAL_MS);
+  }, [web]);
+
   /** Claims the library for the account of the address. The subject recorded with it is
    *  filled in once it is known: from that account's entry, but only while the entry has
    *  the very key it was recorded with. With another key it can be another person.
    *  Null when things changed meanwhile. */
   const claimFor = useCallback(async (sharer: ConnectedAccount, key: string): Promise<ForwardingClaimOutcome | null> => {
     const entry = () => accountsRef.current.find((account) => account.id === sharer.id)?.subject ?? null;
-    const current = () => enabledRef.current && findSharer(accountsRef.current)?.id === sharer.id;
+    const current = () => enabledRef.current && !signedOutRef.current && findSharer(accountsRef.current)?.id === sharer.id;
     let subject = sharerSubject();
     let print: string | undefined;
     let sameKey = true;
@@ -471,6 +539,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
 
   const startTunnel = useCallback(async () => {
     if (!forwarding || clientRef.current || startingRef.current) return;
+    if (!sharedOn()) return followOthers(); // turned off in another window, or signed out there
+    if (signedOutRef.current) return;
     cancelStartRetry();
     startingRef.current = true; // latch BEFORE the first await (see startingRef)
     setBusy(true);
@@ -479,6 +549,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       setErrorClass(null);
     }
     setAudienceNotice(null);
+    const turn = turnRef.current;
+    const stopped = readStopped();
     let key: string | null = null;
     let client: ForwardingClient | null = null;
     let justRecorded = false;
@@ -514,7 +586,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       // claim with, so we never leave it unclaimed-and-exposed. The refusal is a
       // localized, severity-aware notice (`claimRefusal`), not a raw `error` string.
       const claim = await claimFor(sharer, key);
-      asking = false;
+      if (turnRef.current !== turn) return;
       if (!claim) {
         scheduleStartRetry();
         return;
@@ -529,9 +601,18 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         return;
       }
       setClaimRefusal(null);
+      await web?.turnOn();
+      asking = false;
+      if (turnRef.current !== turn) return;
+      if (readStopped() !== stopped) {
+        // Turned off in another window meanwhile, and the library's switch on just now.
+        followOthers();
+        if (!sharedOn()) keepOff();
+        return;
+      }
       // The person may have signed this account out by now, or signed in to it again.
       const keyNow = keyOf ? await keyOf(sharer.id) : key;
-      if (!enabledRef.current) return;
+      if (turnRef.current !== turn) return;
       if (keyNow !== key || findSharer(accountsRef.current)?.id !== sharer.id) {
         scheduleStartRetry();
         return;
@@ -541,7 +622,13 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         authToken: key,
         keyStore: storeOf(sharer.id) ?? forwarding.keyStore,
         localOrigin: '',
-        localFetchImpl: forwarding.localFetch,
+        // Another window may have turned the address off, also for good: this
+        // connection then ends with it, even if the address is on again by now.
+        localFetchImpl: async (input, init) => {
+          if (readStopped() === stopped) return (forwarding.localFetch ?? fetch)(input, init);
+          if (clientRef.current === client) followOthers();
+          return new Response(null, {status: 503});
+        },
         onStatus: handleTunnelStatus,
         onDialError: handleDialError,
         onHost: (canonicalHost) => {
@@ -559,8 +646,9 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
       startRetryDelayRef.current = START_RETRY_INITIAL_MS;
       terminalStartErrorRef.current = false;
     } catch (e) {
+      client?.stop();
+      if (turnRef.current !== turn) return; // turned off meanwhile: nothing to report or retry
       if (client && clientRef.current !== client) return; // stopped meanwhile
-      clientRef.current?.stop();
       clientRef.current = null;
       setClaimRefusal(null);
       const info = recordForwardingError(e);
@@ -576,7 +664,10 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     } finally {
       setBusy(false);
       startingRef.current = false;
-      if (client && !clientRef.current && !terminalStartErrorRef.current) scheduleStartRetry();
+      if (turnRef.current !== turn) {
+        // Turned off and on again while this was under way: start afresh.
+        if (enabledRef.current) void startTunnelRef.current();
+      } else if (client && !clientRef.current && !terminalStartErrorRef.current) scheduleStartRetry();
     }
   }, [
     forwarding,
@@ -593,6 +684,9 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     scheduleStartRetry,
     handleTunnelStatus,
     handleDialError,
+    web,
+    followOthers,
+    keepOff,
   ]);
   startTunnelRef.current = startTunnel;
 
@@ -629,8 +723,8 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     ? !!forwarding?.keyStoreFor && !sharer.needsSignIn && !sharer.identityOnly
     : sharer !== null && !ownerMissing && connected && (!!token || sharer === undefined);
   const waiting: NonNullable<ForwardingContextValue['waitsFor']>['reason'] | null = !enabled || status === 'online' ? null
-    : sharer?.identityOnly ? 'noAddress'
-      : sharer === null || sharer?.needsSignIn || (sharer && keyGone === sharer.id) || ownerMissing ? 'signIn'
+    : !signedOut && sharer?.identityOnly ? 'noAddress'
+      : signedOut || sharer === null || sharer?.needsSignIn || (sharer && keyGone === sharer.id) || ownerMissing ? 'signIn'
         : sharer && sharer.id !== activeAccountId && claimRefusal === 'unverified' && sharerSubject() ? 'switch' : null;
   const waitingRef = useRef(waiting);
   waitingRef.current = waiting;
@@ -693,6 +787,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     if (
       supported &&
       enabled &&
+      !signedOut &&
       servable &&
       !clientRef.current &&
       !startingRef.current &&
@@ -702,7 +797,7 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     ) {
       void startTunnel();
     }
-  }, [supported, enabled, servable, claimRefusal, startTunnel]);
+  }, [supported, enabled, turn, signedOut, servable, claimRefusal, startTunnel]);
 
   // A connected data client is the cheap recovery signal for a disabled publish:
   // retry once on launch/reconnection, without a polling loop. Reconciliation also
@@ -798,6 +893,11 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     writeSharer(accountsRef.current.find((account) => account.id === activeAccountIdRef.current) ?? null, takes);
     recordedKeyRef.current = tokenRef.current;
     setOwnerAway(null);
+    turnRef.current += 1;
+    setTurn(turnRef.current); // off and on in one go still opens a new connection
+    writeSignedOut(null);
+    signedOutRef.current = null;
+    setSignedOut(null);
     enabledRef.current = true;
     setEnabled(true);
     writeEnabled(true);
@@ -871,6 +971,25 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     void turnOn(mayMoveRef.current).then((on) => { if (!on) resumedRef.current = false; });
   }, [signInPending, connected, token, turnOn]);
 
+  // The account whose signing out took the library off the web is back, so the address is
+  // too, still under that account. Another account never brings it back.
+  useEffect(() => {
+    if (!signedOut) return;
+    const sharer = findSharer(accounts);
+    const back = sharer === undefined ? accounts.find((account) => account.id === signedOut) : sharer;
+    if (!back || back.needsSignIn) {
+      awayRef.current = true;
+      return;
+    }
+    // Signed out and in again before this window saw it gone: then its key is another one.
+    const anew = back.id === activeAccountId && !!token && leftKeyRef.current !== null && token !== leftKeyRef.current;
+    if (!awayRef.current && !anew) return;
+    writeSignedOut(null);
+    signedOutRef.current = null;
+    setSignedOut(null);
+    resumedRef.current = true;
+  }, [signedOut, accounts, activeAccountId, token]);
+
   // Bound the resume intent so it can only complete THE attempt that armed it — never
   // a later, unrelated sign-in (add/switch account, a settings sync) whose connect
   // would otherwise trip the auto-resume into an unconsented, irreversible claim.
@@ -926,27 +1045,31 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     });
   }, [enabled, status, error, setHud]);
 
-  const disable = useCallback(() => {
-    cancelStartRetry();
-    clientRef.current?.stop();
-    clientRef.current = null;
-    setStatus('offline');
-    terminalStartErrorRef.current = false;
-    outageFailureCountRef.current = 0;
-    outageToastShownRef.current = false;
-    enabledRef.current = false;
-    setEnabled(false);
-    writeEnabled(false);
-    writeSharer(null); // whoever turns it on next chooses again
-    recordedKeyRef.current = null;
-    setOwnerAway(null);
-    setKeyGone(null);
-    setOtherOwner(null);
-    setNameless(null);
-    setAudienceNotice(null);
-    setClaimRefusal(null);
-    setSignInPending(false); // an explicit "off" also cancels a pending auto-resume
-    resumedRef.current = false; // …and suppresses its (now-stale) "forwarding is on" toast
+  /** Takes the library off the web, whatever window has the connection. `leaver`: because
+   *  that account is being signed out. Otherwise a person turned the address off. */
+  const turnOff = useCallback((leaver: string | null) => {
+    leftKeyRef.current = leaver === null ? null
+      : clientKeyRef.current?.account === leaver ? clientKeyRef.current.token
+        : leaver === activeAccountId ? token : null;
+    closeHere(); // before anything that could fail
+    if (leaver === null) {
+      enabledRef.current = false;
+      setEnabled(false);
+      writeEnabled(false);
+      writeSharer(null); // whoever turns it on next chooses again
+      recordedKeyRef.current = null;
+      setOwnerAway(null);
+      setKeyGone(null);
+      setOtherOwner(null);
+      setNameless(null);
+    }
+    awayRef.current = false;
+    signedOutRef.current = leaver;
+    setSignedOut(leaver);
+    writeSignedOut(leaver);
+    markStopped();
+    keepOff();
+    if (leaver !== null) return; // it comes back as it was
     // Unwind the audience binding SAFELY: relax `requireAudience` FIRST (while our
     // token is still scoped, so the PUT verifies) and only THEN drop the scoping +
     // re-mint unscoped. If the relax is NOT confirmed, the scoping is left intact
@@ -961,7 +1084,41 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
         detail: unbindError instanceof Error ? unbindError.message : String(unbindError),
       });
     });
-  }, [accountUrl, cancelStartRetry, reconcileAudience]);
+  }, [accountUrl, activeAccountId, token, closeHere, keepOff, reconcileAudience]);
+  const disable = useCallback(() => turnOff(null), [turnOff]);
+
+  /** The address belongs to the account recorded for it, whichever account is in use and
+   *  whichever window has the connection. Before one is recorded, it can only be on under
+   *  the one in use. */
+  const leavesWeb = useCallback((id: string) => {
+    if (!supported || !sharedOn()) return false;
+    const sharer = findSharer(accountsRef.current);
+    return sharer === undefined ? ownerAway === null && id === activeAccountIdRef.current : sharer?.id === id;
+  }, [supported, ownerAway]);
+
+  // Signing out, or removing the account, takes its library off the web at once.
+  useEffect(
+    () => onLeave?.((id, removed) => {
+      const itsOwn = findSharer(accountsRef.current)?.id === id;
+      if (leavesWeb(id)) turnOff(id);
+      if (removed && itsOwn) updateSharer({name: null});
+    }),
+    [onLeave, leavesWeb, turnOff],
+  );
+
+  // What another window did. Once the account has signed in again there, this one can go on.
+  useEffect(() => {
+    if (!supported) return;
+    const heard = (event: StorageEvent): void => {
+      if (event.key === STOPPED_KEY) followOthers();
+      else if (event.key === SIGNED_OUT_KEY && !readSignedOut()) {
+        signedOutRef.current = null;
+        setSignedOut(null);
+      }
+    };
+    window.addEventListener('storage', heard);
+    return () => window.removeEventListener('storage', heard);
+  }, [supported, followOthers]);
 
   // The explicit "abandon this address" path (NAME-1): stop the tunnel, forget
   // the stored identity, and let the resume effect (when still enabled) — or the
@@ -982,12 +1139,12 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
     () => ({
       supported, enabled, status, host, publishedHost,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     }),
     [
       supported, enabled, status, host, publishedHost,
       siteVisibility, siteVisibilityUnread, siteVisibilityBusy, setSiteVisibility,
-      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, enable, disable, resetSiteIdentity,
+      busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, ownedByOther, needsTurn, leavesWeb, enable, disable, resetSiteIdentity,
     ],
   );
 

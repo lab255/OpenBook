@@ -42,7 +42,7 @@ describe('ProfileMenu', () => {
     h.profile = {name: '', displayName: '', avatar: '', avatarImage: '', bio: ''};
     h.account = {
       accounts: [account('home'), account('work')], activeAccountId: 'home', signInPending: false,
-      setActiveAccount: vi.fn(), signIn: vi.fn(), signOut: vi.fn(),
+      setActiveAccount: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), removeAccount: vi.fn(),
     };
   });
 
@@ -102,7 +102,7 @@ describe('ProfileMenu', () => {
     const menu = open();
     expect(within(menu).queryByText(/^Sign out/)).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', {name: 'Remove home@example.com'}));
-    await waitFor(() => expect(h.account.signOut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(h.account.removeAccount).toHaveBeenCalledWith('home'));
     expect(h.confirm.mock.calls[0][0]).toMatchObject({
       title: 'Remove home@example.com?',
       description: 'Until you sign in again, this browser no longer knows home@example.com. No pages are deleted. OpenBook then uses work@example.com.',

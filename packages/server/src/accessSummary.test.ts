@@ -334,6 +334,8 @@ it('every instance setting is either in the summary or grants nothing', () => {
     defaultVisibility: 'summary', libraryBinding: 'summary', agentEdits: 'summary',
     // These two only narrow whose sign-ins count.
     audience: 'grants nothing', requireAudience: 'grants nothing',
+    // Takes the library off the web.
+    webAddressOff: 'grants nothing',
     ledgerAutoExportPath: 'grants nothing', instanceId: 'grants nothing', requireJsonRevision: 'grants nothing',
   };
   expect(Object.values(settings)).toContain('summary');
