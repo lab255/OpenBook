@@ -252,6 +252,8 @@ export const PAGE_VERSION_COALESCE_SECONDS = 45;
 export const PAGE_VERSION_KEEP = 50;
 export const PAGE_VERSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 export const PAGE_VERSION_KEEP_MIN = 3;
+/** Leaves out a version kept for text that its page doesn't show ({@link PageStore.prunePageVersions}). */
+const HIDE_KEPT = 'AND (protected_until IS NULL OR protected_until < \'infinity\')';
 
 /**
  * How {@link PageStore.upsertPage} snapshots the state it replaces (PVH-1):
@@ -2868,7 +2870,7 @@ export class PageStore {
     if (immutableRestore) captureMode='force';
     else captureMode=protectedBoundary?'boundary':'coalesced';
     // Older text that nobody was shown: this version is about to be the only place that has it.
-    const keepsOlderText = !!priorData && losesOlderText(priorData, content) && !(await tx.query(
+    const keepsOlderText = !!priorData && losesOlderText(priorData, content) === true && !(await tx.query(
       'SELECT 1 FROM page_versions WHERE page_id=$1 AND protected_until=\'infinity\' LIMIT 1', [id])).length;
     if (keepsOlderText) captureMode='force';
     if(protectedBoundary){
@@ -4676,23 +4678,24 @@ export class PageStore {
   }
 
   /** List a page's captured versions, newest first (metadata only — no snapshot
-   *  payload, so a history list stays cheap). */
-  async listPageVersions(pageId: string, limit = 100): Promise<PageVersionMeta[]> {
+   *  payload, so a history list stays cheap). `editor: false` is for a reader who can't
+   *  edit the page: a version kept for text that the page doesn't show is left out. */
+  async listPageVersions(pageId: string, limit = 100, editor = true): Promise<PageVersionMeta[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = await this.db.query<PageVersionRow>(
       `SELECT id, page_id, author_subject, author_issuer, author_name, created_at
-       FROM page_versions WHERE page_id = $1 ORDER BY created_at DESC LIMIT $2`,
+       FROM page_versions WHERE page_id = $1 ${editor ? '' : HIDE_KEPT} ORDER BY created_at DESC LIMIT $2`,
       [pageId, cap],
     );
     return rows.map(pageVersionMetaFromRow);
   }
 
   /** Read one captured version WITH its snapshot payload (the state to roll back
-   *  to), or `null` when it doesn't exist / isn't that page's. */
-  async getPageVersion(pageId: string, versionId: string): Promise<StoredPageVersion | null> {
+   *  to), or `null` when it doesn't exist / isn't that page's. `editor` as in the list. */
+  async getPageVersion(pageId: string, versionId: string, editor = true): Promise<StoredPageVersion | null> {
     const rows = await this.db.query<PageVersionRow>(
       `SELECT id, page_id, data, author_subject, author_issuer, author_name, created_at
-       FROM page_versions WHERE id = $1 AND page_id = $2`,
+       FROM page_versions WHERE id = $1 AND page_id = $2 ${editor ? '' : HIDE_KEPT}`,
       [versionId, pageId],
     );
     return rows.length > 0 ? pageVersionFromRow(rows[0]) : null;
@@ -4750,14 +4753,15 @@ export class PageStore {
         )
     )`;
     const limits = [keepN, keepMin, ageMs];
-    await this.protectOlderText(doomed, limits);
-    const rows = await this.db.query<{id: string}>(`DELETE FROM page_versions WHERE ${doomed} RETURNING id`, limits);
+    const spared = await this.protectOlderText(doomed, limits);
+    const rows = await this.db.query<{id: string}>(`DELETE FROM page_versions WHERE ${doomed} AND id <> ALL($4::uuid[]) RETURNING id`, [...limits, spared]);
     return rows.length;
   }
 
   /** Protects, among the versions about to go, each that alone holds older text nobody was
-   *  shown: the page lost it before its saves began to protect the version themselves. */
-  private async protectOlderText(doomed: string, limits: number[]): Promise<void> {
+   *  shown: the page lost it before its saves began to protect the version themselves.
+   *  Returns the versions that can't be judged, because what replaced them can't be read. */
+  private async protectOlderText(doomed: string, limits: number[]): Promise<string[]> {
     const candidates = await this.db.query<{id: string; page_id: string}>(
       `SELECT id, page_id FROM page_versions WHERE ${doomed}
          AND jsonb_path_exists(data, '$.editorjs.blocks[0]')
@@ -4766,6 +4770,7 @@ export class PageStore {
          AND NOT EXISTS (SELECT 1 FROM page_versions kept WHERE kept.page_id = page_versions.page_id AND kept.protected_until = 'infinity')
        ORDER BY page_id, created_at DESC, id DESC`, limits);
     const done = new Set<string>();
+    const unread: string[] = [];
     for (const {id, page_id: pageId} of candidates) {
       if (done.has(pageId)) continue;
       // The version, then what replaced it: the next one, or the page as it is.
@@ -4775,10 +4780,13 @@ export class PageStore {
              AND (created_at, id) >= (SELECT created_at, id FROM page_versions WHERE id = $2)
            UNION ALL SELECT data, 1, now(), id FROM pages WHERE id = $1
          ) states ORDER BY page, created_at, id LIMIT 2`, [pageId, id]);
-      if (!after || !losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data))) continue;
+      const loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data));
+      if (loses === null) unread.push(id);
+      if (!loses) continue;
       await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [id]);
       done.add(pageId);
     }
+    return unread;
   }
 
   // ── Generic settings key/value ───────────────────────────────────────────────

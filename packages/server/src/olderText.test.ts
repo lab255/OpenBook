@@ -1,10 +1,14 @@
-import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as Y from 'yjs';
 import {appendTextToSnapshot, emptyPageSnapshot, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {convertLegacyPage, createSeededDoc, encodeSnapshot, migrateLegacyBlocks} from '@book.dev/ui/verification';
 import {createApp} from './app';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
+import {startServer, type RunningServer} from './server';
 import {PageStore} from './store';
 
 /*
@@ -99,6 +103,17 @@ describe('a version that alone holds older text', () => {
     expect((await versions()).length).toBe(4);
   });
 
+  it('is made when a save in the old format takes the place of page and document', async () => {
+    const doc = add(new Y.Doc(), 'Accepted');
+    await save(accepted(doc));
+    await save(old('Newer words')); // no document comes with it
+    expect(JSON.stringify(page.data)).not.toContain('Older words');
+    const kept = (await versions()).filter((version) => version.kept);
+    expect(kept.map(({data}) => data.editorjs)).toEqual([OLD.editorjs]);
+    await save(appendTextToSnapshot(page.data, 'Later'));
+    expect((await versions()).filter((version) => version.kept)).toEqual(kept); // the page's one place stays with the first
+  });
+
   it('waits while the text is still on the page: live edits and agents leave it there', async () => {
     const doc = add(new Y.Doc(), 'Accepted');
     await save(accepted(doc));
@@ -108,6 +123,54 @@ describe('a version that alone holds older text', () => {
     await save(appendTextToSnapshot(page.data, 'From an agent'));
     expect(page.data.editorjs).toEqual(OLD.editorjs);
     expect((await versions()).some(({kept}) => kept)).toBe(false);
+  });
+});
+
+describe('a stored state that cannot be read', () => {
+  it('stops neither the clean-up of other pages nor what comes after it, and nothing it hides is deleted', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ob-older-text-'));
+    const disk = await PgliteDb.create(dir);
+    const library = new PageStore(disk);
+    let server: RunningServer | undefined;
+    const say = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await library.migrate();
+      const history = async (name: string, damaged: boolean) => {
+        const {id} = await library.upsertPage({name, data: OLD});
+        const later = (n: number): PageSnapshot => {
+          const data = edited(add(new Y.Doc(), `Edit ${n}`));
+          return damaged && n === 0 ? {...data, blockdoc: {...data.blockdoc as object, update: btoa('\x01\x05\x01')}} : data;
+        };
+        for (const [n, data] of [OLD, ...Array.from({length: 5}, (_, i) => later(i))].entries()) {
+          await disk.query('INSERT INTO page_versions (id, page_id, data, created_at) VALUES (gen_random_uuid(), $1, $2::jsonb, now() - ($3::int * interval \'1 day\'))', [id, JSON.stringify(data), 200 - n]);
+        }
+        return id;
+      };
+      const left = async (id: string) => (await library.listPageVersions(id)).length;
+      const damaged = await history('Damaged', true), healthy = await history('Healthy', false);
+      await disk.query('UPDATE page_versions SET data = data - \'editorjs\' WHERE page_id = $1', [healthy]);
+      const host = await library.upsertPage({name: 'Log', data: emptyPageSnapshot()});
+      const database = await library.createDatabase({pageId: host.id, schema: {properties: [], views: [], autoExpiry: {enabled: true, days: 1, basis: 'created'}}});
+      const row = await library.createRow(database.id, {name: 'Expired'});
+      await disk.query('UPDATE pages SET created_at = now() - interval \'9 days\' WHERE id = $1', [row.id]);
+
+      expect(await library.prunePageVersions()).toBeGreaterThan(0);
+      expect(await left(healthy)).toBe(3);
+      const kept = await disk.query<{data: PageSnapshot}>('SELECT data FROM page_versions WHERE page_id = $1', [damaged]);
+      expect(kept.filter(({data}) => JSON.stringify(data).includes('Older words'))).toHaveLength(1);
+      expect(kept).toHaveLength(4); // the newest three, and the one that can't be judged
+      await library.close();
+
+      server = await startServer({dataDir: dir, host: '127.0.0.1', port: 0, trashCleanupIntervalMs: 60_000, maintenanceIntervalMs: 0, backupCatchUpDelayMs: 60_000});
+      expect(say.mock.calls.filter(([first]) => String(first).includes('cleanup failed'))).toEqual([]);
+      const rows = await (await fetch(`${server.url}/api/databases/${database.id}/rows`)).json();
+      expect(rows).toEqual([]);
+    } finally {
+      await server?.close();
+      vi.restoreAllMocks();
+      await rm(dir, {recursive: true, force: true});
+    }
   });
 });
 
