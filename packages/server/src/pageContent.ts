@@ -100,10 +100,9 @@ function updateEvidence(update: Uint8Array) {
  * be it deleted. An app before the mark (4.6.3) sends such a document of its own.
  */
 export function bringsOtherConversion(storedUpdate: Uint8Array, update: Uint8Array): boolean {
-  const stored = updateEvidence(storedUpdate), sent = updateEvidence(update);
-  if (isConversionMark(sent.seed) && sent.seed !== stored.seed) return true;
-  return isConversionMark(stored.seed) && (sent.seed !== undefined && sent.seed !== stored.seed || sent.structs.some(item =>
-    item instanceof Y.Item && (item.parent as unknown) === 'blocks' && item.id.clock >= (stored.clocks.get(item.id.client) ?? 0)));
+  const stored = updateEvidence(storedUpdate);
+  return isConversionMark(stored.seed) && Y.decodeUpdate(update).structs.some(item =>
+    item instanceof Y.Item && (item.parent as unknown) === 'blocks' && item.id.clock >= (stored.clocks.get(item.id.client) ?? 0));
 }
 /** Compare overlapping immutable struct payloads, not just client clocks.
  * Splits are normalized to the same clock interval. GC/deleted content may
