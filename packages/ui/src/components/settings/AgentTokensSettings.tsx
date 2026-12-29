@@ -1,5 +1,5 @@
-import {useCallback, useEffect, useState} from 'react';
-import {Check, Copy, Loader2, Trash2} from 'lucide-react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {Loader2, Trash2} from 'lucide-react';
 import type {AgentTokenMeta, AgentTokenScope, CreatedAgentToken} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useConfirm, usePlatformCapabilities, useTranslation} from '@/providers';
@@ -13,7 +13,7 @@ import McpSettings from '@/components/settings/McpSettings';
 import AiUsageSettings from '@/components/settings/AiUsageSettings';
 import AgentEditsSettings from '@/components/settings/AgentEditsSettings';
 import {SETTINGS_SECTION_AGENTS_MCP, SETTINGS_SECTION_AGENTS_USAGE} from '@/lib/settingsIndex';
-import {copyText} from '@/lib/pageActions';
+import {AgentTokenSetup, CLAUDE_CODE_REMOVE, RemoteAddress, otherLibraryAddress, useRemoteEndpoint, type Copied} from '@/components/settings/AgentTokenSetup';
 
 /** Extract the server's human detail out of the SDK's `request()` wrapper. */
 function cleanError(e: unknown): string {
@@ -37,9 +37,9 @@ const fmtDate = (iso: string | null): string | null => (iso ? new Date(iso).toLo
 /**
  * The "Agents & AI admin" tab (SET2-2). Leads with agent access (AGENT-6):
  * admin-only management of `obat_…` personal access tokens — a dark on/off switch
- * for the agent API, a create form that reveals the plaintext exactly ONCE, and a
- * revocable list. Below it sit the two other admin-only surfaces relocated out of
- * the everyday AI tab: external tools (MCP client) and AI usage/pricing/retention.
+ * for the agent API, a create form that turns a new token into one finished command
+ * ({@link AgentTokenSetup}; the plaintext is shown exactly ONCE), and a revocable
+ * list. Below it sit the two other admin-only surfaces relocated out of the everyday AI tab: external tools (MCP client) and AI usage/pricing/retention.
  * The whole tab is hidden from the rail for a confirmed non-admin
  * ({@link useIsSettingsAdmin}); each surface still self-gates (server-side
  * `requireInstanceAdmin` is authoritative) as defence in depth for a deep-link.
@@ -52,7 +52,7 @@ export default function AgentTokensSettings() {
   const confirm = useConfirm();
   const isAdmin = useIsSettingsAdmin();
   // The desktop host can bind the loopback TCP endpoint a local MCP connector needs
-  // (STAB-5). Absent on the web / an old host — the connector setup block hides then.
+  // (STAB-5). Absent on the web / an old host — a local token has no address to use then.
   const {serverControls} = usePlatformCapabilities();
 
   const [canManage, setCanManage] = useState<boolean | null>(null);
@@ -62,28 +62,35 @@ export default function AgentTokensSettings() {
   const [tokens, setTokens] = useState<AgentTokenMeta[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [name, setName] = useState('');
+  // Everything below that opens or names this computer's endpoint is for its own library
+  // only. With another library open, its switch must leave that endpoint alone.
+  const isDesktop = Boolean(serverControls?.setAgentLocalTcp);
+  const otherLibrary = isDesktop ? otherLibraryAddress(client) : null;
+  const local = isDesktop && !otherLibrary;
+  // The finished command is for Claude Code, so that is the name to start from.
+  const [name, setName] = useState(local ? 'Claude Code' : '');
   const [scope, setScope] = useState<AgentTokenScope>('read');
   const [remote, setRemote] = useState(false);
   const [expiry, setExpiry] = useState<Expiry>('90');
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedAgentToken | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<readonly Copied[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toggling, setToggling] = useState(false);
-  const [connectorCopied, setConnectorCopied] = useState(false);
 
-  // Register Claude Code directly against the authenticated HTTP MCP endpoint.
-  const connectorConfig =
-    'claude mcp add --transport http openbook http://127.0.0.1:4319/api/mcp --header "Authorization: Bearer <token>"';
+  // Whether the next token comes as a finished command, or on its own.
+  const remoteEndpoint = useRemoteEndpoint();
+  const givesCommand = local && (!remote || remoteEndpoint !== null);
+  const namesakes = tokens.filter((token) => token.id !== created?.meta.id && token.name === name.trim());
 
-  const copyConnectorConfig = async () => {
-    if (await copyText(connectorConfig)) {
-      setConnectorCopied(true);
-      setTimeout(() => setConnectorCopied(false), 1500);
-    }
-  };
+  // A new token takes focus to its panel, which also scrolls it into view. Its button
+  // was disabled in the meantime, so focus would otherwise be lost.
+  const setupTitle = useRef<HTMLSpanElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (created) setupTitle.current?.focus();
+  }, [created]);
 
   const refresh = useCallback(async () => {
     try {
@@ -121,7 +128,7 @@ export default function AgentTokensSettings() {
         // is never left reachable while the UI reports the feature as off. Unlike
         // the enable path, a failure here is surfaced (not swallowed): a still-bound
         // port is a real exposure, so we don't claim "disabled" until it's gone.
-        await serverControls?.setAgentLocalTcp?.(false);
+        if (local) await serverControls?.setAgentLocalTcp?.(false);
         // Turning the whole feature off also forces remote off (server enforces this).
         const res = await client.setAgentApiEnabled(false, false);
         setEnabled(res.enabled);
@@ -138,7 +145,7 @@ export default function AgentTokensSettings() {
       // capability (web, an older build) simply skips it; the server-side gate still
       // flips. (On disable the bind is unwound first, above, and failures surface.)
       try {
-        await serverControls?.setAgentLocalTcp?.(next);
+        if (local) await serverControls?.setAgentLocalTcp?.(next);
       } catch {
         /* non-fatal: the LAN bind is a desktop convenience, not the auth gate */
       }
@@ -170,14 +177,17 @@ export default function AgentTokensSettings() {
     setCreating(true);
     setActionError(null);
     setCreated(null);
-    setCopied(false);
     try {
+      // A command is only finished if something answers at its address. The switch above
+      // normally opened it already, and asking again then changes nothing.
+      if (local && !remote) await serverControls?.setAgentLocalTcp?.(true);
       // Remote tokens must expire (server rejects `null`); coerce a lingering "never"
       // selection to the 30-day default.
       const expiresInDays = remote && EXPIRY_DAYS[expiry] === null ? 30 : EXPIRY_DAYS[expiry];
       const res = await client.createAgentToken({name: name.trim(), scope, expiresInDays, remote});
       setCreated(res);
-      setName('');
+      setCopied([]);
+      if (!local) setName('');
       await refresh();
     } catch (e) {
       setActionError(cleanError(e));
@@ -203,14 +213,6 @@ export default function AgentTokensSettings() {
       setActionError(cleanError(e));
     } finally {
       setBusyId(null);
-    }
-  };
-
-  const copy = async () => {
-    if (!created) return;
-    if (await copyText(created.token)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
     }
   };
 
@@ -254,7 +256,7 @@ export default function AgentTokensSettings() {
           {enabled && (
             <SettingsToggle
               label={t('agents.remoteTitle')}
-              hint={t('agents.remoteHint')}
+              hint={t('agents.remoteHint', {edits: t('agentEdits.title')})}
               checked={remoteEnabled}
               onCheckedChange={(v) => void toggleRemote(v)}
               disabled={toggling}
@@ -267,34 +269,20 @@ export default function AgentTokensSettings() {
             </p>
           )}
 
-          {/* Local MCP connector setup (STAB-5). Desktop only — the host binds the
-              loopback endpoint the HTTP transport reaches. */}
-          {serverControls?.setAgentLocalTcp && (
-            <SettingsSection
-              title={t('agents.localMcpTitle')}
-              description={enabled ? t('agents.localMcpHint') : t('agents.localMcpDisabled')}
-            >
-              {enabled && (
-                <>
-                  <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
-                    <code>{connectorConfig}</code>
-                  </pre>
-                  <p className="text-xs text-muted-foreground">{t('agents.localMcpPortWarn')}</p>
-                  <p className="text-xs text-muted-foreground">{t('agents.localMcpScopes')}</p>
-                  <p className="text-xs text-muted-foreground">{t('agents.localMcpFollowsDefault')}</p>
-                  <div>
-                    <Button variant="secondary" size="sm" onClick={() => void copyConnectorConfig()}>
-                      {connectorCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      {connectorCopied ? t('agents.copied') : t('agents.localMcpCopy')}
-                    </Button>
-                  </div>
-                </>
-              )}
+          {enabled && remoteEnabled && local && <RemoteAddress />}
+
+          {/* Desktop only: the host opens the local endpoint together with the switch. */}
+          {local && !enabled && (
+            <SettingsSection title={t('agents.connectTitle')}>
+              <p className="text-xs text-muted-foreground">{t('agents.connectOff', {toggle: t('agents.enableTitle')})}</p>
             </SettingsSection>
           )}
 
           {enabled && (
-            <SettingsSection title={t('agents.createTitle')} description={t('agents.capNote')}>
+            <SettingsSection
+              title={t(local ? 'agents.connectTitle' : 'agents.createTitle')}
+              description={[...(local ? [t('agents.localMcpHint')] : []), t('agents.tokenIsKey'), t('agents.capNote')].join(' ')}
+            >
               <SettingsField label={t('agents.nameLabel')}>
                 <Input
                   inputSize="sm"
@@ -352,33 +340,41 @@ export default function AgentTokensSettings() {
                   </SettingsField>
                 )}
               </div>
+              <p className="text-xs text-muted-foreground">
+                {t('agents.localMcpScopes', {edits: t('agentEdits.title'), direct: t('agentEdits.modeDirect')})}
+              </p>
+              {/* Revoking doesn't take OpenBook out of Claude Code, so a revoked namesake counts too. */}
+              {givesCommand && namesakes.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t('agents.commandExists', {name: name.trim(), command: CLAUDE_CODE_REMOVE})}
+                </p>
+              ) : namesakes.some((token) => !token.revoked) && (
+                <p className="text-xs text-muted-foreground">{t('agents.tokenExists', {name: name.trim()})}</p>
+              )}
               {!remote && expiry === 'never' && <p className="text-xs text-muted-foreground">{t('agents.expiryNeverWarn')}</p>}
               {remote && <p className="text-xs text-muted-foreground">{t('agents.remoteExpiryNote')}</p>}
               <div>
-                <Button size="sm" onClick={() => void create()} disabled={creating || !name.trim()}>
-                  {creating ? t('agents.creating') : t('agents.createButton')}
+                <Button ref={createButton} size="sm" onClick={() => void create()} disabled={creating || !name.trim()}>
+                  {creating ? t('agents.creating') : t(givesCommand ? 'agents.createCommand' : 'agents.createButton')}
                 </Button>
               </div>
 
               {created && (
-                <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-3">
-                  <span className="text-sm font-medium">{t('agents.revealTitle')}</span>
-                  <span className="text-xs text-muted-foreground">{t('agents.revealHint')}</span>
-                  <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md bg-background px-2.5 py-1.5 font-mono text-xs">
-                      {created.token}
-                    </code>
-                    <Button variant="secondary" size="sm" onClick={() => void copy()}>
-                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copied ? t('agents.copied') : t('agents.copy')}
-                    </Button>
-                  </div>
-                  <div>
-                    <Button variant="ghost" size="sm" onClick={() => setCreated(null)}>
-                      {t('agents.revealDone')}
-                    </Button>
-                  </div>
-                </div>
+                <AgentTokenSetup
+                  key={created.meta.id}
+                  created={created}
+                  current={tokens.find((token) => token.id === created.meta.id)}
+                  local={local}
+                  otherLibrary={otherLibrary}
+                  copied={copied}
+                  titleRef={setupTitle}
+                  onCopied={(what) => setCopied((before) => [...before.filter((one) => one !== what), what])}
+                  onTokens={setTokens}
+                  onClose={() => {
+                    setCreated(null);
+                    createButton.current?.focus();
+                  }}
+                />
               )}
             </SettingsSection>
           )}
