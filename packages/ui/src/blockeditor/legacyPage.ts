@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type {PageSnapshot, StoredPage} from '@book.dev/sdk';
+import {CONVERSION_MARK, isConversionMark, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {createSeededDoc, docToJSON, makeBlock, migrateLegacyBlocks, rootBlocks, type NewBlock} from './model';
 
 type LegacyBlocks = Parameters<typeof migrateLegacyBlocks>[0];
@@ -8,7 +8,6 @@ const legacyBlocks = (data: PageSnapshot | null | undefined): LegacyBlocks => (d
 const linkedPages = (blocks: LegacyBlocks): string[] =>
   [...new Set(blocks.filter((b) => b.type === 'subpage' || b.type === 'database').map((b) => b.data?.pageId).filter((v): v is string => typeof v === 'string'))];
 
-const CONVERTED = 'converted-';
 const HISTORY = '_jsonSeed'; // the mark that the server and every editor compare before they merge
 
 /** 52 bits of a text, for telling two conversions apart. Not for anything secret. */
@@ -43,7 +42,7 @@ export function convertLegacyPage(pageId: string, data: PageSnapshot | null | un
   const print = fingerprint(JSON.stringify(content));
   const seed = new Y.Doc();
   seed.clientID = 2 ** 32 + print; // above every author that an editor picks for itself
-  seed.getMap(HISTORY).set('hash', `${CONVERTED}${print.toString(16)}`);
+  seed.getMap(HISTORY).set('hash', `${CONVERSION_MARK}${print.toString(16)}`);
   rootBlocks(seed).push(content.map((block) => makeBlock(block as NewBlock)));
   const converted = new Y.Doc();
   Y.applyUpdate(converted, Y.encodeStateAsUpdate(seed));
@@ -65,7 +64,7 @@ export async function openLegacyPage(pageId: string, data: PageSnapshot | null |
 
 /** Whether the document began as a conversion that others may have made differently. */
 export function hasOwnConversion(doc: Y.Doc): boolean {
-  return String(doc.getMap(HISTORY).get('hash') ?? '').startsWith(CONVERTED);
+  return isConversionMark(doc.getMap(HISTORY).get('hash'));
 }
 
 /**

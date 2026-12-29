@@ -137,7 +137,9 @@ vi.mock('@/lib/pageFont', () => ({pageFontStyle: () => undefined, usePageFonts: 
 vi.mock('@/plugins', () => ({pageHasPluginManifest: () => false}));
 vi.mock('@/lib/pageDocActions', () => ({registerPageDocActions: (_id: string, actions: import('@/lib/pageDocActions').PageDocActions) => { registeredActions = actions; return () => { if (registeredActions === actions) registeredActions = undefined; }; }}));
 vi.mock('@/lib/openDocs', () => ({registerOpenDoc: () => vi.fn()}));
-vi.mock('@/lib/aiBridge', () => ({registerBlockEditorDoc: () => vi.fn()}));
+/** The document that each open page shows now. */
+const shown = new Map<string, Y.Doc>();
+vi.mock('@/lib/aiBridge', () => ({registerBlockEditorDoc: (id: string, doc: Y.Doc) => { shown.set(id, doc); return vi.fn(); }}));
 
 import BlockPageDocument from '../BlockPageDocument';
 
@@ -467,7 +469,7 @@ describe('an old page with a link, open on two devices', () => {
       return {...page, id, name: linked.title};
     };
     client.subscribePage = (_id, handlers) => { listeners.add(handlers.onPage!); return () => listeners.delete(handlers.onPage!); };
-    client.savePage = async (input) => { await hold; page = await store.upsertPage(input); act(() => { for (const notify of listeners) notify(page); }); return page; };
+    client.savePage = async (input) => { await hold; page = await store.upsertPage({...input, id: page.id}); act(() => { for (const notify of listeners) notify(page); }); return page; };
     realSaver = true;
     relay = await liveEditing();
     const {default: Connected} = await import('../ConnectedPageDocument');
@@ -476,9 +478,9 @@ describe('an old page with a link, open on two devices', () => {
       firstRev, page: () => page, listeners,
       holdSaves() { let release!: () => void; hold = new Promise((resolve) => { release = resolve; }); return () => { hold = undefined; release(); }; },
       /** Opens the page on a device that reads this title, or can't read the linked page. */
-      async open(title: string | null) {
+      async open(title: string | null, as = page.id) {
         linked.title = title; loadedDoc = null;
-        views.push(render(<Connected pageId={page.id}/>));
+        views.push(render(<Connected pageId={as}/>));
         await waitFor(() => expect(loadedDoc).not.toBeNull());
         return loadedDoc!;
       },
@@ -505,6 +507,30 @@ describe('an old page with a link, open on two devices', () => {
       expect([mine, theirs]).toContainEqual(kept);
       expect([lines(first), lines(second)]).toEqual([mine, theirs]);
       expect(pageSaveStatus(page().id)).toBe('conflict');
+    } finally { await close(); }
+  }, 30_000);
+
+  // A status belongs to a page's id, so each device opens the page under an id of its own here.
+  it.each([3, 6, 17, 18])('typing at any moment: whoever isn\'t stored is told (order %i)', async (seed) => {
+    const {open, stored, close} = await setting();
+    let state = seed + 1;
+    const pick = (n: number) => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return (state >>> 8) % n; };
+    const pause = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve, [0, 1, 30, 300, 700, 1100][pick(6)]); }));
+    try {
+      await open('Roses', 'one'); await open('Red roses', 'two');
+      const typed = {one: '', two: ''};
+      for (let i = 0; i < 2 + pick(4); i++) {
+        const who = i < 2 && pick(3) ? (['one', 'two'] as const)[i] : (['one', 'two'] as const)[pick(2)];
+        const at = 2 * pick(2);
+        type(shown.get(who)!, at, `${who}${i} `); typed[who] += `${who}${i} `;
+        await pause();
+      }
+      await waitFor(() => expect([pageSaveStatus('one'), pageSaveStatus('two')]).not.toContain('saving'), {timeout: 5000});
+      await settle();
+      const kept = (await stored()).join('\n');
+      const told = Object.fromEntries((['one', 'two'] as const).map((who) => [who, typed[who].split(' ').filter(Boolean).some((word) => !kept.includes(word))]));
+      for (const who of ['one', 'two'] as const) expect(pageSaveStatus(who) === 'conflict', who).toBe(told[who]);
+      expect(kept.match(/Before/g)).toHaveLength(1);
     } finally { await close(); }
   }, 30_000);
 

@@ -1,6 +1,6 @@
 import {patchBlockJsonExtras} from './blockJsonExtras';
 import * as Y from 'yjs';
-import {seedBlockTree, cloneProjectedBlock} from '@book.dev/sdk';
+import {seedBlockTree, cloneProjectedBlock, isConversionMark} from '@book.dev/sdk';
 import {blockSeedFactory} from './pageSeed';
 import {canonicalJson, liveBlockIdentities, PageRevisionConflictError, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {docToBlocksJSON, encodeServerBlockDoc, type ServerBlockJSON} from './collabPersist';
@@ -305,7 +305,10 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
         ranges.some(range => !(stored.ds.clients.get(id) ?? []).some(old => old.clock <= range.clock && old.clock + old.len >= range.clock + range.len) && stored.structs.some(item => item.id.client === id
           && item instanceof Y.Item && !(item.content instanceof Y.ContentDeleted)
           && item.id.clock < range.clock + range.len && range.clock < item.id.clock + item.length)));
-      if (!history || (stored.seed && sent.seed && stored.seed !== sent.seed)
+      // Sharing an edit is not enough: Yjs keeps one aside when it builds on a conversion that
+      // the sender never had, and merging would then show the page twice.
+      const otherConversion = stored.seed !== sent.seed && (isConversionMark(stored.seed) || isConversionMark(sent.seed));
+      if (!history || otherConversion || (stored.seed && sent.seed && stored.seed !== sent.seed)
         || (stored.history.size && ![...sent.history].some(([id, ranges]) =>
           ranges.some(range => (stored.history.get(id) ?? []).some(other => range.start < other.end && other.start < range.end))))) {
         throw new PageRevisionConflictError(prior, 'foreign-history');

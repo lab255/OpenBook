@@ -19,7 +19,7 @@ const normal = {
   revisions: [
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
-    'pageContent', 'pageJsonShapes', 'revisionWatermarks',
+    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'oldPageConversion',
   ],
   writes: [
     'collabPersist.review', 'writeLedger.conformance', 'writeTree.conformance', 'moveCycle',
