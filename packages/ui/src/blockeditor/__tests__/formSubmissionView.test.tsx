@@ -305,7 +305,7 @@ describe('FormSubmissionView submission states', () => {
     markNetworkViewOnly(client);
     render(<FormSubmissionView schema={schemaWith([makeField('text', {id: 'name', label: 'Name'})])} pageId="page-1" client={client} />);
     expect(screen.getByRole('note').textContent).toBe('This form can only be sent from the library’s web address.');
-    expect(screen.getByRole('button', {name: 'Submit'}).hasAttribute('disabled')).toBe(true);
+    expect(screen.queryByRole('button', {name: 'Submit'})).toBeNull();
   });
 
   it('keeps the answers when the library turns out to be view only, without a retry that can’t work', async () => {
@@ -315,7 +315,7 @@ describe('FormSubmissionView submission states', () => {
     fireEvent.change(name, {target: {value: 'Ada'}});
     fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
     expect((await screen.findByRole('note')).textContent).toBe('This form can only be sent from the library’s web address.');
-    await waitFor(() => expect(screen.getByRole('button', {name: 'Submit'}).hasAttribute('disabled')).toBe(true));
+    expect(screen.queryByRole('button', {name: 'Submit'})).toBeNull();
     expect(name.value).toBe('Ada');
     expect(name.disabled).toBe(false);
     expect(showToast).not.toHaveBeenCalled();

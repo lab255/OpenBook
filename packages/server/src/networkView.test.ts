@@ -190,7 +190,7 @@ describe('another device on the network', () => {
     const search = (query: string, headers = {}) => phone(API.aiSearch, headers, 'POST', {query, limit: 25});
     await f.store.updateInstanceConfig({guestAccess: 'write'});
     try {
-      const found = await (await search(open.name)).json() as {results: {pageId: string}[]};
+      const found = await (await search(open.name!)).json() as {results: {pageId: string}[]};
       expect(found.results.map(({pageId}) => pageId)).toEqual([open.id]); // the other two have the same name
       const web = await f.app().request(API.aiSearch, {method: 'POST', headers: {...JSON_CLIENT, [FORWARDED_HEADER]: '1'}, body: JSON.stringify({query: open.name, limit: 25})});
       expect(await web.json()).toEqual(found);

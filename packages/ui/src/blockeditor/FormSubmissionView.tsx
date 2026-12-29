@@ -503,13 +503,15 @@ export const FormSubmissionView: React.FC<{
           onFiles={field.kind === 'files' ? (files) => void uploadFiles(field, files) : undefined}
         />
       ))}
-      <button
-        type="submit"
-        className="obe-kit-action"
-        disabled={viewOnly || state === 'pending' || Object.values(fileUploads).some((upload) => upload.status === 'uploading')}
-      >
-        {state === 'pending' ? t('formBlock.pending') : schema.submitLabel || t('formBlock.submit')}
-      </button>
+      {!viewOnly && (
+        <button
+          type="submit"
+          className="obe-kit-action"
+          disabled={state === 'pending' || Object.values(fileUploads).some((upload) => upload.status === 'uploading')}
+        >
+          {state === 'pending' ? t('formBlock.pending') : schema.submitLabel || t('formBlock.submit')}
+        </button>
+      )}
     </form>
   );
 };
