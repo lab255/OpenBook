@@ -33,7 +33,7 @@ import {
 export const IDENTITY_HEADER = 'X-OpenBook-Identity';
 /** Optional guest display-name hint, so even anonymous edits get a label. */
 export const GUEST_NAME_HEADER = 'X-OpenBook-Guest-Name';
-/** Query-param fallback for `EventSource` (which can't set headers). */
+/** The identity in the address, for `EventSource` (which can't set headers). See {@link presentedIdentity}. */
 export const IDENTITY_QUERY = 'identity';
 
 /**
@@ -114,6 +114,20 @@ export function isLocalOwnerRequest(c: Context, secret: string | undefined): boo
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** The live streams: the only routes an `EventSource` opens. */
+const STREAM_PATH = /^\/api\/(?:live|stream|(?:pages|databases)\/[^/]+\/stream)$/;
+
+/**
+ * The identity assertion a request presents. It belongs in the header. The address
+ * counts only when a live stream is opened directly, and never on a forwarded request.
+ */
+function presentedIdentity(c: Context): string | undefined {
+  const inHeader = c.req.header(IDENTITY_HEADER);
+  if (inHeader !== undefined) return inHeader;
+  if (c.req.header(FORWARDED_HEADER) !== undefined) return undefined;
+  return c.req.method === 'GET' && STREAM_PATH.test(c.req.path) ? c.req.query(IDENTITY_QUERY) : undefined;
+}
+
 /**
  * Resolve the principal behind a request. A verified assertion → a user
  * principal; no assertion → a guest; a *present but invalid* assertion → a 401
@@ -123,7 +137,7 @@ export function isLocalOwnerRequest(c: Context, secret: string | undefined): boo
  * identity and allowed through the same as today.
  */
 export async function resolvePrincipal(c: Context, identity: IdentityProvider | undefined): Promise<Resolved> {
-  const jws = c.req.header(IDENTITY_HEADER) ?? c.req.query(IDENTITY_QUERY);
+  const jws = presentedIdentity(c);
   const guestName = c.req.header(GUEST_NAME_HEADER) ?? '';
 
   if (!jws) return {principal: guestPrincipal(guestName)};
@@ -187,7 +201,8 @@ export function guestGate(principal: Principal, guestAccess: GuestAccess, method
  * instance's own audience requirement, accept that token as its verified principal
  * and let the request through. This is deliberately the narrowest possible hatch:
  *
- *  - it fires only on a CLAIMED instance (`ownerSubject` set) — an unclaimed instance
+ *  - it fires only on a direct request, never on a forwarded one;
+ *  - and only on a CLAIMED instance (`ownerSubject` set) — an unclaimed instance
  *    has no lockout to recover from (Sasha #1);
  *  - and only for a `PUT /api/instance` whose patch's SOLE key is
  *    `requireAudience:false` — a literal relax. A bundled patch is rejected so it can
@@ -208,6 +223,8 @@ export async function recoverAudienceLockedPrincipal(
   identity: IdentityProvider | undefined,
 ): Promise<Principal | null> {
   if (!identity) return null;
+  // Only on a direct request: this is the way back in from the owner's own app.
+  if (c.req.header(FORWARDED_HEADER) !== undefined) return null;
   // Only the instance-policy write, and only a de-escalating relax.
   if (c.req.method !== 'PUT' || c.req.path !== API.instance) return null;
   let patch: Partial<InstanceConfig>;
@@ -232,7 +249,7 @@ export async function recoverAudienceLockedPrincipal(
   // branch.
   if (!ownerSubject) return null;
 
-  const jws = c.req.header(IDENTITY_HEADER) ?? c.req.query(IDENTITY_QUERY);
+  const jws = presentedIdentity(c);
   if (!jws) return null;
   const decoded = decodeIdentity(jws);
   if (!decoded) return null;
