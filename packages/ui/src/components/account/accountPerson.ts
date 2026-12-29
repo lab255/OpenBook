@@ -64,7 +64,7 @@ export function usePlace(): {place: string; title: string} {
 export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void> {
   const {t} = useTranslation();
   const confirm = useConfirm();
-  const {accounts, activeAccountId, removeAccount, signOut} = useAccount();
+  const {accounts, activeAccountId, signOut} = useAccount();
   const {place} = usePlace();
   return async (account) => {
     const inUse = account.id === activeAccountId;
@@ -81,9 +81,7 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
       destructive: true,
       returnFocus: document.activeElement,
     });
-    if (!ok) return;
-    if (inUse) signOut();
-    else removeAccount(account.id);
+    if (ok) signOut(account.id);
   };
 }
 
@@ -110,7 +108,7 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
       cancelText: t('common.cancel'),
       returnFocus: document.activeElement,
     });
-    if (ok) signOut();
+    if (ok) signOut(active.id); // the one the question named, whichever is in use by now
   };
   return {label: t('account.person.signOutOf', {account: label}), run};
 }

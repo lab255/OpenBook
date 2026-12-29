@@ -1,11 +1,14 @@
 import React from 'react';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
-import {renderHook, act, waitFor, cleanup} from '@testing-library/react';
+import {renderHook, act, waitFor, cleanup, fireEvent, screen} from '@testing-library/react';
 import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
 import {AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
+import {ConfirmProvider} from '../ConfirmProvider';
+import {I18nProvider} from '../I18nProvider';
+import {useSignOut} from '@/components/account/accountPerson';
 import {isAway, watchPerson} from '@/lib/person';
 
 // ── A fake account.book.pub, keyed by device token. Each token resolves to a
@@ -923,7 +926,118 @@ describe('AccountProvider — answers that come too late', () => {
   });
 });
 
+describe('AccountProvider — signing out by name', () => {
+  const emails = (result: Hook): Array<string | null> => result.current.accounts.map((a) => a.email);
+
+  it('signs out the account the question named, not one that came into use meanwhile', async () => {
+    const Accounts = makeWrapper();
+    const {result} = renderHook(() => ({account: useAccount(), leave: useSignOut()}), {
+      wrapper: ({children}: {children: React.ReactNode}) => <I18nProvider><Accounts><ConfirmProvider>{children}</ConfirmProvider></Accounts></I18nProvider>,
+    });
+    const signInAs = async (tok: string): Promise<void> => {
+      act(() => result.current.account.submitCode(tok));
+      await waitFor(() => expect(result.current.account.token).toBe(tok));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    };
+    await signInAs('tok-work');
+    act(() => void result.current.leave!.run());
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('work@corp.example');
+    await signInAs('tok-personal');
+    fireEvent.click(screen.getByRole('button', {name: 'Sign out'}));
+    await waitFor(() => expect(result.current.account.accounts).toHaveLength(1));
+    expect(result.current.account.accounts[0].email).toBe('me@home.example');
+    expect(result.current.account.token).toBe('tok-personal');
+    expect(result.current.account.status).toBe('connected');
+  });
+
+  it('goes on with the next account that has a key, and keeps the others listed', async () => {
+    PERSONAS['tok-third'] = {iss: 'https://account.book.pub', sub: 'third', name: 'Third', email: 'third@else.example'};
+    try {
+      const {result} = renderAccount();
+      await addAccount(result, 'tok-work');
+      const work = result.current.activeAccountId!;
+      await addAccount(result, 'tok-third');
+      await addAccount(result, 'tok-personal');
+      const personal = result.current.activeAccountId!;
+      cleanup();
+      localStorage.removeItem(tokenKey(work));
+      const {result: again} = renderAccount();
+      await waitFor(() => expect(again.current.status).toBe('connected'));
+      act(() => again.current.signOut(personal));
+      await waitFor(() => expect(again.current.token).toBe('tok-third'));
+      expect(again.current.accounts.map((a) => [a.email, a.needsSignIn])).toEqual(
+        expect.arrayContaining([['work@corp.example', true], ['third@else.example', false]]),
+      );
+    } finally {
+      delete PERSONAS['tok-third'];
+    }
+  });
+
+  describe('in two windows', () => {
+    /** Two windows with both accounts; `tok-personal` is in use in both. */
+    async function twoWindows(): Promise<{one: Hook; two: Hook; work: string; personal: string}> {
+      const one = renderAccount().result;
+      await addAccount(one, 'tok-work');
+      const work = one.current.activeAccountId!;
+      await addAccount(one, 'tok-personal');
+      const two = renderAccount().result;
+      await waitFor(() => expect(two.current.status).toBe('connected'));
+      return {one, two, work, personal: one.current.activeAccountId!};
+    }
+
+    it('an account removed in one does not come back from the other', async () => {
+      const {one, two, work} = await twoWindows();
+      act(() => one.current.removeAccount(work));
+      await waitFor(() => expect(readIndex()).toHaveLength(1));
+      act(() => two.current.syncNow());
+      await waitFor(() => expect(emails(two)).toEqual(['me@home.example']));
+      expect(readIndex().map((row) => row.email)).toEqual(['me@home.example']);
+    });
+
+    it('an account added in one stays when the other changes the list', async () => {
+      const {one, two, work} = await twoWindows();
+      PERSONAS['tok-third'] = {iss: 'https://account.book.pub', sub: 'third', name: 'Third', email: 'third@else.example'};
+      try {
+        await addAccount(one, 'tok-third');
+        act(() => two.current.removeAccount(work));
+        await waitFor(() => expect(readIndex().map((row) => row.email)).toEqual(['me@home.example', 'third@else.example']));
+      } finally {
+        delete PERSONAS['tok-third'];
+      }
+    });
+
+    it('one that is in use elsewhere goes on there, but is gone after a restart', async () => {
+      const {one, two, personal} = await twoWindows();
+      act(() => one.current.signOut(personal));
+      await waitFor(() => expect(one.current.token).toBe('tok-work'));
+      act(() => two.current.syncNow());
+      await waitFor(() => expect(two.current.status).toBe('connected'));
+      expect(two.current.activeAccountId).toBe(personal);
+      expect(emails(two)).toContain('me@home.example');
+      expect(readIndex().map((row) => row.email)).toEqual(['work@corp.example']);
+
+      localStorage.setItem('openbook.accounts.active', personal);
+      cleanup();
+      const {result} = renderAccount();
+      await waitFor(() => expect(result.current.token).toBe('tok-work'));
+      expect(emails(result)).toEqual(['work@corp.example']);
+    });
+  });
+});
+
 describe('AccountProvider — the person behind an account', () => {
+  it('shows the name an earlier version stored, and never a server’s', () => {
+    const row = {email: null, subject: 'https://account.book.pub#x', accountUrl: 'https://account.book.pub', connectedAt: 1, lastServerUpdatedAt: null, needsSignIn: true};
+    localStorage.setItem('openbook.accounts', JSON.stringify([
+      {...row, id: 'a', name: 'Ada Lovelace'}, {...row, id: 'b', name: 'account.book.pub'},
+      {...row, id: 'c', name: 'Account'}, {...row, id: 'd', name: 'ada@example.com', email: 'ada@example.com'},
+      {...row, id: 'e', name: 'Ada', personName: null},
+    ]));
+    const {result} = renderAccount();
+    expect(result.current.accounts.map((a) => a.personName)).toEqual(['Ada Lovelace', null, null, null, null]);
+  });
+
   it('keeps the name beside the address, also after a restart, and drops one that only repeats it', async () => {
     const first = renderAccount();
     await addAccount(first.result, 'tok-work');

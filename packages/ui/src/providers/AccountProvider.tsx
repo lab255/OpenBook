@@ -108,9 +108,11 @@ interface AccountContextValue {
   cancel: () => void;
   /** A sign-in was started here and has not come back yet. */
   signInPending: boolean;
-  /** Forget the ACTIVE account's token. Able-backed slots also remove their
-   * server-held refresh credential. If other accounts remain, switches to one. */
-  signOut: () => void;
+  /** Forget the token of account `id`, or of the ACTIVE one. Able-backed slots also
+   * remove their server-held refresh credential. If it was in use and other accounts
+   * remain, switches to one. Name the account where a person was asked about it:
+   * another one can come into use before they answer. */
+  signOut: (id?: string) => void;
   /** Pull-then-push a reconciliation now (for the active account). */
   syncNow: () => void;
 
@@ -339,6 +341,13 @@ function givenName(persona: Persona | null): string | null {
   return name && name.toLowerCase() !== persona?.email ? name : null;
 }
 
+/** The name an account had before {@link StoredIndexRow.personName} was stored apart.
+ *  `name` held it only where there was no address; otherwise it was a label. */
+function earlierName(row: StoredIndexRow): string | null {
+  return row.personName === undefined && !row.email && row.subject && row.name !== 'Account'
+    && row.name !== accountHostLabel(row.accountUrl) ? row.name : null;
+}
+
 /** Which account OpenBook uses once `id` is signed out. */
 export function accountAfter<T extends {id: string; needsSignIn?: boolean}>(accounts: T[], id: string): T | undefined {
   const remaining = accounts.filter((account) => account.id !== id);
@@ -354,24 +363,27 @@ function accountHostLabel(url: string): string {
   }
 }
 
-function readIndex(): StoredIndexRow[] {
-  if (typeof localStorage === 'undefined') return [];
+/** The stored account list, or null when it can't be read. */
+function readStoredIndex(): StoredIndexRow[] | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(INDEX_KEY);
-    if (!raw) return [];
-    const v = JSON.parse(raw) as unknown;
-    if (!Array.isArray(v)) return [];
+    const v = JSON.parse(localStorage.getItem(INDEX_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(v)) return null;
     return v.filter((r): r is StoredIndexRow => !!r && typeof (r as StoredIndexRow).id === 'string');
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeIndex(rows: StoredIndexRow[]): void {
+const readIndex = (): StoredIndexRow[] => readStoredIndex() ?? [];
+
+/** Stores the account list, and says whether that worked (private mode / quota). */
+function writeIndex(rows: StoredIndexRow[]): boolean {
   try {
     localStorage.setItem(INDEX_KEY, JSON.stringify(rows));
+    return true;
   } catch {
-    /* ignore (private mode / quota) */
+    return false;
   }
 }
 
@@ -652,21 +664,29 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // ── The account index (metadata) + active id, mirrored to localStorage. ──────
   const indexRef = useRef<StoredIndexRow[]>(accounts);
   indexRef.current = accounts;
-  const commitIndex = useCallback((rows: StoredIndexRow[]) => {
-    indexRef.current = rows;
-    setAccounts(rows);
-    writeIndex(rows);
-  }, []);
-  const upsertRow = useCallback(
-    (row: StoredIndexRow) => commitIndex([...indexRef.current.filter((r) => r.id !== row.id), row]),
-    [commitIndex],
-  );
-  const patchRow = useCallback(
-    (id: string, patch: Partial<StoredIndexRow>) => commitIndex(indexRef.current.map((r) => (r.id === id ? {...r, ...patch} : r))),
-    [commitIndex],
-  );
   const activeIdRef = useRef<string | null>(activeAccountId);
   activeIdRef.current = activeAccountId;
+  // False once this window couldn't store the list: then only its own copy counts.
+  const indexStored = useRef(true);
+  /** Changes the list. All windows share the stored one, so a change starts from what is
+   *  stored now: an account that was removed in another window stays removed. While it is
+   *  in use here, this window goes on with it but doesn't store it again. */
+  const changeIndex = useCallback((change: (rows: StoredIndexRow[]) => StoredIndexRow[], added?: string) => {
+    const stored = indexStored.current ? readStoredIndex() : null;
+    const removed = stored ? indexRef.current.filter((row) => !stored.some((other) => other.id === row.id)) : [];
+    const rows = change(stored ? [...stored, ...removed.filter((row) => row.id === activeIdRef.current)] : indexRef.current);
+    indexRef.current = rows;
+    setAccounts(rows);
+    indexStored.current = writeIndex(rows.filter((row) => row.id === added || !removed.some((other) => other.id === row.id)));
+  }, []);
+  const upsertRow = useCallback(
+    (row: StoredIndexRow) => changeIndex((rows) => [...rows.filter((r) => r.id !== row.id), row], row.id),
+    [changeIndex],
+  );
+  const patchRow = useCallback(
+    (id: string, patch: Partial<StoredIndexRow>) => changeIndex((rows) => rows.map((r) => (r.id === id ? {...r, ...patch} : r))),
+    [changeIndex],
+  );
   const commitActiveId = useCallback((id: string | null) => {
     activeIdRef.current = id;
     setActiveAccountId(id);
@@ -1116,17 +1136,21 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       }
       tokensRef.current.delete(id);
       if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-      const remaining = indexRef.current.filter((r) => r.id !== id);
-      commitIndex(remaining);
+      changeIndex((rows) => rows.filter((r) => r.id !== id));
       // A dormant account, or another one came into use meanwhile: that one stays.
       if (!wasActive || activeIdRef.current !== id || arriving.current) return;
-      const next = accountAfter(remaining, id);
-      if (next) {
-        const tok = tokensRef.current.get(next.id) ?? (await secretStoreRef.current.get(next.id));
+      // The first one that can be used. One whose key is gone waits for a new sign-in.
+      let rest = indexRef.current;
+      for (let next = accountAfter(rest, id); next; next = accountAfter(rest, id)) {
+        const candidate = next.id;
+        const tok = tokensRef.current.get(candidate) ?? (await secretStoreRef.current.get(candidate));
+        if (activeIdRef.current !== id || arriving.current) return;
         if (tok) {
-          await activateRef.current(next.id, tok);
+          await activateRef.current(candidate, tok);
           return;
         }
+        refuse(candidate);
+        rest = rest.filter((r) => r.id !== candidate);
       }
       // Nothing left to fall back to (identity already cleared above).
       lastSyncedBlob.current = null;
@@ -1137,7 +1161,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setSyncedLibraries([]); // signed out — nothing to discover (LM-4)
       setStatus('disconnected');
     },
-    [commitIndex, commitActiveId, clearIdentity],
+    [changeIndex, commitActiveId, clearIdentity, refuse],
   );
   forgetRef.current = forgetAccount;
 
@@ -1433,7 +1457,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           }
         }
       }
-      if (!activeId && rows.length) activeId = rows[0].id;
+      // None chosen yet, or it was removed in another window.
+      if (!rows.some((row) => row.id === activeId)) activeId = accountAfter(rows, '')?.id ?? null;
       if (rows.length) {
         indexRef.current = rows;
         setAccounts(rows);
@@ -1574,8 +1599,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setError(null);
   }, [endPending, restingStatus]);
 
-  /** Sign out the ACTIVE account (forget its token; switch to another if any). */
-  const signOut = useCallback(() => {
+  /** Sign out account `named`, or the ACTIVE one (forget its token; switch to another if any). */
+  const signOut = useCallback((named?: string) => {
+    if (named !== undefined && named !== activeIdRef.current) {
+      if (indexRef.current.some((row) => row.id === named)) void forgetRef.current(named);
+      return;
+    }
     endPending();
     lastSyncedBlob.current = null;
     setError(null);
@@ -1638,7 +1667,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         id: r.id,
         name: r.name,
         email: r.email,
-        personName: r.personName ?? null,
+        personName: r.personName ?? earlierName(r),
         accountUrl: r.accountUrl,
         status: r.id === activeAccountId ? status : r.needsSignIn ? 'error' : 'connected',
         needsSignIn: r.needsSignIn === true,

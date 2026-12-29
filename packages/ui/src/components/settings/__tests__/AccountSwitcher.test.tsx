@@ -68,12 +68,11 @@ describe('AccountSwitcher', () => {
     h.confirm.mockResolvedValueOnce(true);
     render(<AccountSwitcher />);
     fireEvent.click(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'}));
-    await waitFor(() => expect(h.account.removeAccount).toHaveBeenCalledWith('work'));
+    await waitFor(() => expect(h.signOut).toHaveBeenCalledWith('work'));
     expect(h.confirm.mock.calls[0][0]).toMatchObject({
       title: 'account.switcher.removeConfirmTitle work@example.com',
       description: 'account.switcher.removeConfirmBody work@example.com account.person.place.browser',
     });
-    expect(h.signOut).not.toHaveBeenCalled();
   });
 
   it('names the browser, or the app on a computer, without the number behind it', () => {
