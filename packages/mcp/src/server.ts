@@ -1032,12 +1032,10 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     const reviewed = (await resolveWritePolicy(database.pageId)) !== 'direct';
     const row = await client.createRow(database.id, {...input, ...(reviewed ? {restrictIfPublic: true} : {})});
     if (!row.restricted) return {row, note: ''};
-    const name = row.name ?? 'Untitled';
     const hidden = ' The database can be read by people outside the library and changes are reviewed here, so the row is restricted for now:';
     try {
       // Kept with the row: everyone who can read the public page could read a suggestion there.
-      const suggestion = await recordSuggestion({kind: 'show_row', pageId: row.id, summary: `Show the row "${name}" to everyone who can see its database`, target: {},
-        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row', payload: {}});
+      const suggestion = await recordSuggestion({kind: 'show_row', pageId: row.id, summary: 'Show this row', target: {}, payload: {}}); // the library words it itself
       return {row, note: `${hidden} only the owner sees it until a human accepts showing it (suggestion ${suggestion.id} on the row's own page).`};
     } catch { // a token of someone other than the owner cannot reach the row either
       return {row, note: `${hidden} only the owner sees it, and can show it with Share on the row's own page.`};

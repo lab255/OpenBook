@@ -4428,6 +4428,13 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
+    // Accepting this one changes who can see a page, so its card must say exactly that.
+    // Nothing of it is left to whoever proposes it, and a token goes by its own name.
+    if (input.payload?.applyKind === 'show_row') {
+      input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row',
+        ...(author?.verifiedVia === 'pat' ? {authorKind: 'ai', authorName: author.name ?? 'Agent token'} : {})};
+    }
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();

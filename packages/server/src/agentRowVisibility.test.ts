@@ -84,6 +84,14 @@ describe('a row that an agent adds to a database', () => {
     expect(await seenBy(guest, database.id)).toEqual(['Secret plan']);
   });
 
+  it('is proposed in the words of the library, whatever the token sends', async () => {
+    const made = await agent.createRow((await makeDatabase('public')).id, row);
+    const suggestion = await agent.createSuggestion({pageId: made.id, kind: 'replace-text', authorKind: 'human', authorName: 'Eva', target: {blockId: 'b'}, before: 'teh plan', after: 'the plan', payload: {applyKind: 'show_row', summary: 'Fix a typo'}});
+    expect(suggestion).toMatchObject({kind: 'page-op', authorKind: 'ai', authorName: 'test (agent)', target: {}, before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row'});
+    expect(suggestion.payload).toEqual({applyKind: 'show_row'});
+    expect((await owner.listSuggestions(made.id))[0]).toEqual(suggestion);
+  });
+
   it('is the only kind of page such a proposal can show', async () => {
     const database = await makeDatabase('public');
     const row1 = await agent.createRow(database.id, row);
