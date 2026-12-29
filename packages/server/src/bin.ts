@@ -5,8 +5,9 @@
  * asset overrides are needed. The compiled desktop sidecar uses `bin.bun.ts`.
  */
 import {runCli} from './cli';
+import {startFailureExitCode} from './server';
 
 runCli().catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exit(startFailureExitCode(err));
 });

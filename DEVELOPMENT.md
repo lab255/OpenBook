@@ -78,22 +78,22 @@ To choose a service, start the server once with a long random secret, using your
 start command. While it is set, anyone who can reach the server and has it is the owner.
 
 ```sh
-(umask 077 && openssl rand -hex 32 > owner-secret)
-OPENBOOK_LOCAL_OWNER_SECRET="$(cat owner-secret)" pnpm --filter @book.dev/server dev
+(umask 077 && openssl rand -hex 32 > ~/.openbook-owner-secret)
+OPENBOOK_LOCAL_OWNER_SECRET="$(cat ~/.openbook-owner-secret)" pnpm --filter @book.dev/server dev
 ```
 
-Then send the setting from the same folder. The pipe keeps the secret out of the
+Then send the setting from another terminal. The pipe keeps the secret out of the
 process list:
 
 ```sh
-printf 'x-openbook-local: %s' "$(cat owner-secret)" |
+printf 'x-openbook-local: %s' "$(cat ~/.openbook-owner-secret)" |
   curl -X PUT http://localhost:4319/api/instance -H @- \
     -H 'content-type: application/json' -H 'x-openbook-client: 1' \
     -d '{"emailAuthority": "https://account.book.pub"}'
 ```
 
-Delete `owner-secret` and restart the server without it. To choose able, wait until
-somebody has signed in with it once, and send its issuer:
+Delete `~/.openbook-owner-secret` and restart the server without it. To choose able,
+wait until somebody has signed in with it once, and send its issuer:
 `https://account.able.online/api/auth`, unless you set `ABLE_OAUTH_ISSUER`.
 
 What a change does to earlier email invitations:
@@ -104,7 +104,7 @@ What a change does to earlier email invitations:
   their role, and invitations still waiting stop working. Remove the address from
   the members first, then invite it again.
 
-An able session renewed without an ID token keeps its confirmed address for up to a
+An able session renewed without an ID token keeps its confirmed address for about a
 day. After that, and after an update from an earlier release, a role given by email can
 pause until the person signs in again.
 
