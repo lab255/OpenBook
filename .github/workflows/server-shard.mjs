@@ -38,6 +38,7 @@ const normal = {
     'accessInventory.conformance', 'accessTrash.conformance', 'accessSummary'],
   agents: ['agentProof', 'portKey', 'networkView',
     'agentRowVisibility', 'suggestionTargets', 'createDatabaseWithPage',
+    'managedPages', 'ledgerStoredIds',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',

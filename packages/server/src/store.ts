@@ -73,6 +73,7 @@ import type {AgentTokenRow} from './agentTokens';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
+import {ManagedPages} from './managedPages';
 import {verifyLedger, type LedgerVerifyReport} from './ledgerVerify';
 
 /**
@@ -395,6 +396,7 @@ interface PageStoreSharedState {
   accessGeneration: number;
   agentTokenRevocations: Set<(id: string) => void>;
   ledgerIdsCache: LedgerIds | undefined;
+  ledgerPagesCache: {ids: LedgerIds; pages: ManagedPages} | undefined;
 }
 
 // Timestamps come back as Date (postgres) or ISO string (pglite); normalize.
@@ -1072,6 +1074,7 @@ export class PageStore {
       accessGeneration: 0,
       agentTokenRevocations: new Set(),
       ledgerIdsCache: undefined,
+      ledgerPagesCache: undefined,
     },
     private readonly agentRetryOwned = false,
     private readonly requireJsonRevision = false,
@@ -1263,32 +1266,37 @@ export class PageStore {
     return verifyLedger(this.db);
   }
 
+  /** The ledger's databases and pages, or `null` when it has never been seeded.
+   *  What every ledger rule below asks: none of them compares an id itself. */
+  private async ledgerPages(): Promise<ManagedPages | null> {
+    const ids = await this.ledgerIds();
+    if (!ids) return null;
+    if (this.sharedState.ledgerPagesCache?.ids !== ids) {
+      this.sharedState.ledgerPagesCache = {ids, pages: ManagedPages.ledger(ids)};
+    }
+    return this.sharedState.ledgerPagesCache.pages;
+  }
+
+  /** The AI usage log's database and page, or `null` before its first use. */
+  private async usagePages(): Promise<ManagedPages | null> {
+    const ids = await this.getSetting<{databaseId?: string; hostPageId?: string | null}>(USAGE_DB_SETTING_KEY);
+    return ids?.databaseId ? ManagedPages.usage({databaseId: ids.databaseId, hostPageId: ids.hostPageId}) : null;
+  }
+
   /** True for one of the four server-managed ledger databases. */
   async isLedgerDatabase(databaseId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return (
-      databaseId === ids.accounts ||
-      databaseId === ids.transactions ||
-      databaseId === ids.postings ||
-      databaseId === ids.reconciliations
-    );
+    return (await this.ledgerPages())?.databases.has(databaseId) ?? false;
   }
 
   /** True for an authoritative server-managed database (AI usage or ledger). */
   async isManagedDatabase(databaseId: string): Promise<boolean> {
-    return (await this.managedDatabaseIds()).has(databaseId);
+    return (await this.managedDatabases())(databaseId);
   }
 
-  /** Every database {@link isManagedDatabase} is true for. */
-  async managedDatabaseIds(): Promise<Set<string>> {
-    const [usage, ledger] = await Promise.all([
-      this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY), this.ledgerIds(),
-    ]);
-    return new Set([
-      ...(usage?.databaseId ? [usage.databaseId] : []),
-      ...(ledger ? [ledger.accounts, ledger.transactions, ledger.postings, ledger.reconciliations] : []),
-    ]);
+  /** {@link isManagedDatabase} for many databases, reading the settings once. */
+  async managedDatabases(): Promise<(databaseId: string) => boolean> {
+    const managed = await Promise.all([this.usagePages(), this.ledgerPages()]);
+    return (databaseId) => managed.some((pages) => pages?.databases.has(databaseId));
   }
 
   /**
@@ -1298,24 +1306,15 @@ export class PageStore {
    * {@link setPageVisibility}).
    */
   async isLedgerHostPage(pageId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return (
-      pageId === ids.hostPageId ||
-      pageId === ids.hostPages.accounts ||
-      pageId === ids.hostPages.transactions ||
-      pageId === ids.hostPages.postings ||
-      pageId === ids.hostPages.reconciliations
-    );
+    return (await this.ledgerPages())?.hosts.has(pageId) ?? false;
   }
 
   /** True for the ledger root page, a ledger database's host page, or any row of
    *  a ledger database. Issues its own query — code inside an open transaction
    *  MUST use {@link isLedgerPageOn} with its `tx` instead. */
   async isLedgerPage(pageId: string): Promise<boolean> {
-    const ids = await this.ledgerIds();
-    if (!ids) return false;
-    return this.isLedgerPageOn(this.db, ids, pageId);
+    const ledger = await this.ledgerPages();
+    return ledger !== null && this.isLedgerPageOn(this.db, ledger, pageId);
   }
 
   /**
@@ -1332,23 +1331,8 @@ export class PageStore {
    * any import of a bundle that contained a parented page (i.e. essentially
    * every real backup restore). Inside `begin`, always pass `tx`.
    */
-  private async isLedgerPageOn(q: Db, ids: LedgerIds, pageId: string): Promise<boolean> {
-    if (
-      pageId === ids.hostPageId ||
-      pageId === ids.hostPages.accounts ||
-      pageId === ids.hostPages.transactions ||
-      pageId === ids.hostPages.postings ||
-      pageId === ids.hostPages.reconciliations
-    ) {
-      return true;
-    }
-    const rows = await q.query<{database_id: string | null}>(
-      'SELECT database_id FROM pages WHERE id = $1',
-      [pageId],
-    );
-    const dbId = rows[0]?.database_id;
-    if (!dbId) return false;
-    return dbId === ids.accounts || dbId === ids.transactions || dbId === ids.postings || dbId === ids.reconciliations;
+  private isLedgerPageOn(q: Db, ledger: ManagedPages, pageId: string): Promise<boolean> {
+    return ledger.hasPage(q, pageId);
   }
 
   /** Store-level ledger write-gate for the generic DATABASE mutation surface. */
@@ -1756,11 +1740,11 @@ export class PageStore {
     // `settings` BEFORE the transaction (the ids are recorded once on first AI use
     // and stable thereafter — absent, so a no-op strip, until then); reading inside
     // would re-enter the PGlite mutex the tx already holds.
-    const managedUsage = await this.getSetting<{databaseId: string; hostPageId: string | null}>(USAGE_DB_SETTING_KEY);
+    const usage = await this.usagePages();
     // LGR-3: the same restore-tamper hole applies to the ledger — an overwrite
     // bundle must never rewrite posted transactions/postings, the seeded schemas,
     // or the restricted host page. Read (cached) ids outside the tx like above.
-    const ledgerIds = await this.ledgerIds();
+    const ledger = await this.ledgerPages();
     const key = await bundleKey(req);
     const imported = await this.pageWriteTx(async (tx) => {
       const claim = await tx.query<{key: string}>(
@@ -1776,9 +1760,9 @@ export class PageStore {
       // Drop any bundle entry that targets the server-managed AI usage DB before it
       // reaches the writers — so overwrite mode can't tamper with the audit rows and
       // recordSyncedAttributionTx never credits a skipped (managed) page.
-      const stripped = await this.stripManagedUsage(tx, req.pages, req.databases, managedUsage);
+      const stripped = await this.stripManagedUsage(tx, req.pages, req.databases, usage);
       // …and any entry that targets the server-managed LEDGER (LGR-3).
-      const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledgerIds);
+      const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledger);
       let result =
         req.mode === 'overwrite'
           ? await this.importOverwriteTx(tx, pages, databases)
@@ -1805,7 +1789,7 @@ export class PageStore {
         const outcome: LedgerRestoreOutcome =
           req.mode !== 'overwrite'
             ? 'skipped-copy-mode'
-            : ledgerIds
+            : ledger
               ? 'skipped-existing-ledger'
               : await this.restoreLedgerSectionTx(tx, req.ledger, pages, databases, {
                 actor: opts.actor,
@@ -1892,18 +1876,16 @@ export class PageStore {
     tx: Db,
     pages: StoredPage[],
     databases: StoredDatabase[],
-    managed: {databaseId: string; hostPageId: string | null} | null,
+    usage: ManagedPages | null,
   ): Promise<{pages: StoredPage[]; databases: StoredDatabase[]}> {
-    if (!managed?.databaseId) return {pages, databases};
+    if (!usage) return {pages, databases};
     const kept: StoredPage[] = [];
     for (const p of pages) {
-      if (p.id === managed.hostPageId) continue;
-      if (p.databaseId === managed.databaseId) continue;
-      const cur = await tx.query<{database_id: string | null}>('SELECT database_id FROM pages WHERE id = $1', [p.id]);
-      if (cur[0]?.database_id === managed.databaseId) continue;
+      if (usage.databases.has(p.databaseId)) continue;
+      if (await usage.hasPage(tx, p.id)) continue;
       kept.push(p);
     }
-    return {pages: kept, databases: databases.filter((d) => d.id !== managed.databaseId)};
+    return {pages: kept, databases: databases.filter((d) => !usage.databases.has(d.id))};
   }
 
   /**
@@ -1932,24 +1914,21 @@ export class PageStore {
     tx: Db,
     pages: StoredPage[],
     databases: StoredDatabase[],
-    ids: LedgerIds | null,
+    ledger: ManagedPages | null,
   ): Promise<{pages: StoredPage[]; databases: StoredDatabase[]}> {
-    if (!ids) return {pages, databases};
-    const dbIds = new Set([ids.accounts, ids.transactions, ids.postings, ids.reconciliations]);
-    // Every ledger page that must never be rewritten: the root + the four
-    // per-database hosts (the ones that carry no `database_id`).
-    const hostIds = new Set<string>([ids.hostPageId, ...Object.values(ids.hostPages)]);
+    if (!ledger) return {pages, databases};
     const kept: StoredPage[] = [];
     for (const p of pages) {
-      if (hostIds.has(p.id)) continue;
-      if (p.databaseId && dbIds.has(p.databaseId)) continue;
+      // Never rewritten: the root + the four per-database hosts (the ones that
+      // carry no `database_id`).
+      if (ledger.hosts.has(p.id)) continue;
+      if (ledger.databases.has(p.databaseId)) continue;
       // Attaching a foreign page UNDER a ledger page (or claiming a ledger page
       // as its parent) is refused too: it would splice attacker-controlled rows
       // into the ledger subtree. NOTE the `tx` — querying the outer handle from
       // inside this transaction deadlocks the process (see isLedgerPageOn).
-      if (p.parentId && (await this.isLedgerPageOn(tx, ids, p.parentId))) continue;
-      const cur = await tx.query<{database_id: string | null}>('SELECT database_id FROM pages WHERE id = $1', [p.id]);
-      if (cur[0]?.database_id && dbIds.has(cur[0].database_id)) continue;
+      if (p.parentId && (await this.isLedgerPageOn(tx, ledger, p.parentId))) continue;
+      if (await ledger.hasRow(tx, p.id)) continue;
       kept.push(p);
     }
     // A ledger database can neither be rewritten nor re-homed onto ANY ledger
@@ -1959,8 +1938,8 @@ export class PageStore {
     // guards agree rather than relying on that reasoning staying true.)
     const keptDatabases: StoredDatabase[] = [];
     for (const d of databases) {
-      if (dbIds.has(d.id)) continue;
-      if (await this.isLedgerPageOn(tx, ids, d.pageId)) continue;
+      if (ledger.databases.has(d.id)) continue;
+      if (await this.isLedgerPageOn(tx, ledger, d.pageId)) continue;
       keptDatabases.push(d);
     }
     return {pages: kept, databases: keptDatabases};

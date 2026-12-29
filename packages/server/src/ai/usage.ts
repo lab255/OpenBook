@@ -40,6 +40,7 @@ import {
   type Principal,
 } from '@book.dev/sdk';
 import {DatabaseRevisionConflictError, type PageStore} from '../store';
+import {ManagedPages} from '../managedPages';
 import {AnthropicEngine, type TokenUsage} from './providers';
 
 /**
@@ -125,8 +126,9 @@ const FREE_PROVIDERS = new Set<AiProvider>(['off', 'mock', 'llama', 'mlx']);
  */
 export class AiUsageLog {
   private usageDbId: string | null = null;
-  /** The usage DB's host page id — tracked so the generic page routes can guard it. */
   private hostPageId: string | null = null;
+  /** Both of the above, as the API write-gates ask about them. */
+  private managed: ManagedPages | null = null;
   private seeded = false;
   private seeding: Promise<void> | null = null;
   private override: AiPricingTable | null = null;
@@ -145,7 +147,7 @@ export class AiUsageLog {
 
   /** True for the server-managed usage database — the API write-gate for it. */
   isManagedDatabase(databaseId: string): boolean {
-    return this.usageDbId !== null && databaseId === this.usageDbId;
+    return this.managed?.databases.has(databaseId) ?? false;
   }
 
   /**
@@ -158,10 +160,9 @@ export class AiUsageLog {
    * sweep) never pass through here, so they stay unaffected.
    */
   async isManagedPage(pageId: string): Promise<boolean> {
-    if (this.usageDbId === null) return false;
-    if (this.hostPageId !== null && pageId === this.hostPageId) return true;
-    const page = await this.store.getPage(pageId);
-    return page?.databaseId === this.usageDbId;
+    if (!this.managed) return false;
+    if (this.managed.hosts.has(pageId)) return true;
+    return this.managed.databases.has((await this.store.getPage(pageId))?.databaseId);
   }
 
   /**
@@ -196,6 +197,12 @@ export class AiUsageLog {
     return this.seeding;
   }
 
+  private adopt(databaseId: string, hostPageId: string | null): void {
+    this.usageDbId = databaseId;
+    this.hostPageId = hostPageId;
+    this.managed = ManagedPages.usage({databaseId, hostPageId});
+  }
+
   /**
    * Adopt a previously-created usage DB from `settings` without creating one.
    * Returns true when an existing DB was found and adopted (ids populated).
@@ -205,8 +212,7 @@ export class AiUsageLog {
     if (recorded?.databaseId) {
       const db = await this.store.getDatabase(recorded.databaseId);
       if (db) {
-        this.usageDbId = recorded.databaseId;
-        this.hostPageId = recorded.hostPageId ?? null;
+        this.adopt(recorded.databaseId, recorded.hostPageId ?? null);
         this.seeded = true;
         return true;
       }
@@ -225,8 +231,7 @@ export class AiUsageLog {
       // only owner / admin / ACL may read (see authorize()).
       await this.store.setPageVisibility(host.id, 'restricted');
       const database = await this.store.createDatabase({pageId: host.id, name: USAGE_DB_TITLE, schema: buildUsageSchema()});
-      this.usageDbId = database.id;
-      this.hostPageId = host.id;
+      this.adopt(database.id, host.id);
       await this.store.setSetting(USAGE_DB_KEY, {databaseId: database.id, hostPageId: host.id});
       this.seeded = true;
     } catch (err) {
