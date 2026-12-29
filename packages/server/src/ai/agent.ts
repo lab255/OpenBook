@@ -297,6 +297,7 @@ const SUGGESTION_KIND: Record<AgentProposal['kind'], SuggestionKind> = {
   set_page_appearance: 'set-theme',
   move_page: 'page-op',
   set_page_properties: 'page-op',
+  show_row: 'page-op',
   delete_block: 'delete',
   set_block_props: 'replace-text',
   create_database: 'database-op',

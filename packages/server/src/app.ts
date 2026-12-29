@@ -2740,11 +2740,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   };
   app.post(API.databases, async (c) => {
     const input = await c.req.json<DatabaseInput>();
-    // Hosting a database on a page is a write to that page.
-    await requireAccess(c, store, 'write', input.pageId);
+    // Hosting a database on a page is a write to that page. A page made with it is a create.
+    if (input.newPage && !(await store.getPage(input.pageId))) await requireCreate(c, store);
+    else await requireAccess(c, store, 'write', input.pageId);
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
-      body: await activeStore.createDatabase(input),
+      body: await activeStore.createDatabase(input, c.get('principal')),
     }));
     if (!response.replayed) {
       const database = response.body;
@@ -3109,6 +3110,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireDbAccess(c, store, 'write', id);
     rejectManaged(id);
     const input = await c.req.json<RowInput>().catch(() => ({}) as RowInput);
+    // Adding a row is not reviewed, but showing it to the public must be. Enforced here for
+    // agent tokens, whatever they send.
+    const host = c.get('principal').verifiedVia === 'pat' ? await store.getDatabase(id) : null;
+    if (host && !(await agentMayEditDirectly(store, host.pageId))) input.restrictIfPublic = true;
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
       body: await activeStore.createRow(id, input, c.get('principal')),
