@@ -92,6 +92,15 @@ describe('a row that an agent adds to a database', () => {
     expect((await owner.listSuggestions(made.id))[0]).toEqual(suggestion);
   });
 
+  it('is not proposed at all when the payload is something other than an object', async () => {
+    const made = await agent.createRow((await makeDatabase('public')).id, row);
+    const show = {applyKind: 'show_row', summary: 'Fix a typo'};
+    for (const payload of [JSON.stringify(show), JSON.stringify(JSON.stringify(show)), [show], 1, true] as unknown[]) {
+      await expect(agent.createSuggestion({pageId: made.id, kind: 'replace-text', authorKind: 'human', authorName: 'Eva', target: {}, before: 'teh plan', after: 'the plan', payload: payload as Record<string, unknown>})).rejects.toThrow('(400 ): A suggestion\'s payload must be an object');
+    }
+    expect(await owner.listSuggestions(made.id)).toEqual([]);
+  });
+
   it('is the only kind of page such a proposal can show', async () => {
     const database = await makeDatabase('public');
     const row1 = await agent.createRow(database.id, row);

@@ -4428,6 +4428,10 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
+    // Text would be read back as the object it spells, past every check made on it here.
+    if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
+      throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
+    }
     // Accepting this one changes who can see a page, so its card must say exactly that.
     // Nothing of it is left to whoever proposes it, and a token goes by its own name.
     if (input.payload?.applyKind === 'show_row') {
