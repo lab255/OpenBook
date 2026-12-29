@@ -19,7 +19,7 @@ const normal = {
   revisions: [
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
-    'pageContent', 'pageJsonShapes', 'revisionWatermarks',
+    'pageContent', 'pageJsonShapes', 'revisionWatermarks', 'oldPageConversion',
     'agentTokens', // Guards access, so it runs on every PR.
   ],
   writes: [
@@ -37,7 +37,7 @@ const normal = {
   ],
   // Also covers the two access suites previously repeated in VER-1.
   routes: ['accessReorder.conformance', 'accessRoutes.conformance',
-    'accessInventory.conformance', 'accessTrash.conformance'],
+    'accessInventory.conformance', 'accessTrash.conformance', 'accessSummary'],
   agents: ['agentProof', 'portKey',
     'agentRowVisibility', 'createDatabaseWithPage',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',

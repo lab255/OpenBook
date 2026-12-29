@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import {isConversionMark} from '@book.dev/sdk';
 
 /**
  * The live-collaboration relay's catch-up memory (Collab T1).
@@ -35,6 +36,21 @@ interface RelayDoc {
   touched: number;
 }
 
+const waiting = (doc: Y.Doc): boolean => !!(doc.store.pendingStructs || doc.store.pendingDs);
+
+/**
+ * The ops missing from a state vector. On a converted page, an edit that is still waiting for
+ * what it builds on belongs to another conversion, and is left out. On any other page the
+ * joiner may well have what this doc lacks, so it gets everything.
+ */
+function encodeKnown(doc: Y.Doc, stateVector?: Uint8Array): Uint8Array {
+  const {pendingStructs, pendingDs} = doc.store;
+  if (!waiting(doc) || !isConversionMark(doc.getMap('_jsonSeed').get('hash'))) return Y.encodeStateAsUpdate(doc, stateVector);
+  doc.store.pendingStructs = null; doc.store.pendingDs = null;
+  try { return Y.encodeStateAsUpdate(doc, stateVector); }
+  finally { doc.store.pendingStructs = pendingStructs; doc.store.pendingDs = pendingDs; }
+}
+
 export interface CollabRelayOptions {
   /** Max pages held live at once (LRU-evicted past this). */
   maxPages?: number;
@@ -68,15 +84,15 @@ export class CollabRelay {
    * nothing to send (an empty relay doc — the joiner already has the snapshot).
    */
   async sync(pageId: string, clientStateVector: Uint8Array, loadBase: BaseLoader): Promise<Uint8Array | null> {
-    const doc = await this.ensure(pageId, loadBase);
+    const doc = await this.complete(pageId, loadBase);
     let diff: Uint8Array;
     try {
-      diff = Y.encodeStateAsUpdate(doc, clientStateVector.length > 0 ? clientStateVector : undefined);
+      diff = encodeKnown(doc, clientStateVector.length > 0 ? clientStateVector : undefined);
     } catch {
       // A malformed / truncated / hostile `sv` (it doesn't decode as a Yjs state
       // vector) would otherwise throw and 500. Fall back to the full state — the
       // client converges either way — matching the leniency `ingest` already shows.
-      diff = Y.encodeStateAsUpdate(doc);
+      diff = encodeKnown(doc);
     }
     // The empty-doc update is a 2-byte no-op header; skip it so the client doesn't
     // apply a meaningless update (and so the API can answer `null`).
@@ -95,6 +111,22 @@ export class CollabRelay {
   }
 
   // ── Internals ────────────────────────────────────────────────────────────────
+
+  /**
+   * The relay doc, with what its edits build on. A page can be stored for the first time
+   * after its relay doc was made: a page in the old format is converted by whoever edits it
+   * first, and nobody relays the conversion. Answering a joiner with those edits alone would
+   * leave it holding edits to a document that it doesn't have.
+   */
+  private async complete(pageId: string, loadBase: BaseLoader): Promise<Y.Doc> {
+    const doc = await this.ensure(pageId, loadBase);
+    if (!waiting(doc)) return doc;
+    const base = await loadBase(pageId).catch(() => null);
+    if (this.docs.get(pageId)?.doc !== doc) return this.ensure(pageId, loadBase); // evicted meanwhile
+    try { if (base) Y.applyUpdate(doc, base); }
+    catch { /* a corrupt stored snapshot: as in `ensure` */ }
+    return doc;
+  }
 
   private async ensure(pageId: string, loadBase: BaseLoader): Promise<Y.Doc> {
     this.sweepExpired();

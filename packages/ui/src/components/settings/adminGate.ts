@@ -15,6 +15,11 @@ export function isForbidden(e: unknown): boolean {
   return /\b40[13]\b|forbidden|unauthor/i.test(raw);
 }
 
+/** `true` for a 401 alone: the server doesn't know who is asking, so it said nothing about their role. */
+export function isSignedOut(e: unknown): boolean {
+  return /\b401\b/.test(e instanceof Error ? e.message : String(e));
+}
+
 /** Strip the SDK transport wrapper while preserving useful server detail. */
 export function cleanError(e: unknown, generic: string): string {
   const raw = e instanceof Error ? e.message : String(e);

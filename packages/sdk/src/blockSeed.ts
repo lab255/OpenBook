@@ -79,3 +79,11 @@ export function cloneProjectedBlock(
     children: json.children?.map(child => cloneProjectedBlock(child, identity, freshIds)),
   };
 }
+
+/**
+ * How `_jsonSeed.hash` begins in a document that was made from a page in the old format, when
+ * others may have made theirs differently. It is the first thing in such a document, so every
+ * copy of it carries it: a document without it, or with another one, is not a copy.
+ */
+export const CONVERSION_MARK = 'converted-';
+export const isConversionMark = (mark: unknown): mark is string => typeof mark === 'string' && mark.startsWith(CONVERSION_MARK);

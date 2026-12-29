@@ -2,7 +2,7 @@ import {cn} from '@/lib/utils';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useState} from 'react';
 import type {ServerControls, ServerInfo} from '@book.dev/sdk';
-import {useAccount, useForwarding, usePlatformCapabilities, useTranslation, type ForwardingStatus} from '@/providers';
+import {useAccount, useForwarding, useHud, usePlatformCapabilities, useTranslation, type ForwardingStatus} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {
   SettingsScreen,
@@ -16,6 +16,7 @@ import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
+import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
 
 /**
  * The one Sharing tab — every control that decides who can reach this library,
@@ -202,6 +203,9 @@ function LanPublishSection() {
   const {serverControls} = usePlatformCapabilities();
   const {t} = useTranslation();
 
+  // Folded, unless a link leads here. The link's target is cleared once reached, so keep it.
+  const {hud} = useHud();
+  const [linkedTo] = useState(hud.settings.section === SETTINGS_SECTION_NETWORK);
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -278,7 +282,7 @@ function LanPublishSection() {
   return (
     // Advanced/rare surface (SET2-8): the LAN listener is collapsed by default so
     // the common Sharing path (publish to web · default access · people) stays quiet.
-    <SettingsAdvancedSection title={t('connection.publish')} description={t('connection.publishDescription')}>
+    <SettingsAdvancedSection id={SETTINGS_SECTION_NETWORK} defaultOpen={linkedTo} title={t('connection.publish')} description={t('connection.publishDescription')}>
       <SettingsToggle
         label={t('connection.publishToggle')}
         checked={info?.published === true}
