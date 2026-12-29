@@ -30,7 +30,7 @@ export default function ProfileSettings() {
 
   // Falls back to the signed-in account when the local profile is unset, so the
   // preview reflects who you currently appear as (not a bare "Anonymous").
-  const {name: shownName, profile: shownProfile} = useSelfIdentity();
+  const {name: shownName, profile: shownProfile, seed} = useSelfIdentity();
 
   return (
     <SettingsScreen title={t('profile.title')} description={t('profile.description')} scope="account">
@@ -39,7 +39,7 @@ export default function ProfileSettings() {
             emoji, or an uploaded image — pick one, reset any time. */}
         <SettingsField label={t('profile.avatar')}>
           <div className="flex items-center gap-3">
-            <ProfileAvatar profile={preferences.profile} className="h-14 w-14 text-lg [&[data-avatar-kind=emoji]]:text-3xl" />
+            <ProfileAvatar profile={preferences.profile} seed={seed} className="h-14 w-14 text-lg [&[data-avatar-kind=emoji]]:text-3xl" />
             <div className="flex flex-wrap items-center gap-1.5">
               <IconPicker
                 id="ob-profile-avatar"
@@ -113,7 +113,7 @@ export default function ProfileSettings() {
 
       <SettingsSection title={t('profile.preview')}>
         <div className="flex items-center gap-3 rounded-md border border-border px-3.5 py-3">
-          <ProfileAvatar profile={shownProfile} className="h-10 w-10 text-sm [&[data-avatar-kind=emoji]]:text-xl" />
+          <ProfileAvatar profile={shownProfile} seed={seed} className="h-10 w-10 text-sm [&[data-avatar-kind=emoji]]:text-xl" />
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-sm font-medium">{shownName}</span>
             {bio.trim() && <span className="truncate text-xs text-muted-foreground">{bio}</span>}

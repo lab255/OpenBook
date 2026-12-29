@@ -1,13 +1,16 @@
 import {Button} from '@/components/ui/button';
 import {SettingsScreen, SettingsSection} from '@/components/settings/primitives';
 import AccountSwitcher from '@/components/settings/AccountSwitcher';
-import SignInWaiting, {ManualCodeEntry} from '@/components/settings/SignInWaiting';
+import SignIn from '@/components/account/SignIn';
+import {accountPerson} from '@/components/account/accountPerson';
+import {PERSON_WRAP} from '@/components/ui/menu-app-classes';
+import {cn} from '@/lib/utils';
 import {useAccount, useTranslation} from '@/providers';
 
 /**
- * Account & sync: connect this device to account.book.pub (the deep-link OAuth
- * flow) and mirror preferences + the library list there. The data server is
- * untouched — only settings sync through the account service.
+ * The OpenBook account: sign this device in and mirror preferences + the library
+ * list there. The data server is untouched — only settings sync through the account
+ * service. The page says what works without an account before it offers one.
  *
  * With no account connected this is the sign-in surface; once at least one is
  * connected it hands off to {@link AccountSwitcher} — the multi-account list
@@ -15,19 +18,19 @@ import {useAccount, useTranslation} from '@/providers';
  */
 export default function AccountSettings() {
   const {t} = useTranslation();
-  const {accounts, activeAccountId, error, signIn, submitCode, signInPending, identityExpired, syncNow, ableMode} = useAccount();
+  const {accounts, activeAccountId, error, signIn, signInPending, identityExpired, syncNow, ableMode} = useAccount();
   const signin = ableMode ? 'account.signin.able' as const : 'account.signin' as const;
   const refused = accounts.find((account) => account.id === activeAccountId && account.needsSignIn);
 
   return (
-    <SettingsScreen title={t('account.signin.title')} description={t(`${signin}.description`)} scope="account">
+    <SettingsScreen title={t('account.signin.title')} description={accounts.length === 0 ? t(`${signin}.description`) : undefined}>
       {/* The account in use was refused. It stays in use until the person signs in
           again or picks another one. */}
       {refused && !signInPending && (
         <SettingsSection>
           <div className="flex flex-col items-start gap-2 rounded-lg border border-border p-4">
-            <p className="text-sm font-medium">{t('account.reauth.again')}</p>
-            <p className="text-sm text-muted-foreground">{t('account.reauth.againBody', {name: refused.name})}</p>
+            <p className={cn(PERSON_WRAP, 'text-sm font-medium')}>{t('account.reauth.signedOut', {account: accountPerson(refused, t).label})}</p>
+            <p className="text-sm text-muted-foreground">{t('account.reauth.againBody')}</p>
             <Button size="sm" onClick={signIn}>{t('account.reauth.again')}</Button>
           </div>
         </SettingsSection>
@@ -48,20 +51,33 @@ export default function AccountSettings() {
       )}
       {accounts.length === 0 ? (
         <SettingsSection>
-          {signInPending ? (
-            <SignInWaiting />
-          ) : (
-            <Button variant="outline" size="sm" className="w-full truncate sm:w-auto" onClick={signIn}>
-              {t(`${signin}.signInButton`)}
-            </Button>
-          )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          {!ableMode && !signInPending && <ManualCodeEntry onSubmit={submitCode} />}
-          <p className="text-xs text-muted-foreground">{t(`${signin}.whatSyncs`)}</p>
+          <SignIn />
+          {ableMode ? <p className="text-xs text-muted-foreground">{t('account.signin.able.whatSyncs')}</p> : <WithAndWithout />}
         </SettingsSection>
       ) : (
         <AccountSwitcher />
       )}
     </SettingsScreen>
+  );
+}
+
+/** What works anyway, beside what an account adds. */
+function WithAndWithout() {
+  const {t} = useTranslation();
+  const lists = [
+    ['account.person.without', ['account.person.withoutWrite', 'account.person.withoutOffline', 'account.person.withoutFiles']],
+    ['account.person.with', ['account.person.withSync', 'account.person.withName', 'account.person.withAddress']],
+  ] as const;
+  return (
+    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+      {lists.map(([title, items]) => (
+        <div key={title}>
+          <h4 className="text-sm font-medium">{t(title)}</h4>
+          <ul className="mt-1 flex flex-col gap-1 text-sm text-muted-foreground">
+            {items.map((item) => <li key={item}>{t(item)}</li>)}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }

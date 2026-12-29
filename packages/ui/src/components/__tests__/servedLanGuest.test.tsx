@@ -21,11 +21,14 @@ vi.mock('@/providers', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/providers')>();
   return {
     ...mod,
-    useAccount: () => ({connected: false, accounts: []}),
+    useAccount: () => ({connected: false, accounts: [], activeAccountId: null}),
+    usePreferences: () => ({preferences: {profile: {name: 'Guest', displayName: '', avatar: '', avatarImage: '', bio: ''}}}),
+    useConfirm: () => vi.fn(),
     useHud: () => ({hud: {}, setHud: () => {}}),
     useTheme: () => ({appearance: {sidebar: 'default'}, mode: 'system', setMode: () => {}}),
     useSelfIdentity: () => ({
       name: 'Guest',
+      source: 'profile',
       profile: {name: 'Guest', displayName: '', avatar: '', avatarImage: '', bio: ''},
     }),
   };
@@ -46,15 +49,15 @@ afterEach(() => {
 describe('Publish upsell (OnboardingNudge) on the LAN-served UI', () => {
   it('is hidden in served same-origin mode', () => {
     wrap(<OnboardingNudge />, {servedSameOrigin: true});
-    expect(screen.queryByText('Sync and publish')).toBeNull();
-    expect(screen.queryByText('Get started free')).toBeNull();
+    expect(screen.queryByText('Sync and share')).toBeNull();
+    expect(screen.queryByText('Sign in')).toBeNull();
   });
 
   it('still nudges an unauthenticated user without the flag', () => {
     wrap(<OnboardingNudge />);
     // Effect flips `dismissed` off (nothing persisted) → the card renders.
-    expect(screen.getByText('Sync and publish')).toBeTruthy();
-    expect(screen.getByText('Get started free')).toBeTruthy();
+    expect(screen.getByText('Sync and share')).toBeTruthy();
+    expect(screen.getByText('Sign in')).toBeTruthy();
   });
 });
 

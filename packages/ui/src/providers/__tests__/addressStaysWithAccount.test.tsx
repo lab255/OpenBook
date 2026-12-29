@@ -59,6 +59,8 @@ let locked: boolean;
 let refused: Set<string>;
 /** Holds the relay's look at the address back until it resolves. */
 let settingUp: Promise<void> | null;
+/** Holds back storing the key of a sign-in. */
+let storing: (() => Promise<void>) | null;
 
 class Socket {
   static open: Socket[] = [];
@@ -130,7 +132,10 @@ function openApp() {
         if (locked) throw new Error('the keychain is locked');
         return secrets.get(`token ${id}`) ?? null;
       },
-      set: async (id, key) => void secrets.set(`token ${id}`, key),
+      set: async (id, key) => {
+        await storing?.();
+        secrets.set(`token ${id}`, key);
+      },
       delete: async (id) => void secrets.delete(`token ${id}`),
     }},
     forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch},
@@ -195,6 +200,7 @@ beforeEach(() => {
   h.data.getInstanceInfo.mockReset().mockImplementation(async () => info());
   h.data.setInstancePolicy.mockReset().mockImplementation(async (patch: object) => setPolicy(patch));
   settingUp = null;
+  storing = null;
   sites = [];
   secrets = new Map();
   network = true;
@@ -383,6 +389,51 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
   });
 
+  it('and goes off the web when that account, in use, is removed while another sign-in arrives', async () => {
+    const app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable());
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    let go = (): void => undefined;
+    const held = vi.fn(() => new Promise<void>((done) => { go = done; }));
+    storing = held;
+    act(() => app.result.current.account.submitCode('firm-1'));
+    await waitFor(() => expect(held).toHaveBeenCalled());
+    act(() => app.result.current.account.removeAccount(mira));
+    await waitFor(() => expect(onTheWeb()).toEqual([])); // before the firm is in use
+    expect(app.result.current.account.accounts).toEqual([]);
+    go();
+    await waitFor(() => expect(app.result.current.account).toMatchObject({token: 'firm-1', status: 'connected'}));
+    await settle();
+    expect(app.result.current.account.accounts.map((one) => one.email)).toEqual(['firm@example.com']);
+    expect(h.you()).toBe(`${ISSUER}#firm`); // the removal took only its own identity along
+    // The firm neither serves that address nor gets one, and the library stays Mira's.
+    expect(onTheWeb()).toEqual([]);
+    expect(sites.map((site) => site.owner)).toEqual(['mira']);
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    expect(app.result.current.web.waitsFor).toEqual({reason: 'signIn', account: 'mira@example.com', id: null});
+    storing = null;
+    await signIn(app, 'mira-2');
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+  });
+
+  it('and leaves no removed account in use when the next one’s key can’t be read', async () => {
+    const {app, mira, firm} = await sharedByMira();
+    act(() => app.result.current.account.setActiveAccount(mira));
+    await waitFor(() => expect(app.result.current.account.token).toBe('mira-1'));
+    const again = await restart(app); // only the key in use has been read
+    locked = true;
+    act(() => again.result.current.account.removeAccount(mira));
+    await waitFor(() => expect(again.result.current.account).toMatchObject({activeAccountId: null, token: null, status: 'disconnected'}));
+    expect(onTheWeb()).toEqual([]);
+    locked = false;
+    // Its key was only locked away, so the other account needs no new sign-in.
+    expect(again.result.current.account.accounts).toMatchObject([{id: firm, needsSignIn: false}]);
+    act(() => again.result.current.account.setActiveAccount(firm));
+    await waitFor(() => expect(again.result.current.account).toMatchObject({token: 'firm-1', status: 'connected'}));
+    expect(onTheWeb()).toEqual([]);
+  });
+
   it('when “Publish” is pressed during an outage, with the other account in use', async () => {
     const {app} = await sharedByMira();
     network = false;
@@ -492,7 +543,7 @@ describe('the web address stays with the account that turned it on', () => {
     await act(async () => void app.result.current.account.remintIdentity());
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
     known();
-    expect(app.result.current.account.accounts).toMatchObject([{email: 'mira@example.com', subject: `${ISSUER}#mira`}]);
+    expect(app.result.current.account.accounts).toMatchObject([{email: 'mira@example.com', personName: 'mira', subject: `${ISSUER}#mira`}]);
   });
 
   it('also when its identity is only confirmed after a restart, and with another account in use then', async () => {
