@@ -102,6 +102,7 @@ import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwa
 import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
+import {accessSummary} from './accessSummary';
 import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
@@ -2347,6 +2348,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // roster is instance-wide, so managing it is gated like creating at the root
   // (owner / admin / loopback); a page's ACL is gated on write of that page.
 
+  // Names every page that is shared or open, so it takes the roster gate: owner,
+  // admins and the machine owner, never an agent token, and closed to everyone
+  // else while nobody owns the library.
+  app.get(API.access, async (c) => {
+    await requireRosterMutation(c, store);
+    return c.json(await accessSummary(store));
+  });
+
   app.get(API.members, async (c) => {
     await requireCreate(c, store);
     return c.json(await store.listMembers());
@@ -2731,11 +2740,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   };
   app.post(API.databases, async (c) => {
     const input = await c.req.json<DatabaseInput>();
-    // Hosting a database on a page is a write to that page.
-    await requireAccess(c, store, 'write', input.pageId);
+    // Hosting a database on a page is a write to that page. A page made with it is a create.
+    if (input.newPage && !(await store.getPage(input.pageId))) await requireCreate(c, store);
+    else await requireAccess(c, store, 'write', input.pageId);
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
-      body: await activeStore.createDatabase(input),
+      body: await activeStore.createDatabase(input, c.get('principal')),
     }));
     if (!response.replayed) {
       const database = response.body;
@@ -3100,6 +3110,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireDbAccess(c, store, 'write', id);
     rejectManaged(id);
     const input = await c.req.json<RowInput>().catch(() => ({}) as RowInput);
+    // Adding a row is not reviewed, but showing it to the public must be. Enforced here for
+    // agent tokens, whatever they send.
+    const host = c.get('principal').verifiedVia === 'pat' ? await store.getDatabase(id) : null;
+    if (host && !(await agentMayEditDirectly(store, host.pageId))) input.restrictIfPublic = true;
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
       body: await activeStore.createRow(id, input, c.get('principal')),

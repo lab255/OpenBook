@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -61,7 +61,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {authoredSubject} from './agentWriteGate';
@@ -1261,8 +1261,18 @@ export class PageStore {
 
   /** True for an authoritative server-managed database (AI usage or ledger). */
   async isManagedDatabase(databaseId: string): Promise<boolean> {
-    const usage = await this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY);
-    return usage?.databaseId === databaseId || this.isLedgerDatabase(databaseId);
+    return (await this.managedDatabaseIds()).has(databaseId);
+  }
+
+  /** Every database {@link isManagedDatabase} is true for. */
+  async managedDatabaseIds(): Promise<Set<string>> {
+    const [usage, ledger] = await Promise.all([
+      this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY), this.ledgerIds(),
+    ]);
+    return new Set([
+      ...(usage?.databaseId ? [usage.databaseId] : []),
+      ...(ledger ? [ledger.accounts, ledger.transactions, ledger.postings, ledger.reconciliations] : []),
+    ]);
   }
 
   /**
@@ -2986,6 +2996,7 @@ export class PageStore {
           base=(data.blockdoc as {update:string}).update;
         }
         // Missing JSON blocks heals to an empty base, as on ordinary writes.
+        if (base && bringsOtherConversion(Buffer.from(base,'base64'), update)) return 'stale' as const;
         if (base) Y.applyUpdate(doc,Buffer.from(base,'base64'));
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;
@@ -3905,9 +3916,22 @@ export class PageStore {
    * Create a database owned by an existing host page (1:1). The host page keeps
    * its own content; this only records the database definition and links it.
    */
-  async createDatabase(input: DatabaseInput): Promise<StoredDatabase> {
+  async createDatabase(input: DatabaseInput, author?: Principal): Promise<StoredDatabase> {
     const id = input.id ?? randomUUID();
     return this.pageWriteTx(async (tx) => {
+      if (input.newPage) {
+        // The lock upsertPageTx takes for a page that isn't there yet, taken before looking.
+        await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [input.pageId]);
+        const there = await tx.query('SELECT 1 FROM pages WHERE id = $1', [input.pageId]);
+        if (there.length > 0) {
+          await this.assertPageLiveTx(tx, input.pageId);
+          const hosted = await new PageStore(tx).getDatabaseByPage(input.pageId);
+          if (hosted) return hosted;
+          throw new HTTPException(409, {message: 'that page exists and hosts no database'});
+        }
+        const {name, parentId} = input.newPage;
+        await this.upsertPageTx(tx, input.pageId, {id: input.pageId, name, data: emptyPageSnapshot(), ...(parentId ? {parentId} : {})}, author);
+      }
       await this.assertPageLiveTx(tx, input.pageId);
       const rows = await tx.query<DatabaseRowRecord>(
         `INSERT INTO databases (id, page_id, name, schema, updated_at)
@@ -4193,9 +4217,10 @@ export class PageStore {
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
     const data = stampSnapshotAuthors(null, stamped, verifiedSubject(author));
+    const visibility: PageVisibility = input.restrictIfPublic && (await this.reachesNonMembersTx(tx, databaseId)) ? 'restricted' : 'inherit';
     const rows = await tx.query<PageRow>(
-      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, position, updated_at)
-       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb,
+      `INSERT INTO pages (id, name, data, database_id, parent_id, properties, visibility, position, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $6, $5::jsonb, $7,
          (SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE database_id = $4), now())
        RETURNING id, rev, content_epoch, name, data, database_id, parent_id, properties, created_at, updated_at, NULL AS hosted_database_id`,
       [
@@ -4205,9 +4230,18 @@ export class PageStore {
         databaseId,
         JSON.stringify(input.properties ?? {}),
         input.parentId ?? null,
+        visibility,
       ],
     );
-    return pageFromRow(rows[0]);
+    return visibility === 'restricted' ? {...pageFromRow(rows[0]), restricted: true} : pageFromRow(rows[0]);
+  }
+
+  /** Whether a row that inherits its visibility could be read by people who are not members. */
+  private async reachesNonMembersTx(tx: Db, databaseId: string): Promise<boolean> {
+    const [host] = await tx.query<{visibility: PageVisibility}>(
+      'SELECT p.visibility FROM databases d JOIN pages p ON p.id = d.page_id WHERE d.id = $1', [databaseId]);
+    const scope = host && host.visibility !== 'inherit' ? host.visibility : (await new PageStore(tx).getInstanceConfig()).defaultVisibility;
+    return scope === 'public' || scope === 'authenticated';
   }
 
   /**
@@ -4405,6 +4439,17 @@ export class PageStore {
   }
 
   async createSuggestion(input: SuggestionInput, author?: Principal): Promise<StoredSuggestion> {
+    // Text would be read back as the object it spells, past every check made on it here.
+    if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
+      throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
+    }
+    // Accepting this one changes who can see a page, so its card must say exactly that.
+    // Nothing of it is left to whoever proposes it, and a token goes by its own name.
+    if (input.payload?.applyKind === 'show_row') {
+      input = {...input, kind: 'page-op', target: {}, payload: {applyKind: 'show_row'},
+        before: 'Only the owner can see this row', after: 'Everyone who can see the database can see this row',
+        ...(author?.verifiedVia === 'pat' ? {authorKind: 'ai', authorName: author.name ?? 'Agent token'} : {})};
+    }
     return this.pageWriteTx(async (tx) => {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
@@ -5019,6 +5064,26 @@ export class PageStore {
     return {tokenCiphertext: rows[0].token_ciphertext, tokenIv: rows[0].token_iv};
   }
 
+  /** Store a refresh token in place of the one a renewal took: the next one, or the same
+   * again when the renewal didn't happen. One stored meanwhile, by a new sign-in, stays,
+   * and the answer is false. */
+  async replaceTakenAbleOidcRefreshToken(input: {
+    issuer: string;
+    subject: string;
+    tokenCiphertext: string;
+    tokenIv: string;
+    assertionJti: string;
+  }): Promise<boolean> {
+    const rows = await this.db.query(
+      `INSERT INTO able_oidc_refresh_tokens (issuer, subject, token_ciphertext, token_iv, assertion_jti)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (issuer, subject) DO NOTHING
+       RETURNING 1 AS stored`,
+      [input.issuer, input.subject, input.tokenCiphertext, input.tokenIv, input.assertionJti],
+    );
+    return rows.length > 0;
+  }
+
   /** Remove any upstream refresh credential for a signed-out able subject. */
   async deleteAbleOidcRefreshToken(issuer: string, subject: string): Promise<void> {
     await this.db.query(
@@ -5586,6 +5651,81 @@ export class PageStore {
       [pageId],
     );
     return rows.map(aclFromRow);
+  }
+
+  // Library-wide readers for Settings → Access. Trashed pages are included: their
+  // grants stay in place and apply again when the page is restored.
+
+  /** What the summary says about people and pages, without forms and agent tokens. */
+  async libraryAccess(): Promise<Omit<AccessSummary, 'forms' | 'agents'>> {
+    const [config, members, pageGrants, openPages] = await Promise.all([
+      this.getInstanceConfig(), this.listMembers(), this.listPageGrants(), this.listOpenPages(),
+    ]);
+    return {
+      ownerSubject: config.ownerSubject ?? null,
+      guestAccess: config.guestAccess,
+      defaultVisibility: config.defaultVisibility ?? 'members',
+      trustedIssuers: config.trustedIssuers.map((i) => i.issuer),
+      emailAuthority: config.emailAuthority ?? null,
+      members,
+      membersFollowLibrary: config.libraryBinding !== undefined,
+      pageGrants,
+      openPages,
+    };
+  }
+
+  /** Every page shared with a person, across the library. */
+  async listPageGrants(): Promise<AccessPageGrant[]> {
+    const rows = await this.db.query<AclRow & PageRefRow>(
+      `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id
+       ORDER BY lower(p.name), p.id, a.created_at`,
+    );
+    return rows.map((row) => ({...aclFromRow(row), page: pageRefFromRow(row)}));
+  }
+
+  /** Every page or row whose own setting opens it beyond the roster. */
+  async listOpenPages(): Promise<AccessOpenPage[]> {
+    const rows = await this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean}>(
+      `SELECT p.visibility, p.listed, ${PAGE_REF_COLS} FROM pages p
+       WHERE p.visibility IN ('public', 'authenticated') ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed}));
+  }
+
+  /** Every page that lets agents change it without review. */
+  async listDirectEditPages(): Promise<AccessPageRef[]> {
+    const rows = await this.db.query<PageRefRow>(
+      `SELECT ${PAGE_REF_COLS} FROM pages p WHERE p.agent_edits = 'direct' ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map(pageRefFromRow);
+  }
+
+  /**
+   * Pages that may have a working form: those with a database, and either a
+   * published form view or a form block. The database looks for the block itself, at
+   * any depth, so that the other pages' content is never loaded.
+   */
+  async listFormHosts(): Promise<Array<{
+    page: AccessPageRef;
+    data: PageSnapshot;
+    database: StoredDatabase;
+    publishedViewIds: string[];
+  }>> {
+    const rows = await this.db.query<PageRefRow & {data: PageRow['data'] | null; database: DatabaseRowRecord; view_ids: string[] | null}>(
+      `SELECT ${PAGE_REF_COLS}, CASE WHEN h.block THEN p.data END AS data, to_jsonb(d) AS database, h.view_ids
+       FROM databases d JOIN pages p ON p.id = d.page_id CROSS JOIN LATERAL (SELECT
+         p.data @? '$.blockdoc.blocks.** ? (@.type == "form")' AS block,
+         (SELECT array_agg(f.view_id ORDER BY f.created_at) FROM database_form_capabilities f
+          WHERE f.database_id = d.id) AS view_ids
+         OFFSET 0) h
+       WHERE h.block OR h.view_ids IS NOT NULL ORDER BY lower(p.name), p.id`,
+    );
+    return rows.map((row) => ({
+      page: pageRefFromRow(row),
+      data: parseSnapshot(row.data ?? null),
+      database: databaseFromRow(row.database),
+      publishedViewIds: row.view_ids ?? [],
+    }));
   }
 
   /**
@@ -6703,6 +6843,19 @@ function memberFromRow(row: MemberRow): Member {
 }
 
 const ACL_COLS = 'page_id, subject, email, issuer, level, invited_by, created_at';
+
+// Prefixed, so they can join a grant or a database without a name clash.
+const PAGE_REF_COLS = 'p.id AS ref_id, p.name AS ref_name, p.deleted_at IS NOT NULL AS ref_trashed';
+
+interface PageRefRow {
+  ref_id: string;
+  ref_name: string | null;
+  ref_trashed: boolean;
+}
+
+function pageRefFromRow(row: PageRefRow): AccessPageRef {
+  return {id: row.ref_id, name: row.ref_name, trashed: row.ref_trashed};
+}
 
 interface AclRow {
   page_id: string;

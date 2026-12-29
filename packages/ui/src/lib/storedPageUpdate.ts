@@ -1,8 +1,17 @@
 import * as Y from 'yjs';
 import {PageRevisionConflictError, type DataClient, type StoredPage} from '@book.dev/sdk';
+import {openLegacyPage} from '@/blockeditor/legacyPage';
 import {decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
+import {t} from '@/i18n';
 
 export type StoredPageClient = Pick<DataClient, 'getPage' | 'savePage' | 'applyPageUpdate'>;
+
+/**
+ * A page in the old format is converted before it is changed, as opening it does. Once a
+ * page has a block document, that is all it shows: starting from an empty one would put
+ * everything written before out of sight.
+ */
+const inOldFormat = (page: StoredPage): boolean => !page.data.blockdoc;
 
 /** Own the read/mutate/delta cycle. The caller destroys the returned document. */
 export async function saveStoredPageUpdate(
@@ -18,9 +27,15 @@ export async function saveStoredPageUpdate(
   };
   for (let attempt = 0; ; attempt++) {
     const page = await read();
-    let doc = decodeSnapshot(page.data.blockdoc as BlockDocSnapshot | undefined);
+    let doc = !__OB_SAFE_EXPORT_VIEWER__ && inOldFormat(page)
+      ? await openLegacyPage(page.id, page.data, (id) => client.getPage(id))
+      : decodeSnapshot(page.data.blockdoc as BlockDocSnapshot | undefined);
     try {
+      if (!__OB_SAFE_EXPORT_VIEWER__) assertStore();
+      const converted = !__OB_SAFE_EXPORT_VIEWER__ && inOldFormat(page) ? Y.snapshot(doc) : undefined;
       mutate(doc);
+      // Converting gives the blocks new ids. A change meant for an old one finds nothing.
+      if (!__OB_SAFE_EXPORT_VIEWER__ && converted && Y.equalSnapshots(converted, Y.snapshot(doc))) throw new Error(t('page.changeNotFound'));
       const storedUpdate = (page.data.blockdoc as BlockDocSnapshot | undefined)?.update;
       if (storedUpdate && client.applyPageUpdate) {
         // Include any placeholder dependencies added by decoding an empty document.
@@ -41,7 +56,9 @@ export async function saveStoredPageUpdate(
         if (applied) return {doc, page};
       }
       const latest = await read();
-      const merged = decodeSnapshot(latest.data.blockdoc as BlockDocSnapshot | undefined);
+      const merged = !__OB_SAFE_EXPORT_VIEWER__ && inOldFormat(latest)
+        ? await openLegacyPage(latest.id, latest.data, (id) => client.getPage(id))
+        : decodeSnapshot(latest.data.blockdoc as BlockDocSnapshot | undefined);
       try {
         if (storedUpdate && (__OB_SAFE_EXPORT_VIEWER__ || latest.contentEpoch === page.contentEpoch) && (latest.data.blockdoc as BlockDocSnapshot | undefined)?.update) {
           Y.applyUpdate(merged, Y.encodeStateAsUpdate(doc));

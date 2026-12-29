@@ -67,7 +67,7 @@ service confirms that address. One service has that role, stored as
 | `emailAuthority` | Who can use an email invitation |
 | --- | --- |
 | `https://account.book.pub` (default) | People who sign in there. People who sign in with able can't. |
-| The able issuer | People who sign in with able, if able's ID token has their `email` and `email_verified: true`. Without both, nobody can. |
+| The able issuer | People who sign in with able, if able's ID token or its userinfo endpoint gives their `email` and `email_verified: true`. Without both, nobody can. |
 
 At startup OpenBook prints a line when some people who can sign in can't use email
 invitations. Earlier releases chose able at the first able sign-in. OpenBook leaves
@@ -104,7 +104,7 @@ What a change does to earlier email invitations:
   their role, and invitations still waiting stop working. Remove the address from
   the members first, then invite it again.
 
-An able session renewed without an ID token keeps its confirmed address for about a
+An able session whose renewals don't confirm the address again keeps it for about a
 day. After that, and after an update from an earlier release, a role given by email can
 pause until the person signs in again.
 

@@ -73,6 +73,7 @@ function makeClient(opts: {
     ] as never),
     movePage: vi.fn(async () => ({} as never)),
     setPageProperties: vi.fn(async () => ({} as never)),
+    setPageVisibility: vi.fn(async () => ({} as never)),
     getPage: vi.fn(async () => opts.storedPage ?? null),
     savePage: vi.fn(async (input: PageInput) => {
       saved.push(input);
@@ -115,6 +116,16 @@ describe('database suggestions: accept replays the recorded operation payload', 
     vi.mocked(client.getDatabase).mockResolvedValue({...latest, schema: {...schema, properties: [{...original, name: 'Concurrent'}]}});
     await expect(applyProposal(client, suggestionToProposal(update))).rejects.toThrow();
     expect(client.updateDatabase).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes an accepted new database together with its page, under the id of the suggestion', async () => {
+    const client = makeClient({pagePolicy: () => 'inherit'});
+    const schema = {properties: [], views: []};
+    const accepted = suggestionToProposal(suggestion('create_database', {parentId: 'shelf', title: 'Tasks', schema}));
+    await applyProposal(client, accepted);
+    expect(client.createDatabase).toHaveBeenCalledWith({pageId: accepted.id, name: 'Tasks', schema, newPage: {name: 'Tasks', parentId: 'shelf'}});
+    expect(client.savePage).not.toHaveBeenCalled();
+    expect(client.deletePage).not.toHaveBeenCalled();
   });
 
   it('keeps a malformed proposal without a property ID for review', async () => {

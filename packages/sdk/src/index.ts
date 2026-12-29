@@ -396,6 +396,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
+export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary} from './access.js';
 export {
   authorize,
   isEmailAuthoritative,
@@ -406,7 +407,7 @@ export {
   type AccessCtx,
   type Decision,
 } from './authorize.js';
-export {snapshotText, snapshotSegments, textPart, textPartNote, type TextPart, continueReading, hasMovedOn, PAGE_CHANGED, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content.js';
+export {snapshotText, snapshotSegments, textPart, textPartNote, type TextPart, continueReading, hasMovedOn, PAGE_CHANGED, paragraphBlocks, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, asBlockSnapshot, projectAppendBlocks, type AppendBlock, type ProjectedBlock, type SnapshotSegment} from './content.js';
 export {
   RichTextInputError,
   normalizeRuns,
@@ -823,4 +824,4 @@ export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
-export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';
+export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, CONVERSION_MARK, isConversionMark, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';

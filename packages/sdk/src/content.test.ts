@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {paragraphBlocks, snapshotSegments, snapshotText, textPart, textPartNote, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, type ProjectedBlock} from './content';
-import type {PageSnapshot} from './types';
+import {asBlockSnapshot, paragraphBlocks, snapshotSegments, snapshotText, textPart, textPartNote, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, type ProjectedBlock} from './content';
+import {emptyPageSnapshot, type PageSnapshot} from './types';
 
 describe('snapshotSegments', () => {
   it('tags each block-native block with its id (for a ?block= anchor); snapshotText is the flattening', () => {
@@ -98,6 +98,28 @@ describe('textSnapshot', () => {
     const snap = textSnapshot();
     expect(snap.editor).toBe('blocks');
     expect((snap.blockdoc as {blocks: unknown[]}).blocks).toEqual([]);
+  });
+});
+
+describe('asBlockSnapshot', () => {
+  it('converts an empty page, which is how the app stores a page or row nobody has typed in', () => {
+    const out = asBlockSnapshot(emptyPageSnapshot());
+    expect(out?.editor).toBe('blocks');
+    expect(out?.blockdoc).toEqual({blocks: []});
+  });
+
+  it('returns a block page as it is', () => {
+    const page = textSnapshot('One.');
+    expect(asBlockSnapshot(page)).toBe(page);
+  });
+
+  it('refuses a page with anything in it', () => {
+    const block = {id: 'l-0', type: 'paragraph', data: {text: 'Mine.'}};
+    expect(asBlockSnapshot({...emptyPageSnapshot(), editorjs: {blocks: [block]}})).toBeNull();
+    expect(asBlockSnapshot({...emptyPageSnapshot(), editorjs: {blocks: 'unreadable'}})).toBeNull();
+    expect(asBlockSnapshot({...emptyPageSnapshot(), values: [['a', 1]]})).toBeNull();
+    expect(asBlockSnapshot({...emptyPageSnapshot(), names: [['a', 'price']]})).toBeNull();
+    expect(asBlockSnapshot({...emptyPageSnapshot(), blockdoc: {blocks: [block]}})).toBeNull();
   });
 });
 

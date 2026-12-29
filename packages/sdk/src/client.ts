@@ -40,6 +40,7 @@ import {
   type FormUploadResult,
 } from './forms.js';
 import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
+import type {AccessSummary} from './access.js';
 import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
 import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
 import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
@@ -566,6 +567,8 @@ export interface DataClient {
   sharePage(pageId: string, invitee: string, level?: AclLevel): Promise<PageAcl>;
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean>;
+  /** Everyone and everything that can open the library. Owner and admins only. */
+  getAccessSummary(): Promise<AccessSummary>;
   // ── Sharing: the instance member roster (OB-191; manager-only) ────────────────
   /** The instance member roster. Manager-only (write at the instance default). */
   listMembers(): Promise<Member[]>;
@@ -2060,6 +2063,10 @@ export class HttpDataClient implements DataClient {
   }
 
   // ── Sharing: roster invites + per-page ACL (OB-191) ──────────────────────────
+
+  async getAccessSummary(): Promise<AccessSummary> {
+    return this.request<AccessSummary>('GET', API.access);
+  }
 
   /** The member roster (instance-writer only). */
   async listMembers(): Promise<Member[]> {
