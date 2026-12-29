@@ -1,7 +1,11 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useSyncExternalStore} from 'react';
 import {markNetworkViewOnly, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {isSignedOut} from '@/components/settings/adminGate';
+import {isThisComputersLibrary} from '@/lib/networkAudience';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {isAway, isSigningIn, lastPerson, onArrival, watchPerson} from '@/lib/person';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
 /**
  * Whether the current caller may WRITE this instance — the signal that decides
@@ -35,51 +39,143 @@ import {useNetworkViewOnly} from '@/lib/networkView';
  * Per-page ACL-write grantees and per-page visibility aren't reflected here (they
  * need the per-page `authorize()` inputs, not on the client `DataClient`); such a
  * user still leans on the server's decision. Only the clear instance-viewer case
- * locks. Defaults to writable while loading / on error, so the common owner case
- * never flashes locked. Background identity repair opts into defaultWritable=false,
- * including failures and client changes, while sharing the same permission lookup.
+ * locks.
+ *
+ * ### Until the server has answered
+ * The answer is about whoever asked. It is asked for again whenever that changes, and one
+ * to an earlier question is dropped. Meanwhile it is `waiting`: nothing can be edited yet,
+ * and nothing says that it can't. This computer's own library doesn't wait, because its
+ * owner always writes. Neither does a server that can't be reached: an offline owner can
+ * still edit.
  */
+export type WriteAccess = 'yes' | 'no' | 'waiting';
+
+export function useWriteAccess(): WriteAccess {
+  const client = useData();
+  const viewOnly = useNetworkViewOnly();
+  const own = !!usePlatformCapabilities().serverControls && isThisComputersLibrary(client);
+  const access = useAnswer(client, own);
+  return viewOnly ? 'no' : access;
+}
+
+/** Whether editing is offered. Background identity repair opts into `defaultWritable: false`:
+ *  it needs the server's own yes, also while it can't be reached. */
 export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean} = {}): boolean {
   const client = useData();
   const viewOnly = useNetworkViewOnly();
-  const [resolved, setResolved] = useState<{client: DataClient; value: boolean} | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void resolveCanWrite(client, defaultWritable).then((next) => {
-      if (!cancelled) setResolved({client, value: next});
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, defaultWritable]);
-
-  if (viewOnly) return false;
-  // Keep the existing UI loading behavior; only background repair rejects
-  // a permission result belonging to the previous client.
-  return defaultWritable ? (resolved?.value ?? true) : (resolved?.client === client ? resolved.value : false);
+  const access = useWriteAccess();
+  const confirmed = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribe(client, listener), [client]),
+    () => questionOf(client).answer === true,
+    () => false,
+  );
+  return defaultWritable ? access === 'yes' : confirmed && !viewOnly;
 }
 
-/** One in-flight resolution per client, shared across every page that mounts. */
-const cache = new WeakMap<DataClient, Promise<boolean>>();
+/** What one client's server said, shared by everything that asks. */
+interface Question {
+  client: DataClient;
+  /** Who asked. */
+  who: string | null;
+  /** What the server said last to them, or null. */
+  answer: boolean | null;
+  /** Why there is no newer answer. */
+  failed: 'refused' | 'unreachable' | null;
+  /** Counts what makes an earlier answer worthless. */
+  turn: number;
+  /** The turn that was asked for, and `changes` at that time. */
+  asked: number;
+  changes: number;
+  listeners: Set<() => void>;
+}
+const questions = new WeakMap<DataClient, Question>();
+/** Those that somebody listens to. */
+const open = new Set<Question>();
+/** Counts the changes of who is signed in. */
+let changes = 0;
+let watching = false;
 
-function resolveCanWrite(client: DataClient, defaultWritable: boolean): Promise<boolean> {
-  let pending = cache.get(client);
-  if (!pending) {
-    pending = client.getInstanceInfo().then((info) => {
-      if (info.networkViewOnly) markNetworkViewOnly(client);
-      return canWriteFromInstance(info);
-    });
-    // Don't pin a transient failure (e.g. a forwarding 502): drop it from the
-    // cache so the next mount re-probes once the tunnel recovers, rather than
-    // holding the fail-open default forever.
-    void pending.catch(() => cache.delete(client));
-    cache.set(client, pending);
+function questionOf(client: DataClient): Question {
+  let question = questions.get(client);
+  if (!question) {
+    question = {client, who: lastPerson(), answer: null, failed: null, turn: 1, asked: 0, changes, listeners: new Set()};
+    questions.set(client, question);
   }
-  // Unavailable (older server / offline / tunnel 502) → fail open (writable) so
-  // an offline owner can still edit their local book. On a claimed instance the
-  // server's authorize() is still the sole enforcement and 403s a real guest.
-  return pending.catch(() => defaultWritable);
+  return question;
+}
+
+const tell = (question: Question): void => [...question.listeners].forEach((listener) => listener());
+
+function subscribe(client: DataClient, listener: () => void): () => void {
+  if (!watching) {
+    watching = true;
+    watchPerson(() => {
+      changes++;
+      open.forEach(askAgain);
+    });
+    onArrival(() => open.forEach(tell));
+  }
+  const question = questionOf(client);
+  question.listeners.add(listener);
+  open.add(question);
+  if (question.changes !== changes) askAgain(question);
+  else if (question.asked !== question.turn) ask(question);
+  else if (question.failed) { // it may be back by now
+    question.turn++;
+    ask(question);
+  }
+  return () => {
+    question.listeners.delete(listener);
+    if (question.listeners.size === 0) open.delete(question);
+  };
+}
+
+/** Somebody else asks now, or the same person with another sign-in. */
+function askAgain(question: Question): void {
+  const who = lastPerson();
+  question.changes = changes;
+  question.turn++;
+  question.failed = null;
+  if (who !== question.who) {
+    // What everybody may do, somebody who signs in may do too.
+    question.answer = question.who === null && question.answer ? true : null;
+    question.who = who;
+    tell(question);
+  }
+  // Away for a moment: what a stranger may do says nothing about them.
+  if (isAway() && question.answer !== null) question.asked = question.turn;
+  // A sign-out clears the sign-in first and the person after that; ask once.
+  else queueMicrotask(() => { if (question.asked !== question.turn) ask(question); });
+}
+
+function ask(question: Question): void {
+  const {client, turn} = question;
+  question.asked = turn;
+  client.getInstanceInfo().then((info) => {
+    if (info.networkViewOnly) markNetworkViewOnly(client);
+    if (turn !== question.turn) return;
+    question.answer = canWriteFromInstance(info);
+    question.failed = null;
+    tell(question);
+  }, (error: unknown) => {
+    if (turn !== question.turn) return;
+    question.failed = isSignedOut(error) ? 'refused' : 'unreachable';
+    tell(question);
+  });
+}
+
+function useAnswer(client: DataClient, own: boolean): WriteAccess {
+  return useSyncExternalStore(
+    useCallback((listener: () => void) => subscribe(client, listener), [client]),
+    () => {
+      const {answer, failed} = questionOf(client);
+      if (answer) return 'yes';
+      const expected = isSigningIn() || isAway();
+      if (answer === false) return expected ? 'waiting' : 'no';
+      return own || (failed === 'unreachable' && !expected) ? 'yes' : 'waiting';
+    },
+    () => 'waiting',
+  );
 }
 
 /** The write decision (see {@link useCanWrite}). Pure, so it's unit-testable. */

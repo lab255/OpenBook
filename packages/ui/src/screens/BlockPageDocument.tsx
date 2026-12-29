@@ -4,7 +4,7 @@ import {seedJsonPage, sharesHistory, hasForeignRoot, copySnapshotRevision, snaps
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import * as Y from 'yjs';
 import type {PageSnapshot} from '@book.dev/sdk';
 import {ICON_PROPERTY_ID, gatherLedgerExportSection} from '@book.dev/sdk';
@@ -24,7 +24,8 @@ import {toMarkdown} from '@/export/toMarkdown';
 import {resolveExportAssets} from '@/export/exportAssets';
 import {downloadBlob} from '@/lib/download';
 import {useData} from '@/data';
-import {useCanWrite} from '@/lib/useCanWrite';
+import {useCanWrite, useWriteAccess} from '@/lib/useCanWrite';
+import {lastPerson} from '@/lib/person';
 import {connectBroadcast} from '@/blockeditor/provider';
 import {connectPageRelay} from '@/blockeditor/relay';
 import {connectPageSaver, SaveRetryLimitError, type SaverConnection} from '@/blockeditor/saver';
@@ -138,6 +139,8 @@ function useBlockAnchor(
   }, [blockAnchor, clearBlockAnchor, primaryPageId, pageId, notReady, containerRef]);
 }
 
+const NOT_NOW = 'Writing is not possible at the moment';
+
 const BlockPageDocument: React.FC<PageDocumentProps> = ({
   onSave,
   onLoad,
@@ -159,8 +162,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const confirm = useConfirm();
   // A viewer who can't write this instance reads the whole document locked: no
   // edit chrome, interactive widgets still live (OB-205). Coarse + server-enforced
-  // — see useCanWrite. Defaults writable, so the owner case never flashes locked.
-  const canWrite = useCanWrite();
+  // — see useCanWrite. Until the server has said so nothing is locked for good.
+  const access = useWriteAccess();
+  const canWrite = access === 'yes';
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   // Someone else may convert an old page differently, until one conversion is stored. This
   // one stays out of live editing for so long: no edits and no saving duty are shared.
@@ -183,6 +187,14 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     keep();
     return onNetworkView(keep);
   }, [client, pageId]);
+  // The same goes for what somebody typed who signed out before it was saved.
+  const writer = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => { // while the saver still knows
+    const left = !canWrite && writer.current !== undefined && writer.current !== lastPerson();
+    if (left && pageId && pageHasUnsavedEdits(pageId)) setStranded(strandedRef.current = true);
+    else if (canWrite && !isNetworkViewOnly(client)) setStranded(strandedRef.current = false);
+    writer.current = canWrite ? lastPerson() : undefined;
+  }, [canWrite, client, pageId]);
   const pendingReplacement = useRef<PageSnapshot | null>(null);
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const documentBase = useRef<PageSnapshot | null>(null);
@@ -307,11 +319,12 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   }, [doc, pageId, canWrite]);
 
   useEffect(() => {
+    if (access === 'waiting') return;
     if (!canWrite) {
       if (pendingReplacement.current && !strandedRef.current) acceptCanonical(pendingReplacement.current, true, true);
       setStatus('saved');
     } else if (repairWritable && pendingReplacement.current) setStatus('conflict');
-  }, [canWrite, repairWritable, acceptCanonical]);
+  }, [access, canWrite, repairWritable, acceptCanonical]);
 
   // ── Save local edits ──────────────────────────────────────────────────────
   // Project the live doc into the durable snapshot and persist it (the single
@@ -330,7 +343,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     // must track the live document, and a named live-code output must publish its
     // computed value too — the projection only carries its runtime expression.
     const snapshot = await projectBlockPageSnapshot(doc, base);
-    if (canonicalSeq !== canonicalSeqRef.current || retiredDocs.current.has(doc) || !writePermission.current) return;
+    if (canonicalSeq !== canonicalSeqRef.current || retiredDocs.current.has(doc)) return;
+    // Not saved, so the saver has to know: it saves this once writing is possible again.
+    if (!writePermission.current) throw new Error(NOT_NOW);
     copySnapshotRevision(capturedBase, snapshot);
     const update = (snapshot.blockdoc as BlockDocSnapshot).update;
     if (update && onCaptured) {
@@ -373,7 +388,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       if (seq === saveSeqRef.current) { lastSnapshot.current = snapshot; setStatus('saved'); }
     } catch (e) {
       if (e instanceof PageRevisionConflictError) {
-        if (retiredDocs.current.has(doc) || !writePermission.current) return;
+        if (retiredDocs.current.has(doc)) return;
+        if (!writePermission.current) throw new Error(NOT_NOW);
         const baseEpoch = capturedBase ? snapshotRevision(capturedBase)?.epoch : undefined;
         const replaced = e.page.contentEpoch !== undefined && baseEpoch !== undefined && e.page.contentEpoch > baseEpoch;
         if (e.reason === 'stale-base' && !replaced) {

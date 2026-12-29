@@ -1,6 +1,6 @@
 import {t} from '@/i18n';
 import {RecordingBubble} from './MeetingSessionHost';
-import {useCanWrite} from '@/lib/useCanWrite';
+import {useWriteAccess} from '@/lib/useCanWrite';
 import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {ChevronLeft, ChevronRight, Maximize2, Monitor, X} from 'lucide-react';
@@ -22,7 +22,7 @@ import {suppressContextMenu} from '@/lib/suppressContextMenu';
  * speaker notes. Entered from the page's "…" menu; driven by HUD state.
  */
 export default function PresentMode() {
-  const canWrite = useCanWrite();
+  const canWrite = useWriteAccess() !== 'no';
   const {hud, setHud} = useHud();
   const {open, mode, pageId} = hud.present;
   const close = useCallback(() => setHud((d) => {d.present.open = false; return d;}), [setHud]);

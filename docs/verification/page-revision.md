@@ -419,6 +419,6 @@ Round-ten validation: the entire native server suite passed **2,374 tests / 9 sk
 
 The pristine JSON seed teardown test raced asynchronous `projectBlockPageSnapshot`: the saver was bound and dispatched, but `onSave` could run after React's unmount `act` completed. Async seed hashing was not the cause. Seed and lookup-error teardown assertions now await `onSave`; no production code changed. Independent review checked unmount-before-bind across 24 cells and three revisions: no PUT main makes was lost, and legacy pre-bind typing improved over main.
 
-C5-PERMISSION-REGRANT remains: typing at 1,000 ms, revoke at 1,200 ms, regrant at 2,500 ms without more typing leaves the edit unsaved while displaying saved (main saves). Present since a8bcf677; production requires a DataClient swap mid-mount, effectively nobody in normal use. The named known-violation test retains the local text and reloads the unchanged durable snapshot.
+C5-PERMISSION-REGRANT is closed: typing at 1,000 ms, revoke at 1,200 ms, regrant at 2,500 ms without more typing is saved after the regrant. A save that is skipped because writing isn't possible at that moment no longer counts as stored. The test reloads the durable snapshot.
 
 Final follow-up validation: **20/20 isolated seed runs (40 case executions)** and **10/10 full-file runs (95 tests each, 950 executions)**, zero failures. No production changes; the full server suite was not repeated for this test/docs-only follow-up.
