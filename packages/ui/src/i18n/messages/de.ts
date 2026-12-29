@@ -2470,6 +2470,8 @@ export const de: PartialMessages = {
   account: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
+        again: 'Erneut anmelden',
+        againBody: 'Bis dahin kann OpenBook {name} nicht verwenden. Auf diesem Gerät wurde nichts entfernt.',
         title: 'Konto erneut verbinden',
         body: 'Deine Anmeldung ist abgelaufen und konnte nicht erneuert werden. Verbinde dein Konto erneut, um Seiten vom verbundenen Server zu laden.',
         reconnect: 'Erneut verbinden',
@@ -2477,6 +2479,7 @@ export const de: PartialMessages = {
     }),
     signin: {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+        openAgain: 'Browser erneut öffnen',
         cancel: 'Abbrechen',
         connectedAs: 'Dieses Gerät',
         lastSynced: 'Zuletzt synchronisiert',
@@ -2526,6 +2529,7 @@ export const de: PartialMessages = {
     error: {
       rejected: 'Diese Anmeldung wurde abgelehnt. Bitte versuche es erneut.',
       rejectedReauth: 'Diese Anmeldung wurde abgelehnt. Bitte melde dich erneut an.',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {timedOut: 'Die Anmeldung hat zu lange gedauert. OpenBook wartet nicht mehr, und es hat sich nichts geändert.', unreachableNow: 'Dieses Konto ist gerade nicht erreichbar. OpenBook versucht es weiter.'}),
       unreachable: 'account.book.pub war nicht erreichbar. Prüfe deine Verbindung.',
       syncFailed: 'Synchronisierung fehlgeschlagen – wird bei der nächsten Änderung erneut versucht.',
       invalidCode: 'Das sieht nicht nach einem gültigen Code aus. Füge den Code (oder den ganzen openbook://-Link) aus dem Browser ein.',

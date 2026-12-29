@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
     token: null as string | null,
     accountUrl: 'https://account.example',
     status: 'disconnected' as string,
+    signInPending: false,
+    activeAccountId: null as string | null,
     // Mirror the real AccountProvider.signIn(): it synchronously moves status to
     // 'connecting' (same React batch as the flip), so the resume guard never sees a
     // terminal 'disconnected' while the attempt is genuinely in flight.
@@ -125,6 +127,8 @@ beforeEach(() => {
   localStorage.clear();
   h.account.connected = false;
   h.account.token = null;
+  h.account.signInPending = false;
+  h.account.activeAccountId = null;
   h.account.status = 'disconnected';
   h.account.signIn.mockClear();
   h.claimSpy.mockClear();
@@ -220,6 +224,69 @@ describe('ForwardingProvider — signed-out flip resume (P1-6)', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(h.claimSpy).not.toHaveBeenCalled();
     expect(h.clientCtor).not.toHaveBeenCalled();
+  });
+
+  it('keeps the intent while the sign-in waits, also when the account could not be reached before', async () => {
+    h.account.token = 'old-key';
+    h.account.status = 'error'; // not connected: the service was unreachable
+    h.account.signIn.mockImplementationOnce(() => {
+      h.account.signInPending = true; // the status stays as it is
+    });
+    const {result, rerender} = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => {
+      await result.current.enable();
+      rerender();
+    });
+    expect(result.current.signInPending).toBe(true);
+    await act(async () => {
+      h.account.signInPending = false;
+      signIn();
+      rerender();
+    });
+    await waitFor(() => expect(h.clientCtor).toHaveBeenCalledTimes(1));
+    expect(result.current.enabled).toBe(true);
+  });
+
+  it('drops the intent when that sign-in ends without an account', async () => {
+    h.account.token = 'old-key';
+    h.account.status = 'error';
+    h.account.signIn.mockImplementationOnce(() => {
+      h.account.signInPending = true;
+    });
+    const {result, rerender} = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => {
+      await result.current.enable();
+      rerender();
+    });
+    await act(async () => {
+      h.account.signInPending = false;
+      rerender();
+    });
+    expect(result.current.signInPending).toBe(false);
+    expect(h.claimSpy).not.toHaveBeenCalled();
+  });
+
+  it('reopens the connection with the new key of the same account, and only then', async () => {
+    signIn();
+    h.account.activeAccountId = 'a1';
+    const {result, rerender} = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => {
+      await result.current.enable();
+    });
+    await waitFor(() => expect(h.clientCtor).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      h.account.activeAccountId = 'a2';
+      h.account.token = 'another account';
+      rerender();
+    });
+    expect(h.clientStop).not.toHaveBeenCalled();
+    await act(async () => {
+      h.account.activeAccountId = 'a1';
+      h.account.token = 'new-key';
+      rerender();
+    });
+    await waitFor(() => expect(h.clientCtor).toHaveBeenCalledTimes(2));
+    expect(h.clientStop).toHaveBeenCalledTimes(1);
   });
 
   it('clears the intent after the TTL backstop (popup-abandon: status stuck connecting)', async () => {
