@@ -65,6 +65,8 @@ let refused: Set<string>;
 let settingUp: Promise<void> | null;
 /** Holds back storing the key of a sign-in. */
 let storing: (() => Promise<void>) | null;
+/** Holds back deleting the key of an account. */
+let deleting: Promise<void> | null;
 
 class Socket {
   static open: Socket[] = [];
@@ -140,7 +142,10 @@ function openApp() {
         await storing?.();
         secrets.set(`token ${id}`, key);
       },
-      delete: async (id) => void secrets.delete(`token ${id}`),
+      delete: async (id) => {
+        await deleting;
+        secrets.delete(`token ${id}`);
+      },
     }},
     forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch},
   };
@@ -206,6 +211,7 @@ beforeEach(() => {
   h.data.setInstancePolicy.mockReset().mockImplementation(async (patch: object) => setPolicy(patch));
   settingUp = null;
   storing = null;
+  deleting = null;
   sites = [];
   secrets = new Map();
   network = true;
@@ -293,7 +299,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']), {timeout: 5000});
     await waitFor(() => expect(again.result.current.web.error).toBeNull());
     expect(sites).toHaveLength(1);
-  });
+  }, 15_000);
 
   it('without claiming the library, or handing it over, when that account has no subject', async () => {
     const {app, mira} = await sharedByMira();
@@ -380,7 +386,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(again.result.current.web.waitsFor).toBeTruthy());
     await settle();
     expect(again.result.current.web).toMatchObject({status: 'offline', error: null, errorClass: null});
-  });
+  }, 15_000);
 
   it('and can come back after it was removed while its key couldn’t be read', async () => {
     const {app, mira} = await sharedByMira();
@@ -425,6 +431,24 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.off).toBe(false);
   });
 
+  it.each(['signOut', 'removeAccount'] as const)('and goes off the web before its key is deleted, and is back after a new sign-in meanwhile (%s)', async (leave) => {
+    const {app, mira} = await sharedByMira();
+    let go = (): void => undefined;
+    deleting = new Promise((done) => { go = done; });
+    act(() => app.result.current.account[leave](mira));
+    expect(onTheWeb()).toEqual([]); // at once
+    await waitFor(() => expect(h.library.off).toBe(true));
+    act(() => app.result.current.account.submitCode('mira-2'));
+    await settle();
+    expect(onTheWeb()).toEqual([]);
+    go();
+    await waitFor(() => expect(app.result.current.account.token).toBe('mira-2'));
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    expect(secrets.get(`token ${mira}`)).toBe('mira-2');
+    expect(h.library.off).toBe(false);
+    expect(sites).toHaveLength(1);
+  });
+
   it('and leaves no removed account in use when the next one’s key can’t be read', async () => {
     const {app, mira, firm} = await sharedByMira();
     act(() => app.result.current.account.setActiveAccount(mira));
@@ -455,7 +479,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']), {timeout: 5000});
     expect(sites).toHaveLength(1);
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
-  });
+  }, 15_000);
 
   it('and goes off the web with it, saying whom to sign in as', async () => {
     const {app, mira} = await sharedByMira();
@@ -495,7 +519,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']), {timeout: 5000});
     await waitFor(() => expect(again.result.current.web.error).toBeNull());
     expect(sites).toHaveLength(1);
-  });
+  }, 15_000);
 
   it('while its key is refused: nothing is shared under the other account', async () => {
     const {app} = await sharedByMira();

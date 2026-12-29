@@ -465,6 +465,15 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     }]);
   });
 
+  it('ends an able session at the next start when its key couldn’t be deleted before', async () => {
+    localStorage.setItem('openbook.accounts.undeleted', JSON.stringify({gone: true}));
+    localStorage.setItem(tokenKey('gone'), 'left-behind');
+    renderAccount();
+    await waitFor(() => expect(localStorage.getItem(tokenKey('gone'))).toBeNull());
+    expect(localStorage.getItem('openbook.accounts.undeleted')).toBeNull();
+    expect(ableRefreshRequests).toEqual([{method: 'DELETE', authorization: 'Bearer left-behind'}]);
+  });
+
   it('marks an expired stored bridged identity as errored when able renewal fails', async () => {
     const id = 'expired-bridge';
     const expired = `${b64u({alg: 'EdDSA', typ: 'JWT'})}.${b64u({
@@ -1096,6 +1105,148 @@ describe('AccountProvider — answers that come too late', () => {
       expect(result.current.account.activeAccountId).toBeNull();
       expect(identity()).toBeUndefined();
     });
+  });
+
+  describe('using an account while its key is being deleted', () => {
+    /** The store deletes the key only when `finish()` is called. */
+    const slowToForget = async () => {
+      const keys = new Map<string, string>();
+      let release = (): void => undefined;
+      const until = new Promise<void>((resolve) => { release = resolve; });
+      const secretStore: AccountSecretStore = {
+        get: async (id) => { await wait.reading; return keys.get(id) ?? null; },
+        set: async (id, tok) => { keys.set(id, tok); },
+        delete: async (id) => { await until; keys.delete(id); },
+      };
+      const wait = {reading: null as Promise<void> | null, store: secretStore};
+      const {result} = both({account: {secretStore}});
+      const work = await signInAs(result, 'tok-work');
+      const finish = (): Promise<void> => act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      return {result, work, keys, wait, finish};
+    };
+    const nobody = (result: Both): void => {
+      expect(identity()).toBeUndefined();
+      expect(result.current.account).toMatchObject({activeAccountId: null, token: null, status: 'disconnected', accounts: []});
+    };
+
+    it('leaves nothing of it in use after switching to it', async () => {
+      const {result, work, finish} = await slowToForget();
+      await signInAs(result, 'tok-personal');
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.setActiveAccount(work));
+      await waitFor(() => uses(result, 'tok-work', 'Work'));
+      await finish();
+      await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+      expect(result.current.account.accounts.map((a) => a.email)).toEqual(['me@home.example']);
+    });
+
+    it.each([['in use', false], ['not in use', true]])('keeps a new sign-in to it, which waits for that (%s)', async (_words, other) => {
+      serverBlobs.set('tok-work-new', libraryOf('Work'));
+      const {result, work, keys, finish} = await slowToForget();
+      if (other) await signInAs(result, 'tok-personal');
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.submitCode('tok-work-new'));
+      await waitFor(() => expect(identity()).toBe('work'));
+      expect([...keys.values()]).not.toContain('tok-work-new'); // or it would be deleted too
+      await finish();
+      await waitFor(() => uses(result, 'tok-work-new', 'Work'));
+      expect(result.current.account.accounts.map((a) => a.email)).toEqual([...(other ? ['me@home.example'] : []), 'work@corp.example']);
+      expect([...keys.values()].sort()).toEqual([...(other ? ['tok-personal'] : []), 'tok-work-new']);
+      expect(keys.get(result.current.account.activeAccountId!)).toBe('tok-work-new');
+    });
+
+    it('keeps a new able sign-in to it as well', async () => {
+      const {result, finish, keys} = await slowToForget();
+      const able = (marker: string): string => fakeJws('tok-personal', {marker});
+      act(() => result.current.account.submitCode(able('one')));
+      await waitFor(() => expect(result.current.account.accounts).toHaveLength(2));
+      const id = result.current.account.activeAccountId!;
+      act(() => result.current.account.removeAccount(id));
+      act(() => result.current.account.submitCode(able('two')));
+      await finish();
+      await waitFor(() => expect(result.current.account).toMatchObject({activeAccountId: id, status: 'connected'}));
+      expect(result.current.account.accounts).toHaveLength(2);
+      expect(keys.get(id)).toBe(able('two'));
+      expect(identity()).toBe('personal');
+    });
+
+    it('uses the next account without it, though “Sync now” came while that one’s key was read', async () => {
+      const {result, work, keys, wait, finish} = await slowToForget();
+      const personal = await signInAs(result, 'tok-personal');
+      cleanup();
+      const again = both({account: {secretStore: wait.store}}).result; // no key is in memory
+      await waitFor(() => uses(again, 'tok-personal', 'Personal'));
+      let read = (): void => undefined;
+      wait.reading = new Promise<void>((resolve) => { read = resolve; });
+      await finish();
+      act(() => again.current.account.removeAccount(personal));
+      await waitFor(() => expect(keys.has(personal)).toBe(false));
+      act(() => again.current.account.syncNow());
+      await waitFor(() => expect(identity()).toBe('personal'));
+      failIdentityMint.add('tok-work');
+      read();
+      await waitFor(() => expect(again.current.account).toMatchObject({activeAccountId: work, token: 'tok-work'}));
+      expect(identity()).toBeUndefined();
+    });
+
+    it('leaves nothing of it in use after “Sync now”', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.syncNow());
+      await waitFor(() => expect(identity()).toBe('work'));
+      await finish();
+      nobody(result);
+    });
+
+    it('doesn’t disturb another account that signed in meanwhile', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      await signInAs(result, 'tok-personal');
+      await finish();
+      uses(result, 'tok-personal', 'Personal');
+    });
+
+    it('nor one that is still arriving, but stops using the old identity', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.syncNow());
+      await waitFor(() => expect(identity()).toBe('work'));
+      const mint = await signInHalfway(result, 'tok-personal');
+      await finish();
+      expect(identity()).toBeUndefined();
+      await mint();
+      await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+    });
+  });
+
+  it('deletes the key of a removed account at the next start when that failed', async () => {
+    const keys = new Map<string, string>();
+    let locked = false;
+    const open = <T,>(value: T): T => { if (locked) throw new Error('locked'); return value; };
+    const secretStore: AccountSecretStore = {
+      get: async (id) => open(keys.get(id) ?? null),
+      set: async (id, tok) => { open(null); keys.set(id, tok); },
+      delete: async (id) => { open(null); keys.delete(id); },
+    };
+    const NOTE = 'openbook.accounts.undeleted';
+    const start = () => { cleanup(); return both({account: {secretStore}}).result; };
+    let result = start();
+    const work = await signInAs(result, 'tok-work');
+    locked = true;
+    act(() => result.current.account.removeAccount(work));
+    await waitFor(() => expect(result.current.account.accounts).toEqual([]));
+    result = start(); // still locked
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(keys.size).toBe(1);
+    expect(JSON.parse(localStorage.getItem(NOTE)!)).toEqual({[work]: false});
+    locked = false;
+    result = start();
+    await waitFor(() => expect(keys.size).toBe(0));
+    await waitFor(() => expect(localStorage.getItem(NOTE)).toBeNull());
+    expect(result.current.account).toMatchObject({accounts: [], status: 'disconnected'});
   });
 
   it('goes back to the account before when a new key can’t be stored', async () => {
