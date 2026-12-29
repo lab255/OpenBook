@@ -93,6 +93,18 @@ function updateEvidence(update: Uint8Array) {
   }
   return {clocks, history, structs: decoded.structs, ds: decoded.ds, seed, pending};
 }
+/**
+ * Whether an update brings another conversion of an old page than the stored one. An update
+ * may hold only what is new, so a missing mark says nothing. But a block that names no
+ * neighbour was the first in an empty document: an edit to the stored page always has one,
+ * be it deleted. An app before the mark (4.6.3) sends such a document of its own.
+ */
+export function bringsOtherConversion(storedUpdate: Uint8Array, update: Uint8Array): boolean {
+  const stored = updateEvidence(storedUpdate), sent = updateEvidence(update);
+  if (isConversionMark(sent.seed) && sent.seed !== stored.seed) return true;
+  return isConversionMark(stored.seed) && (sent.seed !== undefined && sent.seed !== stored.seed || sent.structs.some(item =>
+    item instanceof Y.Item && (item.parent as unknown) === 'blocks' && item.id.clock >= (stored.clocks.get(item.id.client) ?? 0)));
+}
 /** Compare overlapping immutable struct payloads, not just client clocks.
  * Splits are normalized to the same clock interval. GC/deleted content may
  * erase payloads legitimately; that side must prove the interval deleted. */

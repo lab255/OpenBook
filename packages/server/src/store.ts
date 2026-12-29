@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -2986,6 +2986,7 @@ export class PageStore {
           base=(data.blockdoc as {update:string}).update;
         }
         // Missing JSON blocks heals to an empty base, as on ordinary writes.
+        if (base && bringsOtherConversion(Buffer.from(base,'base64'), update)) return 'stale' as const;
         if (base) Y.applyUpdate(doc,Buffer.from(base,'base64'));
         Y.applyUpdate(doc, update);
         if (doc.store.pendingStructs || doc.store.pendingDs) return 'stale' as const;

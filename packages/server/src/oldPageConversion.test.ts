@@ -39,6 +39,8 @@ const sync = async (doc: Y.Doc): Promise<Uint8Array | null> => {
   const {body} = await send('POST', `/api/pages/${page.id}/sync`, {sv: b64(Y.encodeStateVector(doc))});
   return body.update ? Buffer.from(body.update, 'base64') : null;
 };
+/** Sends a document as an update to merge: all of it, or what is new since a state. */
+const apply = (doc: Y.Doc, since?: Uint8Array) => send('POST', `/api/pages/${page.id}/updates/apply`, {update: b64(Y.encodeStateAsUpdate(doc, since)), clientId: doc.clientID});
 /** Types on a device that is live: the edit goes out by itself. */
 const typeLive = async (doc: Y.Doc, at: number, text: string) => {
   const before = Y.encodeStateVector(doc);
@@ -125,6 +127,38 @@ describe('an old page that a new app has stored', () => {
     expect(lines((await read()).data)[2]).toBe('SHORT After');
   });
 
+  it('refuses the whole document of a 4.6.3 device as an update, edited or not', async () => {
+    const fresh = converted();
+    await save(fresh, page.rev);
+    const old = convertedBy463();
+    for (const text of ['', 'OLD ']) {
+      if (text) type(old, 2, text);
+      expect((await apply(old)).status).toBe(409);
+      // What it thinks is new, going by what the server says it has.
+      expect((await apply(old, Y.encodeStateVector(await open()))).status).toBe(409);
+    }
+    expect((await apply(convertLegacyPage(page.id, legacy, new Map([['linked', 'Tulips']])))).status).toBe(409);
+    expect(lines((await read()).data)).toEqual(['Before', '📄 Roses', 'After']);
+  });
+
+  it('takes the whole stored document as an update, and a page that was emptied before', async () => {
+    await save(converted(), page.rev);
+    const device = await open();
+    type(device, 0, 'WHOLE ');
+    expect((await apply(device)).status).toBe(204);
+    expect(lines((await read()).data)).toEqual(['WHOLE Before', '📄 Roses', 'After']);
+
+    device.getArray('blocks').delete(0, 3);
+    expect((await apply(device)).status).toBe(204);
+    for (const text of ['First', 'Second']) {
+      const next = await open(), known = Y.encodeStateVector(next);
+      const block = new Y.Map<unknown>([['id', text], ['type', 'paragraph'], ['text', new Y.Text(text)]]);
+      next.getArray('blocks').insert(0, [block]);
+      expect((await apply(next, known)).status).toBe(204);
+    }
+    expect(lines((await read()).data)).toEqual(['Second', 'First']);
+  });
+
   it('takes a write without a document of its own: an agent, or an import', async () => {
     const fresh = converted();
     await save(fresh, page.rev);
@@ -169,7 +203,10 @@ it('a 4.6.3 device that stores first keeps its page, and the new conversion is r
   expect((await save(old, page.rev)).status).toBe(200);
   Y.applyUpdate(fresh, Y.encodeStateAsUpdate(old, Y.encodeStateVector(convertedBy463())));
   expect((await save(fresh, page.rev)).status).toBe(409);
+  expect((await apply(fresh)).status).toBe(409);
+  expect((await apply(converted())).status).toBe(409);
   type(old, 0, 'MORE ');
+  expect((await apply(old)).status).toBe(204);
   expect((await save(old, (await read()).rev)).status).toBe(200);
   expect(lines((await read()).data)).toEqual(['MORE Before', '📄 Roses', 'OLD After']);
 });
