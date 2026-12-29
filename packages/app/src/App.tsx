@@ -27,6 +27,7 @@ import type {BookFolderFile, DataClient, ServerInfo} from '@book.dev/sdk';
 
 import {createDesktopClient, DEV_SERVER_URL} from './data/client';
 import {tauriStreamFetch} from './data/ipc';
+import {latestClient} from './data/latestClient';
 import {createTauriKeyStore, createLocalStorageKeyStore, createTauriAccountStore} from './data/keychain';
 import {readyToQuit} from './data/quit';
 import {createDesktopUpdates} from './data/updates';
@@ -131,6 +132,7 @@ const platform: PlatformCapabilities = {
     // token. The local UI keeps using IPC, so there's no client switch — only the
     // LAN listener toggles.
     publish: (enabled: boolean) => invoke<ServerInfo>('publish_server', {enabled}),
+    lanNeedsOwner: () => invoke<boolean | null>('lan_needs_owner'),
     // Bind (or unbind) the loopback TCP listener (127.0.0.1:4319) for an
     // out-of-process local MCP/agent connector (STAB-5). Flipped with the agent-API
     // toggle so the connector's default endpoint points at THIS library's server.
@@ -244,26 +246,15 @@ function App() {
   // the nav providers fresh against the swapped client.
   const [conn, setConn] = useState<{client: DataClient | null; connKey: string}>({client: null, connKey: 'local'});
   useEffect(() => {
-    let cancelled = false;
-    let current: DataClient | null = null;
-    const build = (): void => {
-      void createDesktopClient().then((c) => {
-        if (cancelled) {
-          c.dispose?.();
-          return;
-        }
-        current?.dispose?.();
-        current = c;
-        setConn({client: c, connKey: getServerUrlOverride() ?? 'local'});
-      });
-    };
-    build();
+    const clients = latestClient(createDesktopClient, (client) => {
+      setConn({client, connKey: getServerUrlOverride() ?? 'local'});
+    });
+    clients.build();
     // Re-point in place when the library switcher changes the server override.
-    const unsub = onServerOverrideChange(build);
+    const unsub = onServerOverrideChange(clients.build);
     return () => {
-      cancelled = true;
       unsub();
-      current?.dispose?.();
+      clients.stop();
     };
   }, []);
   const {client, connKey} = conn;

@@ -713,16 +713,6 @@ mod chunk_codec_tests {
     /// round-trips EVERY byte value — including non-UTF-8 bytes a raw `Vec<u8>`
     /// would have survived — so the swap stays byte-exact.
     #[test]
-    fn library_owner_is_known_only_from_a_clear_answer() {
-        assert_eq!(super::parse_has_owner(200, r#"{"claimed":true}"#), Some(true));
-        assert_eq!(super::parse_has_owner(200, r#"{"claimed":false}"#), Some(false));
-        assert_eq!(super::parse_has_owner(200, r#"{"guestAccess":"write"}"#), None);
-        assert_eq!(super::parse_has_owner(200, r#"{"claimed":"yes"}"#), None);
-        assert_eq!(super::parse_has_owner(200, "not json"), None);
-        assert_eq!(super::parse_has_owner(503, r#"{"claimed":true}"#), None);
-    }
-
-    #[test]
     fn base64_chunk_roundtrip_is_byte_exact() {
         let original: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
         let encoded = base64::engine::general_purpose::STANDARD.encode(&original);
@@ -743,5 +733,15 @@ mod chunk_codec_tests {
             base64::engine::general_purpose::STANDARD.decode(enc).unwrap(),
             b"OpenBook \x00\xff"
         );
+    }
+
+    #[test]
+    fn library_owner_is_known_only_from_a_clear_answer() {
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":true}"#), Some(true));
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":false}"#), Some(false));
+        assert_eq!(super::parse_has_owner(200, r#"{"guestAccess":"write"}"#), None);
+        assert_eq!(super::parse_has_owner(200, r#"{"claimed":"yes"}"#), None);
+        assert_eq!(super::parse_has_owner(200, "not json"), None);
+        assert_eq!(super::parse_has_owner(503, r#"{"claimed":true}"#), None);
     }
 }

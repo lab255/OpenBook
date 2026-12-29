@@ -32,6 +32,7 @@ mod sidecar_supervision;
 mod terminate;
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::io::Read;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,8 @@ struct HostConfig {
 struct AppState {
     /// The running sidecar process (always present in release; None in dev).
     child: Mutex<Option<ManagedSidecar>>,
+    /// Held for the whole of a deliberate restart (see `respawn`).
+    restarting: Mutex<()>,
     /// Bounded-retry policy + generation gate. A deliberate stop advances the
     /// generation before signalling the child, so its Terminated event is stale.
     supervision: Mutex<SidecarSupervisor>,
@@ -124,8 +127,6 @@ struct ServerInfo {
     address: Option<String>,
     managed: bool,
     published: bool,
-    /// The library needs an owner before it can be published. `None` = unknown.
-    lan_needs_owner: Option<bool>,
     lan_address: Option<String>,
     book_dir: Option<String>,
     /// Whether the loopback TCP listener for a local MCP/agent connector is on (STAB-5).
@@ -187,10 +188,10 @@ async fn library_has_owner(state: &AppState) -> Option<bool> {
     tokio::time::timeout(OWNER_CHECK_TIMEOUT, check).await.ok()?.ok()?
 }
 
-/// Turning network access on needs a library that is known to have an owner;
-/// turning it off is always allowed.
-fn may_set_published(enabled: bool, has_owner: Option<bool>) -> bool {
-    !enabled || has_owner == Some(true)
+/// Turning network access on needs a library that is known to have an owner. Turning
+/// it off is always allowed, and never waits for the check.
+async fn may_set_published(enabled: bool, has_owner: impl Future<Output = Option<bool>>) -> bool {
+    !enabled || has_owner.await == Some(true)
 }
 
 /// Whether this exit is the server refusing network access for want of an owner.
@@ -206,7 +207,7 @@ fn reset_published_for_launch(cfg: &mut HostConfig) -> bool {
     std::mem::take(&mut cfg.published)
 }
 
-fn build_info(state: &AppState, has_owner: Option<bool>) -> ServerInfo {
+fn build_info(state: &AppState) -> ServerInfo {
     // Snapshot the config and release its lock before taking any other, so this
     // never holds `config` while waiting on `child` (publish/respawn hold `child`
     // and would otherwise deadlock against it).
@@ -227,7 +228,6 @@ fn build_info(state: &AppState, has_owner: Option<bool>) -> ServerInfo {
         address: None,
         managed: state.managed,
         published,
-        lan_needs_owner: has_owner.map(|owned| !owned),
         lan_address,
         book_dir: Some(book_dir),
         agent_local_tcp,
@@ -379,7 +379,14 @@ fn spawn_sidecar(
 /// The generation advances before the old child is signalled, so its termination
 /// cannot enter the crash retry loop. The socket is rebound, so the host bridge
 /// and IPC requests reconnect across the brief gap.
+///
+/// One at a time: commands run on different threads, and a second restart must not start
+/// a server while the first is still stopping the old one.
 fn respawn(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let _restarting = state
+        .restarting
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let generation = {
         let mut supervisor = state
             .supervision
@@ -601,7 +608,7 @@ fn handle_sidecar_terminated(
 /// The server won't bind the network for a library without an owner. Retrying the
 /// same start would only be refused again and leave the library closed, so turn
 /// network access off, remember that, and start normally. The settings screen says
-/// why (`ServerInfo::lan_needs_owner`). Returns whether it took over this exit.
+/// why (`lan_needs_owner`). Returns whether it took over this exit.
 fn turn_off_refused_publish(
     app: &AppHandle,
     state: &AppState,
@@ -788,9 +795,16 @@ fn emit_sidecar_state(app: &AppHandle, payload: SidecarStatePayload) {
 }
 
 #[tauri::command]
-async fn server_info(state: State<'_, AppState>) -> Result<ServerInfo, String> {
-    let has_owner = library_has_owner(&state).await;
-    Ok(build_info(&state, has_owner))
+fn server_info(state: State<AppState>) -> ServerInfo {
+    build_info(&state)
+}
+
+/// Whether the library needs an owner before network access can be turned on. `None` =
+/// unknown. It asks the server, which can take a moment, so only the screen that shows
+/// the switch calls it; `server_info`, which every window waits for, never does.
+#[tauri::command]
+async fn lan_needs_owner(state: State<'_, AppState>) -> Result<Option<bool>, String> {
+    Ok(library_has_owner(&state).await.map(|owned| !owned))
 }
 
 /// Query the same stable payload emitted through the `sidecar-state` event.
@@ -822,9 +836,8 @@ fn restart_sidecar(app: AppHandle, state: State<AppState>) -> Result<SidecarStat
 /// is: the server would refuse that start, so ask before restarting anything.
 #[tauri::command]
 async fn publish_server(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<ServerInfo, String> {
-    let has_owner = library_has_owner(&state).await;
-    if !state.managed || !may_set_published(enabled, has_owner) {
-        return Ok(build_info(&state, has_owner));
+    if !state.managed || !may_set_published(enabled, library_has_owner(&state)).await {
+        return Ok(build_info(&state));
     }
     {
         let mut cfg = state.config.lock().unwrap();
@@ -832,7 +845,7 @@ async fn publish_server(app: AppHandle, state: State<'_, AppState>, enabled: boo
         save_config(&state.config_path, &cfg);
     }
     respawn(&app, &state)?;
-    Ok(build_info(&state, has_owner))
+    Ok(build_info(&state))
 }
 
 /// Bind (or unbind) the loopback TCP listener (`127.0.0.1:4319`) for an
@@ -844,18 +857,18 @@ async fn publish_server(app: AppHandle, state: State<'_, AppState>, enabled: boo
 #[tauri::command]
 fn set_agent_local_tcp(app: AppHandle, state: State<AppState>, enabled: bool) -> Result<ServerInfo, String> {
     if !state.managed {
-        return Ok(build_info(&state, None));
+        return Ok(build_info(&state));
     }
     {
         let mut cfg = state.config.lock().unwrap();
         if cfg.agent_local_tcp == enabled {
-            return Ok(build_info(&state, None)); // no change — don't churn the sidecar
+            return Ok(build_info(&state)); // no change — don't churn the sidecar
         }
         cfg.agent_local_tcp = enabled;
         save_config(&state.config_path, &cfg);
     }
     respawn(&app, &state)?;
-    Ok(build_info(&state, None))
+    Ok(build_info(&state))
 }
 
 /// Open a native folder picker for the book-mirror directory. Persists the choice
@@ -879,7 +892,7 @@ async fn choose_book_dir(app: AppHandle, state: State<'_, AppState>) -> Result<S
             }
         }
     }
-    Ok(build_info(&state, None))
+    Ok(build_info(&state))
 }
 
 /// Reveal the book-mirror folder in the OS file manager (Finder/Explorer).
@@ -1254,6 +1267,7 @@ fn main() {
 
             app.manage(AppState {
                 child: Mutex::new(None),
+                restarting: Mutex::new(()),
                 supervision: Mutex::new(SidecarSupervisor::new(managed)),
                 data_dir: data_dir.clone(),
                 socket_path: socket_path.clone(),
@@ -1300,6 +1314,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             server_info,
+            lan_needs_owner,
             sidecar_state,
             restart_sidecar,
             restart_app,
@@ -1851,19 +1866,19 @@ mod publish_owner_tests {
         may_set_published, refused_for_no_owner, reset_published_for_launch, HostConfig,
         EXIT_NEEDS_OWNER,
     };
+    use tauri::async_runtime::block_on;
 
     #[test]
     fn network_access_turns_on_only_for_a_library_known_to_have_an_owner() {
-        assert!(may_set_published(true, Some(true)));
-        assert!(!may_set_published(true, Some(false)));
-        assert!(!may_set_published(true, None));
+        let may_turn_on = |has_owner| block_on(may_set_published(true, async move { has_owner }));
+        assert!(may_turn_on(Some(true)));
+        assert!(!may_turn_on(Some(false)));
+        assert!(!may_turn_on(None));
     }
 
     #[test]
-    fn network_access_can_always_be_turned_off() {
-        for has_owner in [Some(true), Some(false), None] {
-            assert!(may_set_published(false, has_owner));
-        }
+    fn network_access_can_always_be_turned_off_without_asking() {
+        assert!(block_on(may_set_published(false, async { panic!("asked about the owner") })));
     }
 
     #[test]

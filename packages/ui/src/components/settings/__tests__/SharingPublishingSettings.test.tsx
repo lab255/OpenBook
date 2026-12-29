@@ -105,25 +105,34 @@ describe('Local network access', () => {
   const CHECK_FAILED = /Couldn’t check whether this library has an owner/;
   const toggle = () => screen.findByRole<HTMLButtonElement>('button', {name: 'Turn on local network access'});
 
-  const renderScreen = (current: ServerInfo, afterPublish: ServerInfo = current) => {
-    const controls = {info: vi.fn(async () => current), publish: vi.fn(async () => afterPublish)};
+  /** `needsOwner` is the host's answer about the owner; an error stands for no answer. */
+  const renderScreen = (current: ServerInfo, needsOwner: boolean | null | Error, afterPublish: ServerInfo = current) => {
+    const controls = {
+      info: vi.fn(async () => current),
+      publish: vi.fn(async () => afterPublish),
+      lanNeedsOwner: vi.fn(async (): Promise<boolean | null> => {
+        if (needsOwner instanceof Error) throw needsOwner;
+        return needsOwner;
+      }),
+    };
     h.capabilities = {serverControls: controls};
     h.forwarding = {supported: false, status: 'idle'};
     return {controls, ...render(<SharingPublishingSettings />)};
   };
 
   it('can’t be turned on for a library without an owner, and says why', async () => {
-    const {controls} = renderScreen(info({lanNeedsOwner: true}));
+    const {controls} = renderScreen(info({}), true);
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
     expect((await toggle()).disabled).toBe(true);
-    expect(screen.getByText(NEEDS_OWNER)).toBeTruthy();
     fireEvent.click(await toggle());
     expect(controls.publish).not.toHaveBeenCalled();
   });
 
   it('turns on for a library with an owner and shows its address', async () => {
     const {controls} = renderScreen(
-      info({lanNeedsOwner: false}),
-      info({lanNeedsOwner: false, published: true, lanAddress: 'http://192.0.2.7:4319'}),
+      info({}),
+      false,
+      info({published: true, lanAddress: 'http://192.0.2.7:4319'}),
     );
     expect(screen.queryByText(NEEDS_OWNER)).toBeNull();
     fireEvent.click(await toggle());
@@ -133,7 +142,7 @@ describe('Local network access', () => {
   });
 
   it('can always be turned off', async () => {
-    const {controls} = renderScreen(info({published: true, lanNeedsOwner: true}), info({lanNeedsOwner: true}));
+    const {controls} = renderScreen(info({published: true}), true, info({}));
     expect((await toggle()).disabled).toBe(false);
     fireEvent.click(await toggle());
     expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
@@ -141,26 +150,36 @@ describe('Local network access', () => {
     expect(screen.queryByText(CHECK_FAILED)).toBeNull();
   });
 
-  it('stays off and says so when the owner can’t be checked', async () => {
-    renderScreen(info({lanNeedsOwner: null}));
+  it.each([[null], [new Error('no answer')]])('stays off and says so when the owner can’t be checked (%s)', async (answer) => {
+    renderScreen(info({}), answer);
     fireEvent.click(await toggle());
     expect(await screen.findByText(CHECK_FAILED)).toBeTruthy();
     expect((await toggle()).dataset.checked).toBe('false');
   });
 
   it('shows the reason, without an error, when the owner turns out to be missing', async () => {
-    renderScreen(info({}), info({lanNeedsOwner: true}));
+    const {controls} = renderScreen(info({}), null);
+    await toggle();
+    controls.lanNeedsOwner.mockResolvedValue(true);
     fireEvent.click(await toggle());
     expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
     expect(screen.queryByText(CHECK_FAILED)).toBeNull();
   });
 
   it('lifts the guard once publishing to the web has given the library an owner', async () => {
-    const {controls, rerender} = renderScreen(info({lanNeedsOwner: true}));
-    expect((await toggle()).disabled).toBe(true);
-    controls.info.mockResolvedValue(info({lanNeedsOwner: false}));
+    const {controls, rerender} = renderScreen(info({}), true);
+    expect(await screen.findByText(NEEDS_OWNER)).toBeTruthy();
+    controls.lanNeedsOwner.mockResolvedValue(false);
     h.forwarding = {...h.forwarding, status: 'online'};
     rerender(<SharingPublishingSettings />);
     await waitFor(async () => expect((await toggle()).disabled).toBe(false));
+  });
+
+  it('shows the switch without waiting for the answer about the owner', async () => {
+    const {controls} = renderScreen(info({}), null);
+    cleanup();
+    controls.lanNeedsOwner.mockReturnValue(new Promise(() => undefined));
+    render(<SharingPublishingSettings />);
+    expect((await toggle()).disabled).toBe(false);
   });
 });
