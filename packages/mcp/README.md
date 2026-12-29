@@ -9,7 +9,7 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 | Tool | What it does |
 | --- | --- |
 | `list_pages` | List workspace pages (id + title), most recently updated first. |
-| `read_page` | Read one page's title, properties and text. A long page comes in parts of up to 20,000 characters (`maxChars` changes that, up to 50,000). The last line then says how much there is and which `offset` continues it, so nothing is left out unsaid. |
+| `read_page` | Read one page's title, properties and text. A long page comes in parts of up to 20,000 characters (`maxChars` changes that, up to 50,000). The last line then says how much there is and which `offset` and `revision` continue it, so nothing is left out unsaid. If the page was changed in between, the answer says so instead of giving a part that doesn't fit. |
 | `search_notes` | Ranked search with snippets over every page's content. |
 | `create_page` | Create a page from a title and plain-text body. |
 | `set_page_appearance` | Set validated icon, cover, theme, and full-width page appearance. |

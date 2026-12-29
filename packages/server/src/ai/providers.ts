@@ -114,6 +114,8 @@ export interface AiEngine {
    * probes the endpoint's capabilities; never throws.
    */
   supportsTools?(signal?: AbortSignal): Promise<boolean>;
+  /** How many tokens fit into the model at once, instructions and answer included. Undefined when it isn't known. */
+  readonly contextTokens?: number;
   /** Undefined when the engine cannot embed. */
   embed?(texts: string[], signal?: AbortSignal): Promise<number[][]>;
   dispose(): Promise<void>;
@@ -536,6 +538,8 @@ interface LlamaModules {
 
 export class LlamaEngine implements AiEngine {
   readonly kind = 'llama';
+  /** Known from the first answer on. */
+  contextTokens?: number;
   private model: unknown | null = null;
   private llama: unknown | null = null;
   private modules: LlamaModules | null = null;
@@ -580,8 +584,9 @@ export class LlamaEngine implements AiEngine {
   async generate(prompt: string, opts: GenerateOptions): Promise<string> {
     await this.ensureReady(opts.signal);
     opts.signal?.throwIfAborted();
-    const model = this.model as {createContext: () => Promise<{getSequence: () => unknown; dispose: () => Promise<void>}>};
+    const model = this.model as {createContext: () => Promise<{getSequence: () => unknown; contextSize?: number; dispose: () => Promise<void>}>};
     const context = await model.createContext();
+    this.contextTokens = context.contextSize; // what the memory allows, which can be less than the model can do
     try {
       opts.signal?.throwIfAborted();
       const session = new this.modules!.LlamaChatSession({

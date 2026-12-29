@@ -61,6 +61,9 @@ import {
   TEXT_BLOCK_TYPES,
   textPart,
   textPartNote,
+  continueReading,
+  hasMovedOn,
+  PAGE_CHANGED,
   textSnapshot,
   unknownBlockTypeMessage,
   updateDatabaseTool,
@@ -840,20 +843,22 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     'read_page',
     {
       title: 'Read a page',
-      description: `Read the text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; when there is more, the last line says how much and which offset to continue with.`,
+      description: `Read the text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; when there is more, the last line says how much, and which offset and revision to continue with.`,
       inputSchema: {
         pageId: z.string().describe('The page id (from list_pages or search_notes).'),
         offset: z.number().int().min(0).optional().describe('Where to start, in characters. Pass the offset the previous part ended with. Default 0.'),
+        revision: z.number().int().min(0).optional().describe('The revision the previous part named. If the page has changed since, you are told so instead of getting a part that doesn\'t fit.'),
         maxChars: z.number().int().min(100).max(READ_PAGE_MAX_CHARS).optional().describe(`The most characters to return at once (default ${READ_PAGE_CHARS}).`),
       },
     },
-    async ({pageId, offset = 0, maxChars = READ_PAGE_CHARS}) => {
+    async ({pageId, offset = 0, revision, maxChars = READ_PAGE_CHARS}) => {
       const page = await client.getPage(pageId);
       if (!page) return failure('Page not found.');
+      if (hasMovedOn(page.rev, revision)) return failure(PAGE_CHANGED);
       const full = snapshotText(page.data);
       if (offset > 0 && offset >= full.length) return failure(`There is nothing at offset ${offset}: this page has ${full.length} characters.`);
       const part = textPart(full, offset, maxChars);
-      const note = textPartNote(part, `read_page and offset ${part.end}`);
+      const note = textPartNote(part, continueReading(part.end, page.rev));
       return text([
         `Title: ${page.name ?? 'Untitled'}`,
         ...(offset === 0 ? [`Properties: ${JSON.stringify(page.properties ?? {})}`] : []),

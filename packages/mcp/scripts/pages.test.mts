@@ -62,6 +62,10 @@ async function main(): Promise<void> {
   }
   check('the parts of a long page add up to the whole text', parts > 1 && whole === lines.join('\n'));
   check('read_page honours a smaller part size', resultText(await readLong({maxChars: 1000})).length < 1500);
+  const revision = Number(/revision (\d+)/.exec(resultText(await readLong({})))?.[1]);
+  check('read_page names the revision and goes on with it', Number.isInteger(revision) && (await readLong({offset: 20_000, revision})).isError !== true);
+  const old = await readLong({offset: 20_000, revision: revision - 1});
+  check('read_page says when the page changed between two parts', old.isError === true && /Start again with offset 0/.test(resultText(old)));
   check('read_page refuses an offset past the end', (await readLong({offset: 10_000_000})).isError === true);
 
   const moved = await connection.client.callTool({name: 'move_page', arguments: {pageId: child.id, parentId: parent.id, position: {index: 0}}});

@@ -30,6 +30,9 @@ import {
   shortId,
   textPart,
   textPartNote,
+  continueReading,
+  hasMovedOn,
+  PAGE_CHANGED,
   tableOrderContractKey,
   tableOrderContractRefusal,
   textSnapshot,
@@ -55,6 +58,7 @@ import {
 import type {PageStore} from '../store';
 import {ASKS_FIRST, fingerprint, groupChanges, type PendingApproval, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
+import {fitResults, resultBudget} from './resultBudget';
 import {RESULT_CLIP, type ExternalAgentTool} from './mcpClients';
 import type {AiEngine, NativeTool, NativeToolCall, TokenUsage} from './providers';
 import type {AiService} from './service';
@@ -239,6 +243,9 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}
 const RESULT_CHARS = 1500;
 /** How much of a page read_page returns at once. Small, for local models. */
 const READ_PAGE_CHARS = 3000;
+
+/** The end of the transcript on the last step. */
+const LAST_STEP = 'You have no steps left. Do not call a tool. Answer the user now with what you have, and say what is missing.';
 
 /** A tool result for the model. It is told when it gets only the start. */
 const resultForModel = (s: string, n = RESULT_CHARS): string => {
@@ -521,18 +528,19 @@ export class AgentRunner {
       },
       {
         name: 'read_page',
-        description: `Read the plain text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; the last line then says which offset to continue with. For block ids/types/props to edit, use inspect_page_structure instead.`,
-        args: '{"pageId": string, "offset"?: number}',
-        schema: obj({pageId: str('The page id.'), offset: {type: 'integer', minimum: 0, description: 'Where to start, in characters (default 0).'}}, ['pageId']),
+        description: `Read the plain text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; the last line then says which offset and revision to continue with. For block ids/types/props to edit, use inspect_page_structure instead.`,
+        args: '{"pageId": string, "offset"?: number, "revision"?: number}',
+        schema: obj({pageId: str('The page id.'), offset: {type: 'integer', minimum: 0, description: 'Where to start, in characters (default 0).'}, revision: {type: 'integer', minimum: 0, description: 'The revision the previous part named.'}}, ['pageId']),
         resultLimit: READ_PAGE_CHARS + 1000,
         run: async (args) => {
           const page = await this.readablePage(String(args.pageId ?? ''));
           if (!page) return 'Page not found.';
+          if (hasMovedOn(page.rev, args.revision === undefined ? undefined : Number(args.revision))) return PAGE_CHANGED;
           const full = snapshotText(page.data);
           const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
           if (offset > 0 && offset >= full.length) return `There is nothing at offset ${offset}: this page has ${full.length} characters.`;
           const part = textPart(full, offset, READ_PAGE_CHARS);
-          const note = textPartNote(part, `read_page and offset ${part.end}`);
+          const note = textPartNote(part, continueReading(part.end, page.rev));
           return `Title: ${page.name ?? 'Untitled'}\n\n${part.text || '(empty page)'}${note ? `\n\n${note}` : ''}`;
         },
       },
@@ -1987,6 +1995,8 @@ export class AgentRunner {
     try {
       for (let step = 0; step < maxSteps; step += 1) {
         if (signal?.aborted) return;
+        // The last step is for answering. Otherwise a run that only reads ends without a word.
+        const last = step === maxSteps - 1;
         const calls: NativeToolCall[] = [];
         // When streaming, route tokens live: answer text → `token` events,
         // reasoning (think tags / scratchpad) → `reasoning` events. The splitter
@@ -2002,14 +2012,15 @@ export class AgentRunner {
           )
           : null;
         let turnUsage: TokenUsage | undefined;
+        const system = this.systemPrompt(useNative);
         const genOpts = {
           signal,
-          system: this.systemPrompt(useNative),
+          system,
           maxTokens,
           temperature,
           thinkingBudget,
           effort: this.options.effort,
-          ...(useNative ? {tools: this.nativeTools(), onToolCalls: (c: NativeToolCall[]) => calls.push(...c)} : {}),
+          ...(useNative && !last ? {tools: this.nativeTools(), onToolCalls: (c: NativeToolCall[]) => calls.push(...c)} : {}),
           onToken: splitter ? (token: string) => splitter.push(token) : () => undefined,
           onUsage: (u: TokenUsage) => {
             turnUsage = u;
@@ -2017,7 +2028,8 @@ export class AgentRunner {
         };
         let raw: string;
         try {
-          raw = await engine.generate(this.transcript(messages, toolTrace), genOpts);
+          const budget = resultBudget(engine, maxTokens, [system, this.transcript(messages, toolTrace.filter((line) => line.startsWith('Assistant: ')))]);
+          raw = await engine.generate(this.transcript(messages, [...fitResults(toolTrace, budget), ...(last ? [LAST_STEP] : [])]), genOpts);
         } finally {
           // Providers may throw on abort or return a partial result.
           logTurnUsage(turnUsage);
@@ -2059,6 +2071,7 @@ export class AgentRunner {
           await finish(String(action.final));
           return;
         }
+        if (last) break;
         const args = action.args ?? {};
         const result = await runTool(String(action.tool), args);
         toolTrace.push(`Assistant: ${JSON.stringify({tool: action.tool, args})}`);

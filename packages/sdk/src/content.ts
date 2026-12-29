@@ -120,6 +120,17 @@ export function textPart(full: string, offset: number, limit: number): TextPart 
   return {text: full.slice(start, end), start, end, total};
 }
 
+/** What to pass to read_page for the next part. The revision is missing with a server that doesn't tell. */
+export const continueReading = (offset: number, revision?: number): string =>
+  (revision === undefined ? `read_page and offset ${offset}` : `read_page, offset ${offset} and revision ${revision}`);
+
+/** Whether a page is no longer the one an earlier part came from. False when either side doesn't say. */
+export const hasMovedOn = (current: number | undefined, expected: number | undefined): boolean =>
+  current !== undefined && expected !== undefined && current !== expected;
+
+/** What read_page answers then. A part cut from the new text could repeat or skip some of it. */
+export const PAGE_CHANGED = 'This page was changed since the last part you read, so the parts no longer fit together. Start again with offset 0 and no revision.';
+
 /** Says which part of a text this is and how to get the next one; empty for a whole text. */
 export function textPartNote({start, end, total}: TextPart, continueWith: string): string {
   if (start === 0 && end === total) return '';
