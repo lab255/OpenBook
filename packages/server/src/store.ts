@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -252,6 +252,8 @@ export const PAGE_VERSION_COALESCE_SECONDS = 45;
 export const PAGE_VERSION_KEEP = 50;
 export const PAGE_VERSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 export const PAGE_VERSION_KEEP_MIN = 3;
+/** Leaves out a version kept for text that its page doesn't show ({@link PageStore.prunePageVersions}). */
+const HIDE_KEPT = 'AND (protected_until IS NULL OR protected_until < \'infinity\')';
 
 /**
  * How {@link PageStore.upsertPage} snapshots the state it replaces (PVH-1):
@@ -2877,6 +2879,10 @@ export class PageStore {
       ? (!healedBinary && !patchReplacement && (input.replace === true || replacement && input.expectedRev !== undefined) ? 2 : 1) : 0;
     if (immutableRestore) captureMode='force';
     else captureMode=protectedBoundary?'boundary':'coalesced';
+    // Older text that nobody was shown: this version is about to be the only place that has it.
+    const keepsOlderText = !!priorData && losesOlderText(priorData, content) === true && !(await tx.query(
+      'SELECT 1 FROM page_versions WHERE page_id=$1 AND protected_until=\'infinity\' LIMIT 1', [id])).length;
+    if (keepsOlderText) captureMode='force';
     if(protectedBoundary){
       // Preserve the immutable first slot. A lower-class automatic capture may
       // not replace the deliberate latest slot. A new id makes previews stable.
@@ -2895,9 +2901,9 @@ export class PageStore {
     await tx.query(`INSERT INTO page_versions
       (id,page_id,data,author_subject,author_issuer,author_name,protected_until,created_at,capture_class)
       SELECT $1,p.id,p.data,$4,$5,$6,
-        ${protectedBoundary?`now()+interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'`:'NULL'},
+        ${keepsOlderText?'\'infinity\'':protectedBoundary?`now()+interval '${PAGE_VERSION_COALESCE_SECONDS} seconds'`:'NULL'},
         ${protectedBoundary?'GREATEST(now(),(SELECT max(created_at)+interval \'1 microsecond\' FROM page_versions WHERE page_id=p.id))':'now()'},
-        ${captureClass}
+        ${keepsOlderText && captureClass<3 ? 0 : captureClass}
       FROM pages p WHERE p.id=$3 AND p.data IS DISTINCT FROM $2::jsonb ${coalesceClause}`,captureParams);
     const rows = await tx.query<PageRow>(
       // A new page is appended to the bottom of its sibling group (one past the
@@ -4682,23 +4688,24 @@ export class PageStore {
   }
 
   /** List a page's captured versions, newest first (metadata only — no snapshot
-   *  payload, so a history list stays cheap). */
-  async listPageVersions(pageId: string, limit = 100): Promise<PageVersionMeta[]> {
+   *  payload, so a history list stays cheap). `editor: false` is for a reader who can't
+   *  edit the page: a version kept for text that the page doesn't show is left out. */
+  async listPageVersions(pageId: string, limit = 100, editor = true): Promise<PageVersionMeta[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = await this.db.query<PageVersionRow>(
       `SELECT id, page_id, author_subject, author_issuer, author_name, created_at
-       FROM page_versions WHERE page_id = $1 ORDER BY created_at DESC LIMIT $2`,
+       FROM page_versions WHERE page_id = $1 ${editor ? '' : HIDE_KEPT} ORDER BY created_at DESC LIMIT $2`,
       [pageId, cap],
     );
     return rows.map(pageVersionMetaFromRow);
   }
 
   /** Read one captured version WITH its snapshot payload (the state to roll back
-   *  to), or `null` when it doesn't exist / isn't that page's. */
-  async getPageVersion(pageId: string, versionId: string): Promise<StoredPageVersion | null> {
+   *  to), or `null` when it doesn't exist / isn't that page's. `editor` as in the list. */
+  async getPageVersion(pageId: string, versionId: string, editor = true): Promise<StoredPageVersion | null> {
     const rows = await this.db.query<PageVersionRow>(
       `SELECT id, page_id, data, author_subject, author_issuer, author_name, created_at
-       FROM page_versions WHERE id = $1 AND page_id = $2`,
+       FROM page_versions WHERE id = $1 AND page_id = $2 ${editor ? '' : HIDE_KEPT}`,
       [versionId, pageId],
     );
     return rows.length > 0 ? pageVersionFromRow(rows[0]) : null;
@@ -4718,6 +4725,8 @@ export class PageStore {
    * A page inside both limits is untouched. `maxAgeMs <= 0` disables the age cut
    * (keep-N still applies); `keep <= 0` is treated as the floor. One set-based
    * DELETE over a `ROW_NUMBER()` window — no per-row loop. Returns rows pruned.
+   *
+   * A version kept for its older text ({@link losesOlderText}) is protected for good.
    */
   async prunePageVersions(
     keep = PAGE_VERSION_KEEP,
@@ -4726,39 +4735,70 @@ export class PageStore {
     const keepMin = PAGE_VERSION_KEEP_MIN;
     const keepN = Math.max(keepMin, Math.trunc(keep) > 0 ? Math.trunc(keep) : keepMin);
     const ageMs = maxAgeMs > 0 ? Math.trunc(maxAgeMs) : 0;
-    const rows = await this.db.query<{id: string}>(
-      // Prefer eviction only for surplus automatic captures superseded inside
-      // their own window. The newest capture of each window ranks ordinarily.
-      // Rank each page's versions newest-first, then delete those beyond the floor
-      // that also breach keep-N or (when enabled) max-age. The floor (`rn > $2`)
-      // guards the age branch so the newest few survive even if all are old; the
-      // keep-N branch (`rn > $1`) drops surplus recent rows regardless of age.
-      `DELETE FROM page_versions
-       WHERE (protected_until IS NULL OR protected_until <= now()) AND id IN (
-         SELECT id FROM (
-           SELECT id,
-                  created_at,
-                  ROW_NUMBER() OVER (PARTITION BY page_id ORDER BY
-                    CASE WHEN v.capture_class=1 AND v.protected_until<=now()
-                      AND EXISTS (
-                        SELECT 1 FROM page_versions newer
-                        WHERE newer.page_id=v.page_id AND newer.capture_class=1
-                          AND (newer.created_at,newer.id)>(v.created_at,v.id)
-                          AND newer.created_at<=v.protected_until
-                      ) THEN 1 ELSE 0 END, created_at DESC) AS rn
-           FROM page_versions v
-         ) ranked
-         WHERE rn > $2
-           AND (
-             rn > $1
-             OR ($3::bigint > 0
-                 AND created_at <= now() - ($3::bigint * interval '1 millisecond'))
-           )
-       )
-       RETURNING id`,
-      [keepN, keepMin, ageMs],
-    );
+    // Prefer eviction only for surplus automatic captures superseded inside
+    // their own window. The newest capture of each window ranks ordinarily.
+    // Rank each page's versions newest-first, then delete those beyond the floor
+    // that also breach keep-N or (when enabled) max-age. The floor (`rn > $2`)
+    // guards the age branch so the newest few survive even if all are old; the
+    // keep-N branch (`rn > $1`) drops surplus recent rows regardless of age.
+    const doomed = `(protected_until IS NULL OR protected_until <= now()) AND id IN (
+      SELECT id FROM (
+        SELECT id,
+               created_at,
+               ROW_NUMBER() OVER (PARTITION BY page_id ORDER BY
+                 CASE WHEN v.capture_class=1 AND v.protected_until<=now()
+                   AND EXISTS (
+                     SELECT 1 FROM page_versions newer
+                     WHERE newer.page_id=v.page_id AND newer.capture_class=1
+                       AND (newer.created_at,newer.id)>(v.created_at,v.id)
+                       AND newer.created_at<=v.protected_until
+                   ) THEN 1 ELSE 0 END, created_at DESC) AS rn
+        FROM page_versions v
+      ) ranked
+      WHERE rn > $2
+        AND (
+          rn > $1
+          OR ($3::bigint > 0
+              AND created_at <= now() - ($3::bigint * interval '1 millisecond'))
+        )
+    )`;
+    const limits = [keepN, keepMin, ageMs];
+    const spared = await this.protectOlderText(doomed, limits);
+    const rows = await this.db.query<{id: string}>(`DELETE FROM page_versions WHERE ${doomed} AND id <> ALL($4::uuid[]) RETURNING id`, [...limits, spared]);
     return rows.length;
+  }
+
+  /** Protects, among the versions about to go, each that alone holds older text nobody was
+   *  shown: the page lost it before its saves began to protect the version themselves.
+   *  Returns each version that can't be judged, because it or what replaced it can't be read. */
+  private async protectOlderText(doomed: string, limits: number[]): Promise<string[]> {
+    const candidates = await this.db.query<{id: string; page_id: string}>(
+      `SELECT id, page_id FROM page_versions WHERE ${doomed}
+         AND jsonb_path_exists(data, '$.editorjs.blocks[0]')
+         AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(data, '$.editorjs.blocks[*].id') old
+           JOIN jsonb_path_query(data, '$.blockdoc.blocks[*].id') own ON own = old)
+         AND NOT EXISTS (SELECT 1 FROM page_versions kept WHERE kept.page_id = page_versions.page_id AND kept.protected_until = 'infinity')
+       ORDER BY page_id, created_at DESC, id DESC`, limits);
+    const done = new Set<string>();
+    const unread: string[] = [];
+    for (const {id, page_id: pageId} of candidates) {
+      if (done.has(pageId)) continue;
+      // The version, then what replaced it: the next one, or the page as it is.
+      const [before, after] = await this.db.query<{data: PageSnapshot | string}>(
+        `SELECT data FROM (
+           SELECT data, 0 AS page, created_at, id FROM page_versions WHERE page_id = $1
+             AND (created_at, id) >= (SELECT created_at, id FROM page_versions WHERE id = $2)
+           UNION ALL SELECT data, 1, now(), id FROM pages WHERE id = $1
+         ) states ORDER BY page, created_at, id LIMIT 2`, [pageId, id]);
+      let loses: boolean | null = null;
+      try { loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data)); }
+      catch { /* not a page at all: this one can't be judged, and the others still are */ }
+      if (loses === null) unread.push(id);
+      if (!loses) continue;
+      await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [id]);
+      done.add(pageId);
+    }
+    return unread;
   }
 
   // ── Generic settings key/value ───────────────────────────────────────────────

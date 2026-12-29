@@ -1971,6 +1971,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // hidden), and one who can read but not write can't restore (403). The store's
   // `page_id`-scoped queries also mean a version id from another page never resolves
   // here — no cross-page leak even for a caller who could read both pages.
+  // A version kept for text that the page doesn't show is only for those who can edit the
+  // page, in the list and by id.
+  const canEditPage = async (c: Context<AppEnv>, id: string): Promise<boolean> =>
+    c.get('agentToken')?.scope !== 'read' && (await store.decidePageAccess(c.get('principal'), id)).decision.canWrite;
 
   // List a page's captured versions (metadata only — no snapshot payload), newest
   // first. `?limit=` caps the page (store clamps 1..1000; default 100). Read-gated.
@@ -1979,7 +1983,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', id);
     const limitRaw = c.req.query('limit');
     const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : undefined;
-    return c.json(await store.listPageVersions(id, limit));
+    return c.json(await store.listPageVersions(id, limit, await canEditPage(c, id)));
   });
 
   // Read one captured version WITH its snapshot payload (the state to roll back to).
@@ -1989,7 +1993,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/versions/:vid`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    const version = await store.getPageVersion(id, c.req.param('vid'));
+    const version = await store.getPageVersion(id, c.req.param('vid'), await canEditPage(c, id));
     return version ? c.json(version) : c.json({error: 'version not found'}, 404);
   });
 
