@@ -1,3 +1,15 @@
+## 4.6.2 (2026-12-29)
+
+### 🩹 Fixes
+
+- **app:** save your latest changes before quitting or restarting ([#545](https://github.com/lab255/OpenBook/pull/545))
+- **app:** keep your last change when you reload or close the tab ([#546](https://github.com/lab255/OpenBook/pull/546))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.6.1 (2026-12-28)
 
 ### 🩹 Fixes
