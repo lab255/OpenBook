@@ -929,7 +929,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (!__OB_SAFE_EXPORT_VIEWER__ && persona) {
           // Signed in while nobody could say who this is: the same key says it now.
           const row = indexRef.current.find((candidate) => !candidate.subject && tokensRef.current.get(candidate.id) === tok);
-          if (row) patchRow(row.id, {email: persona.email, subject: persona.subject, name: persona.email ?? persona.name ?? row.name});
+          if (row) patchRow(row.id, {email: persona.email, personName: givenName(persona), subject: persona.subject, name: persona.email ?? persona.name ?? row.name});
         }
         return persona;
       } catch (err) {
@@ -1179,16 +1179,16 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // verified identity never lingers for a round-trip, and never survives a
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
       const wasActive = activeIdRef.current === id;
-      if (wasActive && !arriving.current) {
-        clearIdentity();
-      } else if (wasActive && identityOf.current !== arriving.current) {
-        // A new sign-in is about to take over but has no identity yet. Only this
-        // account's goes; the timer may already be the new one's.
-        setIdentityToken(null);
-        identityExpiryRef.current = null;
-      }
       leavingRef.current.add(id);
       try {
+        if (wasActive && !arriving.current) {
+          clearIdentity();
+        } else if (wasActive && identityOf.current !== arriving.current) {
+          // A new sign-in is about to take over but has no identity yet. Only this
+          // account's goes; the timer may already be the new one's.
+          setIdentityToken(null);
+          identityExpiryRef.current = null;
+        }
         const cached = tokensRef.current.get(id);
         tokensRef.current.delete(id); // from here on no answer to it counts
         // Without its key, as in a locked keychain, the account can still be removed.
@@ -1220,13 +1220,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       let rest = indexRef.current;
       for (let next = accountAfter(rest, id); next; next = accountAfter(rest, id)) {
         const candidate = next.id;
-        const tok = tokensRef.current.get(candidate) ?? (await secretStoreRef.current.get(candidate));
+        const tok = tokensRef.current.get(candidate) ?? (await secretStoreRef.current.get(candidate).catch(() => undefined));
         if (activeIdRef.current !== id || arriving.current) return;
         if (tok) {
           await activateRef.current(candidate, tok);
           return;
         }
-        refuse(candidate);
+        if (tok !== undefined) refuse(candidate); // a locked keychain doesn't say that it's gone
         rest = rest.filter((r) => r.id !== candidate);
       }
       // Nothing left to fall back to (identity already cleared above).
