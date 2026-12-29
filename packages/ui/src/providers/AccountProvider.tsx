@@ -124,6 +124,9 @@ interface AccountContextValue {
   addAccount: () => void;
   /** Forget account `id` locally (token + metadata). Switches active away from it. */
   removeAccount: (id: string) => void;
+  /** The key of a signed-in account, in use or not. The web address needs its own
+   *  account's key while another is in use. Null when there is none here. */
+  keyOf?: (id: string) => Promise<string | null>;
   /** Re-mint the active identity JWS now (e.g. after forwarding on/off changes the
    *  required audience, OB-202). Resolves to the audience the issuer scoped the new
    *  token to, or null when unscoped / nothing minted / disconnected. */
@@ -1564,6 +1567,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     void forgetRef.current(id);
   }, []);
 
+  const keyOf = useCallback(async (id: string): Promise<string | null> => {
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    if (!row || row.identityOnly || row.needsSignIn) return null;
+    return tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id)) ?? null;
+  }, []);
+
   const exposedAccounts = useMemo<ConnectedAccount[]>(
     () =>
       accounts.map((r) => ({
@@ -1612,6 +1621,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setActiveAccount,
       addAccount: signIn,
       removeAccount,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,
@@ -1636,6 +1646,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       activeAccountId,
       setActiveAccount,
       removeAccount,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,
