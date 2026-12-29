@@ -40,6 +40,7 @@ import {bodyLimit} from 'hono/body-limit';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {createOpenBookMcpServer} from '@book.dev/mcp';
 import {API, FORWARDED_HEADER, HttpDataClient, type FetchLike} from '@book.dev/sdk';
+import {throughWebAddress, WITHIN_WEB_REQUEST} from './webAddress';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
 import {bearerAgentToken, isAgentApiEnabled, remoteMcpAdmitted} from './agentTokens';
@@ -104,12 +105,15 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
       //    authorize() — identical to a LAN MCP call, inheriting every local confinement
       //    and NEVER the local-owner hatch (no LOCAL_OWNER_HEADER, never claimable by a
       //    PAT-bearing request). This is the whole security model.
+      //    What stays is that the call is part of a request from the web: once the library
+      //    is taken off the web, the calls still to come are refused (webAddress.ts).
+      const within = throughWebAddress(c) ? WITHIN_WEB_REQUEST : undefined;
       const fetchImpl: FetchLike = async (input, init = {}) => {
         const headers: Record<string, string> = {
           ...(init.headers as Record<string, string> | undefined),
           Authorization: `Bearer ${pat}`,
         };
-        return app.request(input, {...init, headers});
+        return app.request(input, {...init, headers}, within);
       };
 
       // The ONLY client the MCP server may hold: the PAT-looped HttpDataClient. Never the
