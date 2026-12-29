@@ -280,7 +280,7 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     h.says = null;
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']), {timeout: 5000});
-    expect(again.result.current.web.error).toBeNull();
+    await waitFor(() => expect(again.result.current.web.error).toBeNull());
     expect(sites).toHaveLength(1);
   });
 
