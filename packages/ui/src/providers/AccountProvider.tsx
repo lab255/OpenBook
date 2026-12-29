@@ -825,7 +825,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Refresh a minute before expiry (but at least 30s out).
         const ms = Math.max(30_000, expiryMs - Date.now() - 60_000);
         identityTimer.current = setTimeout(() => void refreshRef.current(tok), ms);
-        return personaOf(res.identity);
+        const persona = personaOf(res.identity);
+        if (!__OB_SAFE_EXPORT_VIEWER__ && persona) {
+          // Signed in while nobody could say who this is: the same key says it now.
+          const row = indexRef.current.find((candidate) => !candidate.subject && tokensRef.current.get(candidate.id) === tok);
+          if (row) patchRow(row.id, {email: persona.email, subject: persona.subject, name: persona.email ?? persona.name ?? row.name});
+        }
+        return persona;
       } catch (err) {
         // A refresh FAILED before a definitive answer. NEVER let the refresh loop
         // die here: a one-shot timer fired to get us in, so without rescheduling the
@@ -861,7 +867,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client],
+    [client, patchRow],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;

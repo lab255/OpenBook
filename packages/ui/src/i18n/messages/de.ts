@@ -2630,6 +2630,10 @@ export const de: PartialMessages = {
       waitsSwitchTo: 'Zu {account} wechseln',
       waitsNoAddress: '{account} dient nur dazu, dich auszuweisen, und kann keine Webadresse haben.',
       waitsOther: 'Um ein anderes Konto zu verwenden, füge es hinzu und schalte dann „{toggle}“ aus und wieder ein.',
+      ownedByOther: 'Die Webadresse gehört {account}, diese Bibliothek aber noch einem anderen Konto.',
+      ownedSwitch: 'Wechsle zu {account}, damit auch die Bibliothek diesem Konto gehört.',
+      ownedConfirm: 'Sobald deine Identität bestätigt ist, gehört auch die Bibliothek {account}.',
+      ownedOffOn: 'Soll auch die Bibliothek {account} gehören, schalte „{toggle}“ aus und wieder ein.',
     }),
     title: __OB_SAFE_EXPORT_VIEWER__ ? 'Im Web veröffentlichen' : 'Im Web publizieren',
     description:

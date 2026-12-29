@@ -10,27 +10,47 @@ import type {ConnectedAccount} from './AccountProvider';
 const SHARER_KEY = 'openbook.forwarding.account';
 
 /** The subject finds the account again when it has signed in anew under another id. The
- *  name is for saying whom to sign in as once it is gone from this device. */
-interface Sharer {id: string; subject: string | null; name: string | null}
+ *  name is for saying whom to sign in as once it is gone from this device. `print` stands
+ *  for the key it was recorded with, only while the subject isn't known. `takes`: turning
+ *  the address on hasn't given the library to this account yet. It is then the owner whose
+ *  library it was at that time, or true before that one has been seen. */
+interface Sharer {id: string; subject: string | null; name: string | null; print?: string; takes?: true | string}
 
-/** Records the account. `subject` is given for one that is recorded already: an entry
- *  without a subject takes that of whoever signs in to it next, so the record never does. */
-export function writeSharer(account: ConnectedAccount | null, subject = account?.subject ?? null): void {
+/** The same for the same key, which can't be worked out from it. Null where there is no way. */
+export async function printOf(key: string): Promise<string | null> {
   try {
-    if (!account) {
-      localStorage.removeItem(SHARER_KEY);
-      return;
-    }
-    localStorage.setItem(SHARER_KEY, JSON.stringify({id: account.id, subject, name: account.email ?? account.name}));
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+    return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
+/** Records the account of a new choice, or none. `takes`: a person just made it. */
+export function writeSharer(account: ConnectedAccount | null, takes?: true): void {
+  store(account && {id: account.id, subject: account.subject, name: account.email ?? account.name, takes});
+}
+
+/** Adds to what is recorded. An entry without a subject takes that of whoever signs in to
+ *  it next, so the record never does by itself. */
+export function updateSharer(change: Partial<Sharer>): void {
+  const stored = readSharer();
+  if (stored) store({...stored, ...change});
+}
+
+function store(sharer: Sharer | null): void {
+  try {
+    if (sharer) localStorage.setItem(SHARER_KEY, JSON.stringify(sharer));
+    else localStorage.removeItem(SHARER_KEY);
   } catch {
     /* it is then decided again next time */
   }
 }
 
-function readSharer(): Sharer | null {
+export function readSharer(): Sharer | null {
   try {
     const value = JSON.parse(localStorage.getItem(SHARER_KEY) ?? 'null') as Partial<Sharer> | null;
-    return typeof value?.id === 'string' ? {id: value.id, subject: value.subject ?? null, name: value.name ?? null} : null;
+    return typeof value?.id === 'string' ? {...value, id: value.id, subject: value.subject ?? null, name: value.name ?? null} : null;
   } catch {
     return null;
   }

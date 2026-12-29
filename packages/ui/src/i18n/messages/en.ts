@@ -2901,7 +2901,7 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; waitsHere: {mac: string; computer: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedConfirm: string; ownedOffOn: string; waitsHere: {mac: string; computer: string}} : {
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
       waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
       waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
@@ -2912,6 +2912,10 @@ export const en = {
       waitsSwitchTo: 'Switch to {account}',
       waitsNoAddress: '{account} is only used to confirm who you are, so it can’t have a web address.',
       waitsOther: 'To use another account, add it, then turn “{toggle}” off and on again.',
+      ownedByOther: 'The web address belongs to {account}, but this library still belongs to another account.',
+      ownedSwitch: 'Switch to {account}, so that the library belongs to it too.',
+      ownedConfirm: 'Once your identity is confirmed, the library belongs to {account} too.',
+      ownedOffOn: 'If the library should belong to {account} too, turn “{toggle}” off and on again.',
     }),
     title: 'Publish to the web',
     description: 'Claim a private ✦.book.cloud address that opens this library in any browser — nothing to host, nothing to expose on your network.',

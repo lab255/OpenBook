@@ -1,7 +1,7 @@
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
-import {createNamespacedKeyStore, mintSiteKeypair, setIdentityToken} from '@book.dev/sdk';
+import {createNamespacedKeyStore, decodeIdentity, getIdentityCredential, mintSiteKeypair, setIdentityToken} from '@book.dev/sdk';
 import {AccountProvider, readActiveAccountId, useAccount} from '../AccountProvider';
 import {ForwardingProvider, useForwarding} from '../ForwardingProvider';
 import {PlatformCapabilitiesProvider, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
@@ -13,13 +13,15 @@ import {LibraryProvider} from '../LibraryProvider';
 
 const ISSUER = 'https://account.book.pub';
 const h = vi.hoisted(() => ({
-  library: {} as {owner: string | null; you: string | null},
+  library: {} as {owner: string | null},
+  /** Who asks, by the identity in use. */
+  you: (): string | null => null,
   /** What the library on this device says instead, when asked who owns it. */
   says: null as null | (() => Response),
   data: {
     getInstanceInfo: vi.fn(async () => ({
       ownerSubject: h.library.owner, localOwner: true,
-      you: h.library.you ? {verifiedVia: 'jws', subject: h.library.you} : {verifiedVia: 'local', subject: 'local'},
+      you: h.you() ? {verifiedVia: 'jws', subject: h.you()} : {verifiedVia: 'local', subject: 'local'},
     })),
     setInstancePolicy: vi.fn(async (patch: {ownerSubject?: string}) => {
       if (patch.ownerSubject) h.library.owner = patch.ownerSubject;
@@ -32,12 +34,18 @@ vi.mock('@/components/ui/toast', () => ({showToast: vi.fn()}));
 vi.mock('../HudProvider', () => ({useHud: () => ({setHud: vi.fn()})}));
 
 const b64 = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+h.you = () => {
+  const claims = decodeIdentity(getIdentityCredential().jws ?? '')?.claims;
+  return claims ? `${claims.iss}#${claims.sub}` : null;
+};
 const answer = (status: number, body: unknown): Response => new Response(JSON.stringify(body), {status});
 
 /** Every address there is, and whose. */
 let sites: Array<{id: string; host: string; publicKey: string; owner: string}>;
 let secrets: Map<string, string>;
 let network: boolean;
+/** The account service can say who somebody is. */
+let identities: boolean;
 /** The keychain can't be read. */
 let locked: boolean;
 let refused: Set<string>;
@@ -75,8 +83,8 @@ const accountService: typeof fetch = async (input, init) => {
   const person = key.split('-')[0];
   if (pathname === '/api/settings') return answer(200, {settings: {}, updatedAt: null});
   if (pathname === '/api/identity/token') {
+    if (!identities) return answer(503, {error: 'unavailable'});
     const claims = {iss: ISSUER, sub: person, name: person, email: `${person}@example.com`, exp: Math.floor(Date.now() / 1000) + 3600};
-    h.library.you = `${ISSUER}#${person}`;
     return answer(200, {identity: `${b64({alg: 'EdDSA', typ: 'JWT'})}.${b64(claims)}.sig`, expiresAt: new Date(claims.exp * 1000).toISOString()});
   }
   if (pathname === '/api/sites') {
@@ -173,12 +181,12 @@ async function restart(app: App, status = network ? 'connected' : 'error', close
 beforeEach(() => {
   localStorage.clear();
   h.library.owner = null;
-  h.library.you = null;
   h.says = null;
   settingUp = null;
   sites = [];
   secrets = new Map();
   network = true;
+  identities = true;
   locked = false;
   refused = new Set();
   Socket.open = [];
@@ -271,7 +279,8 @@ describe('the web address stays with the account that turned it on', () => {
     expect(localStorage.getItem(RECORD)).toContain(`${ISSUER}#mira`); // what is known stays
     change(RECORD, (record: object) => ({...record, subject: null}));
     const again = await restart(first);
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    // Whose address it is, nobody knows until the library's owner is seen there again.
+    expect(onTheWeb()).toEqual([]);
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     // Without an owner the library isn't served at all, and not the firm's either.
     h.library.owner = null;
@@ -445,5 +454,160 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['firm.book.cloud']));
     await restart(app);
     expect(onTheWeb()).toEqual(['firm.book.cloud']);
+  });
+
+  /** Mira is the first to sign in, while nobody can say who that is. */
+  async function sharedByNobodyKnown(): Promise<{app: App; mira: string}> {
+    identities = false;
+    const app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    await act(async () => app.result.current.web.enable());
+    await waitFor(() => expect(app.result.current.web.claimRefusal).toBe('unverified'));
+    await settle();
+    expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({id: mira, subject: null});
+    expect(localStorage.getItem(RECORD)).not.toContain('mira-1');
+    expect(onTheWeb()).toEqual([]);
+    identities = true;
+    return {app, mira};
+  }
+  const known = () => {
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    expect(JSON.parse(localStorage.getItem(RECORD)!)).toEqual({id: expect.any(String), subject: `${ISSUER}#mira`, name: 'mira@example.com'});
+  };
+
+  it('also when its identity is only confirmed later', async () => {
+    const {app} = await sharedByNobodyKnown();
+    await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    known();
+    expect(app.result.current.account.accounts).toMatchObject([{email: 'mira@example.com', subject: `${ISSUER}#mira`}]);
+  });
+
+  it('also when its identity is only confirmed after a restart, and with another account in use then', async () => {
+    const {app, mira} = await sharedByNobodyKnown();
+    const again = await restart(app);
+    await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+    known();
+    await signIn(again, 'firm-1');
+    await restart(again);
+    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({id: mira});
+    known();
+  });
+
+  it.each([true, false])('but not when somebody else signs in to that entry instead (after a restart: %s)', async (anew) => {
+    const {app, mira} = await sharedByNobodyKnown();
+    refused.add('mira-1');
+    let now = app;
+    if (anew) now = await restart(app, 'error');
+    else await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(now.result.current.account.accounts[0].needsSignIn).toBe(true));
+    expect(await signIn(now, 'firm-1')).toBe(mira); // the entry is taken over
+    await settle();
+    for (const app of [now, null]) {
+      if (!app) await restart(now);
+      expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({id: mira, subject: null});
+      expect(h.library.owner).toBeNull();
+      expect(onTheWeb()).toEqual([]);
+    }
+  });
+
+  /** The firm shared the library. Mira turns the address on instead, before anybody can say
+   *  who Mira is. */
+  async function sharedBeforeTheIdentity(): Promise<{app: App; mira: string; firm: string}> {
+    const app = openApp();
+    const mira = await signIn(app, 'mira-1');
+    const firm = await signIn(app, 'firm-1');
+    await act(async () => app.result.current.web.enable());
+    await waitFor(() => expect(onTheWeb()).toEqual(['firm.book.cloud']));
+    await act(async () => app.result.current.web.disable());
+    identities = false;
+    act(() => app.result.current.account.setActiveAccount(mira));
+    await waitFor(() => expect(app.result.current.account.token).toBe('mira-1'));
+    await act(async () => app.result.current.web.enable());
+    await waitFor(() => expect(app.result.current.web.publishedHost).toBe('mira.book.cloud'));
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    expect(app.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: true});
+    return {app, mira, firm};
+  }
+
+  it('and the library goes to it too once its identity arrives', async () => {
+    const {app} = await sharedBeforeTheIdentity();
+    identities = true;
+    h.data.setInstancePolicy.mockClear();
+    await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
+    await waitFor(() => expect(app.result.current.web.ownedByOther).toBeNull());
+    // What only the owner may set for the address is set now.
+    await waitFor(() => expect(h.data.setInstancePolicy.mock.calls.slice(0, 2)).toEqual([
+      [{ownerSubject: `${ISSUER}#mira`}], [{audience: 'mira.book.cloud', requireAudience: false}],
+    ]));
+    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    expect(sites).toHaveLength(2);
+  });
+
+  it('and the library goes to it once it is in use, not to the other one after a restart', async () => {
+    const {app, mira, firm} = await sharedBeforeTheIdentity();
+    identities = true;
+    const again = await restart(app, 'connected', () => localStorage.setItem('openbook.accounts.active', firm));
+    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    expect(again.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: true});
+    act(() => again.result.current.account.setActiveAccount(mira));
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#mira`));
+    await waitFor(() => expect(again.result.current.web.ownedByOther).toBeNull());
+    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+  });
+
+  it('but the library doesn’t, if it got another owner meanwhile', async () => {
+    const {app, mira} = await sharedBeforeTheIdentity();
+    h.library.owner = `${ISSUER}#anna`;
+    identities = true;
+    await act(async () => void app.result.current.account.remintIdentity());
+    await waitFor(() => expect(app.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: false}));
+    await restart(app);
+    expect(h.library.owner).toBe(`${ISSUER}#anna`);
+    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+  });
+
+  it('while a library that somebody took back stays theirs, until a person turns the address on again', async () => {
+    const app = openApp();
+    await signIn(app, 'mira-1');
+    const firm = await signIn(app, 'firm-1');
+    await act(async () => app.result.current.web.enable());
+    await waitFor(() => expect(onTheWeb()).toEqual(['firm.book.cloud']));
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    h.library.owner = `${ISSUER}#mira`; // "Repair" in Diagnostics
+    const again = await restart(app);
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    expect(onTheWeb()).toEqual(['firm.book.cloud']);
+    expect(again.result.current.web.ownedByOther).toEqual({account: 'firm@example.com', id: firm, pending: false});
+    await act(async () => void again.result.current.account.remintIdentity());
+    await act(async () => again.result.current.web.enable()); // on already: only tried again
+    await settle();
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    await act(async () => again.result.current.web.disable());
+    await act(async () => again.result.current.web.enable());
+    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#firm`));
+    await waitFor(() => expect(again.result.current.web.ownedByOther).toBeNull());
+    expect(onTheWeb()).toEqual(['firm.book.cloud']);
+  });
+
+  it('and nobody else’s address serves the library of somebody the record can’t name', async () => {
+    const {app, mira, firm} = await sharedByMira();
+    forget(firm);
+    localStorage.setItem('openbook.accounts.active', mira);
+    changeRow(mira, {subject: null, email: null, name: 'account.book.pub', needsSignIn: true});
+    change(RECORD, (record: object) => ({...record, subject: null}));
+    refused.add('mira-1');
+    const again = await restart(app, 'error', () => {
+      for (const key of [...secrets.keys()]) if (!key.startsWith('token ')) secrets.delete(key); // no address saved
+    });
+    expect(await signIn(again, 'firm-2')).toBe(mira); // the entry is taken over
+    await settle();
+    expect(h.library.owner).toBe(`${ISSUER}#mira`);
+    expect(onTheWeb()).toEqual([]);
+    expect(sites.map((site) => site.owner)).toEqual(['mira']);
+    expect(again.result.current.web.claimRefusal).toBe('unverified');
   });
 });
