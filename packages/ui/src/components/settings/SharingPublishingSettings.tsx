@@ -51,7 +51,7 @@ function ForwardingStatusBadge({status}: {status: ForwardingStatus}) {
  * running when this panel closes; here we just drive it and show status.
  */
 export function ForwardingSection() {
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, enable, disable} =
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, webSignedOut, enable, disable} =
     useForwarding();
   const {connected, remintIdentity} = useAccount();
   // Defense-in-depth owner guard for the address-scope control, matching the
@@ -80,7 +80,7 @@ export function ForwardingSection() {
             {enabled && !busy && <ForwardingStatusBadge status={status} />}
           </span>
         }
-        checked={enabled}
+        checked={enabled || !!webSignedOut} // it comes back with the account
         disabled={busy}
         onCheckedChange={(v) => void (v ? enable() : disable())}
       />
@@ -91,7 +91,12 @@ export function ForwardingSection() {
           readers (same a11y rule as the toast layer). */}
       {!connected && (
         <p role="status" className="text-xs text-muted-foreground">
-          {signInPending ? t('forwarding.signInPending') : t('forwarding.signInHint')}
+          {signInPending ? t('forwarding.signInPending')
+            : !webSignedOut ? t('forwarding.signInHint')
+              : [
+                t('account.person.webSignedOut'),
+                webSignedOut.email ? t('account.person.webSignedOutHint', {account: webSignedOut.email}) : t('account.person.webSignedOutSame'),
+              ].map((line) => <span key={line} className="block">{line}</span>)}
         </p>
       )}
       {/* Forewarn before the flip: the first forward permanently claims this device's
@@ -99,7 +104,7 @@ export function ForwardingSection() {
           LAN `connection.publishWarning` box. Hidden once on, or while a refusal shows.
           Shown signed-out too — a signed-out flip now auto-completes after sign-in, so
           the warning must be seen BEFORE that flip, not only after connecting. */}
-      {!enabled && !claimRefusal && (
+      {!enabled && !webSignedOut && !claimRefusal && (
         <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">
           {t('forwarding.claimWarning')}
         </p>

@@ -485,6 +485,32 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     await waitFor(() => expect(decodeIdentity(getIdentityCredential().jws!)?.claims.email).toBe('work@corp.example'));
   });
 
+  it('gives an account that signs in again the id it had, and another person never', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const work = result.current.activeAccountId!;
+    const heard: unknown[] = [];
+    const stop = result.current.onLeave!((id, email) => {
+      heard.push([id, email, localStorage.getItem(tokenKey(id)) !== null]);
+    });
+    act(() => result.current.signOut());
+    expect(heard).toEqual([[work, 'work@corp.example', true]]); // told before the key is gone
+    await waitFor(() => expect(result.current.status).toBe('disconnected'));
+
+    await addAccount(result, 'tok-personal');
+    const personal = result.current.activeAccountId!;
+    expect(personal).not.toBe(work);
+    await addAccount(result, 'tok-work-new');
+    expect(result.current.activeAccountId).toBe(work);
+
+    act(() => result.current.removeAccount(work)); // a removed account isn't named later
+    expect(heard[1]).toEqual([work, null, true]);
+    stop();
+    await waitFor(() => expect(result.current.activeAccountId).toBe(personal));
+    act(() => result.current.signOut());
+    expect(heard).toHaveLength(2);
+  });
+
   it('signing out removes the comments that person has not sent, and nobody else’s', async () => {
     const {result} = renderAccount();
     await addAccount(result, 'tok-work');

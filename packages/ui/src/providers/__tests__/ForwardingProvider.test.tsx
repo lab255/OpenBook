@@ -25,7 +25,12 @@ const h = vi.hoisted(() => ({
       h.account.status = 'connecting';
     }),
     remintIdentity: vi.fn(async () => null),
+    onLeave: (listener: (id: string, email: string | null) => void) => {
+      h.leaving.add(listener);
+      return () => void h.leaving.delete(listener);
+    },
   },
+  leaving: new Set<(id: string, email: string | null) => void>(),
   claimSpy: vi.fn(async () => ({status: 'claimed'}) as {status: 'claimed'}),
   bindSpy: vi.fn(async () => ({status: 'bound'}) as {status: 'bound'}),
   unbindSpy: vi.fn(async () => ({status: 'relaxed'}) as {status: 'relaxed'}),
@@ -35,15 +40,31 @@ const h = vi.hoisted(() => ({
   clientStop: vi.fn(),
   /** The account default; the load effect reads this once online. */
   readVisibility: vi.fn(async () => 'restricted' as const),
-  clientCallbacks: {} as {onStatus?: (s: string) => void; onDialError?: (error: unknown) => void; onHost?: (host: string) => void},
+  clientCallbacks: {} as {localFetchImpl?: (input: string, init?: RequestInit) => Promise<Response>; onStatus?: (s: string) => void; onDialError?: (error: unknown) => void; onHost?: (host: string) => void},
   showToastSpy: vi.fn(),
   setHud: vi.fn(),
   data: {setInstancePolicy: vi.fn(), getInstanceInfo: vi.fn()},
+  /** The library's own switch for its web address, as the server keeps it. */
+  library: {off: false, writes: [] as boolean[], fails: 0},
+  platform: {} as object, // one object, as the app gives it
+  localFetch: vi.fn(async (_input: string, init?: RequestInit) => {
+    if (h.library.fails > 0) {
+      h.library.fails -= 1;
+      throw new Error('ipc connect failed');
+    }
+    if (init?.method === 'PUT') {
+      h.library.off = (JSON.parse(String(init.body)) as {webAddressOff: boolean}).webAddressOff;
+      h.library.writes.push(h.library.off);
+    }
+    return new Response(JSON.stringify({webAddressOff: h.library.off}));
+  }),
 }));
+
+Object.assign(h, {platform: {forwarding: {keyStore: {load: async () => null}, localFetch: h.localFetch}}});
 
 vi.mock('../AccountProvider', () => ({useAccount: () => h.account}));
 vi.mock('../PlatformCapabilitiesProvider', () => ({
-  usePlatformCapabilities: () => ({forwarding: {keyStore: {load: async () => null}, localFetch: vi.fn()}}),
+  usePlatformCapabilities: () => h.platform,
 }));
 vi.mock('@/data/DataProvider', () => ({
   useData: () => h.data,
@@ -54,6 +75,9 @@ vi.mock('../forwardingAudience', () => ({
 }));
 vi.mock('@book.dev/sdk', () => ({
   setForwardingAudience: vi.fn(),
+  API: {instance: '/api/instance'},
+  CLIENT_HEADER: 'X-OpenBook-Client',
+  getIdentityCredential: () => ({jws: null, guestName: null}),
   ForwardingApiError: class extends Error {
     constructor(
       public readonly path: string,
@@ -127,6 +151,9 @@ function signIn(token = 'tok', status = 'connected'): void {
 
 beforeEach(() => {
   localStorage.clear();
+  h.library.off = false;
+  h.library.writes = [];
+  h.library.fails = 0;
   h.account.connected = false;
   h.account.token = null;
   h.account.signInPending = false;
@@ -607,5 +634,181 @@ describe('ForwardingProvider — durable unpublish (IPC-3)', () => {
     expect(localStorage.getItem(foreignPendingKey)).toBeNull();
     expect(h.unbindSpy).not.toHaveBeenCalled();
     expect(result.current.enabled).toBe(true);
+  });
+});
+
+describe('ForwardingProvider — signing out takes the library off the web', () => {
+  const online = async (onStatus?: (s: string) => void) => {
+    onStatus?.('online');
+    return {host: 'abc.book.cloud'};
+  };
+  /** The app with account `a1` signed in and its library on the web. */
+  async function shared() {
+    h.clientStart.mockImplementation(online);
+    h.account.activeAccountId = 'a1';
+    signIn('key-a1');
+    const view = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => view.result.current.enable());
+    await waitFor(() => expect(view.result.current.publishedHost).toBe('abc.book.cloud'));
+    h.clientStop.mockClear();
+    h.clientCtor.mockClear();
+    return view;
+  }
+  type View = Awaited<ReturnType<typeof shared>>;
+  /** What the account provider does when `id` leaves; `next` is the account used after it. */
+  const leave = (view: View, id: string, email: string | null, next: string | null = null) => act(async () => {
+    for (const listener of h.leaving) listener(id, email);
+    view.rerender(); // it counts as signed in until its key is deleted
+    await new Promise<void>((done) => queueMicrotask(done));
+    h.account.activeAccountId = next;
+    h.account.token = next && `key-${next}`;
+    h.account.connected = next !== null;
+    h.account.status = next ? 'connected' : 'disconnected';
+    view.rerender();
+  });
+  const use = (view: View, id: string) => act(async () => {
+    h.account.activeAccountId = id;
+    signIn(`key-${id}`);
+    view.rerender();
+  });
+
+  it('closes the connection in the same step, and turns the library’s own switch off', async () => {
+    const view = await shared();
+    expect(view.result.current.leavesWeb?.('a1')).toBe(true);
+    act(() => {
+      for (const listener of h.leaving) listener('a1', 'mira@example.com');
+      expect(h.clientStop).toHaveBeenCalledTimes(1); // nothing is waited for first
+    });
+    await leave(view, 'a1', 'mira@example.com');
+    await waitFor(() => expect(h.library.off).toBe(true));
+    expect(view.result.current).toMatchObject({
+      enabled: false, publishedHost: null, webSignedOut: {id: 'a1', email: 'mira@example.com'},
+    });
+    expect(h.clientCtor).not.toHaveBeenCalled();
+  });
+
+  it('never goes on under the account used next, and comes back with the one that left', async () => {
+    const view = await shared();
+    await leave(view, 'a1', 'mira@example.com', 'a2');
+    await waitFor(() => expect(h.library.off).toBe(true));
+    expect(view.result.current).toMatchObject({enabled: false, webSignedOut: null});
+    expect(h.clientCtor).not.toHaveBeenCalled();
+
+    await use(view, 'a1');
+    await waitFor(() => expect(view.result.current.publishedHost).toBe('abc.book.cloud'));
+    expect(h.library.off).toBe(false);
+    expect(h.clientCtor).toHaveBeenCalledTimes(1);
+    expect(h.showToastSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('also when the app was closed in between', async () => {
+    const view = await shared();
+    await leave(view, 'a1', 'mira@example.com');
+    await waitFor(() => expect(h.library.off).toBe(true));
+    view.unmount();
+    const again = renderHook(() => useForwarding(), {wrapper});
+    expect(again.result.current).toMatchObject({enabled: false, webSignedOut: {email: 'mira@example.com'}});
+    await use(again as View, 'a1');
+    await waitFor(() => expect(h.library.off).toBe(false));
+    expect(again.result.current.enabled).toBe(true);
+  });
+
+  it('goes by the account that opened the connection, not by the one in use', async () => {
+    const view = await shared();
+    await use(view, 'a2');
+    expect(view.result.current.leavesWeb?.('a2')).toBe(false);
+    await leave(view, 'a2', 'other@example.com', 'a1');
+    expect(h.clientStop).not.toHaveBeenCalled();
+    await use(view, 'a2');
+    await leave(view, 'a1', 'mira@example.com', 'a2');
+    expect(h.clientStop).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(h.library.off).toBe(true));
+  });
+
+  it('holds while the connection is still being set up', async () => {
+    h.clientStart.mockImplementation(online);
+    h.account.activeAccountId = 'a1';
+    signIn('key-a1');
+    let claimed!: () => void;
+    h.claimSpy.mockImplementationOnce(() => new Promise((resolve) => { claimed = () => resolve({status: 'claimed'}); }));
+    const view = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => view.result.current.enable());
+    await leave(view, 'a1', 'mira@example.com');
+    await act(async () => claimed());
+    await waitFor(() => expect(h.library.off).toBe(true));
+    expect(h.clientCtor).not.toHaveBeenCalled();
+  });
+
+  it('tries the library’s switch again until it holds', async () => {
+    const view = await shared();
+    vi.useFakeTimers();
+    h.library.fails = 2;
+    await leave(view, 'a1', 'mira@example.com');
+    expect(h.library.off).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(h.library.off).toBe(true);
+  });
+
+  it('ends up on when it is turned off and on in one go', async () => {
+    const view = await shared();
+    await act(async () => {
+      view.result.current.disable();
+      await view.result.current.enable();
+    });
+    await waitFor(() => expect(view.result.current.publishedHost).toBe('abc.book.cloud'));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(h.library.off).toBe(false);
+    expect(h.clientCtor).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays off after the switch was turned off while signed out', async () => {
+    const view = await shared();
+    await leave(view, 'a1', 'mira@example.com');
+    act(() => view.result.current.disable());
+    expect(view.result.current.webSignedOut).toBeNull();
+    await use(view, 'a1');
+    expect(h.clientCtor).not.toHaveBeenCalled();
+  });
+
+  it('keeps no address of an account that was removed', async () => {
+    const view = await shared();
+    await leave(view, 'a1', null);
+    expect(view.result.current.webSignedOut).toEqual({id: 'a1', email: null});
+  });
+
+  it('ends with a stop in another window, whether this one heard of it or not', async () => {
+    const view = await shared();
+    const {localFetchImpl} = h.clientCallbacks;
+    expect((await localFetchImpl!('/api/pages')).status).toBe(200);
+    h.localFetch.mockClear();
+    // Turned off there, and on again for another account, before this window noticed.
+    localStorage.setItem('openbook.forwarding.stopped', 'elsewhere');
+    await act(async () => { expect((await localFetchImpl!('/api/pages')).status).toBe(503); });
+    expect(h.localFetch).not.toHaveBeenCalled();
+    expect(h.clientStop).toHaveBeenCalledTimes(1);
+    expect(view.result.current.enabled).toBe(false);
+  });
+
+  it('hears of a stop in another window, and doesn’t undo it with the key it still has', async () => {
+    const view = await shared();
+    localStorage.setItem('openbook.forwarding.enabled', '0');
+    localStorage.setItem('openbook.forwarding.signedOut', JSON.stringify({id: 'a1', email: 'mira@example.com'}));
+    act(() => void window.dispatchEvent(new StorageEvent('storage', {key: 'openbook.forwarding.stopped', newValue: 'elsewhere'})));
+    expect(h.clientStop).toHaveBeenCalledTimes(1);
+    expect(view.result.current.enabled).toBe(false);
+  });
+
+  it('does not start again what another window turned off', async () => {
+    vi.useFakeTimers();
+    h.account.activeAccountId = 'a1';
+    signIn('key-a1');
+    h.clientStart.mockRejectedValue(new TypeError('fetch failed'));
+    const view = renderHook(() => useForwarding(), {wrapper});
+    await act(async () => view.result.current.enable());
+    expect(h.clientStart).toHaveBeenCalledTimes(1);
+    localStorage.setItem('openbook.forwarding.enabled', '0');
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.clientStart).toHaveBeenCalledTimes(1);
+    expect(view.result.current.enabled).toBe(false);
   });
 });

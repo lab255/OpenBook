@@ -6,6 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
   capabilities: {} as Record<string, unknown>,
+  connected: true,
 }));
 
 vi.mock('@/providers', async () => {
@@ -22,7 +23,7 @@ vi.mock('@/providers', async () => {
 
   return {
     useForwarding: () => h.forwarding,
-    useAccount: () => ({connected: true, remintIdentity: vi.fn()}),
+    useAccount: () => ({connected: h.connected, remintIdentity: vi.fn()}),
     usePlatformCapabilities: () => h.capabilities,
     useTranslation: () => ({t: translate}),
   };
@@ -70,6 +71,26 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 };
 
 afterEach(cleanup);
+
+describe('ForwardingSection after signing out', () => {
+  afterEach(() => { h.connected = true; });
+
+  it.each([
+    ['mira@example.com', 'as mira@example.com again'],
+    [null, 'with the same account again'],
+  ])('keeps the switch on and says who has to sign in (%s)', (email, words) => {
+    h.connected = false;
+    const disable = vi.fn();
+    h.forwarding = {supported: true, enabled: false, status: 'offline', webSignedOut: {id: 'a1', email}, enable: vi.fn(), disable};
+    const view = render(<ForwardingSection />);
+    expect(view.container.textContent).toContain('Web address off while you’re signed out');
+    expect(view.container.textContent).toContain(words);
+    const toggle = screen.getByRole('button', {name: 'Publish this library'});
+    expect(toggle.dataset.checked).toBe('true');
+    fireEvent.click(toggle);
+    expect(disable).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('ForwardingSection failure copy', () => {
   it.each([

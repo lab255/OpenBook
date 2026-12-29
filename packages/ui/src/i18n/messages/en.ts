@@ -2816,7 +2816,7 @@ export const en = {
     },
   },
   account: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; signOutWeb: string; webSignedOut: string; webSignedOutHint: string; webSignedOutSame: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
       person: {
         you: {
           mac: 'You, on this Mac',
@@ -2835,6 +2835,10 @@ export const en = {
         signOutSync: 'Your settings stop syncing here. No pages are deleted.',
         signOutHere: 'You’re then signed out of this library’s server. No pages are deleted.',
         signOutNext: 'OpenBook then uses {account}.',
+        signOutWeb: 'Nobody can open this library on the web until you sign in again. That includes shared links, forms, agents and your other devices.',
+        webSignedOut: 'Web address off while you’re signed out',
+        webSignedOutHint: 'Nobody can open this library on the web until you sign in as {account} again. The address is kept.',
+        webSignedOutSame: 'Nobody can open this library on the web until you sign in with the same account again. The address is kept.',
         without: 'Without an account',
         withoutWrite: 'Write, organise and search',
         withoutOffline: 'Work offline',

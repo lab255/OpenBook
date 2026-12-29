@@ -128,6 +128,9 @@ interface AccountContextValue {
   addAccount: () => void;
   /** Forget account `id` locally (token + metadata). Switches active away from it. */
   removeAccount: (id: string) => void;
+  /** Hear of an account being signed out or removed here, before anything of it is
+   *  forgotten. `email` is null when it is removed: then nothing should name it later. */
+  onLeave?: (listener: (id: string, email: string | null) => void) => () => void;
   /** Re-mint the active identity JWS now (e.g. after forwarding on/off changes the
    *  required audience, OB-202). Resolves to the audience the issuer scoped the new
    *  token to, or null when unscoped / nothing minted / disconnected. */
@@ -170,6 +173,9 @@ function identityRetryDelay(): number {
 const DEVICE_ID_KEY = 'openbook.deviceId';
 /** The account list (non-secret metadata only). */
 const INDEX_KEY = 'openbook.accounts';
+/** Which id an account had here before it was signed out, by subject. Its web address is
+ *  stored under that id, so signing in again has to find the same one. */
+const FORMER_KEY = 'openbook.accounts.former';
 /** The active account id. */
 const ACTIVE_KEY = 'openbook.accounts.active';
 /** Pre-OB-194 single-account record (`{token, connectedAt, lastServerUpdatedAt}`),
@@ -334,6 +340,30 @@ function deviceId(): string {
 
 /** A fresh local id for a new account slot. */
 const newAccountId = (): string => rand().slice(0, 12);
+
+function readFormerIds(): Record<string, string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(FORMER_KEY) ?? '{}');
+    return stored && typeof stored === 'object' ? stored as Record<string, string> : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberId(row: StoredIndexRow | undefined): void {
+  if (!row?.subject) return;
+  try {
+    localStorage.setItem(FORMER_KEY, JSON.stringify({...readFormerIds(), [row.subject]: row.id}));
+  } catch {
+    /* it then gets a new id */
+  }
+}
+
+/** The id for an account that is not in the list: the one it had before, if any. */
+function idFor(persona: Persona | null, rows: StoredIndexRow[]): string {
+  const former = persona && Object.entries(readFormerIds()).find(([subject]) => subject === persona.subject)?.[1];
+  return typeof former === 'string' && former && !rows.some((row) => row.id === former) ? former : newAccountId();
+}
 
 /** The name an identity gives a person, unless it is only their address again. */
 function givenName(persona: Persona | null): string | null {
@@ -1102,24 +1132,31 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Mutually-recursive async actions (activate ⇄ forget) bound through refs so
   // each can call the latest of the other without a declaration-order cycle.
   const activateRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
-  const forgetRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const forgetRef = useRef<(id: string, removed?: boolean) => Promise<void>>(async () => {});
+  const leaving = useRef(new Set<(id: string, email: string | null) => void>());
+  const onLeave = useCallback((listener: (id: string, email: string | null) => void) => {
+    leaving.current.add(listener);
+    return () => void leaving.current.delete(listener);
+  }, []);
 
   /** Forget account `id` locally (token + metadata), because the person asked. If it
    *  was active, fall back to another connected account, else go disconnected. Never
    *  revokes server-side. */
   const forgetAccount = useCallback(
-    async (id: string): Promise<void> => {
+    async (id: string, removed = false): Promise<void> => {
+      const leaver = indexRef.current.find((candidate) => candidate.id === id);
+      for (const listener of leaving.current) listener(id, removed ? null : leaver?.email ?? null);
+      rememberId(leaver);
       // When forgetting the ACTIVE account, drop its live identity JWS (and refresh
       // timer) up front — before activating any fallback — so the removed account's
       // verified identity never lingers for a round-trip, and never survives a
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
       const wasActive = activeIdRef.current === id;
       if (wasActive) clearIdentity();
-      const row = indexRef.current.find((candidate) => candidate.id === id);
       const cached = tokensRef.current.get(id);
       tokensRef.current.delete(id); // from here on no answer to it counts
       const storedToken = cached ?? (await secretStoreRef.current.get(id));
-      if (row?.identityOnly && storedToken) {
+      if (leaver?.identityOnly && storedToken) {
         try {
           await fetch(API.ableOauthRefresh, {
             method: 'DELETE',
@@ -1311,7 +1348,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (left && existing?.id !== left.id) {
           patchRow(left.id, {unsentLibraries: left.unsentLibraries, sentLibraryIds: undefined});
         }
-        const id = existing?.id ?? newAccountId();
+        const id = existing?.id ?? idFor(persona, indexRef.current);
         const row: StoredIndexRow = {
           id,
           name: persona?.email ?? persona?.name ?? existing?.name ?? accountHostLabel(accountUrlDefault),
@@ -1599,10 +1636,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setError(null);
   }, [endPending, restingStatus]);
 
-  /** Sign out account `named`, or the ACTIVE one (forget its token; switch to another if any). */
-  const signOut = useCallback((named?: string) => {
+  const leave = useCallback((named: string | undefined, removed: boolean) => {
     if (named !== undefined && named !== activeIdRef.current) {
-      if (indexRef.current.some((row) => row.id === named)) void forgetRef.current(named);
+      if (indexRef.current.some((row) => row.id === named)) void forgetRef.current(named, removed);
       return;
     }
     endPending();
@@ -1610,7 +1646,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setError(null);
     const id = activeIdRef.current;
     if (id) {
-      void forgetRef.current(id);
+      void forgetRef.current(id, removed);
     } else {
       clearIdentity();
       setToken(null);
@@ -1619,6 +1655,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setStatus('disconnected');
     }
   }, [clearIdentity, endPending]);
+  /** Sign out account `named`, or the ACTIVE one (forget its token; switch to another if any). */
+  const signOut = useCallback((named?: string) => leave(named, false), [leave]);
+  const removeAccount = useCallback((id: string) => leave(id, true), [leave]);
 
   const syncNow = useCallback(() => {
     const id = activeIdRef.current;
@@ -1656,10 +1695,6 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     },
     [clearIdentity, commitActiveId, leaveActive, refuse],
   );
-
-  const removeAccount = useCallback((id: string) => {
-    void forgetRef.current(id);
-  }, []);
 
   const exposedAccounts = useMemo<ConnectedAccount[]>(
     () =>
@@ -1710,6 +1745,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setActiveAccount,
       addAccount: signIn,
       removeAccount,
+      onLeave,
       remintIdentity,
       identityIssuance,
       identityExpired,
@@ -1734,6 +1770,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       activeAccountId,
       setActiveAccount,
       removeAccount,
+      onLeave,
       remintIdentity,
       identityIssuance,
       identityExpired,

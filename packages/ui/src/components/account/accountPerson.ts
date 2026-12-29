@@ -1,6 +1,7 @@
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useAccount, useConfirm, usePlatformCapabilities, useTranslation, type ConnectedAccount} from '@/providers';
 import {accountAfter} from '@/providers/AccountProvider';
+import {useForwarding} from '@/providers/ForwardingProvider';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -64,7 +65,8 @@ export function usePlace(): {place: string; title: string} {
 export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void> {
   const {t} = useTranslation();
   const confirm = useConfirm();
-  const {accounts, activeAccountId, signOut} = useAccount();
+  const {accounts, activeAccountId, removeAccount} = useAccount();
+  const {leavesWeb} = useForwarding();
   const {place} = usePlace();
   return async (account) => {
     const inUse = account.id === activeAccountId;
@@ -73,6 +75,7 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
     const ok = await confirm({
       title: t('account.switcher.removeConfirmTitle', {name}),
       description: [
+        leavesWeb?.(account.id) && t('account.person.signOutWeb'),
         t('account.switcher.removeConfirmBody', {name, here: place}),
         next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
       ].filter(Boolean).join(' '),
@@ -81,7 +84,7 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
       destructive: true,
       returnFocus: document.activeElement,
     });
-    if (ok) signOut(account.id);
+    if (ok) removeAccount(account.id);
   };
 }
 
@@ -92,6 +95,7 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
   const confirm = useConfirm();
   const remove = useRemoveAccount();
   const {accounts, activeAccountId, signOut} = useAccount();
+  const {leavesWeb} = useForwarding();
   const active = accounts.find((account) => account.id === activeAccountId);
   if (!active) return null;
   const label = accountPerson(active, t).label;
@@ -101,6 +105,7 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
     const ok = await confirm({
       title: t('account.person.signOutTitle', {account: label}),
       description: [
+        leavesWeb?.(active.id) && t('account.person.signOutWeb'),
         t(active.identityOnly ? 'account.person.signOutHere' : 'account.person.signOutSync'),
         next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
       ].filter(Boolean).join(' '),
