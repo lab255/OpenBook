@@ -38,7 +38,7 @@ const normal = {
   // Also covers the two access suites previously repeated in VER-1.
   routes: ['accessReorder.conformance', 'accessRoutes.conformance',
     'accessInventory.conformance', 'accessTrash.conformance', 'accessSummary'],
-  agents: ['agentProof', 'portKey',
+  agents: ['agentProof', 'portKey', 'networkView',
     'agentRowVisibility', 'createDatabaseWithPage',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
