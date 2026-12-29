@@ -1,10 +1,10 @@
 import React from 'react';
-import {act, cleanup, render, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {appendTextToSnapshot, type DataClient, type PageSnapshot} from '@book.dev/sdk';
 import type * as Y from 'yjs';
 import type {ConnectSaverOptions} from '@/blockeditor/saver';
-import {blockText, createDoc, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
+import {blockText, createDoc, docToJSON, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {pageSaveStatus, anyPageSavePending} from '@/lib/pageSaveStatus';
 
@@ -1488,4 +1488,63 @@ it('KNOWN VIOLATION C5-PERMISSION-REGRANT: mid-mount permission cycle strands ty
   const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
   expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('base');reload.destroy();
   await act(async()=>{view!.unmount();});
+});
+
+describe('older text that is out of sight', () => {
+  /** As 4.6.3 left a page: the older text beside a document that doesn't have it. */
+  const page = async (): Promise<PageSnapshot> => ({
+    ...await snapshotWithParagraph('Accepted suggestion'),
+    editorjs: {blocks: [{id: 'o1', type: 'paragraph', data: {text: 'First older line'}}, {id: 'o2', type: 'paragraph', data: {text: 'Second older line'}}]},
+  });
+  const lines = () => docToJSON(loadedDoc!).map((block) => (block.text ?? []).map((run) => run.t).join('')).filter(Boolean);
+  const notice = () => document.querySelector('[data-older-text]');
+  const button = (name: string) => screen.getByRole('button', {name});
+  const onSave = () => vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
+  beforeEach(() => {
+    client.getPage = vi.fn().mockResolvedValue(null);
+    client.listVersions = vi.fn().mockResolvedValue([]);
+  });
+
+  it('is offered, comes above the rest when asked for, and is saved', async () => {
+    const save = onSave();
+    await renderDocument('older', await page(), save);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    expect(lines()).toEqual(['Accepted suggestion']); // nothing happens by itself
+    await act(async () => { fireEvent.click(button('page.showOlderText')); });
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(lines()).toEqual(['First older line', 'Second older line', 'Accepted suggestion']);
+    await act(async () => { await saverOptions!.save(); });
+    expect(JSON.stringify((save.mock.calls[0][0].blockdoc as BlockDocSnapshot).blocks)).toContain('First older line');
+  });
+
+  it('is not offered to someone who cannot edit the page, nor on other pages', async () => {
+    writable = false;
+    await renderDocument('older-read-only', await page(), onSave());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(notice()).toBeNull();
+    cleanup();
+    writable = true; loadedDoc = null; saverOptions = null;
+    await renderDocument('ordinary', await snapshotWithParagraph('Text'), onSave());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(notice()).toBeNull();
+  });
+
+  it('goes for good when the text is not needed, and leaves the page as it is', async () => {
+    const save = onSave();
+    await renderDocument('older-declined', await page(), save);
+    await waitFor(() => expect(notice()).not.toBeNull());
+    fireEvent.click(button('page.olderTextDecline'));
+    expect(notice()).toBeNull();
+    expect(lines()).toEqual(['Accepted suggestion']);
+    await act(async () => { await saverOptions!.save(); }); // so that every device, and the server, know
+    const saved = save.mock.calls[0][0];
+    cleanup();
+    loadedDoc = null; saverOptions = null;
+    client.listVersions = vi.fn().mockResolvedValue([{id: 'v'}]);
+    client.getVersion = vi.fn().mockResolvedValue({id: 'v', data: await page()});
+    await renderDocument('older-declined', saved, save);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(notice()).toBeNull();
+    expect(lines()).toEqual(['Accepted suggestion']);
+  });
 });

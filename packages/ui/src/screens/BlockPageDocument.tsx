@@ -40,6 +40,7 @@ import {FormOriginContext, formOriginUrl, registerFormBlock} from '@/blockeditor
 import {PageContextMenu} from '@/components/PageContextMenu';
 import {ExportBooksDialog, type ExportBooksChoice} from '@/components/ExportBooksDialog';
 import {loadChoiceControls} from '@/components/ui/choice-controls';
+import {OlderTextNotice} from '@/components/OlderTextNotice';
 import {PageProperties} from '@/components/PageProperties';
 import {PageHeaderControls} from '@/components/PageHeaderControls';
 import {PageCoverBanner} from '@/components/PageCover';
@@ -194,6 +195,8 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // one rebuilds that surface on every render (e.g. each save-status tick).
   const leaveToTitle = useCallback(() => titleRef.current?.focusEnd(), []);
   const leaveToEditor = useCallback(() => editorRef.current?.focusStart(), []);
+  // The keyboard's undo needs the caret in the editor. On touch it would open the keyboard.
+  const focusShownText = (): void => { if (!window.matchMedia?.('(pointer: coarse)').matches) leaveToEditor(); };
 
   // Scroll/flash a block when navigated here with a pending block anchor (a
   // search pick or a copied block link). Waits for the doc to decode + render.
@@ -860,6 +863,9 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
 
       <div className="px-6 md:px-10">
         <div className={columnClass}>
+          {pageId && doc && repairWritable && (
+            <OlderTextNotice key={doc.guid} pageId={pageId} doc={doc} stored={() => lastSnapshot.current} onShown={focusShownText} />
+          )}
           <div
             ref={editorWrapRef}
             className={cn(hasDatabase ? undefined : 'min-h-[40vh] pt-2', 'obe-editor-wrap relative')}

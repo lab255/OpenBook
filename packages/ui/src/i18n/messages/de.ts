@@ -831,6 +831,7 @@ export const de: PartialMessages = {
     saved: 'Gespeichert',
     saveFailed: 'Speichern fehlgeschlagen',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {changeNotFound: string} : {changeNotFound: 'Diese Änderung passt nicht mehr zur Seite. Öffne die Seite und bitte noch einmal darum.'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {olderText: string; showOlderText: string; olderTextShown: string; olderTextDecline: string; olderTextNotNeeded: string} : {olderText: 'Diese Seite enthält älteren Text, der nicht angezeigt wird', showOlderText: 'Älteren Text anzeigen', olderTextShown: 'Der ältere Text steht jetzt über dem übrigen', olderTextDecline: 'Nicht nötig', olderTextNotNeeded: 'Du wirst nicht mehr gefragt. Im Versionsverlauf bleibt der ältere Text noch eine Weile.'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {saveConflict: string} : {saveConflict: 'Speicherkonflikt — Änderungen vor dem Neuladen kopieren'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {conflictExport: string; conflictReload: string; conflictDiscard: string; conflictLeave: string} : {conflictExport: 'Lokale Kopie exportieren', conflictReload: 'Serverversion neu laden', conflictDiscard: 'Beim Neuladen oder Verlassen gehen ungespeicherte Änderungen verloren. Exportiere zuerst eine lokale Kopie.', conflictLeave: 'Ohne Speichern verlassen?'}),
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {saveTrashed: 'Die Seite oder eine übergeordnete Seite ist im Papierkorb — die letzten Änderungen sind nicht gespeichert'}),

@@ -1,7 +1,11 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 
-const {confirmRestore, listVersions, restoreVersion, toast} = vi.hoisted(() => ({
+const {confirmRestore, getPage, getVersion, listVersions, restoreVersion, savePage, shown, toast} = vi.hoisted(() => ({
+  getPage: vi.fn(async (): Promise<unknown> => null),
+  getVersion: vi.fn(async (): Promise<unknown> => null),
+  savePage: vi.fn(async (page: unknown) => page),
+  shown: {lines: [] as string[]},
   toast: vi.fn(),
   confirmRestore: vi.fn(async () => true),
   listVersions: vi.fn(async () => [
@@ -14,15 +18,16 @@ const {confirmRestore, listVersions, restoreVersion, toast} = vi.hoisted(() => (
       createdAt: '2026-08-11T00:00:00.000Z',
     },
   ]),
-  restoreVersion: vi.fn(async ():Promise<{id:string}|null> => ({id: 'page-1'})),
+  restoreVersion: vi.fn(async ():Promise<{id:string; data:unknown}|null> => ({id: 'page-1', data: {}})),
 }));
 
 vi.mock('@/components/ui/toast', () => ({showToast: toast}));
 
 vi.mock('@/data', () => {
   const client = {
-    getPage: async () => null,
-    getVersion: async () => null,
+    getPage,
+    getVersion,
+    savePage,
     listVersions,
     restoreVersion,
   };
@@ -43,11 +48,17 @@ vi.mock('@/providers', async () => {
   };
 });
 
-vi.mock('@/blockeditor/PresentBlocks', () => ({PresentBlocks: () => null}));
+vi.mock('@/blockeditor/PresentBlocks', () => ({
+  PresentBlocks: ({blocks}: {blocks: Array<{get: (key: string) => unknown}>}) => {
+    shown.lines = blocks.map((block) => String(block.get('text'))).filter(Boolean);
+    return null;
+  },
+}));
 vi.mock('../VersionDiff', () => ({VersionDiff: () => <div>Version diff</div>}));
 
 import {MENU_DESTRUCTIVE_CLASS} from '@/components/ui/menu-components';
 import {HistoryPaneBody} from '../HistoryPaneBody';
+import {decodeSnapshot, docToJSON, encodeSnapshot, makeBlock, rootBlocks, type BlockDocSnapshot} from '@/blockeditor/model';
 
 afterEach(() => {
   cleanup();
@@ -79,4 +90,42 @@ it('R8-6 expired restore reports the missing version and refreshes history',asyn
   fireEvent.click(screen.getByRole('menuitem',{name:'Restore this version'}));
   await waitFor(()=>expect(toast).toHaveBeenCalledWith({message:'Version no longer exists.'}));
   expect(listVersions).toHaveBeenCalledTimes(2);
+});
+
+describe('a version whose document leaves older text out', () => {
+  // As 4.6.3 left a page: the older text beside a document that doesn't have it.
+  const hidden = () => {
+    const doc = decodeSnapshot(undefined);
+    rootBlocks(doc).push([makeBlock({type: 'paragraph', text: 'Accepted suggestion'})]);
+    return {editorjs: {blocks: [{id: 'o1', type: 'paragraph', data: {text: 'Older line'}}]}, values: [], names: [], editor: 'blocks', blockdoc: encodeSnapshot(doc)};
+  };
+  const restoreIt = async () => {
+    fireEvent.contextMenu(await screen.findByText('Automatic checkpoint'));
+    fireEvent.click(screen.getByRole('menuitem', {name: 'Restore this version'}));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({message: 'Version restored.'}));
+  };
+
+  it('is previewed with that text, and restoring it puts the text into the page', async () => {
+    const data = hidden();
+    getVersion.mockResolvedValue({id: 'version-1', data});
+    getPage.mockResolvedValue({id: 'page-1', name: 'Test page', rev: 7, contentEpoch: 2, data});
+    restoreVersion.mockResolvedValueOnce({id: 'page-1', data});
+    render(<HistoryPaneBody />);
+    fireEvent.click(await screen.findByText('Automatic checkpoint'));
+    await waitFor(() => expect(shown.lines).toEqual(['Older line', 'Accepted suggestion']));
+    expect(savePage).not.toHaveBeenCalled();
+
+    await restoreIt();
+    const saved = savePage.mock.calls[0][0] as {data: {blockdoc: BlockDocSnapshot}};
+    expect(docToJSON(decodeSnapshot(saved.data.blockdoc)).map((block) => block.text?.[0]?.t).filter(Boolean)).toEqual(['Older line', 'Accepted suggestion']);
+  });
+
+  it('counts as restored when only the second step fails: the page then offers the text', async () => {
+    const data = hidden();
+    getPage.mockResolvedValue(null);
+    restoreVersion.mockResolvedValueOnce({id: 'page-1', data});
+    render(<HistoryPaneBody />);
+    await restoreIt();
+    expect(savePage).not.toHaveBeenCalled();
+  });
 });

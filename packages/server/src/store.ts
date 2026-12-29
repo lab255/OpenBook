@@ -1,4 +1,4 @@
-import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, type MergeEvidence} from './pageContent';
+import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextSettled, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
 import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
@@ -4726,7 +4726,8 @@ export class PageStore {
    * (keep-N still applies); `keep <= 0` is treated as the floor. One set-based
    * DELETE over a `ROW_NUMBER()` window — no per-row loop. Returns rows pruned.
    *
-   * A version kept for its older text ({@link losesOlderText}) is protected for good.
+   * A version kept for its older text ({@link losesOlderText}) stays until somebody has had
+   * that text put back into the page. From then on it is a version like any other.
    */
   async prunePageVersions(
     keep = PAGE_VERSION_KEEP,
@@ -4770,8 +4771,20 @@ export class PageStore {
 
   /** Protects, among the versions about to go, each that alone holds older text nobody was
    *  shown: the page lost it before its saves began to protect the version themselves.
+   *  Once somebody decided about the text, its version goes like any other.
    *  Returns each version that can't be judged, because it or what replaced it can't be read. */
   private async protectOlderText(doomed: string, limits: number[]): Promise<string[]> {
+    const decided = new Map<string, boolean>();
+    const settled = async (pageId: string): Promise<boolean> => {
+      if (!decided.has(pageId)) {
+        const [page] = await this.db.query<{data: PageSnapshot | string}>('SELECT data FROM pages WHERE id = $1', [pageId]);
+        decided.set(pageId, !!page && olderTextSettled(page.data));
+      }
+      return decided.get(pageId)!;
+    };
+    for (const {id, page_id: pageId} of await this.db.query<{id: string; page_id: string}>('SELECT id, page_id FROM page_versions WHERE protected_until = \'infinity\'')) {
+      if (await settled(pageId)) await this.db.query('UPDATE page_versions SET protected_until = NULL WHERE id = $1', [id]);
+    }
     const candidates = await this.db.query<{id: string; page_id: string}>(
       `SELECT id, page_id FROM page_versions WHERE ${doomed}
          AND jsonb_path_exists(data, '$.editorjs.blocks[0]')
@@ -4794,7 +4807,7 @@ export class PageStore {
       try { loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data)); }
       catch { /* not a page at all: this one can't be judged, and the others still are */ }
       if (loses === null) unread.push(id);
-      if (!loses) continue;
+      if (!loses || await settled(pageId)) continue;
       await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [id]);
       done.add(pageId);
     }

@@ -130,6 +130,15 @@ export function losesOlderText(before: PageSnapshot, after: PageSnapshot): boole
     return seed === undefined && !clocks.has(1);
   } catch { return null; }
 }
+/** Whether somebody had the older text put back, or said that it isn't needed. The app marks that in the document (`olderText.ts`). */
+export function olderTextSettled(data: PageSnapshot | string): boolean {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, bytes(binary(typeof data === 'string' ? JSON.parse(data) as PageSnapshot : data) ?? ''));
+    const decision = doc.getMap('_olderText');
+    return decision.get('shown') === true || decision.get('notNeeded') === true;
+  } catch { return false; } finally { doc.destroy(); }
+}
 /** Compare overlapping immutable struct payloads, not just client clocks.
  * Splits are normalized to the same clock interval. GC/deleted content may
  * erase payloads legitimately; that side must prove the interval deleted. */

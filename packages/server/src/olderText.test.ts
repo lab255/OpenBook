@@ -114,6 +114,23 @@ describe('a version that alone holds older text', () => {
     expect((await versions()).filter((version) => version.kept)).toEqual(kept); // the page's one place stays with the first
   });
 
+  it.each(['shown', 'notNeeded'])('goes like any other once somebody has decided about the text (%s), and stays if they undid that', async (decision) => {
+    const doc = add(new Y.Doc(), 'Accepted');
+    await save(accepted(doc));
+    await save(edited(add(doc, 'First edit')));
+    const mark = doc.getMap('_olderText');
+    mark.set(decision, true);
+    mark.set(decision, false);
+    await yearLater(doc);
+    await store.prunePageVersions();
+    expect((await versions()).some(({kept}) => kept)).toBe(true);
+    mark.set(decision, true);
+    await yearLater(doc);
+    await store.prunePageVersions();
+    expect(await holders()).toEqual([]);
+    expect((await versions()).map(({kept}) => kept)).toEqual([false, false, false]);
+  });
+
   it('waits while the text is still on the page: live edits and agents leave it there', async () => {
     const doc = add(new Y.Doc(), 'Accepted');
     await save(accepted(doc));
@@ -218,6 +235,13 @@ describe('a stored page of a shape nobody expects', () => {
     for (const [name, shape] of [...shapes, ['a page that is only text', null] as const]) {
       const data = shape ? odd(shape) : 'x';
       odds.push([`${name}, going`, await history([data]), data], [`${name}, coming`, await history([OLD, data]), OLD]);
+    }
+    // And as the page itself, whose kept version is looked at each time.
+    for (const [name, shape] of [...shapes, ['a page that is only text', null] as const]) {
+      const id = await history([OLD]);
+      await db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE page_id = $1 AND data->\'editorjs\' = $2::jsonb', [id, JSON.stringify(OLD.editorjs)]);
+      await db.query('UPDATE pages SET data = $2::jsonb WHERE id = $1', [id, JSON.stringify(shape ? odd(shape) : 'x')]);
+      odds.push([`${name}, as the page`, id, OLD]);
     }
     const healthy = await history([{...OLD, editorjs: {blocks: []}}]);
     expect(await count(healthy)).toBe(5);
