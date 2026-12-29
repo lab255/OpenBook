@@ -129,6 +129,9 @@ interface AccountContextValue {
   addAccount: () => void;
   /** Forget account `id` locally (token + metadata). Switches active away from it. */
   removeAccount: (id: string) => void;
+  /** The key of a signed-in account, in use or not. The web address needs its own
+   *  account's key while another is in use. Null when there is none here. */
+  keyOf?: (id: string) => Promise<string | null>;
   /** Re-mint the active identity JWS now (e.g. after forwarding on/off changes the
    *  required audience, OB-202). Resolves to the audience the issuer scoped the new
    *  token to, or null when unscoped / nothing minted / disconnected. */
@@ -625,6 +628,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // In-memory token cache for this session, so switching accounts is instant and
   // the sync effect can read the active token without an async round-trip.
   const tokensRef = useRef<Map<string, string>>(new Map());
+  /** Accounts being signed out: their keys are given to nobody any more. */
+  const leavingRef = useRef(new Set<string>());
   // >0 while an account is being activated (settings reconcile + identity mint in
   // flight). During that window `token` has already flipped to the new account but
   // the live blob may still be the previous account's, so the debounced push must
@@ -890,7 +895,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Refresh a minute before expiry (but at least 30s out).
         const ms = Math.max(30_000, expiryMs - Date.now() - 60_000);
         identityTimer.current = setTimeout(() => void refreshRef.current(tok), ms);
-        return personaOf(res.identity);
+        const persona = personaOf(res.identity);
+        if (!__OB_SAFE_EXPORT_VIEWER__ && persona) {
+          // Signed in while nobody could say who this is: the same key says it now.
+          const row = indexRef.current.find((candidate) => !candidate.subject && tokensRef.current.get(candidate.id) === tok);
+          if (row) patchRow(row.id, {email: persona.email, personName: givenName(persona), subject: persona.subject, name: persona.email ?? persona.name ?? row.name});
+        }
+        return persona;
       } catch (err) {
         // A refresh FAILED before a definitive answer. NEVER let the refresh loop
         // die here: a one-shot timer fired to get us in, so without rescheduling the
@@ -927,7 +938,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return null;
       }
     },
-    [client, inUse],
+    [client, inUse, patchRow],
   );
   const refreshRef = useRef(refreshIdentity);
   refreshRef.current = refreshIdentity;
@@ -1129,53 +1140,64 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // timer) up front — before activating any fallback — so the removed account's
       // verified identity never lingers for a round-trip, and never survives a
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
-      const wasActive = activeIdRef.current === id;
-      if (wasActive && !arriving.current) {
-        clearIdentity();
-      } else if (wasActive && identityOf.current !== arriving.current) {
-        // A new sign-in is about to take over but has no identity yet. Only this
-        // account's goes; the timer may already be the new one's.
-        setIdentityToken(null);
-        identityExpiryRef.current = null;
-      }
-      const row = indexRef.current.find((candidate) => candidate.id === id);
-      const cached = tokensRef.current.get(id);
-      tokensRef.current.delete(id); // from here on no answer to it counts
-      const storedToken = cached ?? (await secretStoreRef.current.get(id));
-      if (row?.identityOnly && storedToken) {
-        try {
-          await fetch(API.ableOauthRefresh, {
-            method: 'DELETE',
-            headers: {authorization: `Bearer ${storedToken}`},
-          });
-        } catch {
-          /* best-effort cleanup: local sign-out must still complete while offline */
+      const dropIdentity = (): void => {
+        if (activeIdRef.current !== id) return;
+        if (!arriving.current) {
+          clearIdentity();
+        } else if (identityOf.current !== arriving.current) {
+          // A new sign-in is about to take over but has no identity yet. Only this
+          // account's goes; the timer may already be the new one's.
+          setIdentityToken(null);
+          identityExpiryRef.current = null;
         }
-      }
+      };
+      leavingRef.current.add(id);
       try {
-        await secretStoreRef.current.delete(id);
-      } catch {
-        /* best-effort */
+        dropIdentity();
+        const row = indexRef.current.find((candidate) => candidate.id === id);
+        const cached = tokensRef.current.get(id);
+        tokensRef.current.delete(id); // from here on no answer to it counts
+        // Without its key, as in a locked keychain, the account can still be removed.
+        const storedToken = cached ?? (await secretStoreRef.current.get(id).catch(() => null));
+        if (row?.identityOnly && storedToken) {
+          try {
+            await fetch(API.ableOauthRefresh, {
+              method: 'DELETE',
+              headers: {authorization: `Bearer ${storedToken}`},
+            });
+          } catch {
+            /* best-effort cleanup: local sign-out must still complete while offline */
+          }
+        }
+        try {
+          await secretStoreRef.current.delete(id);
+        } catch {
+          /* best-effort */
+        }
+        tokensRef.current.delete(id);
+        if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+        changeIndex((rows) => rows.filter((r) => r.id !== id));
+      } finally {
+        leavingRef.current.delete(id); // whatever happened, or its address would stay off
       }
-      tokensRef.current.delete(id);
-      if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-      changeIndex((rows) => rows.filter((r) => r.id !== id));
-      // A dormant account, or another one came into use meanwhile: that one stays.
-      if (!wasActive || activeIdRef.current !== id || arriving.current) return;
+      dropIdentity(); // it may have come into use, or been used, during the waits
+      // It isn't the one in use, or another one is about to be: that one stays.
+      if (activeIdRef.current !== id || arriving.current) return;
       // The first one that can be used. One whose key is gone waits for a new sign-in.
       let rest = indexRef.current;
       for (let next = accountAfter(rest, id); next; next = accountAfter(rest, id)) {
         const candidate = next.id;
-        const tok = tokensRef.current.get(candidate) ?? (await secretStoreRef.current.get(candidate));
+        const tok = tokensRef.current.get(candidate) ?? (await secretStoreRef.current.get(candidate).catch(() => undefined));
         if (activeIdRef.current !== id || arriving.current) return;
         if (tok) {
           await activateRef.current(candidate, tok);
           return;
         }
-        refuse(candidate);
+        if (tok !== undefined) refuse(candidate); // a locked keychain doesn't say that it's gone
         rest = rest.filter((r) => r.id !== candidate);
       }
-      // Nothing left to fall back to (identity already cleared above).
+      // Nothing left to fall back to.
+      dropIdentity();
       lastSyncedBlob.current = null;
       setToken(null);
       setIdentityOnly(false);
@@ -1707,6 +1729,13 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     void forgetRef.current(id);
   }, []);
 
+  const keyOf = useCallback(async (id: string): Promise<string | null> => {
+    const row = indexRef.current.find((candidate) => candidate.id === id);
+    if (!row || row.identityOnly || row.needsSignIn || leavingRef.current.has(id)) return null;
+    const key = tokensRef.current.get(id) ?? (await secretStoreRef.current.get(id)) ?? null;
+    return leavingRef.current.has(id) || !indexRef.current.some((candidate) => candidate.id === id) ? null : key;
+  }, []);
+
   const exposedAccounts = useMemo<ConnectedAccount[]>(
     () =>
       accounts.map((r) => ({
@@ -1756,6 +1785,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       setActiveAccount,
       addAccount: signIn,
       removeAccount,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,
@@ -1781,6 +1811,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       activeAccountId,
       setActiveAccount,
       removeAccount,
+      keyOf,
       remintIdentity,
       identityIssuance,
       identityExpired,

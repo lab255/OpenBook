@@ -15,6 +15,7 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
+import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
 
 /**
@@ -52,8 +53,9 @@ function ForwardingStatusBadge({status}: {status: ForwardingStatus}) {
  * running when this panel closes; here we just drive it and show status.
  */
 export function ForwardingSection() {
-  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, enable, disable} =
+  const {supported, enabled, status, host, busy, error, errorClass, retryPending, audienceNotice, claimRefusal, signInPending, waitsFor, needsTurn, disable} =
     useForwarding();
+  const share = useShareLibrary();
   const {connected, remintIdentity} = useAccount();
   // Defense-in-depth owner guard for the address-scope control, matching the
   // ShareDialog gating: `publishedHost` already implies this device is the owner,
@@ -83,14 +85,15 @@ export function ForwardingSection() {
         }
         checked={enabled}
         disabled={busy}
-        onCheckedChange={(v) => void (v ? enable() : disable())}
+        onCheckedChange={(v) => void (v ? share() : disable())}
       />
       {/* A signed-out flip isn't a silent snap-back: the sign-in handoff is in flight
           and the enable auto-resumes once the account connects — say so. The live
           region is mounted PERSISTENTLY (only its text swaps) because content arriving
           together with a fresh `role="status"` node isn't announced by most screen
           readers (same a11y rule as the toast layer). */}
-      {!connected && (
+      <AddressWaits canSwitch />
+      {!connected && !waitsFor && (
         <p role="status" className="text-xs text-muted-foreground">
           {signInPending ? t('forwarding.signInPending') : t('forwarding.signInHint')}
         </p>
@@ -108,7 +111,7 @@ export function ForwardingSection() {
       {/* A precondition, not a crash: the owner is signed in but their identity isn't
           verified yet. Render it muted (like `signInHint`) with a refresh affordance —
           reserve the destructive red below for a genuine claim failure. */}
-      {claimRefusal === 'unverified' && (
+      {claimRefusal === 'unverified' && !waitsFor && !needsTurn && (
         <p className="text-xs text-muted-foreground">
           {t('forwarding.claimRefusedUnverified')}{' '}
           <button

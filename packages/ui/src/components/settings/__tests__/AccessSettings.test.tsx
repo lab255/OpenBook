@@ -7,7 +7,7 @@ import {DataProvider} from '@/data/DataProvider';
 import {HudProvider, I18nProvider, PlatformCapabilitiesProvider, useHud, type PlatformCapabilities} from '@/providers';
 
 const OWNER = 'https://account.example#ana';
-const web = {supported: true, enabled: false, status: 'idle', host: null as string | null, errorClass: null as string | null, siteVisibility: null as string | null, retryPending: false};
+const web = {supported: true, enabled: false, status: 'idle', host: null as string | null, errorClass: null as string | null, siteVisibility: null as string | null, retryPending: false, ownedByOther: null as object | null, waitsFor: null as object | null, needsTurn: null as object | null};
 const account = {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'ana@example.com', subject: OWNER}]};
 const selectPage = vi.fn();
 vi.mock('@/providers', async (importOriginal) => ({
@@ -73,7 +73,7 @@ const row = (name: string | RegExp) => screen.getAllByText(name).map((e) => e.cl
 const strip = () => screen.getAllByRole('status')[0].textContent;
 
 beforeEach(() => {
-  Object.assign(web, {supported: true, enabled: false, status: 'idle', host: null, errorClass: null, siteVisibility: null, retryPending: false});
+  Object.assign(web, {supported: true, enabled: false, status: 'idle', host: null, errorClass: null, siteVisibility: null, retryPending: false, ownedByOther: null, waitsFor: null, needsTurn: null});
   Object.assign(account, {connected: true, status: 'connected', activeAccountId: 'a', accounts: [{id: 'a', name: 'ana@example.com', subject: OWNER}]});
   localStorage.clear();
   selectPage.mockClear();
@@ -351,6 +351,16 @@ describe('from where it can be opened', () => {
     expect(strip()).toContain('Connecting…');
   });
 
+  it.each([
+    ['needsTurn', {owner: 'x#work'}],
+    ['waitsFor', {reason: 'switch', account: 'ana@work.example', id: 'b'}],
+  ])('leads to Manage while the address waits for a person (%s)', async (why, value) => {
+    Object.assign(web, {enabled: true, status: 'offline', host: 'amber.example', retryPending: true, [why]: value});
+    await open(shared);
+    expect(strip()).toContain('It isn’t reconnecting by itself. Choose Manage next to “Web address”.');
+    expect(strip()).not.toContain('keeps trying');
+  });
+
   it('stays private on this computer, and says what waits', async () => {
     await open(shared);
     expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address or network access is on.`);
@@ -410,8 +420,18 @@ describe('from where it can be opened', () => {
     account.activeAccountId = 'b';
     await open(shared, {info: {you: {...you, subject: 'x#work'} as InstanceInfo['you']}});
     expect(strip()).toContain('This library belongs to ana@example.com');
+    expect(strip()).toContain('Its web address stays with ana@example.com.');
     expect(row('ana@example.com')).toContain('Owner');
     expect(row('ana@example.com')).not.toContain('You');
+  });
+
+  it.each([true, false])('doesn’t say the address is the owner’s while it is another account’s (owner known: %s)', async (known) => {
+    account.accounts = [{id: 'b', name: 'ana@work.example', subject: 'x#work'}, ...(known ? account.accounts : [])];
+    account.activeAccountId = 'b';
+    Object.assign(web, {enabled: true, status: 'online', host: 'amber.example', ownedByOther: {account: 'ana@work.example', id: 'b', pending: false}});
+    await open(shared, {info: {you: {...you, subject: 'x#work'} as InstanceInfo['you']}});
+    expect(strip()).toContain(`This library belongs to ${known ? 'ana@example.com' : 'another account'}`);
+    expect(strip()).not.toContain('Its web address stays with');
   });
 
   it('needs no account before the library has an owner', async () => {

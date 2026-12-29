@@ -1064,6 +1064,80 @@ describe('AccountProvider — answers that come too late', () => {
     });
   });
 
+  describe('using an account while its key is being deleted', () => {
+    /** The store deletes the key only when `finish()` is called. */
+    const slowToForget = async () => {
+      const keys = new Map<string, string>();
+      let release = (): void => undefined;
+      const until = new Promise<void>((resolve) => { release = resolve; });
+      const secretStore: AccountSecretStore = {
+        get: async (id) => keys.get(id) ?? null,
+        set: async (id, tok) => { keys.set(id, tok); },
+        delete: async (id) => { await until; keys.delete(id); },
+      };
+      const {result} = both({account: {secretStore}});
+      const work = await signInAs(result, 'tok-work');
+      const finish = (): Promise<void> => act(async () => {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      return {result, work, keys, finish};
+    };
+    const nobody = (result: Both): void => {
+      expect(identity()).toBeUndefined();
+      expect(result.current.account).toMatchObject({activeAccountId: null, token: null, status: 'disconnected', accounts: []});
+    };
+
+    it('leaves nothing of it in use after switching to it', async () => {
+      const {result, work, finish} = await slowToForget();
+      await signInAs(result, 'tok-personal');
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.setActiveAccount(work));
+      await waitFor(() => uses(result, 'tok-work', 'Work'));
+      await finish();
+      await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+      expect(result.current.account.accounts.map((a) => a.email)).toEqual(['me@home.example']);
+    });
+
+    it('leaves nothing of it in use after signing in to it again', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      await signInAs(result, 'tok-work-new');
+      expect(identity()).toBe('work');
+      await finish();
+      nobody(result);
+    });
+
+    it('leaves nothing of it in use after “Sync now”', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.syncNow());
+      await waitFor(() => expect(identity()).toBe('work'));
+      await finish();
+      nobody(result);
+    });
+
+    it('doesn’t disturb another account that signed in meanwhile', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      await signInAs(result, 'tok-personal');
+      await finish();
+      uses(result, 'tok-personal', 'Personal');
+    });
+
+    it('nor one that is still arriving, but stops using the old identity', async () => {
+      const {result, work, finish} = await slowToForget();
+      act(() => result.current.account.removeAccount(work));
+      act(() => result.current.account.syncNow());
+      await waitFor(() => expect(identity()).toBe('work'));
+      const mint = await signInHalfway(result, 'tok-personal');
+      await finish();
+      expect(identity()).toBeUndefined();
+      await mint();
+      await waitFor(() => uses(result, 'tok-personal', 'Personal'));
+    });
+  });
+
   it('goes back to the account before when a new key can’t be stored', async () => {
     const keys = new Map<string, string>();
     let full = false;

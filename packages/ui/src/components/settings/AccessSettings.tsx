@@ -149,7 +149,7 @@ export default function AccessSettings() {
   const {selectPage} = useNavigation();
   const {serverControls, browserLocalLibrary} = usePlatformCapabilities();
   const account = useOptionalAccount();
-  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility, retryPending} = useForwarding();
+  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn} = useForwarding();
 
   const [facts, setFacts] = useState<{summary: AccessSummary; partial: boolean; info: InstanceInfo; network: ServerInfo | null} | null>(null);
   const [failure, setFailure] = useState<'signedOut' | 'forbidden' | 'outdated' | 'failed' | null>(null);
@@ -283,9 +283,13 @@ export default function AccessSettings() {
     if (elsewhere) {
       const vars = {me: using?.name ?? '', device};
       const dot = online ? STATUS_DOT_CLASS.ok : off;
-      return ownerName
-        ? {dot, title: t('access.belongsTo', {owner: ownerName}), hint: hints(t('access.belongsToHint', {...vars, owner: ownerName}), lanHint)}
-        : {dot, title: t('access.belongsToOther'), hint: hints(t('access.belongsToOtherHint', vars), lanHint)};
+      // The address can belong to yet another account than the library.
+      const address = !ownedByOther && (ownerName ? t('access.addressWith', {owner: ownerName}) : t('access.addressWithOther'));
+      return {
+        dot,
+        title: ownerName ? t('access.belongsTo', {owner: ownerName}) : t('access.belongsToOther'),
+        hint: hints(t('access.belongsToHint', vars), address, lanHint),
+      };
     }
     const awake = t('access.onlineHint', {device});
     if (online) return {dot: STATUS_DOT_CLASS.ok, title: t('access.online', {who: openTo(true)}), hint: hints(awake, lanHint)};
@@ -293,9 +297,11 @@ export default function AccessSettings() {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.connecting'), hint: hints(awake, lanHint)};
     }
     if (webOn) {
-      const cause = !account?.connected || errorClass === 'auth' ? 'access.offlineSignIn'
-        : !retryPending ? 'access.offlineStopped'
-          : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
+      // Those wait for a person, and Manage leads to what to do.
+      const cause = waitsFor || needsTurn ? 'access.offlineStopped'
+        : !account?.connected || errorClass === 'auth' ? 'access.offlineSignIn'
+          : !retryPending ? 'access.offlineStopped'
+            : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.offline'), hint: hints(t(cause), t('access.stillHere', {device}), lanHint)};
     }
     if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: t('access.network', {who: openTo(false)}), hint: hints(t('access.webIsOff'), awake)};

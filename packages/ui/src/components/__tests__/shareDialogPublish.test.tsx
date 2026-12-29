@@ -5,7 +5,7 @@ import type {DataClient, InstanceInfo, PageVisibility, PageVisibilityUpdate, Sit
 import {guestPrincipal} from '@book.dev/sdk';
 import ShareDialog from '../ShareDialog';
 import {DataProvider} from '@/data/DataProvider';
-import {I18nProvider} from '@/providers';
+import {ConfirmProvider, I18nProvider} from '@/providers';
 import {closeKitPanel, getKitPanel} from '@/blockeditor/kit/kitPanel';
 
 // Drive the published address + its audience scope per-test (GATE-6): the Publish
@@ -13,6 +13,8 @@ import {closeKitPanel, getKitPanel} from '@/blockeditor/kit/kitPanel';
 // actually reachable at a *.book.cloud address.
 let mockHost: string | null = null;
 let mockSiteVisibility: SiteVisibility | null = null;
+let mockWaitsFor: {reason: 'signIn'; account: string | null; id: null} | null = null;
+let mockNeedsTurn: {owner: string | null} | null = null;
 const setSiteVisibility = vi.fn(async () => undefined);
 vi.mock('@/providers', async (orig) => {
   const actual = await orig<typeof import('@/providers')>();
@@ -26,6 +28,9 @@ vi.mock('@/providers', async (orig) => {
         siteVisibility: mockSiteVisibility,
         siteVisibilityBusy: false,
         setSiteVisibility,
+        waitsFor: mockWaitsFor,
+        needsTurn: mockNeedsTurn,
+        ...(mockNeedsTurn && {enabled: true, claimRefusal: 'unverified'}),
       }) as ReturnType<typeof actual.useForwarding>,
   };
 });
@@ -60,7 +65,7 @@ const wrap = (fixture: VisibilityFixture, over: Partial<DataClient> = {}, instan
           } as unknown as DataClient
         }
       >
-        <ShareDialog pageId="p1" />
+        <ConfirmProvider><ShareDialog pageId="p1" /></ConfirmProvider>
       </DataProvider>
     </I18nProvider>,
   );
@@ -104,11 +109,40 @@ const formPage = (over: {
 beforeEach(() => {
   mockHost = 'rae.book.cloud';
   mockSiteVisibility = 'published';
+  mockWaitsFor = null;
+  mockNeedsTurn = null;
   setSiteVisibility.mockClear();
 });
 afterEach(() => {
   cleanup();
   closeKitPanel({keepPane: true});
+});
+
+describe('ShareDialog — an address that waits for its account', () => {
+  it('says whom to sign in as instead of offering to turn it on', async () => {
+    mockHost = null;
+    wrap('inherit');
+    open();
+    await screen.findByRole('button', {name: 'Publish this library'});
+    cleanup();
+
+    mockWaitsFor = {reason: 'signIn', account: 'mira@example.com', id: null};
+    wrap('inherit');
+    open();
+    expect(await screen.findByText('The web address is waiting for mira@example.com. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Publish this library'})).toBeNull();
+    expect(screen.queryByText('This link only works on this device.')).toBeNull(); // in other languages it says to publish
+  });
+
+  it('offers neither to turn it on nor to confirm who you are when only off and on helps', async () => {
+    mockHost = null;
+    mockNeedsTurn = {owner: null};
+    wrap('restricted', {}, {localOwner: true});
+    open();
+    expect(await screen.findByText(/then turn “Publish this library” off and on again/)).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Publish this library'})).toBeNull();
+    expect(screen.queryByText('Refresh identity')).toBeNull();
+  });
 });
 
 describe('ShareDialog — page discovery (UP-3)', () => {

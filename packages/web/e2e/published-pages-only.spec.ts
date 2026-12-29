@@ -135,13 +135,17 @@ async function startClaimedInstance(workerIndex: number): Promise<ClaimedInstanc
     });
     if (!trusted.ok) throw new Error(`could not trust the e2e issuer: ${trusted.status}`);
 
-    // Claim. `ownerSubject` in the body is deliberately a decoy — the route binds
-    // the verified `iss#sub`, so this also pins that it ignores caller-supplied
-    // subjects.
+    // A claim for anybody but the person who sends it is refused.
+    const decoy = await fetch(`${url}/api/instance`, {
+      method: 'PUT',
+      headers: owner,
+      body: JSON.stringify({ownerSubject: 'not-the-subject-that-asks'}),
+    });
+    expect(decoy.status).toBe(403);
     const claim = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: owner,
-      body: JSON.stringify({ownerSubject: 'not-the-subject-that-gets-bound'}),
+      body: JSON.stringify({ownerSubject: `${ISS}#pub1-owner-${workerIndex}`}),
     });
     if (!claim.ok) throw new Error(`claim failed: ${claim.status}`);
     const config = (await claim.json()) as {ownerSubject?: string; guestAccess?: string; defaultVisibility?: string};
