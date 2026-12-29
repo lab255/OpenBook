@@ -16,6 +16,7 @@ import {BackupScheduler} from './backups';
 import {LedgerAutoExporter} from './ledgerAutoExport';
 import {RosterSyncer, httpRosterFetcher, type RosterAssertionProvider} from './rosterSync';
 import {isLoopbackHostname} from './hostGuard';
+import {networkView} from './networkView';
 import {requireKey} from './portKey';
 import {readFileSync, writeFileSync, rmSync, unlinkSync, mkdirSync} from 'node:fs';
 import {createServer, type IncomingMessage, type Server} from 'node:http';
@@ -60,6 +61,11 @@ export interface StartOptions {
    * itself. The desktop app sets this on the port it opens for agents. See `portKey.ts`.
    */
   tcpKeyRequired?: boolean;
+  /**
+   * Requests from other devices on the TCP port can only view the public pages. The desktop
+   * app sets this when it opens the library to the network. See `networkView.ts`.
+   */
+  networkViewOnly?: boolean;
   /**
    * Called once every requested listener is bound. The library folder is brought up to
    * date after that, which can take long; {@link startServer} resolves when it is done.
@@ -697,8 +703,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const host = opts.host ?? DEFAULT_HOST;
     const port = opts.port ?? DEFAULT_PORT;
     let tcpServer!: NodeServer;
+    let fetch = opts.tcpKeyRequired ? requireKey(app.fetch) : app.fetch;
+    if (opts.networkViewOnly) fetch = networkView(fetch);
     const info = await new Promise<{port: number}>((resolve, reject) => {
-      tcpServer = serve({fetch: opts.tcpKeyRequired ? requireKey(app.fetch) : app.fetch, hostname: host, port}, (addr) => {
+      tcpServer = serve({fetch, hostname: host, port}, (addr) => {
         tcpServer.removeAllListeners('error');
         resolve(addr);
       });

@@ -3081,14 +3081,17 @@ export const en = {
     stop: 'Stop',
     refresh: 'Refresh',
     publish: 'Local network access (advanced)',
-    publishDescription: 'Spin up a shareable server so other devices on your network can open this library.',
+    publishDescription: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Spin up a shareable server so other devices on your network can open this library.'
+      : 'Let other devices on your network view the pages that anyone with the link can open.',
     publishToggle: 'Turn on local network access',
     publishWarning: __OB_SAFE_EXPORT_VIEWER__
       ? 'No login required: anyone on your network who can reach the address below gets in at your library’s Default access level (set above) — at Write, that means they can read and edit everything. Only turn this on for networks you trust.'
-      : 'No sign-in needed: anyone on your network who opens the address below can read whatever your library’s Default access (set above) allows. They can’t edit pages. Only turn this on for networks you trust.',
+      : 'No sign-in needed: anyone on your network can view the pages that anyone with the link can open. If Default access (set above) is “{view}” or “{edit}”, that includes every page without its own setting. Only turn this on for networks you trust.',
     lanAddress: 'Network address',
-    openInBrowserHint:
-      'Open this address in any browser on your network to use OpenBook there — no install needed. It opens with the library’s guest access (see Default access above). Signing in to an account over a plain LAN address isn’t supported yet.',
+    openInBrowserHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Open this address in any browser on your network to use OpenBook there — no install needed. It opens with the library’s guest access (see Default access above). Signing in to an account over a plain LAN address isn’t supported yet.'
+      : 'Open this address in any browser on your network. It’s view only: to sign in, comment, edit, send a form or connect an app from another device, use the web address. Apps on this computer keep working.',
     accessToken: 'Access token',
     copy: 'Copy',
     copied: 'Copied',
@@ -3204,7 +3207,7 @@ export const en = {
     description: 'Back up, restore, and export your library data.',
   },
   // Settings → Access. {device} is `mac` or `computer`.
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: Record<'title' | 'description' | 'mac' | 'computer' | 'manage' | 'manageGroup' | 'showAll' | 'off' | 'copy' | 'copied' | 'done' | 'tryAgain' | 'failed' | 'adminOnly' | 'signedOut' | 'outdated' | 'fromShare' | 'loading' | 'private' | 'privateNone' | 'privateOneApp' | 'privateApps' | 'online' | 'onlineHint' | 'connecting' | 'offline' | 'offlineNoInternet' | 'offlineRetry' | 'offlineSignIn' | 'browser' | 'browserHint' | 'openTo' | 'belongsTo' | 'belongsToHint' | 'belongsToOther' | 'belongsToOtherHint' | 'you' | 'onePerson' | 'people' | 'everyone' | 'everyoneSignedIn' | 'oneForm' | 'forms' | 'oneApp' | 'apps' | 'peopleTitle' | 'youHere' | 'youLabel' | 'noAccount' | 'anyoneReaching' | 'owner' | 'wholeLibrary' | 'onePage' | 'pages' | 'canEditOnePage' | 'canEditPages' | 'canView' | 'canEdit' | 'canManage' | 'waiting' | 'anyoneLink' | 'canAnswer' | 'formLink' | 'formPage' | 'formClosed' | 'inTrash' | 'appsTitle' | 'appsOff' | 'appsOffHint' | 'readOnly' | 'readWrite' | 'alsoWeb' | 'lastUsed' | 'justNow' | 'neverUsed' | 'editsWaitHint' | 'editsDirect' | 'directPages' | 'showPages' | 'webTitle' | 'webOff' | 'lanTitle' | 'lanDevices' | 'privateShared' | 'offlineStopped' | 'stillHere' | 'lanToo' | 'lanUnknownHint' | 'network' | 'webIsOff' | 'webIsOffTitle' | 'elsewhereHint' | 'restElsewhere' | 'allReachingEdit' | 'allReachingView' | 'allSignedInEdit' | 'oneLink' | 'links' | 'noOwner' | 'memberPages' | 'defaultPages' | 'canComment' | 'commentSignedIn' | 'someInTrash' | 'someClosed' | 'suspended' | 'suspendedMember' | 'stillOnePage' | 'stillPages' | 'nothing' | 'onlyOpen' | 'anyoneSignedIn' | 'through' | 'anyoneFormLink' | 'anyoneFormPage' | 'linkedLibrary' | 'linkedLibraryHint' | 'signInTitle' | 'provider' | 'providerEmail' | 'alsoLan' | 'webLater' | 'noApps' | 'editsWait' | 'editsDirectHint' | 'webOn' | 'webSignIn' | 'lanUnknown' | 'lanOn' | 'lanOnApps', string>} : {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: Record<'title' | 'description' | 'mac' | 'computer' | 'manage' | 'manageGroup' | 'showAll' | 'off' | 'copy' | 'copied' | 'done' | 'tryAgain' | 'failed' | 'adminOnly' | 'signedOut' | 'outdated' | 'fromShare' | 'loading' | 'private' | 'privateNone' | 'privateOneApp' | 'privateApps' | 'online' | 'onlineHint' | 'connecting' | 'offline' | 'offlineNoInternet' | 'offlineRetry' | 'offlineSignIn' | 'browser' | 'browserHint' | 'openTo' | 'belongsTo' | 'belongsToHint' | 'belongsToOther' | 'belongsToOtherHint' | 'you' | 'onePerson' | 'people' | 'everyone' | 'everyoneSignedIn' | 'oneForm' | 'forms' | 'oneApp' | 'apps' | 'peopleTitle' | 'youHere' | 'youLabel' | 'noAccount' | 'anyoneReaching' | 'owner' | 'wholeLibrary' | 'onePage' | 'pages' | 'canEditOnePage' | 'canEditPages' | 'canView' | 'canEdit' | 'canManage' | 'waiting' | 'anyoneLink' | 'canAnswer' | 'formLink' | 'formPage' | 'formClosed' | 'inTrash' | 'appsTitle' | 'appsOff' | 'appsOffHint' | 'readOnly' | 'readWrite' | 'alsoWeb' | 'lastUsed' | 'justNow' | 'neverUsed' | 'editsWaitHint' | 'editsDirect' | 'directPages' | 'showPages' | 'webTitle' | 'webOff' | 'lanTitle' | 'lanDevices' | 'offlineStopped' | 'stillHere' | 'lanUnknownHint' | 'webIsOff' | 'webIsOffTitle' | 'elsewhereHint' | 'restElsewhere' | 'allReachingEdit' | 'allReachingView' | 'allSignedInEdit' | 'oneLink' | 'links' | 'noOwner' | 'memberPages' | 'defaultPages' | 'canComment' | 'commentSignedIn' | 'someInTrash' | 'someClosed' | 'suspended' | 'suspendedMember' | 'stillOnePage' | 'stillPages' | 'nothing' | 'onlyOpen' | 'anyoneSignedIn' | 'through' | 'anyoneFormLink' | 'anyoneFormPage' | 'linkedLibrary' | 'linkedLibraryHint' | 'signInTitle' | 'provider' | 'providerEmail' | 'webLater' | 'noApps' | 'editsWait' | 'editsDirectHint' | 'webOn' | 'webSignIn' | 'lanUnknown' | 'privateShared' | 'lanToo' | 'lanTitleAll' | 'lanTitleOne' | 'lanTitlePages' | 'lanTitleNone' | 'lanAll' | 'lanOne' | 'lanPages' | 'lanNone' | 'lanViewOnly', string>} : {
     access: {
       title: 'Access',
       description: 'Who and what can open this library.',
@@ -3289,12 +3292,9 @@ export const en = {
       webOff: 'Open this library from your other devices, and share it.',
       lanTitle: 'This network',
       lanDevices: 'Other devices on this network',
-      privateShared: 'Others can open what you shared once the web address or network access is on.',
       offlineStopped: 'It isn’t reconnecting by itself. Choose Manage next to “Web address”.',
       stillHere: 'The library still opens on this {device}.',
-      lanToo: 'Other devices on this network can connect too.',
       lanUnknownHint: 'Couldn’t check whether other devices on this network can connect.',
-      network: 'On this network: {who}',
       webIsOff: 'The web address is off.',
       webIsOffTitle: 'Web address off',
       elsewhereHint: 'The web address and network access are set on the computer that keeps this library.',
@@ -3326,7 +3326,6 @@ export const en = {
       signInTitle: 'Trusted sign-in',
       provider: 'People who sign in here count as signed in. It isn’t trusted for email addresses, so it can’t be used to accept email invitations.',
       providerEmail: 'People who sign in here count as signed in. It’s also trusted for email addresses, so it decides who can accept an email invitation.',
-      alsoLan: 'Also on this network',
       webLater: 'Over the web once the address is on',
       noApps: 'No agents or apps have access.',
       editsWait: 'Changes to existing pages wait for review',
@@ -3334,8 +3333,17 @@ export const en = {
       webOn: 'For everyone with access above, and apps allowed over the web. The owner can open everything.',
       webSignIn: 'Only after signing in, with the access shown above. The owner can open everything.',
       lanUnknown: 'Couldn’t check whether they can connect.',
-      lanOn: 'Everyone with access above can use the library here too. Without signing in, only public pages and forms open.',
-      lanOnApps: 'Everyone with access above, and every app, can use the library here too. Without signing in, only public pages and forms open.',
+      privateShared: 'Others can open what you shared once the web address is on.',
+      lanToo: 'Other devices on this network can view what anyone with the link can open.',
+      lanTitleAll: 'Anyone on this network can view every page without its own setting',
+      lanTitleOne: 'Anyone on this network can view 1 page',
+      lanTitlePages: 'Anyone on this network can view {n} pages',
+      lanTitleNone: 'Network access is on, but no page opens there',
+      lanAll: 'Anyone on this network can view what anyone with the link can open. That includes every page without its own setting, because the library’s default is open to everyone.',
+      lanOne: 'Anyone on this network can view the page that anyone with the link can open.',
+      lanPages: 'Anyone on this network can view the {n} pages that anyone with the link can open.',
+      lanNone: 'No page is open to anyone with the link, so nothing opens on this network.',
+      lanViewOnly: 'It’s view only. To sign in, comment, edit, send a form or connect an app, use the web address.',
     },
   }),
   agents: {

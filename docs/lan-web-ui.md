@@ -14,18 +14,30 @@ the ordinary OpenBook web UI, talking to the sidecar's same-origin `/api`, so ev
 browser on the LAN opens the **one shared library** on your machine (not
 a private per-browser copy).
 
-## Access posture: guest-first, no shared secret
+## What opens there: public pages, view only
 
-The served UI rides the library's **guest access** setting (Settings → Sharing →
-_Default access_) — it adds no gate of its own:
+Another device on the network can view **exactly what anyone with the link can open**, and
+nothing else. The rule is the one the web address uses for a visitor who isn't signed in:
 
-| Default access | A LAN browser can… |
-| -------------- | ------------------ |
-| **Write** or **Read** | read what Default access shows — page edits are refused (403) |
-| **Off**    | nothing — reads are refused (401) |
+| Default access (Settings → Sharing) | A device on the network can view |
+| ----------------------------------- | -------------------------------- |
+| **Anyone can view** or **Anyone can edit** | every page without its own setting, and public pages |
+| **Only published pages** | public pages |
+| **Private (members only)** | nothing (401) |
 
-Network access needs a library with an owner, and such a library never lets guests edit
-its pages, whatever Default access says.
+Everything else is refused (403), whatever the request carries: signing in, agent tokens,
+MCP, comments, edits, sending a form, page history and exports. People and apps that need
+more use the web address (Settings → Sharing → _Publish to the web_). It works on the same
+network too, but needs an internet connection.
+
+The desktop app asks for this with `--network-view-only`, and the server enforces it in
+`packages/server/src/networkView.ts`, which lists every route that answers. Two things are
+not affected:
+
+- **This computer.** The port also covers `127.0.0.1`. Requests from the same computer that
+  carry an agent token, and the app's own, work as they do on the local agent port.
+- **Servers you run yourself.** Without the flag, a server signs people in and accepts
+  tokens on its port as before.
 
 There is **no access token on the LAN web bind** — this is enforced, not just the
 default. A LAN publish is deliberately **tokenless**: publishing always serves the web
@@ -33,7 +45,7 @@ UI, and the shared-secret gate runs *before* the guest gate, so a token would `4
 every `/api` call the served shell makes and leave an empty page. The desktop never
 mints or passes one on publish, and the server refuses to combine a served UI with an
 access token at all (`createApp` throws — see `uiDir` × `accessToken` in `app.ts`). The
-browser opens straight into the library at whatever your guest-access level allows.
+browser opens straight into the public pages.
 Only turn Local network access on for networks you trust — the on-panel warning says
 the same.
 
@@ -41,14 +53,6 @@ the same.
 > the existing exposure-safety rule for binding beyond loopback. Until then the toggle is
 > off and says why. If the server ever has to refuse the network bind, it exits with code
 > 78 and the desktop app starts it again with network access off.
-
-## Signing in over the LAN — not yet
-
-Account sign-in over a **raw-IP LAN address** (`http://<ip>:4319/`) is **out of scope
-for v1**. Browsers treat a plain-HTTP IP origin as an insecure context, which breaks
-the identity-JWS flow the account sign-in relies on. Use the LAN UI as a guest; for
-per-account identity, use the desktop app or a forwarded `✦.book.cloud` address
-(Settings → Sharing → _Publish to the web_), which runs over HTTPS.
 
 ## Developing against it
 

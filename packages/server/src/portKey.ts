@@ -1,5 +1,5 @@
 import {createHmac, timingSafeEqual} from 'node:crypto';
-import type {MiddlewareHandler} from 'hono';
+import type {Context, MiddlewareHandler} from 'hono';
 import type {AppEnv} from './appEnv';
 import {AGENT_PROOF_PATH, bearerAgentToken} from './agentTokens';
 import {isLocalOwnerRequest} from './principal';
@@ -42,7 +42,7 @@ export const PORT_KEY_ERROR = {
   code: 'agent-token-required',
 } as const;
 
-type Fetch = (request: Request, env?: object) => Response | Promise<Response>;
+export type Fetch = (request: Request, env?: object) => Response | Promise<Response>;
 
 /** Wrap an app's `fetch` for a listener on which every request needs a key. */
 export function requireKey(fetch: Fetch): Fetch {
@@ -56,6 +56,17 @@ function fromHostBridge(presented: string | undefined, secret: string | undefine
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Whether a request brings a key: an agent token, or the desktop app's own. It says nothing
+ * about the token being good; only `/api/*` goes on to validate one (a bad one is a 401
+ * there, never a guest).
+ */
+export function carriesKey(c: Context<AppEnv>, localOwnerSecret: string | undefined): boolean {
+  return (c.req.path.startsWith('/api/') && !!bearerAgentToken(c))
+    || isLocalOwnerRequest(c, localOwnerSecret)
+    || fromHostBridge(c.req.header(HOST_BRIDGE_HEADER), localOwnerSecret);
+}
+
 /** Refuse a request on a key-only listener before anything reads it. */
 export function portKeyGuard(localOwnerSecret: string | undefined): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -64,10 +75,7 @@ export function portKeyGuard(localOwnerSecret: string | undefined): MiddlewareHa
     // Neither says anything about the library: liveness, and a connector's check of the
     // server before it hands over its token.
     if (path === '/health' || path === AGENT_PROOF_PATH) return next();
-    // Only `/api/*` goes on to validate the token (a bad one is a 401 there, never a guest).
-    if (path.startsWith('/api/') && bearerAgentToken(c)) return next();
-    if (isLocalOwnerRequest(c, localOwnerSecret)) return next();
-    if (fromHostBridge(c.req.header(HOST_BRIDGE_HEADER), localOwnerSecret)) return next();
+    if (carriesKey(c, localOwnerSecret)) return next();
     return c.json(PORT_KEY_ERROR, 401);
   };
 }

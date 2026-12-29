@@ -23,7 +23,7 @@ import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
  *   • Publish to the web (`✦.book.cloud` forwarding, desktop),
  *   • Default access (the library guest gate),
  *   • People (the member roster: invite, roles, status),
- *   • Advanced — local network (the LAN listener; tokenless, guest-gated).
+ *   • Advanced — local network (the LAN listener; view only, public pages).
  * Server *plumbing* (which server, remote URL, tokens) lives in the Libraries &
  * servers screen (SET2-1 folded the old Connection tab in there) — splitting
  * policy from plumbing is the point (IA review, 2026-07).
@@ -186,9 +186,9 @@ export function ForwardingSection() {
 }
 
 /**
- * Publish the desktop's local server on the LAN — a network listener that also
- * serves the web UI. Tokenless (STAB-7): the library's Default access (guest) gate
- * is the only thing standing between a reachable browser and the library. Distinct
+ * Publish the desktop's local server on the LAN: a network listener that also
+ * serves the web UI (STAB-7). Other devices can view what anyone with the link can
+ * open, and nothing else; the server refuses the rest (its `networkView.ts`). Distinct
  * from forwarding: this exposes the server on the local network directly, no relay.
  */
 /** Whether the local library has no owner yet; null when that can't be told. */
@@ -289,7 +289,7 @@ function LanPublishSection() {
       {info?.published ? (
         <div className="flex flex-col gap-3">
           <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">
-            {t('connection.publishWarning')}
+            {t('connection.publishWarning', {view: t('sharing.accessView'), edit: t('sharing.accessEdit')})}
           </p>
           <SettingsField label={t('connection.lanAddress')} className="max-w-lg">
             <div className="flex items-center gap-2">
@@ -300,10 +300,8 @@ function LanPublishSection() {
                 {copied === 'addr' ? t('connection.copied') : t('connection.copy')}
               </Button>
             </div>
-            {/* STAB-7 (LAN-hosted web UI): the sidecar now also serves the full web
-                app at this address, so anyone on the network can just open it in a
-                browser (no OpenBook install). Say so — and flag the guest-first
-                posture + the raw-LAN account sign-in caveat right where the URL is. */}
+            {/* The server also serves the web app at this address (STAB-7). Say where
+                to go for what only works over the web address. */}
             <p className="mt-1 text-xs text-muted-foreground">{t('connection.openInBrowserHint')}</p>
           </SettingsField>
         </div>

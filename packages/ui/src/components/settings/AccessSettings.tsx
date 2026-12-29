@@ -68,6 +68,17 @@ function Group({title, onManage, children}: {title: string; onManage?: () => voi
 
 const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
 
+function CopyButton({text}: {text: string}) {
+  const {t} = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!(await copyText(text))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copy()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>;
+}
+
 function Row({icon, name, detail, action, inline, dim}: {
   icon?: ReactNode;
   name: string;
@@ -152,7 +163,6 @@ export default function AccessSettings() {
   const [allPeople, setAllPeople] = useState(false);
   const [allApps, setAllApps] = useState(false);
   const [list, setList] = useState<PageList | null>(null);
-  const [copied, setCopied] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const reads = useRef(0);
 
@@ -212,6 +222,7 @@ export default function AccessSettings() {
   const count = (n: number, one: TKey, many: TKey) => t(n === 1 ? one : many, {n});
   const countPages = (n: number) => count(n, 'access.onePage', 'access.pages');
   const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
+  const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
   const device = t(isMacPlatform ? 'access.mac' : 'access.computer');
 
   // ── Where the library is, and who is looking at it ────────────────────────
@@ -227,7 +238,12 @@ export default function AccessSettings() {
   // ── What can get in from outside ──────────────────────────────────────────
   /** Null where this app has no say in it. A server it doesn't run itself may listen anywhere. */
   const lan = !here ? null : !network?.managed || network.published === undefined ? 'unknown' : network.published ? 'on' : 'off';
-  const {people, audiences} = accessRows(summary, !here || lan === 'on');
+  const {people, audiences} = accessRows(summary, !here);
+  /** What other devices on the network can view: what the link row opens, except pages in the trash. */
+  const lanLink = summary.ownerSubject === null ? undefined : audiences.find((a) => a.who === 'link');
+  const lanPages = lanLink?.pages.filter((p) => !p.page.trashed).length ?? 0;
+  const lanText = (all: TKey, one: TKey, many: TKey, none: TKey) =>
+    lanLink?.library ? t(all) : lanPages > 0 ? count(lanPages, one, many) : t(none);
   const open = people.filter(hasAccess);
   const {agents} = summary;
   const apps = agents.enabled ? agents.tokens : [];
@@ -255,10 +271,9 @@ export default function AccessSettings() {
 
   const strip = ((): {dot: string | null; title: string; hint: string} => {
     const off = 'bg-muted-foreground/40';
-    const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
     const lanHint = lan === 'on' ? t('access.lanToo') : lan === 'unknown' && t('access.lanUnknownHint');
     if (browserLocalLibrary) return {dot: off, title: t('access.browser'), hint: t('access.browserHint')};
-    if (summary.ownerSubject === null && (!here || lan === 'on')) {
+    if (summary.ownerSubject === null && !here) {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.openTo', {who: openTo(false)}), hint: t('access.noOwner')};
     }
     if (!here) return {dot: null, title: t('access.openTo', {who: openTo(false)}), hint: t('access.elsewhereHint')};
@@ -280,7 +295,7 @@ export default function AccessSettings() {
           : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.offline'), hint: hints(t(cause), t('access.stillHere', {device}), lanHint)};
     }
-    if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: t('access.network', {who: openTo(false)}), hint: hints(t('access.webIsOff'), awake)};
+    if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: lanText('access.lanTitleAll', 'access.lanTitleOne', 'access.lanTitlePages', 'access.lanTitleNone'), hint: hints(t('access.webIsOff'), awake)};
     if (lan === 'unknown') return {dot: STATUS_DOT_CLASS.warn, title: t('access.webIsOffTitle'), hint: t('access.lanUnknownHint')};
     return {
       dot: off,
@@ -363,7 +378,6 @@ export default function AccessSettings() {
       dim={!agents.enabled}
       detail={dots(
         t(token.scope === 'write' ? 'access.readWrite' : 'access.readOnly'),
-        agents.enabled && lan === 'on' && t('access.alsoLan'),
         worksOverWeb(token, agents) && t(webOn || !here ? 'access.alsoWeb' : 'access.webLater'),
         token.lastUsedAt ? t('access.lastUsed', {when: timeAgo(token.lastUsedAt, locale, t('access.justNow'))}) : t('access.neverUsed'),
       )}
@@ -376,11 +390,6 @@ export default function AccessSettings() {
   const writes = agents.tokens.some((token) => token.scope === 'write');
   const directPages: PageEntry[] = agents.directPages.map((page) => ({key: page.id, page}));
   const address = host ? `https://${host}` : null;
-  const copyAddress = async () => {
-    if (!address || !(await copyText(address))) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
   const openListed = (id: string) => {
     setList(null);
     setHud((draft) => {
@@ -456,9 +465,7 @@ export default function AccessSettings() {
             icon={<Glyph><Globe /></Glyph>}
             name={webOn ? host ?? t('access.connecting') : t('access.off')}
             detail={t(!webOn ? 'access.webOff' : online ? (signInOnly ? 'access.webSignIn' : 'access.webOn') : status === 'connecting' ? 'access.connecting' : 'access.offline')}
-            action={webOn && address && (
-              <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copyAddress()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>
-            )}
+            action={webOn && address && <CopyButton text={address} />}
           />
         </Group>
       )}
@@ -466,13 +473,15 @@ export default function AccessSettings() {
       {lan && serverControls?.publish && (
         <Group title={t('access.lanTitle')} onManage={manage('sharing', SETTINGS_SECTION_NETWORK)}>
           <Row
+            inline
             icon={<Glyph><Wifi /></Glyph>}
-            name={t('access.lanDevices')}
-            detail={t(lan === 'unknown' ? 'access.lanUnknown' : lan === 'off' ? 'access.off'
-              : summary.ownerSubject === null ? 'access.noOwner' : apps.length > 0 ? 'access.lanOnApps' : 'access.lanOn')}
-            action={lan === 'unknown' && (
+            name={(lan === 'on' && network?.lanAddress) || t('access.lanDevices')}
+            detail={lan === 'on'
+              ? hints(lanText('access.lanAll', 'access.lanOne', 'access.lanPages', 'access.lanNone'), t('access.lanViewOnly'))
+              : t(lan === 'unknown' ? 'access.lanUnknown' : 'access.off')}
+            action={lan === 'unknown' ? (
               <Button variant="outline" size="sm" className="text-foreground" onClick={() => void load()}>{t('access.tryAgain')}</Button>
-            )}
+            ) : lan === 'on' && network?.lanAddress && <CopyButton text={network.lanAddress} />}
           />
         </Group>
       )}

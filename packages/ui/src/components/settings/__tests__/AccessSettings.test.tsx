@@ -35,11 +35,12 @@ const summaryOf = (s: Partial<AccessSummary> = {}): AccessSummary => ({
 });
 
 const you = {kind: 'user', subject: OWNER, issuer: '', name: 'Ana Ortiz', email: 'ana@example.com', verifiedVia: 'jws'};
+const LAN = 'http://192.168.1.50:4319';
 const desktop = (published: boolean | Error = false): PlatformCapabilities => ({
   serverControls: {
     info: vi.fn(async () => {
       if (published instanceof Error) throw published;
-      return {managed: true, running: true, address: null, published};
+      return {managed: true, running: true, address: null, published, lanAddress: published ? LAN : null};
     }),
     publish: async () => ({}),
   } as unknown as ServerControls,
@@ -267,7 +268,7 @@ describe('from where it can be opened', () => {
     account.connected = false;
     await open(shared, {platform: desktop(true)});
     expect(strip()).toContain('Sign in to your account again');
-    expect(strip()).toContain('Other devices on this network can connect too.');
+    expect(strip()).toContain('Other devices on this network can view what anyone with the link can open.');
     cleanup();
     // While the app starts, the account isn't there yet either.
     Object.assign(web, {status: 'idle'});
@@ -278,20 +279,49 @@ describe('from where it can be opened', () => {
 
   it('stays private on this computer, and says what waits', async () => {
     await open(shared);
-    expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address or network access is on.`);
+    expect(strip()).toBe(`Only on this ${DEVICE}You and 2 apps can open this library. Others can open what you shared once the web address is on.`);
     expect(row('Other devices on this network')).toMatch(/Off$/);
   });
 
-  it('names everyone who gets in from the network, apps included', async () => {
-    await open(shared, {platform: desktop(true)});
-    expect(strip()).toContain('On this network: 2 public links, you, 2 people, 2 appsThe web address is off.');
-    expect(row('Other devices on this network')).toContain('Everyone with access above, and every app');
-    expect(row('Claude Code')).toContain('Also on this network');
-    cleanup();
-    // Private pages open there too, for people with access: nothing has to be public.
-    await open(summaryOf({members: [member({email: 'maya@example.com'})]}), {platform: desktop(true)});
-    expect(row('Other devices on this network')).toContain('Everyone with access above can use the library here too.');
-    expect(document.body.textContent).not.toMatch(/Nothing to open|No sign-in/);
+  describe('from the network', () => {
+    const network = () => row(LAN);
+    const viewOnly = 'It’s view only. To sign in, comment, edit, send a form or connect an app, use the web address.';
+
+    it('opens public pages for viewing, and nothing for people and apps', async () => {
+      await open(shared, {platform: desktop(true)});
+      // Of the two public pages, one is in the trash and doesn't open.
+      expect(strip()).toBe(`Anyone on this network can view 1 pageThe web address is off. Works while OpenBook is open and this ${DEVICE} is awake.`);
+      expect(network()).toContain(`Anyone on this network can view the page that anyone with the link can open. ${viewOnly}`);
+      expect(row('Claude Code')).not.toContain('network');
+    });
+
+    it('says that an open library default opens every page there', async () => {
+      await open({...shared, defaultVisibility: 'public'}, {platform: desktop(true)});
+      expect(strip()).toContain('Anyone on this network can view every page without its own setting');
+      expect(network()).toContain('That includes every page without its own setting, because the library’s default is open to everyone.');
+      expect(network()).toContain(viewOnly);
+    });
+
+    it.each<[string, Partial<AccessSummary>]>([
+      ['only people have access', {openPages: []}],
+      ['pages open only for people who sign in', {openPages: [{page: page('Guide'), visibility: 'authenticated', listed: true}], defaultVisibility: 'authenticated'}],
+      ['the only public page is in the trash', {openPages: [{page: page('Old', true), visibility: 'public', listed: true}]}],
+      ['guests are turned off', {guestAccess: 'off', defaultVisibility: 'public'}],
+    ])('opens nothing while %s', async (_, part) => {
+      await open({...shared, ...part}, {platform: desktop(true)});
+      expect(strip()).toContain('Network access is on, but no page opens there');
+      expect(network()).toContain('No page is open to anyone with the link, so nothing opens on this network.');
+    });
+
+    it('gives the address to copy', async () => {
+      const writeText = vi.fn(async () => {});
+      const clipboard = vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({writeText} as unknown as Clipboard);
+      await open(shared, {platform: desktop(true)});
+      fireEvent.click(screen.getByRole('button', {name: 'Copy'}));
+      await screen.findByRole('button', {name: 'Copied'});
+      expect(writeText).toHaveBeenCalledWith(LAN);
+      clipboard.mockRestore();
+    });
   });
 
   describe('when the network can’t be checked', () => {
@@ -316,7 +346,7 @@ describe('from where it can be opened', () => {
       await open(shared, {platform});
       vi.mocked(platform.serverControls!.info).mockResolvedValue({managed: true, running: true, address: null, published: true});
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
-      await waitFor(() => expect(strip()).toContain('On this network:'));
+      await waitFor(() => expect(strip()).toContain('Anyone on this network can view'));
       // An answer from before says nothing about now.
       vi.mocked(platform.serverControls!.info).mockRejectedValue(new Error('no answer'));
       fireEvent.focus(window);

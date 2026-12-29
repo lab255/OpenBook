@@ -155,7 +155,9 @@ describe('Local network access', () => {
     fireEvent.click(await toggle());
     expect(await screen.findByText('http://192.0.2.7:4319')).toBeTruthy();
     expect(controls.publish).toHaveBeenCalledWith(true);
-    expect(screen.getByText(/They can’t edit pages/)).toBeTruthy();
+    expect(screen.getByText(/anyone on your network can view the pages that anyone with the link can open/)).toBeTruthy();
+    expect(screen.getByText(/If Default access \(set above\) is “Anyone can view” or “Anyone can edit”, that includes every page/)).toBeTruthy();
+    expect(screen.getByText(/It’s view only: to sign in, .* use the web address/)).toBeTruthy();
   });
 
   it('can always be turned off', async () => {
