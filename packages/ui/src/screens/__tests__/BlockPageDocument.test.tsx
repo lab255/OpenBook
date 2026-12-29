@@ -24,6 +24,7 @@ let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
 let acceptRelay: ((update: Uint8Array) => boolean) | undefined;
+let relay: {join(doc: Y.Doc, accept: (update: Uint8Array) => boolean): () => void} | undefined;
 const observeServerSnapshot = vi.fn();
 
 vi.mock('@/data', () => ({useData: () => client}));
@@ -80,7 +81,7 @@ vi.mock('@/blockeditor/provider', () => ({
 }));
 
 vi.mock('@/blockeditor/relay', () => ({
-  connectPageRelay: (_doc: unknown, _id: unknown, _client: unknown, accept: (update: Uint8Array) => boolean) => { acceptRelay = accept; return {disconnect: vi.fn()}; },
+  connectPageRelay: (doc: Y.Doc, _id: unknown, _client: unknown, accept: (update: Uint8Array) => boolean) => { acceptRelay = accept; return {disconnect: relay?.join(doc, accept) ?? vi.fn()}; },
 }));
 
 vi.mock('@/blockeditor/awareness', () => ({
@@ -172,6 +173,7 @@ beforeEach(() => {
   writable = true;
   permissionPending = false;
   observeServerSnapshot.mockClear();
+  relay = undefined;
   loadedDoc = null;
   saverOptions = null;
   client = {
@@ -406,6 +408,147 @@ it.each([false, true])('foreign seed response adopts only when there is no unsav
   expect(save).toHaveBeenCalledTimes(1);
 });
 
+
+// Two devices open a page in the old format, both before anyone has stored it as blocks.
+describe('an old page with a link, open on two devices', () => {
+  const legacy = {...emptySnapshot(), editorjs: {blocks: [
+    {type: 'paragraph', data: {text: 'Before the link'}}, {type: 'subpage', data: {pageId: 'linked'}}, {type: 'paragraph', data: {text: 'After the link'}},
+  ]}} as unknown as PageSnapshot;
+
+  /** Sends every edit to everyone who has joined, and to who joins later what was missed, as the server does. */
+  async function liveEditing() {
+    const Y = await import('yjs');
+    const peers = new Set<{doc: Y.Doc; accept: (update: Uint8Array) => boolean}>(), seen = new Y.Doc();
+    const deliver = (peer: {doc: Y.Doc; accept: (update: Uint8Array) => boolean}, update: Uint8Array) => { if (peer.accept(update)) Y.applyUpdate(peer.doc, update, 'net'); };
+    return {join(doc: Y.Doc, accept: (update: Uint8Array) => boolean) {
+      const peer = {doc, accept};
+      const send = (update: Uint8Array, origin: unknown) => {
+        if (origin === 'net' || origin === 'server') return;
+        Y.applyUpdate(seen, update);
+        for (const other of peers) if (other !== peer) deliver(other, update);
+      };
+      peers.add(peer);
+      doc.on('update', send);
+      deliver(peer, Y.encodeStateAsUpdate(seen, Y.encodeStateVector(doc)));
+      return () => { peers.delete(peer); doc.off('update', send); };
+    }};
+  }
+
+  /** What 4.6.3 does: one author for every conversion, live from the start. */
+  async function oldApp(title: string, page: () => import('@book.dev/sdk').StoredPage) {
+    const Y = await import('yjs');
+    const {createSeededDoc, migrateLegacyBlocks} = await import('@/blockeditor/model');
+    const {hasForeignRoot, sharesHistory} = await import('@/blockeditor/jsonSeed');
+    const device = {doc: createSeededDoc(migrateLegacyBlocks((legacy.editorjs as {blocks: never[]}).blocks, {pageLabels: new Map([['linked', title]])}), `mig-${page().id}`), typed: false, conflict: false,
+      receive(data: PageSnapshot) {
+        const update = Uint8Array.from(atob((data.blockdoc as BlockDocSnapshot).update), (c) => c.charCodeAt(0));
+        if (sharesHistory(device.doc, update)) Y.applyUpdate(device.doc, update, 'server');
+        else if (device.typed) device.conflict = true;
+        else device.doc = decodeSnapshot(data.blockdoc as BlockDocSnapshot);
+      },
+      async save(rev?: number) {
+        if (!device.conflict) await client.savePage({id: page().id, name: 'Old', revisionAware: true, expectedRev: rev, data: {...legacy, editor: 'blocks', blockdoc: encodeSnapshot(device.doc)}}).catch((error) => device.receive(error.page.data));
+      }};
+    relay!.join(device.doc, (update) => !hasForeignRoot(device.doc, update));
+    return device;
+  }
+
+  async function setting() {
+    const {PgliteDb, PageStore} = await import('@openbook/revision-test');
+    const db = await PgliteDb.create('memory://'), store = new PageStore(db); await store.migrate();
+    let page = await store.upsertPage({data: legacy});
+    const firstRev = page.rev;
+    const listeners = new Set<(p: typeof page) => void>();
+    const linked = {title: null as string | null};
+    let hold: Promise<void> | undefined;
+    client.getPage = async (id) => {
+      if (id !== 'linked') return page;
+      if (linked.title === null) throw new Error('not allowed');
+      return {...page, id, name: linked.title};
+    };
+    client.subscribePage = (_id, handlers) => { listeners.add(handlers.onPage!); return () => listeners.delete(handlers.onPage!); };
+    client.savePage = async (input) => { await hold; page = await store.upsertPage(input); act(() => { for (const notify of listeners) notify(page); }); return page; };
+    realSaver = true;
+    relay = await liveEditing();
+    const {default: Connected} = await import('../ConnectedPageDocument');
+    const views: Array<ReturnType<typeof render>> = [];
+    return {
+      firstRev, page: () => page, listeners,
+      holdSaves() { let release!: () => void; hold = new Promise((resolve) => { release = resolve; }); return () => { hold = undefined; release(); }; },
+      /** Opens the page on a device that reads this title, or can't read the linked page. */
+      async open(title: string | null) {
+        linked.title = title; loadedDoc = null;
+        views.push(render(<Connected pageId={page.id}/>));
+        await waitFor(() => expect(loadedDoc).not.toBeNull());
+        return loadedDoc!;
+      },
+      stored: async () => lines(decodeSnapshot((await store.getPage(page.id))!.data.blockdoc as BlockDocSnapshot)),
+      async close() { await disconnectSaves(() => views.forEach((view) => view.unmount())); await db.close(); },
+    };
+  }
+  const lines = (doc: Y.Doc): string[] => encodeSnapshot(doc).blocks.map((block) => (block.text ?? []).map((run) => run.t).join(''));
+  const type = (doc: Y.Doc, at: number, text: string) => act(() => blockText(doc.getArray<Y.Map<unknown>>('blocks').get(at))!.insert(0, text));
+  const settle = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve, 400); }));
+
+  it.each([['can not read the linked page', null, 'Roses'], ['read it before it was renamed', 'Roses', 'Red roses']] as const)('one of which %s: nothing lands in the wrong place, nothing appears twice', async (_, one, two) => {
+    const {open, holdSaves, stored, page, close} = await setting();
+    try {
+      const release = holdSaves();
+      const first = await open(one), second = await open(two);
+      expect(lines(first)).not.toEqual(lines(second));
+      type(first, 0, 'FIRST '); type(second, 2, 'SECOND '); type(first, 2, 'ALSO ');
+      const mine = ['FIRST Before the link', lines(first)[1], 'ALSO After the link'], theirs = ['Before the link', lines(second)[1], 'SECOND After the link'];
+      expect(lines(first)).toEqual(mine); expect(lines(second)).toEqual(theirs);
+      release(); await settle();
+      // One is stored. The other is asked, with its own typing still on the screen.
+      const kept = await stored();
+      expect([mine, theirs]).toContainEqual(kept);
+      expect([lines(first), lines(second)]).toEqual([mine, theirs]);
+      expect(pageSaveStatus(page().id)).toBe('conflict');
+    } finally { await close(); }
+  }, 30_000);
+
+  it('that read the same title: both edits are kept, and they go on live', async () => {
+    const {open, holdSaves, stored, close} = await setting();
+    try {
+      const release = holdSaves();
+      const first = await open('Roses'), second = await open('Roses');
+      type(first, 0, 'FIRST '); type(second, 2, 'SECOND ');
+      release(); await settle();
+      const both = ['FIRST Before the link', '📄 Roses', 'SECOND After the link'];
+      expect([lines(first), lines(second), await stored()]).toEqual([both, both, both]);
+      const again = holdSaves();
+      type(first, 2, 'LIVE ');
+      expect(lines(second)[2]).toBe('LIVE SECOND After the link');
+      again(); await settle();
+      expect((await stored())[2]).toBe('LIVE SECOND After the link');
+    } finally { await close(); }
+  }, 30_000);
+
+  it.each((['Roses', 'Red roses'] as const).flatMap((title) => [['new', title], ['old', title]] as const))('one of them on 4.6.3, the %s one stores first (it read "%s"): nothing in the wrong place, nothing twice', async (first, title) => {
+    const {open, holdSaves, stored, page, listeners, firstRev, close} = await setting();
+    try {
+      const release = holdSaves();
+      const old = await oldApp(title, page);
+      const fresh = await open('Roses');
+      listeners.add((next) => old.receive(next.data));
+      old.typed = true; type(old.doc, 2, 'OLD '); type(fresh, 0, 'NEW ');
+      const oldLines = ['Before the link', `📄 ${title}`, 'OLD After the link'], newLines = ['NEW Before the link', '📄 Roses', 'After the link'];
+      expect(lines(old.doc)).toEqual(oldLines); expect(lines(fresh)).toEqual(newLines);
+      if (first === 'old') { const saving = old.save(firstRev); release(); await saving; } else release();
+      await settle();
+      await old.save(firstRev);
+      expect(await stored()).toEqual(first === 'old' ? oldLines : newLines);
+      // The other one is asked. What it typed goes on arriving, and stays out.
+      if (first === 'old') expect(pageSaveStatus(page().id)).toBe('conflict'); else expect(old.conflict).toBe(true);
+      type(old.doc, 2, 'MORE '); type(fresh, 0, 'MORE ');
+      await old.save(page().rev); await settle();
+      expect(lines(old.doc)).toEqual([oldLines[0], oldLines[1], `MORE ${oldLines[2]}`]);
+      expect(lines(fresh)).toEqual([`MORE ${newLines[0]}`, ...newLines.slice(1)]);
+      expect(await stored()).toEqual(first === 'old' ? lines(old.doc) : lines(fresh));
+    } finally { await close(); }
+  }, 30_000);
+});
 
 it.each([false, true])('EditorJS-only replacement adopts unless there is unsaved typing (typed=%s)', async typed => {
   realSaver = true;

@@ -1,7 +1,9 @@
 import {describe, expect, it, vi} from 'vitest';
 import type {AgentProposal, PageInput, PageSnapshot, StoredPage, StoredSuggestion} from '@book.dev/sdk';
-import {openLegacyPage} from '@/blockeditor/legacyPage';
-import {blockId, blockText, blockType, decodeSnapshot, rootBlocks, type BlockDocSnapshot} from '@/blockeditor/model';
+import * as Y from 'yjs';
+import {sharesHistory} from '@/blockeditor/jsonSeed';
+import {buildsOnOtherHistory, convertLegacyPage, openLegacyPage} from '@/blockeditor/legacyPage';
+import {blockId, blockText, blockType, createSeededDoc, decodeSnapshot, docToJSON, migrateLegacyBlocks, rootBlocks, type BlockDocSnapshot} from '@/blockeditor/model';
 import {applyProposal, registerBlockEditorDoc, routeAiSuggestions, type ApplyClient, type PolicyClient} from '../aiBridge';
 
 // A page as the app stored it before it had blocks.
@@ -77,8 +79,7 @@ describe('a proposal for a closed page in the old format', () => {
     const theirs = await openLegacyPage('diary', old(), async (id) => client.getPage(id));
     blockText(rootBlocks(theirs).get(1))!.insert(0, 'Not ');
     await applyProposal(client, proposal('append_blocks', {blocks: [line]}));
-    const {applyUpdate, encodeStateAsUpdate} = await import('yjs');
-    applyUpdate(theirs, encodeStateAsUpdate(decodeSnapshot(stored().blockdoc as BlockDocSnapshot)));
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(decodeSnapshot(stored().blockdoc as BlockDocSnapshot)));
     expect([...rootBlocks(theirs)].map((block) => blockText(block)?.toString() ?? '')).toEqual(['Garden diary', 'Not Written long ago', '', '', '📄 Roses', 'A new line']);
   });
 
@@ -90,5 +91,42 @@ describe('a proposal for a closed page in the old format', () => {
     close();
     expect(rootBlocks(live).length).toBe(6);
     expect(saves).not.toHaveBeenCalled();
+  });
+});
+
+describe('the conversion of a page in the old format', () => {
+  const titled = (title?: string) => convertLegacyPage('diary', old(), new Map(title ? [['linked', title]] : []));
+  /** As every version up to 4.6.3 converts a page. */
+  const before = (data: PageSnapshot, title: string) => createSeededDoc(migrateLegacyBlocks((data.editorjs as {blocks: never[]}).blocks, {values: data.values, names: data.names, pageLabels: new Map([['linked', title]])}), 'mig-diary');
+  const bytes = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc);
+
+  it('is the same as before, byte for byte, when the page links to nothing', () => {
+    const data = old();
+    (data.editorjs as {blocks: unknown[]}).blocks.pop();
+    expect(bytes(convertLegacyPage('diary', data))).toEqual(bytes(before(data, 'Roses')));
+  });
+
+  it('has the same blocks as before, and the same ids, when it does', () => {
+    expect(docToJSON(titled('Roses'))).toEqual(docToJSON(before(old(), 'Roses')));
+  });
+
+  it('is one history for the same names, and another for other names', () => {
+    expect(bytes(titled('Roses'))).toEqual(bytes(titled('Roses')));
+    for (const other of [titled('Red roses'), titled(), before(old(), 'Roses')]) {
+      expect(sharesHistory(titled('Roses'), bytes(other))).toBe(false);
+      expect(sharesHistory(other, bytes(titled('Roses')))).toBe(false);
+    }
+  });
+
+  it('knows an edit that builds on it from one that builds on another', () => {
+    const edits = (doc: Y.Doc, edit: () => void): Uint8Array[] => { const sent: Uint8Array[] = []; doc.on('update', (update) => sent.push(update)); edit(); return sent; };
+    const text = (doc: Y.Doc) => blockText(rootBlocks(doc).get(1))!;
+    const [mine, peer, other] = [titled('Roses'), titled('Roses'), titled('Red roses')];
+    const [first, second, gone] = edits(peer, () => { text(peer).insert(0, 'a'); text(peer).insert(1, 'b'); text(peer).delete(5, 2); });
+    expect([first, gone].map((update) => buildsOnOtherHistory(mine, update))).toEqual([false, false]);
+    expect(buildsOnOtherHistory(mine, second)).toBe(true); // the first is still on its way
+    Y.applyUpdate(mine, first);
+    expect(buildsOnOtherHistory(mine, second)).toBe(false);
+    for (const update of edits(other, () => { text(other).insert(0, 'a'); text(other).insert(1, 'b'); text(other).delete(5, 2); })) expect(buildsOnOtherHistory(mine, update)).toBe(true);
   });
 });
