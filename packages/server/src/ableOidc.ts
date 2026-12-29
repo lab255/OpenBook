@@ -24,7 +24,7 @@ import {
   type Jwk,
 } from '@book.dev/sdk';
 import type {PageStore} from './store';
-import {AbleOidcError} from './ableOidcError';
+import {AbleOidcError, AbleStateError} from './ableOidcError';
 
 export {AbleOidcError};
 
@@ -704,12 +704,33 @@ export class AbleOidcService {
     await this.store.deleteAbleOidcRefreshToken(this.issuer, subject);
   }
 
+  /** Drop a sign-in that ended without a code. Its state can't be used again.
+   * Returns the app's own state for it, or '' if no such sign-in was waiting. */
+  async abandon(state: string): Promise<string> {
+    if (!state || state.length > 512) return '';
+    const pending = await this.store.consumeAbleOidcState(stateHash(state), new Date(this.now()));
+    return pending?.handoffState ?? '';
+  }
+
   async callback(origin: string, state: string, code: string): Promise<string> {
     if (!state || !code) throw new AbleOidcError(400, 'able callback is missing code or state');
     if (state.length > 512 || code.length > 8192) throw new AbleOidcError(400, 'able callback parameters are invalid');
     const pending = await this.store.consumeAbleOidcState(stateHash(state), new Date(this.now()));
-    if (!pending) throw new AbleOidcError(400, 'able callback state is invalid or expired');
+    if (!pending) throw new AbleStateError();
+    try {
+      return await this.finish(origin, state, code, pending);
+    } catch (error) {
+      if (error instanceof AbleOidcError) error.appState = pending.handoffState;
+      throw error;
+    }
+  }
 
+  private async finish(
+    origin: string,
+    state: string,
+    code: string,
+    pending: NonNullable<Awaited<ReturnType<PageStore['consumeAbleOidcState']>>>,
+  ): Promise<string> {
     let verifier: string;
     try {
       verifier = decryptSecret(
@@ -718,7 +739,7 @@ export class AbleOidcService {
         this.encryptionKey,
       );
     } catch {
-      throw new AbleOidcError(400, 'able callback state is invalid or expired');
+      throw new AbleStateError();
     }
     const tokens = await this.exchangeCode(code, verifier, pending.redirectUri);
     if (typeof tokens.id_token !== 'string') throw new AbleOidcError(502, 'able token response has no ID token');
