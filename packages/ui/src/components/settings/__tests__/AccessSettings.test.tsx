@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import type {AccessSummary, AgentTokenMeta, DataClient, InstanceInfo, Member, ServerControls} from '@book.dev/sdk';
+import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type Member, type ServerControls} from '@book.dev/sdk';
 import AccessSettings from '../AccessSettings';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {DataProvider} from '@/data/DataProvider';
@@ -19,18 +19,18 @@ vi.mock('@/providers', async (importOriginal) => ({
 
 const page = (name: string | null, trashed = false) => ({id: `id-${name}`, name, trashed});
 const member = (m: Partial<Member>): Member => ({
-  id: JSON.stringify(m), subject: null, email: null, issuer: '', role: 'viewer', status: 'active', invitedBy: null, createdAt: '', ...m,
+  id: JSON.stringify(m), subject: null, email: null, issuer: DEFAULT_ACCOUNT_URL, role: 'viewer', status: 'active', invitedBy: null, createdAt: '', ...m,
 });
-const grant = (name: string, who: {subject?: string; email?: string}, level: 'read' | 'write' = 'read', trashed = false) => ({
-  pageId: `id-${name}`, subject: null, email: null, issuer: null, invitedBy: null, createdAt: '', ...who, level, page: page(name, trashed),
+const grant = (name: string, who: {subject?: string; email?: string; issuer?: string}, level: 'read' | 'write' = 'read', trashed = false) => ({
+  pageId: `id-${name}`, subject: null, email: null, issuer: DEFAULT_ACCOUNT_URL, invitedBy: null, createdAt: '', ...who, level, page: page(name, trashed),
 });
 const token = (t: Partial<AgentTokenMeta>): AgentTokenMeta => ({
   id: t.name ?? 't', name: 'Claude Code', scope: 'write', subject: OWNER, issuer: '', createdBy: '', createdAt: '', expiresAt: null,
   lastUsedAt: null, preview: '', revoked: false, remote: false, ...t,
 });
 const summaryOf = (s: Partial<AccessSummary> = {}): AccessSummary => ({
-  ownerSubject: OWNER, guestAccess: 'read', defaultVisibility: 'members', trustedIssuers: ['https://account.example'],
-  emailAuthority: 'https://account.example', membersFollowLibrary: false, members: [], pageGrants: [], openPages: [], forms: [], ...s,
+  ownerSubject: OWNER, guestAccess: 'read', defaultVisibility: 'members', trustedIssuers: [DEFAULT_ACCOUNT_URL],
+  emailAuthority: DEFAULT_ACCOUNT_URL, membersFollowLibrary: false, members: [], pageGrants: [], openPages: [], forms: [], ...s,
   agents: {enabled: true, remote: false, edits: 'suggest', directPages: [], tokens: [], ...s.agents},
 });
 
@@ -79,7 +79,16 @@ beforeEach(() => {
   localStorage.clear();
   selectPage.mockClear();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+/** The window comes to the front, long enough after the last read for another. */
+const comeBack = () => {
+  vi.setSystemTime(Date.now() + 31_000);
+  fireEvent.focus(window);
+};
 
 describe('people', () => {
   it('shows every member and everyone with a shared page, once each', async () => {
@@ -102,11 +111,13 @@ describe('people', () => {
     expect(row('Ana Ortiz')).toContain('You · Owner · ana@example.comCan manage');
     expect(row('admin@example.com')).toContain('Whole libraryCan manage');
     // A viewer who may edit one page: the extra right is on the row, not only behind it.
-    expect(row('maya@example.com')).toContain('Pages open to members · Can edit 1 pageCan view and comment');
-    expect(row('new@example.com')).toContain('Pages open to members · Invited, hasn’t opened it yetCan view and comment');
+    expect(row('maya@example.com')).toContain('Pages shared with all members · Can edit 1 pageCan comment');
+    expect(row('new@example.com')).toContain('Pages shared with all members · Invited, hasn’t opened it yetCan comment');
     expect(row('gone@example.com')).toMatch(/SuspendedCan’t open anything$/);
-    expect(row('kim')).toContain('1 pageCan edit');
-    expect(row('jon@example.com')).toContain('1 page · Invited, hasn’t opened it yetCan view and comment');
+    const kim = 'Person without an email address';
+    expect(row(kim)).toContain('1 pageCan edit');
+    expect(screen.getByText(kim).title).toBe('https://other.example#kim');
+    expect(row('jon@example.com')).toContain('1 page · Invited, hasn’t opened it yetCan comment');
     expect(screen.getAllByText('maya@example.com')).toHaveLength(1);
   });
 
@@ -115,7 +126,7 @@ describe('people', () => {
       members: [member({email: 'gone@example.com', subject: 'x#gone', status: 'suspended'})],
       pageGrants: [grant('Notes', {subject: 'x#gone'})],
     }));
-    expect(row('gone@example.com')).toContain('Suspended as a member · still has 1 pageCan view and comment');
+    expect(row('gone@example.com')).toContain('Suspended as a member · still has 1 pageCan comment');
     expect(strip()).toContain('Others can open what you shared');
   });
 
@@ -138,8 +149,8 @@ describe('people', () => {
       forms: [{id: 'f', page: page('Sign-up'), kind: 'database', accepting: true}],
     }));
     expect(screen.queryByText('p9@example.com')).toBeNull();
-    expect(row('Anyone with the link')).toContain('2 pages · Can comment once signed inCan view');
-    expect(row('Anyone signed in')).toContain('1 page · With an account from account.exampleCan view and comment');
+    expect(row('Anyone with the link')).toMatch(/2 pagesCan view$/);
+    expect(row('Anyone signed in')).toContain('1 page · With an OpenBook accountCan comment');
     expect(row('Anyone with a form’s link')).toContain('1 formCan add answers');
     fireEvent.click(screen.getByRole('button', {name: 'Show all 12'}));
     expect(row('p9@example.com')).toBeTruthy();
@@ -147,21 +158,23 @@ describe('people', () => {
 
   it('says when the library default opens every page, and who it opens them for', async () => {
     await open(summaryOf({defaultVisibility: 'public'}));
-    expect(row('Anyone with the link')).toContain('Every page without its own setting');
+    // Without a list of pages to say it in, the row does.
+    expect(row('Anyone with the link')).toContain('Can comment once signed in');
+    expect(row('Anyone with the link')).toContain('Every page, unless a page says otherwise');
     cleanup();
     // Guests are off: a public page is then for people who sign in.
     await open(summaryOf({defaultVisibility: 'public', guestAccess: 'off'}));
     expect(screen.queryByText('Anyone with the link')).toBeNull();
-    expect(row('Anyone signed in')).toContain('Every page without its own setting');
+    expect(row('Anyone signed in')).toContain('Every page, unless a page says otherwise');
   });
 
   it('lists the pages behind a row, and opens one', async () => {
     await open(summaryOf({
       pageGrants: [grant('Plan', {subject: 'x#kim'}, 'write'), grant('Old', {subject: 'x#kim'}, 'read', true)],
     }));
-    fireEvent.click(screen.getByRole('button', {name: 'kim, 2 pages: Can edit'}));
-    const dialog = await screen.findByRole('dialog', {name: 'kim'});
-    expect(within(dialog).getByText('Can view and comment · In Trash')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Person without an email address, 2 pages: Can edit'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Person without an email address'});
+    expect(within(dialog).getByText('Can comment · In Trash')).toBeTruthy();
     // A page in the trash can't be opened from here.
     expect(within(dialog).queryByRole('button', {name: /Old/})).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', {name: /Plan/}));
@@ -170,7 +183,7 @@ describe('people', () => {
 
   it('returns to the row when its list closes', async () => {
     await open(summaryOf({pageGrants: [grant('Plan', {subject: 'x#kim'}, 'write')]}));
-    const button = screen.getByRole('button', {name: 'kim, 1 page: Can edit'});
+    const button = screen.getByRole('button', {name: 'Person without an email address, 1 page: Can edit'});
     fireEvent.click(button);
     fireEvent.click(await screen.findByRole('button', {name: 'Done'}));
     await waitFor(() => expect(document.activeElement).toBe(button));
@@ -185,17 +198,67 @@ describe('people', () => {
     expect(row('Anyone who can open a page with a form')).toContain('1 formClosed for now');
   });
 
-  it('names whose sign-ins count, which one decides about emails, and a linked library', async () => {
-    await open(summaryOf({trustedIssuers: ['https://account.example', 'https://login.example/x/'], membersFollowLibrary: true}));
-    expect(row('account.example')).toContain('it decides who can accept an email invitation');
-    expect(row('login.example/x')).toContain('It isn’t trusted for email addresses');
-    expect(row('Members also come from a linked library')).toContain('after the next sync');
-    cleanup();
+  it('says in the list of public pages who can comment on them', async () => {
+    await open(summaryOf({openPages: [{page: page('Guide'), visibility: 'public', listed: true}]}));
+    fireEvent.click(screen.getByRole('button', {name: 'Anyone with the link, 1 page: Can view'}));
+    expect((await screen.findByRole('dialog', {description: 'Can comment once signed in'})).textContent).toContain('Guide');
+  });
+
+  it('calls a member without an email what they are', async () => {
+    await open(summaryOf({members: [member({subject: 'x#jo'}), member({subject: 'x#al', status: 'suspended'})]}));
+    expect(screen.getAllByText('Member without an email address').map((name) => name.title)).toEqual(['x#jo', 'x#al']);
+  });
+
+  describe('whose sign-ins count', () => {
+    const openPages = [{page: page('Guide'), visibility: 'authenticated' as const, listed: true}];
+
+    it('names no service while it is only OpenBook’s own', async () => {
+      await open(summaryOf({openPages}));
+      expect(row('Anyone signed in')).toContain('With an OpenBook account');
+      expect(document.body.textContent).not.toMatch(/Sign-ins from|email invitation|book\.pub/);
+    });
+
+    it('names another one, and that it counts too', async () => {
+      await open(summaryOf({openPages, trustedIssuers: [DEFAULT_ACCOUNT_URL, 'https://login.example/x/']}));
+      expect(row('Anyone signed in')).toContain('With an OpenBook account');
+      expect(row('Sign-ins from login.example/x also count.')).toBeTruthy();
+      expect(document.body.textContent).not.toContain('email invitation');
+    });
+
+    it('doesn’t say “also” when OpenBook’s own doesn’t count', async () => {
+      await open(summaryOf({openPages, trustedIssuers: ['https://login.example']}));
+      expect(row('Anyone signed in')).toContain('With an account from login.example');
+      expect(row('Only sign-ins from login.example count.')).toBeTruthy();
+    });
+
+    it('says when another one decides about email invitations', async () => {
+      await open(summaryOf({trustedIssuers: [DEFAULT_ACCOUNT_URL, 'https://login.example'], emailAuthority: 'https://login.example'}));
+      expect(row('login.example confirms who can accept an email invitation.')).toBeTruthy();
+    });
+
+    it.each(['https://account.book.pub.evil.example', 'http://account.book.pub', 'https://account.book.pub/x'])('takes %s for another one', async (issuer) => {
+      await open(summaryOf({trustedIssuers: [issuer]}));
+      expect(document.body.textContent).toContain('Only sign-ins from');
+    });
+  });
+
+  it('marks invitations that can’t be accepted any more, and still lists their pages', async () => {
+    const issuer = 'https://old.example';
     await open(summaryOf({
-      trustedIssuers: ['https://account.example', 'https://login.example'], openPages: [{page: page('Guide'), visibility: 'authenticated', listed: true}],
+      members: [member({email: 'maya@example.com', status: 'invited', issuer}), member({email: 'kim@example.com', subject: 'x#kim', issuer})],
+      pageGrants: [grant('Plan', {email: 'jon@example.com', issuer}, 'write')],
     }));
-    expect(row('Anyone signed in')).toContain('With an account from account.example, login.example');
-    expect(screen.queryByText('Members also come from a linked library')).toBeNull();
+    expect(row('maya@example.com')).toMatch(/Invitation no longer validCan’t open anything$/);
+    // Whoever signed in before keeps what they have.
+    expect(row('kim@example.com')).toMatch(/Pages shared with all membersCan comment$/);
+    expect(row('jon@example.com')).toContain('1 page · Invitation no longer validCan’t open anything');
+    fireEvent.click(screen.getByRole('button', {name: 'jon@example.com, 1 page: Can’t open anything'}));
+    expect(within(await screen.findByRole('dialog')).getByText('Invitation no longer valid')).toBeTruthy();
+  });
+
+  it('says that members also come from a linked library', async () => {
+    await open(summaryOf({membersFollowLibrary: true}));
+    expect(row('Members also come from a linked library')).toContain('after the next sync');
   });
 });
 
@@ -237,7 +300,7 @@ describe('from where it can be opened', () => {
   it('counts everyone the web address lets in', async () => {
     online();
     await open(shared);
-    expect(strip()).toContain('On the web: 2 public links, you, 2 people, 1 app');
+    expect(strip()).toContain('On the web: you, 2 public links, 2 people, 1 app');
     expect(row('Anyone with the link')).toContain('2 pages · 1 in Trash');
     expect(row('amber.example')).toContain('For everyone with access above, and apps allowed over the web.');
   });
@@ -249,6 +312,18 @@ describe('from where it can be opened', () => {
     expect(strip()).toContain('On the web: you, 2 people');
     expect(strip()).not.toMatch(/link|app/);
     expect(row('amber.example')).toContain('Only after signing in');
+  });
+
+  it('counts what is open to everyone while anyone signed in gets in', async () => {
+    online();
+    web.siteVisibility = 'authenticated';
+    const forms = [{id: 'f', page: page('Sign-up'), kind: 'database' as const, accepting: true}];
+    await open({...shared, forms});
+    expect(strip()).toContain('On the web: you, everyone signed in, 1 form, 2 people');
+    cleanup();
+    // Both kinds of page open for the same people, so they are named once.
+    await open({...shared, openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true}]});
+    expect(strip()).toContain('On the web: you, everyone signed in, 2 people');
   });
 
   it('explains why the address is offline', async () => {
@@ -297,8 +372,8 @@ describe('from where it can be opened', () => {
 
     it('says that an open library default opens every page there', async () => {
       await open({...shared, defaultVisibility: 'public'}, {platform: desktop(true)});
-      expect(strip()).toContain('Anyone on this network can view every page without its own setting');
-      expect(network()).toContain('That includes every page without its own setting, because the library’s default is open to everyone.');
+      expect(strip()).toContain('Anyone on this network can view every page, unless a page says otherwise');
+      expect(network()).toContain('The library’s default is open to everyone, so that is every page, unless a page says otherwise.');
       expect(network()).toContain(viewOnly);
     });
 
@@ -349,7 +424,7 @@ describe('from where it can be opened', () => {
       await waitFor(() => expect(strip()).toContain('Anyone on this network can view'));
       // An answer from before says nothing about now.
       vi.mocked(platform.serverControls!.info).mockRejectedValue(new Error('no answer'));
-      fireEvent.focus(window);
+      comeBack();
       await waitFor(() => expect(strip()).toContain('Couldn’t check'));
     });
 
@@ -373,6 +448,14 @@ describe('from where it can be opened', () => {
     await open(summaryOf({ownerSubject: null, guestAccess: 'write'}), {info: {ownerSubject: null}});
     expect(row(/^You, on this/)).toContain('No account needed');
     expect(screen.queryByText('Owner')).toBeNull();
+    cleanup();
+    // Unless it can't be told who reaches it.
+    await open(summaryOf({ownerSubject: null, guestAccess: 'write'}), {info: {ownerSubject: null}, platform: desktop(new Error('no answer'))});
+    expect(strip()).toContain('Open to: everyone who can reach this server (can edit)');
+    expect(strip()).toContain('Couldn’t check whether other devices');
+    expect(row('Everyone who can reach this server')).toContain('Whole library');
+    cleanup();
+    await open(summaryOf({ownerSubject: null, guestAccess: 'write'}), {info: {ownerSubject: null}});
     // Nobody else reaches a library on this computer, whatever its guest setting says.
     expect(screen.queryByText('Everyone who can reach this server')).toBeNull();
     expect(strip()).toMatch(/^Only on this/);
@@ -381,11 +464,11 @@ describe('from where it can be opened', () => {
   it.each([
     ['write', 'Open to: everyone who can reach this server (can edit)', ['Everyone who can reach this server']],
     ['read', 'Open to: everyone who can reach this server (can view), everyone signed in (can edit)', ['Everyone who can reach this server', 'Anyone signed in']],
-    ['off', 'Open to: everyone signed in (can edit), you', ['Anyone signed in']],
+    ['off', 'Open to: you, everyone signed in (can edit)', ['Anyone signed in']],
   ] as const)('warns about a server without an owner, though it keeps the rest to itself (guests %s)', async (guestAccess, line, audiences) => {
     await open(new Error('OpenBook request failed (403 Forbidden): no'), {
       address: 'https://books.example',
-      info: {ownerSubject: null, claimed: false, guestAccess, trustedIssuers: ['https://account.example']},
+      info: {ownerSubject: null, claimed: false, guestAccess, trustedIssuers: [DEFAULT_ACCOUNT_URL]},
     });
     expect(strip()).toBe(`${line}This library has no owner yet.`);
     for (const audience of audiences) expect(row(audience)).toContain('Whole library');
@@ -431,7 +514,7 @@ describe('the line at the top', () => {
 
     if (link === null) expect(line).not.toMatch(/link/);
     else if (link.includes('Every page')) expect(line).toContain('everyone with the link');
-    else expect(line).toMatch(new RegExp(`: ${pages(link)} public links`));
+    else expect(line).toMatch(new RegExp(`: you, ${pages(link)} public links`));
     expect(line.includes('everyone signed in')).toBe(signedIn !== null);
     expect(line.includes('Open to: everyone who can reach this server')).toBe(all !== null);
     if (all) expect(line.includes('(can edit)')).toBe(all.includes('Can edit') || signedIn !== null);
@@ -439,7 +522,7 @@ describe('the line at the top', () => {
     // Two people can open something; the suspended one can't.
     expect(line).toContain('2 people');
     expect(line).toContain('2 apps');
-    if (ownerSubject === null) expect(line).toMatch(/^Open to: everyone/);
+    if (ownerSubject === null) expect(line).toMatch(/^Open to: (you, )?everyone/);
   });
 });
 
@@ -475,10 +558,26 @@ describe('when it can’t be read', () => {
   it('offers another try, and shows no old rows meanwhile', async () => {
     const client = await open(summaryOf());
     client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): database is locked'));
-    fireEvent.focus(window);
+    comeBack();
     // The server's own words mean nothing to the reader.
     expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t read who has access.Try again');
     fireEvent.click(await screen.findByRole('button', {name: 'Try again'}));
     expect(await screen.findByRole('region', {name: 'People'})).toBeTruthy();
+  });
+
+  it('reads again half a minute after the last time at the earliest, when the window comes back', async () => {
+    const client = await open(summaryOf());
+    vi.useFakeTimers();
+    for (let i = 0; i < 5; i++) fireEvent.focus(window);
+    await vi.advanceTimersByTimeAsync(28_000);
+    expect(client.getAccessSummary).toHaveBeenCalledTimes(1);
+    // Then it does, without another return.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(client.getAccessSummary).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(client.getAccessSummary).toHaveBeenCalledTimes(2);
+    fireEvent.focus(window);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.getAccessSummary).toHaveBeenCalledTimes(3);
   });
 });

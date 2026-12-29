@@ -21,7 +21,7 @@ nothing else. The rule is the one the web address uses for a visitor who isn't s
 
 | Default access (Settings → Sharing) | A device on the network can view |
 | ----------------------------------- | -------------------------------- |
-| **Anyone can view** or **Anyone can edit** | every page without its own setting, and public pages |
+| **Anyone can view** or **Anyone can edit** | every page, unless a page says otherwise |
 | **Only published pages** | public pages |
 | **Private (members only)** | nothing (401) |
 
