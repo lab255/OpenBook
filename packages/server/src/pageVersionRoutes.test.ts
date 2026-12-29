@@ -223,6 +223,26 @@ describe('PVH-3 — version access is page-capability-gated (claimed instance)',
     expect((await post(a, `/api/pages/${mem}/versions/${vid}/restore`, stranger)).status).toBe(404);
   });
 
+  it('a version kept for text that the page doesn’t show is only for those who can edit the page', async () => {
+    const a = makeApp();
+    await store.setPageVisibility(mem, 'public');
+    await store.setPageAcl(mem, {subject: `${ISS}#editor`, issuer: ISS, level: 'write'});
+    await agePastCoalesce();
+    await store.upsertPage({id: mem, name: 'x', data: snapshot('c')});
+    await db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [vid]);
+    const seen = async (jws?: string) => {
+      const listed = (await (await get(a, `/api/pages/${mem}/versions`, jws)).json()) as Array<{id: string}>;
+      return {others: listed.filter(({id}) => id !== vid).length, listed: listed.some(({id}) => id === vid), byId: (await get(a, `/api/pages/${mem}/versions/${vid}`, jws)).status};
+    };
+    expect(await seen()).toEqual({others: 1, listed: false, byId: 404});
+    expect(await seen(await idFor('viewer'))).toEqual({others: 1, listed: false, byId: 404});
+    expect(await seen(await idFor('editor'))).toEqual({others: 1, listed: true, byId: 200});
+    expect(await seen(await idFor('owner'))).toEqual({others: 1, listed: true, byId: 200});
+    // Any other version stays readable for whoever can read the page.
+    await db.query('UPDATE page_versions SET protected_until = now() + interval \'1 minute\' WHERE id = $1', [vid]);
+    expect(await seen()).toEqual({others: 1, listed: true, byId: 200});
+  });
+
   it('owner + admin retain full access (read + restore)', async () => {
     const a = makeApp();
     const owner = await idFor('owner');
