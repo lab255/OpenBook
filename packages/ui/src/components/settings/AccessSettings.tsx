@@ -1,0 +1,455 @@
+import {useCallback, useEffect, useState, type ReactNode} from 'react';
+import {ChevronRight, FileInput, Globe, Laptop, Link2, Loader2, UserCheck, Wifi} from 'lucide-react';
+import type {AccessSummary, AgentTokenMeta, InstanceInfo, ServerInfo} from '@book.dev/sdk';
+import {useData} from '@/data';
+import {useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
+import {Button} from '@/components/ui/button';
+import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
+import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
+import {SettingsScreen} from '@/components/settings/primitives';
+import {cleanError, isForbidden} from '@/components/settings/adminGate';
+import {accessRows, pagesLevel, worksOverWeb, type AccessLevel, type AudienceRow, type PageEntry, type PersonRow} from '@/lib/accessRows';
+import {SETTINGS_SECTION_PEOPLE, type SettingsTab} from '@/lib/hud';
+import {copyText} from '@/lib/pageActions';
+import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
+import {isMacPlatform} from '@/lib/shortcuts';
+import {STATUS_DOT_CLASS} from '@/lib/statusStyles';
+import {cn} from '@/lib/utils';
+import type {TKey} from '@/i18n';
+
+/**
+ * Settings → Access: everyone and everything that can open this library. It only
+ * reads; "Manage" leads to the screens that change things. Who holds a grant comes
+ * from the library (`GET /api/access`), whether they can reach it from this app.
+ */
+
+const LEVEL: Record<AccessLevel, TKey> = {view: 'access.canView', edit: 'access.canEdit', manage: 'access.canManage'};
+
+/** A list folds to this many rows, so that one long group doesn't bury the others. */
+const FOLD_AT = 5;
+
+/** Where a development build finds this computer's library; the app itself uses no address. */
+const LOCAL_ORIGIN = 'http://127.0.0.1:4319';
+
+/** What the "n pages" button of a row opens. */
+interface PageList {
+  title: string;
+  pages: PageEntry[];
+}
+
+function Group({title, onManage, children}: {title: string; onManage?: () => void; children: ReactNode}) {
+  const {t} = useTranslation();
+  return (
+    <section aria-label={title} className="flex flex-col gap-2">
+      <div className="flex min-h-control-sm items-center justify-between gap-3">
+        <h4 className="text-sm font-semibold">{title}</h4>
+        {onManage && (
+          <Button variant="outline" size="sm" aria-label={t('access.manageGroup', {group: title})} onClick={onManage}>
+            {t('access.manage')}
+          </Button>
+        )}
+      </div>
+      <ul className="divide-y divide-border rounded-lg border border-border">{children}</ul>
+    </section>
+  );
+}
+
+const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
+
+function Row({icon, name, detail, action, inline}: {
+  icon?: ReactNode;
+  name: string;
+  detail?: string;
+  action?: ReactNode;
+  /** Keep the action beside the text in a narrow window: it is short. */
+  inline?: boolean;
+}) {
+  return (
+    <li className={cn('flex min-h-14 items-center gap-x-3 gap-y-1 px-3.5 py-2.5', !inline && 'max-sm:flex-wrap')}>
+      <span className={ICON} aria-hidden="true">{icon}</span>
+      <div className="min-w-0 flex-1 max-sm:basis-[60%]">
+        <p className="text-sm font-medium wrap-anywhere">{name}</p>
+        {detail && <p className="text-xs text-muted-foreground wrap-anywhere">{detail}</p>}
+      </div>
+      {action && (
+        <div className={cn('flex shrink-0 items-center justify-end text-xs text-muted-foreground', !inline && 'max-sm:w-full max-sm:justify-start max-sm:pl-10')}>
+          {action}
+        </div>
+      )}
+    </li>
+  );
+}
+
+const Glyph = ({children}: {children: ReactNode}) => (
+  <span className={cn(ICON, 'rounded-md bg-muted text-muted-foreground [&>svg]:h-4 [&>svg]:w-4')}>{children}</span>
+);
+const Monogram = ({name, round}: {name: string; round?: boolean}) => (
+  <span className={cn(ICON, 'text-[11px] font-medium', round ? ['rounded-full', monogramHue(name)] : 'rounded-md bg-muted')}>
+    {initialsOf(name)}
+  </span>
+);
+
+/** "Can view ›": opens the pages behind a row. */
+function PagesButton({label, name, onClick}: {label: string; name: string; onClick: () => void}) {
+  return (
+    <Button variant="ghost" size="sm" className="-mr-2 gap-1 px-2 font-normal max-sm:-ml-2" aria-label={`${name}: ${label}`} aria-haspopup="dialog" onClick={onClick}>
+      {label}
+      <ChevronRight className="h-3.5 w-3.5" />
+    </Button>
+  );
+}
+
+function ShowAll({count, onClick}: {count: number; onClick: () => void}) {
+  const {t} = useTranslation();
+  return (
+    <li className="p-1">
+      <Button variant="ghost" size="sm" className="w-full" onClick={onClick}>{t('access.showAll', {n: count})}</Button>
+    </li>
+  );
+}
+
+/** An `iss#sub` sign-in without the issuer's address, for people without an email here. */
+const shortSubject = (subject: string): string => subject.slice(subject.indexOf('#') + 1) || subject;
+
+export default function AccessSettings() {
+  const client = useData();
+  const {t, locale} = useTranslation();
+  const {setHud} = useHud();
+  const {selectPage} = useNavigation();
+  const {serverControls, browserLocalLibrary} = usePlatformCapabilities();
+  const account = useOptionalAccount();
+  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility} = useForwarding();
+
+  const [summary, setSummary] = useState<AccessSummary | null>(null);
+  const [info, setInfo] = useState<InstanceInfo | null>(null);
+  const [network, setNetwork] = useState<ServerInfo | null>(null);
+  const [failure, setFailure] = useState<'forbidden' | 'outdated' | {error: string} | null>(null);
+  const [allPeople, setAllPeople] = useState(false);
+  const [allApps, setAllApps] = useState(false);
+  const [list, setList] = useState<PageList | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [nextSummary, nextInfo, nextNetwork] = await Promise.all([
+        client.getAccessSummary(),
+        client.getInstanceInfo(),
+        serverControls?.info().catch(() => null) ?? null,
+      ]);
+      setSummary(nextSummary);
+      setInfo(nextInfo);
+      setNetwork(nextNetwork);
+      setFailure(null);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setFailure(isForbidden(e) ? 'forbidden' : /\(404\b/.test(message) ? 'outdated' : {error: cleanError(e, t('access.failed'))});
+    }
+  }, [client, serverControls, t]);
+  // Turning the web address on gives the library an owner, so read again when it changes.
+  useEffect(() => { void load(); }, [load, status]);
+  useEffect(() => {
+    const again = () => { void load(); };
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [load]);
+
+  const manage = (tab: SettingsTab, section: string | null = null) => () => setHud((draft) => {
+    draft.settings.tab = tab;
+    draft.settings.section = section;
+    return draft;
+  });
+
+  const screen = (children: ReactNode) => (
+    <SettingsScreen title={t('access.title')} description={t('access.description')}>{children}</SettingsScreen>
+  );
+  // Rows that were read stay while a later read fails, but never as if they were current.
+  if (failure) {
+    return screen(
+      <div role="alert" className="flex flex-col items-start gap-3">
+        <p className="text-sm text-muted-foreground">
+          {failure === 'forbidden' ? t('access.adminOnly') : failure === 'outdated' ? t('access.outdated') : `${t('access.failed')} ${failure.error}`}
+        </p>
+        {typeof failure === 'object' && <Button variant="outline" size="sm" onClick={() => void load()}>{t('access.tryAgain')}</Button>}
+      </div>,
+    );
+  }
+  if (!summary || !info) {
+    return screen(<Loader2 role="status" aria-label={t('access.loading')} className="h-4 w-4 animate-spin text-muted-foreground" />);
+  }
+
+  const count = (n: number, one: TKey, many: TKey) => t(n === 1 ? one : many, {n});
+  const countPages = (n: number) => count(n, 'access.onePage', 'access.pages');
+  const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
+  const device = t(isMacPlatform ? 'access.mac' : 'access.computer');
+
+  // ── Where the library is, and who is looking at it ────────────────────────
+  const {people, audiences, forms} = accessRows(summary);
+  const here = Boolean(serverControls) && (!client.connectionBaseUrl || client.connectionBaseUrl === LOCAL_ORIGIN);
+  const accounts = account?.accounts ?? [];
+  const using = accounts.find((a) => a.id === account?.activeAccountId);
+  const isYou = summary.ownerSubject !== null && info.you.subject === summary.ownerSubject;
+  const ownerAccount = accounts.find((a) => a.subject === summary.ownerSubject);
+  const ownerName = ownerAccount?.name ?? (isYou ? info.you.email ?? info.you.name : null);
+  const displayName = (isYou && info.you.name) || ownerName || t('access.owner');
+  const elsewhere = here && summary.ownerSubject !== null && Boolean(using?.subject) && using?.subject !== summary.ownerSubject;
+
+  // ── What can get in from outside ──────────────────────────────────────────
+  const {agents} = summary;
+  const apps = agents.enabled ? agents.tokens : [];
+  const online = webOn && status === 'online';
+  // Unread counts as open: better to name someone who can't get in than to leave someone out.
+  const signInOnly = siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
+  const link = audiences.find((a) => a.who === 'link');
+  const linkPages = link?.pages.filter((p) => !p.page.trashed) ?? [];
+  const lanOn = here && network?.published === true;
+  const invited = people.filter((p) => p.state !== 'suspended');
+
+  const openTo = (closedToGuests: boolean, remoteOnly: boolean): string => {
+    const linkForms = forms.filter((f) => f.form?.kind === 'database').length;
+    const reaching = remoteOnly ? apps.filter((token) => worksOverWeb(token, agents)) : apps;
+    return [
+      t('access.you'),
+      invited.length > 0 && count(invited.length, 'access.onePerson', 'access.people'),
+      !closedToGuests && (link?.library ? t('access.everyone') : linkPages.length > 0 && count(linkPages.length, 'access.oneLink', 'access.links')),
+      audiences.some((a) => a.who === 'signedIn') && t('access.everyoneSignedIn'),
+      !closedToGuests && linkForms > 0 && count(linkForms, 'access.oneForm', 'access.forms'),
+      !(remoteOnly && closedToGuests) && reaching.length > 0 && count(reaching.length, 'access.oneApp', 'access.apps'),
+    ].filter(Boolean).join(comma);
+  };
+
+  const strip = ((): {dot: string | null; title: string; hint: string} => {
+    const off = 'bg-muted-foreground/40';
+    if (browserLocalLibrary) return {dot: off, title: t('access.browser'), hint: t('access.browserHint')};
+    if (!here) return {dot: null, title: t('access.openTo', {who: openTo(false, false)}), hint: t('access.elsewhereHint')};
+    if (elsewhere) {
+      const vars = {me: using?.name ?? '', device};
+      return ownerName
+        ? {dot: online ? STATUS_DOT_CLASS.ok : off, title: t('access.belongsTo', {owner: ownerName}), hint: t('access.belongsToHint', {...vars, owner: ownerName})}
+        : {dot: online ? STATUS_DOT_CLASS.ok : off, title: t('access.belongsToOther'), hint: t('access.belongsToOtherHint', vars)};
+    }
+    if (online) return {dot: STATUS_DOT_CLASS.ok, title: t('access.online', {who: openTo(signInOnly, true)}), hint: t('access.onlineHint', {device})};
+    if (webOn && status === 'connecting') return {dot: STATUS_DOT_CLASS.warn, title: t('access.connecting'), hint: t('access.onlineHint', {device})};
+    if (webOn) {
+      const cause = !account?.connected || errorClass === 'auth' ? 'access.offlineSignIn' : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
+      return {dot: STATUS_DOT_CLASS.warn, title: t('access.offline'), hint: `${t(cause)} ${t(lanOn ? 'access.offlineLan' : 'access.offlineUntil', {device})}`};
+    }
+    if (lanOn) return {dot: STATUS_DOT_CLASS.ok, title: t('access.network'), hint: t('access.networkHint')};
+    const others = invited.length + audiences.length + forms.length > 0;
+    return {
+      dot: off,
+      title: t('access.private', {device}),
+      hint: [
+        apps.length > 0 ? count(apps.length, 'access.privateOneApp', 'access.privateApps') : t('access.privateNone'),
+        others && t('access.privateShared'),
+      ].filter(Boolean).join(' '),
+    };
+  })();
+
+  // ── Rows ──────────────────────────────────────────────────────────────────
+  const personRow = (person: PersonRow) => {
+    const name = person.email ?? shortSubject(person.subject ?? '');
+    // An admin already has every page; for the others, name what comes on top.
+    const pages = person.library === 'manage' ? [] : person.pages;
+    const editable = pages.filter((p) => p.level === 'edit').length;
+    const detail = [
+      person.library && t('access.wholeLibrary'),
+      pages.length > 0 && (person.library && editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length)),
+      person.state === 'waiting' && t('access.waiting'),
+      person.state === 'suspended' && t('access.suspended'),
+    ].filter(Boolean).join(' · ');
+    const level = person.library ?? (pages.length > 0 ? pagesLevel(pages) : null);
+    return (
+      <Row
+        key={person.key}
+        icon={<Monogram name={name} round />}
+        name={name}
+        detail={detail}
+        action={pages.length > 0
+          ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={t(LEVEL[level ?? 'view'])} onClick={() => setList({title: name, pages})} />
+          : level && <span>{t(LEVEL[level])}</span>}
+      />
+    );
+  };
+  const audienceRow = ({who, library, pages}: AudienceRow) => {
+    const name = t(who === 'link' ? 'access.anyoneLink' : 'access.anyoneSignedIn');
+    const detail = [library && t('access.wholeLibrary'), pages.length > 0 && countPages(pages.length)].filter(Boolean).join(' · ');
+    return (
+      <Row
+        key={who}
+        icon={<Glyph>{who === 'link' ? <Link2 /> : <UserCheck />}</Glyph>}
+        name={name}
+        detail={detail}
+        action={pages.length > 0
+          ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={t('access.canView')} onClick={() => setList({title: name, pages})} />
+          : <span>{t('access.canView')}</span>}
+      />
+    );
+  };
+  const appRow = (token: AgentTokenMeta) => (
+    <Row
+      key={token.id}
+      icon={<Monogram name={token.name} />}
+      name={token.name}
+      detail={[
+        t(token.scope === 'write' ? 'access.readWrite' : 'access.readOnly'),
+        worksOverWeb(token, agents) && t('access.alsoWeb'),
+        token.lastUsedAt ? t('access.lastUsed', {when: timeAgo(token.lastUsedAt, locale, t('access.justNow'))}) : t('access.neverUsed'),
+      ].filter(Boolean).join(' · ')}
+    />
+  );
+
+  const folded = <T,>(rows: T[], all: boolean): T[] => (all || rows.length <= FOLD_AT ? rows : rows.slice(0, FOLD_AT));
+  const shownPeople = folded(people, allPeople);
+  const shownApps = folded(agents.tokens, allApps);
+  const writes = agents.tokens.some((token) => token.scope === 'write');
+  const address = host ? `https://${host}` : null;
+  const copyAddress = async () => {
+    if (!address || !(await copyText(address))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  const openListed = (id: string) => {
+    setList(null);
+    setHud((draft) => {
+      draft.settings.open = false;
+      return draft;
+    });
+    selectPage(id);
+  };
+
+  return screen(
+    <>
+      <div role="status" className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
+        {strip.dot && <span aria-hidden="true" className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', strip.dot)} />}
+        <div className="min-w-0">
+          <p className="text-sm font-medium wrap-anywhere">{strip.title}</p>
+          <p className="text-xs text-muted-foreground wrap-anywhere">{strip.hint}</p>
+        </div>
+      </div>
+
+      <Group title={t('access.peopleTitle')} onManage={manage('sharing', SETTINGS_SECTION_PEOPLE)}>
+        {summary.ownerSubject === null ? (
+          <Row icon={<Glyph><Laptop /></Glyph>} name={here ? t('access.youHere', {device}) : t('access.youLabel')}
+            detail={t(here || browserLocalLibrary ? 'access.noAccount' : 'access.noOwner')} />
+        ) : (
+          <Row
+            icon={<Monogram name={displayName} round />}
+            name={displayName}
+            detail={[isYou && !elsewhere && t('access.youLabel'), displayName !== t('access.owner') && t('access.owner'), ownerName !== displayName && ownerName].filter(Boolean).join(' · ')}
+            action={<span>{t('access.canManage')}</span>}
+          />
+        )}
+        {summary.ownerSubject === null && !here && !browserLocalLibrary && summary.guestAccess !== 'off' && (
+          <Row icon={<Glyph><Globe /></Glyph>} name={t('access.anyoneReaching')} detail={t('access.wholeLibrary')}
+            action={<span>{t(summary.guestAccess === 'write' ? 'access.canEdit' : 'access.canView')}</span>} />
+        )}
+        {shownPeople.map(personRow)}
+        {shownPeople.length < people.length && <ShowAll count={people.length} onClick={() => setAllPeople(true)} />}
+        {audiences.map(audienceRow)}
+        {forms.length > 0 && (
+          <Row
+            icon={<Glyph><FileInput /></Glyph>}
+            name={t('access.formsTitle')}
+            detail={count(forms.length, 'access.oneForm', 'access.forms')}
+            action={<PagesButton name={t('access.formsTitle')} label={t('access.canAnswer')} onClick={() => setList({title: t('access.formsTitle'), pages: forms})} />}
+          />
+        )}
+      </Group>
+
+      <Group title={t('access.appsTitle')} onManage={browserLocalLibrary ? undefined : manage('agents')}>
+        {agents.tokens.length === 0 && <Row name={t('access.noApps')} />}
+        {!agents.enabled && agents.tokens.length > 0 && <Row name={t('access.appsOff')} detail={t('access.appsOffHint')} />}
+        {shownApps.map(appRow)}
+        {shownApps.length < agents.tokens.length && <ShowAll count={agents.tokens.length} onClick={() => setAllApps(true)} />}
+        {writes && (
+          <Row
+            name={t(agents.edits === 'direct' ? 'access.editsDirect' : 'access.editsWait')}
+            detail={t(agents.edits === 'direct' ? 'access.editsDirectHint' : 'access.editsWaitHint')}
+          />
+        )}
+        {writes && agents.edits !== 'direct' && agents.directPages.length > 0 && (
+          <Row
+            name={t('access.directPages')}
+            detail={countPages(agents.directPages.length)}
+            action={<PagesButton name={t('access.directPages')} label={t('access.showPages')}
+              onClick={() => setList({title: t('access.directPages'), pages: agents.directPages.map((page) => ({key: page.id, page}))})} />}
+          />
+        )}
+      </Group>
+
+      {hasWebAddress && here && (
+        <Group title={t('access.webTitle')} onManage={manage('sharing')}>
+          <Row
+            inline
+            icon={<Glyph><Globe /></Glyph>}
+            name={webOn ? host ?? t('access.connecting') : t('access.off')}
+            detail={t(!webOn ? 'access.webOff' : online ? (signInOnly ? 'access.webSignIn' : 'access.webOn') : status === 'connecting' ? 'access.connecting' : 'access.offline')}
+            action={webOn && address && (
+              <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copyAddress()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>
+            )}
+          />
+        </Group>
+      )}
+
+      {here && network?.managed && serverControls?.publish && (
+        <Group title={t('access.lanTitle')} onManage={manage('sharing', SETTINGS_SECTION_NETWORK)}>
+          <Row
+            icon={<Glyph><Wifi /></Glyph>}
+            name={t('access.lanDevices')}
+            detail={!lanOn ? t('access.off')
+              : link?.library ? t('access.lanAll')
+                : linkPages.length > 0 ? count(linkPages.length, 'access.lanOnePage', 'access.lanPages')
+                  : t('access.lanNothing')}
+          />
+        </Group>
+      )}
+
+      <Dialog open={list !== null} onOpenChange={(open) => { if (!open) setList(null); }}>
+        <DialogContent size="sm" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle className="wrap-anywhere">{list?.title}</DialogTitle></DialogHeader>
+          <ul className="-mx-2 flex flex-col">
+            {list?.pages.map(({key, page, level, form}) => {
+              const note = [
+                level && t(LEVEL[level]),
+                form && t(form.kind === 'database' ? 'access.formLink' : 'access.formPage'),
+                form && !form.accepting && t('access.formClosed'),
+                page.trashed && t('access.inTrash'),
+              ].filter(Boolean).join(' · ');
+              const text = (
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm wrap-anywhere">{page.name?.trim() || t('common.untitled')}</span>
+                  {note && <span className="block text-xs text-muted-foreground">{note}</span>}
+                </span>
+              );
+              return (
+                <li key={key}>
+                  {page.trashed ? <div className="flex min-h-control-lg items-center px-2 py-1.5">{text}</div> : (
+                    <button
+                      type="button"
+                      className="flex min-h-control-lg w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]"
+                      onClick={() => openListed(page.id)}
+                    >
+                      {text}
+                      <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <DialogFooter><Button variant="outline" onClick={() => setList(null)}>{t('access.done')}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>,
+  );
+}
+
+/** "2 minutes ago", localized by Intl. */
+function timeAgo(iso: string, locale: string, justNow: string): string {
+  const secs = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (secs < 60) return justNow;
+  const rtf = new Intl.RelativeTimeFormat(locale, {numeric: 'auto'});
+  if (secs < 3600) return rtf.format(-Math.round(secs / 60), 'minute');
+  if (secs < 86400) return rtf.format(-Math.round(secs / 3600), 'hour');
+  return rtf.format(-Math.round(secs / 86400), 'day');
+}

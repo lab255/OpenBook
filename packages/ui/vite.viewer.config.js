@@ -64,6 +64,7 @@ const APP_ONLY_CLASSES = [
   "components/ui/choice-controls.tsx",
   "components/ui/able",
   "components/settings/settings-app-classes.ts",
+  "components/settings/AccessSettings.tsx",
   "components/ui/danger-app-classes.ts",
   "components/ui/dialog-app-classes.ts",
   "components/ui/menu-app-classes.ts",
