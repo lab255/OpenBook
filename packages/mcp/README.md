@@ -18,7 +18,7 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 | `set_page_properties` | Set validated writable page metadata properties. |
 | `create_artifact_page` | BUILD an interactive page from kit blocks — named inputs (steppers, sliders, radios, checklists, toggles) feeding live charts, status lights, and formulas. The MCP-native way to make the calculators/dashboards an AI would otherwise hand-code. |
 | `upload_asset` | Upload a raster image (or inert binary for `htmlArtifact`) and return its `assetId`. Requires direct-write policy; bytes never enter suggestions. |
-| `append_to_page` | Append paragraphs to an existing page (refuses pages owned by the collaborative editor). |
+| `append_to_page` | Append plain paragraphs to an existing page. |
 | `inspect_page_structure` | Show a page's block TREE — ids, types, short text, props — including nested blocks. Read this before editing blocks. |
 | `list_block_types` | Return every block type with a one-line description and strict JSON prop schema. |
 | `get_kit_values` | Read the current named values published by interactive kit inputs. |
@@ -35,9 +35,9 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 | `table_set_cell` | Replace one cell's text, by row+column index or by cell id. |
 | `table_set_row_color` / `table_set_column_color` | Tint a row or column (a palette token, or `null` to clear). A row tint wins over a column tint. |
 | `list_database_rows` | List the rows of the database hosted on a page. |
-| `create_database_row` | Add a row (title + property values) to a hosted database. |
+| `create_database_row` | Add a row to a hosted database: title, property values, and optionally the content of the row's own page as `blocks`. A row is a block page, so every page tool works on its id. |
 | `describe_database` | Return a database's schema, first 40 row identities, and total row count. |
-| `create_database` | Create a database on a new host page, optionally with initial manual properties. |
+| `create_database` | Create a database on a new page, optionally inside `parentId` and with initial manual properties. When it needs approval, `parentId` is required: the proposal is reviewed there, and nothing is created before a human accepts it. |
 | `update_database` | Rename the database hosted by a page. |
 | `create_property` | Add a validated manual property to a database schema. |
 | `update_property` | Rename a property and/or replace select-style options. |
@@ -197,9 +197,13 @@ Without a token, the connector makes the library-id check only, and only when `O
 
 ## Direct edits vs. reviewable suggestions
 
-Whether a write tool (`append_to_page`, `append_blocks`, `insert_blocks`, `move_block`, `update_block`, `update_block_props`, `delete_block`, `set_page_appearance`, `move_page`, `set_page_properties`, every `table_*` op, `set_kit_value`, `set_db_cell`, and the database schema/row tools above) changes a page **immediately** or lands as a **reviewable suggestion** is decided per write by the library's agent-edits policy — not by the connector. The policy ships as **Suggest** (safe: nothing lands until a human accepts it in the review pane) and is changed in the app under **Settings → Agents & AI admin**, with a per-page override in the page's **Customise** pane. Creating a page or a database row through the legacy `create_database_row` tool remains immediate. See [`docs/agent-edits.md`](../../docs/agent-edits.md) for the full model.
+Whether a write tool (`append_to_page`, `append_blocks`, `insert_blocks`, `move_block`, `update_block`, `update_block_props`, `delete_block`, `set_page_appearance`, `move_page`, `set_page_properties`, every `table_*` op, `set_kit_value`, `set_db_cell`, and the database schema/row tools above) changes a page **immediately** or lands as a **reviewable suggestion** is decided per write by the library's agent-edits policy — not by the connector. The policy ships as **Suggest** (safe: nothing lands until a human accepts it in the review pane) and is changed in the app under **Settings → Agents & AI admin**, with a per-page override in the page's **Customise** pane. Creating a page or a database row is immediate in every mode, including the `blocks` it is created with; later edits to it follow the policy. Under Suggest, a row added to a database that people outside the library can read stays restricted until a human accepts showing it. A new database is not: under Suggest it waits on the page given as `parentId`. An agent token may never create one itself, so with a token it waits in Direct mode too. See [`docs/agent-edits.md`](../../docs/agent-edits.md) for the full model.
 
 The server is the authoritative gate: a suggest-mode direct write is refused at the REST layer regardless of what the tool attempts, and every direct write an agent token makes is attributed to that token in the page's edit log. The library default governs remote tokens too: a page pinned to **Direct** applies remote MCP writes immediately, and a page that inherits the library default follows that default — so with the library set to Direct, a remote token writes an inheriting page directly. The connector reads the server-resolved effective mode from the per-page agent-edits route, so it never needs the privileged instance setting.
+
+### Pages in the old editor format
+
+The app stores a page or row nobody has typed in as an empty page in its old format, and turns it into a block page when it is opened and edited. The block tools do the same: `append_blocks`, `insert_blocks` and `append_to_page` convert an **empty** one as they write. A page with content in the old format is never converted here. The block tools refuse it and say to open it in the app first.
 
 ## Development
 

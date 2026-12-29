@@ -152,8 +152,11 @@ async function main(): Promise<void> {
   const rowAfter = await seed.listRows(database.id);
   check('the database cell was NOT mutated', (rowAfter.find((r) => r.id === row.id)?.properties?.[textProp.id] ?? null) === null);
 
+  const pagesBefore = (await seed.listPages()).length;
+  const noParent = await dflt.client.callTool({name: 'create_database', arguments: {title: 'Suggested database'}});
+  check('create_database without a page to review it on says so', noParent.isError === true && resultText(noParent).includes('parentId'));
   const dbSuggestCalls = [
-    await dflt.client.callTool({name: 'create_database', arguments: {title: 'Suggested database'}}),
+    await dflt.client.callTool({name: 'create_database', arguments: {title: 'Suggested database', parentId: page.id, properties: [{name: 'Link', type: 'url'}]}}),
     await dflt.client.callTool({name: 'update_database', arguments: {pageId: dbHost.id, name: 'Suggested rename'}}),
     await dflt.client.callTool({name: 'create_property', arguments: {pageId: dbHost.id, name: 'Suggested property', type: 'number'}}),
     await dflt.client.callTool({name: 'update_property', arguments: {pageId: dbHost.id, propertyId: textProp.id, name: 'Suggested text'}}),
@@ -161,9 +164,11 @@ async function main(): Promise<void> {
     await dflt.client.callTool({name: 'delete_row', arguments: {pageId: dbHost.id, rowId: row.id}}),
   ];
   check('all six API-9 database writes suggest under suggest policy', dbSuggestCalls.every((result) => resultText(result).includes('Suggested for review')));
-  const suggestedDatabasePageId = /host page ([0-9a-f-]{36})/.exec(resultText(dbSuggestCalls[0]))?.[1];
-  check('create_database creates its host page immediately under suggest policy',
-    Boolean(suggestedDatabasePageId) && Boolean(await seed.getPage(suggestedDatabasePageId!)));
+  check('a proposed database leaves no page behind', (await seed.listPages()).length === pagesBefore);
+  const dbProposal = (await seed.listSuggestions(page.id)).find((s) => (s.payload as {applyKind?: string}).applyKind === 'create_database');
+  check('a proposed database waits on its parent page and names no host page',
+    (dbProposal?.payload as {parentId?: string; pageId?: string}).parentId === page.id && !('pageId' in dbProposal!.payload));
+  check('and reads as one line, without ids', dbProposal!.after === 'Suggested database: Link (url)', dbProposal!.after);
   const suggestWhitespace = await dflt.client.callTool({name: 'update_property', arguments: {pageId: dbHost.id, propertyId: textProp.id, name: '   '}});
   check('whitespace property name is refused under suggest policy',
     suggestWhitespace.isError === true && resultText(suggestWhitespace).includes('[invalid_input]'));

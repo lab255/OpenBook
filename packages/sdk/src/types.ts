@@ -382,6 +382,8 @@ export interface StoredPage {
    * before v2 have no such key and import with the mode's default placement.
    */
   position?: number;
+  /** Only in the answer to creating a row: it was kept restricted (`RowInput.restrictIfPublic`). */
+  restricted?: boolean;
   createdAt: string;
   updatedAt: string;
 }
