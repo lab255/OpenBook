@@ -87,6 +87,12 @@ export interface InstanceConfig {
    *  (reject unscoped tokens). Multi-server hardening. */
   requireAudience?: boolean;
   /**
+   * The library is off the web: the server answers no request that came through its web
+   * address, and ends those still open. Set when the address is turned off or its account
+   * signs out. Only changed on the device that holds the library. Absent means not set.
+   */
+  webAddressOff?: boolean;
+  /**
    * Default audience scope a page's `visibility='inherit'` resolves to at the root
    * (OB-182 §2.4, Fork 1). Set to `'members'` (private) when the instance is
    * claimed; an unclaimed instance never reaches the access path. Never `'inherit'`.
@@ -256,6 +262,9 @@ export interface InstanceInfo {
    *  it only needs to ensure its own token is scoped, never to relax + re-assert.
    *  Optional: absent (e.g. a pre-OB-202 server / a test fixture) is treated as `false`. */
   requireAudience?: boolean;
+  /** The library is off the web, see {@link InstanceConfig.webAddressOff}. Absent on an
+   *  older server, which has no such switch. */
+  webAddressOff?: boolean;
   /**
    * The audience scope a page's `visibility='inherit'` resolves to at the root once
    * the instance is claimed (OB-182 §2.4) — the TRUE effective default behind the

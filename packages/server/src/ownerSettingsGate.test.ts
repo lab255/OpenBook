@@ -84,6 +84,7 @@ const INSTANCE_FIELDS = {
   ],
   audience: 'https://attacker.test',
   requireAudience: true,
+  webAddressOff: true,
   defaultVisibility: 'public',
   emailAuthority: ISS,
   libraryBinding: {libraryId: 'attacker-library'},

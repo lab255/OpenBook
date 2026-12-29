@@ -701,6 +701,7 @@ export class LocalDataClient implements DataClient {
       trustedIssuers: config.trustedIssuers.map((i) => i.issuer),
       audience: config.audience ?? null,
       requireAudience: config.requireAudience ?? false,
+      webAddressOff: config.webAddressOff ?? false,
       you: localPrincipal(),
       // The in-webview caller is the implicit loopback owner (`verifiedVia==='local'`),
       // so its effective role is `owner` — it keeps full write chrome and the
