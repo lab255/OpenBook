@@ -21,6 +21,11 @@ const nextConfig = {
         output: 'export',
         // No Next image optimizer in a static export (there's no server to run it).
         images: {unoptimized: true},
+        // The labs are for development and their browser tests, which use the dev server.
+        exportPathMap: async (pages) => {
+          const {'/editor-lab': _editor, '/sandbox-lab': _sandbox, ...shipped} = pages;
+          return shipped;
+        },
       }
     : {}),
 };

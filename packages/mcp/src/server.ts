@@ -59,6 +59,11 @@ import {
   tableOrderContractRefusal,
   tableShapeOf,
   TEXT_BLOCK_TYPES,
+  textPart,
+  textPartNote,
+  continueReading,
+  hasMovedOn,
+  PAGE_CHANGED,
   textSnapshot,
   unknownBlockTypeMessage,
   updateDatabaseTool,
@@ -132,13 +137,13 @@ function blockTreeLines(data: PageSnapshot | null | undefined): string[] {
   if (blocks) {
     const walk = (list: AnyJsonBlock[], depth: number): void => {
       for (const b of list) {
-        const text = runText(b).slice(0, 60);
+        const text = clip(runText(b), 60);
         // A form's submission key is a write capability. Structure inspection is a
         // read tool, so strip the key recursively before serialising even a clipped
         // props preview (the key may exist at both props.submissionKey and
         // props.schema.submissionKey).
         const props = b.props && Object.keys(b.props).length
-          ? ` props=${JSON.stringify(redactSubmissionKeys(b.props)).slice(0, 120)}`
+          ? ` props=${clip(JSON.stringify(redactSubmissionKeys(b.props)), 120)}`
           : '';
         out.push(`${'  '.repeat(depth)}- [${b.id ?? '?'}] ${b.type ?? '?'}${text ? `: ${text}` : ''}${props}`);
         if (b.children) walk(b.children, depth + 1);
@@ -149,7 +154,7 @@ function blockTreeLines(data: PageSnapshot | null | undefined): string[] {
   }
   const ejs = (data?.editorjs as {blocks?: Array<{id?: string; type?: string; data?: {text?: unknown}}>} | undefined)?.blocks ?? [];
   for (const b of ejs) {
-    const t = typeof b.data?.text === 'string' ? String(b.data.text).replace(/<[^>]+>/g, '').slice(0, 60) : '';
+    const t = typeof b.data?.text === 'string' ? clip(String(b.data.text).replace(/<[^>]+>/g, ''), 60) : '';
     out.push(`- [${b.id ?? '?'}] ${b.type ?? '?'}${t ? `: ${t}` : ''}`);
   }
   return out;
@@ -541,7 +546,11 @@ function blockTextInSnapshot(data: PageSnapshot | null | undefined, blockId: str
  * new pages/rows stays immediate (non-destructive).
  */
 
-const clip = (s: string, n = 4000): string => (s.length > n ? `${s.slice(0, n)}…` : s);
+const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** How much of a page read_page returns at once: about 5,000 tokens. */
+const READ_PAGE_CHARS = 20_000;
+const READ_PAGE_MAX_CHARS = 50_000;
 
 const text = (value: string) => ({content: [{type: 'text' as const, text: value}]});
 const failure = (value: string) => ({content: [{type: 'text' as const, text: value}], isError: true});
@@ -834,13 +843,30 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     'read_page',
     {
       title: 'Read a page',
-      description: 'Read the full text of one page by id.',
-      inputSchema: {pageId: z.string().describe('The page id (from list_pages or search_notes).')},
+      description: `Read the text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; when there is more, the last line says how much, and which offset and revision to continue with.`,
+      inputSchema: {
+        pageId: z.string().describe('The page id (from list_pages or search_notes).'),
+        offset: z.number().int().min(0).optional().describe('Where to start, in characters. Pass the offset the previous part ended with. Default 0.'),
+        // Anything else counts as left out: small models fill in optional arguments.
+        revision: z.coerce.number().int().min(1).optional().catch(undefined).describe('The revision the previous part named. If the page has changed since, you are told so instead of getting a part that doesn\'t fit.'),
+        maxChars: z.number().int().min(100).max(READ_PAGE_MAX_CHARS).optional().describe(`The most characters to return at once (default ${READ_PAGE_CHARS}).`),
+      },
     },
-    async ({pageId}) => {
+    async ({pageId, offset = 0, revision, maxChars = READ_PAGE_CHARS}) => {
       const page = await client.getPage(pageId);
       if (!page) return failure('Page not found.');
-      return text(`Title: ${page.name ?? 'Untitled'}\nProperties: ${JSON.stringify(page.properties ?? {})}\n\n${clip(snapshotText(page.data) || '(empty page)')}`);
+      if (hasMovedOn(page.rev, revision, offset)) return failure(PAGE_CHANGED);
+      const full = snapshotText(page.data);
+      if (offset > 0 && offset >= full.length) return failure(`There is nothing at offset ${offset}: this page has ${full.length} characters.`);
+      const part = textPart(full, offset, maxChars);
+      const note = textPartNote(part, continueReading(part.end, page.rev));
+      return text([
+        `Title: ${page.name ?? 'Untitled'}`,
+        ...(offset === 0 ? [`Properties: ${JSON.stringify(page.properties ?? {})}`] : []),
+        '',
+        part.text || '(empty page)',
+        ...(note ? ['', note] : []),
+      ].join('\n'));
     },
   );
 
@@ -1147,7 +1173,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     'inspect_page_structure',
     {
       title: 'Inspect page structure',
-      description: 'Show a page\'s BLOCK TREE (block ids, types, short text, props) — not just its flat text. Use before editing blocks or kit values.',
+      description: 'Show a page\'s BLOCK TREE: block ids, types, and the start of each block\'s text and props (a cut value ends in …; read_page has the whole text). Use before editing blocks or kit values.',
       inputSchema: {pageId: z.string().describe('The page id.')},
     },
     async ({pageId}) => {
@@ -2226,7 +2252,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
     {
       title: 'Inspect a table',
       description:
-        'Show a block table in RENDER order: its size, whether it has a header row, its column ids, and every row/cell id with its text. Call this BEFORE any table_* tool — the row, column and cell ids it prints are what those tools address, and the indices it prints are the RENDER-order coordinates they take (a stored table\'s array order is NOT its render order once it has been reordered). ' +
+        'Show a block table in RENDER order: its size, whether it has a header row, its column ids, and every row/cell id with the start of its text (a cut value ends in …; read_page has the whole text). Call this BEFORE any table_* tool — the row, column and cell ids it prints are what those tools address, and the indices it prints are the RENDER-order coordinates they take (a stored table\'s array order is NOT its render order once it has been reordered). ' +
         'Omit tableId to list every table on the page. A table reported as "unmigrated" has no order keys yet (it was built by append_blocks); the first table_* op assigns them without changing what you see here.',
       inputSchema: {
         pageId: PAGE_ARG,

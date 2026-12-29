@@ -129,7 +129,9 @@ Config (flags or env):
 | `--ledger-export-root`| `OPENBOOK_LEDGER_EXPORT_ROOTS`            | Extra dirs the ledger auto-export may write into |
 | `--verify-ledger`     | —                                         | Run the ledger verifier and exit (0 clean / 1 findings / 2 error) |
 
-On startup it prints `OPENBOOK_READY <url>` — the desktop host parses this line.
+It prints `OPENBOOK_READY <url>` as soon as it is listening, before it has brought the library
+folder up to date. If another program holds its port, it prints `OPENBOOK_PORT_TAKEN <port>`
+on stderr. The desktop host parses both lines.
 
 ### Ledger auto-export roots
 

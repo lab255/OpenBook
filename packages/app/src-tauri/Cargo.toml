@@ -45,6 +45,9 @@ uuid = { version = "1", features = ["v4"] }
 # before sending it over the Tauri `Channel`: a JSON integer array expands raw
 # bytes ~4–6×, base64 ~1.33×, and the tunnel now streams every forwarded request.
 base64 = "0.22"
+# The value that shows a request comes from this app's own bridge (`ipc.rs`).
+hmac = "0.12"
+sha2 = "0.10"
 
 # On Unix we ask the server sidecar to shut down gracefully (SIGTERM) on quit so
 # it can flush pending writes before exit, rather than hard-killing it.

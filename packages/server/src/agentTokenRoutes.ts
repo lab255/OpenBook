@@ -41,7 +41,7 @@ const MAX_NAME_LEN = 120;
  *  local-owner minter binds the machine owner.
  *
  *  On a CLAIMED instance (an `ownerSubject` exists) the local-owner mint binds to
- *  that REAL account owner subject + the instance's authority issuer, so the PAT
+ *  that REAL account owner subject + the issuer that subject names, so the PAT
  *  rides the owner rung of `authorize()` (`subject===ownerSubject`) instead of the
  *  synthetic `'local:owner'`, which holds no role and reads no `members`-scope page
  *  (that mismatch is the "empty page list over LAN" bug). The binding only names the
@@ -62,7 +62,9 @@ function minterBinding(c: Context<AppEnv>, config: InstanceConfig): {
     if (config.ownerSubject) {
       return {
         subject: config.ownerSubject,
-        issuer: config.emailAuthority ?? DEFAULT_ACCOUNT_URL,
+        issuer: config.ownerSubject.includes('#')
+          ? config.ownerSubject.slice(0, config.ownerSubject.indexOf('#'))
+          : config.emailAuthority ?? DEFAULT_ACCOUNT_URL,
         createdBy: 'Local owner',
       };
     }

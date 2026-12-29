@@ -1,3 +1,15 @@
+## 4.6.3 (2026-12-29)
+
+### 🩹 Fixes
+
+- **app:** ask for an owner before turning on local network access ([#549](https://github.com/lab255/OpenBook/pull/549))
+- **app:** ask for an agent token on the local agent port ([#552](https://github.com/lab255/OpenBook/pull/552))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.6.2 (2026-12-29)
 
 ### 🩹 Fixes

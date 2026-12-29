@@ -1,6 +1,6 @@
 {
   "name": "@book.dev/server",
-  "version": "4.6.2",
+  "version": "4.6.3",
   "description": "OpenBook server: page store (Postgres) + HTTP API. Runs headless or embedded in the desktop app.",
   "private": true,
   "type": "module",

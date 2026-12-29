@@ -4807,6 +4807,15 @@ export class PageStore {
     return {id: r.id, name: r.name, subject: r.subject, issuer: r.issuer, scope: r.scope as AgentTokenScope, remoteOk: r.remote_ok === true};
   }
 
+  /** Hashes of the live tokens (at most {@link AGENT_TOKEN_CAP}), to answer a proof request. */
+  async liveAgentTokenHashes(): Promise<string[]> {
+    const rows = await this.db.query<{token_hash: string}>(
+      `SELECT token_hash FROM agent_tokens
+       WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`,
+    );
+    return rows.map((row) => row.token_hash);
+  }
+
   /** Best-effort debounced `last_used_at` touch (skips a write within ~60s of the
    *  last so a busy agent doesn't write on every request). */
   async touchAgentTokenUsed(id: string): Promise<void> {

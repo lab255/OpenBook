@@ -92,11 +92,13 @@ run `pnpm --dir packages/web run test:e2e:core`.
 
 ## Access and identity suites
 
-These 30 suites guard who may do what, and ran only at night before. The access
-workflow now runs them in two groups of their own, `people` and `callers`. None of
-them was in another group.
+These 35 suites guard who may do what. The access workflow runs them in three groups of
+their own: `people`, `callers` and `credentials`. `ableOidc`, `agentTokens` and
+`invitationNotice` moved there from `shapes` and `revisions`. The others ran only at
+night before.
 
-Each group took about 420 seconds of test time on a busy Mac. CI needed roughly half
-the local time for suites measured in both places, so a group should take 210 to 260
-seconds plus about 35 seconds of setup. The longest server group, `writes`, took
-277 to 374 seconds in recent runs.
+`people` and `callers` each took about 420 seconds of test time on a busy Mac, and
+`credentials` about 480 at a higher load. CI needed roughly half the local time for
+suites measured in both places, so a group should take 210 to 260 seconds plus about
+35 seconds of setup. The longest server group, `writes`, took 277 to 374 seconds in
+recent runs.
