@@ -1,6 +1,6 @@
 import {serve, getRequestListener} from '@hono/node-server';
 import type {PGliteOptions} from '@electric-sql/pglite';
-import {ableInvitationNotice} from './ableOidc';
+import {ABLE_OIDC_ISSUER, emailInvitationNotice} from './ableOidc';
 import {createApp, type AppWithCollab} from './app';
 import {type Db, createPgliteDb, PostgresDb} from './db';
 import {PageStore, PAGE_VERSION_KEEP, PAGE_VERSION_MAX_AGE_MS} from './store';
@@ -597,10 +597,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       discoveryUrl: ableDiscoveryUrl,
     }
     : undefined;
-  if (ableOidc) {
-    const notice = ableInvitationNotice((await store.getInstanceConfig()).emailAuthority, ableOidc.issuer);
-    if (notice) console.log(notice);
-  }
+  const invitationNotice = emailInvitationNotice(
+    (await store.getInstanceConfig()).emailAuthority,
+    ableOidc && (ableOidc.issuer ?? ABLE_OIDC_ISSUER),
+  );
+  if (invitationNotice) console.log(invitationNotice);
 
   // One hub is shared between the HTTP/SSE app and the disk mirror, so a
   // re-imported page fans out to every connected client too.

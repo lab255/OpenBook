@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {API, DEFAULT_ACCOUNT_URL, mintIdentityKeypair, signIdentity, type Jwk} from '@book.dev/sdk';
 import {createApp} from './app';
 import {generateAgentToken, AGENT_API_SETTING_KEY} from './agentTokens';
-import {ableInvitationNotice, AbleOidcService, type AbleOidcOptions} from './ableOidc';
+import {emailInvitationNotice, AbleOidcService, type AbleOidcOptions} from './ableOidc';
 import {PgliteDb} from './db';
 import {PageHub} from './hub';
 import {IdentityService} from './instanceConfig';
@@ -598,6 +598,35 @@ describe('able OIDC relying party', () => {
       expect((await you(app, (await response.json() as {identity: string}).identity)).email).toBeUndefined();
     });
 
+    it('keeps a confirmed email for a day of renewals without an ID token, and the session for longer', async () => {
+      const idp = await idpHarness();
+      let now = NOW;
+      const app = createApp(store, undefined, new PageHub(), {
+        ableOidc: idp.options,
+        identity: new IdentityService(store, {now: () => now}),
+      });
+      let assertion = await signIn(app, idp);
+      const renewAt = async (hours: number): Promise<unknown> => {
+        now = NOW + hours * 3_600_000;
+        idp.setNow(now);
+        const response = await app.request(API.ableOauthRefresh, {method: 'POST', headers: {authorization: `Bearer ${assertion}`}});
+        expect(response.status).toBe(200);
+        assertion = (await response.json() as {identity: string}).identity;
+        const person = await you(app, assertion);
+        expect(person).toMatchObject({subject: `${UPSTREAM_ISSUER}#able-user-7`, verifiedVia: 'jws'});
+        return person.email;
+      };
+      idp.setRefreshIdToken(false);
+      for (let hour = 1; hour < 24; hour += 1) expect(await renewAt(hour)).toBe('ada@example.com');
+      expect(await renewAt(24)).toBeUndefined();
+      expect(await renewAt(25)).toBeUndefined();
+      // An ID token that confirms it brings the email back and starts another day.
+      idp.setRefreshIdToken(true);
+      expect(await renewAt(26)).toBe('ada@example.com');
+      idp.setRefreshIdToken(false);
+      expect(await renewAt(27)).toBe('ada@example.com');
+    });
+
     it('does not carry over an email from an assertion that never recorded it as confirmed', async () => {
       const idp = await idpHarness();
       const app = mount(idp);
@@ -696,12 +725,49 @@ describe('able OIDC relying party', () => {
       expect((await store.getInstanceConfig()).emailAuthority).toBe(DEFAULT_ACCOUNT_URL);
     });
 
-    it('tells the operator only when able confirms invitations', () => {
-      expect(ableInvitationNotice(DEFAULT_ACCOUNT_URL, UPSTREAM_ISSUER)).toBeNull();
-      expect(ableInvitationNotice(undefined, UPSTREAM_ISSUER)).toBeNull();
-      const notice = ableInvitationNotice(UPSTREAM_ISSUER, `${UPSTREAM_ISSUER}/`);
-      expect(notice).toContain(UPSTREAM_ISSUER);
-      expect(notice).toContain('DEVELOPMENT.md');
+    it('keeps opened pages, ends roles given by email, and can be sent again after the owner chooses another service', async () => {
+      const {app, idp, page, owner, invited} = await sharedLibrary(UPSTREAM_ISSUER);
+      const send = (method: string, path: string, body?: unknown): Promise<Response> => Promise.resolve(app.request(path, {
+        method,
+        headers: {'content-type': 'application/json', 'x-openbook-client': '1', [IDENTITY_HEADER]: owner},
+        ...(body ? {body: JSON.stringify(body)} : {}),
+      }));
+      const role = async (assertion: string): Promise<string | null | undefined> =>
+        (await (await app.request(API.instance, {headers: {[IDENTITY_HEADER]: assertion}})).json() as {youRole?: string | null}).youRole;
+      for (const invitee of ['ada@example.com', 'dora@example.com']) {
+        expect((await share(app, page, owner, invitee)).status).toBe(201);
+        expect((await send('POST', API.members, {invitee, role: 'viewer'})).status).toBe(201);
+      }
+      idp.setEmail('confirmed');
+      const ada = await signIn(app, idp);
+      expect(await open(app, page, ada)).toBe(200);
+      expect(await role(ada)).toBe('viewer');
+
+      expect((await send('PUT', API.instance, {emailAuthority: DEFAULT_ACCOUNT_URL})).status).toBe(200);
+      expect(await open(app, page, ada)).toBe(200);
+      expect(await role(ada)).toBeNull();
+
+      expect(await open(app, page, invited)).toBe(404);
+      expect((await share(app, page, owner, 'dora@example.com')).status).toBe(201);
+      expect(await open(app, page, invited)).toBe(200);
+
+      const again = {invitee: 'dora@example.com', role: 'viewer'};
+      expect(await role(invited)).toBeNull();
+      expect((await send('POST', API.members, again)).status).toBe(409);
+      const members = await (await send('GET', API.members)).json() as Array<{id: string; email: string | null}>;
+      const waiting = members.find((member) => member.email === again.invitee);
+      expect((await send('DELETE', `${API.members}/${waiting?.id}`)).status).toBeLessThan(300);
+      expect((await send('POST', API.members, again)).status).toBe(201);
+      expect(await role(invited)).toBe('viewer');
+    });
+
+    it('names the services whose people can\'t use one, and only those', () => {
+      expect(emailInvitationNotice(DEFAULT_ACCOUNT_URL)).toBeNull();
+      expect(emailInvitationNotice(undefined)).toBeNull();
+      expect(emailInvitationNotice(DEFAULT_ACCOUNT_URL, `${UPSTREAM_ISSUER}/`))
+        .toContain(`confirmed by ${DEFAULT_ACCOUNT_URL}. People who sign in with ${UPSTREAM_ISSUER} can't`);
+      expect(emailInvitationNotice(UPSTREAM_ISSUER, `${UPSTREAM_ISSUER}/`))
+        .toContain(`confirmed by ${UPSTREAM_ISSUER}. People who sign in with ${DEFAULT_ACCOUNT_URL} can't`);
     });
   });
 
