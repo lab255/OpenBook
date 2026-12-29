@@ -59,7 +59,7 @@ describe('settingsIndex', () => {
     expect(rows).toEqual([]);
   });
 
-  it('hides admin-only (agents) sections for a non-admin', () => {
+  it('hides admin-only sections for a non-admin', () => {
     const asAdmin = filterSettingsIndex('mcp', t, {includeAgents: true});
     expect(asAdmin.some((r) => r.tab === 'agents')).toBe(true);
     const asViewer = filterSettingsIndex('mcp', t, {includeAgents: false});

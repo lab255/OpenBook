@@ -1,12 +1,19 @@
 /** The settings sidebar: four sections, each with its sub-screens, in order
  *  (SET2-6). Preferences = how the app behaves and looks; Account = who you are
- *  (identity first); Library = this library's policy + capabilities (Sharing
- *  leads — the most-used surface); Advanced = mixed-scope plumbing/admin/support
- *  that's rarely touched (the scope chips carry the truth for these). */
+ *  (identity first); Library = this library's policy + capabilities (Access
+ *  leads: it shows who can open the library, and links to where that is set);
+ *  Advanced = mixed-scope plumbing/admin/support that's rarely touched (the scope
+ *  chips carry the truth for these). Exports carry this list too, but no settings,
+ *  so new tabs stay out of theirs. */
 export const SETTINGS_SECTIONS = [
   {id: 'preferences', tabs: ['general', 'appearance', 'customisation']},
   {id: 'account', tabs: ['profile', 'signin']},
-  {id: 'library', tabs: ['sharing', 'ai', 'extensions', 'admin']},
+  {
+    id: 'library',
+    tabs: __OB_SAFE_EXPORT_VIEWER__
+      ? ['sharing', 'ai', 'extensions', 'admin'] as const
+      : ['access', 'sharing', 'ai', 'extensions', 'admin'] as const,
+  },
   {id: 'advanced', tabs: ['libraries', 'agents', 'diagnostics']},
 ] as const;
 

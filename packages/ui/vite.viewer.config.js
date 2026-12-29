@@ -64,10 +64,12 @@ const APP_ONLY_CLASSES = [
   "components/ui/choice-controls.tsx",
   "components/ui/able",
   "components/settings/settings-app-classes.ts",
+  "components/settings/AccessSettings.tsx",
   "components/ui/danger-app-classes.ts",
   "components/ui/dialog-app-classes.ts",
   "components/ui/menu-app-classes.ts",
   "components/ui/toast-app-classes.ts",
+  "components/account",
   "components/ui/key-cap.tsx",
   "components/ui/kbd.tsx",
   "components/CommandMenu.tsx",
@@ -82,7 +84,7 @@ const APP_ONLY_CLASSES = [
 const PINNED_CLASSES = [
   "md:w-8",
   // Settings
-  "sm:pt-12", "sm:grid-cols-3",
+  "sm:pt-12", "sm:grid-cols-3", "sm:w-auto",
   "left-3", "mt-auto", "pl-7", "pt-8", "pr-16", "pb-4", "rounded-t-lg", "hover:bg-secondary", "hover:bg-transparent",
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases

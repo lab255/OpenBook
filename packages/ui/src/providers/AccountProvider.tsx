@@ -14,6 +14,7 @@ import {usePreferences, mergePreferences, type Preferences, type DeepPartial} fr
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
+import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
 import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
 
 /**
@@ -150,6 +151,8 @@ interface AccountContextValue {
    *  blob (no dedicated account directory API). The switcher uses it to show a
    *  "From your account" group and to connect a library that isn't local yet. */
   syncedLibraries: Library[];
+  /** The last sign-in that came back to this window, for {@link SignedInNotice}. */
+  signedIn: {name: string | null} | null;
 }
 
 const AccountContext = createContext<AccountContextValue | null>(null);
@@ -213,6 +216,14 @@ export function handoffAccountToken(token: string, state: string, mode: 'broadca
   } catch {
     /* ignore (private mode / quota) */
   }
+}
+
+/** Web only: the return page is a separate window that waits for this answer. */
+function answerSignInWindow(message: SignInResultMessage): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const bc = new BroadcastChannel(ACCOUNT_CHANNEL);
+  bc.postMessage(message);
+  bc.close();
 }
 
 /** One persisted account row (metadata only — token lives in the secret store). */
@@ -581,6 +592,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [status, setStatus] = useState<AccountStatus>('disconnected');
   const [token, setToken] = useState<string | null>(null);
   const [identityOnly, setIdentityOnly] = useState(false);
+  const [signedIn, setSignedIn] = useState<AccountContextValue['signedIn']>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<StoredIndexRow[]>(() => readIndex());
@@ -1249,7 +1261,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    * accounts already connected.
    */
   const addFromToken = useCallback(
-    async (tok: string): Promise<void> => {
+    async (tok: string): Promise<{ok: boolean; name: string | null}> => {
       activatingDepth.current += 1;
       // Seed the server blob from local state ONLY when this is the very first
       // account ever connected (nothing in the index at connect time). A later
@@ -1283,7 +1295,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setLastSyncedAt(null);
           presentBridgedIdentity(id, tok, bridged.expiresAt);
           setStatus('connected');
-          return;
+          return {ok: true, name: bridged.persona.name || bridged.persona.email};
         }
         // With accounts here already, first ask who this is. Without an answer the new
         // key could belong to one of them, and storing it would list that account twice.
@@ -1336,13 +1348,15 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         await secretStore.set(id, tok);
         tokensRef.current.set(id, tok);
         upsertRow(row);
-        if (arriving.current !== tok) return; // the person chose another account meanwhile
+        const result = {ok: true, name: persona?.name || persona?.email || null};
+        if (arriving.current !== tok) return result; // the person chose another account meanwhile
         commitActiveId(id);
         arriving.current = null;
         setIdentityOnly(false);
         setToken(tok);
         setLastSyncedAt(updatedAt);
         setStatus('connected');
+        return result;
       } catch (err) {
         // Whoever was signed in before still is, whatever happened to the new one.
         if (err instanceof AccountError && err.status === 401) {
@@ -1363,6 +1377,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setStatus(restingStatus());
           setError(t('account.error.unreachable'));
         }
+        return {ok: false, name: null};
       } finally {
         if (arriving.current === tok) arriving.current = null;
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
@@ -1385,10 +1400,22 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // The timer can't be relied on alone: a sleeping computer doesn't run it.
       if (Date.now() - expected.at >= PENDING_TTL_MS) return;
       endPending();
-      void addFromToken(tok);
+      // Tell the sign-in window how it went, so it can name the person and close.
+      // The window may be gone before anybody reads it, so the app names them as well.
+      void addFromToken(tok).then((result) => {
+        answerSignInWindow({type: 'openbook-account-result', state, ...result});
+        if (result.ok) setSignedIn({name: result.name});
+      });
     },
     [addFromToken, endPending],
   );
+
+  /** The return page says that the sign-in for `state` ended without a token. */
+  const ended = useCallback((state: string) => {
+    if (!state || state !== pendingState.current?.state) return;
+    endPending();
+    setStatus((s) => (s === 'connecting' ? restingStatus() : s));
+  }, [endPending, restingStatus]);
 
   // ── Receive the token: desktop deep link, or web popup/callback handoff. ─────
   useEffect(() => {
@@ -1399,6 +1426,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const handle = (data: unknown): void => {
       const m = data as {type?: string; token?: string; state?: string} | null;
       if (m?.type === 'openbook-account-token' && typeof m.token === 'string') receive(m.token, m.state ?? '');
+      if (m?.type === 'openbook-account-ended' && typeof m.state === 'string') ended(m.state);
     };
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(ACCOUNT_CHANNEL) : null;
     bc?.addEventListener('message', (e) => handle(e.data));
@@ -1426,7 +1454,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       bc?.close();
       window.removeEventListener('storage', onStorage);
     };
-  }, [platform, receive]);
+  }, [platform, receive, ended]);
 
   // ── Reconcile on app open: migrate any legacy account, then activate the stored
   //    active account (loading its token from the secret store). Once, on mount. ─
@@ -1547,10 +1575,12 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     // An account in use keeps its own status while another is being added.
     if (!token && !identityOnly) setStatus('connecting');
     setError(null);
+    // A place left by an earlier sign-in in this tab: the new window would inherit it.
+    forgetReturnPlace();
     // Reserve the popup synchronously while this call still has user activation;
     // the capability probe below is async and browsers otherwise block it.
     const pendingPopup = !platform?.openSignIn && typeof window !== 'undefined'
-      ? window.open('about:blank', 'openbook-signin', 'width=520,height=720')
+      ? window.open('about:blank', SIGN_IN_WINDOW, 'width=520,height=720')
       : null;
     signInWindow.current = pendingPopup;
     void (async () => {
@@ -1575,7 +1605,10 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         // Web: a popup keeps the app mounted to receive the handoff; fall back to a
         // full navigation if the popup is blocked.
         if (pendingPopup) pendingPopup.location.replace(url);
-        else window.location.href = url;
+        else {
+          rememberReturnPlace();
+          window.location.href = url;
+        }
       }
     })();
   }, [client, name, platform, probeAbleMode, token, identityOnly, endPending, restingStatus]);
@@ -1727,6 +1760,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       identityIssuance,
       identityExpired,
       syncedLibraries,
+      signedIn,
     }),
     [
       status,
@@ -1751,6 +1785,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       identityIssuance,
       identityExpired,
       syncedLibraries,
+      signedIn,
     ],
   );
 

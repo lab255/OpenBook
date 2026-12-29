@@ -1,6 +1,6 @@
 import {patchBlockJsonExtras} from './blockJsonExtras';
 import * as Y from 'yjs';
-import {seedBlockTree, cloneProjectedBlock} from '@book.dev/sdk';
+import {seedBlockTree, cloneProjectedBlock, isConversionMark} from '@book.dev/sdk';
 import {blockSeedFactory} from './pageSeed';
 import {canonicalJson, liveBlockIdentities, PageRevisionConflictError, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {docToBlocksJSON, encodeServerBlockDoc, type ServerBlockJSON} from './collabPersist';
@@ -92,6 +92,17 @@ function updateEvidence(update: Uint8Array) {
     if (item instanceof Y.Item && (item.parent as unknown) === '_jsonSeed' && item.parentSub === 'hash') seed = item.content.getContent()[0];
   }
   return {clocks, history, structs: decoded.structs, ds: decoded.ds, seed, pending};
+}
+/**
+ * Whether an update brings another conversion of an old page than the stored one. An update
+ * may hold only what is new, so a missing mark says nothing. But a block that names no
+ * neighbour was the first in an empty document: an edit to the stored page always has one,
+ * be it deleted. An app before the mark (4.6.3) sends such a document of its own.
+ */
+export function bringsOtherConversion(storedUpdate: Uint8Array, update: Uint8Array): boolean {
+  const stored = updateEvidence(storedUpdate);
+  return isConversionMark(stored.seed) && Y.decodeUpdate(update).structs.some(item =>
+    item instanceof Y.Item && (item.parent as unknown) === 'blocks' && item.id.clock >= (stored.clocks.get(item.id.client) ?? 0));
 }
 /** Compare overlapping immutable struct payloads, not just client clocks.
  * Splits are normalized to the same clock interval. GC/deleted content may
@@ -305,7 +316,10 @@ export function mergePageContent(prior: StoredPage, incoming: PageSnapshot, repl
         ranges.some(range => !(stored.ds.clients.get(id) ?? []).some(old => old.clock <= range.clock && old.clock + old.len >= range.clock + range.len) && stored.structs.some(item => item.id.client === id
           && item instanceof Y.Item && !(item.content instanceof Y.ContentDeleted)
           && item.id.clock < range.clock + range.len && range.clock < item.id.clock + item.length)));
-      if (!history || (stored.seed && sent.seed && stored.seed !== sent.seed)
+      // Sharing an edit is not enough: Yjs keeps one aside when it builds on a conversion that
+      // the sender never had, and merging would then show the page twice.
+      const otherConversion = stored.seed !== sent.seed && (isConversionMark(stored.seed) || isConversionMark(sent.seed));
+      if (!history || otherConversion || (stored.seed && sent.seed && stored.seed !== sent.seed)
         || (stored.history.size && ![...sent.history].some(([id, ranges]) =>
           ranges.some(range => (stored.history.get(id) ?? []).some(other => range.start < other.end && other.start < range.end))))) {
         throw new PageRevisionConflictError(prior, 'foreign-history');

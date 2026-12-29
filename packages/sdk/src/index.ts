@@ -396,6 +396,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
+export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary} from './access.js';
 export {
   authorize,
   isEmailAuthoritative,
@@ -823,4 +824,4 @@ export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
-export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';
+export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, CONVERSION_MARK, isConversionMark, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';
