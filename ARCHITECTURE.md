@@ -467,7 +467,8 @@ Runs, in order: **test:eslint-rules** → **build:libs** (sdk → ui → mcp →
 → **check:gen** → **typecheck** (all packages) → **lint** (all) → **test**
 (all unit suites, including server) → **test:e2e** (server + mcp e2e). Full
 verification runs nightly at 06:30 UTC and on demand via
-`.github/workflows/nightly-verify.yml`; failures open or update a pinned
+`.github/workflows/nightly-verify.yml`, with the server tests in a job of their
+own. A night that fails or is cancelled opens or updates a pinned
 "Nightly verify failing" issue, which closes on recovery.
 
 PRs and pushes to main use the fast **Gate (typecheck · lint · unit)** in
