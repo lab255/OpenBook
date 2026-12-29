@@ -63,7 +63,8 @@ import type {
 } from './suggestions.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
-import {sendTracked} from './pendingWrites.js';
+import {heedNetworkView, isNetworkViewOnly} from './networkView.js';
+import {isChange, sendTracked} from './pendingWrites.js';
 import type {
   LedgerAccount,
   LedgerAccountInput,
@@ -1298,7 +1299,13 @@ export class HttpDataClient implements DataClient {
     const request = {...init, headers: this.authHeaders(init)};
     // The standalone viewer never writes; keep its transport as it was.
     if (typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) return this.fetchImpl(input, request);
-    return sendTracked(init.method ?? 'GET', input.slice(this.baseUrl.length), request, (sent) => this.fetchImpl(input, sent));
+    const method = init.method ?? 'GET';
+    const path = input.slice(this.baseUrl.length);
+    const signedIn = Boolean(request.headers[IDENTITY_HEADER] ?? request.headers.Authorization);
+    return sendTracked(method, path, request, (sent) => this.fetchImpl(input, sent)).then((res) => res.status !== 403 ? res : heedNetworkView(
+      this, res, isChange(method, path), () => this.live?.updateUrl(this.buildLiveUrl()),
+      method === 'GET' && signedIn ? () => this.fetchImpl(input, {...init, headers: this.authHeaders(init)}) : undefined,
+    ));
   }
 
   private authHeaders(init: RequestInit): Record<string, string> {
@@ -1311,6 +1318,10 @@ export class HttpDataClient implements DataClient {
     const id = this.getIdentity?.();
     if (id?.jws) headers[IDENTITY_HEADER] = id.jws;
     if (id?.guestName) headers[GUEST_NAME_HEADER] = id.guestName;
+    if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && isNetworkViewOnly(this)) {
+      delete headers.Authorization;
+      delete headers[IDENTITY_HEADER];
+    }
     return headers;
   }
 
@@ -1325,6 +1336,10 @@ export class HttpDataClient implements DataClient {
     if (this.token) params.set('token', this.token);
     const id = this.getIdentity?.();
     if (id?.jws) params.set('identity', id.jws);
+    if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && isNetworkViewOnly(this)) {
+      params.delete('token');
+      params.delete('identity');
+    }
     const query = params.toString();
     return `${this.baseUrl}${path}${query ? `?${query}` : ''}`;
   }

@@ -25,7 +25,6 @@
 
 mod ipc;
 mod quit;
-#[cfg(target_os = "macos")]
 mod sidecar_env;
 mod sidecar_supervision;
 #[cfg(target_os = "macos")]
@@ -333,14 +332,7 @@ fn spawn_sidecar(
         .sidecar("openbook-server")
         .map_err(|e| format!("failed to locate server sidecar: {e}"))?
         .args(args)
-        // The ONLY thing that arms the sidecar's parent-death watch (stdin-EOF +
-        // ppid poll → graceful shutdown). It must be an explicit host signal: a
-        // headless/e2e/docker run with `--data-dir` over a /dev/null stdin is
-        // otherwise indistinguishable from a sidecar and would self-terminate.
-        .env("OPENBOOK_SIDECAR", "1")
-        // The loopback-owner hatch: the sidecar trusts requests stamped with this
-        // secret of this start (see `AppState::supervision`) as the machine owner.
-        .env("OPENBOOK_LOCAL_OWNER_SECRET", local_secret);
+        .envs(sidecar_env::for_server(local_secret));
 
     // Finder supplies a minimal PATH. Preserve inherited precedence and let
     // Homebrew tools serve as fallback after the server's overrides/managed tools.

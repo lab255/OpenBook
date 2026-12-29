@@ -3,6 +3,7 @@ import {
   DatabaseFormRequestError,
   FORM_UPLOAD_MAX_FILES,
   generateSubmissionKey,
+  isNetworkViewOnly,
   safeFormRedirectUrl,
   type DataClient,
   type DatabaseFormDescriptor,
@@ -459,7 +460,7 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
           }
         }
       } else {
-        setServerMessage('database.publicForm.submitError');
+        setServerMessage(isNetworkViewOnly(client) ? 'networkView.form' : 'database.publicForm.submitError');
       }
     } finally {
       setSubmitting(false);
@@ -497,7 +498,7 @@ export const PublicDatabaseForm: React.FC<PublicDatabaseFormProps> = ({
       {surface === 'error' && (
         <section className="mx-auto max-w-lg rounded-xl border border-border bg-card p-8 text-center shadow-sm" role="alert">
           <h1 className="text-xl font-semibold">{t('database.publicForm.unavailableTitle')}</h1>
-          <p className="mt-3 text-sm text-muted-foreground">{t('database.publicForm.unavailableDescription')}</p>
+          <p className="mt-3 text-sm text-muted-foreground">{t(isNetworkViewOnly(client) ? 'networkView.form' : 'database.publicForm.unavailableDescription')}</p>
         </section>
       )}
       {surface === 'exhausted' && (

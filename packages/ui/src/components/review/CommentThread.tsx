@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/context-menu';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-components';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {copyText} from '@/lib/pageActions';
 import {useTranslation} from '@/providers';
 import {useCommentDraft} from './useCommentDraft';
@@ -47,6 +48,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
   const {t} = useTranslation();
   const {runs: draft, seed, change} = useCommentDraft(newComment);
   const [posting, setPosting] = useState(false);
+  const viewOnly = useNetworkViewOnly();
 
   const post = async (): Promise<void> => {
     if (!runsHaveText(draft) || posting) return;
@@ -71,7 +73,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
                     <span className="text-xs font-medium">{c.authorName}</span>
                     <span className="text-[11px] text-muted-foreground">{fmtTime(c.createdAt)}</span>
                     <span className="flex-1" />
-                    <IconButton
+                    {!viewOnly && <IconButton
                       size="sm"
                       className="opacity-0 transition-opacity group-hover:opacity-100"
                       aria-label={t('comments.delete')}
@@ -79,7 +81,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
                       onClick={() => void onDelete(c.id)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </IconButton>
+                    </IconButton>}
                   </div>
                   <RichTextView runs={c.body as TextRun[]} className="ob-comment-body text-sm" />
                 </li>
@@ -89,17 +91,21 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
                   <Copy className="mr-2 h-4 w-4" />
                   {t('common.copy')}
                 </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem className={MENU_DESTRUCTIVE_CLASS} onSelect={() => void onDelete(c.id)}>
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  {t('comments.delete')}
-                </ContextMenuItem>
+                {!viewOnly && <>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem className={MENU_DESTRUCTIVE_CLASS} onSelect={() => void onDelete(c.id)}>
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    {t('comments.delete')}
+                  </ContextMenuItem>
+                </>}
               </ContextMenuContent>
             </ContextMenu>
           ))}
         </ul>
       )}
-      <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
+      {viewOnly && <p className="text-xs text-muted-foreground">{t('networkView.comment')}</p>}
+      {/* What was written before the library turned view only stays, to be copied or sent later. */}
+      {(!viewOnly || runsHaveText(draft)) && <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
           value={draft}
           onChange={(runs) => change(runs)}
@@ -107,10 +113,10 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
           placeholder={t('review.add')}
           ariaLabel={t('review.body')}
         />
-        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting} onClick={() => void post()}>
+        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || viewOnly} onClick={() => void post()}>
           {t('review.comment')}
         </Button>
-      </div>
+      </div>}
     </div>
   );
 }

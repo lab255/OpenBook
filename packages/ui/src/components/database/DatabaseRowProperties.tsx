@@ -6,11 +6,13 @@ import type {DatabaseProperty, PropertyGroup} from '@book.dev/sdk';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {readPageIcon} from '@/lib/pageIcon';
+import {WhenEditable} from '@/components/WhenEditable';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
 import {useDatabase, type UseDatabase} from './useDatabase';
 import {AddPropertyMenu} from './databaseMenus';
-import {cellValue, PropertyValueCell} from './databaseCells';
+import {cellValue} from './databaseCells';
+import {RowValueCell} from './RowValueCell';
 
 const UNGROUPED = '__ungrouped__';
 
@@ -32,7 +34,7 @@ const FieldRow: React.FC<{
         {property.description && <span className="truncate text-[10px] text-muted-foreground">{property.description}</span>}
       </span>
       <div className="min-w-0 flex-1">
-        <PropertyValueCell
+        <RowValueCell
           property={property}
           // A cross-database rollup is unknowable until its foreign rows load —
           // render the empty placeholder instead of flashing a wrong 0.
@@ -191,7 +193,7 @@ export const DatabaseRowProperties: React.FC<{pageId: string; databaseId: string
     <div className="group/props mb-2 flex flex-col gap-0.5">
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-semibold text-muted-foreground">{t('database.options.properties')}</span>
-        <ConfigMenu db={db} properties={schema} groups={groups} />
+        <WhenEditable><ConfigMenu db={db} properties={schema} groups={groups} /></WhenEditable>
       </div>
 
       {/* Ungrouped, shown properties. */}

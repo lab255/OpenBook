@@ -14,7 +14,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {HttpDataClient} from '@book.dev/sdk';
+import {HttpDataClient, NETWORK_VIEW_CODE} from '@book.dev/sdk';
 import {startServer} from '@book.dev/server';
 import {localOwnerTestClient, TEST_LOCAL_OWNER_SECRET} from './localOwnerTestClient.mts';
 
@@ -146,6 +146,10 @@ async function main(): Promise<void> {
     await owner.revokeAgentToken(other.meta.id);
     const revoked = await refused(() => false, {OPENBOOK_TOKEN: other.token});
     check('a revoked token is refused with what to do next', revoked.code === 1 && /does not recognise this token.*create a token/s.test(revoked.stderr));
+
+    const network = await refused((_req, res) => json(res, 403, {error: 'Only viewing works here. Use the web address.', code: NETWORK_VIEW_CODE}), {OPENBOOK_TOKEN: token});
+    check('an address that only allows viewing says so, and not to try again', network.code === 1 && /takes no tokens at this address: Only viewing works here. Use the web address. The token was not sent/.test(network.stderr) && !/Try again/i.test(network.stderr));
+    check('and is never sent the token', !leaked());
 
     const busy = await refused((_req, res) => json(res, 503, {error: 'The library is busy'}), {OPENBOOK_TOKEN: token});
     check('a passing fault is not blamed on the token or the version', busy.code === 1 && /The library is busy/.test(busy.stderr) && !/create a token|too old/i.test(busy.stderr));

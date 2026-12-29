@@ -5637,8 +5637,8 @@ export class PageStore {
 
   /** What the summary says about people and pages, without forms and agent tokens. */
   async libraryAccess(): Promise<Omit<AccessSummary, 'forms' | 'agents'>> {
-    const [config, members, pageGrants, openPages] = await Promise.all([
-      this.getInstanceConfig(), this.listMembers(), this.listPageGrants(), this.listOpenPages(),
+    const [config, members, pageGrants, openPages, closedPages] = await Promise.all([
+      this.getInstanceConfig(), this.listMembers(), this.listPageGrants(), this.listOpenPages(), this.countClosedPages(),
     ]);
     return {
       ownerSubject: config.ownerSubject ?? null,
@@ -5650,6 +5650,7 @@ export class PageStore {
       membersFollowLibrary: config.libraryBinding !== undefined,
       pageGrants,
       openPages,
+      closedPages,
     };
   }
 
@@ -5664,11 +5665,25 @@ export class PageStore {
 
   /** Every page or row whose own setting opens it beyond the roster. */
   async listOpenPages(): Promise<AccessOpenPage[]> {
-    const rows = await this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean}>(
-      `SELECT p.visibility, p.listed, ${PAGE_REF_COLS} FROM pages p
+    const rows = await this.db.query<PageRefRow & {visibility: AccessOpenPage['visibility']; listed: boolean; rows: number}>(
+      `SELECT p.visibility, p.listed, ${PAGE_REF_COLS},
+         (SELECT count(*)::int FROM databases d JOIN pages r ON r.database_id = d.id
+          WHERE d.page_id = p.id AND r.visibility = 'inherit' AND r.deleted_at IS NULL) AS rows
+       FROM pages p
        WHERE p.visibility IN ('public', 'authenticated') ORDER BY lower(p.name), p.id`,
     );
-    return rows.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed}));
+    return rows.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed, rows: row.rows}));
+  }
+
+  /** Pages and rows whose own setting, or their database's, keeps out visitors who aren't signed in. */
+  private async countClosedPages(): Promise<number> {
+    const [{n}] = await this.db.query<{n: number}>(
+      `SELECT count(*)::int AS n FROM pages p
+       LEFT JOIN databases d ON d.id = p.database_id LEFT JOIN pages host ON host.id = d.page_id
+       WHERE p.deleted_at IS NULL
+         AND COALESCE(NULLIF(p.visibility, 'inherit'), host.visibility, 'inherit') NOT IN ('inherit', 'public')`,
+    );
+    return n;
   }
 
   /** Every page that lets agents change it without review. */

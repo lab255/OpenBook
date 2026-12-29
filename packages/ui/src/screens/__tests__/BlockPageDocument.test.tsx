@@ -502,12 +502,12 @@ it('R8 conflict offers local export and confirmed reload, and guards closing the
   await registeredActions!.conflict!.exportLocal();
   expect(downloadLocal).toHaveBeenLastCalledWith(expect.stringMatching(/-local-copy\.json$/),expect.stringContaining('local typing'),'application/json');
   confirmChoice.mockResolvedValueOnce(false);
-  await act(async()=>{await registeredActions!.conflict!.reload();});
+  await act(async()=>{await registeredActions!.conflict!.reload!();});
   expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('base local typing');
   expect(pageSaveStatus('recover-conflict')).toBe('conflict');
   const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
   expect(close.defaultPrevented).toBe(true);
-  await act(async () => { await registeredActions!.conflict!.reload(); });
+  await act(async () => { await registeredActions!.conflict!.reload!(); });
   await waitFor(() => expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('replacement'));
   expect(pageSaveStatus('recover-conflict')).toBe('saved');
   const after = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(after);
@@ -585,7 +585,7 @@ it('R3.6c typing during confirmed conflict reload requires another confirmation'
   client.getPage=vi.fn(()=>new Promise<import('@book.dev/sdk').StoredPage>(resolve=>{release=resolve;}));
   confirmChoice.mockClear();confirmChoice.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   let reload!:Promise<void>;
-  await act(async()=>{reload=registeredActions!.conflict!.reload();await Promise.resolve();});
+  await act(async()=>{reload=registeredActions!.conflict!.reload!();await Promise.resolve();});
   act(()=>blockText(findBlock(loadedDoc!,'p')!.block)!.insert(10,' later'));
   await act(async()=>{release(page);await reload;});
   expect(confirmChoice).toHaveBeenCalledTimes(2);
@@ -1319,4 +1319,44 @@ it('KNOWN VIOLATION C5-PERMISSION-REGRANT: mid-mount permission cycle strands ty
   const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
   expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('base');reload.destroy();
   await act(async()=>{view!.unmount();});
+});
+
+it('keeps what was typed when the library turns view only, says so, and lets it be exported', async () => {
+  realSaver = true;
+  const {markNetworkViewOnly} = await import('@book.dev/sdk');
+  const initial = await snapshotWithParagraph('base');
+  const load = async () => initial;
+  // The server refuses the change; the client hears why before the caller does.
+  const save = vi.fn(async () => { writable = false; markNetworkViewOnly(client); throw new Error('View only.'); });
+  const view = render(<BlockPageDocument pageId="stranded" onLoad={load} onSave={save} />);
+  await waitFor(() => expect(loadedDoc).not.toBeNull());
+  act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' typed'); });
+  await waitFor(() => expect(pageSaveStatus('stranded')).toBe('view only'));
+  expect(anyPageSavePending()).toBe(true);
+  const typed = () => blockText(findBlock(loadedDoc!, 'p')!.block)!.toString();
+
+  // A change from someone who can still edit doesn't take it away.
+  const replacement = {...initial, blockdoc: undefined, editorjs: {blocks: [{type: 'paragraph', data: {text: 'theirs'}}]}};
+  view.rerender(<BlockPageDocument pageId="stranded" onLoad={load} onSave={save} incoming={{version: 2, replace: true, data: replacement}} />);
+  await act(async () => {});
+  expect(typed()).toBe('base typed');
+  expect(pageSaveStatus('stranded')).toBe('view only');
+
+  const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
+  expect(close.defaultPrevented).toBe(true);
+  expect(registeredActions!.conflict!.reload).toBeUndefined();
+  downloadLocal.mockClear();
+  await registeredActions!.conflict!.exportLocal();
+  expect(downloadLocal).toHaveBeenCalledWith(expect.stringMatching(/-local-copy\.json$/), expect.stringContaining('base typed'), 'application/json');
+});
+
+it('has nothing to say about a page without unsaved typing when the library turns view only', async () => {
+  realSaver = true;
+  const {markNetworkViewOnly} = await import('@book.dev/sdk');
+  await renderDocument('only-read', await snapshotWithParagraph('base'), vi.fn(async () => {}));
+  act(() => { writable = false; markNetworkViewOnly(client); });
+  expect(pageSaveStatus('only-read')).not.toBe('view only');
+  expect(registeredActions?.conflict).toBeUndefined();
+  const close = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(close);
+  expect(close.defaultPrevented).toBe(false);
 });

@@ -943,7 +943,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // With no identity provider configured the instance stays legacy: everyone is
   // an anonymous guest with full access.
   app.use('/api/*', async (c, next) => {
-    // A view-only listener signs nobody in: whatever the request presents, it is a guest.
+    // A view-only listener signs nobody in: everyone it lets through is a guest.
     if (c.get('viewOnly')) {
       const guest = guestPrincipal();
       c.set('principal', guest);
@@ -2189,6 +2189,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       writeContract: 1,
       // Where only viewing is possible, a client must not offer guests more than that.
       guestAccess: c.get('viewOnly') && config.guestAccess === 'write' ? 'read' : config.guestAccess,
+      ...(c.get('viewOnly') && {networkViewOnly: true as const}),
       // The instance-wide agent-edits mode (AGED-1) — so a client can render the
       // policy and resolve a page's `inherit` without a second probe.
       agentEdits: config.agentEdits,

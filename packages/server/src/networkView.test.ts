@@ -60,6 +60,7 @@ describe('which routes answer on the network', () => {
       'GET /api/pages/:id/suggestions',
       'GET /api/stream',
       'GET /health',
+      'POST /api/ai/search',
     ]);
   });
 
@@ -89,7 +90,7 @@ describe('another device on the network', () => {
       await f.store.setPageAcl(page.id, {subject: `${ISS}#writer`, level: 'write'});
       databases.push((await f.store.createDatabase({pageId: page.id, schema: {properties: [], views: []}})).id);
     }
-    paths = inventory.filter(({method, path}) => isViewable(method, path) && path.startsWith('/api/')).map(({path}) => path);
+    paths = inventory.filter(({method, path}) => method === 'GET' && isViewable(method, path) && path.startsWith('/api/')).map(({path}) => path);
     phone = from(f, PHONE);
   }, 60_000);
   afterAll(() => f.close());
@@ -106,19 +107,30 @@ describe('another device on the network', () => {
     expect(((await (await phone(API.pages)).json()) as StoredPage[]).map((p) => p.id)).toEqual([open.id]);
   });
 
-  it.each(classes.filter((who) => !who.endsWith('-pat')))('sees the same when it presents the %s\'s sign-in', async (who: PrincipalClass) => {
+  it.each(classes.filter((who) => !who.endsWith('-pat')))('sees no more when it presents what the %s has', async (who: PrincipalClass) => {
+    const signedIn = 'X-OpenBook-Identity' in f.headers[who];
     await Promise.all(everyPath().map(async (path) => {
       const guest = await answer(phone(path));
-      expect(await answer(phone(path, f.headers[who])), path).toEqual(guest);
+      // Someone signed in is told, rather than shown less than they had without a word.
+      expect(await answer(phone(path, f.headers[who])), path)
+        .toEqual(signedIn ? {status: 403, body: JSON.stringify(NETWORK_VIEW_ERROR)} : guest);
       expect(guest.body, path).not.toContain(closed.id);
     }));
   });
 
-  it('sees the same with a sign-in in the address, a bad one, or the app\'s own proof', async () => {
-    const guest = await answer(phone(API.live));
+  it('is told where to go instead with a sign-in in the address, or a bad one', async () => {
+    const refused = {status: 403, body: JSON.stringify(NETWORK_VIEW_ERROR)};
     const jws = f.headers.owner['X-OpenBook-Identity'];
-    expect(await answer(phone(`${API.live}?identity=${encodeURIComponent(jws)}`))).toEqual(guest);
-    expect(await answer(phone(API.live, {'X-OpenBook-Identity': 'a.b.c'}))).toEqual(guest);
+    expect(await answer(phone(`${API.live}?identity=${encodeURIComponent(jws)}`))).toEqual(refused);
+    expect(await answer(phone(API.live, {'X-OpenBook-Identity': 'a.b.c'}))).toEqual(refused);
+  });
+
+  it('opens the web app itself for anyone', async () => {
+    expect((await phone('/health', f.headers.owner)).status).toBe(200);
+  });
+
+  it('sees the same with the app\'s own proof', async () => {
+    const guest = await answer(phone(API.live));
     expect(await answer(phone(API.live, {[HOST_BRIDGE_HEADER]: hostBridgeProof(SECRET)}))).toEqual(guest);
     expect(await answer(phone(API.live, {[FORWARDED_HEADER]: '1'}))).toEqual(guest);
   });
@@ -166,12 +178,28 @@ describe('another device on the network', () => {
   it('is offered viewing only, also when guests may write', async () => {
     await f.store.updateInstanceConfig({guestAccess: 'write'});
     try {
-      const info = await (await phone(API.instance, f.headers.owner)).json();
-      expect(info).toMatchObject({guestAccess: 'read', ownerSubject: null, claimed: true, you: {kind: 'guest'}, youRole: null, localOwner: false});
+      const info = await (await phone(API.instance)).json();
+      expect(info).toMatchObject({networkViewOnly: true, guestAccess: 'read', ownerSubject: null, claimed: true, you: {kind: 'guest'}, youRole: null, localOwner: false});
       expect((await phone(`${API.page(open.id)}/comments`, {}, 'POST', {body: []})).status).toBe(403);
     } finally {
       await f.store.updateInstanceConfig({guestAccess: 'read'});
     }
+  });
+
+  it('finds only what it can open, by the same rules as on the web', async () => {
+    const search = (query: string, headers = {}) => phone(API.aiSearch, headers, 'POST', {query, limit: 25});
+    await f.store.updateInstanceConfig({guestAccess: 'write'});
+    try {
+      const found = await (await search(open.name)).json() as {results: {pageId: string}[]};
+      expect(found.results.map(({pageId}) => pageId)).toEqual([open.id]); // the other two have the same name
+      const web = await f.app().request(API.aiSearch, {method: 'POST', headers: {...JSON_CLIENT, [FORWARDED_HEADER]: '1'}, body: JSON.stringify({query: open.name, limit: 25})});
+      expect(await web.json()).toEqual(found);
+      expect((await search('page', f.headers.owner)).status).toBe(403);
+      expect((await search('page', {'X-OpenBook-Client': ''})).status).toBe(403);
+    } finally {
+      await f.store.updateInstanceConfig({guestAccess: 'read'});
+    }
+    expect((await search('page')).status).toBe(403);
   });
 
   it('opens nothing while guests are turned off, signed in or not', async () => {
@@ -179,7 +207,7 @@ describe('another device on the network', () => {
     try {
       for (const path of everyPath()) {
         expect((await phone(path)).status, path).toBe(401);
-        expect((await phone(path, f.headers.owner)).status, path).toBe(401);
+        expect((await phone(path, f.headers.owner)).status, path).toBe(403);
       }
     } finally {
       await f.store.updateInstanceConfig({guestAccess: 'read'});
@@ -212,12 +240,11 @@ describe('this computer, on the same port', () => {
   it('shows no more than the network does without a key', async () => {
     const here = from(f, HERE);
     expect((await here(API.page(closed.id))).status).toBe(404);
-    expect((await here(API.page(closed.id), f.headers.owner)).status).toBe(404);
+    expect((await here(API.page(closed.id), f.headers.owner)).status).toBe(403);
     expect((await here(API.pages, {}, 'POST', {name: 'x'})).status).toBe(403);
   });
 
   it.each([
-    ['the address other devices use', {remoteAddress: MAC, localAddress: MAC}],
     ['only one end here', {remoteAddress: '192.168.1.77', localAddress: '127.0.0.1'}],
     ['an unknown other end', {localAddress: '127.0.0.1'}],
   ])('is not recognised by %s', async (_name, socket) => {
@@ -225,6 +252,21 @@ describe('this computer, on the same port', () => {
     expect([res.status, await res.json()]).toEqual([403, NETWORK_VIEW_ERROR]);
   });
 });
+
+it('names the address for an app on this computer that uses the other one', async () => {
+  const f = await accessFixture();
+  try {
+    const app = from(f, {remoteAddress: MAC, localAddress: MAC});
+    for (const path of [API.pages, '/api/mcp', '/api/agent-proof?id=x&nonce=y']) {
+      const res = await app(path, f.headers['read-pat']);
+      expect([res.status, await res.json()]).toEqual([403, {
+        code: NETWORK_VIEW_ERROR.code, error: expect.stringContaining('Apps on this computer connect to http://127.0.0.1:4319.'),
+      }]);
+    }
+  } finally {
+    await f.close();
+  }
+}, 60_000);
 
 describe('the server as the desktop app starts it', () => {
   const lanAddress = Object.values(networkInterfaces()).flat().find((i) => i && !i.internal && i.family === 'IPv4')?.address;

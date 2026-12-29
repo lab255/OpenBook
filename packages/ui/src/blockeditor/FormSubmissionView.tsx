@@ -1,10 +1,12 @@
-import React, {useEffect, useId, useRef, useState} from 'react';
+import React, {useEffect, useId, useRef, useState, useSyncExternalStore} from 'react';
 import {
   FORM_UPLOAD_MAX_FILE_BYTES,
   FORM_UPLOAD_MAX_FILES,
   FormSubmissionError,
   FormUploadError,
+  isNetworkViewOnly,
   isSafeHref,
+  onNetworkView,
   validateSubmission,
   type DataClient,
   type FormField,
@@ -281,6 +283,10 @@ export const FormClosedView: React.FC = () => (
   </div>
 );
 
+/** Exports have no library behind them, so the viewer leaves this out. */
+const useViewOnly = (client: DataClient): boolean =>
+  useSyncExternalStore(onNetworkView, () => isNetworkViewOnly(client), () => false);
+
 export const FormSubmissionView: React.FC<{
   schema: FormSchema;
   pageId: string;
@@ -290,6 +296,8 @@ export const FormSubmissionView: React.FC<{
   const [errors, setErrors] = useState<FormErrors>({});
   const [fileUploads, setFileUploads] = useState<Record<string, FileUploadState>>({});
   const [state, setState] = useState<SubmitState>('idle');
+  // The fields stay usable: what was typed before this was known can still be copied.
+  const viewOnly = !__OB_SAFE_EXPORT_VIEWER__ && useViewOnly(client);
   const idempotencyKey = useRef<string>(mintFormIdempotencyKey());
   const pending = useRef(false);
   const localSuccess = useRef(false);
@@ -394,7 +402,7 @@ export const FormSubmissionView: React.FC<{
             ? t('formBlock.uploadRateLimited')
             : error instanceof FormUploadError && error.status === 404
               ? t('formBlock.unavailable')
-              : t('formBlock.uploadFailed');
+              : t(!__OB_SAFE_EXPORT_VIEWER__ && isNetworkViewOnly(client) ? 'networkView.form' : 'formBlock.uploadFailed');
       setFileUploads((current) => ({...current, [field.id]: {status: 'error', message}}));
     }
   };
@@ -430,7 +438,9 @@ export const FormSubmissionView: React.FC<{
       }
     } catch (error) {
       if (error instanceof FormSubmissionError) {
-        if (error.status === 404 && localSuccess.current) {
+        if (!__OB_SAFE_EXPORT_VIEWER__ && isNetworkViewOnly(client)) {
+          setState('idle'); // the notice says so, and trying again can't help
+        } else if (error.status === 404 && localSuccess.current) {
           setState('success');
         } else if (error.status === 400 && error.errors.length > 0) {
           setErrors(errorMap(error.errors));
@@ -474,7 +484,9 @@ export const FormSubmissionView: React.FC<{
   }
   return (
     <form ref={formRef} className="obe-form-preview obe-form-live" data-form-mode="live" data-ob-form onSubmit={submit} noValidate>
-      {state === 'too-large' && (
+      {viewOnly ? (
+        <div className="obe-form-state" data-form-state="network-view" role="note">{t('networkView.form')}</div>
+      ) : state === 'too-large' && (
         <div className="obe-form-state" data-form-state="too-large" role="alert">{t('formBlock.tooLarge')}</div>
       )}
       {schema.fields.length === 0 ? (
@@ -494,7 +506,7 @@ export const FormSubmissionView: React.FC<{
       <button
         type="submit"
         className="obe-kit-action"
-        disabled={state === 'pending' || Object.values(fileUploads).some((upload) => upload.status === 'uploading')}
+        disabled={viewOnly || state === 'pending' || Object.values(fileUploads).some((upload) => upload.status === 'uploading')}
       >
         {state === 'pending' ? t('formBlock.pending') : schema.submitLabel || t('formBlock.submit')}
       </button>

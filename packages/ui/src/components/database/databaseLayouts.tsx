@@ -35,6 +35,8 @@ import {
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-components';
+import {WhenEditable} from '@/components/WhenEditable';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {useFolds, useOpenInPrint, usePrintOnly} from '@/lib/printing';
 import {chipBgVar} from '@/lib/dataColorVars';
@@ -364,48 +366,50 @@ export const GroupContextMenu: React.FC<{
             <ContextMenuLabel className="truncate text-xs font-medium text-muted-foreground">
               {groupHeading(group, prop) || t('database.board.empty')}
             </ContextMenuLabel>
-            <ContextMenuItem
-              disabled={!canRename}
-              // A page group's "rename" reaches the linked page app-wide, so name
-              // the action + its scope; the sentinel groups say why they're inert.
-              title={!canRename ? t('database.board.renameHint') : isPage ? t('database.board.pageHint') : undefined}
-              onSelect={(e) => {
-                e.preventDefault();
-                setRenaming(true);
-              }}
-            >
-              <Pencil className="mr-2 h-3.5 w-3.5" /> {isPage ? t('database.board.renamePage') : t('database.board.rename')}
-            </ContextMenuItem>
-            <ContextMenuSub>
-              <ContextMenuSubTrigger
-                disabled={!isOptionGroup}
-                title={isOptionGroup ? undefined : isPage ? t('database.board.noColour') : t('database.board.colourHint')}
+            <WhenEditable>
+              <ContextMenuItem
+                disabled={!canRename}
+                // A page group's "rename" reaches the linked page app-wide, so name
+                // the action + its scope; the sentinel groups say why they're inert.
+                title={!canRename ? t('database.board.renameHint') : isPage ? t('database.board.pageHint') : undefined}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setRenaming(true);
+                }}
               >
-                <Palette className="mr-2 h-3.5 w-3.5" /> {t('database.board.colour')}
-              </ContextMenuSubTrigger>
-              <ContextMenuSubContent className="p-2">
-                {/* Swatches are ContextMenuItems (not raw buttons) so Radix's
+                <Pencil className="mr-2 h-3.5 w-3.5" /> {isPage ? t('database.board.renamePage') : t('database.board.rename')}
+              </ContextMenuItem>
+              <ContextMenuSub>
+                <ContextMenuSubTrigger
+                  disabled={!isOptionGroup}
+                  title={isOptionGroup ? undefined : isPage ? t('database.board.noColour') : t('database.board.colourHint')}
+                >
+                  <Palette className="mr-2 h-3.5 w-3.5" /> {t('database.board.colour')}
+                </ContextMenuSubTrigger>
+                <ContextMenuSubContent className="p-2">
+                  {/* Swatches are ContextMenuItems (not raw buttons) so Radix's
                     roving tabindex collects them and arrow keys + Enter reach
                     every colour; the round swatch look overrides the item padding. */}
-                <div className="grid grid-cols-5 gap-1.5">
-                  {SELECT_COLORS.map((c) => (
-                    <ContextMenuItem
-                      key={c}
-                      onSelect={() => patchOption({color: c})}
-                      aria-label={t(`menu.colour.${c}`)}
-                      title={t(`menu.colour.${c}`)}
-                      className={cn(
-                        'h-5 w-5 justify-center rounded-full border border-foreground/10 p-0 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 focus:ring-2 focus:ring-foreground/30 focus:ring-offset-1 dark:border-foreground/20',
-                        !__OB_SAFE_EXPORT_VIEWER__ && APP_SWATCH,
-                        (option?.color ?? 'gray') === c && 'ring-2 ring-foreground/50 ring-offset-1',
-                      )}
-                      style={{backgroundColor: swatchColor(c)}}
-                    />
-                  ))}
-                </div>
-              </ContextMenuSubContent>
-            </ContextMenuSub>
-            <ContextMenuSeparator />
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {SELECT_COLORS.map((c) => (
+                      <ContextMenuItem
+                        key={c}
+                        onSelect={() => patchOption({color: c})}
+                        aria-label={t(`menu.colour.${c}`)}
+                        title={t(`menu.colour.${c}`)}
+                        className={cn(
+                          'h-5 w-5 justify-center rounded-full border border-foreground/10 p-0 transition-shadow hover:ring-2 hover:ring-foreground/30 hover:ring-offset-1 focus:ring-2 focus:ring-foreground/30 focus:ring-offset-1 dark:border-foreground/20',
+                          !__OB_SAFE_EXPORT_VIEWER__ && APP_SWATCH,
+                          (option?.color ?? 'gray') === c && 'ring-2 ring-foreground/50 ring-offset-1',
+                        )}
+                        style={{backgroundColor: swatchColor(c)}}
+                      />
+                    ))}
+                  </div>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+              <ContextMenuSeparator />
+            </WhenEditable>
             <ContextMenuItem onSelect={onToggle}>
               <ChevronRight className={cn('mr-2 h-3.5 w-3.5 transition-transform', !collapsed && 'rotate-90')} />
               {collapsed ? t('database.board.expand') : t('database.board.collapse')}
@@ -421,12 +425,12 @@ export const GroupContextMenu: React.FC<{
                 (contextual, per-page) and the page cluster; the group deep-link
                 anchor (`groupLinkUrl`) is still honoured on load. */}
             {isOptionGroup && (
-              <>
+              <WhenEditable>
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={deleteGroup} className={MENU_DESTRUCTIVE_CLASS}>
                   <Trash2 className="mr-2 h-3.5 w-3.5" /> {t('database.board.delete')}
                 </ContextMenuItem>
-              </>
+              </WhenEditable>
             )}
           </>
         )}
@@ -435,7 +439,7 @@ export const GroupContextMenu: React.FC<{
   );
 };
 
-const NewRowButton: React.FC<{onClick: () => void; label: string; className?: string}> = ({onClick, label, className}) => (
+const NewRowButton: React.FC<{onClick: () => void; label: string; className?: string}> = ({onClick, label, className}) => <WhenEditable>
   <button
     onClick={onClick}
     className={cn(
@@ -445,7 +449,7 @@ const NewRowButton: React.FC<{onClick: () => void; label: string; className?: st
   >
     <Plus className="h-4 w-4" /> {label}
   </button>
-);
+</WhenEditable>;
 
 // Full class strings (not interpolated) so Tailwind keeps them at build time.
 const GALLERY_GRID = {
@@ -1282,7 +1286,8 @@ export const CalendarView: React.FC<{
   const [overKey, setOverKey] = useState<string | null>(null);
 
   // Only manual `date` properties are reschedulable (timestamps are derived).
-  const editable = dateProp?.type === 'date';
+  const viewOnly = useNetworkViewOnly();
+  const editable = dateProp?.type === 'date' && !viewOnly;
 
   /** Drop a row on a day: set its date (shifting a range's end by the same delta). */
   const reschedule = (rowId: string, key: string): void => {

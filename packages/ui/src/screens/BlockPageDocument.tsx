@@ -1,4 +1,4 @@
-import {PageRevisionConflictError} from '@book.dev/sdk';
+import {isNetworkViewOnly, onNetworkView, PageRevisionConflictError} from '@book.dev/sdk';
 import {seedJsonPage, sharesHistory, hasForeignRoot, copySnapshotRevision, snapshotRevision, documentSnapshotBase} from '@/blockeditor/jsonSeed';
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
@@ -47,7 +47,7 @@ import {PageCoverBanner} from '@/components/PageCover';
 import {usePageThemeStyle, usePageHasBackground} from '@/components/appearance/PageCustomiseBody';
 import {usePageFullWidth} from '@/lib/pageFullWidth';
 import {pageFontStyle, usePageFonts} from '@/lib/pageFont';
-import {setPageSaveStatus, registerPageSaver} from '@/lib/pageSaveStatus';
+import {pageHasUnsavedEdits, setPageSaveStatus, registerPageSaver} from '@/lib/pageSaveStatus';
 import {showToast} from '@/components/ui/toast';
 import {pageHasPluginManifest} from '@/plugins';
 import {registerPageDocActions, type ExportKind} from '@/lib/pageDocActions';
@@ -167,6 +167,19 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   const repairWritable = useCanWrite({defaultWritable: false});
   const writePermission = useRef(canWrite); writePermission.current = canWrite;
   const confirmedWritePermission = useRef(repairWritable); confirmedWritePermission.current = repairWritable;
+  // Reached over the network, a library can turn view only while someone is typing. What
+  // isn't saved by then stays on the page, says so, and can be exported.
+  const [stranded, setStranded] = useState(false);
+  const strandedRef = useRef(false);
+  useEffect(() => {
+    const keep = (): void => {
+      if (!pageId || !isNetworkViewOnly(client) || !pageHasUnsavedEdits(pageId)) return;
+      strandedRef.current = true;
+      setStranded(true);
+    };
+    keep();
+    return onNetworkView(keep);
+  }, [client, pageId]);
   const pendingReplacement = useRef<PageSnapshot | null>(null);
   const lastSnapshot = useRef<PageSnapshot | null>(null);
   const documentBase = useRef<PageSnapshot | null>(null);
@@ -263,6 +276,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (bytes) Y.decodeUpdate(bytes);
     const ownSeedRepair = loadedBinary.current === null && bytes && sharesHistory(doc, bytes);
     if ((force && !ownSeedRepair) || (bytes && !sharesHistory(doc, bytes))) {
+      if (strandedRef.current) return false; // the only copy of what was typed
       // Decide against the pre-replacement baseline. A saved writer may
       // silently adopt; a covering replacement may also resolve dirty state.
       const pendingBefore = saverRef.current?.hasUnsavedChanges?.() ?? true;
@@ -302,7 +316,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
 
   useEffect(() => {
     if (!canWrite) {
-      if (pendingReplacement.current) acceptCanonical(pendingReplacement.current, true, true);
+      if (pendingReplacement.current && !strandedRef.current) acceptCanonical(pendingReplacement.current, true, true);
       setStatus('saved');
     } else if (repairWritable && pendingReplacement.current) setStatus('conflict');
   }, [canWrite, repairWritable, acceptCanonical]);
@@ -739,12 +753,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     return registerBlockEditorDoc(pageId, doc);
   }, [pageId, doc]);
 
+  const inConflict = status === 'conflict' && repairWritable;
   useEffect(() => {
-    if (status !== 'conflict' || !repairWritable) return;
+    if (!inConflict && !stranded) return;
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', protect);
     return () => window.removeEventListener('beforeunload', protect);
-  }, [status, repairWritable]);
+  }, [inConflict, stranded]);
 
   const recoveryRef = useRef({
     exportLocal: async () => {}, reload: async () => {}, confirmLeave: async () => false,
@@ -790,17 +805,22 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     if (isPlugin) kinds.push('plugin');
     return registerPageDocActions(pageId, {
       exportKinds: kinds,
-      conflict: status === 'conflict' && repairWritable ? {exportLocal: () => recoveryRef.current.exportLocal(), reload: () => recoveryRef.current.reload(), confirmLeave: () => recoveryRef.current.confirmLeave()} : undefined,
+      conflict: inConflict || stranded ? {
+        exportLocal: () => recoveryRef.current.exportLocal(),
+        // Reloading is only of use to someone who can go on writing.
+        reload: stranded ? undefined : () => recoveryRef.current.reload(),
+        confirmLeave: () => recoveryRef.current.confirmLeave(),
+      } : undefined,
       runExport: (kind) => exportRef.current(kind),
       deletePage: onDelete ? () => deleteRef.current?.() : undefined,
     });
-  }, [pageId, doc, isPlugin, !!onDelete, status, repairWritable]);
+  }, [pageId, doc, isPlugin, !!onDelete, inConflict, stranded]);
 
   // Publish the save status to the shell so the page-actions cluster can show it
   // (it tracks the right pane's page when the split view is open).
   useEffect(() => {
-    setPageSaveStatus(pageId, status);
-  }, [pageId, status]);
+    setPageSaveStatus(pageId, stranded ? 'view only' : status);
+  }, [pageId, status, stranded]);
   useEffect(() => () => setPageSaveStatus(pageId, null), [pageId]);
 
   // Full width is a per-page choice (see lib/pageFullWidth); database-hosting

@@ -4,6 +4,7 @@ import {
   FORM_UPLOAD_MAX_FILE_BYTES,
   FormSubmissionError,
   FormUploadError,
+  markNetworkViewOnly,
   type DataClient,
   type FormField,
   type FormSchema,
@@ -297,6 +298,27 @@ describe('FormSubmissionView submission states', () => {
       message: 'Too many upload attempts. Wait a minute and try again.',
     }));
     expect(screen.getByRole('button', {name: 'Submit'}).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('says before filling in that the form can only be sent from the web address', () => {
+    const client = submitClient(vi.fn<SubmitForm>());
+    markNetworkViewOnly(client);
+    render(<FormSubmissionView schema={schemaWith([makeField('text', {id: 'name', label: 'Name'})])} pageId="page-1" client={client} />);
+    expect(screen.getByRole('note').textContent).toBe('This form can only be sent from the library’s web address.');
+    expect(screen.getByRole('button', {name: 'Submit'}).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the answers when the library turns out to be view only, without a retry that can’t work', async () => {
+    const client = submitClient(vi.fn<SubmitForm>(async () => { markNetworkViewOnly(client); throw new FormSubmissionError(403); }));
+    render(<FormSubmissionView schema={schemaWith([makeField('text', {id: 'name', label: 'Name'})])} pageId="page-1" client={client} />);
+    const name = screen.getByRole<HTMLInputElement>('textbox', {name: /Name/});
+    fireEvent.change(name, {target: {value: 'Ada'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Submit'}));
+    expect((await screen.findByRole('note')).textContent).toBe('This form can only be sent from the library’s web address.');
+    await waitFor(() => expect(screen.getByRole('button', {name: 'Submit'}).hasAttribute('disabled')).toBe(true));
+    expect(name.value).toBe('Ada');
+    expect(name.disabled).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
   });
 
   it('offers a toast retry after a network failure and reuses the per-render idempotency key', async () => {

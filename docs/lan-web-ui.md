@@ -1,7 +1,7 @@
 # LAN-hosted web UI (STAB-7)
 
-When you turn on **Local network access** in the desktop app (Settings → Sharing →
-_Local network access (advanced)_), the OpenBook sidecar now serves the **full web
+When you turn on **Open to this network** in the desktop app (Settings → Sharing →
+_This network_), the OpenBook sidecar now serves the **full web
 app**, not just its `/api`. Anyone on your network can open the address in a plain
 browser — no OpenBook install needed:
 
@@ -9,7 +9,8 @@ browser — no OpenBook install needed:
 http://<your-lan-ip>:4319/
 ```
 
-The address is shown in that same panel (with a Copy button). The app it serves is
+That panel says beforehand how many pages this opens, and shows the address (with a Copy
+button) once it is on. The app it serves is
 the ordinary OpenBook web UI, talking to the sidecar's same-origin `/api`, so every
 browser on the LAN opens the **one shared library** on your machine (not
 a private per-browser copy).
@@ -25,9 +26,14 @@ nothing else. The rule is the one the web address uses for a visitor who isn't s
 | **Only published pages** | public pages |
 | **Private (members only)** | nothing (401) |
 
-Everything else is refused (403), whatever the request carries: signing in, agent tokens,
-MCP, comments, edits, sending a form, page history and exports. People and apps that need
-more use the web address (Settings → Sharing → _Publish to the web_). It works on the same
+Rows of a database open with its page. If the web address asks everyone to sign in, the
+network still doesn't: the panel says so.
+
+Everything else is refused (403, code `network-view-only`, with a sentence that says where to
+go instead), whatever the request carries: signing in, agent tokens, MCP, comments, edits,
+sending a form, page history and exports. The one request that isn't a `GET` and still
+answers is search (`POST /api/ai/search`): it changes nothing, and finds what the same visitor
+would find at the web address. People and apps that need more use the web address (Settings → Sharing → _Publish to the web_). It works on the same
 network too, but needs an internet connection.
 
 The desktop app asks for this with `--network-view-only`, and the server enforces it in
@@ -35,7 +41,9 @@ The desktop app asks for this with `--network-view-only`, and the server enforce
 not affected:
 
 - **This computer.** The port also covers `127.0.0.1`. Requests from the same computer that
-  carry an agent token, and the app's own, work as they do on the local agent port.
+  carry an agent token, and the app's own, work as they do on the local agent port. They must
+  use `127.0.0.1`: at the computer's network address they count as coming from the network, and
+  the refusal names the address that works.
 - **Servers you run yourself.** Without the flag, a server signs people in and accepts
   tokens on its port as before.
 
@@ -46,18 +54,28 @@ every `/api` call the served shell makes and leave an empty page. The desktop ne
 mints or passes one on publish, and the server refuses to combine a served UI with an
 access token at all (`createApp` throws — see `uiDir` × `accessToken` in `app.ts`). The
 browser opens straight into the public pages.
-Only turn Local network access on for networks you trust — the on-panel warning says
-the same.
+Only open a library to networks you trust — the panel says the same.
 
-> Turning on Local network access requires a **claimed** instance (an owner), matching
+> Opening a library to the network requires a **claimed** instance (an owner), matching
 > the existing exposure-safety rule for binding beyond loopback. Until then the toggle is
 > off and says why. If the server ever has to refuse the network bind, it exits with code
 > 78 and the desktop app starts it again with network access off.
 
+### What a visitor sees
+
+`GET /api/instance` answers with `networkViewOnly: true`. The app then shows one line that says
+the library is view only on this network, and hides what can't work: Share, Trash, new pages,
+comments and the settings of the library. The same goes for the OpenBook app on another computer
+that opened the library by its network address. If a library turns view only while someone is
+typing, what isn't saved stays on the page, is marked as not saved, and can be exported.
+
+App versions before this one don't know the code. With a sign-in they report that the library
+can't be reached; the web address keeps working for them.
+
 ## Developing against it
 
 The desktop bundle ships the UI as a Tauri resource and hands the sidecar its path
-via `OPENBOOK_UI_DIR` **only while Local network access is on**. To exercise the same
+via `OPENBOOK_UI_DIR` **only while the library is open to the network**. To exercise the same
 serving path locally without a full desktop bundle:
 
 ```bash

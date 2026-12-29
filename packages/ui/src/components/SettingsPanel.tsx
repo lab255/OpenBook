@@ -33,9 +33,10 @@ import DiagnosticsSettings from '@/components/settings/DiagnosticsSettings';
 import {useIsSettingsAdmin} from '@/components/settings/adminGate';
 import {cn} from '@/lib/utils';
 import {useMediaQuery} from '@/lib/useMediaQuery';
+import {useSettingsTabWorks} from '@/lib/networkView';
 import {useHud, useSelfIdentity, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
-import {SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
+import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
 import {ADMIN_ONLY_TABS, filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
 
 const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{className?: string}>}> = {
@@ -105,10 +106,12 @@ function ProfileChip({onClick}: {onClick: () => void}) {
  * controlled. Rendered identically inside the modal and fullscreen surfaces so
  * the two only differ in how the surrounding surface is sized.
  */
-export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onClose}: SettingsPanelProps) {
+export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onModeChange, onClose}: SettingsPanelProps) {
   const fullscreen = mode === 'fullscreen';
   const {t} = useTranslation();
   const {hud, setHud} = useHud();
+  const tabWorks = useSettingsTabWorks();
+  const tab = tabWorks(chosenTab) ? chosenTab : DEFAULT_SETTINGS_TAB;
   const Panel = PANELS[tab];
   // Fetched as Settings opens, so they are ready by the tab or dialog that shows them.
   useEffect(() => { void loadChoiceControls(); }, []);
@@ -117,7 +120,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
   // on an explicit `true`, so it never flashes for a viewer while the probe runs.
   const isAdmin = useIsSettingsAdmin();
   const canSeeAgents = isAdmin === true;
-  const tabVisible = (id: SettingsTab) => !ADMIN_ONLY_TABS.has(id) || canSeeAgents;
+  const tabVisible = (id: SettingsTab) => tabWorks(id) && (!ADMIN_ONLY_TABS.has(id) || canSeeAgents);
 
   // Generic in-tab landing (SET2-3): a search result (or any deep-link) sets the
   // transient `hud.settings.section` anchor; once the target tab's panel has
@@ -180,8 +183,8 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
     searchButton.current?.focus({preventScroll: true});
   }, [searchOpen]);
   const results = useMemo(
-    () => (searching ? filterSettingsIndex(query, (key) => t(key), {includeAgents: canSeeAgents}) : []),
-    [query, searching, canSeeAgents, t],
+    () => (searching ? filterSettingsIndex(query, (key) => t(key), {includeAgents: canSeeAgents}).filter((entry) => tabWorks(entry.tab)) : []),
+    [query, searching, canSeeAgents, tabWorks, t],
   );
   // Keep the highlighted row in range as the result set shrinks/grows.
   useEffect(() => setActiveIndex(0), [query]);
@@ -343,7 +346,7 @@ export default function SettingsPanel({tab, onTabChange, mode, onModeChange, onC
             ))
           )}
         </div>}
-        {!narrow && <ProfileChip onClick={() => onTabChange('profile')} />}
+        {!narrow && tabWorks('profile') && <ProfileChip onClick={() => onTabChange('profile')} />}
       </nav>
 
       {/* The panel wrapper carries the tab's screen-level anchor (`settings-<tab>`),
