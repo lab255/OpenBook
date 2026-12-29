@@ -39,6 +39,18 @@ const normal = {
   agents: ['agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
+  // Who may open, change and share what.
+  people: [
+    'sharing', 'enforcement', 'listedEnforcement', 'authorize', 'formAccess', 'multiUserClient',
+    'forwardedAccess', 'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
+    'identityLifecycle', 'lanUiGuestPosture',
+  ],
+  // Who is asking: owners, keys, identities and requests from other origins or hosts.
+  callers: [
+    'localOwnerHatch', 'ownerSettingsGate', 'forwardedClaim', 'multiUser', 'gating',
+    'mcpHttp', 'mcpRoutes', 'originHardening', 'hostGuard', 'forwarding', 'lanUi',
+    'auth', 'identity', 'revocation', 'defaultIssuer', 'instanceId', 'authors',
+  ],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.
