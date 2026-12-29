@@ -1,7 +1,9 @@
 import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
 import {t} from '@/i18n';
 import {Fragment, useEffect, useMemo, useState} from 'react';
+import type * as Y from 'yjs';
 import {useData} from '@/data';
+import {openVersion} from '@/blockeditor/olderText';
 import {useTranslation} from '@/providers';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
@@ -259,14 +261,14 @@ export function VersionDiff({pageId, versionId}: {pageId: string; versionId: str
           setState({kind: 'error'});
           return;
         }
-        const toBlocks = (data: unknown): BlockJSON[] => {
-          const snapshot = (data as {blockdoc?: unknown}).blockdoc as BlockDocSnapshot | undefined;
-          const doc = decodeSnapshot(snapshot);
+        const toBlocks = (doc: Y.Doc): BlockJSON[] => {
           const json = docToJSON(doc);
           doc.destroy();
           return json;
         };
-        setState({kind: 'ready', oldB: toBlocks(version.data), newB: toBlocks(current.data)});
+        const older = await openVersion(client, pageId, version.data);
+        if (cancelled) return older.destroy();
+        setState({kind: 'ready', oldB: toBlocks(older), newB: toBlocks(decodeSnapshot(current.data.blockdoc as BlockDocSnapshot | undefined))});
       } catch {
         if (!cancelled) setState({kind: 'error'});
       }

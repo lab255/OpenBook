@@ -114,6 +114,82 @@ describe('a version that alone holds older text', () => {
     expect((await versions()).filter((version) => version.kept)).toEqual(kept); // the page's one place stays with the first
   });
 
+  describe.each(['shown', 'notNeeded'])('once somebody has decided about the text (%s)', (decision) => {
+    const DAY = 86_400_000;
+    let doc: Y.Doc;
+    const decide = async (value: unknown) => { doc.getMap('_olderText').set(decision, value); await save(edited(doc)); };
+    const passDays = async (days: number) => {
+      const at = doc.getMap('_olderText').get(decision);
+      if (typeof at === 'number') await decide(at - days * DAY);
+      await db.query('UPDATE page_versions SET created_at = created_at - $2::int * interval \'1 day\', protected_until = protected_until - $2::int * interval \'1 day\' WHERE page_id = $1', [page.id, days]);
+    };
+    /** Only 3 versions of a page may stay. The days that this one still has, or what became of it. */
+    const cleanUp = async () => {
+      await prune463();
+      await store.prunePageVersions(3);
+      const [row] = await db.query<{until: string}>('SELECT protected_until::text AS until FROM page_versions WHERE page_id = $1 AND data->\'editorjs\' = $2::jsonb ORDER BY protected_until DESC NULLS LAST', [page.id, JSON.stringify(OLD.editorjs)]);
+      return !row ? 'gone' : row.until === 'infinity' ? 'for good' : Math.round((Date.parse(row.until) - Date.now()) / DAY);
+    };
+    const forReaders = async () => {
+      const seen = await store.listPageVersions(page.id, 100, false);
+      const [kept] = await holders();
+      expect(await store.getPageVersion(page.id, kept.id, false)).toBeNull();
+      return seen.some(({id}) => id === kept.id);
+    };
+    beforeEach(async () => {
+      doc = add(new Y.Doc(), 'Accepted');
+      await save(accepted(doc));
+      await save(edited(add(doc, 'First edit')));
+    });
+
+    it('stays for 30 days, which nothing shortens, and then goes; readers never see it', async () => {
+      expect(await cleanUp()).toBe('for good');
+      await decide(decision === 'shown' ? true : Date.now());
+      await yearLater(doc);
+      expect(await cleanUp()).toBe(30);
+      await passDays(20);
+      await yearLater(doc); // more saves
+      expect(await cleanUp()).toBe(10);
+      if (decision === 'notNeeded') await decide(Date.now() - 25 * DAY); // from a device that was offline
+      expect(await cleanUp()).toBe(10);
+      expect(await forReaders()).toBe(false);
+      await passDays(11);
+      expect(await forReaders()).toBe(false);
+      expect(await cleanUp()).toBe('gone');
+    });
+
+    it('stays for good again when they undo that, and 30 days from a new decision', async () => {
+      await decide(decision === 'shown' ? true : Date.now());
+      expect(await cleanUp()).toBe(30);
+      await passDays(29);
+      await decide(false);
+      await yearLater(doc);
+      expect(await cleanUp()).toBe('for good');
+      await decide(decision === 'shown' ? true : Date.now());
+      expect(await cleanUp()).toBe(30);
+      if (decision === 'notNeeded') {
+        await passDays(20);
+        await decide(false);
+        await decide(Date.now()); // the clean-up saw neither
+        expect(await cleanUp()).toBe(30);
+      }
+    });
+
+    it('stays as long when nothing had protected it before they decided', async () => {
+      await db.query('UPDATE page_versions SET protected_until = NULL WHERE page_id = $1', [page.id]);
+      await decide(decision === 'shown' ? true : Date.now());
+      await yearLater(doc);
+      await db.query('UPDATE page_versions SET protected_until = NULL WHERE page_id = $1', [page.id]);
+      expect((await holders()).length).toBeGreaterThan(0);
+      await store.prunePageVersions(3);
+      expect((await holders()).length).toBe(1);
+      await passDays(31);
+      await store.prunePageVersions(3);
+      await store.prunePageVersions(3);
+      expect(await holders()).toEqual([]);
+    });
+  });
+
   it('waits while the text is still on the page: live edits and agents leave it there', async () => {
     const doc = add(new Y.Doc(), 'Accepted');
     await save(accepted(doc));
@@ -218,6 +294,13 @@ describe('a stored page of a shape nobody expects', () => {
     for (const [name, shape] of [...shapes, ['a page that is only text', null] as const]) {
       const data = shape ? odd(shape) : 'x';
       odds.push([`${name}, going`, await history([data]), data], [`${name}, coming`, await history([OLD, data]), OLD]);
+    }
+    // And as the page itself, whose kept version is looked at each time.
+    for (const [name, shape] of [...shapes, ['a page that is only text', null] as const]) {
+      const id = await history([OLD]);
+      await db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE page_id = $1 AND data->\'editorjs\' = $2::jsonb', [id, JSON.stringify(OLD.editorjs)]);
+      await db.query('UPDATE pages SET data = $2::jsonb WHERE id = $1', [id, JSON.stringify(shape ? odd(shape) : 'x')]);
+      odds.push([`${name}, as the page`, id, OLD]);
     }
     const healthy = await history([{...OLD, editorjs: {blocks: []}}]);
     expect(await count(healthy)).toBe(5);

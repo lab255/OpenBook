@@ -15,7 +15,9 @@ import {
 } from '@/components/ui/context-menu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {showToast} from '@/components/ui/toast';
+import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {cn} from '@/lib/utils';
+import {openVersion, readOlderText, versionHidesOlderText} from '@/blockeditor/olderText';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
 import {decodeSnapshot, rootBlocks, visibleBlocks, type BlockDocSnapshot, type BlockMap} from '@/blockeditor/model';
 import {VersionDiff} from './VersionDiff';
@@ -74,10 +76,12 @@ function VersionPreview({pageId, versionId}: {pageId: string; versionId: string 
           setError(true);
           return;
         }
-        const snapshot = (source.data as {blockdoc?: unknown}).blockdoc as
-          | BlockDocSnapshot
-          | undefined;
-        created = decodeSnapshot(snapshot);
+        // A version is shown with all of its text. The live page is shown as it is.
+        const opened = versionId
+          ? await openVersion(client, pageId, source.data)
+          : decodeSnapshot(source.data.blockdoc as BlockDocSnapshot | undefined);
+        if (cancelled) return opened.destroy();
+        created = opened;
         setDoc(created);
         setBlocks(visibleBlocks(rootBlocks(created)));
       } catch {
@@ -204,6 +208,13 @@ export function HistoryPaneBody() {
           await refetch();
           return;
         }
+        try {
+          // The preview showed this text, so it belongs in the page.
+          if (versionHidesOlderText(restored.data)) {
+            const show = await readOlderText(client, pageId, restored.data);
+            (await saveStoredPageUpdate(client, pageId, show)).doc.destroy();
+          }
+        } catch { /* The version is restored all the same, and the page itself offers the text. */ }
         await refetch();
         showToast({message: t('history.restored')});
       } catch {
