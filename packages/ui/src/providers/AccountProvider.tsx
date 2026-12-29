@@ -862,6 +862,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // Epoch-ms expiry of the identity JWS currently handed to the data client, so a
   // failed refresh can tell "still valid, keep it" from "dead, stop presenting it".
   const identityExpiryRef = useRef<number | null>(null);
+  // The key the identity in use was made with.
+  const identityOf = useRef<string | null>(null);
   const rejectedRef = useRef<(id: string, tok: string) => Promise<void>>(async () => {});
   const refreshIdentity = useCallback(
     async (tok: string): Promise<Persona | null> => {
@@ -899,6 +901,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         }
         setIdentityIssuance('ok');
         setIdentityToken(res.identity);
+        identityOf.current = tok;
         setIdentityExpired(false); // a verified identity is live again
         const expiryMs = new Date(res.expiresAt).getTime();
         identityExpiryRef.current = Number.isFinite(expiryMs) ? expiryMs : null;
@@ -956,6 +959,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     setIdentityToken(null);
     if (!__OB_SAFE_EXPORT_VIEWER__) personLeft();
     identityExpiryRef.current = null;
+    identityOf.current = null;
     // A deliberate sign-out/switch is not a lapse — drop any re-auth prompt.
     setIdentityExpired(false);
     // Issuance is a fact about the ACTIVE account's service; a sign-out/switch
@@ -1152,7 +1156,14 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // verified identity never lingers for a round-trip, and never survives a
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
       const wasActive = activeIdRef.current === id;
-      if (wasActive) clearIdentity();
+      if (wasActive && !arriving.current) {
+        clearIdentity();
+      } else if (wasActive && identityOf.current !== arriving.current) {
+        // A new sign-in is about to take over but has no identity yet. Only this
+        // account's goes; the timer may already be the new one's.
+        setIdentityToken(null);
+        identityExpiryRef.current = null;
+      }
       const cached = tokensRef.current.get(id);
       tokensRef.current.delete(id); // from here on no answer to it counts
       const storedToken = cached ?? (await secretStoreRef.current.get(id));
@@ -1382,6 +1393,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
             const id = activeIdRef.current;
             const key = id && tokensRef.current.get(id);
             if (id && key) await activateRef.current(id, key);
+            // Signed out while the key was being stored: finish leaving it.
+            else if (id && !indexRef.current.some((r) => r.id === id)) await forgetRef.current(id);
             else clearIdentity();
           }
           setStatus(restingStatus());

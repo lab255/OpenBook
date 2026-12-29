@@ -199,7 +199,7 @@ async function main(): Promise<void> {
   console.log('\nDatabase tools');
   const describeDb = await client.callTool({name: 'describe_database', arguments: {pageId: dbHost.id}});
   check('describe_database is callable in the handshake', resultText(describeDb).includes(database.id));
-  const createDb = await client.callTool({name: 'create_database', arguments: {title: 'Handshake database'}});
+  const createDb = await client.callTool({name: 'create_database', arguments: {title: 'Handshake database', parentId: dbHost.id}});
   check('create_database is callable in the handshake', resultText(createDb).includes('Suggested for review'));
   const updateDb = await client.callTool({name: 'update_database', arguments: {pageId: dbHost.id, name: 'Tasks renamed'}});
   check('update_database is callable in the handshake', resultText(updateDb).includes('Suggested for review'));

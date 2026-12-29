@@ -77,7 +77,7 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
       description: [
         leavesWeb?.(account.id) && t('account.person.signOutWeb'),
         t('account.switcher.removeConfirmBody', {name, here: place}),
-        next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
+        next && !next.needsSignIn && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
       ].filter(Boolean).join(' '),
       confirmText: t('common.remove'),
       cancelText: t('common.cancel'),
@@ -107,7 +107,7 @@ export function useSignOut(): {label: string; run: () => Promise<void>} | null {
       description: [
         leavesWeb?.(active.id) && t('account.person.signOutWeb'),
         t(active.identityOnly ? 'account.person.signOutHere' : 'account.person.signOutSync'),
-        next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
+        next && !next.needsSignIn && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
       ].filter(Boolean).join(' '),
       confirmText: t('account.signin.signOut'),
       cancelText: t('common.cancel'),

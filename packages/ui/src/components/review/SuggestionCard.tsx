@@ -59,7 +59,9 @@ export function SuggestionCard({
   const Chevron = showThread ? ChevronDown : ChevronRight;
   // Prefer the proposed text; a deletion has no `after`, so copy the quoted
   // original instead. Structural suggestions fall back to their summary.
-  const copyableText = s.after || s.before || (typeof s.payload.summary === 'string' ? s.payload.summary : '');
+  // What this one does is never told in words that came with it: accepting it lets others see the page.
+  const showsRow = s.payload.applyKind === 'show_row' ? t('review.showRow') : null;
+  const copyableText = showsRow || s.after || s.before || (typeof s.payload.summary === 'string' ? s.payload.summary : '');
 
   return (
     <ContextMenu>
@@ -81,7 +83,7 @@ export function SuggestionCard({
             )}
             <span className="text-xs font-medium">{s.authorName}</span>
             <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {t(KIND_LABEL[s.kind])}
+              {t(showsRow ? 'review.page' : KIND_LABEL[s.kind])}
             </span>
             <span className="flex-1" />
             {!open && (
@@ -92,18 +94,20 @@ export function SuggestionCard({
           </div>
 
           {/* before → after diff */}
-          <div className="rounded-md border border-border bg-muted px-2.5 py-1.5 font-mono text-[11px] leading-relaxed">
-            {s.before ? (
-              <p className="break-words text-[var(--data-red-chip-fg)]">- {s.before}</p>
-            ) : (
-              <p className="break-words text-muted-foreground">{t('review.nothing')}</p>
-            )}
-            {s.after ? (
-              <p className="break-words text-[var(--data-green-chip-fg)]">+ {s.after}</p>
-            ) : (
-              <p className="break-words text-muted-foreground">{t('review.removed')}</p>
-            )}
-          </div>
+          {showsRow ? <p className="text-xs">{showsRow}</p> : (
+            <div className="rounded-md border border-border bg-muted px-2.5 py-1.5 font-mono text-[11px] leading-relaxed">
+              {s.before ? (
+                <p className="break-words text-[var(--data-red-chip-fg)]">- {s.before}</p>
+              ) : (
+                <p className="break-words text-muted-foreground">{t('review.nothing')}</p>
+              )}
+              {s.after ? (
+                <p className="break-words text-[var(--data-green-chip-fg)]">+ {s.after}</p>
+              ) : (
+                <p className="break-words text-muted-foreground">{t('review.removed')}</p>
+              )}
+            </div>
+          )}
 
           {open && (
             <div className="flex items-center gap-2">

@@ -106,6 +106,9 @@ jobs:
             else
               gh issue comment "$issue" --body-file "$RUNNER_TEMP/nightly-verify-issue.md"
             fi
+            # The assignee is told about every comment, so a red night is noticed.
+            gh api -X POST "repos/$GH_REPO/issues/$issue/assignees" -f 'assignees[]=eliotlim' --silent \
+              || echo "::warning::could not assign the issue (non-fatal)"
             issue_id=$(gh api "repos/$GH_REPO/issues/$issue" --jq .node_id)
             pinned=$(gh api graphql -f id="$issue_id" \
               -f query='query($id: ID!) { node(id: $id) { ... on Issue { isPinned } } }' --jq .data.node.isPinned)

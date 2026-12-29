@@ -275,6 +275,7 @@ export const zh: PartialMessages = {
       discuss: '讨论',
       one: '{count} 条评论',
       many: '{count} 条评论',
+      showRow: '让所有能看到此数据库的人都能看到这一行。',
     },
   }),
   common: {
@@ -2543,7 +2544,8 @@ export const zh: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: '重新登录',
-        againBody: '重新登录之前，OpenBook 无法使用 {name}。没有删除任何内容。',
+        againBody: '登录之前，OpenBook 无法使用此账户。没有删除任何内容。',
+        signedOut: '{account} 已退出登录',
         title: '无法确认你的登录',
         body: '你的登录已过期且无法续期，因此可能无法加载已连接服务器上的页面。',
         reconnect: '重试',

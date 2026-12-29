@@ -315,6 +315,7 @@ export interface AgentProposal {
     | 'set_page_appearance'
     | 'move_page'
     | 'set_page_properties'
+    | 'show_row'
     | 'delete_block'
     | 'set_block_props'
     | 'create_database'

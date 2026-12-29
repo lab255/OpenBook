@@ -96,6 +96,7 @@ export const en = {
     discuss: string;
     one: string;
     many: string;
+    showRow: string;
   }} : {
     review: {
       noPage: 'No page selected',
@@ -134,6 +135,7 @@ export const en = {
       discuss: 'Discuss',
       one: '{count} comment',
       many: '{count} comments',
+      showRow: 'Make this row visible to everyone who can see its database.',
     },
   }),
   common: {
@@ -2904,7 +2906,7 @@ export const en = {
       invalidCode: __OB_SAFE_EXPORT_VIEWER__ ? 'That doesn’t look like a valid code. Paste the code (or the whole openbook:// link) from the browser.' : 'That doesn’t look like a valid code. Copy it from your browser again.',
     },
     reauth: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {again: string; againBody: string} : {again: 'Sign in again', againBody: 'OpenBook can’t use {name} until you do. Nothing was removed.'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {again: string; againBody: string; signedOut: string} : {again: 'Sign in again', againBody: 'OpenBook can’t use this account until you sign in. Nothing was removed.', signedOut: '{account} is signed out'}),
       title: __OB_SAFE_EXPORT_VIEWER__ ? 'Reconnect your account' : 'Can’t confirm your sign-in',
       body: __OB_SAFE_EXPORT_VIEWER__ ? 'Your verified sign-in expired and couldn’t refresh, so pages on a connected server may not load. Reconnect to restore access.' : 'Your sign-in ran out and couldn’t be renewed, so pages on a connected server may not load.',
       reconnect: __OB_SAFE_EXPORT_VIEWER__ ? 'Reconnect' : 'Try again',

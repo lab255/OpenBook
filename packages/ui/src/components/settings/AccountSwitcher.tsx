@@ -7,7 +7,7 @@ import {SettingsSection} from '@/components/settings/primitives';
 import {SignInWaiting} from '@/components/account/SignIn';
 import {accountPerson, usePlace, useProgram, useRemoveAccount, useSignOut} from '@/components/account/accountPerson';
 import {Monogram} from '@/components/ProfileAvatar';
-import {ACCOUNT_LEAVE, ACCOUNT_LIST, ACCOUNT_SIGNED_OUT, ACCOUNT_WAY_BACK, PERSON_WRAP} from '@/components/ui/menu-app-classes';
+import {ACCOUNT_DORMANT, ACCOUNT_LEAVE, ACCOUNT_LIST, ACCOUNT_SIGNED_OUT, ACCOUNT_WAY_BACK, PERSON_WRAP} from '@/components/ui/menu-app-classes';
 import {cn} from '@/lib/utils';
 import {useAccount, usePlatformCapabilities, useTranslation, type AccountStatus} from '@/providers';
 
@@ -203,7 +203,7 @@ function StatusPill({active, status, signedOut}: {active: boolean; status: Accou
   }
   if (!active && status !== 'error') {
     return (
-      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span className={cn('flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground', ACCOUNT_DORMANT)}>
         <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40" />
         {t('account.switcher.dormant')}
       </span>

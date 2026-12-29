@@ -108,4 +108,13 @@ describe('ProfileMenu', () => {
       description: 'Until you sign in again, this browser no longer knows home@example.com. No pages are deleted. OpenBook then uses work@example.com.',
     });
   });
+
+  it('names no next account when the others are signed out too', async () => {
+    h.account.accounts = [account('home', {needsSignIn: true}), account('work', {needsSignIn: true})];
+    h.confirm.mockResolvedValue(false);
+    show();
+    fireEvent.click(within(open()).getByRole('menuitem', {name: 'Remove home@example.com'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
+    expect(h.confirm.mock.calls[0][0].description).toBe('Until you sign in again, this browser no longer knows home@example.com. No pages are deleted.');
+  });
 });
