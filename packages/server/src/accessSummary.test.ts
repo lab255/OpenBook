@@ -1,7 +1,7 @@
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   generateSubmissionKey, guestPrincipal, MEMBER_STATUSES, PAGE_VISIBILITIES,
-  type AccessSummary, type EffectiveVisibility, type GuestAccess, type Principal,
+  type AccessSummary, type EffectiveVisibility, type GuestAccess, type InstanceConfig, type Principal,
 } from '@book.dev/sdk';
 import {accessSummary} from './accessSummary';
 import {LocalDataClient} from './localClient';
@@ -191,6 +191,44 @@ describe('forms', () => {
   });
 });
 
+it('names the trusted sign-ins, the one that decides about emails, and a linked library', async () => {
+  const other = 'https://login.example';
+  const {trustedIssuers} = await f.store.getInstanceConfig();
+  await f.store.updateInstanceConfig({trustedIssuers: [...trustedIssuers, {issuer: other, jwks: {keys: []}}]});
+  const before = await fetchSummary();
+  expect(before.trustedIssuers).toEqual([...trustedIssuers.map((i) => i.issuer), other]);
+  expect(before.emailAuthority).toBe((await f.store.getInstanceConfig()).emailAuthority);
+  expect(before.membersFollowLibrary).toBe(false);
+  // Names only: the keys stay on the server.
+  expect(JSON.stringify(before)).not.toContain('jwks');
+
+  await f.store.updateInstanceConfig({emailAuthority: other, libraryBinding: {libraryId: 'lib'}});
+  expect(await fetchSummary()).toMatchObject({emailAuthority: other, membersFollowLibrary: true});
+});
+
+it('takes as many queries for many databases as for one, and loads only pages with a form', async () => {
+  const props = {formId: 'f', submissionKey: generateSubmissionKey(), enabled: true, schema: {formId: 'f', fields: [], confirmation: {message: 'Thanks'}}};
+  const add = async (name: string, form: boolean) => {
+    const {id} = await page(name);
+    const {id: databaseId} = await f.store.createDatabase({pageId: id});
+    // Text about a form is not a form block.
+    const block = form ? {type: 'form', props: {...props, databaseId}} : {type: 'paragraph', props: {text: '"type": "form"'}};
+    await f.store.upsertPage({id, name, data: {...snapshot, blockdoc: {blocks: [block]}} as never});
+  };
+  await add('First', true);
+  const query = vi.spyOn(f.db, 'query');
+  const queries = async () => {
+    query.mockClear();
+    const {forms} = await accessSummary(f.store);
+    return {forms: forms.length, queries: query.mock.calls.length};
+  };
+  const one = await queries();
+  expect(one.forms).toBe(1);
+  for (let i = 0; i < 12; i += 1) await add(`Form ${i}`, i < 4);
+  expect(await queries()).toEqual({forms: 5, queries: one.queries});
+  expect((await f.store.listFormHosts()).map((h) => h.page.name)).toEqual(['First', 'Form 0', 'Form 1', 'Form 2', 'Form 3']);
+});
+
 describe('agents', () => {
   it('lists the tokens that work, and where agents change pages without review', async () => {
     const before = (await fetchSummary()).agents;
@@ -255,4 +293,34 @@ it('every table is either in the summary or grants nothing', async () => {
     'SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name', ['public'],
   );
   expect(rows.map((r) => r.table_name)).toEqual([...summarised, ...grantNothing].sort());
+});
+
+it('every column of those tables is either in the summary or grants nothing', async () => {
+  // `settings` holds a value per key; the test below covers those.
+  const known = {
+    agent_tokens: 'created_at created_by expires_at id issuer last_used_at name preview remote_ok revoked_at scope subject token_hash',
+    database_form_capabilities: 'capability_hash created_at database_id updated_at view_id',
+    databases: 'created_at id name page_id rev schema updated_at',
+    members: 'created_at email id invited_by issuer role source status subject',
+    page_acl: 'created_at email invited_by issuer level page_id subject',
+    pages: 'agent_edits content_epoch created_at data database_id deleted_at id listed name parent_id position properties rev trash_batch_id updated_at visibility',
+  };
+  const rows = await f.db.query<{table_name: string; columns: string}>(
+    `SELECT table_name, string_agg(column_name, ' ' ORDER BY column_name) AS columns FROM information_schema.columns
+     WHERE table_schema = $1 AND table_name = ANY($2) GROUP BY table_name`, ['public', Object.keys(known)],
+  );
+  expect(Object.fromEntries(rows.map((r) => [r.table_name, r.columns]))).toEqual(known);
+});
+
+it('every instance setting is either in the summary or grants nothing', () => {
+  // The compiler asks for a new one here. Settings under other keys have no such list: today only
+  // `agentApi` lets something in, and a second one like it would not fail a test.
+  const settings: Record<keyof InstanceConfig, 'summary' | 'grants nothing'> = {
+    guestAccess: 'summary', ownerSubject: 'summary', trustedIssuers: 'summary', emailAuthority: 'summary',
+    defaultVisibility: 'summary', libraryBinding: 'summary', agentEdits: 'summary',
+    // These two only narrow whose sign-ins count.
+    audience: 'grants nothing', requireAudience: 'grants nothing',
+    ledgerAutoExportPath: 'grants nothing', instanceId: 'grants nothing', requireJsonRevision: 'grants nothing',
+  };
+  expect(Object.values(settings)).toContain('summary');
 });

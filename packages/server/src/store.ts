@@ -1261,8 +1261,18 @@ export class PageStore {
 
   /** True for an authoritative server-managed database (AI usage or ledger). */
   async isManagedDatabase(databaseId: string): Promise<boolean> {
-    const usage = await this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY);
-    return usage?.databaseId === databaseId || this.isLedgerDatabase(databaseId);
+    return (await this.managedDatabaseIds()).has(databaseId);
+  }
+
+  /** Every database {@link isManagedDatabase} is true for. */
+  async managedDatabaseIds(): Promise<Set<string>> {
+    const [usage, ledger] = await Promise.all([
+      this.getSetting<{databaseId?: string}>(USAGE_DB_SETTING_KEY), this.ledgerIds(),
+    ]);
+    return new Set([
+      ...(usage?.databaseId ? [usage.databaseId] : []),
+      ...(ledger ? [ledger.accounts, ledger.transactions, ledger.postings, ledger.reconciliations] : []),
+    ]);
   }
 
   /**
@@ -5600,7 +5610,10 @@ export class PageStore {
       ownerSubject: config.ownerSubject ?? null,
       guestAccess: config.guestAccess,
       defaultVisibility: config.defaultVisibility ?? 'members',
+      trustedIssuers: config.trustedIssuers.map((i) => i.issuer),
+      emailAuthority: config.emailAuthority ?? null,
       members,
+      membersFollowLibrary: config.libraryBinding !== undefined,
       pageGrants,
       openPages,
     };
@@ -5632,22 +5645,29 @@ export class PageStore {
     return rows.map(pageRefFromRow);
   }
 
-  /** Pages with a database, the only place a form can work, with what tells a live form. */
+  /**
+   * Pages that may have a working form: those with a database, and either a
+   * published form view or a form block. The database looks for the block itself, at
+   * any depth, so that the other pages' content is never loaded.
+   */
   async listFormHosts(): Promise<Array<{
     page: AccessPageRef;
     data: PageSnapshot;
     database: StoredDatabase;
     publishedViewIds: string[];
   }>> {
-    const rows = await this.db.query<PageRefRow & {data: PageRow['data']; database: DatabaseRowRecord; view_ids: string[] | null}>(
-      `SELECT ${PAGE_REF_COLS}, p.data, to_jsonb(d) AS database,
+    const rows = await this.db.query<PageRefRow & {data: PageRow['data'] | null; database: DatabaseRowRecord; view_ids: string[] | null}>(
+      `SELECT ${PAGE_REF_COLS}, CASE WHEN h.block THEN p.data END AS data, to_jsonb(d) AS database, h.view_ids
+       FROM databases d JOIN pages p ON p.id = d.page_id CROSS JOIN LATERAL (SELECT
+         p.data @? '$.blockdoc.blocks.** ? (@.type == "form")' AS block,
          (SELECT array_agg(f.view_id ORDER BY f.created_at) FROM database_form_capabilities f
           WHERE f.database_id = d.id) AS view_ids
-       FROM databases d JOIN pages p ON p.id = d.page_id ORDER BY lower(p.name), p.id`,
+         OFFSET 0) h
+       WHERE h.block OR h.view_ids IS NOT NULL ORDER BY lower(p.name), p.id`,
     );
     return rows.map((row) => ({
       page: pageRefFromRow(row),
-      data: parseSnapshot(row.data),
+      data: parseSnapshot(row.data ?? null),
       database: databaseFromRow(row.database),
       publishedViewIds: row.view_ids ?? [],
     }));

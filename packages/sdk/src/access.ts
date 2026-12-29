@@ -43,7 +43,7 @@ export interface AccessForm {
   page: AccessPageRef;
   /**
    * Who can send it: `database` is anyone who has the form's link, whatever the
-   * page's own access; `page` is everyone who can open the page.
+   * page's own access and guest access; `page` is everyone who can open the page.
    */
   kind: 'database' | 'page';
   /** False while the form is published but closed for answers. */
@@ -56,7 +56,13 @@ export interface AccessSummary {
   guestAccess: GuestAccess;
   /** Applies to every page without a setting of its own. */
   defaultVisibility: EffectiveVisibility;
+  /** Whose sign-ins count here: the audience of an `authenticated` page, and of a library without an owner. */
+  trustedIssuers: string[];
+  /** The one of {@link trustedIssuers} that says who owns an email address, and so who can accept an email invitation. */
+  emailAuthority: string | null;
   members: Member[];
+  /** Whether {@link members} also follow the members of a linked account library. */
+  membersFollowLibrary: boolean;
   pageGrants: AccessPageGrant[];
   openPages: AccessOpenPage[];
   forms: AccessForm[];
