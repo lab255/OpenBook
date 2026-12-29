@@ -249,6 +249,14 @@ describe('CommandMenu search selection', () => {
     expect(rows().some((row) => row.textContent?.includes('Add to favorites'))).toBe(finds);
   });
 
+  it('still finds pages by title, without an error, where the text cannot be searched', async () => {
+    vi.spyOn(client, 'aiSearch').mockRejectedValueOnce(new Error('View only.'));
+    await type('reading');
+    expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining('Reading room')]);
+    expect(lit()).toBe(0);
+    expect(document.body.textContent).not.toContain('View only.');
+  });
+
   it('keeps key caps out of the accessible name and names the shortcut on the row', async () => {
     const row = screen.getByRole('option', {name: 'New page'});
     expect(row.getAttribute('aria-keyshortcuts')).toMatch(/^(Meta|Control)\+N$/);

@@ -2824,6 +2824,12 @@ export const de: PartialMessages = {
     accessPublished: __OB_SAFE_EXPORT_VIEWER__ ? 'Nur veröffentlichte Seiten' : 'Nur publizierte Seiten',
     accessView: 'Alle können ansehen',
     accessEdit: 'Alle können bearbeiten',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      accessComment: 'Alle können ansehen und kommentieren',
+      commentsToo: 'Besucher können publizierte Seiten ohne Anmeldung kommentieren.',
+      stopComments: 'Kommentare ohne Anmeldung ausschalten',
+      commentsStopped: 'Zum Kommentieren ist jetzt eine Anmeldung nötig.',
+    }),
     accessPrivateHint: 'Besucher können nichts öffnen — diese Bibliothek ist nur für Mitglieder.',
     accessPublishedHint:
       __OB_SAFE_EXPORT_VIEWER__ ? 'Besucher können nur die Seiten öffnen, die du ausdrücklich veröffentlichst. Alles andere bleibt privat.' : 'Besucher können nur die Seiten öffnen, die du ausdrücklich publizierst. Andere Seiten öffnen sich nur für Personen mit Zugriff.',

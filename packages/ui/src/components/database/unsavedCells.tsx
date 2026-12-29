@@ -30,6 +30,38 @@ export function keepUnsavedCell(client: object, rowId: string, propertyId: strin
   listeners.forEach((listener) => listener());
 }
 
+/**
+ * Changes on their way to the library. A second one to the same cell starts from a value that
+ * only this screen has, so what the library has is remembered until every one is answered.
+ */
+export class SentChanges {
+  private readonly cells = new Map<string, {saved: unknown; latest: unknown; waiting: number}>();
+
+  /** `shown` is what the row had before this change. */
+  sent(rowId: string, propertyId: string, shown: unknown, value: unknown): void {
+    const key = keyOf(rowId, propertyId);
+    const cell = this.cells.get(key) ?? {saved: shown, latest: value, waiting: 0};
+    this.cells.set(key, {saved: cell.saved, latest: value, waiting: cell.waiting + 1});
+  }
+
+  accepted(rowId: string, propertyId: string, value: unknown): void {
+    this.answered(rowId, propertyId).saved = value;
+  }
+
+  /** What the library has, and what was put in last. */
+  refused(rowId: string, propertyId: string): {saved: unknown; latest: unknown} {
+    return this.answered(rowId, propertyId);
+  }
+
+  private answered(rowId: string, propertyId: string): {saved: unknown; latest: unknown} {
+    const key = keyOf(rowId, propertyId);
+    const cell = this.cells.get(key)!;
+    cell.waiting -= 1;
+    if (cell.waiting === 0) this.cells.delete(key);
+    return cell;
+  }
+}
+
 const listen = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

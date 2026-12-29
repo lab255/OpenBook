@@ -89,7 +89,14 @@ try {
   const direct = resultText(await client.callTool({name: 'read_page', arguments: {pageId: hiddenId}}));
   assert.match(direct, /Unlisted MCP note/);
   assert.match(direct, /directly readable/);
-  console.log('✅ ALL 3 MCP LISTED CONTRACT CHECKS PASSED');
+
+  // "No matching notes" would be untrue where the library can't be searched.
+  underlying.aiSearch = async () => { throw new Error('On this network the library can only be viewed, not searched.'); };
+  const refused = await client.callTool({name: 'search_notes', arguments: {query: 'note'}});
+  assert.equal(refused.isError, true);
+  assert.match(resultText(refused), /can only be viewed/);
+  assert.doesNotMatch(resultText(refused), /No matching notes/);
+  console.log('✅ ALL 4 MCP LISTED CONTRACT CHECKS PASSED');
 } finally {
   await client.close();
   await server.close();

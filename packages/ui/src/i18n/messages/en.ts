@@ -3228,6 +3228,13 @@ export const en = {
     accessPublished: 'Only published pages',
     accessView: 'Anyone can view',
     accessEdit: 'Anyone can edit',
+    // A library with an owner lets visitors comment at most, never edit.
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {accessComment: string; commentsToo: string; stopComments: string; commentsStopped: string} : {
+      accessComment: 'Anyone can view and comment',
+      commentsToo: 'Visitors can comment on published pages without signing in.',
+      stopComments: 'Turn off comments without sign-in',
+      commentsStopped: 'Commenting now needs a sign-in.',
+    }),
     // One honest line per state, shown beneath the picker for whichever is selected.
     // Visitor-first and strictly parallel ("Visitors can …") so the four read as one
     // scale. `defaultAccessHint` above already establishes "without signing in", so

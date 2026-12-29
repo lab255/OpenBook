@@ -327,8 +327,9 @@ function LanPublishSection() {
   const webSignsIn = webOn && siteVisibility !== null && siteVisibility !== 'public' && siteVisibility !== 'published';
   const consequence = !opens ? t('networkView.nothing') : [
     t(info.published ? 'networkView.opens' : 'networkView.willOpen', {pages: audience ? networkPages(t, audience) : t('networkView.linkPages')}),
+    // Only a library with an owner opens here, and there visitors comment at most.
     audience?.every && (summary?.guestAccess === 'write'
-      ? t('networkView.becauseEdit', {level: t('sharing.accessEdit')})
+      ? t('networkView.becauseEdit', {level: t('sharing.accessComment')})
       : t('networkView.because', {level: t('sharing.accessView')})),
   ].filter(Boolean).join(' ');
 

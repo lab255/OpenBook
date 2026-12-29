@@ -155,6 +155,18 @@ describe('page entry-point context menus', () => {
     expect(mocks.pageAction).toHaveBeenCalledWith('tile', 'row', 'context');
   });
 
+  it('keeps the links pane working, without an error, where the text cannot be searched', async () => {
+    mocks.pages = [page('target', 'Target')];
+    mocks.listBacklinks.mockResolvedValue([page('backlink', 'Backlink page')]);
+    mocks.getPage.mockResolvedValue(null);
+    mocks.aiSearch.mockRejectedValue(new Error('View only.'));
+    setLinksTarget('target');
+    const {container} = render(<LinksPaneBody />);
+    await screen.findByTitle('Backlink page');
+    expect(mocks.aiSearch).toHaveBeenCalled();
+    expect(container.textContent).not.toContain('View only.');
+  });
+
   it('opens the shared page-row menu from backlink and mention rows', async () => {
     mocks.pages = [page('target', 'Target')];
     mocks.listBacklinks.mockResolvedValue([page('backlink', 'Backlink page')]);

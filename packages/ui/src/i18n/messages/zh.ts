@@ -2820,6 +2820,12 @@ export const zh: PartialMessages = {
     accessPublished: '仅已发布页面',
     accessView: '任何人可查看',
     accessEdit: '任何人可编辑',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      accessComment: '任何人可查看和评论',
+      commentsToo: '访客无需登录即可评论已发布的页面。',
+      stopComments: '关闭免登录评论',
+      commentsStopped: '现在需要登录才能评论。',
+    }),
     accessPrivateHint: '访客无法打开任何内容——此资料库仅限成员。',
     accessPublishedHint: __OB_SAFE_EXPORT_VIEWER__ ? '访客只能打开你明确发布的页面。其余内容保持私密。' : '访客只能打开你明确发布的页面。其他页面只有拥有访问权限的人才能打开。',
     accessViewHint: '访客可以查看此资料库的每一个页面，但无法编辑。',

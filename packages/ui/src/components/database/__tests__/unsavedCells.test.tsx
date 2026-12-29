@@ -1,6 +1,6 @@
 // @ts-expect-error -- Vitest runs in Node; the browser package omits Node ambient types.
 import {readFileSync} from 'node:fs';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {HttpDataClient, isNetworkViewOnly, TITLE_PROPERTY_ID, type DatabaseProperty} from '@book.dev/sdk';
 import {DataProvider} from '@/data';
@@ -43,6 +43,7 @@ function Database() {
     <>
       <output data-testid="library">{JSON.stringify([row.name, row.properties])}</output>
       <button onClick={() => void db.renameRow('row', 'New title')}>rename</button>
+      <button onClick={() => void db.renameRow('row', 'Newer title')}>rename again</button>
       <div data-testid="title">{String(title?.value ?? row.name)}{title && <UnsavedMark />}</div>
       {properties.map((property) => (
         <div key={property.id} data-testid={property.id}>
@@ -53,10 +54,13 @@ function Database() {
   );
 }
 
-async function open(): Promise<HttpDataClient> {
+async function open(answer = async () => {}): Promise<HttpDataClient> {
   const now = new Date(0).toISOString();
   const fetchImpl = async (input: string, init: RequestInit = {}) => {
-    if ((init.method ?? 'GET') !== 'GET') return Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
+    if ((init.method ?? 'GET') !== 'GET') {
+      await answer();
+      return Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403});
+    }
     if (input.endsWith('/rows')) return Response.json([{id: 'row', name: 'Title', properties: values, exports: {}, parentId: null, createdAt: now, updatedAt: now}]);
     return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties, views: []}, rev: 1, createdAt: now, updatedAt: now});
   };
@@ -115,3 +119,20 @@ it('marks nothing in cells that are only visited, and leaves nothing to change',
   expect(cell('files').querySelector('a')!.getAttribute('href')).toBe('https://a.example/one.pdf');
 });
 
+it.each<[string, (value: string) => void, () => unknown]>([
+  ['text', (value) => typeAndLeave('text', value), () => field('text').value],
+  ['title', (value) => fireEvent.click(screen.getByText(value)), () => cell('title').firstChild!.textContent],
+])('goes back to the library’s %s when it was changed twice before the first refusal', async (id, put, shown) => {
+  const refusals: (() => void)[] = [];
+  await open(() => new Promise((resolve) => refusals.push(resolve)));
+  const [first, second] = id === 'text' ? ['One', 'Two'] : ['rename', 'rename again'];
+  put(first);
+  put(second);
+  await waitFor(() => expect(refusals).toHaveLength(2));
+  for (const refuse of refusals) {
+    await act(async () => refuse());
+    await waitFor(() => expect(marked()).toEqual([id]));
+    expect(shown()).toBe(id === 'text' ? 'Two' : 'Newer title');
+  }
+  await waitFor(() => expect(JSON.parse(cell('library').textContent!)).toEqual(['Title', values]));
+});

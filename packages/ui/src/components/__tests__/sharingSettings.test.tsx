@@ -223,7 +223,7 @@ describe('SharingSection (guest access)', () => {
     const setInstancePolicy = vi.fn(async () => ({guestAccess: 'write', trustedIssuers: []})) as unknown as DataClient['setInstancePolicy'];
     wrap(bootstrapClaimed(setInstancePolicy));
     fireEvent.click(await screen.findByRole('combobox'));
-    fireEvent.click(await screen.findByRole('option', {name: 'Anyone can edit'}));
+    fireEvent.click(await screen.findByRole('option', {name: 'Anyone can view and comment'}));
     await waitFor(() =>
       expect(setInstancePolicy).toHaveBeenCalledWith({defaultVisibility: 'public', guestAccess: 'write'}),
     );
@@ -258,8 +258,36 @@ describe('SharingSection (guest access)', () => {
       'Private (members only)',
       'Only published pages',
       'Anyone can view',
-      'Anyone can edit',
+      // Visitors never edit a library that has an owner.
+      'Anyone can view and comment',
     ]);
+  });
+
+  it.each(['members', 'authenticated'] as const)('says that visitors can comment on published pages, and stops only that (%s)', async (defaultVisibility) => {
+    let guestAccess: GuestAccess = 'write';
+    const setInstancePolicy = vi.fn(async (policy: {guestAccess?: GuestAccess}) => {
+      guestAccess = policy.guestAccess!;
+      return {guestAccess, trustedIssuers: []};
+    });
+    const client = bootstrapClaimed(setInstancePolicy as unknown as DataClient['setInstancePolicy']);
+    const base = client.getInstanceInfo!;
+    wrap({...client, getInstanceInfo: async () => ({...(await base()), guestAccess, defaultVisibility})});
+    expect((await screen.findByRole('combobox')).textContent).toBe('Only published pages');
+    screen.getByText('Visitors can comment on published pages without signing in.');
+    fireEvent.click(screen.getByRole('button', {name: 'Turn off comments without sign-in'}));
+    await waitFor(() => expect(screen.queryByText('Visitors can comment on published pages without signing in.')).toBeNull());
+    // One write, which leaves alone who may read.
+    expect(setInstancePolicy.mock.calls).toEqual([[{guestAccess: 'read'}]]);
+    expect(screen.getByRole('status').textContent).toBe('Commenting now needs a sign-in.');
+    expect(document.activeElement).toBe(screen.getByRole('combobox'));
+  });
+
+  it('tells somebody who is not the owner about the comments, without the button', async () => {
+    const client = bootstrapClaimed(vi.fn() as unknown as DataClient['setInstancePolicy']);
+    const base = client.getInstanceInfo!;
+    wrap({...client, getInstanceInfo: async () => ({...(await base()), guestAccess: 'write', you: guestPrincipal(), youRole: null})});
+    await screen.findByText('Visitors can comment on published pages without signing in.');
+    expect(screen.queryByRole('button', {name: 'Turn off comments without sign-in'})).toBeNull();
   });
 });
 
