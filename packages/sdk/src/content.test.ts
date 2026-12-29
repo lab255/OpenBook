@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {paragraphBlocks, snapshotSegments, snapshotText, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, type ProjectedBlock} from './content';
+import {paragraphBlocks, snapshotSegments, snapshotText, textPart, textPartNote, textSnapshot, appendTextToSnapshot, appendBlocksToSnapshot, type ProjectedBlock} from './content';
 import type {PageSnapshot} from './types';
 
 describe('snapshotSegments', () => {
@@ -43,6 +43,39 @@ describe('paragraphBlocks', () => {
       {id: 'p-0', type: 'paragraph', text: [{t: 'a'}]},
       {id: 'p-1', type: 'paragraph', text: [{t: 'b'}]},
     ]);
+  });
+});
+
+describe('textPart', () => {
+  const readAll = (full: string, limit: number): string => {
+    let out = '';
+    for (let at = 0, n = 0; at < full.length; n += 1) {
+      const part = textPart(full, at, limit);
+      expect(part.text.length).toBeLessThanOrEqual(limit);
+      expect(part.end).toBeGreaterThan(at);
+      expect(new TextDecoder().decode(new TextEncoder().encode(part.text))).toBe(part.text); // no half characters
+      out += part.text;
+      at = part.end;
+      expect(n).toBeLessThan(full.length);
+    }
+    return out;
+  };
+
+  it('gives back the whole text when read to the end', () => {
+    for (const full of ['Two words here.\nA new line follows, and then some.\n\n'.repeat(40), 'x'.repeat(997), '👩‍🚀🪐'.repeat(90)]) {
+      for (const limit of [2, 7, 100]) expect(readAll(full, limit)).toBe(full);
+    }
+  });
+
+  it('ends after a line or a word when one is near', () => {
+    expect(textPart('aaaa bbbb\ncc dddd eeee', 0, 11).text).toBe('aaaa bbbb\n');
+    expect(textPart('aaaa bbbb cc', 0, 11).text).toBe('aaaa bbbb ');
+  });
+
+  it('says what is missing and how to get it', () => {
+    expect(textPartNote(textPart('short', 0, 100), 'x')).toBe('');
+    expect(textPartNote(textPart('x'.repeat(30), 0, 10), 'offset 10')).toBe('[The first 10 of 30 characters. Continue with offset 10.]');
+    expect(textPartNote(textPart('x'.repeat(30), 20, 10), 'offset 30')).toBe('[Characters 20 to 30 of 30. This is the end.]');
   });
 });
 

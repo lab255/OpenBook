@@ -20,6 +20,7 @@ const normal = {
     'pageRevision', 'pageRevision.review', 'pageRevision.round2', 'pageRevision.round3',
     'pageRevision.round4', 'pageRevision.round7', 'revisionBaseline', 'pageRestoreLineage',
     'pageContent', 'pageJsonShapes', 'revisionWatermarks',
+    'agentTokens', // Guards access, so it runs on every PR.
   ],
   writes: [
     'collabPersist.review', 'writeLedger.conformance', 'writeTree.conformance', 'moveCycle',
@@ -32,6 +33,7 @@ const normal = {
     'blockProjection.conformance', 'blockIdentity.conformance', 'blockSequences.conformance',
     'projectionPersistence', 'projectionRefresh',
     'startFailure', // Unrelated, but this is the lightest group.
+    'ableOidc', 'invitationNotice', // Guard access, so they run on every PR.
   ],
   // Also covers the two access suites previously repeated in VER-1.
   routes: ['accessReorder.conformance', 'accessRoutes.conformance',
@@ -39,7 +41,8 @@ const normal = {
   agents: ['agentProof', 'portKey',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
-    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance'],
+    'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',
+    'ai/resultBudget'],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.

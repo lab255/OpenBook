@@ -148,6 +148,7 @@ async function inProcessServer(): Promise<Transport> {
   server.tool('echo', async () => ({content: [{type: 'text', text: 'hello from mcp'}]}));
   // A name needing sanitizing (dot → underscore).
   server.tool('weird.name', async () => ({content: [{type: 'text', text: 'ok'}]}));
+  server.tool('long', async () => ({content: [{type: 'text', text: 'x'.repeat(9_000)}]}));
   server.tool('boom', async () => ({content: [{type: 'text', text: 'kaboom'}], isError: true}));
   await server.connect(serverT);
   return clientT;
@@ -205,6 +206,10 @@ describe('discovery + tool dispatch (in-process MCP server)', () => {
     const ok = await mcp.callTool('srv', 'echo', {});
     expect(ok).toContain('untrusted');
     expect(ok).toContain('hello from mcp');
+
+    // A long one is cut inside the envelope, which stays closed and says so.
+    const long = await mcp.callTool('srv', 'long', {});
+    expect(long).toMatch(/…\n>>>\n\[Cut here: the first 4000 of 9000 characters\.\]$/);
 
     // A tool that flags isError surfaces as a throw (→ AGENT-4 recoverable path).
     await expect(mcp.callTool('srv', 'boom', {})).rejects.toThrow(/reported an error/i);

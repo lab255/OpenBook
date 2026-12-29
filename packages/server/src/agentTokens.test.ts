@@ -362,11 +362,27 @@ describe('minting', () => {
     const body = (await res.json()) as {token: string; meta: {subject: string; issuer: string}};
     expect(body.meta.subject).toBe(OWNER);
     expect(body.meta.subject).not.toBe('local:owner');
-    expect(body.meta.issuer).toBe(ISS); // the instance authority issuer, not 'local'
+    expect(body.meta.issuer).toBe(ISS); // the issuer the owner signed in with, not 'local'
 
     // End-to-end: the freshly minted PAT reads a members-scope (default-visibility) page.
     const pid = (await store.upsertPage({name: `m-${seq}`, data: snapshot()})).id; // inherits default 'members'
     expect((await req(a, `/api/pages/${pid}`, {headers: bearer(body.token)})).status).toBe(200);
+  });
+
+  it('names the issuer the owner signed in with, whoever confirms email invitations', async () => {
+    const other = 'https://sign-in.example';
+    await store.updateInstanceConfig({
+      trustedIssuers: [{issuer: ISS, jwks}, {issuer: other, jwks: {keys: []}}],
+      emailAuthority: other,
+    });
+    const a = appWithHatch();
+    const res = await req(a, '/api/agent-tokens', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', [LOCAL_OWNER_HEADER]: HATCH_SECRET},
+      body: JSON.stringify({name: 'lan', scope: 'read'}),
+    });
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as {meta: {subject: string; issuer: string}}).meta).toMatchObject({subject: OWNER, issuer: ISS});
   });
 
   it('enforces the 25-token cap (409)', async () => {

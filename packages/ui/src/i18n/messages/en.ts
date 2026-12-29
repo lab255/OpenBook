@@ -2823,6 +2823,7 @@ export const en = {
       signInButton: 'Continue with account.book.pub',
       connecting: 'Waiting for sign-in in your browser…',
       cancel: 'Cancel',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {openAgain: string} : {openAgain: 'Open browser again'}),
       connectedTitle: 'Synced',
       connectedAs: 'This device',
       lastSynced: 'Last synced',
@@ -2869,11 +2870,13 @@ export const en = {
     error: {
       rejected: 'That sign-in was rejected. Please try again.',
       rejectedReauth: 'That sign-in was rejected. Please sign in again.',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {timedOut: string; unreachableNow: string} : {timedOut: 'Sign-in took too long, so OpenBook stopped waiting. Nothing has changed.', unreachableNow: 'This account can’t be reached right now. OpenBook will keep trying.'}),
       unreachable: 'Could not reach account.book.pub. Check your connection.',
       syncFailed: 'Sync failed — will retry on the next change.',
       invalidCode: 'That doesn’t look like a valid code. Paste the code (or the whole openbook:// link) from the browser.',
     },
     reauth: {
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {again: string; againBody: string} : {again: 'Sign in again', againBody: 'OpenBook can’t use {name} until you do. Nothing was removed from this device.'}),
       title: 'Reconnect your account',
       body: 'Your verified sign-in expired and couldn’t refresh, so pages on a connected server may not load. Reconnect to restore access.',
       reconnect: 'Reconnect',
@@ -3091,7 +3094,7 @@ export const en = {
     copied: 'Copied',
     notPublished: 'Not shared — this device only.',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkNeedsOwner: string; networkCheckFailed: string} : {
-      networkNeedsOwner: 'Network access stays off until this library has an owner. Turning on “{toggle}” above gives it one and links it to your OpenBook account for good; you can turn it off again afterwards.',
+      networkNeedsOwner: 'Network access stays off until this library has an owner. Turning on “{toggle}” above gives it one. This links the library to your OpenBook account. It stays linked when you turn the address off.',
       networkCheckFailed: 'Couldn’t check whether this library has an owner, so network access is still off. Try again in a moment.',
     }),
     bookFiles: 'Library folder',
@@ -3344,7 +3347,9 @@ export const en = {
     enableTitle: 'Enable agent API',
     enableHint: 'Off by default — nothing is exposed until you turn it on. While off, agent tokens don’t authenticate and none can be created.',
     remoteTitle: 'Allow remote MCP',
-    remoteHint: 'Off by default. Remote tokens reach only the /api/mcp endpoint, over the public web: agents can read what the token’s user can read and file suggestions and comments — never share, export, administer, or edit directly. Turning this on doesn’t publish your site.',
+    remoteHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Off by default. Remote tokens reach only the /api/mcp endpoint, over the public web: agents can read what the token’s user can read and file suggestions and comments — never share, export, administer, or edit directly. Turning this on doesn’t publish your site.'
+      : 'Off by default. Remote tokens reach only the /api/mcp endpoint, over the public web. Agents can read what the token’s user can read. With write access they can also comment, suggest, create pages, and edit directly where “{edits}” allows it. They can never share, export, or administer. Turning this on doesn’t give your library a web address.',
     remoteBadge: 'Remote',
     remoteScopeLabel: 'Remote access',
     remoteScopeLocal: 'Local only',
@@ -3355,7 +3360,9 @@ export const en = {
     namePlaceholder: 'e.g. Claude Desktop',
     scopeLabel: 'Scope',
     scopeRead: 'Read only',
-    scopeWrite: 'Read & write (writes become suggestions)',
+    scopeWrite: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Read & write (writes become suggestions)'
+      : 'Read & write',
     expiryLabel: 'Expires',
     expiry90: 'In 90 days',
     expiry30: 'In 30 days',
@@ -3365,7 +3372,7 @@ export const en = {
     creating: 'Creating…',
     revealTitle: 'Copy your new token now',
     revealHint: 'This is the only time the full token is shown — store it securely.',
-    copy: 'Copy',
+    copy: 'Copy', // unused in the app; exported pages keep their bytes
     copied: 'Copied',
     revealDone: 'Done',
     listTitle: 'Active tokens',
@@ -3383,12 +3390,60 @@ export const en = {
     // Local MCP connector setup (STAB-5). Shown on the desktop app; the command is
     // available only while the agent API is on.
     localMcpTitle: 'Local MCP connector',
-    localMcpHint: 'Create a token below, then paste it into <token> in this command.',
-    localMcpScopes: 'Read-only tokens use read tools only. Writes need write scope and land as suggestions unless Agent edits (or a page\'s override) is Direct.',
-    localMcpPortWarn: 'Register this only while OpenBook is running — the token goes to whatever is answering on 127.0.0.1:4319.',
-    localMcpFollowsDefault: 'The connector always talks to your default local library, even if you switch libraries in the app.',
+    localMcpHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Create a token below, then paste it into <token> in this command.'
+      : 'OpenBook gives you one finished command with a token in it.',
+    localMcpScopes: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Read-only tokens use read tools only. Writes need write scope and land as suggestions unless Agent edits (or a page\'s override) is Direct.'
+      : 'Read only can’t change anything. Read & write creates new pages and rows right away. Changes to existing pages wait as suggestions, unless “{edits}” or the page itself is set to “{direct}”.',
+    localMcpPortWarn: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Register this only while OpenBook is running — the token goes to whatever is answering on 127.0.0.1:4319.'
+      : 'Keep OpenBook open while you use it: when OpenBook is closed, another program on this computer could receive the token. The command always connects to the library on this computer, even when you have another one open.',
+    localMcpFollowsDefault: 'The connector always talks to your default local library, even if you switch libraries in the app.', // unused in the app, like the next line
     localMcpDisabled: 'Enable the agent API to use the connector.',
     localMcpCopy: 'Copy command',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<
+      'setupTitle' | 'setupHint' | 'tokenHidden' | 'otherApp' | 'otherAppHint' | 'addressLabel' | 'copyAddress' | 'tokenLabel' | 'copyToken' | 'waiting' | 'waitingHint' | 'waitingHintOther' | 'firstRequest' | 'firstRequestHint' | 'noRequest' | 'noRequestSession' | 'noRequestMissing' | 'noRequestExists' | 'noRequestOther' | 'remoteAddress' | 'remoteNoAddress' | 'remoteOffline' | 'remoteClosed' | 'remoteUnread' | 'connectTitle' | 'connectOff' | 'createCommand' | 'tokenIsKey' | 'commandExists' | 'tokenExists' | 'canRead' | 'canWrite' | 'commandKeepsToken' | 'otherLibrary' | 'setupRevoked' | 'setupRevokedHint',
+      string> : {
+      // What to do with a token just created: the finished command, the wait for the first
+      // request, and help when none arrives.
+      setupTitle: 'Paste this in Terminal to connect Claude Code',
+      setupHint: 'It’s complete and works from every folder. The token in it is shown only this once.',
+      tokenHidden: 'The token is hidden now. You can still copy it until you click {done}.',
+      otherApp: 'Another app',
+      otherAppHint: 'For an app that supports MCP over HTTP with a token.',
+      addressLabel: 'Address',
+      copyAddress: 'Copy address',
+      tokenLabel: 'Token',
+      copyToken: 'Copy token',
+      waiting: 'Waiting for the first request from {name}…',
+      waitingHint: 'Start a new Claude Code session, then ask: “What’s in my OpenBook library?”',
+      waitingHintOther: 'Restart the app, then ask it: “What’s in my OpenBook library?”',
+      firstRequest: '{name} made its first request.',
+      firstRequestHint: 'You can revoke its token below at any time.',
+      noRequest: 'No request from {name} yet. OpenBook is still waiting.',
+      noRequestSession: 'Start a new session. One that is already open doesn’t see OpenBook.',
+      noRequestMissing: 'If Terminal says “command not found”, install Claude Code first, then run the command again.',
+      noRequestExists: 'If it says that openbook already exists, run “{command}”, then the command again.',
+      noRequestOther: 'Check the address and the token in the app, then restart it.',
+      remoteAddress: 'Address for remote apps',
+      remoteNoAddress: 'Remote apps need your library’s web address, and it’s off. Turn on “{toggle}” under “{tab}” first.',
+      remoteClosed: 'Remote apps can’t use this address while “{setting}” is set to “{value}”. You can change that under “{tab}”.',
+      remoteOffline: 'Your library’s web address is offline right now, so remote apps can’t reach it. You can check it under “{tab}”.',
+      remoteUnread: 'OpenBook couldn’t check who can open this address. Remote apps can use it only if “{setting}” under “{tab}” lets everyone in.',
+      commandKeepsToken: 'The command contains the token. Claude Code keeps it in its settings, and Terminal may keep it in its history.',
+      otherLibrary: 'This token works only for the library you have open, at {address}. OpenBook gives finished commands only for the library on this computer.',
+      connectTitle: 'Connect Claude Code or another app',
+      connectOff: 'Turn on “{toggle}” first.',
+      createCommand: 'Create command',
+      tokenIsKey: 'A token is a key that lets one app use this library.',
+      commandExists: 'You already created a token for {name}. If Claude Code still has OpenBook set up, run “{command}” first. Otherwise the new command says that openbook already exists.',
+      tokenExists: '{name} already has a token. Revoke it below if you no longer need it.',
+      canRead: 'It can read your pages.',
+      canWrite: 'It can read and change pages.',
+      setupRevoked: 'The token for {name} was revoked.',
+      setupRevokedHint: 'It no longer works. To connect, create a new one.',
+    }),
   },
   agentEdits: {
     title: 'Agent edits',
@@ -3396,7 +3451,9 @@ export const en = {
     modeLabel: 'When an agent edits a page',
     // The honest tradeoff: Direct writes land immediately with no review step; every
     // edit is still attributed in the page’s history, and a page can override this.
-    modeHint: 'Suggest holds every agent change as a suggestion for you to accept or reject. Direct lets agents edit pages immediately — every edit is still attributed in the page’s history.',
+    modeHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Suggest holds every agent change as a suggestion for you to accept or reject. Direct lets agents edit pages immediately — every edit is still attributed in the page’s history.'
+      : 'Suggest holds every change to an existing page as a suggestion for you to accept or reject. Direct lets agents edit pages immediately — every edit is still attributed in the page’s history.',
     modeSuggest: 'Suggest edits for review',
     modeDirect: 'Edit pages directly',
     ownerLocked: 'Only the library owner can change how agents edit.',

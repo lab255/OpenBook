@@ -1,10 +1,8 @@
-import {useState} from 'react';
 import {Button} from '@/components/ui/button';
-import {inputVariants} from '@/components/ui/input';
 import {SettingsScreen, SettingsSection} from '@/components/settings/primitives';
 import AccountSwitcher from '@/components/settings/AccountSwitcher';
+import SignInWaiting, {ManualCodeEntry} from '@/components/settings/SignInWaiting';
 import {useAccount, useTranslation} from '@/providers';
-import {cn} from '@/lib/utils';
 
 /**
  * Account & sync: connect this device to account.book.pub (the deep-link OAuth
@@ -17,16 +15,26 @@ import {cn} from '@/lib/utils';
  */
 export default function AccountSettings() {
   const {t} = useTranslation();
-  const {status, accounts, error, signIn, submitCode, cancel, identityExpired, syncNow, ableMode} = useAccount();
+  const {accounts, activeAccountId, error, signIn, submitCode, signInPending, identityExpired, syncNow, ableMode} = useAccount();
   const signin = ableMode ? 'account.signin.able' as const : 'account.signin' as const;
+  const refused = accounts.find((account) => account.id === activeAccountId && account.needsSignIn);
 
   return (
     <SettingsScreen title={t('account.signin.title')} description={t(`${signin}.description`)} scope="account">
-      {/* A previously-verified identity lapsed and couldn't refresh — surface a
-          non-blocking reconnect affordance rather than silently dropping the reader
-          to anonymous behind blank content. `syncNow` re-activates the active
-          account (reconcile + re-mint); a truly dead token then routes to sign-in. */}
-      {identityExpired && accounts.length > 0 && (
+      {/* The account in use was refused. It stays in use until the person signs in
+          again or picks another one. */}
+      {refused && !signInPending && (
+        <SettingsSection>
+          <div className="flex flex-col items-start gap-2 rounded-lg border border-border p-4">
+            <p className="text-sm font-medium">{t('account.reauth.again')}</p>
+            <p className="text-sm text-muted-foreground">{t('account.reauth.againBody', {name: refused.name})}</p>
+            <Button size="sm" onClick={signIn}>{t('account.reauth.again')}</Button>
+          </div>
+        </SettingsSection>
+      )}
+      {/* The identity lapsed for another reason, such as no connection. `syncNow`
+          tries again; a sign-in that is then refused shows the box above. */}
+      {!refused && identityExpired && accounts.length > 0 && (
         <SettingsSection>
           <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
             <p className="text-sm font-medium">{t('account.reauth.title')}</p>
@@ -40,88 +48,20 @@ export default function AccountSettings() {
       )}
       {accounts.length === 0 ? (
         <SettingsSection>
-          {status === 'connecting' ? (
-            <div className="flex flex-col items-start gap-3 rounded-lg border border-border p-4">
-              <p className="text-sm text-muted-foreground">{t(`${signin}.connecting`)}</p>
-              <Button variant="ghost" size="sm" onClick={cancel}>
-                {t('account.signin.cancel')}
-              </Button>
-            </div>
+          {signInPending ? (
+            <SignInWaiting />
           ) : (
             <Button variant="outline" size="sm" className="w-full truncate sm:w-auto" onClick={signIn}>
               {t(`${signin}.signInButton`)}
             </Button>
           )}
           {error && <p className="text-sm text-destructive">{error}</p>}
-          {!ableMode && <ManualCodeEntry onSubmit={submitCode} />}
+          {!ableMode && !signInPending && <ManualCodeEntry onSubmit={submitCode} />}
           <p className="text-xs text-muted-foreground">{t(`${signin}.whatSyncs`)}</p>
         </SettingsSection>
       ) : (
         <AccountSwitcher />
       )}
     </SettingsScreen>
-  );
-}
-
-/**
- * A fallback for when the `openbook://` deep link can't complete the sign-in
- * (e.g. unsigned dev builds, where macOS shows an "open app?" prompt the user
- * dismisses): the user copies the code from the browser and pastes it here. The
- * field accepts a bare code or the whole `openbook://auth-callback#token=…` URL.
- * Kept understated since the deep link is the normal path.
- */
-function ManualCodeEntry({onSubmit}: {onSubmit: (raw: string) => void}) {
-  const {t} = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [code, setCode] = useState('');
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="cursor-pointer self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-      >
-        {t('account.signin.manualToggle')}
-      </button>
-    );
-  }
-
-  const submit = (): void => {
-    const v = code.trim();
-    if (v) onSubmit(v);
-  };
-
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
-      <p className="text-xs text-muted-foreground">{t('account.signin.manualHint')}</p>
-      <textarea
-        autoFocus
-        value={code}
-        onChange={(e) => setCode(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
-        }}
-        rows={2}
-        spellCheck={false}
-        placeholder={t('account.signin.manualPlaceholder')}
-        className={cn(inputVariants({inputSize: 'sm'}), '!h-auto min-h-control-sm resize-none bg-background font-mono text-xs')}
-      />
-      <div className="flex gap-2">
-        <Button size="sm" onClick={submit} disabled={!code.trim()}>
-          {t('account.signin.manualSubmit')}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setOpen(false);
-            setCode('');
-          }}
-        >
-          {t('account.signin.cancel')}
-        </Button>
-      </div>
-    </div>
   );
 }

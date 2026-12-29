@@ -33,6 +33,43 @@ export const ABLE_OIDC_DISCOVERY_URL =
   'https://account.able.online/api/auth/.well-known/openid-configuration';
 export const ABLE_OIDC_SCOPES = 'openid profile email offline_access';
 
+/** The bridge's own claims. An email is always written together with the time (in
+ * seconds) at which an ID token last confirmed it. */
+type BridgeClaims = IdentityClaims & {email_confirmed_at?: number};
+type EmailClaims = Pick<BridgeClaims, 'email' | 'email_confirmed_at'>;
+
+/** How long an email may be carried through renewals that return no ID token. */
+const EMAIL_CONFIRMATION_TTL_SEC = 24 * 60 * 60;
+
+/** The email from an ID token: it counts only when the service says, with a literal
+ * `true`, that it has been confirmed. */
+function confirmedEmail(idToken: JWTPayload, now: number): EmailClaims {
+  return typeof idToken.email === 'string' && idToken.email_verified === true
+    ? {email: idToken.email, email_confirmed_at: now}
+    : {};
+}
+
+/** The email from this server's previous assertion, while its confirmation is
+ * recent. Its time isn't renewed, so only another ID token can extend it. */
+function carriedEmail(prior: JWTPayload, now: number): EmailClaims {
+  const at = prior.email_confirmed_at;
+  return typeof prior.email === 'string' && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
+    ? {email: prior.email, email_confirmed_at: at}
+    : {};
+}
+
+/** Startup note naming the sign-in services whose people can't use an email
+ * invitation here: one service confirms them, and only the owner chooses which.
+ * `ableIssuer` is set only while able sign-in is configured. */
+export function emailInvitationNotice(emailAuthority = DEFAULT_ACCOUNT_URL, ableIssuer?: string): string | null {
+  const others = [DEFAULT_ACCOUNT_URL, ...(ableIssuer ? [ableIssuer.replace(/\/+$/, '')] : [])]
+    .filter((issuer) => issuer !== emailAuthority);
+  if (others.length === 0) return null;
+  return `OpenBook: email invitations in this library are confirmed by ${emailAuthority}. ` +
+    `People who sign in with ${others.join(' or ')} can't use one. ` +
+    'The owner can change this: see "Who confirms email invitations" in DEVELOPMENT.md.';
+}
+
 const STATE_TTL_MS = 10 * 60 * 1000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const ASSERTION_TTL_SEC = 60 * 60;
@@ -342,7 +379,7 @@ export class AbleOidcService {
     }
   }
 
-  private async mintBridgeAssertion(payload: JWTPayload): Promise<{assertion: string; jti: string}> {
+  private async mintBridgeAssertion(payload: JWTPayload, email: EmailClaims): Promise<{assertion: string; jti: string}> {
     const key = await this.bridgeKey();
     const config = await this.store.getInstanceConfig();
     const currentBridge = config.trustedIssuers.find((entry) => entry.issuer === this.issuer);
@@ -353,20 +390,18 @@ export class AbleOidcService {
       ...config.trustedIssuers.filter((entry) => entry.issuer !== this.issuer),
       {issuer: this.issuer, jwks: {keys: [key.publicJwk]}},
     ];
-    const emailAuthority = config.emailAuthority === DEFAULT_ACCOUNT_URL ? this.issuer : config.emailAuthority;
-    if (
-      JSON.stringify(currentBridge?.jwks?.keys ?? []) !== JSON.stringify([key.publicJwk]) ||
-      emailAuthority !== config.emailAuthority
-    ) {
-      await this.store.updateInstanceConfig({trustedIssuers, emailAuthority});
+    // Trust the bridge's key and nothing else. Who confirms email invitations
+    // (`emailAuthority`) is the owner's setting, whichever value it has.
+    if (JSON.stringify(currentBridge?.jwks?.keys ?? []) !== JSON.stringify([key.publicJwk])) {
+      await this.store.updateInstanceConfig({trustedIssuers});
     }
     const now = Math.floor(this.now() / 1000);
     const jti = randomUUID();
-    const claims: IdentityClaims = {
+    const claims: BridgeClaims = {
       iss: this.issuer,
       sub: payload.sub as string,
       ...(typeof payload.name === 'string' ? {name: payload.name} : {}),
-      ...(typeof payload.email === 'string' ? {email: payload.email} : {}),
+      ...email,
       iat: now,
       exp: now + ASSERTION_TTL_SEC,
       jti,
@@ -452,7 +487,9 @@ export class AbleOidcService {
     }
 
     const tokens = await this.exchangeRefreshToken(refreshToken);
+    const now = Math.floor(this.now() / 1000);
     let refreshed = prior;
+    let email = carriedEmail(prior, now);
     if (tokens.id_token !== undefined) {
       if (typeof tokens.id_token !== 'string' || !tokens.id_token) {
         throw new AbleOidcError(502, 'able session could not be renewed');
@@ -465,6 +502,7 @@ export class AbleOidcService {
       if (!safeStringEqual(refreshed.sub, subject)) {
         throw new AbleOidcError(401, 'able session could not be renewed');
       }
+      email = confirmedEmail(refreshed, now);
     }
 
     const nextRefresh = tokens.refresh_token === undefined ? refreshToken : tokens.refresh_token;
@@ -472,7 +510,7 @@ export class AbleOidcService {
       throw new AbleOidcError(502, 'able session could not be renewed');
     }
     const encrypted = encryptSecret(nextRefresh, this.encryptionKey);
-    const renewed = await this.mintBridgeAssertion(refreshed);
+    const renewed = await this.mintBridgeAssertion(refreshed, email);
     await this.store.setAbleOidcRefreshToken({
       issuer: this.issuer,
       subject,
@@ -511,7 +549,7 @@ export class AbleOidcService {
     const tokens = await this.exchangeCode(code, verifier, pending.redirectUri);
     if (typeof tokens.id_token !== 'string') throw new AbleOidcError(502, 'able token response has no ID token');
     const payload = await this.verifyIdToken(tokens.id_token, pending.nonce);
-    const assertion = await this.mintBridgeAssertion(payload);
+    const assertion = await this.mintBridgeAssertion(payload, confirmedEmail(payload, Math.floor(this.now() / 1000)));
 
     if (typeof tokens.refresh_token === 'string' && tokens.refresh_token.length > 0) {
       const encrypted = encryptSecret(tokens.refresh_token, this.encryptionKey);

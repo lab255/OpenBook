@@ -1,7 +1,7 @@
 import {Hono, type Context} from 'hono';
 import {HTTPException} from 'hono/http-exception';
 import {streamSSE} from 'hono/streaming';
-import {API, isPaidProvider, providerSettings, snapshotText, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
+import {API, isPaidProvider, providerSettings, snapshotText, textPart, textPartNote, type AgentChatMessage, type AiConfig, type AiEffort, type AiPricingTable, type AiProvider, type AiSkill, type McpClientConfig, type McpServerConfig, type PluginAgentTool, type Principal} from '@book.dev/sdk';
 import {DatabaseRevisionConflictError, type PageStore} from '../store';
 import type {AppEnv} from '../appEnv';
 import {isLocalInstanceOwner, requireAuthenticatedRead, requireCreate, requireInstanceAdmin, requireInstanceOwner} from '../access';
@@ -322,7 +322,8 @@ export function mountAiRoutes(app: Hono<AppEnv>, ai: AiService, store: PageStore
           // caller can't read (getPageFor → null for a non-member on a restricted/
           // members page); a non-reader just gets no page context.
           const page = body.pageId ? await store.getPageFor(c.get('principal'), body.pageId).catch(() => null) : null;
-          const pageText = page ? snapshotText(page.data).slice(0, 4000) || undefined : undefined;
+          const part = textPart(page ? snapshotText(page.data) : '', 0, 4000);
+          const pageText = [part.text, textPartNote(part, `read_page and offset ${part.end}`)].filter(Boolean).join('\n') || undefined;
           if (pageText || selection) {
             context = {pageTitle: page?.name ?? undefined, pageId: body.pageId, pageText, selection};
           }

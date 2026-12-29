@@ -1,15 +1,17 @@
 import React from 'react';
-import {render, screen} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import AccountSettings from '../AccountSettings';
 
 const state = vi.hoisted(() => ({
   ableMode: false,
-  status: 'disconnected',
-  accounts: [] as Array<{id: string}>,
+  signInPending: false,
+  activeAccountId: null as string | null,
+  accounts: [] as Array<{id: string; name?: string; needsSignIn?: boolean}>,
   error: null as string | null,
   identityExpired: false,
 }));
+const actions = vi.hoisted(() => ({signIn: vi.fn(), submitCode: vi.fn(), cancel: vi.fn(), syncNow: vi.fn()}));
 
 const copy: Record<string, string> = {
   'account.signin.title': 'Account & sync',
@@ -24,16 +26,17 @@ const copy: Record<string, string> = {
   'account.reauth.title': 'Sign-in expired',
   'account.reauth.body': 'Reconnect to continue.',
   'account.reauth.reconnect': 'Reconnect',
+  'account.reauth.again': 'Sign in again',
+  'account.reauth.againBody': 'Nothing was removed.',
+  'account.signin.cancel': 'Cancel',
+  'account.signin.openAgain': 'Open browser again',
 };
 
 vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => copy[key] ?? key}),
   useAccount: () => ({
     ...state,
-    signIn: vi.fn(),
-    submitCode: vi.fn(),
-    cancel: vi.fn(),
-    syncNow: vi.fn(),
+    ...actions,
   }),
 }));
 
@@ -49,7 +52,9 @@ vi.mock('@/components/settings/AccountSwitcher', () => ({default: () => <div>swi
 describe('AccountSettings able whitelabel copy', () => {
   beforeEach(() => {
     state.ableMode = false;
-    state.status = 'disconnected';
+    state.signInPending = false;
+    state.activeAccountId = null;
+    vi.clearAllMocks();
     state.accounts = [];
     state.error = null;
     state.identityExpired = false;
@@ -73,7 +78,7 @@ describe('AccountSettings able whitelabel copy', () => {
     expect(view.container.textContent).not.toContain('account.book.pub');
     expect(view.container.textContent).not.toContain('account.able.online');
 
-    state.status = 'connecting';
+    state.signInPending = true;
     view.rerender(<AccountSettings />);
     expect(screen.getByText('Signing you in…')).toBeTruthy();
   });
@@ -87,5 +92,33 @@ describe('AccountSettings able whitelabel copy', () => {
 
     expect(screen.getByText('Sign-in expired')).toBeTruthy();
     expect(screen.getByText('That sign-in was rejected. Please sign in again.')).toBeTruthy();
+  });
+
+  it('can always leave a sign-in, or open the browser again', () => {
+    state.signInPending = true;
+    render(<AccountSettings />);
+
+    fireEvent.click(screen.getByRole('button', {name: 'Open browser again'}));
+    expect(actions.signIn).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole('button', {name: 'Paste a sign-in code'})).toHaveLength(1);
+  });
+
+  it('asks a refused account to sign in again, without the other notice', () => {
+    state.accounts = [{id: 'other', name: 'Home', needsSignIn: false}, {id: 'work', name: 'Work', needsSignIn: true}];
+    state.activeAccountId = 'work';
+    state.identityExpired = true;
+    const view = render(<AccountSettings />);
+
+    expect(screen.queryByText('Sign-in expired')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in again'}));
+    expect(actions.signIn).toHaveBeenCalledTimes(1);
+
+    // Another account in use has nothing to answer for.
+    state.activeAccountId = 'other';
+    state.identityExpired = false;
+    view.rerender(<AccountSettings />);
+    expect(screen.queryByRole('button', {name: 'Sign in again'})).toBeNull();
   });
 });

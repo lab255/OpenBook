@@ -4,7 +4,7 @@ import {renderHook, act, waitFor, cleanup} from '@testing-library/react';
 import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
 import {AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
-import {PreferencesProvider} from '../PreferencesProvider';
+import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
 import {isAway, watchPerson} from '@/lib/person';
 
@@ -13,6 +13,8 @@ import {isAway, watchPerson} from '@/lib/person';
 //    and dedupe accounts the way it does against the real service. ─────────────
 const PERSONAS: Record<string, {iss: string; sub: string; name: string; email: string}> = {
   'tok-work': {iss: 'https://account.book.pub', sub: 'work', name: 'Work User', email: 'work@corp.example'},
+  // The same person's key after signing in again.
+  'tok-work-new': {iss: 'https://account.book.pub', sub: 'work', name: 'Work User', email: 'work@corp.example'},
   'tok-personal': {iss: 'https://account.book.pub', sub: 'personal', name: 'Home', email: 'me@home.example'},
 };
 const subjectOf = (tok: string): string => `${PERSONAS[tok].iss}#${PERSONAS[tok].sub}`;
@@ -38,6 +40,10 @@ let settingsPuts: Array<{token: string; settings: Record<string, unknown>}> = []
 //    `workspaces` key, or the new `libraries` key, and assert the client dual-reads.
 const serverBlobs = new Map<string, {settings: Record<string, unknown>; updatedAt: string}>();
 const failSettingsGet = new Set<string>();
+//  • holdSettings — tokens whose next settings answer waits, to make it a late one.
+const holdSettings = new Map<string, Promise<void>>();
+//  • refuseSettings — tokens the account service no longer accepts (401).
+const refuseSettings = new Set<string>();
 let rejectAudMints = false;
 const failIdentityMint = new Set<string>();
 //  • revokeIdentityMint — tokens whose identity mint 401s (the device token was
@@ -107,6 +113,10 @@ function installFetchStub(): void {
         return jsonResponse(200, {identity: fakeJws(tok), expiresAt: new Date(Date.now() + 3600_000).toISOString()});
       }
       if (url.includes('/api/settings')) {
+        const held = holdSettings.get(tok);
+        holdSettings.delete(tok);
+        await held;
+        if (refuseSettings.has(tok)) return jsonResponse(401, {});
         if (init?.method === 'PUT') {
           let settings: Record<string, unknown> = {};
           try {
@@ -167,6 +177,8 @@ beforeEach(() => {
   settingsPuts = [];
   serverBlobs.clear();
   failSettingsGet.clear();
+  holdSettings.clear();
+  refuseSettings.clear();
   rejectAudMints = false;
   failIdentityMint.clear();
   revokeIdentityMint.clear();
@@ -307,7 +319,8 @@ describe('AccountProvider — multi-account (OB-194)', () => {
 
     act(() => result.current.syncNow());
 
-    await waitFor(() => expect(result.current.identityExpired).toBe(true));
+    // First it waits for a key that another window may be fetching.
+    await waitFor(() => expect(result.current.identityExpired).toBe(true), {timeout: 5_000});
     expect(result.current.error).toBe('That sign-in was rejected. Please sign in again.');
   });
 
@@ -590,6 +603,435 @@ describe('AccountProvider — multi-account (OB-194)', () => {
   });
 });
 
+describe('AccountProvider — an account whose sign-in is refused', () => {
+  /** Two accounts, the second one active, whose sign-in the service then refuses. */
+  async function refusedBesideAnother(): Promise<{result: Hook; refused: string; other: string}> {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-personal');
+    const other = result.current.activeAccountId!;
+    await addAccount(result, 'tok-work');
+    const refused = result.current.activeAccountId!;
+    refuseSettings.add('tok-work');
+    act(() => result.current.syncNow());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    return {result, refused, other};
+  }
+
+  it('stays the active account, asks for a new sign-in, and acts as nobody else', async () => {
+    const {result, refused, other} = await refusedBesideAnother();
+    expect(result.current.activeAccountId).toBe(refused);
+    expect(result.current.accounts.map((a) => [a.id, a.needsSignIn])).toEqual([[other, false], [refused, true]]);
+    expect(result.current.connected).toBe(false);
+    expect(result.current.token).toBeNull();
+    expect(result.current.identityExpired).toBe(true);
+    expect(getIdentityCredential().jws).toBeUndefined();
+    // Nothing went out as the other account.
+    expect(readIndex().map((row) => row.id).sort()).toEqual([other, refused].sort());
+  });
+
+  it('is still there, still refused, after a restart', async () => {
+    const {refused} = await refusedBesideAnother();
+    cleanup();
+    const {result} = renderAccount();
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.activeAccountId).toBe(refused);
+    expect(result.current.accounts.find((a) => a.id === refused)?.needsSignIn).toBe(true);
+    expect(getIdentityCredential().jws).toBeUndefined();
+  });
+
+  it('comes back to the same place after signing in again', async () => {
+    const {result, refused} = await refusedBesideAnother();
+    refuseSettings.clear();
+    await addAccount(result, 'tok-work');
+    expect(result.current.activeAccountId).toBe(refused);
+    expect(result.current.accounts).toHaveLength(2);
+    expect(result.current.accounts.every((a) => !a.needsSignIn)).toBe(true);
+    expect(result.current.identityExpired).toBe(false);
+  });
+
+  it('keeps its mark when you switch to another account', async () => {
+    const {result, refused, other} = await refusedBesideAnother();
+    act(() => result.current.setActiveAccount(other));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    expect(result.current.identityExpired).toBe(false);
+    expect(result.current.accounts.find((a) => a.id === refused)).toMatchObject({needsSignIn: true, status: 'error'});
+  });
+
+  it('keeps comments you have not sent', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const draft = `openbook.commentDraft.${result.current.activeAccountId!}.local.p.b`;
+    localStorage.setItem(draft, '[{"t":"private"}]');
+    refuseSettings.add('tok-work');
+    act(() => result.current.syncNow());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(localStorage.getItem(draft)).not.toBeNull();
+  });
+
+  it('asks for a sign-in when the stored key is missing, instead of moving to another account', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-personal');
+    const lost = result.current.activeAccountId!;
+    await addAccount(result, 'tok-work');
+    cleanup();
+    localStorage.removeItem(tokenKey(lost));
+
+    const again = renderAccount();
+    await waitFor(() => expect(again.result.current.status).toBe('connected'));
+    act(() => again.result.current.setActiveAccount(lost));
+    await waitFor(() => expect(again.result.current.status).toBe('error'));
+    expect(again.result.current.activeAccountId).toBe(lost);
+    expect(again.result.current.accounts).toHaveLength(2);
+    expect(getIdentityCredential().jws).toBeUndefined();
+  });
+
+  it('notices when the service refuses a background save', async () => {
+    const {result} = renderHook(() => ({account: useAccount(), preferences: usePreferences()}), {wrapper: makeWrapper()});
+    act(() => result.current.account.submitCode('tok-work'));
+    await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    const id = result.current.account.activeAccountId;
+    refuseSettings.add('tok-work');
+    act(() => result.current.preferences.update({profile: {name: 'New name'}}));
+    await waitFor(() => expect(result.current.account.accounts[0].needsSignIn).toBe(true), {timeout: 4000});
+    expect(result.current.account.activeAccountId).toBe(id);
+    expect(result.current.account.token).toBeNull();
+  });
+
+  it('leaves the account in use alone when a second sign-in is refused', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const jws = getIdentityCredential().jws;
+    act(() => result.current.submitCode('tok-unknown'));
+    await waitFor(() => expect(result.current.error).toBe('That sign-in was rejected. Please try again.'));
+    expect(result.current.status).toBe('connected');
+    expect(result.current.connected).toBe(true);
+    expect(result.current.accounts).toHaveLength(1);
+    expect(getIdentityCredential().jws).toBe(jws);
+  });
+
+  it('leaves an able account in use alone when a second sign-in is refused', async () => {
+    const {result} = renderAccount();
+    act(() => result.current.submitCode(fakeJws('tok-work')));
+    await waitFor(() => expect(result.current.connected).toBe(true));
+    act(() => result.current.submitCode('tok-unknown'));
+    await waitFor(() => expect(result.current.error).toBe('That sign-in was rejected. Please try again.'));
+    expect(result.current.connected).toBe(true);
+    expect(getIdentityCredential().jws).toBeTruthy();
+  });
+});
+
+describe('AccountProvider — only the key in use can refuse an account', () => {
+  /** Two windows with the same account; the first signs in again and the service then
+   *  drops the key the second one still has. */
+  async function signedInAgainElsewhere(): Promise<{second: Hook; id: string}> {
+    const first = renderAccount().result;
+    await addAccount(first, 'tok-work');
+    const second = renderAccount().result;
+    await waitFor(() => expect(second.current.status).toBe('connected'));
+    await addAccount(first, 'tok-work-new');
+    refuseSettings.add('tok-work');
+    return {second, id: first.current.activeAccountId!};
+  }
+
+  it('takes over the new key when another window has signed in again', async () => {
+    const {second, id} = await signedInAgainElsewhere();
+    act(() => second.current.syncNow());
+    await waitFor(() => expect(second.current.token).toBe('tok-work-new'));
+    await waitFor(() => expect(second.current.status).toBe('connected'));
+    expect(second.current.accounts.map((a) => [a.id, a.needsSignIn])).toEqual([[id, false]]);
+    expect(second.current.identityExpired).toBe(false);
+  });
+
+  it('refuses once the new key is rejected too', async () => {
+    const {second} = await signedInAgainElsewhere();
+    refuseSettings.add('tok-work-new');
+    act(() => second.current.syncNow());
+    await waitFor(() => expect(second.current.accounts[0].needsSignIn).toBe(true));
+    expect(second.current.token).toBeNull();
+  });
+
+  it('takes over an able key that another window is renewing at the same moment', async () => {
+    const {result} = renderAccount();
+    act(() => result.current.submitCode(fakeJws('tok-work', {expiresInMs: 10_000, marker: 'old'})));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    rejectAbleRefresh = true; // the key has been used by the other window
+    act(() => result.current.syncNow());
+    await waitFor(() => expect(ableRefreshRequests).toHaveLength(1));
+    const renewed = fakeJws('tok-work', {marker: 'renewed elsewhere'});
+    localStorage.setItem(tokenKey(result.current.activeAccountId!), renewed);
+    await waitFor(() => expect(getIdentityCredential().jws).toBe(renewed), {timeout: 5_000});
+    expect(result.current.status).toBe('connected');
+    expect(result.current.accounts[0].needsSignIn).toBe(false);
+  });
+
+  it('ignores a late refusal of the old key after a new sign-in', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    let answer = (): void => undefined;
+    holdSettings.set('tok-work', new Promise((resolve) => { answer = resolve; }));
+    refuseSettings.add('tok-work');
+    act(() => result.current.syncNow());
+    await addAccount(result, 'tok-work-new');
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(result.current.token).toBe('tok-work-new');
+    expect(result.current.status).toBe('connected');
+    expect(result.current.accounts.map((a) => a.needsSignIn)).toEqual([false]);
+  });
+});
+
+describe('AccountProvider — signing in again', () => {
+  it('never lists the account twice when the service can\'t say who it is', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const id = result.current.activeAccountId;
+    refuseSettings.add('tok-work');
+    act(() => result.current.syncNow());
+    await waitFor(() => expect(result.current.accounts[0].needsSignIn).toBe(true));
+
+    failIdentityMint.add('tok-work-new');
+    act(() => result.current.submitCode('tok-work-new'));
+    await waitFor(() => expect(result.current.error).toBe('Could not reach account.book.pub. Check your connection.'));
+    expect(result.current.status).toBe('error');
+    expect(result.current.accounts.map((a) => [a.id, a.needsSignIn])).toEqual([[id, true]]);
+    expect(readIndex()).toHaveLength(1);
+
+    failIdentityMint.clear();
+    await addAccount(result, 'tok-work-new');
+    expect(result.current.accounts.map((a) => [a.id, a.needsSignIn])).toEqual([[id, false]]);
+  });
+
+  it('leaves the account in use alone when the service can\'t say who a second one is', async () => {
+    const {result} = renderAccount();
+    await addAccount(result, 'tok-work');
+    const jws = getIdentityCredential().jws;
+    failIdentityMint.add('tok-personal');
+    act(() => result.current.submitCode('tok-personal'));
+    await waitFor(() => expect(result.current.error).toBe('Could not reach account.book.pub. Check your connection.'));
+    expect(result.current.status).toBe('connected');
+    expect(result.current.token).toBe('tok-work');
+    expect(result.current.accounts).toHaveLength(1);
+    expect(getIdentityCredential().jws).toBe(jws);
+  });
+
+  it('says that a refused able account can\'t be reached after a restart, and keeps trying', async () => {
+    const id = 'bridge';
+    localStorage.setItem('openbook.accounts', JSON.stringify([{
+      id, name: 'Work User', email: 'work@corp.example', subject: subjectOf('tok-work'), accountUrl: PERSONAS['tok-work'].iss,
+      connectedAt: 1, lastServerUpdatedAt: null, identityOnly: true, needsSignIn: true,
+    }]));
+    localStorage.setItem('openbook.accounts.active', id);
+    localStorage.setItem(tokenKey(id), fakeJws('tok-work'));
+    failAbleRefresh = true;
+    const {result} = renderAccount();
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    expect(result.current.error).toBe('This account can’t be reached right now. OpenBook will keep trying.');
+    expect(result.current.accounts[0].needsSignIn).toBe(true);
+    expect(getIdentityCredential().jws).toBeUndefined();
+  });
+
+  describe('libraries added while the account was refused', () => {
+    const SHARED = {id: 'shared', icon: '📚', name: 'Shared', serverUrl: 'https://shared.example'};
+    const names = (list: Array<{name: string}>): string[] => list.map((lib) => lib.name);
+    const both = () => renderHook(() => ({account: useAccount(), library: useLibrary()}), {wrapper: makeWrapper()});
+    type Both = ReturnType<typeof both>['result'];
+    const signInAs = async (result: Both, tok: string): Promise<void> => {
+      act(() => result.current.account.submitCode(tok));
+      await waitFor(() => expect(result.current.account.token).toBe(tok));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    };
+    const add = (result: Both, name: string): void =>
+      act(() => void result.current.library.addLibrary({name, icon: '🆕', serverUrl: `https://${name.toLowerCase()}.example`}));
+    const refuse = async (result: Both): Promise<void> => {
+      refuseSettings.add('tok-work');
+      act(() => result.current.account.syncNow());
+      await waitFor(() => expect(result.current.account.accounts.some((a) => a.needsSignIn)).toBe(true));
+    };
+    beforeEach(() => {
+      for (const tok of ['tok-work', 'tok-work-new']) {
+        serverBlobs.set(tok, {settings: {libraries: [SHARED]}, updatedAt: new Date().toISOString()});
+      }
+    });
+
+    it('are still here after signing in again, also after a restart, and reach the account', async () => {
+      const {result} = both();
+      await signInAs(result, 'tok-work');
+      await refuse(result);
+      add(result, 'Added');
+      cleanup();
+      const {result: again} = both();
+      await waitFor(() => expect(again.current.account.status).toBe('error'));
+      await signInAs(again, 'tok-work-new');
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Added']);
+      expect(names(putsFor('tok-work-new').slice(-1)[0].settings.libraries as Array<{name: string}>)).toContain('Added');
+      expect(localStorage.getItem('openbook.accounts')).not.toContain('sentLibraryIds');
+    });
+
+    it('include the one whose save was the first to be refused', async () => {
+      const {result} = both();
+      await signInAs(result, 'tok-work');
+      refuseSettings.add('tok-work');
+      add(result, 'Added');
+      await waitFor(() => expect(result.current.account.accounts[0].needsSignIn).toBe(true), {timeout: 4_000});
+      await signInAs(result, 'tok-work-new');
+      expect(names(result.current.library.libraries)).toContain('Added');
+    });
+
+    it('follow their own account when another one is used in between', async () => {
+      serverBlobs.set('tok-personal', {settings: {libraries: [{...SHARED, id: 'home', name: 'Home', serverUrl: 'https://home.example'}]}, updatedAt: new Date().toISOString()});
+      const {result} = both();
+      await signInAs(result, 'tok-personal');
+      const other = result.current.account.activeAccountId!;
+      await signInAs(result, 'tok-work');
+      const work = result.current.account.activeAccountId!;
+      await refuse(result);
+      add(result, 'Added');
+      act(() => result.current.account.setActiveAccount(other));
+      await waitFor(() => expect(result.current.account.token).toBe('tok-personal'));
+      await waitFor(() => expect(result.current.account.status).toBe('connected'));
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Home']);
+      act(() => result.current.account.setActiveAccount(work));
+      await waitFor(() => expect(result.current.account.status).toBe('error'));
+      await signInAs(result, 'tok-work-new');
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Shared', 'Added']);
+      expect(putsFor('tok-personal').every((put) => !JSON.stringify(put).includes('Added'))).toBe(true);
+    });
+
+    it('stay with an account that never named itself, not with whoever signs in next', async () => {
+      failIdentityMint.add('tok-work'); // so the entry has no name
+      const {result} = both();
+      await signInAs(result, 'tok-work');
+      const unnamed = result.current.account.activeAccountId!;
+      await refuse(result);
+      add(result, 'Added');
+      await signInAs(result, 'tok-personal');
+      expect(result.current.account.accounts.map((a) => [a.id === unnamed, a.needsSignIn, a.email]))
+        .toEqual([[true, true, null], [false, false, 'me@home.example']]);
+      expect(JSON.stringify(putsFor('tok-personal'))).not.toContain('Added');
+      const row = (JSON.parse(localStorage.getItem('openbook.accounts') ?? '[]') as Array<{id: string; unsentLibraries?: Array<{name: string}>}>)
+        .find((candidate) => candidate.id === unnamed);
+      expect(names(row?.unsentLibraries ?? [])).toEqual(['Added']);
+    });
+
+    it('survive a switch to an account whose key is missing', async () => {
+      const {result} = both();
+      await signInAs(result, 'tok-personal');
+      const other = result.current.account.activeAccountId!;
+      await signInAs(result, 'tok-work');
+      cleanup();
+      localStorage.removeItem(tokenKey(other));
+      const {result: again} = both();
+      await waitFor(() => expect(again.current.account.status).toBe('connected'));
+      await refuse(again);
+      add(again, 'Added');
+      act(() => again.current.account.setActiveAccount(other));
+      await waitFor(() => expect(again.current.account.activeAccountId).toBe(other));
+      await signInAs(again, 'tok-work-new');
+      expect(names(again.current.library.libraries)).toEqual(['My Library', 'Shared', 'Added']);
+    });
+
+    it('do not bring back a library that was removed on another device', async () => {
+      const {result} = both();
+      await signInAs(result, 'tok-work');
+      await refuse(result);
+      serverBlobs.set('tok-work-new', {settings: {libraries: [{...SHARED, id: 'n', name: 'Newer', serverUrl: 'https://newer.example'}]}, updatedAt: new Date().toISOString()});
+      await signInAs(result, 'tok-work-new');
+      expect(names(result.current.library.libraries)).toEqual(['My Library', 'Newer']);
+    });
+  });
+});
+
+describe('AccountProvider — waiting for a sign-in', () => {
+  const opened = (): {platform: PlatformCapabilities; urls: string[]; answer: (token: string, state: string) => void} => {
+    const urls: string[] = [];
+    let callback: ((answer: {token: string; state: string}) => void) | undefined;
+    return {
+      urls,
+      answer: (token, state) => callback?.({token, state}),
+      platform: {account: {
+        redirectUri: 'openbook://auth-callback',
+        openSignIn: (url: string) => { urls.push(url); },
+        onCallback: (cb: (answer: {token: string; state: string}) => void) => { callback = cb; return () => { callback = undefined; }; },
+      }} as unknown as PlatformCapabilities,
+    };
+  };
+  const stateOf = (url: string): string => new URL(url).searchParams.get('state')!;
+
+  it('leaves the account in use as it is, and can be cancelled', async () => {
+    const {platform, urls, answer} = opened();
+    const {result} = renderAccount(platform);
+    await addAccount(result, 'tok-work');
+    act(() => result.current.addAccount());
+    await waitFor(() => expect(urls).toHaveLength(1));
+    expect(result.current.signInPending).toBe(true);
+    expect(result.current.status).toBe('connected');
+    expect(result.current.connected).toBe(true);
+
+    act(() => result.current.cancel());
+    expect(result.current.signInPending).toBe(false);
+    expect(result.current.status).toBe('connected');
+    // An answer that arrives afterwards is not used.
+    act(() => answer('tok-personal', stateOf(urls[0])));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(result.current.accounts).toHaveLength(1);
+  });
+
+  it('stops after ten minutes, says so, and no longer accepts the answer', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const {platform, urls, answer} = opened();
+      const {result} = renderAccount(platform);
+      act(() => result.current.signIn());
+      await waitFor(() => expect(urls).toHaveLength(1));
+      expect(result.current.status).toBe('connecting');
+      act(() => { vi.advanceTimersByTime(9 * 60_000); });
+      expect(result.current.signInPending).toBe(true);
+      act(() => { vi.advanceTimersByTime(61_000); });
+      expect(result.current.signInPending).toBe(false);
+      expect(result.current.status).toBe('disconnected');
+      expect(result.current.error).toMatch(/took too long/);
+      act(() => answer('tok-work', stateOf(urls[0])));
+      expect(result.current.accounts).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not accept an answer after ten minutes even if the computer slept through the limit', async () => {
+    const {platform, urls, answer} = opened();
+    const {result} = renderAccount(platform);
+    act(() => result.current.signIn());
+    await waitFor(() => expect(urls).toHaveLength(1));
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 10 * 60_000 + 1);
+    act(() => answer('tok-work', stateOf(urls[0])));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(result.current.accounts).toHaveLength(0);
+  });
+
+  it('goes back to "sign in again" when a refused account’s new sign-in is cancelled', async () => {
+    const {platform, urls} = opened();
+    const {result} = renderAccount(platform);
+    await addAccount(result, 'tok-work');
+    refuseSettings.add('tok-work');
+    act(() => result.current.syncNow());
+    await waitFor(() => expect(result.current.status).toBe('error'));
+    act(() => result.current.signIn());
+    await waitFor(() => expect(urls).toHaveLength(1));
+    act(() => result.current.cancel());
+    expect(result.current.status).toBe('error');
+    expect(result.current.accounts[0].needsSignIn).toBe(true);
+  });
+
+  it('does not open the browser when cancelled first', async () => {
+    const {platform, urls} = opened();
+    const {result} = renderAccount(platform);
+    act(() => { result.current.signIn(); result.current.cancel(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(urls).toHaveLength(0);
+  });
+});
+
 describe('AccountProvider — identity mint resilience', () => {
   it('an aud-rejected mint retries ONCE unscoped instead of demoting the owner to guest', async () => {
     // A forwarding audience is persisted (the tunnel was enabled at some point)…
@@ -672,7 +1114,8 @@ describe('AccountProvider — identity mint resilience', () => {
 
     revokeIdentityMint.clear();
     stopIdentityMint.add('tok-work');
-    await act(async () => { await result.current.remintIdentity(); });
+    await addAccount(result, 'tok-work');
+    expect(result.current.accounts).toHaveLength(1);
     // Still the same person, so nothing typed is dropped.
     expect(watch.mock.calls).toEqual([[false]]);
     expect(isAway()).toBe(false);
