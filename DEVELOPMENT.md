@@ -58,6 +58,29 @@ is `http://localhost:4319/api/auth/oauth2/callback/able`.
 For local development, keep credentials in the git-ignored `.env.able.local`
 file and load it into the server process; never add that file to a commit.
 
+#### Who confirms email invitations
+
+A page or library shared with an email address opens for the person whose sign-in
+service confirms that address. One service has that role, stored as
+`emailAuthority` in the instance settings. It is `https://account.book.pub` unless
+the owner chooses another trusted issuer. Signing in with able doesn't change it,
+and an able identity carries an email only when the service reports it as confirmed.
+
+Earlier releases set `emailAuthority` to the able issuer at the first able
+sign-in. OpenBook leaves such a server as it is and prints a line at startup. To
+let people who sign in at account.book.pub use their invitations again, start the
+server once with a random value in `OPENBOOK_LOCAL_OWNER_SECRET`, which proves you
+run it, and send that value from the same computer:
+
+```sh
+curl -X PUT http://localhost:4319/api/instance \
+  -H 'content-type: application/json' -H 'x-openbook-client: 1' \
+  -H "x-openbook-local: $OPENBOOK_LOCAL_OWNER_SECRET" \
+  -d '{"emailAuthority": "https://account.book.pub"}'
+```
+
+Invitations sent while able had the role stay tied to able. Send those again.
+
 ## Further reading
 
 - [Architecture](ARCHITECTURE.md)

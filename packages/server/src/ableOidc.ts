@@ -33,6 +33,29 @@ export const ABLE_OIDC_DISCOVERY_URL =
   'https://account.able.online/api/auth/.well-known/openid-configuration';
 export const ABLE_OIDC_SCOPES = 'openid profile email offline_access';
 
+/** The bridge's own claims. `email_verified` is written only beside an email the
+ * upstream service confirmed, so a renewal can tell whether it may be kept. */
+interface BridgeClaims extends IdentityClaims {
+  email_verified?: true;
+}
+
+/** The email claims to pass on: an address counts only when the service says, with
+ * a literal `true`, that it has been confirmed. */
+function confirmedEmail(payload: JWTPayload): Pick<BridgeClaims, 'email' | 'email_verified'> {
+  return typeof payload.email === 'string' && payload.email_verified === true
+    ? {email: payload.email, email_verified: true}
+    : {};
+}
+
+/** Startup note for a server where able, not the account service, confirms email
+ * invitations. Sign-in never changes that setting; only the owner does. */
+export function ableInvitationNotice(emailAuthority: string | undefined, issuer = ABLE_OIDC_ISSUER): string | null {
+  if (!emailAuthority || emailAuthority !== issuer.replace(/\/+$/, '')) return null;
+  return `OpenBook: email invitations in this library are confirmed by ${emailAuthority}. ` +
+    `People who sign in with ${DEFAULT_ACCOUNT_URL} can't use one. ` +
+    'The owner can change this: see "Who confirms email invitations" in DEVELOPMENT.md.';
+}
+
 const STATE_TTL_MS = 10 * 60 * 1000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const ASSERTION_TTL_SEC = 60 * 60;
@@ -353,20 +376,18 @@ export class AbleOidcService {
       ...config.trustedIssuers.filter((entry) => entry.issuer !== this.issuer),
       {issuer: this.issuer, jwks: {keys: [key.publicJwk]}},
     ];
-    const emailAuthority = config.emailAuthority === DEFAULT_ACCOUNT_URL ? this.issuer : config.emailAuthority;
-    if (
-      JSON.stringify(currentBridge?.jwks?.keys ?? []) !== JSON.stringify([key.publicJwk]) ||
-      emailAuthority !== config.emailAuthority
-    ) {
-      await this.store.updateInstanceConfig({trustedIssuers, emailAuthority});
+    // Trust the bridge's key and nothing else. Who confirms email invitations
+    // (`emailAuthority`) is the owner's setting, whichever value it has.
+    if (JSON.stringify(currentBridge?.jwks?.keys ?? []) !== JSON.stringify([key.publicJwk])) {
+      await this.store.updateInstanceConfig({trustedIssuers});
     }
     const now = Math.floor(this.now() / 1000);
     const jti = randomUUID();
-    const claims: IdentityClaims = {
+    const claims: BridgeClaims = {
       iss: this.issuer,
       sub: payload.sub as string,
       ...(typeof payload.name === 'string' ? {name: payload.name} : {}),
-      ...(typeof payload.email === 'string' ? {email: payload.email} : {}),
+      ...confirmedEmail(payload),
       iat: now,
       exp: now + ASSERTION_TTL_SEC,
       jti,
