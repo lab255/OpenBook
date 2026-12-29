@@ -16,7 +16,7 @@ const NOT_SAVED = 'Not saved. On this network the library can only be viewed.';
 /** `viewOnly` as the server reports it; it may also only refuse. */
 function library({says, refuses, children}: {says: boolean; refuses: boolean; children?: React.ReactNode}) {
   const fetchImpl = async (_: string, init: RequestInit = {}) => (init.method ?? 'GET') === 'GET'
-    ? Response.json({guestAccess: 'write', networkViewOnly: says || undefined})
+    ? Response.json({you: {verifiedVia: 'guest'}, ownerSubject: null, guestAccess: 'write', networkViewOnly: says || undefined})
     : refuses ? Response.json({error: 'View only.', code: 'network-view-only'}, {status: 403}) : Response.json({});
   const client = new HttpDataClient('http://mac.local:4319', undefined, {fetchImpl: fetchImpl as never});
   render(<I18nProvider><DataProvider client={client}><NetworkViewBar />{children}</DataProvider></I18nProvider>);

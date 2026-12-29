@@ -1,12 +1,13 @@
 import React from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {appendTextToSnapshot, type DataClient, type PageSnapshot} from '@book.dev/sdk';
+import {appendTextToSnapshot, setIdentityToken, type DataClient, type PageSnapshot} from '@book.dev/sdk';
 import type * as Y from 'yjs';
 import type {ConnectSaverOptions} from '@/blockeditor/saver';
 import {blockText, createDoc, docToJSON, findBlock, decodeSnapshot, encodeSnapshot, type BlockDocSnapshot} from '@/blockeditor/model';
 import {projectBlockPageSnapshot} from '@/blockeditor/saveProjection';
 import {pageSaveStatus, anyPageSavePending} from '@/lib/pageSaveStatus';
+import {personLeft} from '@/lib/person';
 
 const downloadLocal = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/download', async importOriginal => ({...await importOriginal<typeof import('@/lib/download')>(), downloadText:downloadLocal}));
@@ -20,6 +21,7 @@ let saverDebounceMs = 10;
 let beforeSaverBind: ((doc: Y.Doc) => void) | undefined;
 let writable = true;
 let permissionPending = false;
+let accessPending = false;
 let loadedDoc: Y.Doc | null = null;
 let saverOptions: ConnectSaverOptions | null = null;
 let client: DataClient;
@@ -43,7 +45,10 @@ vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => key}),
 }));
 
-vi.mock('@/lib/useCanWrite', () => ({useCanWrite: (options?: {defaultWritable?:boolean}) => permissionPending && options?.defaultWritable === false ? false : writable}));
+vi.mock('@/lib/useCanWrite', () => ({
+  useCanWrite: (options?: {defaultWritable?:boolean}) => permissionPending && options?.defaultWritable === false ? false : writable,
+  useWriteAccess: () => accessPending ? 'waiting' : writable ? 'yes' : 'no',
+}));
 
 vi.mock('@/blockeditor/BlockEditor', async importOriginal => {
   const actual = await importOriginal<typeof import('@/blockeditor/BlockEditor')>();
@@ -174,6 +179,7 @@ beforeEach(() => {
   beforeSaverBind = undefined;
   writable = true;
   permissionPending = false;
+  accessPending = false;
   observeServerSnapshot.mockClear();
   relay = undefined;
   loadedDoc = null;
@@ -993,6 +999,29 @@ it('H2 a late refused writer flight cannot conflict a viewer after replacement a
   }finally{view.unmount();}
 });
 
+it('saves again what was refused while writing wasn’t possible', async () => {
+  realSaver = true;
+  const {PageRevisionConflictError} = await import('@book.dev/sdk');
+  const initial = await snapshotWithParagraph('base');
+  let reject!: (error: unknown) => void;
+  const load = async () => initial;
+  const save = vi.fn(async () => {}).mockImplementationOnce(() => new Promise<void>((_resolve, no) => { reject = no; }));
+  const element = () => <BlockPageDocument pageId="refused-meanwhile" onLoad={load} onSave={save} />;
+  const view = render(element());
+  try {
+    await waitFor(() => expect(loadedDoc).not.toBeNull());
+    act(() => blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(0, 'TYPING '));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    accessPending = true;
+    view.rerender(element());
+    await act(async () => reject(new PageRevisionConflictError({id: 'refused-meanwhile', data: initial} as import('@book.dev/sdk').StoredPage, 'foreign-history')));
+    accessPending = false;
+    view.rerender(element());
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pageSaveStatus('refused-meanwhile')).toBe('saved'));
+  } finally { view.unmount(); }
+});
+
 it('H2 replacement during async projection cancels the superseded PUT',async()=>{
   realSaver=true;
   const initial=await snapshotWithParagraph('base'),replacement=await snapshotWithParagraph('replacement');
@@ -1464,7 +1493,7 @@ it.each(['binary','legacy','image'].flatMap(kind=>[false,true].map(pending=>({ki
 });
 
 
-it('KNOWN VIOLATION C5-PERMISSION-REGRANT: mid-mount permission cycle strands typing as saved',async()=>{
+it('C5-PERMISSION-REGRANT: typing is saved once writing is possible again',async()=>{
   realSaver=true;saverDebounceMs=600;
   let durable=await snapshotWithParagraph('base');
   const save=vi.fn(async(data:PageSnapshot)=>{durable=data;});
@@ -1484,9 +1513,9 @@ it('KNOWN VIOLATION C5-PERMISSION-REGRANT: mid-mount permission cycle strands ty
   await act(async()=>{await vi.advanceTimersByTimeAsync(10000);});
   expect(blockText(findBlock(loadedDoc!,'p')!.block)!.toString()).toBe('TYPING base');
   expect(pageSaveStatus('permission-regrant')).toBe('saved');
-  expect(save).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledOnce();
   const reload=decodeSnapshot(durable.blockdoc as BlockDocSnapshot);
-  expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('base');reload.destroy();
+  expect(blockText(findBlock(reload,'p')!.block)!.toString()).toBe('TYPING base');reload.destroy();
   await act(async()=>{view!.unmount();});
 });
 
@@ -1576,6 +1605,43 @@ it('keeps what was typed when the library turns view only, says so, and lets it 
   downloadLocal.mockClear();
   await registeredActions!.conflict!.exportLocal();
   expect(downloadLocal).toHaveBeenCalledWith(expect.stringMatching(/-local-copy\.json$/), expect.stringContaining('base typed'), 'application/json');
+});
+
+it('says nothing about the page while it isn’t known yet whether somebody may write', async () => {
+  realSaver = true; accessPending = true;
+  await renderDocument('waiting', await snapshotWithParagraph('base'), vi.fn(async () => {}));
+  expect(pageSaveStatus('waiting')).toBe('idle');
+  expect(registeredActions?.conflict).toBeUndefined();
+});
+
+it.each([true, false])('keeps what somebody typed who signs out before it is saved, and saves it when they are back (%s)', async (refusedMeanwhile) => {
+  realSaver = true; saverDebounceMs = 100_000;
+  const identity = (sub: string) => `${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
+  const signIn = (jws: string | null) => { setIdentityToken(jws); if (!jws) personLeft(); };
+  signIn(identity('mira'));
+  const save = vi.fn(async () => {}), load = async () => initial;
+  const initial = await snapshotWithParagraph('base');
+  const element = (incoming?: React.ComponentProps<typeof BlockPageDocument>['incoming']) => <BlockPageDocument pageId="signed-out" onLoad={load} onSave={save} incoming={incoming} />;
+  const view = render(element());
+  try {
+    await waitFor(() => expect(loadedDoc).not.toBeNull());
+    act(() => { blockText(findBlock(loadedDoc!, 'p')!.block)!.insert(4, ' typed'); });
+    accessPending = true; signIn(null);
+    view.rerender(element());
+    if (refusedMeanwhile) { accessPending = false; writable = false; view.rerender(element()); }
+    const theirs = {...initial, blockdoc: undefined, editorjs: {blocks: [{type: 'paragraph', data: {text: 'theirs'}}]}};
+    if (refusedMeanwhile) view.rerender(element({version: 2, replace: true, data: theirs}));
+    await act(async () => {});
+    expect(blockText(findBlock(loadedDoc!, 'p')!.block)!.toString()).toBe('base typed');
+    expect(pageSaveStatus('signed-out')).toBe('view only');
+    expect(registeredActions!.conflict).toBeDefined();
+    if (refusedMeanwhile) return;
+    accessPending = false; signIn(identity('mira'));
+    view.rerender(element());
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    await waitFor(() => expect(pageSaveStatus('signed-out')).toBe('saved'));
+    expect(registeredActions!.conflict).toBeUndefined();
+  } finally { view.unmount(); signIn(null); }
 });
 
 it('has nothing to say about a page without unsaved typing when the library turns view only', async () => {

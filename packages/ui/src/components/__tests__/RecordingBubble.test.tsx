@@ -11,22 +11,24 @@ const state = vi.hoisted(() => ({
   go: vi.fn(),
   confirm: vi.fn(async () => true),
   client: {},
+  access: 'yes',
+  present: true,
   setClient: vi.fn(),
   sessions: [] as {pageId: string; blockId: string; chunks: {phase: string}[]; unsaved?: boolean; error?: string; active?: boolean; discard?: ReturnType<typeof vi.fn>; visible: boolean; readOnly: boolean; mode: string; elapsedMs: number; pause: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>}[],
 }));
 vi.mock('@/data', () => ({useData: () => state.client}));
-vi.mock('@/lib/useCanWrite', () => ({useCanWrite: () => true}));
+vi.mock('@/lib/useCanWrite', () => ({useWriteAccess: () => state.access}));
 vi.mock('../appearance/PageCustomiseBody', () => ({usePageThemeStyle: () => undefined}));
 vi.mock('@/blockeditor/PresentBlocks', () => ({PresentBlocks: () => <p>Slide without a meeting</p>}));
 vi.mock('@/providers/ConfirmProvider', () => ({useConfirm: () => state.confirm}));
-vi.mock('@/providers', () => ({useNavigation: () => ({selectPageAtBlock: state.go, pageLabel: () => 'Slides'}), useHud: () => ({hud: {present: {open: true, mode: 'fullscreen', pageId: 'slides'}}, setHud: vi.fn()})}));
+vi.mock('@/providers', () => ({useNavigation: () => ({selectPageAtBlock: state.go, pageLabel: () => 'Slides'}), useHud: () => ({hud: {present: {open: state.present, mode: 'fullscreen', pageId: 'slides'}}, setHud: vi.fn()})}));
 vi.mock('@/blockeditor/meetingSessions', async (original) => ({
   ...await original<typeof import('@/blockeditor/meetingSessions')>(),
   setMeetingSessionClient: state.setClient,
   activeSessions: () => state.sessions,
   meetingSessions: () => state.sessions,
 }));
-afterEach(() => { cleanup(); state.sessions = []; state.go.mockClear(); state.confirm.mockClear(); setLocale('en'); vi.useRealTimers(); });
+afterEach(() => { cleanup(); state.sessions = []; state.access = 'yes'; state.present = true; state.go.mockClear(); state.confirm.mockClear(); setLocale('en'); vi.useRealTimers(); });
 const session = (blockId = 'block') => ({pageId: 'page', blockId, chunks: [], visible: false, readOnly: false, active: true, mode: 'recording', elapsedMs: 2000, pause: vi.fn(), resume: vi.fn(), stop: vi.fn()});
 
 describe('recording bubble', () => {
@@ -66,6 +68,15 @@ describe('recording bubble', () => {
   });
 });
 
+it('goes on recording, and shows that it does, until the library says that nothing can be written', () => {
+  const current = {...session(), setReadOnly: vi.fn()};
+  state.sessions = [current]; state.present = false; state.access = 'waiting';
+  const view = render(<MeetingSessionHost />);
+  expect(current.setReadOnly).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', {name: 'Stop'})).toBeTruthy();
+  state.access = 'no'; view.rerender(<MeetingSessionHost />);
+  expect(current.setReadOnly).toHaveBeenCalledExactlyOnceWith(true);
+});
 
 it('shows detached failed recordings and confirms discard', async () => {
   const current = {...session(), active: false, mode: 'done', unsaved: true, chunks: [{phase: 'uploadFailed'}], error: '403: upload failed', discard: vi.fn()};

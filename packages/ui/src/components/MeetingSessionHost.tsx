@@ -3,7 +3,7 @@ import {useData} from '@/data';
 import {useHud, useNavigation} from '@/providers';
 import {STATUS_DOT_CLASS} from '@/lib/statusStyles';
 import {cn} from '@/lib/utils';
-import {useCanWrite} from '@/lib/useCanWrite';
+import {useWriteAccess} from '@/lib/useCanWrite';
 import {t} from '@/i18n';
 import {activeSessions, meetingSessions, getVersion, meetingTime, setMeetingSessionClient, subscribe} from '@/blockeditor/meetingSessions';
 import {useConfirm} from '@/providers/ConfirmProvider';
@@ -12,7 +12,7 @@ import {Button} from './ui/button';
 /** App lifetime persistence bridge; navigation only detaches the block view. */
 export function MeetingSessionHost() {
   const client = useData();
-  const canWrite = useCanWrite();
+  const access = useWriteAccess();
   const {hud} = useHud();
   useEffect(() => {
     setMeetingSessionClient(client);
@@ -22,9 +22,9 @@ export function MeetingSessionHost() {
     };
   }, [client]);
   useEffect(() => {
-    if (!canWrite) activeSessions().forEach((session) => session.setReadOnly(true));
-  }, [canWrite]);
-  return hud.present.open ? null : <RecordingBubble canWrite={canWrite} />;
+    if (access === 'no') activeSessions().forEach((session) => session.setReadOnly(true));
+  }, [access]);
+  return hud.present.open ? null : <RecordingBubble canWrite={access !== 'no'} />;
 }
 
 export function RecordingBubble({canWrite, presenting = false}: {canWrite: boolean; presenting?: boolean}) {

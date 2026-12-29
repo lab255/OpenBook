@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect} from 'react';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {renderHook, act, waitFor, cleanup, fireEvent, screen} from '@testing-library/react';
 import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
@@ -9,7 +9,7 @@ import {LibraryProvider, useLibrary} from '../LibraryProvider';
 import {ConfirmProvider} from '../ConfirmProvider';
 import {I18nProvider} from '../I18nProvider';
 import {useSignOut} from '@/components/account/accountPerson';
-import {isAway, watchPerson} from '@/lib/person';
+import {isAway, isSigningIn, watchPerson} from '@/lib/person';
 
 // ── A fake account.book.pub, keyed by device token. Each token resolves to a
 //    distinct identity (issuer#sub + persona email), so the provider can label
@@ -1003,6 +1003,37 @@ describe('AccountProvider — answers that come too late', () => {
   beforeEach(() => {
     serverBlobs.set('tok-work', libraryOf('Work'));
     serverBlobs.set('tok-personal', libraryOf('Personal'));
+  });
+
+  it.each([
+    ['works', () => undefined, 'work'],
+    ['is refused', () => { revokeIdentityMint.add('tok-work'); }, undefined],
+    ['finds the service down', () => { failIdentityMint.add('tok-work'); }, undefined],
+    ['has no key left', () => { localStorage.removeItem(tokenKey(localStorage.getItem('openbook.accounts.active')!)); }, undefined],
+  ])('says from the start that the stored account is being signed in, until that %s', async (_end, prepare, sub) => {
+    const first = both();
+    await signInAs(first.result, 'tok-work');
+    first.unmount();
+    setIdentityToken(null);
+    prepare();
+    const mint = hold(holdIdentity, 'tok-work');
+    let asked = false; // by what is below the provider, before the provider's own effects
+    const {result} = renderHook(() => {
+      const account = useAccount();
+      useEffect(() => { asked = isSigningIn(); }, []);
+      return account;
+    }, {wrapper: makeWrapper()});
+    expect(asked).toBe(true);
+    await mint();
+    await waitFor(() => expect(result.current.status).not.toBe('syncing'));
+    await waitFor(() => expect(isSigningIn()).toBe(false));
+    expect(identity()).toBe(sub);
+  });
+
+  it('expects nobody where there is no account', async () => {
+    both();
+    await act(async () => undefined);
+    expect(isSigningIn()).toBe(false);
   });
 
   it.each([['settings', holdSettings], ['identity', holdIdentity]] as const)(

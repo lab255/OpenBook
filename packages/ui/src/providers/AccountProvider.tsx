@@ -16,7 +16,7 @@ import {t} from '@/i18n';
 import {answerWithin} from '@/lib/answerWithin';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
-import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
+import {identityUnavailable, opensSignedIn, personLeft, signingOut, signInStarts, trackPerson} from '@/lib/person';
 
 /**
  * Signs the app in to account.book.pub via the deep-link flow and keeps the
@@ -708,6 +708,17 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // depth counter (not a boolean) stays correct across the activate ⇄ forget
   // recursion. A ref (not state) so toggling it triggers no extra render.
   const activatingDepth = useRef(0);
+  useState(() => { // once, before anything below asks the library what this person may do
+    if (!__OB_SAFE_EXPORT_VIEWER__ && (readIndex().length > 0 || readLegacy())) opensSignedIn();
+  });
+  const beginActivating = useCallback((): (() => void) => {
+    activatingDepth.current += 1;
+    const ready = __OB_SAFE_EXPORT_VIEWER__ ? undefined : signInStarts();
+    return () => {
+      activatingDepth.current = Math.max(0, activatingDepth.current - 1);
+      ready?.();
+    };
+  }, []);
   // The key of a new sign-in whose settings are here already, until its account is
   // stored and in use. Meanwhile an answer to the account before it is late.
   const arriving = useRef<string | null>(null);
@@ -1342,7 +1353,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const activate = useCallback(
     async (id: string, tok: string): Promise<void> => {
       if (arriving.current) return; // a new sign-in is about to take over
-      activatingDepth.current += 1;
+      const activated = beginActivating();
       setStatus('syncing');
       setError(null);
       const unsent = unsentLibraries(id);
@@ -1394,7 +1405,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           setError(t('account.error.unreachable'));
         }
       } finally {
-        activatingDepth.current = Math.max(0, activatingDepth.current - 1);
+        activated();
       }
     },
     [commitActiveId, reconcileSettings, patchRow, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity, inUse],
@@ -1409,7 +1420,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
    */
   const addFromToken = useCallback(
     async (tok: string): Promise<{ok: boolean; name: string | null}> => {
-      activatingDepth.current += 1;
+      const activated = beginActivating();
       // Seed the server blob from local state ONLY when this is the very first
       // account ever connected (nothing in the index at connect time). A later
       // sign-in must not push the current — previously active — account's blob.
@@ -1527,7 +1538,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         return {ok: false, name: null};
       } finally {
         if (arriving.current === tok) arriving.current = null;
-        activatingDepth.current = Math.max(0, activatingDepth.current - 1);
+        activated();
       }
     },
     [client, reconcileSettings, storeKey, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
@@ -1606,6 +1617,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   // ── Reconcile on app open: migrate any legacy account, then activate the stored
   //    active account (loading its token from the secret store). Once, on mount. ─
   useEffect(() => {
+    const ready = __OB_SAFE_EXPORT_VIEWER__ ? undefined : signInStarts();
     void (async () => {
       let rows = readIndexAtStart();
       if (rows.length < readIndex().length) writeIndex(rows);
@@ -1668,7 +1680,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       if (activeIdRef.current !== target.id) return;
       if (tok) await activateRef.current(target.id, tok);
       else refuse(target.id);
-    })();
+    })().finally(ready);
     // Run once on mount; everything it touches is reached through stable refs.
   }, []);
 
