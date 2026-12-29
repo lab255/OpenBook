@@ -1140,17 +1140,20 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // timer) up front — before activating any fallback — so the removed account's
       // verified identity never lingers for a round-trip, and never survives a
       // fallback whose own activation fails to mint a replacement (OB-194, Sasha).
-      const wasActive = activeIdRef.current === id;
-      leavingRef.current.add(id);
-      try {
-        if (wasActive && !arriving.current) {
+      const dropIdentity = (): void => {
+        if (activeIdRef.current !== id) return;
+        if (!arriving.current) {
           clearIdentity();
-        } else if (wasActive && identityOf.current !== arriving.current) {
+        } else if (identityOf.current !== arriving.current) {
           // A new sign-in is about to take over but has no identity yet. Only this
           // account's goes; the timer may already be the new one's.
           setIdentityToken(null);
           identityExpiryRef.current = null;
         }
+      };
+      leavingRef.current.add(id);
+      try {
+        dropIdentity();
         const row = indexRef.current.find((candidate) => candidate.id === id);
         const cached = tokensRef.current.get(id);
         tokensRef.current.delete(id); // from here on no answer to it counts
@@ -1177,8 +1180,9 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       } finally {
         leavingRef.current.delete(id); // whatever happened, or its address would stay off
       }
-      // A dormant account, or another one came into use meanwhile: that one stays.
-      if (!wasActive || activeIdRef.current !== id || arriving.current) return;
+      dropIdentity(); // it may have come into use, or been used, during the waits
+      // It isn't the one in use, or another one is about to be: that one stays.
+      if (activeIdRef.current !== id || arriving.current) return;
       // The first one that can be used. One whose key is gone waits for a new sign-in.
       let rest = indexRef.current;
       for (let next = accountAfter(rest, id); next; next = accountAfter(rest, id)) {
@@ -1192,7 +1196,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         if (tok !== undefined) refuse(candidate); // a locked keychain doesn't say that it's gone
         rest = rest.filter((r) => r.id !== candidate);
       }
-      // Nothing left to fall back to (identity already cleared above).
+      // Nothing left to fall back to.
+      dropIdentity();
       lastSyncedBlob.current = null;
       setToken(null);
       setIdentityOnly(false);
