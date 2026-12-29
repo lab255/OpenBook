@@ -782,6 +782,25 @@ describe('AccountProvider — only the key in use can refuse an account', () => 
   });
 });
 
+describe('AccountProvider — the person behind an account', () => {
+  it('keeps the name beside the address, also after a restart, and drops one that only repeats it', async () => {
+    const first = renderAccount();
+    await addAccount(first.result, 'tok-work');
+    expect(first.result.current.accounts[0]).toMatchObject({personName: PERSONAS['tok-work'].name, email: PERSONAS['tok-work'].email});
+    first.unmount();
+    expect(readIndex()[0]).toMatchObject({personName: PERSONAS['tok-work'].name});
+
+    const {name} = PERSONAS['tok-work'];
+    PERSONAS['tok-work'].name = PERSONAS['tok-work'].email;
+    try {
+      const again = renderAccount();
+      await waitFor(() => expect(again.result.current.accounts[0].personName).toBeNull());
+    } finally {
+      PERSONAS['tok-work'].name = name;
+    }
+  });
+});
+
 describe('AccountProvider — signing in again', () => {
   it('never lists the account twice when the service can\'t say who it is', async () => {
     const {result} = renderAccount();
@@ -793,7 +812,7 @@ describe('AccountProvider — signing in again', () => {
 
     failIdentityMint.add('tok-work-new');
     act(() => result.current.submitCode('tok-work-new'));
-    await waitFor(() => expect(result.current.error).toBe('Could not reach account.book.pub. Check your connection.'));
+    await waitFor(() => expect(result.current.error).toBe('Can’t reach your OpenBook account. Check your connection.'));
     expect(result.current.status).toBe('error');
     expect(result.current.accounts.map((a) => [a.id, a.needsSignIn])).toEqual([[id, true]]);
     expect(readIndex()).toHaveLength(1);
@@ -809,7 +828,7 @@ describe('AccountProvider — signing in again', () => {
     const jws = getIdentityCredential().jws;
     failIdentityMint.add('tok-personal');
     act(() => result.current.submitCode('tok-personal'));
-    await waitFor(() => expect(result.current.error).toBe('Could not reach account.book.pub. Check your connection.'));
+    await waitFor(() => expect(result.current.error).toBe('Can’t reach your OpenBook account. Check your connection.'));
     expect(result.current.status).toBe('connected');
     expect(result.current.token).toBe('tok-work');
     expect(result.current.accounts).toHaveLength(1);

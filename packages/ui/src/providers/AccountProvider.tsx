@@ -63,6 +63,8 @@ export interface ConnectedAccount {
   name: string;
   /** The active-persona email (lowercased) when the identity JWS asserts one. */
   email: string | null;
+  /** The person's own name, when their identity gives one. */
+  personName: string | null;
   /** The account service base URL this account signed in to. */
   accountUrl: string;
   /** Connection status. The ACTIVE account tracks the live status; the others are
@@ -216,6 +218,8 @@ interface StoredIndexRow {
   id: string;
   name: string;
   email: string | null;
+  /** See {@link ConnectedAccount.personName}. Missing on entries of older versions. */
+  personName?: string | null;
   /** `iss#sub` from the identity JWS, when asserted — dedupes re-sign-in of the
    *  same account into the same slot. Null when the issuer issues no identity. */
   subject: string | null;
@@ -328,6 +332,18 @@ function deviceId(): string {
 
 /** A fresh local id for a new account slot. */
 const newAccountId = (): string => rand().slice(0, 12);
+
+/** The name an identity gives a person, unless it is only their address again. */
+function givenName(persona: Persona | null): string | null {
+  const name = persona?.name?.trim();
+  return name && name.toLowerCase() !== persona?.email ? name : null;
+}
+
+/** Which account OpenBook uses once `id` is signed out. */
+export function accountAfter<T extends {id: string; needsSignIn?: boolean}>(accounts: T[], id: string): T | undefined {
+  const remaining = accounts.filter((account) => account.id !== id);
+  return remaining.find((account) => !account.needsSignIn) ?? remaining[0];
+}
 
 /** A readable fallback label for an account (its service host, e.g. `account.book.pub`). */
 function accountHostLabel(url: string): string {
@@ -972,6 +988,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         tokensRef.current.set(id, body.identity);
         patchRow(id, {
           email: renewed.persona.email,
+          personName: givenName(renewed.persona),
           subject: renewed.persona.subject,
           name: renewed.persona.email ?? renewed.persona.name ?? row.name,
           needsSignIn: false,
@@ -1080,7 +1097,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       const remaining = indexRef.current.filter((r) => r.id !== id);
       commitIndex(remaining);
       if (!wasActive) return; // a dormant account — active is untouched
-      const next = remaining.find((candidate) => !candidate.needsSignIn) ?? remaining[0];
+      const next = accountAfter(remaining, id);
       if (next) {
         const tok = tokensRef.current.get(next.id) ?? (await secretStoreRef.current.get(next.id));
         if (tok) {
@@ -1144,6 +1161,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           const current = indexRef.current.find((r) => r.id === id);
           patchRow(id, {
             email: persona.email,
+            personName: givenName(persona),
             subject: persona.subject,
             name: persona.email ?? persona.name ?? current?.name ?? accountHostLabel(accountUrlDefault),
           });
@@ -1187,6 +1205,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
             id,
             name: bridged.persona.email ?? bridged.persona.name ?? existing?.name ?? 'Account',
             email: bridged.persona.email,
+            personName: givenName(bridged.persona),
             subject: bridged.persona.subject,
             accountUrl: bridged.issuer,
             connectedAt: Date.now(),
@@ -1244,6 +1263,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           id,
           name: persona?.email ?? persona?.name ?? existing?.name ?? accountHostLabel(accountUrlDefault),
           email: persona?.email ?? null,
+          personName: givenName(persona),
           subject: persona?.subject ?? existing?.subject ?? null,
           accountUrl: accountUrlDefault,
           connectedAt: Date.now(),
@@ -1570,6 +1590,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         id: r.id,
         name: r.name,
         email: r.email,
+        personName: r.personName ?? null,
         accountUrl: r.accountUrl,
         status: r.id === activeAccountId ? status : r.needsSignIn ? 'error' : 'connected',
         needsSignIn: r.needsSignIn === true,

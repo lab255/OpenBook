@@ -4,8 +4,9 @@ import {CheckIcon} from '@radix-ui/react-icons';
 import {Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {SettingsSection} from '@/components/settings/primitives';
-import SignInWaiting from '@/components/settings/SignInWaiting';
-import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
+import {SignInWaiting} from '@/components/account/SignIn';
+import {accountPerson, useSignOut} from '@/components/account/accountPerson';
+import {Monogram} from '@/components/ProfileAvatar';
 import {cn} from '@/lib/utils';
 import {useAccount, useConfirm, usePlatformCapabilities, useTranslation, type AccountStatus, type ConnectedAccount} from '@/providers';
 
@@ -33,20 +34,21 @@ export default function AccountSwitcher() {
     setActiveAccount,
     addAccount,
     removeAccount,
-    signOut,
+    signIn,
     signInPending,
     syncNow,
   } = useAccount();
   const platform = usePlatformCapabilities();
   const confirm = useConfirm();
+  const signOut = useSignOut();
 
   // Removing forgets the account on THIS device only (its token + entry), so it
   // gets the same confirm gate as every other destructive op. The copy names the
   // account and says re-signing-in restores it.
   const handleRemove = async (acc: ConnectedAccount): Promise<void> => {
     const ok = await confirm({
-      title: t('account.switcher.removeConfirmTitle', {name: acc.name}),
-      description: t('account.switcher.removeConfirmBody', {name: acc.name}),
+      title: t('account.switcher.removeConfirmTitle', {name: accountPerson(acc, t).label}),
+      description: t('account.switcher.removeConfirmBody', {name: accountPerson(acc, t).label}),
       confirmText: t('common.remove'),
       cancelText: t('common.cancel'),
       destructive: true,
@@ -70,6 +72,7 @@ export default function AccountSwitcher() {
         <ul className="flex flex-col gap-1.5">
           {accounts.map((acc) => {
             const active = acc.id === activeAccountId;
+            const person = accountPerson(acc, t);
             return (
               <li
                 key={acc.id}
@@ -89,28 +92,31 @@ export default function AccountSwitcher() {
                   }}
                   aria-current={active ? 'true' : undefined}
                   aria-disabled={active ? 'true' : undefined}
-                  aria-label={active ? acc.name : t('account.switcher.switchTo', {name: acc.name})}
+                  aria-label={active ? person.label : t('account.switcher.switchTo', {name: person.label})}
                   className={cn(
                     'flex min-w-0 flex-1 items-center gap-3 text-left outline-hidden',
                     !active && 'cursor-pointer',
                   )}
                 >
-                  <AccountMonogram seed={acc.name} />
+                  <Monogram name={person.name} seed={person.seed} className="h-9 w-9 text-xs" />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium">{acc.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {acc.identityOnly ? t('account.switcher.openBookIdentity') : accountHost(acc.accountUrl)}
-                    </span>
+                    <span className="truncate text-sm font-medium" title={person.name}>{person.name}</span>
+                    {person.detail && <span className="truncate text-xs text-muted-foreground" title={person.detail}>{person.detail}</span>}
                   </span>
-                  <StatusPill active={active} status={acc.needsSignIn ? 'error' : acc.status} />
+                  <StatusPill active={active} status={acc.status} signedOut={acc.needsSignIn} />
                   {active && <CheckIcon className="h-4 w-4 shrink-0 text-brand" />}
                 </button>
                 {/* Only dormant rows get a trash: the active account is forgotten
                     via its "Sign out" below, so a remove here would be redundant. */}
+                {!active && acc.needsSignIn && !signInPending && (
+                  <Button variant="outline" size="sm" aria-label={t('account.person.signInAgain', {account: person.label})} onClick={signIn}>
+                    {t('account.reauth.again')}
+                  </Button>
+                )}
                 {!active && (
                   <button
                     type="button"
-                    aria-label={t('account.switcher.removeAccount', {name: acc.name})}
+                    aria-label={t('account.switcher.removeAccount', {name: person.label})}
                     title={t('common.remove')}
                     onClick={() => void handleRemove(acc)}
                     className="ob-compact flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-hover hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
@@ -157,7 +163,7 @@ export default function AccountSwitcher() {
                 </Button>
               </>
             )}
-            <Button variant="ghost" size="sm" onClick={signOut} className="text-destructive hover:text-destructive">
+            <Button variant="ghost" size="sm" onClick={() => void signOut()}>
               {t('account.signin.signOut')}
             </Button>
           </div>
@@ -180,29 +186,22 @@ export default function AccountSwitcher() {
   );
 }
 
-/** A round monogram for an account, tinted by a hue stable for its label. */
-function AccountMonogram({seed}: {seed: string}) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-        monogramHue(seed),
-      )}
-    >
-      {initialsOf(seed) || '?'}
-    </span>
-  );
-}
-
 /**
  * The right-aligned status chip. The ACTIVE account reflects its live sync
  * status (syncing / needs attention / active); every other account is dormant
  * and reads as "Signed in" — it isn't talking to the server, so it never shows a
  * spinner. One whose sign-in was refused says so either way.
  */
-function StatusPill({active, status}: {active: boolean; status: AccountStatus}) {
+function StatusPill({active, status, signedOut}: {active: boolean; status: AccountStatus; signedOut: boolean}) {
   const {t} = useTranslation();
+  if (signedOut) {
+    return (
+      <span className={cn('flex shrink-0 items-center gap-1.5 text-xs font-medium', STATUS_INK_CLASS.warn)}>
+        <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT_CLASS.warn)} />
+        {t('account.person.signedOut')}
+      </span>
+    );
+  }
   if (!active && status !== 'error') {
     return (
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -225,13 +224,4 @@ function StatusPill({active, status}: {active: boolean; status: AccountStatus}) 
       {label}
     </span>
   );
-}
-
-/** A readable host label for an account's service URL (e.g. `account.book.pub`). */
-function accountHost(url: ConnectedAccount['accountUrl']): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url.replace(/^https?:\/\//, '');
-  }
 }

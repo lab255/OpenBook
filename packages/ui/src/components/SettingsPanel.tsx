@@ -6,7 +6,7 @@ import {
   MagnifyingGlassIcon,
   PersonIcon,
   MixerHorizontalIcon,
-  UpdateIcon,
+  AvatarIcon,
 } from '@radix-ui/react-icons';
 import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
@@ -21,7 +21,6 @@ import AiSettings from '@/components/AiSettings';
 import {loadChoiceControls} from '@/components/ui/choice-controls';
 import ExtensionsSettings from '@/components/ExtensionsSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
-import {ProfileAvatar} from '@/components/ProfileAvatar';
 import CustomisationSettings from '@/components/settings/CustomisationSettings';
 import LibrarySettings from '@/components/settings/LibrarySettings';
 import SharingPublishingSettings from '@/components/settings/SharingPublishingSettings';
@@ -32,7 +31,9 @@ import DiagnosticsSettings from '@/components/settings/DiagnosticsSettings';
 import {useIsSettingsAdmin} from '@/components/settings/adminGate';
 import {cn} from '@/lib/utils';
 import {useMediaQuery} from '@/lib/useMediaQuery';
-import {useHud, useSelfIdentity, useTranslation} from '@/providers';
+import SelfLine from '@/components/account/SelfLine';
+import {PERSON_AVATAR} from '@/components/ui/menu-app-classes';
+import {useHud, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
 import {SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
 import {filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
@@ -43,7 +44,7 @@ const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{classN
   profile: {labelKey: 'settings.tab.profile', icon: PersonIcon},
   appearance: {labelKey: 'settings.tab.appearance', icon: PaintBrushIcon},
   customisation: {labelKey: 'settings.tab.customisation', icon: MixerHorizontalIcon},
-  signin: {labelKey: 'settings.tab.signin', icon: UpdateIcon},
+  signin: {labelKey: 'settings.tab.signin', icon: AvatarIcon},
   sharing: {labelKey: 'settings.tab.sharing', icon: GlobeAltIcon},
   extensions: {labelKey: 'settings.tab.extensions', icon: PuzzlePieceIcon},
   ai: {labelKey: 'settings.tab.ai', icon: CpuChipIcon},
@@ -84,15 +85,13 @@ export interface SettingsPanelProps {
 
 /** A small user chip at the foot of the nav; clicking it opens the Profile tab. */
 function ProfileChip({onClick}: {onClick: () => void}) {
-  const {name, profile} = useSelfIdentity();
   return (
     <button
       type="button"
       onClick={onClick}
       className="flex w-full shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-(--motion-fast) hover:bg-hover"
     >
-      <ProfileAvatar profile={profile} className="h-7 w-7 text-[11px] [&[data-avatar-kind=emoji]]:text-base" />
-      <span className="truncate text-sm font-medium">{name}</span>
+      <SelfLine avatar={PERSON_AVATAR} />
     </button>
   );
 }

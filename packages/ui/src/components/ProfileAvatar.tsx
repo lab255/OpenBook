@@ -1,22 +1,23 @@
 import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
 import React from 'react';
+import {User} from 'lucide-react';
+import {PERSON_FIGURE} from '@/components/ui/menu-app-classes';
 import {cn} from '@/lib/utils';
-import {useTranslation, type ProfilePreferences} from '@/providers';
+import type {ProfilePreferences} from '@/providers';
 
 /**
  * The user's avatar, everywhere it appears: an uploaded image if there is
  * one, else the chosen emoji, else a lettered monogram derived from the
- * name — tinted with a hue that is stable for that name, so "Ada" is always
+ * name, or a plain figure while there is none — tinted with a hue that is stable for that name, so "Ada" is always
  * the same color without anyone picking it.
  */
 
-/** First letters of the first two words, uppercased — "Ada Lovelace" → "AL". */
+/** First letters of the first and last word, uppercased — "Ada Lovelace" → "AL".
+ *  A name in kanji or hanzi reads better as one character. */
 export function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return words
-    .slice(0, 2)
-    .map((w) => [...w][0]!.toUpperCase())
-    .join('');
+  const letters = name.trim().split(/\s+/).filter(Boolean).map((word) => [...word][0]!);
+  if (letters.length < 2 || /\p{Script=Han}/u.test(letters[0])) return (letters[0] ?? '').toUpperCase();
+  return (letters[0] + letters[letters.length - 1]).toUpperCase();
 }
 
 /** Preserve each name's hue slot across data-colour schemes. */
@@ -33,8 +34,9 @@ export const ProfileAvatar: React.FC<{
   profile: ProfilePreferences;
   /** Size + type scale, e.g. "h-6 w-6 text-[10px]". */
   className?: string;
-}> = ({profile, className}) => {
-  const {t} = useTranslation();
+  /** What the initials' colour follows, when the name isn't enough: two accounts can share one. */
+  seed?: string;
+}> = ({profile, className, seed}) => {
   if (profile.avatarImage) {
     return (
       <img
@@ -56,18 +58,22 @@ export const ProfileAvatar: React.FC<{
       </span>
     );
   }
-  const name = profile.displayName.trim() || profile.name.trim() || t('profile.anonymous');
+  return <Monogram name={profile.displayName.trim() || profile.name.trim()} seed={seed} className={className} />;
+};
+
+/** Initials on a colour that stays the same for `seed`, or a plain figure without a name. */
+export function Monogram({name, seed, className}: {name: string; seed?: string; className?: string}) {
   return (
     <span
-      data-avatar-kind="initials"
+      data-avatar-kind={name ? 'initials' : 'none'}
       className={cn(
         'flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none',
-        monogramHue(name),
+        name ? monogramHue(seed || name) : 'bg-muted text-muted-foreground',
         className,
       )}
       aria-hidden
     >
-      {initialsOf(name)}
+      {name ? initialsOf(name) : <User className={PERSON_FIGURE} />}
     </span>
   );
-};
+}

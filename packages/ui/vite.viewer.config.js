@@ -93,6 +93,8 @@ const PINNED_CLASSES = [
   "sm:text-center",
   // Page header
   "sm:flex", "sm:inline",
+  // Avatars
+  "[&[data-avatar-kind=emoji]]:text-sm", "[&[data-avatar-kind=emoji]]:text-base",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",

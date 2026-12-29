@@ -3,7 +3,7 @@ import type {Page} from '@playwright/test';
 
 /**
  * OB-206 — the multi-account switcher (Settings → Account) and the
- * sign-up-to-publish onboarding nudge.
+ * sign-in nudge in the sidebar.
  *
  * The switcher test seeds two already-connected accounts straight into the
  * namespaced localStorage the AccountProvider reads on mount, so it exercises the
@@ -60,7 +60,7 @@ test('account switcher: lists accounts and switches the active one', {tag: ['@sh
 
   await page.goto('/');
   await page.getByRole('button', {name: 'Settings'}).first().click();
-  await page.getByRole('button', {name: 'Account & sync'}).click();
+  await page.getByRole('button', {name: 'Account', exact: true}).click();
 
   // Both personas are listed; the seeded account is the active one.
   // The email also renders in the ProfileMenu + SettingsPanel's ProfileChip, so
@@ -77,17 +77,43 @@ test('account switcher: lists accounts and switches the active one', {tag: ['@sh
   await expect(page.locator('[data-account-id="acct-personal"]')).toHaveAttribute('data-active', 'false');
 });
 
+test('profile menu: switches accounts and names the one it signs out', {tag: ['@sharing']}, async ({page}) => {
+  await stubAccountService(page);
+  await page.addInitScript((accounts) => {
+    if (localStorage.getItem('openbook.accounts')) return;
+    localStorage.setItem('openbook.accounts', JSON.stringify(accounts));
+    localStorage.setItem('openbook.accounts.active', 'acct-personal');
+    localStorage.setItem('openbook.account.token.acct-personal', 'tok-personal');
+    localStorage.setItem('openbook.account.token.acct-work', 'tok-work');
+  }, ACCOUNTS);
+  await page.goto('/');
+
+  const foot = page.locator('[data-profile-menu]');
+  await expect(foot).toContainText('personal@home.example');
+  await foot.click();
+  await expect(page.getByRole('menuitemradio', {name: 'personal@home.example'})).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('menuitemradio', {name: 'work@corp.example'}).click();
+  await expect(foot).toContainText('work@corp.example');
+
+  await foot.click();
+  await page.getByRole('menuitem', {name: 'Sign out work@corp.example'}).click();
+  const dialog = page.getByRole('dialog', {name: 'Sign out work@corp.example?'});
+  await expect(dialog).toContainText('OpenBook then uses personal@home.example.');
+  await dialog.getByRole('button', {name: 'Sign out'}).click();
+  await expect(foot).toContainText('personal@home.example');
+});
+
 test('onboarding nudge: shows when unauthenticated and opens sign-in', {tag: ['@sharing', '@visual']}, async ({page}, testInfo) => {
   await page.goto('/');
 
   const nudge = page.locator('[data-onboarding-nudge]');
   await expect(nudge).toBeVisible();
-  await expect(nudge.getByText('Sync and publish')).toBeVisible();
+  await expect(nudge.getByText('Sync and share')).toBeVisible();
   await takeSnapshot(page, testInfo); // visual: the onboarding nudge
 
   // The CTA lands in Settings → Account, where the real sign-in lives.
-  await nudge.getByRole('button', {name: 'Get started free'}).click();
-  await expect(page.getByRole('button', {name: 'Continue with account.book.pub'})).toBeVisible();
+  await nudge.getByRole('button', {name: 'Sign in'}).click();
+  await expect(page.getByRole('button', {name: 'Continue with GitHub'})).toBeVisible();
 });
 
 test('onboarding nudge: dismissal sticks across reloads', {tag: ['@sharing']}, async ({page}) => {

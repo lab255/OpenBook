@@ -2,15 +2,20 @@ import {describe, expect, it} from 'vitest';
 import {initialsOf, monogramHue} from '../ProfileAvatar';
 
 describe('initialsOf', () => {
-  it('takes the first letter of the first two words, uppercased', () => {
+  it('takes the first letter of the first and last word, uppercased', () => {
     expect(initialsOf('Ada Lovelace')).toBe('AL');
     expect(initialsOf('ada')).toBe('A');
-    expect(initialsOf('  grace  brewster  hopper ')).toBe('GB');
+    expect(initialsOf('  grace  brewster  hopper ')).toBe('GH');
   });
 
   it('handles non-Latin and astral-plane names without splitting surrogates', () => {
-    expect(initialsOf('张 伟')).toBe('张伟');
+    expect(initialsOf('é ø')).toBe('ÉØ');
     expect(initialsOf('𝔄da 𝔏ovelace')).toBe('𝔄𝔏');
+  });
+
+  it('shows one character of a name in kanji or hanzi', () => {
+    expect(initialsOf('张 伟')).toBe('张');
+    expect(initialsOf('美香 フォス')).toBe('美');
   });
 
   it('is empty for an empty name (callers pass a fallback name instead)', () => {

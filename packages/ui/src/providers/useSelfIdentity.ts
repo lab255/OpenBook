@@ -24,7 +24,14 @@ import {usePreferences, type ProfilePreferences} from './PreferencesProvider';
  * it too (not the "Anonymous" letter). The avatar component stays pure — it
  * renders whatever profile it's handed — so it can still show other people.
  */
-export function useSelfIdentity(): {name: string; profile: ProfilePreferences} {
+export function useSelfIdentity(): {
+  name: string;
+  profile: ProfilePreferences;
+  /** Where the name comes from, or null when nobody has given one. */
+  source: 'profile' | 'account' | 'server' | null;
+  /** What the initials' colour follows while an account is in use. */
+  seed?: string;
+  } {
   const {t} = useTranslation();
   const {profile} = usePreferences().preferences;
   // Read the account / data contexts optionally so this display-only hook renders
@@ -34,7 +41,7 @@ export function useSelfIdentity(): {name: string; profile: ProfilePreferences} {
   const data = useOptionalData();
 
   const account = accountCtx?.accounts.find((a) => a.id === accountCtx.activeAccountId);
-  const accountLabel = (account?.name ?? account?.email ?? '').trim();
+  const accountLabel = account ? account.personName ?? account.email ?? t('account.person.openBookAccount') : '';
   const localName = profile.displayName.trim() || profile.name.trim();
 
   // Only ask the server who we are when we'd otherwise fall through to
@@ -73,5 +80,6 @@ export function useSelfIdentity(): {name: string; profile: ProfilePreferences} {
   // Only substitute the resolved label into the avatar seed when there's no local
   // name AND a resolved identity to use — otherwise keep the profile untouched.
   const effectiveProfile = !localName && resolved ? {...profile, name: resolved} : profile;
-  return {name, profile: effectiveProfile};
+  const source = localName ? 'profile' : accountLabel ? 'account' : serverName ? 'server' : null;
+  return {name, profile: effectiveProfile, source, seed: account && (account.email ?? account.subject ?? account.id)};
 }
