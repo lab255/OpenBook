@@ -168,7 +168,7 @@ async function main(): Promise<void> {
   const dbProposal = (await seed.listSuggestions(page.id)).find((s) => (s.payload as {applyKind?: string}).applyKind === 'create_database');
   check('a proposed database waits on its parent page and names no host page',
     (dbProposal?.payload as {parentId?: string; pageId?: string}).parentId === page.id && !('pageId' in dbProposal!.payload));
-  check('and reads as a list, without ids', dbProposal!.after === 'Suggested database\nLink (url)', dbProposal!.after);
+  check('and reads as one line, without ids', dbProposal!.after === 'Suggested database: Link (url)', dbProposal!.after);
   const suggestWhitespace = await dflt.client.callTool({name: 'update_property', arguments: {pageId: dbHost.id, propertyId: textProp.id, name: '   '}});
   check('whitespace property name is refused under suggest policy',
     suggestWhitespace.isError === true && resultText(suggestWhitespace).includes('[invalid_input]'));

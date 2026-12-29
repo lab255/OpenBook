@@ -1984,7 +1984,7 @@ export function createOpenBookMcpServer(client: PolicyClient, options: OpenBookM
         }
         const summary = `Create database "${title}"`;
         const suggestion = await recordSuggestion({kind: 'create_database', pageId: parentId, summary, target: {},
-          after: [title, ...schema.properties.map(({name, type}) => `${name} (${type})`)].join('\n'), payload: {parentId, title, schema}});
+          after: [title, schema.properties.map(({name, type}) => `${name} (${type})`).join(', ')].filter(Boolean).join(': '), payload: {parentId, title, schema}});
         return suggested(`${summary} inside page ${parentId}`, suggestion);
       }
       // The page and its database are made together, so a failure leaves nothing behind.
