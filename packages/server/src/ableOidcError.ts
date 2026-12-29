@@ -1,4 +1,7 @@
 export class AbleOidcError extends Error {
+  /** The app's own state for this sign-in, once it's known which one it was. */
+  appState = '';
+
   constructor(
     readonly status: 400 | 401 | 429 | 502,
     message: string,

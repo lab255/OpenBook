@@ -1,20 +1,25 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {Loader2} from 'lucide-react';
 import {OpenBookLogo} from '@/components/brand';
 import {Button} from '@/components/ui/button';
 import type {TKey} from '@/i18n';
-import {forgetReturnPlace, isSignInResult, returnUrl, SIGN_IN_WINDOW} from '@/lib/signInReturn';
+import {forgetReturnPlace, isSeparateWindow, isSignInResult, returnUrl, type SignInEndedMessage} from '@/lib/signInReturn';
 import {ACCOUNT_CHANNEL, handoffAccountToken} from '@/providers/AccountProvider';
 import {I18nProvider, useTranslation} from '@/providers/I18nProvider';
 
 /** Longer than a slow token check; an answer that comes later still counts. */
 const ANSWER_TIMEOUT_MS = 15_000;
 
-type Problem = 'cancelled' | 'expired' | 'unavailable' | 'failed' | 'noAnswer';
+type Problem = 'cancelled' | 'expired' | 'unavailable' | 'failed' | 'noAnswer' | 'unknown';
 type Outcome = {kind: 'working'} | {kind: 'done'; name: string | null} | {kind: Problem};
 
-/** The address can name a problem, but the page only ever shows its own words. */
-const problemFrom = (code: string | null): Problem =>
-  code === 'cancelled' || code === 'expired' || code === 'unavailable' ? code : 'failed';
+/** The address can name a problem, but the page only ever shows its own words. Without
+ *  a token or a problem, as after a reload, nobody knows here how the sign-in ended. */
+const problemFrom = (params: URLSearchParams): Problem => {
+  const code = params.get('error');
+  if (code === null && !params.has('token')) return 'unknown';
+  return code === 'cancelled' || code === 'expired' || code === 'unavailable' ? code : 'failed';
+};
 
 const TEXT: Record<Problem, {title: TKey; body: TKey}> = {
   cancelled: {title: 'account.returnPage.cancelled', body: 'account.returnPage.cancelledBody'},
@@ -22,7 +27,16 @@ const TEXT: Record<Problem, {title: TKey; body: TKey}> = {
   unavailable: {title: 'account.returnPage.unavailable', body: 'account.returnPage.unavailableBody'},
   failed: {title: 'account.returnPage.failed', body: 'account.returnPage.failedBody'},
   noAnswer: {title: 'account.returnPage.noAnswer', body: 'account.returnPage.noAnswerBody'},
+  unknown: {title: 'account.returnPage.unknown', body: 'account.returnPage.unknownBody'},
 };
+
+/** Let the open app stop waiting. It only listens if the state is its own. */
+function announceEnd(state: string): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+  channel.postMessage({type: 'openbook-account-ended', state} satisfies SignInEndedMessage);
+  channel.close();
+}
 
 /**
  * Where the browser comes back to after a web sign-in, with `#token=…&state=…` or
@@ -34,24 +48,30 @@ const TEXT: Record<Problem, {title: TKey; body: TKey}> = {
 export const SignInReturn: React.FC = () => {
   const [outcome, setOutcome] = useState<Outcome>({kind: 'working'});
   const [separate, setSeparate] = useState(false);
-  const fragment = useRef<URLSearchParams | null>(null);
+  const arrival = useRef<{params: URLSearchParams; inWindow: boolean; back: string} | null>(null);
 
   useEffect(() => {
-    // Read the fragment once and take it out of the address at once.
-    const params = fragment.current ??= new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    // Read all of this once, also when the effect runs twice, and take the fragment out
+    // of the address at once.
+    const again = arrival.current !== null;
+    const {params, inWindow, back} = arrival.current ??= {
+      params: new URLSearchParams(window.location.hash.replace(/^#/, '')),
+      inWindow: isSeparateWindow(),
+      back: returnUrl(),
+    };
     history.replaceState(null, '', window.location.pathname);
     const token = params.get('token') ?? '';
     const state = params.get('state') ?? '';
-    const inWindow = window.name === SIGN_IN_WINDOW || (!!window.opener && window.opener !== window);
     setSeparate(inWindow);
 
     if (!token || !state) {
-      setOutcome({kind: problemFrom(params.get('error'))});
+      if (state && inWindow) announceEnd(state);
+      setOutcome({kind: problemFrom(params)});
       return;
     }
     if (!inWindow) {
+      if (again) return; // already on the way back
       handoffAccountToken(token, state, 'storage');
-      const back = returnUrl();
       forgetReturnPlace();
       window.location.replace(back);
       return;
@@ -81,6 +101,7 @@ export const SignInReturn: React.FC = () => {
 const ReturnView: React.FC<{outcome: Outcome; separate: boolean}> = ({outcome, separate}) => {
   const {t} = useTranslation();
   const working = outcome.kind === 'working';
+  const button = useRef<HTMLButtonElement>(null);
   let title: string;
   let body: string | null;
   if (outcome.kind === 'working') {
@@ -97,19 +118,26 @@ const ReturnView: React.FC<{outcome: Outcome; separate: boolean}> = ({outcome, s
   useEffect(() => {
     document.title = `${title} · OpenBook`;
   }, [title]);
+  useEffect(() => {
+    if (!working) button.current?.focus();
+  }, [working]);
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
+    <main className="flex min-h-dvh items-center justify-center bg-background p-6 text-foreground">
       <div className="flex w-full max-w-sm flex-col items-center text-center">
         <OpenBookLogo size={48} title={null} />
         <div role="status" aria-busy={working} className="mt-5 w-full">
-          <h1 className="text-lg font-semibold [overflow-wrap:anywhere]">{title}</h1>
+          <h1 className="text-lg font-semibold [overflow-wrap:anywhere]">
+            {working && <Loader2 className="mr-2 inline size-4 animate-spin align-[-2px] text-muted-foreground motion-reduce:hidden" aria-hidden />}
+            {title}
+          </h1>
           {body && <p className="mt-1.5 text-sm text-muted-foreground">{body}</p>}
         </div>
         {!working && (
           <Button
+            ref={button}
             type="button"
-            variant="outline"
+            variant={separate ? 'outline' : 'default'}
             className="mt-5 h-9"
             onClick={() => {
               if (separate) window.close();

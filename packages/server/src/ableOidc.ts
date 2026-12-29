@@ -492,9 +492,12 @@ export class AbleOidcService {
     await this.store.deleteAbleOidcRefreshToken(this.issuer, prior.sub as string);
   }
 
-  /** Drop a sign-in that ended without a code. Its state can't be used again. */
-  async abandon(state: string): Promise<void> {
-    if (state && state.length <= 512) await this.store.consumeAbleOidcState(stateHash(state), new Date(this.now()));
+  /** Drop a sign-in that ended without a code. Its state can't be used again.
+   * Returns the app's own state for it, or '' if no such sign-in was waiting. */
+  async abandon(state: string): Promise<string> {
+    if (!state || state.length > 512) return '';
+    const pending = await this.store.consumeAbleOidcState(stateHash(state), new Date(this.now()));
+    return pending?.handoffState ?? '';
   }
 
   async callback(origin: string, state: string, code: string): Promise<string> {
@@ -502,7 +505,20 @@ export class AbleOidcService {
     if (state.length > 512 || code.length > 8192) throw new AbleOidcError(400, 'able callback parameters are invalid');
     const pending = await this.store.consumeAbleOidcState(stateHash(state), new Date(this.now()));
     if (!pending) throw new AbleStateError();
+    try {
+      return await this.finish(origin, state, code, pending);
+    } catch (error) {
+      if (error instanceof AbleOidcError) error.appState = pending.handoffState;
+      throw error;
+    }
+  }
 
+  private async finish(
+    origin: string,
+    state: string,
+    code: string,
+    pending: NonNullable<Awaited<ReturnType<PageStore['consumeAbleOidcState']>>>,
+  ): Promise<string> {
     let verifier: string;
     try {
       verifier = decryptSecret(

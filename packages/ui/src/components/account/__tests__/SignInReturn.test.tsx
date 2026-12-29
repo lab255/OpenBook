@@ -96,6 +96,14 @@ describe('in the sign-in window', () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it('lets the app stop waiting when the sign-in was cancelled', async () => {
+    arrive('#error=cancelled&state=s1', {separate: true});
+    await open();
+    expect(title()).toBe('Sign-in cancelled');
+    expect(sent[0]).toEqual({type: 'openbook-account-ended', state: 's1'});
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('sends the person back when the app doesn\'t answer, and still takes a late answer', async () => {
     vi.useFakeTimers();
     arrive('#token=t1&state=s1', {separate: true});
@@ -103,7 +111,7 @@ describe('in the sign-in window', () => {
     await act(async () => {
       vi.advanceTimersByTime(15_000);
     });
-    expect(title()).toBe('Go back to OpenBook');
+    expect(title()).toBe('OpenBook didn’t answer');
     await answer();
     expect(title()).toBe('Signed in as Mira Voss');
   });
@@ -113,12 +121,19 @@ describe('in the app\'s own tab', () => {
   it('leaves the token for the app and goes back to where the person was', async () => {
     sessionStorage.setItem('openbook.account.return', '/?page=p1#b2');
     arrive('#token=t1&state=s1&return=https://evil.test', {separate: false});
-    await act(async () => {
-      render(<SignInReturn />);
-    });
+    await open();
     expect(JSON.parse(localStorage.getItem(ACCOUNT_HANDOFF_KEY) ?? '{}')).toEqual({type: 'openbook-account-token', token: 't1', state: 's1'});
     expect(replace.mock.calls).toEqual([['https://app.example.test/?page=p1#b2']]);
     expect(sessionStorage.getItem('openbook.account.return')).toBeNull();
+  });
+
+  it('knows its own tab also when another page opened it', async () => {
+    sessionStorage.setItem('openbook.account.return', '/?page=p1');
+    arrive('#token=t1&state=s1', {separate: true});
+    vi.stubGlobal('opener', {});
+    await open();
+    expect(sent).toEqual([]);
+    expect(replace.mock.calls).toEqual([['https://app.example.test/?page=p1']]);
   });
 
   it.each([
@@ -127,7 +142,7 @@ describe('in the app\'s own tab', () => {
     ['#error=unavailable', 'Sign-in isn’t available right now'],
     ['#error=<b>Call this number</b>', 'OpenBook couldn’t sign you in'],
     ['#token=t1', 'OpenBook couldn’t sign you in'],
-    ['', 'OpenBook couldn’t sign you in'],
+    ['', 'Go back to OpenBook'], // reloaded: how it ended isn't known any more
   ])('explains %j and offers the way back', async (fragment, text) => {
     sessionStorage.setItem('openbook.account.return', '/?page=p1');
     arrive(fragment, {separate: false});
@@ -135,7 +150,9 @@ describe('in the app\'s own tab', () => {
     expect(title()).toBe(text);
     expect(localStorage.getItem(ACCOUNT_HANDOFF_KEY)).toBeNull();
     expect(replace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', {name: 'Back to OpenBook'}));
+    const back = screen.getByRole('button', {name: 'Back to OpenBook'});
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
     expect(replace).toHaveBeenCalledWith('https://app.example.test/?page=p1');
   });
 

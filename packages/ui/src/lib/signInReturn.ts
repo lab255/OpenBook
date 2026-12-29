@@ -36,15 +36,27 @@ export function rememberReturnPlace(): void {
   }
 }
 
+function rememberedPlace(): string | null {
+  try {
+    return sessionStorage.getItem(RETURN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /** Where to go back to. Kept by this app in this tab, never read from the address. */
 export function returnUrl(): string {
-  let place: string | null = null;
-  try {
-    place = sessionStorage.getItem(RETURN_KEY);
-  } catch {
-    /* as above */
-  }
-  return safeReturnUrl(place, window.location.origin);
+  return safeReturnUrl(rememberedPlace(), window.location.origin);
+}
+
+/**
+ * Whether this page is the window `signIn` opened, with the app open elsewhere. A tab
+ * that left for the sign-in itself has a remembered place, and that counts first:
+ * such a tab can have an opener or a name of its own.
+ */
+export function isSeparateWindow(): boolean {
+  if (rememberedPlace() !== null) return false;
+  return window.name === SIGN_IN_WINDOW || (!!window.opener && window.opener !== window);
 }
 
 export function forgetReturnPlace(): void {
@@ -62,6 +74,12 @@ export interface SignInResultMessage {
   ok: boolean;
   /** Whom the app signed in, for the window to show. */
   name: string | null;
+}
+
+/** The sign-in window's word that the sign-in for `state` ended without a token. */
+export interface SignInEndedMessage {
+  type: 'openbook-account-ended';
+  state: string;
 }
 
 export function isSignInResult(data: unknown, state: string): data is SignInResultMessage {

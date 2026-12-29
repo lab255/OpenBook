@@ -2877,7 +2877,7 @@ export const en = {
       body: 'Your verified sign-in expired and couldn’t refresh, so pages on a connected server may not load. Reconnect to restore access.',
       reconnect: 'Reconnect',
     },
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {returnPage: {working: string; done: string; doneNoName: string; doneBody: string; cancelled: string; cancelledBody: string; expired: string; expiredBody: string; unavailable: string; unavailableBody: string; failed: string; failedBody: string; noAnswer: string; noAnswerBody: string; back: string; close: string}} : {returnPage: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {returnPage: {working: string; done: string; doneNoName: string; doneBody: string; cancelled: string; cancelledBody: string; expired: string; expiredBody: string; unavailable: string; unavailableBody: string; failed: string; failedBody: string; noAnswer: string; noAnswerBody: string; unknown: string; unknownBody: string; back: string; close: string}} : {returnPage: {
       working: 'Signing you in…',
       done: 'Signed in as {name}',
       doneNoName: 'You’re signed in',
@@ -2890,8 +2890,10 @@ export const en = {
       unavailableBody: 'Try again in a few minutes.',
       failed: 'OpenBook couldn’t sign you in',
       failedBody: 'Go back to OpenBook and try again.',
-      noAnswer: 'Go back to OpenBook',
-      noAnswerBody: 'If you aren’t signed in there, try again.',
+      noAnswer: 'OpenBook didn’t answer',
+      noAnswerBody: 'Go back to OpenBook. If you aren’t signed in there, try again.',
+      unknown: 'Go back to OpenBook',
+      unknownBody: 'If you aren’t signed in there, try again.',
       back: 'Back to OpenBook',
       close: 'Close window',
     }}),

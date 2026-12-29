@@ -28,11 +28,13 @@ type SignInProblem = 'cancelled' | 'expired' | 'unavailable' | 'failed';
 
 /** A person's browser goes to the web app's return page, which explains the problem
  * in their language; other callers get JSON. The address carries only one of our own
- * words, never what the request or the sign-in service said. */
+ * words, and the state the app gave this sign-in, so that it can stop waiting. That
+ * comes from our own record; nothing the request or the sign-in service said does. */
 function signInProblem(c: Context<AppEnv>, error: AbleOidcError, problem: SignInProblem): Response {
   if (!c.req.header('Accept')?.includes('text/html')) return c.json({error: error.message}, error.status);
   c.header('Cache-Control', 'no-store');
-  return c.redirect(`/account/callback#error=${problem}`, 302);
+  const fragment = new URLSearchParams({error: problem, ...(error.appState ? {state: error.appState} : {})});
+  return c.redirect(`/account/callback#${fragment}`, 302);
 }
 
 export function mountAbleOidcRoutes(
@@ -59,13 +61,16 @@ export function mountAbleOidcRoutes(
 
   app.get(API.ableOauthCallback, async (c) => {
     const upstream = c.req.query('error');
+    const code = c.req.query('code') ?? '';
     try {
-      if (upstream) {
-        await oidc.abandon(c.req.query('state') ?? '');
-        throw new AbleOidcError(400, 'able authorization was not completed');
+      if (upstream !== undefined || !code) {
+        const refused = new AbleOidcError(400, 'able authorization was not completed');
+        refused.appState = await oidc.abandon(c.req.query('state') ?? '');
+        throw refused;
       }
       const origin = new URL(c.req.url).origin;
-      const target = await oidc.callback(origin, c.req.query('state') ?? '', c.req.query('code') ?? '');
+      const target = await oidc.callback(origin, c.req.query('state') ?? '', code);
+      c.header('Cache-Control', 'no-store'); // the address carries the token
       return c.redirect(target, 302);
     } catch (error) {
       const known = error instanceof AbleOidcError ? error : new AbleOidcError(502, 'able sign-in failed');

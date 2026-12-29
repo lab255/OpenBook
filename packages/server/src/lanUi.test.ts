@@ -34,6 +34,7 @@ beforeEach(() => {
   writeFileSync(join(uiDir, 'index.html'), INDEX_HTML);
   mkdirSync(join(uiDir, 'account'));
   writeFileSync(join(uiDir, 'account', 'callback.html'), CALLBACK_HTML);
+  writeFileSync(join(uiDir, 'lab.html'), CALLBACK_HTML);
   writeFileSync(join(uiDir, '_next', 'static', 'app.abcdef01.js'), APP_JS);
 });
 
@@ -88,7 +89,12 @@ describe('STAB-7 — sidecar serves the LAN web UI alongside the API', () => {
     expect(callback.status).toBe(200);
     expect(callback.headers.get('content-type')).toMatch(/text\/html/);
     expect(callback.headers.get('cache-control')).toBe('no-cache');
+    expect(callback.headers.get('content-security-policy')).toBe('frame-ancestors \'none\'');
+    expect(callback.headers.get('referrer-policy')).toBe('no-referrer');
     expect(await callback.text()).toBe(CALLBACK_HTML);
+    expect(root.headers.get('content-security-policy')).toBeNull();
+    // No other page of the export opens at its route.
+    expect(await (await fetch(`${base}/lab`)).text()).toContain('id="__next"');
 
     // A client-routed deep link (no such file) falls back to the SPA shell so the
     // browser boots the app and resolves the route client-side.

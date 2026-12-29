@@ -549,11 +549,12 @@ describe('able OIDC relying party', () => {
     it('goes to the return page with one of our own words and nothing from the request', async () => {
       const idp = await idpHarness();
       const app = mount(idp);
-      const state = (await begin(app)).searchParams.get('state') ?? '';
+      const state = (await begin(app, 'app-state')).searchParams.get('state') ?? '';
       const cancelled = await app.request(
         `${API.ableOauthCallback}?error=access_denied&error_description=%3Cb%3Ehello%3C/b%3E&state=${state}`, HTML,
       );
-      expect(problem(cancelled)).toBe('/account/callback#error=cancelled');
+      // The app's own state comes back, so that the app stops waiting.
+      expect(problem(cancelled)).toBe('/account/callback#error=cancelled&state=app-state');
       expect(problem(await app.request(`${API.ableOauthCallback}?error=//evil.test`, HTML))).toBe('/account/callback#error=failed');
       expect(problem(await app.request(`${API.ableOauthCallback}?error=temporarily_unavailable`, HTML))).toBe('/account/callback#error=unavailable');
       // Cancelling ended that sign-in: its state no longer takes a code.
@@ -561,14 +562,23 @@ describe('able OIDC relying party', () => {
       expect(idp.tokenCalls).toHaveLength(0);
     });
 
+    it.each(['error=', 'error=&code=c', ''])('ends a sign-in that comes back without a code (%j)', async (query) => {
+      const idp = await idpHarness();
+      const app = mount(idp);
+      const state = (await begin(app)).searchParams.get('state') ?? '';
+      expect(problem(await app.request(`${API.ableOauthCallback}?state=${state}&${query}`, HTML))).toBe('/account/callback#error=failed');
+      expect(problem(await app.request(`${API.ableOauthCallback}?state=${state}&code=late`, HTML))).toBe('/account/callback#error=expired');
+      expect(idp.tokenCalls).toHaveLength(0);
+    });
+
     it('tells a token that could not be checked from a service that is away', async () => {
       const idp = await idpHarness();
       const app = mount(idp);
-      const target = await begin(app);
+      const target = await begin(app, 'a&token=b');
       idp.setNonce(target.searchParams.get('nonce') ?? '');
       idp.setTokenKind('bad-sig');
       expect(problem(await app.request(`${API.ableOauthCallback}?state=${target.searchParams.get('state')}&code=c`, HTML)))
-        .toBe('/account/callback#error=failed');
+        .toBe('/account/callback#error=failed&state=a%26token%3Db');
       const away = await idpHarness();
       away.failDiscovery();
       expect(problem(await mount(away).request(API.ableOauthAuthorize, HTML))).toBe('/account/callback#error=unavailable');

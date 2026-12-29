@@ -14,7 +14,7 @@ import {usePreferences, mergePreferences, type Preferences, type DeepPartial} fr
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
-import {rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
+import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
 import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
 
 /**
@@ -142,6 +142,8 @@ interface AccountContextValue {
    *  blob (no dedicated account directory API). The switcher uses it to show a
    *  "From your account" group and to connect a library that isn't local yet. */
   syncedLibraries: Library[];
+  /** The last sign-in that came back to this window, for {@link SignedInNotice}. */
+  signedIn: {name: string | null} | null;
 }
 
 const AccountContext = createContext<AccountContextValue | null>(null);
@@ -521,6 +523,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [status, setStatus] = useState<AccountStatus>('disconnected');
   const [token, setToken] = useState<string | null>(null);
   const [identityOnly, setIdentityOnly] = useState(false);
+  const [signedIn, setSignedIn] = useState<AccountContextValue['signedIn']>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<StoredIndexRow[]>(() => readIndex());
@@ -1120,10 +1123,22 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       pendingState.current = null;
       clearPendingState();
       // Tell the sign-in window how it went, so it can name the person and close.
-      void addFromToken(tok).then((result) => answerSignInWindow({type: 'openbook-account-result', state, ...result}));
+      // The window may be gone before anybody reads it, so the app names them as well.
+      void addFromToken(tok).then((result) => {
+        answerSignInWindow({type: 'openbook-account-result', state, ...result});
+        if (result.ok) setSignedIn({name: result.name});
+      });
     },
     [addFromToken],
   );
+
+  /** The return page says that the sign-in for `state` ended without a token. */
+  const ended = useCallback((state: string) => {
+    if (!state || state !== pendingState.current) return;
+    pendingState.current = null;
+    clearPendingState();
+    setStatus((s) => (s === 'connecting' ? (activeIdRef.current ? 'connected' : 'disconnected') : s));
+  }, []);
 
   // ── Receive the token: desktop deep link, or web popup/callback handoff. ─────
   useEffect(() => {
@@ -1134,6 +1149,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     const handle = (data: unknown): void => {
       const m = data as {type?: string; token?: string; state?: string} | null;
       if (m?.type === 'openbook-account-token' && typeof m.token === 'string') receive(m.token, m.state ?? '');
+      if (m?.type === 'openbook-account-ended' && typeof m.state === 'string') ended(m.state);
     };
     const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(ACCOUNT_CHANNEL) : null;
     bc?.addEventListener('message', (e) => handle(e.data));
@@ -1161,7 +1177,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       bc?.close();
       window.removeEventListener('storage', onStorage);
     };
-  }, [platform, receive]);
+  }, [platform, receive, ended]);
 
   // ── Reconcile on app open: migrate any legacy account, then activate the stored
   //    active account (loading its token from the secret store). Once, on mount. ─
@@ -1263,6 +1279,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     writePendingState(state);
     setStatus('connecting');
     setError(null);
+    // A place left by an earlier sign-in in this tab: the new window would inherit it.
+    forgetReturnPlace();
     // Reserve the popup synchronously while this call still has user activation;
     // the capability probe below is async and browsers otherwise block it.
     const pendingPopup = !platform?.openSignIn && typeof window !== 'undefined'
@@ -1429,6 +1447,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       identityIssuance,
       identityExpired,
       syncedLibraries,
+      signedIn,
     }),
     [
       status,
@@ -1452,6 +1471,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       identityIssuance,
       identityExpired,
       syncedLibraries,
+      signedIn,
     ],
   );
 

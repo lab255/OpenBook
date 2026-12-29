@@ -22,7 +22,16 @@ const nextConfig = {
         // No Next image optimizer in a static export (there's no server to run it).
         images: {unoptimized: true},
       }
-    : {}),
+    : {
+        // The sign-in return page. The sidecar sends the same for its static export.
+        headers: async () => [{
+          source: '/account/callback',
+          headers: [
+            {key: 'Content-Security-Policy', value: "frame-ancestors 'none'"},
+            {key: 'Referrer-Policy', value: 'no-referrer'},
+          ],
+        }],
+      }),
 };
 
 // Turbopack remembers a rejected chunk promise, and an old tab can outlive

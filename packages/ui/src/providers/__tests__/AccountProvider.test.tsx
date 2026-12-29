@@ -259,15 +259,35 @@ describe('AccountProvider — delegated able sign-in', () => {
     await waitFor(() => expect(answers).toEqual([
       {type: 'openbook-account-result', state: first, ok: true, name: 'Work User'},
     ]));
+    await waitFor(() => expect(result.current.signedIn).toEqual({name: 'Work User'}));
+    const announced = result.current.signedIn;
     const second = returnWith('refused-token');
     await waitFor(() => expect(answers).toHaveLength(2));
     expect(answers[1]).toEqual({type: 'openbook-account-result', state: second, ok: false, name: null});
+    expect(result.current.signedIn).toBe(announced);
+    channel.close();
+  });
+
+  it('stops waiting when its own sign-in ended, and not for another', async () => {
+    popupHarness();
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    const {result} = renderAccount();
+    act(() => result.current.signIn());
+    const state = pendingState();
+    expect(result.current.status).toBe('connecting');
+    channel.postMessage({type: 'openbook-account-ended', state: 'another sign-in'});
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(result.current.status).toBe('connecting');
+    channel.postMessage({type: 'openbook-account-ended', state});
+    await waitFor(() => expect(result.current.status).toBe('disconnected'));
+    expect(sessionStorage.getItem('openbook.account.pending')).toBeNull();
     channel.close();
   });
 
   it('remembers the page only when the sign-in has to use this tab', async () => {
     const replace = popupHarness();
     history.replaceState(null, '', '/?page=p1#b2');
+    sessionStorage.setItem('openbook.account.return', '/left-over');
     const {result} = renderAccount();
     act(() => result.current.signIn());
     await waitFor(() => expect(replace).toHaveBeenCalled());
