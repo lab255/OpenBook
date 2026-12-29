@@ -2790,10 +2790,10 @@ export const zh: PartialMessages = {
       ownedConfirm: 'OpenBook 正在检查你的登录。之后，资料库将与网址一样归 {account} 所有。',
       ownedOffOn: '要将资料库移到 {account}，请将“{toggle}”关闭后重新打开。网址保持不变。之后资料库仅归 {account} 所有，即使关闭网址也会保持关联。',
       ownedMove: '此资料库属于另一个账户，因此网址已关闭。如果那是你的账户，请改用它。要将资料库移到 {account}，请将“{toggle}”关闭后重新打开。之后它仅归 {account} 所有，不再属于另一个账户。',
-      turnWith: '网址已关闭。如要以 {account} 开启，请将“{toggle}”关闭后重新打开。',
+      turnWith: '网址已关闭。如要以 {account} 开启，请将“{toggle}”关闭后重新打开。这会将资料库与 {account} 关联。即使关闭网址，也会保持关联。',
       checkAgain: '重新检查',
       moveTitle: '要将此资料库移到 {account} 吗？',
-      moveBody: '它目前属于另一个账户。之后仅归 {account} 所有。',
+      moveBody: '它目前属于另一个账户。移动后仅归 {account} 所有。',
       move: '移动',
     }),
     partialUnscoped:

@@ -114,7 +114,7 @@ describe('ForwardingSection while the library belongs to another account than th
     expect(box({ownedByOther: {account: FIRM, id: 'firm', pending: true}}, {identityIssuance: 'unconfigured'})).toBe(fact(FIRM));
   });
 
-  const OFF_ON = `The web address is off. To turn it on with ${FIRM}, turn “Publish this library” off and on again.`;
+  const OFF_ON = `The web address is off. To turn it on with ${FIRM}, turn “Publish this library” off and on again. This links the library to ${FIRM}. It stays linked when you turn the address off.`;
   it.each([
     ['somebody else’s library', 'issuer#mira', `The web address is off, because this library belongs to another account. If that account is yours, use it instead. To move the library to ${FIRM}, turn “Publish this library” off and on again. It then belongs to ${FIRM} only, no longer to the other account.`],
     ['a library without an owner', null, OFF_ON],
@@ -131,7 +131,7 @@ describe('ForwardingSection while the library belongs to another account than th
     render(<ForwardingSection />);
     fireEvent.click(screen.getByRole('button', {name: 'Publish this library'}));
     await waitFor(() => expect(h.confirm).toHaveBeenCalledWith({
-      title: `Move this library to ${FIRM}?`, description: `It belongs to another account now. After that it belongs to ${FIRM} only.`, confirmText: 'Move', cancelText: 'Cancel',
+      title: `Move this library to ${FIRM}?`, description: `It belongs to another account now. After the move it belongs to ${FIRM} only.`, confirmText: 'Move', cancelText: 'Cancel',
     }));
   });
 });
