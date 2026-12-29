@@ -365,6 +365,8 @@ export {
   signRevocations,
   principalFromClaims,
   unverifiedPrincipalFromClaims,
+  AGENT_TOKEN_REACH_HEADER,
+  LOCAL_CREATE_HEADER,
   LOCAL_OWNER_HEADER,
   CLIENT_HEADER,
   type Principal,
@@ -824,6 +826,7 @@ export {PageTrashedError, TrashOperationBlockedError, isPageTrashedError} from '
 export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js';
 export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView, onNetworkViewRefusal} from './networkView.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
+export {noticeWebSources, WEB_SOURCE_BLOCK, WEB_SOURCE_DIFFERS, WEB_SOURCE_LIST_NOTE, WEB_SOURCE_LOCKED, WEB_SOURCE_NOTE, WEB_SOURCE_ORDER, webSourceNote, webSourceRefusal, webSourceSaveRefusal, withWebSourceNote, type BlockChange} from './webSource.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
 export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, CONVERSION_MARK, isConversionMark, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';

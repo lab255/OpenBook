@@ -734,3 +734,19 @@ it('shows earlier names, how many rows lose an option, and long text only on req
   fireEvent.click(screen.getAllByRole('button', {name: 'Show all'})[0]);
   expect(document.querySelectorAll('[data-agent-change]')[2].textContent).toContain('the end');
 });
+
+it('sends what is selected on the page it asks about, and nothing from another page', async () => {
+  const pages = document.body.appendChild(document.createElement('div'));
+  pages.innerHTML = '<p data-document-page="page-1">Here</p><p data-document-page="page-2">Elsewhere</p>';
+  const select = (n: number) => { window.getSelection()!.selectAllChildren(pages.children[n]); document.dispatchEvent(new Event('selectionchange')); };
+  await start();
+  select(0);
+  ask('What is this?');
+  expect(lastOptions()).toMatchObject({pageId: 'page-1', selection: 'Here'});
+  await finish();
+  select(1);
+  ask('And this?');
+  expect(lastOptions().selection).toBeUndefined();
+  await finish();
+  pages.remove();
+});

@@ -140,6 +140,15 @@ export function localPrincipal(name = 'Local'): Principal {
  */
 export const LOCAL_OWNER_HEADER = 'X-OpenBook-Local';
 
+/** On every answer to an agent token: `local`, or `remote` for a token that also works over the internet. */
+export const AGENT_TOKEN_REACH_HEADER = 'X-OpenBook-Token-Reach';
+
+/**
+ * The same for a caller without a token: `1` on the answer to `POST /api/comments` when it
+ * may create pages and didn't come over the internet. No route takes that write.
+ */
+export const LOCAL_CREATE_HEADER = 'X-OpenBook-Local-Create';
+
 /**
  * Header stamped by every FIRST-PARTY OpenBook client (STAB-8). Its sole job is to
  * make an unauthenticated (guest) mutating request NON-SIMPLE in the CORS sense: a

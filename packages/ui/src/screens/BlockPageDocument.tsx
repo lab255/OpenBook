@@ -853,6 +853,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // open in split, rename, duplicate, trash, …) — same menu as classic pages.
   const body = (
     <div
+      data-document-page={pageId}
       className={cn(
         'obe-editor-pane w-full pb-40',
         !canWrite && 'obe-readonly',

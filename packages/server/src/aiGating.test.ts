@@ -32,6 +32,7 @@ import {
   type IdentityKeypair,
   type Jwks,
   type Principal,
+  WEB_SOURCE_LIST_NOTE,
 } from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
@@ -804,7 +805,7 @@ describe('agent update_row enforces per-row read access (N5)', () => {
     const before = (await store.listRows(dbId)).find((r) => r.id === secretRow)!.name;
     const res = await runToolAs(principal('editor'), 'update_row', {pageId: hostPage, rowId: secretRow, name: 'pwned'});
     // Same opaque "not found" the read tools give — no existence oracle, no title echo.
-    expect(res).toBe('Row not found in this database.');
+    expect(res.replace(WEB_SOURCE_LIST_NOTE, '')).toBe('Row not found in this database.');
     expect(res).not.toContain('secret-row');
     // …and the row is untouched in the store.
     const after = (await store.listRows(dbId)).find((r) => r.id === secretRow)!.name;

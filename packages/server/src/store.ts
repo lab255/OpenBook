@@ -1,6 +1,6 @@
 import {destroysPageContent, patchPageContent, mergePageContent, samePageContent, containsHistoryClient, bringsOtherConversion, losesOlderText, olderTextDecided, type MergeEvidence} from './pageContent';
 import {canonicalImportContent, materializePageSeed, normalizePageJsonIds} from './pageSeed';
-import {API, type DatabaseConflict, PageRevisionConflictError} from '@book.dev/sdk';
+import {API, type BlockChange, type DatabaseConflict, PageRevisionConflictError, webSourceNote, webSourceRefusal, webSourceSaveRefusal} from '@book.dev/sdk';
 import {refreshProjection} from './projectionRefresh';
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from '@book.dev/sdk';
@@ -2834,6 +2834,8 @@ export class PageStore {
       try { content = mergePageContent({id, data: EMPTY_SNAPSHOT} as StoredPage, content); }
       catch { throw new HTTPException(400, {message: 'Invalid binary page update'}); }
     }
+    const refused = author?.verifiedVia === 'pat' && priorData ? webSourceSaveRefusal(priorData, content) : null;
+    if (refused) throw new HTTPException(403, {message: refused});
     // A marker alone is not an epoch fence. Cover old bundles and marker-only
     // callers alike when erased overlap cannot establish a retained identity.
     // Retained-prefix matches coalesce ordinarily; only entirely erased
@@ -4532,6 +4534,7 @@ export class PageStore {
       await this.assertPageLiveTx(tx, input.pageId);
       const id = input.id ?? randomUUID();
       await this.assertSuggestionFitsTx(tx, input);
+      if (author?.verifiedVia === 'pat') await this.refuseWebSourceChange(tx, input);
       const rows = await tx.query<SuggestionRow>(
         `INSERT INTO suggestions
            (id, page_id, author_kind, author_name, kind, target, before_text, after_text, status, payload,
@@ -4555,6 +4558,24 @@ export class PageStore {
       );
       return suggestionFromRow(rows[0]);
     });
+  }
+
+  /** Whether a page has a block that says which web page it was saved from. */
+  async hasWebSource(pageId: string): Promise<boolean> {
+    const [row] = await this.db.query<{data: PageSnapshot | string | null}>('SELECT data FROM pages WHERE id = $1', [pageId]);
+    return !!row && webSourceNote(parseSnapshot(row.data)) !== '';
+  }
+
+  /** An agent may not even propose a change to that block. */
+  private async refuseWebSourceChange(tx: Db, {pageId, target, payload}: SuggestionInput): Promise<void> {
+    const change = (payload ?? {}) as BlockChange;
+    const blocks = [change.blockId, target?.blockId].filter((id) => id != null);
+    if (blocks.length === 0 && change.parentId == null) return;
+    const [page] = await tx.query<{data: PageSnapshot | string | null}>('SELECT data FROM pages WHERE id = $1', [pageId]);
+    for (const blockId of [...blocks, undefined]) {
+      const locked = webSourceRefusal(parseSnapshot(page.data), {...change, blockId});
+      if (locked) throw new HTTPException(403, {message: locked});
+    }
   }
 
   async updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion | null> {

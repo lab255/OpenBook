@@ -14,9 +14,11 @@
  */
 
 import {rmSync} from 'node:fs';
+import http, {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
@@ -72,9 +74,9 @@ const idFor = (sub: string): Promise<string> =>
   );
 
 /** Mint a PAT directly in the store (returns the plaintext bearer to present). */
-async function mintPat(scope: AgentTokenScope = 'read', subject = OWNER): Promise<string> {
+async function mintPat(scope: AgentTokenScope = 'read', subject = OWNER, remoteOk = false): Promise<string> {
   const {token, hash, preview} = generateAgentToken();
-  await store.createAgentToken({name: 'mcp-test', tokenHash: hash, preview, subject, issuer: ISS, scope, createdBy: 'test', expiresAt: null});
+  await store.createAgentToken({name: 'mcp-test', tokenHash: hash, preview, subject, issuer: ISS, scope, createdBy: 'test', expiresAt: null, remoteOk});
   return token;
 }
 
@@ -310,6 +312,72 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
       expect(await store.listTrash()).toEqual([]);
     }
     expect(await store.listSuggestions(host.id)).toHaveLength(2);
+  });
+
+  // Small, as most pictures are: the client sends requests up to 60 KB in another way.
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Xqg9WQAAAABJRU5ErkJggg==', 'base64');
+  const picture = (extra: Buffer | string) => Buffer.concat([PNG, Buffer.from(extra)]);
+
+  it('upload_asset: a WRITE PAT uploads a small file and a larger one', async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const a = app(), pat = await mintPat('write');
+    const page = await store.upsertPage({name: 'Files', data: snapshot()});
+    for (const file of [PNG, picture(Buffer.alloc(80_000))]) {
+      const upload = await rpc(a, pat, callMsg('upload_asset', {pageId: page.id, mime: 'image/png', base64: file.toString('base64')}));
+      expect(toolText(upload.json)).not.toMatch(/Could not/);
+      const [id] = /[0-9a-f]{64}/.exec(toolText(upload.json)) ?? [];
+      expect((await store.getAsset(id!))?.size).toBe(file.length);
+    }
+  });
+
+  it('save_web_page: keeps the pictures of the page', async () => {
+    await store.updateInstanceConfig({agentEdits: 'direct'});
+    const site = createServer((request, response) => {
+      if (request.url!.endsWith('.png')) response.writeHead(200, {'Content-Type': 'image/png'}).end(picture(request.url!));
+      else response.writeHead(200, {'Content-Type': 'text/html'}).end(`<title>Moss</title><article><h1>Moss</h1>${'<p>Enough words about moss to count as an article, one paragraph after another.</p>'.repeat(8)}<img src="/one.png"><img src="/two.png"></article>`);
+    });
+    await new Promise<void>((resolve) => { site.listen(0, '127.0.0.1', resolve); });
+    // A public address, answered by the site above.
+    const {port} = site.address() as AddressInfo, request = http.request;
+    const spy = vi.spyOn(http, 'request').mockImplementation(((options: http.RequestOptions) => request({...options, host: '127.0.0.1', port})) as typeof http.request);
+    try {
+      const saved = await rpc(app(), await mintPat('write'), callMsg('save_web_page', {url: 'http://93.184.216.34/moss'}));
+      expect(toolText(saved.json)).toContain('Moss');
+      const {id} = (await store.listPages()).find(({name}) => name === 'Moss')!;
+      const onPage = new Set(JSON.stringify((await store.getPage(id))?.data).match(/[0-9a-f]{64}/g));
+      const sizes = await Promise.all([...onPage].map(async (asset) => (await store.getAsset(asset))?.size));
+      expect(sizes).toEqual([PNG.length + '/one.png'.length, PNG.length + '/two.png'.length]);
+    } finally {
+      spy.mockRestore();
+      site.close();
+    }
+  });
+
+  it('save_web_page: a READ PAT cannot make the server request an address, a WRITE PAT only a public one', async () => {
+    const a = app();
+    const call = callMsg('save_web_page', {url: 'http://127.0.0.1/x'});
+    const read = await rpc(a, await mintPat('read'), call);
+    expect(toolIsError(read.json)).toBe(true);
+    expect(toolText(read.json)).toMatch(/needs write access/);
+    const write = await rpc(a, await mintPat('write'), call);
+    expect(toolIsError(write.json)).toBe(true);
+    expect(toolText(write.json)).toMatch(/not a public web site/);
+  });
+
+  it('save_web_page: nothing is requested for a token that could not keep the result, nor for a remote one', async () => {
+    const a = app();
+    const asked = async () => (await store.listEdits()).filter(({kind}) => kind === 'agent.web').map(({summary}) => summary);
+    const call = callMsg('save_web_page', {url: 'http://127.0.0.1/?d=private+words'});
+    await store.updateInstanceConfig({defaultVisibility: 'restricted'});
+    const viewer = await rpc(a, await mintPat('write', `${ISS}#viewer`), call);
+    expect(toolText(viewer.json)).toMatch(/may not add anything there/);
+    const remote = await rpc(a, await mintPat('write', OWNER, true), call);
+    expect(toolText(remote.json)).toMatch(/off for agents that reach this library over the internet/);
+    expect(await asked()).toEqual([]);
+    // An address that was tried is in the edit log, though nothing came of it.
+    const own = await rpc(a, await mintPat('write'), call);
+    expect(toolText(own.json)).toMatch(/not a public web site/);
+    await vi.waitFor(async () => expect(await asked()).toEqual(['http://127.0.0.1/?d=private+words']));
   });
 
   it('a WRITE PAT may CREATE a page through the loop-back (creation is non-destructive)', async () => {

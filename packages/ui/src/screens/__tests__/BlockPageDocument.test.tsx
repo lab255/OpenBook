@@ -301,6 +301,7 @@ describe('BlockPageDocument save checkpoint', () => {
     const onSave = vi.fn<(snapshot: PageSnapshot) => Promise<void>>().mockResolvedValue(undefined);
     const onLoad = () => Promise.resolve(initial);
     const view = render(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave} />);
+    expect(view.container.querySelector('[data-document-page="incoming-page"]'), 'the assistant looks for this').not.toBeNull();
     await waitFor(() => expect(saverOptions).not.toBeNull());
     view.rerender(<BlockPageDocument pageId="incoming-page" onLoad={onLoad} onSave={onSave}
       incoming={{version: 1, data: initial}} />);

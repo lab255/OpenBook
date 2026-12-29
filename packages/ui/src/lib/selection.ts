@@ -5,22 +5,25 @@
  * composer — by the time the user clicks into the assistant input the live
  * selection has collapsed, so capturing it in the panel would be too late.
  *
- * Selections inside app chrome (the assistant panel, inputs, textareas) are
- * ignored, so only real document selections are remembered.
+ * It is kept with the page it was made on, which the page's document names in
+ * `data-document-page`. Selections anywhere else (the assistant panel, the
+ * sidebar), across two pages, or in inputs are ignored.
  */
-let last = '';
+let last: {pageId: string; text: string} | null = null;
+
+const pageOf = (node: Node | null | undefined): string | undefined => {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return el?.closest('[data-agent-panel], input, textarea') ? undefined : el?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage;
+};
 
 if (typeof document !== 'undefined') {
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection();
     const text = sel?.toString().trim() ?? '';
-    if (!text) return;
-    const node = sel?.anchorNode ?? null;
-    const el = node instanceof Element ? node : node?.parentElement ?? null;
-    if (el?.closest('[data-agent-panel], input, textarea')) return;
-    last = text;
+    const pageId = text && pageOf(sel?.anchorNode);
+    if (pageId && pageId === pageOf(sel?.focusNode)) last = {pageId, text};
   });
 }
 
-/** The last document text selection (excluding app chrome), or '' if none. */
-export const lastSelection = (): string => last;
+/** The last text selected on this page, or '' if the last selection was on another one. */
+export const lastSelection = (pageId: string | undefined): string => (last && last.pageId === pageId ? last.text : '');

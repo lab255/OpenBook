@@ -139,8 +139,8 @@ export function AgentPanel() {
     const text = draft.trim();
     if (!text || busy) return;
     chat.setDraft('');
-    // About the page in the primary pane and the last selection.
-    chat.send(text, {pageId: targetPageId, selection: lastSelection() || undefined});
+    // About the page in the primary pane and what was last selected there.
+    chat.send(text, {pageId: targetPageId, selection: lastSelection(targetPageId) || undefined});
   };
 
   // The agent persists WRITES as suggestions (never applied). Open the Review

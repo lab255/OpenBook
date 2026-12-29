@@ -38,9 +38,10 @@
 import type {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import {createOpenBookMcpServer} from '@book.dev/mcp';
+import {createOpenBookMcpServer, type OpenBookMcpOptions} from '@book.dev/mcp';
 import {API, FORWARDED_HEADER, HttpDataClient, type FetchLike} from '@book.dev/sdk';
 import {throughWebAddress, WITHIN_WEB_REQUEST} from './webAddress';
+import {requireAccess} from './access';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
 import {bearerAgentToken, isAgentApiEnabled, remoteMcpAdmitted} from './agentTokens';
@@ -113,7 +114,9 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
           ...(init.headers as Record<string, string> | undefined),
           Authorization: `Bearer ${pat}`,
         };
-        return app.request(input, {...init, headers}, within);
+        // `keepalive` is for a browser whose page may go away. Here, Node refuses it as soon as
+        // a route measures the body on the way in (`bodyLimit`), as the one for uploads does.
+        return app.request(input, {...init, headers, keepalive: false}, within);
       };
 
       // The ONLY client the MCP server may hold: the PAT-looped HttpDataClient. Never the
@@ -134,7 +137,23 @@ export function mountMcpHttp(app: Hono<AppEnv>, store: PageStore): void {
       // And independently, the app.ts server write gate is the authoritative teeth on the
       // inner direct write — a suggest-mode direct edit 403s at the REST layer no matter
       // what the tool attempts, so an MCP-layer bug can never out-privilege the PAT.
-      const server = createOpenBookMcpServer(client);
+      //
+      // `save_web_page` is the one tool that reaches beyond the library: THIS process
+      // requests the address, and what is in the address reaches the site. So the checks come
+      // before the request, not only when the result is stored, and each address is logged.
+      const refuseWebPage: OpenBookMcpOptions['refuseWebPage'] = async ({databasePageId}) => {
+        if (agentToken.scope !== 'write') return 'This agent may only read. Saving a web page needs write access.';
+        if (agentToken.remote) return 'Saving web pages is off for agents that reach this library over the internet.';
+        const allowed = databasePageId
+          ? await requireAccess(c, store, 'write', databasePageId).then(() => true, () => false)
+          : (await store.decideCreateAccess(c.get('principal'))).canWrite;
+        return allowed ? null : 'This agent may not add anything there.';
+      };
+      const logWebAddress = (address: string): void => {
+        void store.logEdit({pageId: null, author: c.get('principal'), kind: 'agent.web', summary: address})
+          .catch((error) => console.error('OpenBook edit-log write failed:', error));
+      };
+      const server = createOpenBookMcpServer(client, {refuseWebPage, logWebAddress});
 
       // Stateless transport: no session id to hijack, no per-session memory growth, and
       // (JSON mode) a single buffered JSON response per request. A fresh transport +

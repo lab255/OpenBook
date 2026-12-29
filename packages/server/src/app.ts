@@ -15,6 +15,9 @@ import {
   AGENT_EDITS_POLICIES,
   ASSET_MIMES,
   CLIENT_HEADER,
+  AGENT_TOKEN_REACH_HEADER,
+  LOCAL_CREATE_HEADER,
+  WEB_SOURCE_LOCKED,
   FORWARDED_HEADER,
   FORM_SUBMISSION_PROPERTY_ID,
   FORM_UPLOAD_MAX_FILE_BYTES,
@@ -1044,6 +1047,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       }
       principal = agentPrincipal(row);
       c.set('agentToken', {id: row.id, scope: row.scope, remote: row.remoteOk});
+      c.header(AGENT_TOKEN_REACH_HEADER, row.remoteOk ? 'remote' : 'local');
       void store.touchAgentTokenUsed(row.id).catch(() => {});
     } else {
       const resolved = await resolvePrincipal(c, opts.identity);
@@ -1798,6 +1802,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (body.update.length > RELAY_UPDATE_MAX_BYTES) {
         return c.json({error: 'update too large'}, 413);
       }
+      // What passes here isn't looked at, so an agent can't use it on a page saved from the
+      // web: the block that says so is for people to change. `/updates/apply` checks that.
+      if (c.get('agentToken') && await store.hasWebSource(id)) return c.json({error: `${WEB_SOURCE_LOCKED} Send this change to ${API.pages}/${id}/updates/apply.`}, 403);
       const clientId = typeof body.clientId === 'number' ? body.clientId : 0;
       const updateBytes = Buffer.from(body.update, 'base64');
       hub.publishPageUpdate(id, body.update, clientId); // live fan-out to connected peers
@@ -3646,6 +3653,15 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const deleted = await store.deleteSuggestion(c.req.param('id'));
     if (!deleted) return c.json({error: 'suggestion not found'}, 404);
     return c.body(null, 204);
+  });
+
+  // A connector asks with this write, which no route takes, what its caller may do before it
+  // requests a web page (`refuseWebPage` in packages/mcp/src/bin.ts). The answer to a token
+  // says what the token is for. This is the answer to a caller without one.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/comments' && c.req.method === 'POST' && !c.get('agentToken') && !c.req.header(FORWARDED_HEADER) && !agentRequireRemoteFlagOn()
+      && (await store.decideCreateAccess(c.get('principal'))).canWrite) c.header(LOCAL_CREATE_HEADER, '1');
+    return next();
   });
 
   app.get(`${API.pages}/:id/comments`, async (c) => {

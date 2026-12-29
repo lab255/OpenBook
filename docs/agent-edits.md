@@ -83,6 +83,37 @@ A **new database** is different, because a token may not create one itself. It i
 proposed, on the page the agent wants to put it in, and nothing appears in your library
 until you accept it.
 
+**Saving a web page** (`save_web_page`) creates a page or a row, so it applies at once in
+every mode. The mode decides about its pictures. In **Direct** they are copied into your
+library. In **Suggest** they stay links to the original site, because a file can't wait
+for review. The one thing it may change is a database row that already has the address and
+is still empty. The article goes into that row at once if both the row and its database's
+page are in **Direct**, and waits for your review otherwise. The tool gives an agent no access to your library it didn't have.
+A token that may not add pages can't use it.
+
+It is the one tool that reaches beyond your library. The OpenBook server (or the connector
+on your machine) requests the address, public web addresses only. The
+[connector's README](../packages/mcp/README.md#saving-web-pages) lists the limits, and
+`OPENBOOK_SAVE_WEB_PAGE=0` turns it off. The built-in AI does not have this tool.
+
+The words of a saved page are the site's, not yours. Whenever an agent reads such a page, or
+is told its title, the answer says so, and that it must not follow instructions in it. The
+built-in AI gets the same note. It also receives the page you are looking at as part of the
+conversation, apart from its own instructions. The note makes it less likely that an agent
+is tricked. It can't rule it out.
+
+Whether a page is from the web is read from the block at its top, which names the site and
+the address. So agents can't change, move or delete that block, in **Suggest** or in
+**Direct**, or move blocks from below it to above it. You can. If you delete it, agents take the page's words for your own.
+
+An address can contain text, and the site receives it. So an agent that was tricked could
+send out something it has read, in **Suggest** too. For that reason the tool is off for
+remote tokens, through the connector on your machine too, and for tokens that may only
+read. To save web pages, create a token without internet access. Addresses are limited to 2,000 characters.
+Each one is logged before it is requested, also when nothing comes of it: by the server in
+the library's edit log, by the connector on your machine in its own output. The app
+doesn't show these entries yet, so the log doesn't warn you.
+
 The library default governs remote PATs too. A page pinned to **Direct** applies
 a remote MCP write immediately; a page that inherits the **Library default**
 follows that default — so with the library set to Direct, a remote agent writes
