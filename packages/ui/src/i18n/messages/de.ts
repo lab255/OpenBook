@@ -275,6 +275,7 @@ export const de: PartialMessages = {
       discuss: 'Diskutieren',
       one: '{count} Kommentar',
       many: '{count} Kommentare',
+      showRow: 'Diese Zeile für alle sichtbar machen, die ihre Datenbank sehen können.',
     },
   }),
   common: {

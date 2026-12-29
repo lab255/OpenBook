@@ -47,6 +47,25 @@ afterEach(() => {
 });
 
 describe('review context menus', () => {
+  it('says itself what accepting does when that lets others see a row', () => {
+    render(
+      <I18nProvider>
+        <SuggestionCard
+          suggestion={{...suggestion, payload: {applyKind: 'show_row', summary: 'Fix a typo'}}}
+          comments={[]}
+          authorName="Reviewer"
+          onAccept={vi.fn()}
+          onReject={vi.fn()}
+          onPostComment={vi.fn()}
+          onDeleteComment={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText('Make this row visible to everyone who can see its database.')).toBeTruthy();
+    expect(screen.getByText('Page change')).toBeTruthy();
+    expect(screen.queryByText(/old words|new words|Replace text/)).toBeNull();
+  });
+
   it('renders suggestion actions and reuses the accept handler', () => {
     const onAccept = vi.fn();
     render(

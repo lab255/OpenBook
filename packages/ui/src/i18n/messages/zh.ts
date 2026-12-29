@@ -275,6 +275,7 @@ export const zh: PartialMessages = {
       discuss: '讨论',
       one: '{count} 条评论',
       many: '{count} 条评论',
+      showRow: '让所有能看到此数据库的人都能看到这一行。',
     },
   }),
   common: {

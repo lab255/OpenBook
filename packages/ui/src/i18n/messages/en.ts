@@ -96,6 +96,7 @@ export const en = {
     discuss: string;
     one: string;
     many: string;
+    showRow: string;
   }} : {
     review: {
       noPage: 'No page selected',
@@ -134,6 +135,7 @@ export const en = {
       discuss: 'Discuss',
       one: '{count} comment',
       many: '{count} comments',
+      showRow: 'Make this row visible to everyone who can see its database.',
     },
   }),
   common: {

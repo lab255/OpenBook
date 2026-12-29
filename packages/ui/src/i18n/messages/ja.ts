@@ -275,6 +275,7 @@ export const ja: PartialMessages = {
       discuss: '話し合う',
       one: 'コメント {count} 件',
       many: 'コメント {count} 件',
+      showRow: 'この行を、データベースを見られる全員に表示します。',
     },
   }),
   common: {

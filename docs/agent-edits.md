@@ -65,6 +65,21 @@ is refused at the REST layer no matter what the tool tries, so a bug or a
 misbehaving client can never out-privilege the token. A token also cannot change
 the agent-edits policy itself (that is owner-only) — it can only write within it.
 
+Creating something new applies at once in every mode: a page, or a database row, along
+with the content it is created with. Nothing you already have changes. Edits to it
+afterwards follow the policy like any other page.
+
+A row normally follows the visibility of its database. If that database can be read by
+people outside your library and its page is on **Suggest**, a row added with a token or
+the MCP server stays restricted: only the owner sees it, its title and properties
+included, until you accept showing it. That suggestion waits on the row's own page, so
+the people who can read the database cannot read it. On **Direct**, the row is public at
+once, as if you had added it.
+
+A **new database** is different, because a token may not create one itself. It is always
+proposed, on the page the agent wants to put it in, and nothing appears in your library
+until you accept it.
+
 The library default governs remote PATs too. A page pinned to **Direct** applies
 a remote MCP write immediately; a page that inherits the **Library default**
 follows that default — so with the library set to Direct, a remote agent writes
