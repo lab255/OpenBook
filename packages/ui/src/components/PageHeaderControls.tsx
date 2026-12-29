@@ -17,6 +17,7 @@ import {setReviewTarget} from '@/lib/reviewPane';
 import {setLinksTarget} from '@/lib/linksPane';
 import {hasPageCustomisation} from '@/components/appearance/PageCustomiseBody';
 import {HEADER_TOOLS} from '@/screens/page-app-classes';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 
 function HeaderOverflowMenu({
@@ -73,6 +74,8 @@ function HeaderOverflowMenu({
  */
 export function PageHeaderControls({pageId}: {pageId: string}) {
   const {t} = useTranslation();
+  // Over the network the library can only be viewed: what changes it isn't offered.
+  const editable = !useNetworkViewOnly();
   const {openInSplit} = useNavigation();
   const {owner, verification, setProperty} = usePageProperties(pageId);
   const cover = usePageCover(pageId);
@@ -101,7 +104,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
       {/* The two pane entry points stay quietly visible at rest — an invisible
           cluster was the only way into Customise/Review for a long time, and
           hover-gating shuts out touch and keyboard users entirely. */}
-      <span
+      {editable && <span
         data-page-header-item="page-tools"
         className={cn(
           'flex items-center gap-1 opacity-50 transition-opacity duration-(--motion-fast)',
@@ -124,7 +127,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         >
           <ClipboardCheck className="h-4 w-4" />
         </IconButton>
-      </span>
+      </span>}
       {/* Page metadata (owner / verification / backlinks / provenance / cover)
           reveals on header hover, focus, or an open menu (Notion-style) — at
           rest it read as clutter above every note's title. */}
@@ -142,13 +145,13 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
             points, owner, and verification stay put; below 40rem provenance
             becomes icon-only and Add cover moves to overflow; below 30rem the
             backlinks action joins it. */}
-        <span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
-        <span data-page-header-item="owner" className="min-w-0 max-w-40 shrink @max-[30rem]:max-w-28">
-          <OwnerEditor owner={owner} onChange={(v) => setProperty(OWNER_PROPERTY_ID, v)} />
-        </span>
-        <span data-page-header-item="verification" className="shrink-0">
-          <VerificationEditor value={verification} onChange={(v) => setProperty(VERIFICATION_PROPERTY_ID, v)} />
-        </span>
+        {editable && <><span className="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden />
+          <span data-page-header-item="owner" className="min-w-0 max-w-40 shrink @max-[30rem]:max-w-28">
+            <OwnerEditor owner={owner} onChange={(v) => setProperty(OWNER_PROPERTY_ID, v)} />
+          </span>
+          <span data-page-header-item="verification" className="shrink-0">
+            <VerificationEditor value={verification} onChange={(v) => setProperty(VERIFICATION_PROPERTY_ID, v)} />
+          </span></>}
         <span data-page-header-item="backlinks" className="shrink-0 @max-[30rem]:hidden">
           <BacklinksControl pageId={pageId} onOpen={openBacklinks} />
         </span>
@@ -160,7 +163,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         {/* "Add cover" deep-links into the Customise pane rather than opening its
             own popover — the pane is the single home for cover + full width, so
             cover is only ever set from one surface. */}
-        {!cover && (
+        {editable && !cover && (
           <button
             data-page-header-item="add-cover"
             type="button"
@@ -171,7 +174,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
             {t('page.addCover')}
           </button>
         )}
-        {!cover && (
+        {editable && !cover && (
           <HeaderOverflowMenu
             includeBacklinks={false}
             includeCover
@@ -182,7 +185,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         )}
         <HeaderOverflowMenu
           includeBacklinks
-          includeCover={!cover}
+          includeCover={editable && !cover}
           onBacklinks={openBacklinks}
           onCover={openCustomise}
           className="ml-auto hidden shrink-0 @max-[30rem]:inline-flex"

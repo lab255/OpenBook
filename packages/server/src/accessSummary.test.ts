@@ -48,6 +48,7 @@ describe('the access summary agrees with the access decision', () => {
   it('for every person, page setting, share, database row and trashed page', async () => {
     closed = new Map();
     const pages: Array<{id: string; hostId?: string; what: string}> = [];
+    const others = (await accessSummary(f.store)).closedPages; // of the fixture itself
     const set = async (id: string, visibility: typeof PAGE_VISIBILITIES[number]) => {
       await f.store.setPageVisibility(id, visibility);
       if (visibility === 'members' || visibility === 'restricted') closed.set(id, visibility);
@@ -86,6 +87,19 @@ describe('the access summary agrees with the access decision', () => {
       'stranger', 'viewer', 'dormant', 'reader', 'writer', 'admin', 'owner', 'invitee', ...MEMBER_STATUSES,
     ].map(user)];
 
+    // The counts say how many pages a visitor can open, too.
+    const visitor = guestPrincipal('Guest');
+    for (const defaultVisibility of ['public', 'members'] as const) {
+      await f.store.updateInstanceConfig({guestAccess: 'read', defaultVisibility});
+      await setOwner(true);
+      const base = await f.store.accessBase(visitor);
+      const kept = await Promise.all(pages.filter((p) => !p.what.startsWith('trashed')).map(async (p) => (await f.store.decidePageAccess(visitor, p.id, base)).decision.canRead));
+      const {openPages, closedPages} = await accessSummary(f.store);
+      const open = openPages.filter((o) => o.visibility === 'public' && !o.page.trashed && pages.some((p) => p.id === o.page.id));
+      if (defaultVisibility === 'public') expect(closedPages).toBe(kept.filter((read) => !read).length + others);
+      else expect(open.length + open.reduce((n, o) => n + o.rows, 0)).toBe(kept.filter(Boolean).length);
+    }
+
     let readable = 0;
     for (const guestAccess of guestAccesses) for (const defaultVisibility of defaults) for (const owned of [true, false]) {
       await f.store.updateInstanceConfig({guestAccess, defaultVisibility});
@@ -123,8 +137,8 @@ describe('the access summary agrees with the access decision', () => {
       {page: {id: shared.id, name: 'Shared', trashed: false}, email: 'maya@example.com', level: 'write'},
     ]);
     expect(summary.openPages).toEqual([
-      {page: {id: gone.id, name: 'Gone', trashed: true}, visibility: 'authenticated', listed: true},
-      {page: {id: open.id, name: 'Open', trashed: false}, visibility: 'public', listed: false},
+      {page: {id: gone.id, name: 'Gone', trashed: true}, visibility: 'authenticated', listed: true, rows: 0},
+      {page: {id: open.id, name: 'Open', trashed: false}, visibility: 'public', listed: false, rows: 0},
     ]);
   });
 });

@@ -3,6 +3,7 @@ import {useData} from '@/data';
 import type {TKey} from '@/i18n';
 import {agentConversation, type AgentActivity} from '@/lib/agentConversation';
 import {AGENT_PANE_ID} from '@/lib/homePage';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {useNavigation, useTranslation} from '@/providers';
 
 export interface Assistant {
@@ -43,7 +44,8 @@ export function useAssistant(): Assistant | null {
   const available = useSyncExternalStore(chat.subscribe, chat.isAvailable, () => false);
   const current = useSyncExternalStore(chat.subscribe, chat.getActivity, () => 'idle' as const);
   const button = useRef<HTMLButtonElement>(null);
-  if (!available) return null;
+  const viewOnly = useNetworkViewOnly();
+  if (!available || viewOnly) return null;
   const open = splitOpen && panes[1]?.pageId === AGENT_PANE_ID;
   const activity = open ? 'idle' : current;
   const action = t(open ? 'agent.close' : 'command.askAssistant');

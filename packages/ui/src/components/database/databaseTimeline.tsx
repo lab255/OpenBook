@@ -14,6 +14,7 @@ import {
 } from '@book.dev/sdk';
 import {readPageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {Select} from '@/components/ui/select';
 import type {UseDatabase} from './useDatabase';
@@ -467,6 +468,7 @@ const TimelineCanvas: React.FC<{
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
+  const viewOnly = useNetworkViewOnly();
   const movedRef = useRef(false);
   const byId = new Map(laid.map((l) => [l.row.id, l]));
 
@@ -521,6 +523,7 @@ const TimelineCanvas: React.FC<{
   }, [drag?.rowId, dayW]);
 
   const begin = (e: React.PointerEvent, rowId: string, mode: DragMode): void => {
+    if (viewOnly) return;
     e.preventDefault();
     e.stopPropagation();
     movedRef.current = false;
@@ -550,6 +553,7 @@ const TimelineCanvas: React.FC<{
     return {x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0)};
   };
   const beginLink = (e: React.PointerEvent, rowId: string): void => {
+    if (viewOnly) return;
     e.preventDefault();
     e.stopPropagation();
     const {x, y} = toBody(e);
@@ -583,6 +587,7 @@ const TimelineCanvas: React.FC<{
 
   // Click empty canvas (no row's lane) → create a new row dated there.
   const onCreateClick = (e: React.MouseEvent): void => {
+    if (viewOnly) return;
     if (movedRef.current) {
       movedRef.current = false;
       return;
@@ -802,7 +807,7 @@ const TimelineCanvas: React.FC<{
 
             <div ref={bodyRef} className="relative isolate" style={{height: bodyH}}>
               {/* Background: clicking empty canvas (no row lane) adds a new row here. */}
-              <div className="absolute inset-0" onClick={onCreateClick} title={t('database.views.addItem')} />
+              <div className="absolute inset-0" onClick={onCreateClick} title={viewOnly ? undefined : t('database.views.addItem')} />
               {gridTicks.map((t) => (
                 <div key={t.key} className="pointer-events-none absolute top-0 h-full border-l border-border/25" style={{left: t.left}} />
               ))}

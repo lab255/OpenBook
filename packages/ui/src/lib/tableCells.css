@@ -110,3 +110,7 @@ html.ob-app .ob-cut-off-tip > p {
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
+
+/* What a relation or file cell holds can still be opened in a library that can only be
+   viewed (see RowValueCell.tsx). Every button in such a cell changes something. */
+html.ob-app .ob-cell-still button { display: none; }

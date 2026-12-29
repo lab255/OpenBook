@@ -648,8 +648,8 @@ export interface ServerInfo {
   /**
    * Whether the server is published on the LAN (bound beyond loopback). When
    * true, the library is reachable by other devices at {@link lanAddress} and the
-   * sidecar also serves the web UI there. The LAN bind is TOKENLESS (STAB-7): the
-   * only gate is the library's guest-access setting (write/read/off). Off by default.
+   * sidecar also serves the web UI there. The LAN bind is TOKENLESS (STAB-7) and
+   * view only: other devices see what anyone with the link can open. Off by default.
    */
   published?: boolean;
   /** The shareable LAN URL (`http://<ip>:<port>`) when published; else null. */
@@ -680,8 +680,8 @@ export interface ServerControls {
   start?(): Promise<ServerInfo>;
   stop?(): Promise<ServerInfo>;
   /** Publish (or unpublish) the server on the LAN — adds the `0.0.0.0` bind and
-   *  serves the web UI there. Tokenless (STAB-7): the library's guest-access
-   *  setting is the only gate. The local UI keeps using IPC; resolves the new
+   *  serves the web UI there. Tokenless (STAB-7) and view only: other devices see
+   *  what anyone with the link can open. The local UI keeps using IPC; resolves the new
    *  status. A library without an owner is not published: the status comes back
    *  unchanged (see {@link ServerControls.lanNeedsOwner}). */
   publish?(enabled: boolean): Promise<ServerInfo>;

@@ -13,6 +13,9 @@ const writes = new Set<PendingWrite>();
 const followers = new Set<(write: PendingWrite) => void>();
 const notAChange = /\/(?:updates|sync|awareness)$|^\/api\/(?:agent|mcp|library|workspace)\/|^\/api\/ai\/(?:search|generate|tasks|complete|index|models)/;
 
+/** Whether a request changes something, so that work is lost if it fails. */
+export const isChange = (method: string, path: string): boolean => method !== 'GET' && !notAChange.test(path);
+
 export const pendingWrites = (): PendingWrite[] => [...writes];
 
 /** Hears of every write, from those on their way now until it stops: even one that fails at once. */
@@ -30,7 +33,7 @@ let lasting = 0;
 let lastingRequests = 0;
 
 export function sendTracked(method: string, path: string, init: RequestInit, send: (init: RequestInit) => Promise<Response>): Promise<Response> {
-  if (method === 'GET' || notAChange.test(path)) return send(init);
+  if (!isChange(method, path)) return send(init);
   const {body} = init;
   const size = body == null ? 0 : typeof body === 'string' && body.length <= LASTING_LIMIT ? new TextEncoder().encode(body).length : Infinity;
   const lasts = lasting + size <= LASTING_LIMIT && lastingRequests < LASTING_REQUESTS;

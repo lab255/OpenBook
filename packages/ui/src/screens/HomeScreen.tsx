@@ -17,6 +17,7 @@ import {useHud, useNavigation, usePreferences, useTranslation} from '@/providers
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {PageMenuItems} from '@/components/PageContextMenu';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {readRecents, subscribeRecents} from '@/lib/recents';
 import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {
@@ -80,6 +81,7 @@ function WidgetHeading({icon: Icon, children}: {icon: typeof Clock; children: st
  */
 export default function HomeScreen() {
   const {t, locale} = useTranslation();
+  const editable = !useNetworkViewOnly();
   const {setHud} = useHud();
   const {pages, selectPage, createPage, createDatabasePage, reload} = useNavigation();
   const {profile} = usePreferences().preferences;
@@ -93,7 +95,7 @@ export default function HomeScreen() {
   const firstRun = pages.length === 0;
   const [trashCount, setTrashCount] = useState(0);
   useEffect(() => {
-    if (!firstRun) return;
+    if (!firstRun || !editable) return;
     let live = true;
     client
       .listTrash()
@@ -102,7 +104,7 @@ export default function HomeScreen() {
     return () => {
       live = false;
     };
-  }, [client, firstRun]);
+  }, [client, firstRun, editable]);
   const emptiedOut = firstRun && trashCount > 0;
 
   const [widgets, setWidgets] = useState<HomeWidgets>(DEFAULT_HOME_WIDGETS);
@@ -213,17 +215,19 @@ export default function HomeScreen() {
   ];
 
   const quickActions = [
-    {icon: FilePlus, label: t('nav.newPage'), run: () => void createPage()},
-    {icon: Database, label: t('nav.newDatabase'), run: () => void createDatabasePage()},
-    {
-      icon: Upload,
-      label: t('home.importContent'),
-      run: () =>
-        setHud((draft) => {
-          draft.importer.open = true;
-          return draft;
-        }),
-    },
+    ...(editable ? [
+      {icon: FilePlus, label: t('nav.newPage'), run: () => void createPage()},
+      {icon: Database, label: t('nav.newDatabase'), run: () => void createDatabasePage()},
+      {
+        icon: Upload,
+        label: t('home.importContent'),
+        run: () =>
+          setHud((draft) => {
+            draft.importer.open = true;
+            return draft;
+          }),
+      },
+    ] : []),
     {
       icon: Search,
       label: t('command.search'),
@@ -275,7 +279,8 @@ export default function HomeScreen() {
         </header>
 
         <div className="flex flex-col gap-8">
-          {firstRun && (
+          {firstRun && !editable && <p className="text-sm text-muted-foreground">{t('networkView.noPages')}</p>}
+          {firstRun && editable && (
             <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5" data-home-widget="get-started">
               <WidgetHeading icon={Sparkles}>{t('home.getStarted')}</WidgetHeading>
               <p className="text-sm text-muted-foreground">{t('home.firstRunHint')}</p>

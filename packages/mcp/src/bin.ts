@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
-import {API, HttpDataClient, type FetchLike} from '@book.dev/sdk';
+import {API, HttpDataClient, NETWORK_VIEW_CODE, type FetchLike} from '@book.dev/sdk';
 import {createOpenBookMcpServer} from './server';
 
 /**
@@ -152,6 +152,9 @@ async function confirmServer(secret: string): Promise<void> {
         'have expired, or the agent API may be off. In OpenBook, open Settings → Agents & AI admin, create a ' +
         'token, and set it as OPENBOOK_TOKEN.',
     );
+  }
+  if (code === NETWORK_VIEW_CODE) {
+    throw new ConnectorError(`the server at ${url} takes no tokens at this address: ${await serverMessage(res)} The token was not sent.`);
   }
   // Only a plain 404 means that the server has no such route. Anything else is a passing
   // fault or a refusal, and says nothing about the token or the server's version.

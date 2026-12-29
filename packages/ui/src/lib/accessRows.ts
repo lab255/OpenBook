@@ -16,6 +16,8 @@ export interface PageEntry {
   page: AccessPageRef;
   level?: AccessLevel;
   form?: Pick<AccessForm, 'kind' | 'accepting'>;
+  /** Rows of a database on the page that open with it. */
+  rows?: number;
   /** An invitation that can't be accepted any more. It opens nothing. */
   invalid?: boolean;
 }
@@ -154,7 +156,7 @@ function audienceRows(summary: AccessSummary, reachable: boolean): AudienceRow[]
       level: who === 'signedIn' || guestAccess === 'write' ? 'comment' : 'view',
       library: isOpen && audience(defaultVisibility) === who ? 'default' : null,
       // Pages in the trash count: they left the lists, but they are not closed.
-      pages: summary.openPages.filter((o) => audience(o.visibility) === who).map((o) => entry(o.page)),
+      pages: summary.openPages.filter((o) => audience(o.visibility) === who).map((o) => ({...entry(o.page), rows: o.rows})),
     }));
   };
   return [...pageRows(), ...formRows].filter((row) => row.library !== null || row.pages.length > 0);

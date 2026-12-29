@@ -1,9 +1,11 @@
-import {createServer, get, request} from 'node:http';
+import {Agent, createServer, get, request} from 'node:http';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {listeners, startServer, type RunningServer} from './server';
+import {API} from '@book.dev/sdk';
+import {isLiveStream, listeners} from './listeners';
+import {startServer, type RunningServer} from './server';
 import {PgliteDb} from './db';
 import {PageStore} from './store';
 import {PageHub} from './hub';
@@ -223,4 +225,38 @@ it('gives stuck requests one limit together, not one per address', async () => {
   expect(Date.now() - started).toBeGreaterThanOrEqual(290);
   expect(Date.now() - started).toBeLessThan(550);
   await Promise.all(cutOff);
+});
+
+it('lets a change finish on a connection that carried a stream before', async () => {
+  const listening = listeners(1000);
+  const used = createServer(({method}, response) => {
+    if (method === 'GET') response.writeHead(404).end();
+    else setTimeout(() => response.end('saved'), 150);
+  });
+  listening.add(used);
+  await new Promise<void>((resolve) => used.listen(0, '127.0.0.1', resolve));
+  const agent = new Agent({keepAlive: true, maxSockets: 1});
+  const send = (method: string, path: string) => new Promise<string>((resolve, reject) => {
+    request({agent, method, path, host: '127.0.0.1', port: (used.address() as {port: number}).port}, (response) => {
+      let text = '';
+      response.on('data', (part) => { text += part; }).on('end', () => resolve(text)).on('error', reject);
+    }).on('error', reject).end();
+  });
+  await send('GET', '/api/pages/gone/stream');
+  const reached = new Promise((resolve) => used.once('request', resolve));
+  const saved = send('POST', '/api/pages');
+  await reached;
+  await listening.close();
+  expect(await saved).toBe('saved');
+  agent.destroy();
+});
+
+it('knows every stream of changes by its address', () => {
+  for (const path of [API.live, API.stream, `${API.pages}/p1/stream`, '/api/databases/d1/stream', `${API.live}?clientId=c`]) {
+    expect(isLiveStream('GET', path), path).toBe(true);
+  }
+  expect(isLiveStream('POST', API.live)).toBe(false);
+  for (const path of [API.pages, `${API.pages}/live-music`, `${API.assets}/stream.png`, `${API.pages}?q=/stream`]) {
+    expect(isLiveStream('GET', path), path).toBe(false);
+  }
 });

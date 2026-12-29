@@ -27,12 +27,14 @@ export interface AccessPageGrant extends PageAcl {
 
 /**
  * A page whose own setting opens it beyond the member list. Rows without a
- * setting of their own follow their database's page, and are not listed.
+ * setting of their own follow their database's page: they are counted there, not listed.
  */
 export interface AccessOpenPage {
   page: AccessPageRef;
   visibility: Extract<EffectiveVisibility, 'public' | 'authenticated'>;
   listed: boolean;
+  /** How many rows of a database on this page it opens as well. */
+  rows: number;
 }
 
 /** A form that can add entries to a database without write access to it. */
@@ -65,6 +67,8 @@ export interface AccessSummary {
   membersFollowLibrary: boolean;
   pageGrants: AccessPageGrant[];
   openPages: AccessOpenPage[];
+  /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
+  closedPages: number;
   forms: AccessForm[];
   agents: {
     /** Whether tokens work at all. */

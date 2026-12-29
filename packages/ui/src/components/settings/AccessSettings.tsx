@@ -6,9 +6,11 @@ import {useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCap
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
+import {accountPerson} from '@/components/account/accountPerson';
 import {SettingsScreen} from '@/components/settings/primitives';
 import {isForbidden, isSignedOut} from '@/components/settings/adminGate';
 import {accessRows, hasAccess, pagesLevel, worksOverWeb, type AccessLevel, type AudienceRow, type PageEntry, type PersonRow} from '@/lib/accessRows';
+import {databaseRows, isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_PEOPLE, type SettingsTab} from '@/lib/hud';
 import {copyText} from '@/lib/pageActions';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
@@ -43,9 +45,6 @@ const FOCUS_READ_MS = 30_000;
 /** A list folds to this many rows, so that one long group doesn't bury the others. */
 const FOLD_AT = 8;
 
-/** Where a development build finds this computer's library; the app itself uses no address. */
-const LOCAL_ORIGIN = 'http://127.0.0.1:4319';
-
 /** What the "n pages" button of a row opens. */
 interface PageList {
   title: string;
@@ -72,6 +71,17 @@ function Group({title, onManage, children}: {title: string; onManage?: () => voi
 }
 
 const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
+
+function CopyButton({text}: {text: string}) {
+  const {t} = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (!(await copyText(text))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copy()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>;
+}
 
 function Row({icon, name, detail, action, inline, dim}: {
   icon?: ReactNode;
@@ -138,7 +148,7 @@ const providerName = (issuer: string): string => issuer.replace(/^https?:\/\//, 
 /** What anyone may read about a library that nobody owns, for a caller who can't read the rest. */
 const unownedSummary = ({guestAccess, trustedIssuers}: InstanceInfo): AccessSummary => ({
   ownerSubject: null, guestAccess, defaultVisibility: 'members', trustedIssuers, emailAuthority: null,
-  members: [], membersFollowLibrary: false, pageGrants: [], openPages: [], forms: [],
+  members: [], membersFollowLibrary: false, pageGrants: [], openPages: [], closedPages: 0, forms: [],
   agents: {enabled: false, remote: false, edits: 'suggest', directPages: [], tokens: []},
 });
 
@@ -156,7 +166,6 @@ export default function AccessSettings() {
   const [allPeople, setAllPeople] = useState(false);
   const [allApps, setAllApps] = useState(false);
   const [list, setList] = useState<PageList | null>(null);
-  const [copied, setCopied] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const reads = useRef(0);
   const lastRead = useRef(0);
@@ -227,22 +236,29 @@ export default function AccessSettings() {
   const count = (n: number, one: TKey, many: TKey) => t(n === 1 ? one : many, {n});
   const countPages = (n: number) => count(n, 'access.onePage', 'access.pages');
   const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
+  const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
   const device = t(isMacPlatform ? 'access.mac' : 'access.computer');
 
   // ── Where the library is, and who is looking at it ────────────────────────
-  const here = Boolean(serverControls) && (!client.connectionBaseUrl || client.connectionBaseUrl === LOCAL_ORIGIN);
+  const here = Boolean(serverControls) && isThisComputersLibrary(client);
   const accounts = account?.accounts ?? [];
   const using = accounts.find((a) => a.id === account?.activeAccountId);
   const isYou = summary.ownerSubject !== null && info.you.subject === summary.ownerSubject;
   const ownerAccount = accounts.find((a) => a.subject === summary.ownerSubject);
-  const ownerName = ownerAccount?.name ?? (isYou ? info.you.email ?? info.you.name : null);
+  const ownerName = (ownerAccount && accountPerson(ownerAccount, t).label) ?? (isYou ? info.you.email ?? info.you.name : null);
   const displayName = (isYou && info.you.name) || ownerName || t('access.owner');
   const elsewhere = here && summary.ownerSubject !== null && Boolean(using?.subject) && using?.subject !== summary.ownerSubject;
 
   // ── What can get in from outside ──────────────────────────────────────────
   /** Null where this app has no say in it. A server it doesn't run itself may listen anywhere. */
   const lan = !here ? null : !network?.managed || network.published === undefined ? 'unknown' : network.published ? 'on' : 'off';
-  const {people, audiences} = accessRows(summary, lan !== 'off');
+  // The app doesn't open a library without an owner to the network.
+  const reachable = lan === null || lan === 'unknown';
+  const {people, audiences} = accessRows(summary, reachable);
+  /** What other devices on the network can view. */
+  const lanAudience = networkAudience(summary);
+  const lanText = (some: TKey, none: TKey) =>
+    opensNothing(lanAudience) ? t(none) : t(some, {pages: networkPages(t, lanAudience)});
   const open = people.filter(hasAccess);
   const {agents} = summary;
   const apps = agents.enabled ? agents.tokens : [];
@@ -273,15 +289,14 @@ export default function AccessSettings() {
 
   const strip = ((): {dot: string | null; title: string; hint: string} => {
     const off = 'bg-muted-foreground/40';
-    const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
-    const lanHint = lan === 'on' ? t('access.lanToo') : lan === 'unknown' && t('access.lanUnknownHint');
+    const lanHint = lan === 'on' ? !opensNothing(lanAudience) && lanText('access.lanToo', 'access.lanNone') : lan === 'unknown' && t('access.lanUnknownHint');
     if (browserLocalLibrary) return {dot: off, title: t('access.browser'), hint: t('access.browserHint')};
-    if (summary.ownerSubject === null && lan !== 'off') {
+    if (summary.ownerSubject === null && reachable) {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.openTo', {who: openTo(false)}), hint: hints(t('access.noOwner'), lan === 'unknown' && t('access.lanUnknownHint'))};
     }
     if (!here) return {dot: null, title: t('access.openTo', {who: openTo(false)}), hint: t('access.elsewhereHint')};
     if (elsewhere) {
-      const vars = {me: using?.name ?? '', device};
+      const vars = {me: using ? accountPerson(using, t).label : '', device};
       const dot = online ? STATUS_DOT_CLASS.ok : off;
       // The address can belong to yet another account than the library.
       const address = !ownedByOther && (ownerName ? t('access.addressWith', {owner: ownerName}) : t('access.addressWithOther'));
@@ -304,7 +319,7 @@ export default function AccessSettings() {
             : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.offline'), hint: hints(t(cause), t('access.stillHere', {device}), lanHint)};
     }
-    if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: t('access.network', {who: openTo(false)}), hint: hints(t('access.webIsOff'), awake)};
+    if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: lanText('access.lanTitlePages', 'access.lanTitleNone'), hint: hints(t('access.webIsOff'), awake)};
     if (lan === 'unknown') return {dot: STATUS_DOT_CLASS.warn, title: t('access.webIsOffTitle'), hint: t('access.lanUnknownHint')};
     return {
       dot: off,
@@ -362,6 +377,7 @@ export default function AccessSettings() {
   const audienceRow = ({who, level, library, pages}: AudienceRow) => {
     const name = t(AUDIENCE[who].name);
     const closed = pages.filter((p) => p.form && !p.form.accepting).length;
+    const rows = pages.reduce((sum, p) => sum + (p.rows ?? 0), 0);
     const total = level === 'answer' ? count(pages.length, 'access.oneForm', 'access.forms') : countPages(pages.length);
     const label = t(closed > 0 && closed === pages.length ? 'access.formClosed' : LEVEL[level]);
     const note = who === 'link' && level === 'view' && t('access.commentSignedIn');
@@ -373,6 +389,7 @@ export default function AccessSettings() {
         detail={dots(
           library && t(library === 'all' ? 'access.wholeLibrary' : 'access.defaultPages'),
           pages.length > 0 && total,
+          rows > 0 && databaseRows(t, rows),
           inTrash(pages),
           closed > 0 && closed < pages.length && t('access.someClosed', {n: closed}),
           pages.length === 0 && note,
@@ -392,7 +409,6 @@ export default function AccessSettings() {
       dim={!agents.enabled}
       detail={dots(
         t(token.scope === 'write' ? 'access.readWrite' : 'access.readOnly'),
-        agents.enabled && lan === 'on' && t('access.alsoLan'),
         worksOverWeb(token, agents) && t(webOn || !here ? 'access.alsoWeb' : 'access.webLater'),
         token.lastUsedAt ? t('access.lastUsed', {when: timeAgo(token.lastUsedAt, locale, t('access.justNow'))}) : t('access.neverUsed'),
       )}
@@ -405,11 +421,6 @@ export default function AccessSettings() {
   const writes = agents.tokens.some((token) => token.scope === 'write');
   const directPages: PageEntry[] = agents.directPages.map((page) => ({key: page.id, page}));
   const address = host ? `https://${host}` : null;
-  const copyAddress = async () => {
-    if (!address || !(await copyText(address))) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
   const openListed = (id: string) => {
     setList(null);
     setHud((draft) => {
@@ -482,9 +493,7 @@ export default function AccessSettings() {
             icon={<Glyph><Globe /></Glyph>}
             name={webOn ? host ?? t('access.connecting') : t('access.off')}
             detail={t(!webOn ? 'access.webOff' : online ? (signInOnly ? 'access.webSignIn' : 'access.webOn') : status === 'connecting' ? 'access.connecting' : 'access.offline')}
-            action={webOn && address && (
-              <Button variant="outline" size="sm" className="text-foreground" onClick={() => void copyAddress()}>{t(copied ? 'access.copied' : 'access.copy')}</Button>
-            )}
+            action={webOn && address && <CopyButton text={address} />}
           />
         </Group>
       )}
@@ -492,13 +501,15 @@ export default function AccessSettings() {
       {lan && serverControls?.publish && (
         <Group title={t('access.lanTitle')} onManage={manage('sharing', SETTINGS_SECTION_NETWORK)}>
           <Row
+            inline
             icon={<Glyph><Wifi /></Glyph>}
-            name={t('access.lanDevices')}
-            detail={t(lan === 'unknown' ? 'access.lanUnknown' : lan === 'off' ? 'access.off'
-              : summary.ownerSubject === null ? 'access.noOwner' : apps.length > 0 ? 'access.lanOnApps' : 'access.lanOn')}
-            action={lan === 'unknown' && (
+            name={(lan === 'on' && network?.lanAddress) || t('access.lanDevices')}
+            detail={lan === 'on'
+              ? lanText('access.lanOpen', 'access.lanNone')
+              : t(lan === 'unknown' ? 'access.lanUnknown' : 'access.off')}
+            action={lan === 'unknown' ? (
               <Button variant="outline" size="sm" className="text-foreground" onClick={() => void load()}>{t('access.tryAgain')}</Button>
-            )}
+            ) : lan === 'on' && network?.lanAddress && <CopyButton text={network.lanAddress} />}
           />
         </Group>
       )}
@@ -516,11 +527,12 @@ export default function AccessSettings() {
             {list?.note && <DialogDescription>{list.note}</DialogDescription>}
           </DialogHeader>
           <ul className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto p-0.5">
-            {list?.pages.map(({key, page, level, form, invalid}) => {
+            {list?.pages.map(({key, page, level, form, invalid, rows}) => {
               const note = [
                 invalid ? t('access.inviteInvalid') : level && t(LEVEL[level]),
                 form && t(form.kind === 'database' ? 'access.formLink' : 'access.formPage'),
                 form && !form.accepting && t('access.formClosed'),
+                !!rows && databaseRows(t, rows),
                 page.trashed && t('access.inTrash'),
               ].filter(Boolean).join(' · ');
               const text = (
