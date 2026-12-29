@@ -107,7 +107,7 @@ export function bringsOtherConversion(storedUpdate: Uint8Array, update: Uint8Arr
 type OldBlock = {id?: string; type?: string; data?: {text?: unknown}};
 const oldBlocks = (data: PageSnapshot): OldBlock[] => {
   const blocks = (data.editorjs as {blocks?: unknown} | null | undefined)?.blocks;
-  return Array.isArray(blocks) ? blocks as OldBlock[] : [];
+  return Array.isArray(blocks) ? blocks.filter((block): block is OldBlock => !!block && typeof block === 'object') : [];
 };
 /**
  * Whether a save takes away text in the old format that the page's document never took over.
@@ -115,16 +115,17 @@ const oldBlocks = (data: PageSnapshot): OldBlock[] => {
  * The text stayed beside it, out of sight, until the next save wrote the document's own
  * blocks there. A conversion, or a document written as a whole, shows by its author or mark.
  * A save in the old format brings no document, so the one it replaces is looked at.
- * `null` when that document can't be read.
+ * `null` when it can't be told: what is stored may be damaged, or of a shape nobody expects.
+ * That must stop neither the save nor the clean-up, so nothing here may throw.
  */
 export function losesOlderText(before: PageSnapshot, after: PageSnapshot): boolean | null {
-  const old = oldBlocks(before), update = binary(after) ?? binary(before);
-  if (!update || !old.some(block => block.type !== 'paragraph' || String(block.data?.text ?? '').trim())) return false;
-  // An ordinary page keeps a copy of its own blocks in that place, under their ids.
-  const own = (blocks: ServerBlockJSON[]): boolean => blocks.some(block => ids.has(block.id) || own(block.children ?? []));
-  const ids = new Set(old.map(block => block.id));
-  if (own((before.blockdoc as {blocks?: ServerBlockJSON[]} | undefined)?.blocks ?? []) || equal(before.editorjs, after.editorjs)) return false;
   try {
+    const old = oldBlocks(before), update = binary(after) ?? binary(before);
+    if (!update || !old.some(block => block.type !== 'paragraph' || String(block.data?.text ?? '').trim())) return false;
+    // An ordinary page keeps a copy of its own blocks in that place, under their ids.
+    const own = (blocks: ServerBlockJSON[]): boolean => blocks.some(block => ids.has(block.id) || own(block.children ?? []));
+    const ids = new Set(old.map(block => block.id));
+    if (own((before.blockdoc as {blocks?: ServerBlockJSON[]} | undefined)?.blocks ?? []) || equal(before.editorjs, after.editorjs)) return false;
     const {clocks, seed} = updateEvidence(bytes(update));
     return seed === undefined && !clocks.has(1);
   } catch { return null; }

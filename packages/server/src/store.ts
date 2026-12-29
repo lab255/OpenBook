@@ -4770,7 +4770,7 @@ export class PageStore {
 
   /** Protects, among the versions about to go, each that alone holds older text nobody was
    *  shown: the page lost it before its saves began to protect the version themselves.
-   *  Returns the versions that can't be judged, because what replaced them can't be read. */
+   *  Returns each version that can't be judged, because it or what replaced it can't be read. */
   private async protectOlderText(doomed: string, limits: number[]): Promise<string[]> {
     const candidates = await this.db.query<{id: string; page_id: string}>(
       `SELECT id, page_id FROM page_versions WHERE ${doomed}
@@ -4790,7 +4790,9 @@ export class PageStore {
              AND (created_at, id) >= (SELECT created_at, id FROM page_versions WHERE id = $2)
            UNION ALL SELECT data, 1, now(), id FROM pages WHERE id = $1
          ) states ORDER BY page, created_at, id LIMIT 2`, [pageId, id]);
-      const loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data));
+      let loses: boolean | null = null;
+      try { loses = !!after && losesOlderText(parseSnapshot(before.data), parseSnapshot(after.data)); }
+      catch { /* not a page at all: this one can't be judged, and the others still are */ }
       if (loses === null) unread.push(id);
       if (!loses) continue;
       await this.db.query('UPDATE page_versions SET protected_until = \'infinity\' WHERE id = $1', [id]);

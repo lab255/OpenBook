@@ -174,6 +174,65 @@ describe('a stored state that cannot be read', () => {
   });
 });
 
+describe('a stored page of a shape nobody expects', () => {
+  const doc = add(new Y.Doc(), 'Accepted'), {update, blocks} = encodeSnapshot(doc);
+  const shapes: Array<[string, Record<string, unknown>]> = [
+    ['null among the old blocks', {editorjs: {blocks: [null, ...(OLD.editorjs as {blocks: unknown[]}).blocks]}, blockdoc: {update, blocks}}],
+    ['old blocks that are not objects', {editorjs: {blocks: ['x', 1]}, blockdoc: {update, blocks}}],
+    ['an old block with text that is an object', {editorjs: {blocks: [{type: 'paragraph', data: {text: {toString: 'x'}}}]}, blockdoc: {update, blocks}}],
+    ['old blocks that are no list', {editorjs: {blocks: 'x'}, blockdoc: {update, blocks}}],
+    ['an old part that is no object', {editorjs: 'x', blockdoc: {update, blocks}}],
+    ['blocks that are no list, with an update', {blockdoc: {update, blocks: 'x'}}],
+    ['blocks that are no list, without one', {blockdoc: {blocks: 'x'}}],
+    ['null among the blocks', {blockdoc: {update, blocks: [null, ...blocks]}}],
+    ['children that are no list', {blockdoc: {update, blocks: [{...blocks[0], children: 'x'}]}}],
+    ['null among the children', {blockdoc: {update, blocks: [{...blocks[0], children: [null]}]}}],
+    ['a document that is no object', {blockdoc: 'x'}],
+  ];
+  const odd = (shape: Record<string, unknown>) => ({...OLD, editor: 'blocks', ...shape}) as unknown as PageSnapshot;
+
+  // What was refused before this is refused still, and is not looked at here: every save of a
+  // page with `null` among its blocks, and one in the new format that can't be merged.
+  const refused = ['null among the blocks, new', 'null among the blocks, old', 'children that are no list, new', 'null among the children, new'];
+  it.each(shapes.flatMap(([name, shape]) => [[name, 'new', shape], [name, 'old', shape]] as const).filter(([name, format]) => !refused.includes(`${name}, ${format}`)))('can be saved: %s, by a save in the %s format', async (_, format, shape) => {
+    await db.query('UPDATE pages SET data = $2::jsonb WHERE id = $1', [page.id, JSON.stringify(odd(shape))]);
+    const same = new Y.Doc(); // the app goes on with the page's document
+    Y.applyUpdate(same, Y.encodeStateAsUpdate(doc));
+    const data = format === 'new' ? edited(add(same, 'New')) : old('Newer words');
+    const answer = await app.request(`/api/pages/${page.id}`, {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1'}, body: JSON.stringify({name: 'Old', data})});
+    expect(answer.status).toBe(200);
+    expect(JSON.stringify((await store.getPage(page.id))!.data)).toContain(format === 'new' ? 'New' : 'Newer words');
+  });
+
+  it('is spared by the clean-up when it can\'t be judged, and never stops it', async () => {
+    const history = async (states: unknown[]) => {
+      const {id} = await store.upsertPage({name: 'History', data: old('Now')});
+      for (const [n, data] of [...states, ...Array.from({length: 4}, (_, i) => edited(add(new Y.Doc(), `Edit ${i}`)))].entries()) {
+        await db.query('INSERT INTO page_versions (id, page_id, data, created_at) VALUES (gen_random_uuid(), $1, $2::jsonb, now() - ($3::int * interval \'1 day\'))', [id, JSON.stringify(data), 200 - n]);
+      }
+      return id;
+    };
+    const count = async (id: string) => (await store.listPageVersions(id)).length;
+    // Each shape as the version that goes, and as what took the place of one that goes.
+    const odds: Array<[string, string, unknown]> = [];
+    for (const [name, shape] of [...shapes, ['a page that is only text', null] as const]) {
+      const data = shape ? odd(shape) : 'x';
+      odds.push([`${name}, going`, await history([data]), data], [`${name}, coming`, await history([OLD, data]), OLD]);
+    }
+    const healthy = await history([{...OLD, editorjs: {blocks: []}}]);
+    expect(await count(healthy)).toBe(5);
+
+    expect(await store.prunePageVersions()).toBeGreaterThan(0);
+    expect(await count(healthy)).toBe(3);
+    const lost: string[] = [];
+    for (const [name, id, first] of odds) {
+      const left = await db.query<{data: unknown}>('SELECT data FROM page_versions WHERE page_id = $1', [id]);
+      if (JSON.stringify(first).includes('Older words') && !JSON.stringify(left).includes('Older words')) lost.push(name);
+    }
+    expect(lost).toEqual([]);
+  });
+});
+
 describe('nothing is kept longer than before', () => {
   const plain = createSeededDoc.bind(null, [{type: 'paragraph', text: 'Seeded'}] as never);
   it.each<[string, () => {first: Y.Doc; data?: PageSnapshot}]>([
