@@ -1,4 +1,4 @@
-import { withMenuRoot, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
+import { withMenuRoot, withMenuTrigger, withMenuFocus, withMenuSelect, type MenuSelection } from "./menu-focus"
 import {FluidHover, MENU_FILL} from "./fluid-hover"
 import {APP_BUTTON_ROW} from "./menu-app-classes"
 import { MenuLists, MenuListsContext, SubInPlace, Coverable } from "./menu-lists"
@@ -18,7 +18,7 @@ import { MENU_MARK, SUBMENU_OFFSET, menuCheckRow, menuItemRow, menuLabel, menuSe
 
 const DropdownMenu = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Root : withMenuRoot(DropdownMenuPrimitive.Root)
 
-const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
+const DropdownMenuTrigger = __OB_SAFE_EXPORT_VIEWER__ ? DropdownMenuPrimitive.Trigger : withMenuTrigger(DropdownMenuPrimitive.Trigger)
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 

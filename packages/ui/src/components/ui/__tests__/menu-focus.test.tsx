@@ -54,3 +54,33 @@ it.each(['Escape', 'Copy'])('cancels the handoff on reopen followed by %s', asyn
   await waitFor(() => expect(restore).toHaveBeenCalledOnce());
   expect(rename).not.toHaveBeenCalled();
 });
+
+it.each(['mouse', 'touch'])('opens again when its button is pressed while it still fades out (%s)', async (pointerType) => {
+  const change = vi.fn();
+  render(
+    <DropdownMenu onOpenChange={change}>
+      <style>{'[role="menu"][data-state="closed"] { animation-name: fadeOut; }'}</style>
+      <DropdownMenuTrigger>Account</DropdownMenuTrigger>
+      <DropdownMenuContent><DropdownMenuItem>Switch</DropdownMenuItem></DropdownMenuContent>
+    </DropdownMenu>,
+  );
+  const trigger = screen.getByText('Account');
+  const press = () => {
+    fireEvent.pointerDown(trigger, {button: 0, pointerType});
+    fireEvent.click(trigger);
+  };
+  press();
+  const menu = screen.getByRole('menu');
+  await new Promise((done) => setTimeout(done)); // from here on it hears presses outside
+  fireEvent.click(screen.getByText('Switch'));
+  expect(menu.dataset.state).toBe('closed');
+  expect(menu.isConnected).toBe(true);
+  press();
+  expect(menu.dataset.state).toBe('open');
+  expect(change.mock.calls).toEqual([[true], [false], [true]]);
+
+  // A press anywhere else still closes it.
+  fireEvent.pointerDown(document.body, {button: 0, pointerType});
+  fireEvent.click(document.body);
+  expect(menu.dataset.state).toBe('closed');
+});
