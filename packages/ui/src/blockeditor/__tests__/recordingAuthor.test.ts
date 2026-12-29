@@ -6,7 +6,7 @@ import {holdDoc, registerOpenDoc} from '@/lib/openDocs';
 import {personLeft, present} from '@/lib/person';
 import {registerBlockEditorDoc} from '@/lib/aiBridge';
 import {discardRecordings, hasRecording, meetingRecorder, meetingSessions, meetingSessionsStoring, setMeetingSessionClient, waitsForAuthor} from '../meetingSessions';
-import {blockProp, createDoc, decodeSnapshot, encodeSnapshot, findBlock, type BlockDocSnapshot} from '../model';
+import {blockProp, createDoc, decodeSnapshot, encodeSnapshot, findBlock, setBlockProp, type BlockDocSnapshot} from '../model';
 import type {BlockEditorController} from '../useBlockEditor';
 
 const identity = (sub: string) => `${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
@@ -35,10 +35,10 @@ function library() {
   let page = {id: 'page', name: 'Meeting', data: {blockdoc: encodeSnapshot(createDoc([{id: 'm', type: 'meeting', props: {}, children: []}]))}};
   const sent: [string, string | null][] = [];
   let sounds = 0;
-  const before = {upload: async () => {}, transcript: async () => {}, read: async () => {}};
+  const before = {upload: async () => {}, transcript: async () => {}, read: async () => {}, save: async () => {}};
   const store = {
     getPage: async () => { sent.push(['read', present()]); await before.read(); return page; },
-    savePage: async (next: typeof page) => { sent.push(['page', present()]); page = next; },
+    savePage: async (next: typeof page) => { sent.push(['page', present()]); await before.save(); page = next; },
   } as unknown as DataClient;
   setMeetingSessionClient(store);
   setAssetBridge({
@@ -217,6 +217,7 @@ describe('a recording stays with whoever started it', () => {
     signIn('noor'); sent.length = 0;
     discardRecordings('page', 'i#noor'); expect(hasRecording('page', 'i#mira')).toBe(true);
     discardRecordings('page', 'i#mira'); expect(hasRecording('page', 'i#mira')).toBe(false);
+    expect(meetingSessions()).toEqual([]);
     await soon();
     expect(meetingSessionsStoring()).toBe(false);
     signIn(null); await soon();
@@ -451,5 +452,186 @@ describe('a recording stays with whoever started it', () => {
     expect(page.session.active).toBe(true);
     page.session.stop(); await soon(50);
     expect(stored()).toEqual({sounds: 1, transcript: ['said 1'], status: 'done'});
+  });
+});
+
+describe('after a discard the block can record again', () => {
+  const never = () => new Promise<void>(() => {});
+  const refused = (status?: number) => () => Promise.reject(Object.assign(new Error('no'), {status}));
+  type Page = ReturnType<ReturnType<typeof library>['open']>;
+  type Before = ReturnType<typeof library>['before'];
+  const cases: [string, (page: Page, before: Before) => Promise<unknown> | void][] = [
+    ['while the microphone is asked for', (page) => { getUserMedia.mockImplementationOnce(() => new Promise(() => {})); void page.session.start(); }],
+    ['while it records', (page) => page.session.start()],
+    ['while it is paused', async (page) => { await page.session.start(); page.session.pause(); }],
+    ['before the microphone has given its last piece', async (page) => {
+      vi.stubGlobal('MediaRecorder', class extends Microphone { stop() { this.state = 'inactive'; setTimeout(() => super.stop(), 40); } });
+      await page.session.start(); page.session.stop();
+    }],
+    ['while sound is sent', async (page, before) => { before.upload = never; await page.session.start(); page.session.stop(); }],
+    ['while sound is sent that arrives later', async (page, before) => { before.upload = () => soon(60); await page.session.start(); page.session.stop(); }],
+    ['before sound is sent again', async (page, before) => { before.upload = refused(); await page.session.start(); page.session.stop(); }],
+    ['after sound was refused', async (page, before) => { before.upload = refused(403); await page.session.start(); page.session.stop(); }],
+    ['while it is transcribed', async (page, before) => { before.transcript = never; await page.session.start(); page.session.stop(); }],
+    ['after the transcript was refused', async (page, before) => { before.transcript = refused(403); await page.session.start(); page.session.stop(); }],
+  ];
+  const places: [string, (lib: ReturnType<typeof library>, page: Page) => void][] = [
+    ['on the open page', () => {}],
+    ['from the bubble, with the page closed', (_lib, page) => page.close()],
+  ];
+  const people: [string, (lib: ReturnType<typeof library>) => void][] = [
+    ['signed in', () => signIn('mira')],
+    ['signed out', () => signIn(null)],
+    ['in the library kept on this device', (lib) => { signIn('mira'); setMeetingSessionClient(lib.store, true); }],
+  ];
+  describe.each(people)('%s', (_, who) => describe.each(places)('%s', (_place, leave) => {
+    it.each(cases)('%s', async (_case, until) => {
+      signIn('mira');
+      const lib = library(); who(lib);
+      const {open, before, stored} = lib, page = open();
+      await until(page, before); await soon();
+      leave(lib, page); await soon(20);
+      const kept = stored().sounds;
+      page.session.discard(); await soon(20);
+      before.upload = async () => {}; before.transcript = async () => {};
+      const again = page.session.visible ? page : open();
+      expect(blockProp(findBlock(again.doc, 'm')!.block, 'status') ?? 'idle').toMatch(/idle|done/);
+      await again.session.start();
+      expect(again.session.active).toBe(true);
+      await soon(50); // whatever was still on its way
+      expect(again.session.active).toBe(true);
+      again.session.stop(); await soon(80);
+      again.close(); await soon(20);
+      expect(stored()).toMatchObject({status: 'done'});
+      expect(stored().sounds).toBeGreaterThan(kept);
+      expect(again.session.error).toBe('');
+      expect(meetingSessions()).toEqual([]);
+    });
+  }));
+
+  const status = (doc: Page['doc']) => blockProp(findBlock(doc, 'm')!.block, 'status');
+  /** Recorded on a page that is closed by now. The piece is in the copy that is about to be saved. */
+  const halfSaved = async () => {
+    signIn('mira');
+    const lib = library(), page = lib.open();
+    await page.session.start(); page.close(); await soon(50);
+    let reads = 0, go = () => {}; const wait = new Promise<void>((resolve) => { go = resolve; });
+    // The page is read a second time right before it is saved whole.
+    lib.before.read = () => { reads += 1; return reads === 2 ? wait : Promise.resolve(); };
+    page.session.pause(); await vi.waitFor(() => expect(reads).toBe(2));
+    return {...lib, page, go: () => { lib.before.read = async () => {}; go(); }};
+  };
+  it.each([
+    ['with its author here', () => {}, () => {}],
+    ['with its author away', () => signIn('noor'), () => signIn('mira')],
+  ])('a piece that was just being saved with the page is not stored, %s', async (_, leave, back) => {
+    const {page, stored, go} = await halfSaved();
+    await soon(20); leave(); page.session.discard(); await soon(); back(); await soon(); go(); await soon(80);
+    expect(stored()).toEqual({sounds: 0, transcript: [], status: 'done'});
+    expect(page.session.error).toBe('');
+    expect(meetingSessions()).toEqual([]);
+  });
+
+  it('also at once, while its end is still being saved', async () => {
+    signIn('mira');
+    const {open, before} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    let saved = () => {}; before.save = () => new Promise<void>((resolve) => { saved = resolve; });
+    page.session.discard(); await soon();
+    const again = open(); expect(status(again.doc)).toBe('recording'); // as the library still has it
+    await again.session.start();
+    expect(again.session.active).toBe(true);
+    before.save = async () => {}; saved(); await soon(50);
+    expect(again.session.active).toBe(true);
+    expect(status(again.doc)).toBe('recording');
+  });
+
+  it('without a connection its end is noted later, and nobody is bothered with it', async () => {
+    signIn('mira');
+    const {open, before, stored} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    before.save = refused();
+    const errors = new Set<string>(); page.session.subscribe(() => errors.add(page.session.error));
+    page.session.discard(); await soon(50);
+    expect([...errors]).toEqual(['']);
+    expect(stored().status).toBe('recording');
+    expect(hasRecording('page', 'i#mira')).toBe(false);
+    before.save = async () => {};
+    const again = open(); expect(status(again.doc)).toBe('done');
+    await again.session.start(); expect(again.session.active).toBe(true);
+  });
+
+  it('nothing is left of it when the page can’t be written any more', async () => {
+    signIn('mira');
+    const {open, before} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    before.save = refused(403);
+    page.session.discard(); await soon(50);
+    expect(page.session.error).toBe('');
+    expect(meetingSessions()).toEqual([]);
+  });
+
+  it('a late refusal of something from before it is not shown', async () => {
+    signIn('mira');
+    const {open, before, stored} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    let refuse = () => {}; before.save = () => new Promise<void>((_resolve, reject) => { refuse = () => { before.save = async () => {}; reject(Object.assign(new Error('no'), {status: 403})); }; });
+    page.session.pause(); await soon(50);
+    page.session.discard();
+    const errors = new Set<string>(); page.session.subscribe(() => errors.add(page.session.error));
+    refuse(); await soon(50);
+    expect([...errors]).toEqual(['']);
+    expect(stored()).toEqual({sounds: 0, transcript: [], status: 'done'}); // which was saved all the same
+  });
+
+  it.each(['pause', 'stop'] as const)('and a late refusal doesn’t stop the next recording either (%s)', async (how) => {
+    signIn('mira');
+    const {open, before} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    let refuse = () => {}; before.save = () => new Promise<void>((_resolve, reject) => { refuse = () => { before.save = async () => {}; reject(Object.assign(new Error('no'), {status: 403})); }; });
+    page.session[how](); await soon(50); // saves the piece, or first that it stopped
+    page.session.discard();
+    const again = open(); await again.session.start();
+    expect(again.session.active).toBe(true);
+    refuse(); await soon(50);
+    expect([again.session.active, again.session.error]).toEqual([true, '']);
+    before.upload = refused(403); again.session.stop(); await soon(50);
+    expect(again.session.error).not.toBe(''); // what goes wrong from now on is shown
+  });
+
+  it('a late answer doesn’t hide what went wrong with the next recording', async () => {
+    signIn('mira');
+    const {open, before} = library(), page = open();
+    let answer = () => {}; before.upload = () => new Promise<void>((resolve) => { answer = resolve; });
+    await page.session.start(); page.session.stop(); await soon(20);
+    page.session.discard(); before.upload = refused(403);
+    await page.session.start(); page.session.stop(); await soon(20);
+    expect(page.session.error).not.toBe('');
+    answer(); await soon(20);
+    expect(page.session.error).not.toBe('');
+  });
+
+  it('it doesn’t end what somebody records there meanwhile', async () => {
+    signIn('mira');
+    const {open, before} = library(), page = open();
+    before.upload = refused(403);
+    await page.session.start(); page.session.stop(); await soon(50);
+    expect(status(page.doc)).toBe('done');
+    setBlockProp(findBlock(page.doc, 'm')!.block, 'status', 'recording'); // on another device
+    page.session.discard(); await soon(50);
+    expect(status(page.doc)).toBe('recording');
+  });
+
+  it('nothing shows for the next person if its author leaves right after', async () => {
+    signIn('mira');
+    const {open, before, stored} = library(), page = open();
+    await page.session.start(); page.close(); await soon(50);
+    before.read = () => soon(30);
+    page.session.discard(); signIn('noor'); await soon(80);
+    expect(waitsForAuthor(page.session)).toBe(false);
+    expect(hasRecording('page', 'i#mira')).toBe(false);
+    signIn('mira'); await soon(120);
+    expect(stored().status).toBe('done');
+    expect(meetingSessions()).toEqual([]);
   });
 });
