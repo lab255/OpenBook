@@ -21,7 +21,7 @@ export default function AccountSettings() {
   const refused = accounts.find((account) => account.id === activeAccountId && account.needsSignIn);
 
   return (
-    <SettingsScreen title={t('account.signin.title')} description={t(`${signin}.description`)}>
+    <SettingsScreen title={t('account.signin.title')} description={accounts.length === 0 ? t(`${signin}.description`) : undefined}>
       {/* The account in use was refused. It stays in use until the person signs in
           again or picks another one. */}
       {refused && !signInPending && (

@@ -1,4 +1,4 @@
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import ProfileMenu from '../ProfileMenu';
 import {I18nProvider, PlatformCapabilitiesProvider, type PlatformCapabilities} from '@/providers';
@@ -93,5 +93,19 @@ describe('ProfileMenu', () => {
   it('says which account "Sign out" means', () => {
     show();
     expect(within(open()).getByRole('menuitem', {name: 'Sign out home@example.com'})).toBeTruthy();
+  });
+
+  it('removes the account in use when it is signed out already', async () => {
+    h.account.accounts = [account('home', {needsSignIn: true}), account('work')];
+    h.confirm.mockResolvedValue(true);
+    show();
+    const menu = open();
+    expect(within(menu).queryByText(/^Sign out/)).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', {name: 'Remove home@example.com'}));
+    await waitFor(() => expect(h.account.signOut).toHaveBeenCalledTimes(1));
+    expect(h.confirm.mock.calls[0][0]).toMatchObject({
+      title: 'Remove home@example.com?',
+      description: 'Until you sign in again, this browser no longer knows home@example.com. No pages are deleted. OpenBook then uses work@example.com.',
+    });
   });
 });

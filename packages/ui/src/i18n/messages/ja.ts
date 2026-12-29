@@ -2516,6 +2516,8 @@ export const ja: PartialMessages = {
           browser: 'あなた（このブラウザー）',
           device: 'あなた（このデバイス）',
         },
+        /** A place as a sentence's subject. A space ends one that a Latin word ends. */
+        place: {mac: 'この Mac ', browser: 'このブラウザー', device: 'このデバイス'},
         openBookAccount: 'OpenBook アカウント',
         signIn: 'サインイン',
         signedOut: 'サインアウト済み',
@@ -2539,7 +2541,7 @@ export const ja: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: 'もう一度サインイン',
-        againBody: 'サインインするまで、OpenBook は {name} を使えません。この端末からは何も削除されていません。',
+        againBody: 'サインインするまで、OpenBook は {name} を使えません。何も削除されていません。',
         title: 'サインインを確認できません',
         body: 'サインインの期限が切れ、更新できませんでした。接続先サーバーのページを読み込めないことがあります。',
         reconnect: 'もう一度試す',
@@ -2549,14 +2551,13 @@ export const ja: PartialMessages = {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
         openAgain: 'ブラウザーをもう一度開く',
         cancel: 'キャンセル',
-        connectedAs: 'この端末',
         lastSynced: '前回の同期',
         never: '未同期',
         syncNow: '今すぐ同期',
         signOut: 'サインアウト',
         openDashboard: '端末を管理',
         whatSyncs: 'プロフィール、一般設定、表示する機能、ライブラリ一覧が同期されます。ページは同期されず、ライブラリのある場所に残ります。',
-        signOutHint: 'サインアウトしてもページは削除されません。この端末でアカウントを確実に使えなくするには、「端末を管理」からも削除してください。',
+        signOutHint: 'サインアウトしてもページは削除されません。{here}でアカウントを確実に使えなくするには、「端末を管理」からも削除してください。',
         manualToggle: 'アプリが開かない場合はコードを入力',
         manualHint: 'ブラウザーに表示されたコードをコピーして、ここに貼り付けてください。リンク全体でもかまいません。',
         manualPlaceholder: 'コードを貼り付け',
@@ -2574,7 +2575,7 @@ export const ja: PartialMessages = {
         connecting: 'サインインしています…',
         whatSyncs:
           'OpenBook は、このライブラリで本人確認を行うためだけにサインイン情報を使用します。ページとドキュメントはデータサーバーに保存されたままです。',
-        signOutHint: 'サインアウトすると、この端末から OpenBook のサインイン情報が削除されます。',
+        signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? 'サインアウトすると、この端末から OpenBook のサインイン情報が削除されます。' : 'サインアウトすると、{here}からこのサインイン情報が削除されます。ページは削除されません。',
       },
     },
     switcher: {
@@ -2586,11 +2587,11 @@ export const ja: PartialMessages = {
       dormant: 'サインイン済み',
       switchTo: '{name} に切り替える',
       addAnother: '別のアカウントを追加',
-      removeAccount: '{name} をこの端末から削除',
+      removeAccount: __OB_SAFE_EXPORT_VIEWER__ ? '{name} をこの端末から削除' : '{name} を削除',
       removeConfirmTitle: '{name} を削除しますか？',
       removeConfirmBody:
-        'この端末から {name} を解除するだけです。いつでも再度サインインすれば復元できます。他のアカウントやローカルデータには影響しません。',
-      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'サインアウトすると、この端末で使用中のアカウントが解除されます。他のアカウントはサインインしたままです。端末を完全に無効化するには、アカウントのダッシュボードから削除してください。' : 'サインアウトするのは使用中のアカウントだけで、ページは削除されません。この端末でアカウントを確実に使えなくするには、「端末を管理」からも削除してください。',
+        __OB_SAFE_EXPORT_VIEWER__ ? 'この端末から {name} を解除するだけです。いつでも再度サインインすれば復元できます。他のアカウントやローカルデータには影響しません。' : 'もう一度サインインするまで、{here}では {name} を使えません。ページは削除されません。',
+      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'サインアウトすると、この端末で使用中のアカウントが解除されます。他のアカウントはサインインしたままです。端末を完全に無効化するには、アカウントのダッシュボードから削除してください。' : 'サインアウトするのは使用中のアカウントだけで、ページは削除されません。{here}でアカウントを確実に使えなくするには、「端末を管理」からも削除してください。',
       openBookIdentity: __OB_SAFE_EXPORT_VIEWER__ ? 'OpenBook の本人情報' : 'このサーバーのみ',
     },
     error: {

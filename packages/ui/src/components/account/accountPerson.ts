@@ -36,17 +36,72 @@ export function useHere(): 'mac' | 'browser' | 'device' {
   return isMacPlatform && !navigator.maxTouchPoints ? 'mac' : 'device';
 }
 
-/** Signs out the account in use, after saying what that changes. */
-export function useSignOut(): () => Promise<void> {
+const BROWSERS: Array<[string, RegExp]> = [
+  ['Edge', /Edg(?:e|A|iOS)?\//],
+  ['Opera', /OPR\//],
+  ['Samsung Internet', /SamsungBrowser\//],
+  ['Firefox', /(?:Firefox|FxiOS)\//],
+  ['Chrome', /(?:Chrome|CriOS)\//],
+  ['Safari', /Version\/.*Safari\//],
+];
+
+/** What runs OpenBook here, by name. The account service tells devices apart by a
+ * number after that name, which says nothing to a person. */
+export function useProgram(): string {
+  const {deviceName} = useAccount();
+  const browser = useHere() === 'browser' && BROWSERS.find(([, agent]) => agent.test(navigator.userAgent))?.[0];
+  return browser || deviceName.split(' · ')[0];
+}
+
+/** The place inside a sentence ("this browser"), and on its own ("This browser"). */
+export function usePlace(): {place: string; title: string} {
+  const {t} = useTranslation();
+  const place = t(`account.person.place.${useHere()}`);
+  return {place, title: place.charAt(0).toUpperCase() + place.slice(1).trimEnd()};
+}
+
+/** Takes an account off this device, after saying what that changes. */
+export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void> {
   const {t} = useTranslation();
   const confirm = useConfirm();
+  const {accounts, activeAccountId, removeAccount, signOut} = useAccount();
+  const {place} = usePlace();
+  return async (account) => {
+    const inUse = account.id === activeAccountId;
+    const next = inUse && accountAfter(accounts, account.id);
+    const name = accountPerson(account, t).label;
+    const ok = await confirm({
+      title: t('account.switcher.removeConfirmTitle', {name}),
+      description: [
+        t('account.switcher.removeConfirmBody', {name, here: place}),
+        next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
+      ].filter(Boolean).join(' '),
+      confirmText: t('common.remove'),
+      cancelText: t('common.cancel'),
+      destructive: true,
+      returnFocus: document.activeElement,
+    });
+    if (!ok) return;
+    if (inUse) signOut();
+    else removeAccount(account.id);
+  };
+}
+
+/** The way to leave the account in use, by name. One that was refused is signed out
+ * already, so it is removed. */
+export function useSignOut(): {label: string; run: () => Promise<void>} | null {
+  const {t} = useTranslation();
+  const confirm = useConfirm();
+  const remove = useRemoveAccount();
   const {accounts, activeAccountId, signOut} = useAccount();
-  return async () => {
-    const active = accounts.find((account) => account.id === activeAccountId);
-    if (!active) return;
+  const active = accounts.find((account) => account.id === activeAccountId);
+  if (!active) return null;
+  const label = accountPerson(active, t).label;
+  if (active.needsSignIn) return {label: t('account.switcher.removeAccount', {name: label}), run: () => remove(active)};
+  const run = async (): Promise<void> => {
     const next = accountAfter(accounts, active.id);
     const ok = await confirm({
-      title: t('account.person.signOutTitle', {account: accountPerson(active, t).label}),
+      title: t('account.person.signOutTitle', {account: label}),
       description: [
         t(active.identityOnly ? 'account.person.signOutHere' : 'account.person.signOutSync'),
         next && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
@@ -57,4 +112,5 @@ export function useSignOut(): () => Promise<void> {
     });
     if (ok) signOut();
   };
+  return {label: t('account.person.signOutOf', {account: label}), run};
 }

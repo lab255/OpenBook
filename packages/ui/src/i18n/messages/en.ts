@@ -2816,13 +2816,15 @@ export const en = {
     },
   },
   account: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
       person: {
         you: {
           mac: 'You, on this Mac',
           browser: 'You, in this browser',
           device: 'You, on this device',
         },
+        /** A place as a sentence's subject. */
+        place: {mac: 'this Mac', browser: 'this browser', device: 'this device'},
         openBookAccount: 'OpenBook account',
         signIn: 'Sign in',
         signedOut: 'Signed out',
@@ -2851,7 +2853,7 @@ export const en = {
       cancel: 'Cancel',
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {openAgain: string} : {openAgain: 'Open browser again'}),
       connectedTitle: 'Synced',
-      connectedAs: 'This device',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {connectedAs: 'This device'} : {}),
       lastSynced: 'Last synced',
       never: 'not yet',
       syncing: 'Syncing…',
@@ -2859,7 +2861,7 @@ export const en = {
       signOut: 'Sign out',
       openDashboard: 'Manage devices',
       whatSyncs: __OB_SAFE_EXPORT_VIEWER__ ? 'Your profile, general preferences, feature visibility, and library list sync. Pages and documents are not synced here — they stay on your data server.' : 'Your profile, general preferences, visible features and library list sync. Pages don’t: they stay where the library is.',
-      signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Signing out forgets the token on this device. To fully revoke it, remove the device in your account dashboard.' : 'Signing out deletes no pages. To make sure this device can’t use the account any more, also remove it under “Manage devices”.',
+      signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Signing out forgets the token on this device. To fully revoke it, remove the device in your account dashboard.' : 'Signing out deletes no pages. To make sure {here} can’t use the account any more, also remove it under “Manage devices”.',
       manualToggle: __OB_SAFE_EXPORT_VIEWER__ ? 'App didn’t open? Enter a code manually' : 'App didn’t open? Enter a code instead',
       manualHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Dismiss the “open OpenBook?” prompt in your browser, copy the code (or the whole openbook:// link), and paste it here.' : 'Copy the code from your browser and paste it here. The whole link works too.',
       manualPlaceholder: __OB_SAFE_EXPORT_VIEWER__ ? 'Paste your code or openbook://auth-callback#token=… link' : 'Paste the code',
@@ -2870,7 +2872,7 @@ export const en = {
         connecting: 'Signing you in…',
         whatSyncs:
           'OpenBook uses your sign-in only to verify who you are on this library. Pages and documents stay on your data server.',
-        signOutHint: 'Signing out removes this OpenBook sign-in from this device.',
+        signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Signing out removes this OpenBook sign-in from this device.' : 'After you sign out, {here} no longer has this sign-in. No pages are deleted.',
       },
     },
     switcher: {
@@ -2882,11 +2884,11 @@ export const en = {
       dormant: 'Signed in',
       switchTo: 'Switch to {name}',
       addAnother: 'Add another account',
-      removeAccount: 'Remove {name} from this device',
+      removeAccount: __OB_SAFE_EXPORT_VIEWER__ ? 'Remove {name} from this device' : 'Remove {name}',
       removeConfirmTitle: 'Remove {name}?',
       removeConfirmBody:
-        'This forgets {name} on this device only — sign in again any time to restore it. Your other accounts and your local data are untouched.',
-      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Sign out forgets the active account on this device; your other accounts stay signed in. To fully revoke a device, remove it in your account dashboard.' : 'Signing out affects only the account in use and deletes no pages. To make sure this device can’t use the account any more, also remove it under “Manage devices”.',
+        __OB_SAFE_EXPORT_VIEWER__ ? 'This forgets {name} on this device only — sign in again any time to restore it. Your other accounts and your local data are untouched.' : 'Until you sign in again, {here} no longer knows {name}. No pages are deleted.',
+      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Sign out forgets the active account on this device; your other accounts stay signed in. To fully revoke a device, remove it in your account dashboard.' : 'Signing out affects only the account in use and deletes no pages. To make sure {here} can’t use the account any more, also remove it under “Manage devices”.',
       openBookIdentity: __OB_SAFE_EXPORT_VIEWER__ ? 'OpenBook identity' : 'Only on this server',
     },
     error: {
@@ -2898,7 +2900,7 @@ export const en = {
       invalidCode: __OB_SAFE_EXPORT_VIEWER__ ? 'That doesn’t look like a valid code. Paste the code (or the whole openbook:// link) from the browser.' : 'That doesn’t look like a valid code. Copy it from your browser again.',
     },
     reauth: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {again: string; againBody: string} : {again: 'Sign in again', againBody: 'OpenBook can’t use {name} until you do. Nothing was removed from this device.'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {again: string; againBody: string} : {again: 'Sign in again', againBody: 'OpenBook can’t use {name} until you do. Nothing was removed.'}),
       title: __OB_SAFE_EXPORT_VIEWER__ ? 'Reconnect your account' : 'Can’t confirm your sign-in',
       body: __OB_SAFE_EXPORT_VIEWER__ ? 'Your verified sign-in expired and couldn’t refresh, so pages on a connected server may not load. Reconnect to restore access.' : 'Your sign-in ran out and couldn’t be renewed, so pages on a connected server may not load.',
       reconnect: __OB_SAFE_EXPORT_VIEWER__ ? 'Reconnect' : 'Try again',

@@ -65,10 +65,17 @@ export const PERSON_FOOT = 'h-auto! min-h-control-lg min-w-0 grow justify-start 
 export const PERSON_FIGURE = 'h-3/5 w-3/5';
 export const PERSON_AVATAR = 'h-7 w-7 text-[11px] [&[data-avatar-kind=emoji]]:text-base';
 export const PERSON_MENU = 'w-72 max-w-[calc(100vw-20px)]';
-/** Five and a half rows, so a longer list shows that it scrolls. */
-export const PERSON_LIST = 'flex max-h-[264px] flex-col overflow-y-auto overscroll-contain';
-export const PERSON_ROW = 'min-h-11 shrink-0 gap-2 py-1 aria-checked:bg-brand/10';
+/** Five and a half rows of 44px, so a longer list shows that it scrolls. */
+export const PERSON_LIST = 'flex max-h-[242px] flex-col overflow-y-auto overscroll-contain';
+export const PERSON_ROW = 'min-h-11! shrink-0 gap-2 py-1 aria-checked:bg-brand/10';
 /** Under a name, so it reads as part of that account. */
 export const PERSON_ACTION = 'pl-11';
+/** Settings' list of accounts. In a narrow window a signed-out account's state and its
+ *  way back go under the name, so the name keeps its room. */
+export const ACCOUNT_LIST = '@container flex flex-col gap-1.5';
+export const ACCOUNT_SIGNED_OUT = '@max-[30rem]:flex-wrap';
+export const ACCOUNT_WAY_BACK = 'flex shrink-0 items-center gap-3 @max-[30rem]:order-last @max-[30rem]:basis-full @max-[30rem]:justify-between @max-[30rem]:pl-12';
+/** A button that names the account: a long address wraps inside it. */
+export const ACCOUNT_LEAVE = 'h-auto! min-h-control-sm max-w-full whitespace-normal! py-1 text-left';
 /** A long address wraps, so the action before or after it is never cut off. */
 export const PERSON_WRAP = 'min-w-0 [overflow-wrap:anywhere]';

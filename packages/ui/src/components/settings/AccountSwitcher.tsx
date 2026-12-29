@@ -5,10 +5,11 @@ import {Trash2} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {SettingsSection} from '@/components/settings/primitives';
 import {SignInWaiting} from '@/components/account/SignIn';
-import {accountPerson, useSignOut} from '@/components/account/accountPerson';
+import {accountPerson, usePlace, useProgram, useRemoveAccount, useSignOut} from '@/components/account/accountPerson';
 import {Monogram} from '@/components/ProfileAvatar';
+import {ACCOUNT_LEAVE, ACCOUNT_LIST, ACCOUNT_SIGNED_OUT, ACCOUNT_WAY_BACK, PERSON_WRAP} from '@/components/ui/menu-app-classes';
 import {cn} from '@/lib/utils';
-import {useAccount, useConfirm, usePlatformCapabilities, useTranslation, type AccountStatus, type ConnectedAccount} from '@/providers';
+import {useAccount, usePlatformCapabilities, useTranslation, type AccountStatus} from '@/providers';
 
 /**
  * The multi-account switcher (OB-206): lists every connected account, marks the
@@ -29,32 +30,18 @@ export default function AccountSwitcher() {
     status,
     lastSyncedAt,
     error,
-    deviceName,
     accountUrl,
     setActiveAccount,
     addAccount,
-    removeAccount,
     signIn,
     signInPending,
     syncNow,
   } = useAccount();
   const platform = usePlatformCapabilities();
-  const confirm = useConfirm();
+  const {place, title: placeTitle} = usePlace();
+  const program = useProgram();
+  const remove = useRemoveAccount();
   const signOut = useSignOut();
-
-  // Removing forgets the account on THIS device only (its token + entry), so it
-  // gets the same confirm gate as every other destructive op. The copy names the
-  // account and says re-signing-in restores it.
-  const handleRemove = async (acc: ConnectedAccount): Promise<void> => {
-    const ok = await confirm({
-      title: t('account.switcher.removeConfirmTitle', {name: accountPerson(acc, t).label}),
-      description: t('account.switcher.removeConfirmBody', {name: accountPerson(acc, t).label}),
-      confirmText: t('common.remove'),
-      cancelText: t('common.cancel'),
-      destructive: true,
-    });
-    if (ok) removeAccount(acc.id);
-  };
 
   const openExternal = (url: string): void => {
     if (platform.account?.openSignIn) platform.account.openSignIn(url);
@@ -69,10 +56,11 @@ export default function AccountSwitcher() {
   return (
     <>
       <SettingsSection title={t('account.switcher.heading')}>
-        <ul className="flex flex-col gap-1.5">
+        <ul className={ACCOUNT_LIST}>
           {accounts.map((acc) => {
             const active = acc.id === activeAccountId;
             const person = accountPerson(acc, t);
+            const wayBack = !active && acc.needsSignIn;
             return (
               <li
                 key={acc.id}
@@ -81,6 +69,7 @@ export default function AccountSwitcher() {
                 className={cn(
                   'group flex items-center gap-3 rounded-lg border p-3 transition-colors',
                   active ? 'border-brand/40 bg-brand/5' : 'border-border',
+                  wayBack && ACCOUNT_SIGNED_OUT,
                 )}
               >
                 <button
@@ -103,22 +92,27 @@ export default function AccountSwitcher() {
                     <span className="truncate text-sm font-medium" title={person.name}>{person.name}</span>
                     {person.detail && <span className="truncate text-xs text-muted-foreground" title={person.detail}>{person.detail}</span>}
                   </span>
-                  <StatusPill active={active} status={acc.status} signedOut={acc.needsSignIn} />
+                  {!wayBack && <StatusPill active={active} status={acc.status} signedOut={acc.needsSignIn} />}
                   {active && <CheckIcon className="h-4 w-4 shrink-0 text-brand" />}
                 </button>
-                {/* Only dormant rows get a trash: the active account is forgotten
-                    via its "Sign out" below, so a remove here would be redundant. */}
-                {!active && acc.needsSignIn && !signInPending && (
-                  <Button variant="outline" size="sm" aria-label={t('account.person.signInAgain', {account: person.label})} onClick={signIn}>
-                    {t('account.reauth.again')}
-                  </Button>
+                {wayBack && (
+                  <div className={ACCOUNT_WAY_BACK}>
+                    <StatusPill active={false} status={acc.status} signedOut />
+                    {!signInPending && (
+                      <Button variant="outline" size="sm" aria-label={t('account.person.signInAgain', {account: person.label})} onClick={signIn}>
+                        {t('account.reauth.again')}
+                      </Button>
+                    )}
+                  </div>
                 )}
+                {/* Only dormant rows get a trash: the active account is left
+                    through the button below, so a remove here would be redundant. */}
                 {!active && (
                   <button
                     type="button"
                     aria-label={t('account.switcher.removeAccount', {name: person.label})}
                     title={t('common.remove')}
-                    onClick={() => void handleRemove(acc)}
+                    onClick={() => void remove(acc)}
                     className="ob-compact flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-hover hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -141,8 +135,8 @@ export default function AccountSwitcher() {
       <SettingsSection title={t('account.switcher.activeAccount')}>
         <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">{t('account.signin.connectedAs')}</dt>
-            <dd className="truncate font-medium">{deviceName}</dd>
+            <dt className="text-muted-foreground">{placeTitle}</dt>
+            <dd className="truncate font-medium">{program}</dd>
             {!activeIdentityOnly && (
               <>
                 <dt className="text-muted-foreground">{t('account.signin.lastSynced')}</dt>
@@ -163,9 +157,11 @@ export default function AccountSwitcher() {
                 </Button>
               </>
             )}
-            <Button variant="ghost" size="sm" onClick={() => void signOut()}>
-              {t('account.signin.signOut')}
-            </Button>
+            {signOut && (
+              <Button variant="ghost" size="sm" className={ACCOUNT_LEAVE} onClick={() => void signOut.run()}>
+                <span className={PERSON_WRAP}>{signOut.label}</span>
+              </Button>
+            )}
           </div>
         </div>
       </SettingsSection>
@@ -174,13 +170,16 @@ export default function AccountSwitcher() {
         <p className="text-xs text-muted-foreground">
           {t(activeIdentityOnly ? 'account.signin.able.whatSyncs' : 'account.signin.whatSyncs')}
         </p>
-        <p className="text-xs text-muted-foreground">
-          {activeIdentityOnly
-            ? t('account.signin.able.signOutHint')
-            : multiple
-              ? t('account.switcher.signOutActiveHint')
-              : t('account.signin.signOutHint')}
-        </p>
+        {/* An account that was refused is signed out already. */}
+        {!activeNeedsSignIn && (
+          <p className="text-xs text-muted-foreground">
+            {activeIdentityOnly
+              ? t('account.signin.able.signOutHint', {here: place})
+              : multiple
+                ? t('account.switcher.signOutActiveHint', {here: place})
+                : t('account.signin.signOutHint', {here: place})}
+          </p>
+        )}
       </SettingsSection>
     </>
   );

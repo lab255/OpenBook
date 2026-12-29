@@ -62,7 +62,6 @@ export default function ProfileMenu() {
   const startSignIn = (): void => {
     if (!signInPending) signIn();
   };
-  const active = accounts.find((account) => account.id === activeAccountId);
 
   return (
     <>
@@ -119,6 +118,8 @@ export default function ProfileMenu() {
                   );
                 })}
               </DropdownMenuGroup>
+              {/* A list that scrolls is cut through a row, so it needs an edge. */}
+              {accounts.length > 5 && <DropdownMenuSeparator />}
               <DropdownMenuItem onSelect={startSignIn} onSelectAfterClose={() => openSettings('signin')}>
                 <Plus className="mr-2 h-4 w-4" />
                 {t('account.switcher.addAnother')}
@@ -151,16 +152,16 @@ export default function ProfileMenu() {
             <Info className="mr-2 h-4 w-4" />
             {t('profile.aboutApp')}
           </DropdownMenuItem>
-          {active && (
+          {signOut && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelectAfterClose={() => {
                 // The dialog gives focus back to where it was when it opened.
                 trigger.current?.focus();
-                void signOut();
+                void signOut.run();
               }}>
                 <LogOut className="mr-2 h-4 w-4" />
-                <span className={PERSON_WRAP}>{t('account.person.signOutOf', {account: accountPerson(active, t).label})}</span>
+                <span className={PERSON_WRAP}>{signOut.label}</span>
               </DropdownMenuItem>
             </>
           )}

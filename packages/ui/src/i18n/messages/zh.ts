@@ -2514,6 +2514,8 @@ export const zh: PartialMessages = {
           browser: '你，在此浏览器中',
           device: '你，在此设备上',
         },
+        /** A place as a sentence's subject. A space ends one that a Latin word ends. */
+        place: {mac: '这台 Mac ', browser: '此浏览器', device: '此设备'},
         openBookAccount: 'OpenBook 账户',
         signIn: '登录',
         signedOut: '已退出登录',
@@ -2537,7 +2539,7 @@ export const zh: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: '重新登录',
-        againBody: '重新登录之前，OpenBook 无法使用 {name}。此设备上没有删除任何内容。',
+        againBody: '重新登录之前，OpenBook 无法使用 {name}。没有删除任何内容。',
         title: '无法确认你的登录',
         body: '你的登录已过期且无法续期，因此可能无法加载已连接服务器上的页面。',
         reconnect: '重试',
@@ -2547,14 +2549,13 @@ export const zh: PartialMessages = {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
         openAgain: '再次打开浏览器',
         cancel: '取消',
-        connectedAs: '此设备',
         lastSynced: '上次同步',
         never: '尚未同步',
         syncNow: '立即同步',
         signOut: '退出登录',
         openDashboard: '管理设备',
         whatSyncs: '个人资料、通用偏好、显示的功能和资料库列表会同步。页面不会同步，仍保留在资料库所在的位置。',
-        signOutHint: '退出登录不会删除任何页面。要确保此设备无法再使用该账户，请同时在“管理设备”中将其移除。',
+        signOutHint: '退出登录不会删除任何页面。要确保{here}无法再使用该账户，请同时在“管理设备”中将其移除。',
         manualToggle: '应用未打开？改为输入代码',
         manualHint: '复制浏览器中的代码并粘贴到此处。完整链接也可以。',
         manualPlaceholder: '粘贴代码',
@@ -2571,7 +2572,7 @@ export const zh: PartialMessages = {
         signInButton: '登录',
         connecting: '正在为你登录…',
         whatSyncs: 'OpenBook 仅使用你的登录信息来验证你在此资料库中的身份。页面和文档仍保留在你的数据服务器上。',
-        signOutHint: '退出登录会从此设备移除这项 OpenBook 登录信息。',
+        signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? '退出登录会从此设备移除这项 OpenBook 登录信息。' : '退出登录后，{here}不再保留这项登录信息。不会删除任何页面。',
       },
     },
     switcher: {
@@ -2583,11 +2584,11 @@ export const zh: PartialMessages = {
       dormant: '已登录',
       switchTo: '切换到 {name}',
       addAnother: '添加另一个账户',
-      removeAccount: '从此设备移除 {name}',
+      removeAccount: __OB_SAFE_EXPORT_VIEWER__ ? '从此设备移除 {name}' : '移除 {name}',
       removeConfirmTitle: '移除 {name}？',
       removeConfirmBody:
-        '这只会在此设备上忘记 {name}——随时重新登录即可恢复。你的其他账户和本地数据不受影响。',
-      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? '退出登录会在此设备上忘记当前账户；你的其他账户仍保持登录。若要彻底吊销某台设备，请在账户面板中将其移除。' : '退出登录只影响当前账户，不会删除任何页面。要确保此设备无法再使用该账户，请同时在“管理设备”中将其移除。',
+        __OB_SAFE_EXPORT_VIEWER__ ? '这只会在此设备上忘记 {name}——随时重新登录即可恢复。你的其他账户和本地数据不受影响。' : '重新登录之前，{here}无法使用 {name}。不会删除任何页面。',
+      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? '退出登录会在此设备上忘记当前账户；你的其他账户仍保持登录。若要彻底吊销某台设备，请在账户面板中将其移除。' : '退出登录只影响当前账户，不会删除任何页面。要确保{here}无法再使用该账户，请同时在“管理设备”中将其移除。',
       openBookIdentity: __OB_SAFE_EXPORT_VIEWER__ ? 'OpenBook 身份' : '仅限此服务器',
     },
     error: {

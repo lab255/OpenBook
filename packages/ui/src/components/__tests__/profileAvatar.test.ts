@@ -30,4 +30,10 @@ describe('monogramHue', () => {
     expect(monogramHue('Ada')).toMatch(/^bg-\[var\(--data-[a-z]+-chip-bg\)\] /);
     expect(hues.size).toBeGreaterThan(1);
   });
+
+  it('is never grey, which would read as switched off', () => {
+    const hues = new Set(Array.from({length: 200}, (_, i) => monogramHue(`person${i}@example.com`)));
+    expect(hues.size).toBe(7);
+    expect([...hues].join(' ')).not.toContain('gray');
+  });
 });

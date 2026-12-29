@@ -21,13 +21,16 @@ export function initialsOf(name: string): string {
 }
 
 /** Preserve each name's hue slot across data-colour schemes. */
-const MONOGRAM_TOKENS = ['red', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'] as const;
+const MONOGRAM_TOKENS = ['red', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
 
 /** A stable hue for a given name (same input → same color, every session). */
 export function monogramHue(seed: string): string {
   let h = 0;
   for (const ch of seed) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
-  return DATA_CHIP_CLASS[MONOGRAM_TOKENS[h % MONOGRAM_TOKENS.length]];
+  // The eighth slot was grey, which reads as switched off. Its names share the other
+  // seven; everybody else keeps their colour.
+  const slot = h % 8;
+  return DATA_CHIP_CLASS[MONOGRAM_TOKENS[slot < 7 ? slot : (h >>> 3) % 7]];
 }
 
 export const ProfileAvatar: React.FC<{

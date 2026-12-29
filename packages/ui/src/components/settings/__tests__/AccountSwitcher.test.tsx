@@ -2,13 +2,13 @@ import {fireEvent, render, screen, waitFor, within} from '@testing-library/react
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import AccountSwitcher from '../AccountSwitcher';
 
-const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, add: vi.fn(), cancel: vi.fn(), signOut: vi.fn(), confirm: vi.fn()}));
+const h = vi.hoisted(() => ({account: {} as Record<string, unknown>, platform: {} as object, add: vi.fn(), cancel: vi.fn(), signOut: vi.fn(), confirm: vi.fn()}));
 vi.mock('@/providers/AccountProvider', async () => ({
   accountAfter: (accounts: Array<{id: string}>, id: string) => accounts.find((account) => account.id !== id),
 }));
 vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string, params?: Record<string, string>) => [key, ...Object.values(params ?? {})].join(' ')}),
-  usePlatformCapabilities: () => ({}),
+  usePlatformCapabilities: () => h.platform,
   useConfirm: () => h.confirm,
   useAccount: () => h.account,
 }));
@@ -20,9 +20,10 @@ const pillOf = (id: string): HTMLElement => document.querySelector<HTMLElement>(
 describe('AccountSwitcher', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.platform = {};
     h.account = {
       accounts: [row('home'), row('work', true)], activeAccountId: 'home', status: 'connected', lastSyncedAt: null,
-      error: null, deviceName: 'Mac', accountUrl: 'https://account.example', signInPending: false, ableMode: false,
+      error: null, deviceName: 'OpenBook Web · b311061085e6', accountUrl: 'https://account.example', signInPending: false, ableMode: false,
       setActiveAccount: vi.fn(), addAccount: h.add, signIn: h.add, cancel: h.cancel, removeAccount: vi.fn(),
       signOut: h.signOut, syncNow: vi.fn(), submitCode: vi.fn(),
     };
@@ -50,7 +51,7 @@ describe('AccountSwitcher', () => {
   it('signs out only after naming the account and the one used next', async () => {
     h.confirm.mockResolvedValueOnce(false);
     render(<AccountSwitcher />);
-    fireEvent.click(screen.getByRole('button', {name: 'account.signin.signOut'}));
+    fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
     await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
     expect(h.confirm.mock.calls[0][0]).toMatchObject({
       title: 'account.person.signOutTitle home@example.com',
@@ -59,8 +60,45 @@ describe('AccountSwitcher', () => {
     expect(h.signOut).not.toHaveBeenCalled();
 
     h.confirm.mockResolvedValueOnce(true);
-    fireEvent.click(screen.getByRole('button', {name: 'account.signin.signOut'}));
+    fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
     await waitFor(() => expect(h.signOut).toHaveBeenCalledTimes(1));
+  });
+
+  it('removes an account that is not in use, and says where', async () => {
+    h.confirm.mockResolvedValueOnce(true);
+    render(<AccountSwitcher />);
+    fireEvent.click(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'}));
+    await waitFor(() => expect(h.account.removeAccount).toHaveBeenCalledWith('work'));
+    expect(h.confirm.mock.calls[0][0]).toMatchObject({
+      title: 'account.switcher.removeConfirmTitle work@example.com',
+      description: 'account.switcher.removeConfirmBody work@example.com account.person.place.browser',
+    });
+    expect(h.signOut).not.toHaveBeenCalled();
+  });
+
+  it('names the browser, or the app on a computer, without the number behind it', () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get');
+    const shown = (): string | null => {
+      const view = render(<AccountSwitcher />);
+      const text = view.container.querySelector('dl')!.textContent;
+      view.unmount();
+      return text;
+    };
+    for (const [name, value] of [
+      ['Chrome', 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'],
+      ['Edge', 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0'],
+      ['Safari', 'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Safari/605.1.15'],
+      ['Chrome', 'AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1'],
+      ['Firefox', 'Gecko/20100101 Firefox/145.0'],
+      ['OpenBook Web', 'something else'],
+    ]) {
+      agent.mockReturnValue(value);
+      expect(shown()).toMatch(new RegExp(`^Account\\.person\\.place\\.browser${name}account`));
+    }
+    h.platform = {account: {redirectUri: 'openbook://auth-callback'}};
+    h.account.deviceName = 'OpenBook Desktop · b311061085e6';
+    expect(shown()).toMatch(/^Account\.person\.place\.(mac|device)OpenBook Desktopaccount/);
+    agent.mockRestore();
   });
 
   it('offers Cancel while another account is being added, and leaves the one in use as it is', () => {
@@ -76,6 +114,9 @@ describe('AccountSwitcher', () => {
     Object.assign(h.account, {activeAccountId: 'work', status: 'error', error: 'account.error.rejectedReauth'});
     const view = render(<AccountSwitcher />);
     expect(screen.queryByText('account.error.rejectedReauth')).toBeNull();
+    // It is signed out already, so it can only be removed.
+    expect(screen.getByRole('button', {name: 'account.switcher.removeAccount work@example.com'})).toBeTruthy();
+    expect(screen.queryByText(/signOutActiveHint/)).toBeNull();
     expect(screen.getByRole('button', {name: 'account.signin.syncNow'})).toHaveProperty('disabled', true);
     h.account = {...h.account, error: 'account.error.timedOut'};
     view.rerender(<AccountSwitcher />);

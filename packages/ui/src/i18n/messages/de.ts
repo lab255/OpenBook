@@ -2517,6 +2517,8 @@ export const de: PartialMessages = {
           browser: 'Du, in diesem Browser',
           device: 'Du, auf diesem Gerät',
         },
+        /** A place as a sentence's subject. */
+        place: {mac: 'dieser Mac', browser: 'dieser Browser', device: 'dieses Gerät'},
         openBookAccount: 'OpenBook-Konto',
         signIn: 'Anmelden',
         signedOut: 'Abgemeldet',
@@ -2540,7 +2542,7 @@ export const de: PartialMessages = {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
       reauth: {
         again: 'Erneut anmelden',
-        againBody: 'Bis dahin kann OpenBook {name} nicht verwenden. Auf diesem Gerät wurde nichts entfernt.',
+        againBody: 'Bis dahin kann OpenBook {name} nicht verwenden. Es wurde nichts entfernt.',
         title: 'Anmeldung nicht bestätigt',
         body: 'Deine Anmeldung ist abgelaufen und konnte nicht erneuert werden. Seiten auf einem verbundenen Server laden deshalb vielleicht nicht.',
         reconnect: 'Erneut versuchen',
@@ -2550,14 +2552,13 @@ export const de: PartialMessages = {
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
         openAgain: 'Browser erneut öffnen',
         cancel: 'Abbrechen',
-        connectedAs: 'Dieses Gerät',
         lastSynced: 'Zuletzt synchronisiert',
         never: 'noch nicht',
         syncNow: 'Jetzt synchronisieren',
         signOut: 'Abmelden',
         openDashboard: 'Geräte verwalten',
         whatSyncs: 'Profil, allgemeine Einstellungen, sichtbare Funktionen und Bibliotheksliste werden synchronisiert. Seiten nicht: Sie bleiben dort, wo die Bibliothek ist.',
-        signOutHint: 'Beim Abmelden werden keine Seiten gelöscht. Damit dieses Gerät das Konto sicher nicht mehr verwenden kann, entferne es auch unter „Geräte verwalten“.',
+        signOutHint: 'Beim Abmelden werden keine Seiten gelöscht. Damit {here} das Konto sicher nicht mehr verwenden kann, entferne den Eintrag auch unter „Geräte verwalten“.',
         manualToggle: 'App nicht geöffnet? Stattdessen Code eingeben',
         manualHint: 'Kopiere den Code aus dem Browser und füge ihn hier ein. Der ganze Link geht auch.',
         manualPlaceholder: 'Code einfügen',
@@ -2575,7 +2576,7 @@ export const de: PartialMessages = {
         connecting: 'Du wirst angemeldet…',
         whatSyncs:
           'OpenBook verwendet deine Anmeldung nur, um deine Identität für diese Bibliothek zu bestätigen. Seiten und Dokumente bleiben auf deinem Datenserver.',
-        signOutHint: 'Beim Abmelden wird diese OpenBook-Anmeldung von diesem Gerät entfernt.',
+        signOutHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Beim Abmelden wird diese OpenBook-Anmeldung von diesem Gerät entfernt.' : 'Nach dem Abmelden kennt {here} diese Anmeldung nicht mehr. Es werden keine Seiten gelöscht.',
       },
     },
     switcher: {
@@ -2587,11 +2588,11 @@ export const de: PartialMessages = {
       dormant: 'Angemeldet',
       switchTo: 'Zu {name} wechseln',
       addAnother: 'Weiteres Konto hinzufügen',
-      removeAccount: '{name} von diesem Gerät entfernen',
+      removeAccount: __OB_SAFE_EXPORT_VIEWER__ ? '{name} von diesem Gerät entfernen' : '{name} entfernen',
       removeConfirmTitle: '{name} entfernen?',
       removeConfirmBody:
-        'Damit wird {name} nur auf diesem Gerät vergessen – melde dich jederzeit wieder an, um es wiederherzustellen. Deine anderen Konten und lokalen Daten bleiben unberührt.',
-      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Beim Abmelden wird das aktive Konto auf diesem Gerät vergessen; deine anderen Konten bleiben angemeldet. Um ein Gerät vollständig zu widerrufen, entferne es im Konto-Dashboard.' : 'Abmelden betrifft nur das aktive Konto und löscht keine Seiten. Damit dieses Gerät das Konto sicher nicht mehr verwenden kann, entferne es auch unter „Geräte verwalten“.',
+        __OB_SAFE_EXPORT_VIEWER__ ? 'Damit wird {name} nur auf diesem Gerät vergessen – melde dich jederzeit wieder an, um es wiederherzustellen. Deine anderen Konten und lokalen Daten bleiben unberührt.' : 'Bis du dich wieder anmeldest, kennt {here} {name} nicht mehr. Es werden keine Seiten gelöscht.',
+      signOutActiveHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Beim Abmelden wird das aktive Konto auf diesem Gerät vergessen; deine anderen Konten bleiben angemeldet. Um ein Gerät vollständig zu widerrufen, entferne es im Konto-Dashboard.' : 'Abmelden betrifft nur das aktive Konto und löscht keine Seiten. Damit {here} das Konto sicher nicht mehr verwenden kann, entferne den Eintrag auch unter „Geräte verwalten“.',
       openBookIdentity: __OB_SAFE_EXPORT_VIEWER__ ? 'OpenBook-Identität' : 'Nur auf diesem Server',
     },
     error: {

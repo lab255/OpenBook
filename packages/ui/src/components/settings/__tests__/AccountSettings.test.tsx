@@ -74,6 +74,14 @@ describe('AccountSettings able whitelabel copy', () => {
     expect(view.container.textContent).not.toContain('account.book.pub');
   });
 
+  it('says what an account is for only while there is none', () => {
+    const view = render(<AccountSettings />);
+    expect(screen.queryByText('OpenBook works without an account.')).toBeTruthy();
+    state.accounts = [{id: 'home', email: 'home@example.com'}];
+    view.rerender(<AccountSettings />);
+    expect(screen.queryByText('OpenBook works without an account.')).toBeNull();
+  });
+
   it('names no way in when another account service is set', () => {
     state.accountUrl = 'https://account.example';
     render(<AccountSettings />);
