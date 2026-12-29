@@ -84,7 +84,7 @@ const APP_ONLY_CLASSES = [
 const PINNED_CLASSES = [
   "md:w-8",
   // Settings
-  "sm:pt-12", "sm:grid-cols-3",
+  "sm:pt-12", "sm:grid-cols-3", "sm:w-auto",
   "left-3", "mt-auto", "pl-7", "pt-8", "pr-16", "pb-4", "rounded-t-lg", "hover:bg-secondary", "hover:bg-transparent",
   "sm:max-h-none", "sm:w-[210px]", "sm:rounded-l-lg", "sm:rounded-tr-none", "sm:pr-3", "grid-cols-[repeat(auto-fit,minmax(0,1fr))]",
   // Databases
@@ -95,6 +95,8 @@ const PINNED_CLASSES = [
   "sm:text-center",
   // Page header
   "sm:flex", "sm:inline",
+  // Avatars
+  "[&[data-avatar-kind=emoji]]:text-sm", "[&[data-avatar-kind=emoji]]:text-base",
 ];
 const skipAppOnlyClasses = () => ({
   name: "openbook-viewer-skip-app-classes",

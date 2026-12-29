@@ -1,7 +1,7 @@
 import {test, expect} from './fixtures';
 
-// The sidebar footer is the user's profile: a lettered (initials) avatar by
-// default, swappable for an emoji or an uploaded image, with a menu that
+// The sidebar footer is the user's profile: a plain figure until there is a name,
+// then a lettered (initials) avatar, swappable for an emoji or an uploaded image, with a menu that
 // jumps to profile settings and the about dialog.
 
 // A 1×1 red PNG — enough for createImageBitmap to produce an avatar.
@@ -10,11 +10,11 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
-test('profile menu: initials by default, named monogram, edit via settings', {tag: ['@shell']}, async ({page}) => {
+test('profile menu: "You" by default, named monogram, edit via settings', {tag: ['@shell']}, async ({page}) => {
   await page.goto('/');
   const profileButton = page.locator('[data-profile-menu]');
-  await expect(profileButton).toContainText('Anonymous');
-  await expect(profileButton.locator('[data-avatar-kind="initials"]')).toHaveText('A');
+  await expect(profileButton).toHaveText('You, in this browser');
+  await expect(profileButton.locator('[data-avatar-kind="none"]')).toBeVisible();
 
   // Edit profile from the menu → settings open on the Profile tab.
   await profileButton.click();
@@ -39,7 +39,7 @@ test('profile avatar: an uploaded image replaces the initials, reset restores th
   await expect(profileButton.locator('[data-avatar-kind="image"]')).toBeVisible();
 
   await page.getByRole('button', {name: 'Use initials'}).click();
-  await expect(profileButton.locator('[data-avatar-kind="initials"]')).toBeVisible();
+  await expect(profileButton.locator('[data-avatar-kind="none"]')).toBeVisible();
 });
 
 test('profile menu: About OpenBook opens the about dialog', {tag: ['@shell']}, async ({page}) => {

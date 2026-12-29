@@ -23,6 +23,8 @@ export interface ConfirmOptions {
   destructive?: boolean;
   /** Notice mode: a lone acknowledge button (for errors — there's nothing to cancel). */
   hideCancel?: boolean;
+  /** Gets the focus back once the dialog has closed, if it is still there. */
+  returnFocus?: Element | null;
 }
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -70,7 +72,14 @@ export function ConfirmProvider({children}: {children: React.ReactNode}) {
       {children}
       <Dialog open={options !== null} onOpenChange={onOpenChange}>
         {options && (
-          <DialogContent size="sm">
+          <DialogContent
+            size="sm"
+            {...(!__OB_SAFE_EXPORT_VIEWER__ && {onCloseAutoFocus: (event: Event) => {
+              if (!(options.returnFocus instanceof HTMLElement) || !options.returnFocus.isConnected) return;
+              event.preventDefault();
+              options.returnFocus.focus({preventScroll: true});
+            }})}
+          >
             <DialogHeader>
               <DialogTitle>{options.title}</DialogTitle>
               {options.description && <DialogDescription>{options.description}</DialogDescription>}

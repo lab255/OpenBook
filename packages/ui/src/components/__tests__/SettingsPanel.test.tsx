@@ -32,7 +32,7 @@ describe('SettingsPanel', () => {
   it('renders the four grouped section headers in the nav', () => {
     renderPanel('general');
     expect(screen.getByText('Preferences')).toBeTruthy();
-    expect(screen.getByText('Account')).toBeTruthy();
+    expect(screen.getByText('You')).toBeTruthy();
     expect(screen.getByText('Library')).toBeTruthy();
     expect(screen.getByText('Advanced')).toBeTruthy();
   });

@@ -1,9 +1,10 @@
 import {settingsFocus} from '@/components/ui/dialog-focus';
-import {useRef, useState} from 'react';
-import {Info, Moon, Sun, SunMoon, UserPen} from 'lucide-react';
+import {Fragment, useRef, useState} from 'react';
+import {Check, CircleUser, Info, LogIn, LogOut, Moon, Plus, Sun, SunMoon, UserPen} from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -15,20 +16,27 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Button} from '@/components/ui/button';
 import AboutDialog from '@/components/AboutDialog';
-import {ProfileAvatar} from '@/components/ProfileAvatar';
+import SelfLine from '@/components/account/SelfLine';
+import {accountPerson, personLine, useSignOut} from '@/components/account/accountPerson';
+import {Monogram, ProfileAvatar} from '@/components/ProfileAvatar';
 import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
-import {useHud, usePlatformCapabilities, useSelfIdentity, useTheme, useTranslation, type ColorMode} from '@/providers';
+import {
+  PERSON_ACTION, PERSON_AVATAR, PERSON_DETAIL, PERSON_FOOT, PERSON_LIST, PERSON_MENU, PERSON_NAME, PERSON_ROW, PERSON_TEXT, PERSON_WRAP,
+} from '@/components/ui/menu-app-classes';
+import {useAccount, useHud, usePlatformCapabilities, usePreferences, useTheme, useTranslation, type ColorMode} from '@/providers';
 
 /**
- * The sidebar footer is the user: avatar + name opening a small profile
- * menu — edit the profile (Settings → Profile), switch the color mode,
- * or read about the app.
+ * The sidebar footer is the user: avatar, name and account, opening a small menu.
+ * It lists the accounts on this device, switches between them and signs out, and
+ * leads to the account's settings, the profile, the color mode and About.
  */
 export default function ProfileMenu() {
   const {t} = useTranslation();
   const {setHud} = useHud();
   const {mode, setMode} = useTheme();
-  const {name, profile} = useSelfIdentity();
+  const {accounts, activeAccountId, setActiveAccount, signIn, signInPending} = useAccount();
+  const {profile} = usePreferences().preferences;
+  const signOut = useSignOut();
   const {servedSameOrigin} = usePlatformCapabilities();
   const trigger = useRef<HTMLButtonElement>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -41,34 +49,89 @@ export default function ProfileMenu() {
   // SideNav also omits the surrounding bordered strip in this mode.
   if (servedSameOrigin) return null;
 
+  const openSettings = (tab: 'profile' | 'signin'): void => {
+    settingsFocus.remember(trigger.current);
+    setHud((draft) => {
+      draft.settings.open = true;
+      draft.settings.tab = tab;
+      return draft;
+    });
+  };
+  // A browser opens a window only while it handles the press itself, so signing in
+  // starts at once. Settings then shows the wait, with its way out.
+  const startSignIn = (): void => {
+    if (!signInPending) signIn();
+  };
+
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={trigger} variant="ghost" className="flex min-w-0 grow items-center justify-start gap-2 px-2" data-profile-menu>
-            <ProfileAvatar profile={profile} className="h-6 w-6 text-[10px] [&[data-avatar-kind=emoji]]:text-sm" />
-            <span className="truncate text-sm font-medium">{name}</span>
+          <Button ref={trigger} variant="ghost" className={PERSON_FOOT} data-profile-menu>
+            <SelfLine avatar={PERSON_AVATAR} />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="w-64">
-          <div className="flex items-center gap-3 px-2 py-2">
-            <ProfileAvatar profile={profile} className="h-9 w-9 text-sm [&[data-avatar-kind=emoji]]:text-xl" />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium">{name}</span>
-              {profile.bio.trim() && <span className="truncate text-xs text-muted-foreground">{profile.bio}</span>}
-            </span>
-          </div>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelectAfterClose={() => {
-              settingsFocus.remember(trigger.current);
-              setHud((draft) => {
-                draft.settings.open = true;
-                draft.settings.tab = 'profile';
-                return draft;
-              });
-            }}
-          >
+        <DropdownMenuContent align="start" side="top" className={PERSON_MENU}>
+          {accounts.length === 0 ? (
+            <DropdownMenuItem onSelectAfterClose={() => openSettings('signin')}>
+              <LogIn className="mr-2 h-4 w-4" />
+              {t('account.person.signIn')}
+            </DropdownMenuItem>
+          ) : (
+            <>
+              <DropdownMenuGroup className={PERSON_LIST} aria-label={t('account.switcher.heading')}>
+                {accounts.map((account) => {
+                  const person = accountPerson(account, t);
+                  const line = personLine(account, person.detail, t);
+                  const inUse = account.id === activeAccountId;
+                  // Only the account in use has its own picture here; the others' stays with their settings.
+                  const ownPicture = inUse && (profile.avatarImage || profile.avatar);
+                  return (
+                    <Fragment key={account.id}>
+                      <DropdownMenuItem
+                        role="menuitemradio"
+                        aria-checked={inUse}
+                        className={PERSON_ROW}
+                        data-menu-account={account.id}
+                        onSelect={() => { if (!inUse) setActiveAccount(account.id); }}
+                      >
+                        {ownPicture
+                          ? <ProfileAvatar profile={profile} className={PERSON_AVATAR} />
+                          : <Monogram name={person.name} seed={person.seed} className={PERSON_AVATAR} />}
+                        <span className={PERSON_TEXT}>
+                          <span className={PERSON_NAME} title={person.name}>{person.name}</span>
+                          {line && <span className={PERSON_DETAIL} title={line}>{line}</span>}
+                        </span>
+                        {inUse && <Check className="ml-auto h-4 w-4" />}
+                      </DropdownMenuItem>
+                      {account.needsSignIn && (
+                        <DropdownMenuItem
+                          className={PERSON_ACTION}
+                          aria-label={t('account.person.signInAgain', {account: person.label})}
+                          onSelect={startSignIn}
+                          onSelectAfterClose={() => openSettings('signin')}
+                        >
+                          {t('account.reauth.again')}
+                        </DropdownMenuItem>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </DropdownMenuGroup>
+              {/* A list that scrolls is cut through a row, so it needs an edge. */}
+              {accounts.length > 5 && <DropdownMenuSeparator />}
+              <DropdownMenuItem onSelect={startSignIn} onSelectAfterClose={() => openSettings('signin')}>
+                <Plus className="mr-2 h-4 w-4" />
+                {t('account.switcher.addAnother')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelectAfterClose={() => openSettings('signin')}>
+                <CircleUser className="mr-2 h-4 w-4" />
+                {t('account.person.accountSettings')}
+              </DropdownMenuItem>
+            </>
+          )}
+          <DropdownMenuItem onSelectAfterClose={() => openSettings('profile')}>
             <UserPen className="mr-2 h-4 w-4" />
             {t('profile.editProfile')}
           </DropdownMenuItem>
@@ -89,6 +152,19 @@ export default function ProfileMenu() {
             <Info className="mr-2 h-4 w-4" />
             {t('profile.aboutApp')}
           </DropdownMenuItem>
+          {signOut && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelectAfterClose={() => {
+                // The dialog gives focus back to where it was when it opened.
+                trigger.current?.focus();
+                void signOut.run();
+              }}>
+                <LogOut className="mr-2 h-4 w-4" />
+                <span className={PERSON_WRAP}>{signOut.label}</span>
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <AboutDialog opener={trigger} open={aboutOpen} onOpenChange={setAboutOpen} />
