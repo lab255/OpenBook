@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
-import type {DataClient, InstanceInfo} from '@book.dev/sdk';
+import {markNetworkViewOnly, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {useNetworkViewOnly} from '@/lib/networkView';
 
 /**
  * Whether the current caller may WRITE this instance — the signal that decides
@@ -40,6 +41,7 @@ import {useData} from '@/data';
  */
 export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean} = {}): boolean {
   const client = useData();
+  const viewOnly = useNetworkViewOnly();
   const [resolved, setResolved] = useState<{client: DataClient; value: boolean} | null>(null);
 
   useEffect(() => {
@@ -52,6 +54,7 @@ export function useCanWrite({defaultWritable = true}: {defaultWritable?: boolean
     };
   }, [client, defaultWritable]);
 
+  if (viewOnly) return false;
   // Keep the existing UI loading behavior; only background repair rejects
   // a permission result belonging to the previous client.
   return defaultWritable ? (resolved?.value ?? true) : (resolved?.client === client ? resolved.value : false);
@@ -63,7 +66,10 @@ const cache = new WeakMap<DataClient, Promise<boolean>>();
 function resolveCanWrite(client: DataClient, defaultWritable: boolean): Promise<boolean> {
   let pending = cache.get(client);
   if (!pending) {
-    pending = client.getInstanceInfo().then(canWriteFromInstance);
+    pending = client.getInstanceInfo().then((info) => {
+      if (info.networkViewOnly) markNetworkViewOnly(client);
+      return canWriteFromInstance(info);
+    });
     // Don't pin a transient failure (e.g. a forwarding 502): drop it from the
     // cache so the next mount re-probes once the tunnel recovers, rather than
     // holding the fail-open default forever.
@@ -78,6 +84,7 @@ function resolveCanWrite(client: DataClient, defaultWritable: boolean): Promise<
 
 /** The write decision (see {@link useCanWrite}). Pure, so it's unit-testable. */
 export function canWriteFromInstance(info: InstanceInfo): boolean {
+  if (info.networkViewOnly) return false;
   // Server-stamped effective role (P1-8) is the exact viewer/admin/owner decision.
   // `null`/absent (guest, stranger, or a pre-P1-8 server) falls through to coarse.
   const {youRole} = info;

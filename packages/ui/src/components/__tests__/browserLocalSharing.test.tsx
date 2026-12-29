@@ -39,6 +39,7 @@ const client: Partial<DataClient> = {
   getPageVisibility: async () => null,
   listPageAcl: async () => [],
   listMembers: async () => [],
+  getAccessSummary: async () => { throw new Error('not here'); },
 };
 
 const wrap = (ui: React.ReactElement, platform: PlatformCapabilities = {}) =>

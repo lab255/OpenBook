@@ -9,7 +9,10 @@ const h = vi.hoisted(() => ({
   capabilities: {} as Record<string, unknown>,
   account: {connected: true, signIn: vi.fn(), setActiveAccount: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
   section: null as string | null,
+  client: {} as Record<string, unknown>,
 }));
+
+vi.mock('@/data', () => ({useData: () => h.client}));
 
 vi.mock('@/providers', async () => {
   const {en} = await import('@/i18n/messages/en');
@@ -55,7 +58,7 @@ vi.mock('@/components/SiteVisibilityControl', () => ({SiteVisibilityControl: () 
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({canManage: false})}));
 
 import type {ForwardingErrorClass} from '@/providers';
-import type {ServerInfo} from '@book.dev/sdk';
+import type {AccessSummary, ServerInfo} from '@book.dev/sdk';
 import SharingPublishingSettings, {ForwardingSection} from '../SharingPublishingSettings';
 
 const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryPending = false) => {
@@ -207,14 +210,22 @@ describe('ForwardingSection failure copy', () => {
   });
 });
 
-describe('Local network access', () => {
+describe('This network', () => {
   const info = (over: Partial<ServerInfo>): ServerInfo => ({running: true, address: null, managed: true, published: false, ...over});
-  const NEEDS_OWNER = /Network access stays off until this library has an owner\. Turning on “Publish this library” above/;
+  const NEEDS_OWNER = /This network stays off until this library has an owner\. Turning on “Publish this library” above/;
   const CHECK_FAILED = /Couldn’t check whether this library has an owner/;
-  const toggle = () => screen.findByRole<HTMLButtonElement>('button', {name: 'Turn on local network access'});
+  const toggle = () => screen.findByRole<HTMLButtonElement>('button', {name: 'Open to this network'});
+
+  const page = (name: string, visibility: 'public' | 'authenticated' = 'public', rows = 0, trashed = false) =>
+    ({page: {id: name, name, trashed}, visibility, listed: true, rows});
+  const access = (over: Partial<AccessSummary>) =>
+    ({ownerSubject: 'iss#owner', guestAccess: 'read', defaultVisibility: 'members', closedPages: 0, openPages: [page('Guide')], ...over}) as AccessSummary;
+  const consequence = () => document.querySelector('[data-network-consequence]')?.textContent ?? '';
+  const STOPS = 'They can only view. To sign in, comment, edit, send a form or connect an app from another device, use the web address. Apps on this computer keep working.Only turn this on for networks you trust.';
 
   /** `needsOwner` is the host's answer about the owner; an error stands for no answer. */
-  const renderScreen = (current: ServerInfo, needsOwner: boolean | null | Error, afterPublish: ServerInfo = current) => {
+  const renderScreen = (current: ServerInfo, needsOwner: boolean | null | Error, afterPublish: ServerInfo = current, summary: AccessSummary | Error = access({})) => {
+    h.client = {getAccessSummary: vi.fn(async () => { if (summary instanceof Error) throw summary; return summary; })};
     const controls = {
       info: vi.fn(async () => current),
       publish: vi.fn(async () => afterPublish),
@@ -224,9 +235,12 @@ describe('Local network access', () => {
       }),
     };
     h.capabilities = {serverControls: controls};
-    h.forwarding = {supported: false, status: 'idle'};
+    h.forwarding = {supported: false, enabled: false, status: 'idle', siteVisibility: null, ...forwarding};
     return {controls, ...render(<SharingPublishingSettings />)};
   };
+
+  let forwarding: Record<string, unknown> = {};
+  afterEach(() => { forwarding = {}; });
 
   it('is folded, unless a link from Access leads to it', async () => {
     const open = () => document.getElementById('settings-sharing-network')?.dataset.open;
@@ -259,7 +273,57 @@ describe('Local network access', () => {
     fireEvent.click(await toggle());
     expect(await screen.findByText('http://192.0.2.7:4319')).toBeTruthy();
     expect(controls.publish).toHaveBeenCalledWith(true);
-    expect(screen.getByText(/They can’t edit pages/)).toBeTruthy();
+    await waitFor(() => expect(consequence()).toBe(`Anyone on this network can view 1 page, without signing in.${STOPS}`));
+  });
+
+  it.each<[string, Partial<AccessSummary>, string]>([
+    ['the default lets anyone edit', {defaultVisibility: 'public', guestAccess: 'write'}, 'Anyone on this network will be able to view every page, without signing in. Default access is “Anyone can edit”, but on this network they can only view.'],
+    ['the default lets anyone view', {defaultVisibility: 'public', closedPages: 1}, 'Anyone on this network will be able to view every page except 1, without signing in. Default access is “Anyone can view”.'],
+    ['more than one page is closed', {defaultVisibility: 'public', closedPages: 4}, 'Anyone on this network will be able to view every page except 4, without signing in. Default access is “Anyone can view”.'],
+    ['some pages are open', {openPages: [page('A'), page('B'), page('C'), page('Old', 'public', 9, true), page('Staff', 'authenticated')]}, 'Anyone on this network will be able to view 3 pages, without signing in.'],
+    ['a page has a database', {openPages: [page('A', 'public', 40)]}, 'Anyone on this network will be able to view 1 page and 40 database rows, without signing in.'],
+    ['a page has one row', {openPages: [page('A', 'public', 1)]}, 'Anyone on this network will be able to view 1 page and 1 database row, without signing in.'],
+    ['no page is open', {openPages: []}, 'Nothing opens yet: no page is open to anyone with the link.'],
+    ['visitors are turned away', {guestAccess: 'off', defaultVisibility: 'public'}, 'Nothing opens yet: no page is open to anyone with the link.'],
+  ])('says before it is turned on what opens when %s', async (_, over, sentence) => {
+    renderScreen(info({}), false, info({}), access(over));
+    await toggle();
+    await waitFor(() => expect(consequence()).toBe(sentence + STOPS));
+  });
+
+  it('names no number while it is unknown', async () => {
+    renderScreen(info({}), false, info({}), new Error('no answer'));
+    await toggle();
+    expect(consequence()).toBe(`Anyone on this network will be able to view the pages that anyone with the link can open, without signing in.${STOPS}`);
+    cleanup();
+    // Another library is open: its numbers say nothing about this computer's.
+    renderScreen(info({}), false);
+    const {getAccessSummary} = h.client;
+    cleanup();
+    h.client = {connectionBaseUrl: 'https://books.example', getAccessSummary};
+    vi.mocked(getAccessSummary as () => void).mockClear();
+    render(<SharingPublishingSettings />);
+    await toggle();
+    expect(consequence()).toContain('the pages that anyone with the link can open');
+    expect(getAccessSummary).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['restricted', true, true], ['authenticated', true, true], ['published', true, false], ['public', true, false], [null, true, false], ['restricted', false, false],
+  ])('says that it asks nobody to sign in when the web address does (%s, on: %s)', async (siteVisibility, enabled, says) => {
+    forwarding = {enabled, siteVisibility};
+    renderScreen(info({}), false);
+    await toggle();
+    await waitFor(() => expect(consequence()).toContain('view 1 page'));
+    expect(consequence().includes('Your web address asks people to sign in. This network doesn’t.')).toBe(says);
+  });
+
+  it('counts again when access changed in the meantime', async () => {
+    renderScreen(info({}), false);
+    await waitFor(() => expect(consequence()).toContain('view 1 page,'));
+    vi.mocked(h.client.getAccessSummary as () => Promise<AccessSummary>).mockResolvedValue(access({openPages: [page('A'), page('B')]}));
+    fireEvent.focus(window);
+    await waitFor(() => expect(consequence()).toContain('view 2 pages,'));
   });
 
   it('can always be turned off', async () => {

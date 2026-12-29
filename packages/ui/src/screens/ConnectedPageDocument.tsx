@@ -2,13 +2,14 @@ import {decodeUpdate} from 'yjs';
 import {rememberSnapshotRevision, snapshotRevision} from '@/blockeditor/jsonSeed';
 import {SAVE_FLUSH_TIMEOUT_MS, TRASH_PROBE_MS, waitForSave} from '@/lib/saveDeadline';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {isNetworkViewOnly, isPageTrashedError, PageTrashedError, PageRevisionConflictError, ICON_PROPERTY_ID, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {clearLastPage, useConfirm, useNavigation, usePreferences, useTranslation} from '@/providers';
 import {ErrorBoundary, ErrorFallback} from '@/components/ErrorBoundary';
 import {HOME_PAGE_ID} from '@/lib/homePage';
 import {markPageCrashed} from '@/lib/crashRecovery';
 import {hydratePageIcons, usePageIcon, writePageIcon} from '@/lib/pageIcon';
+import {conflictedPageIds} from '@/lib/pageDocActions';
 import {setPageSaveStatus, registerPageSaver, resumePageSaves} from '@/lib/pageSaveStatus';
 import {DatabaseView} from '@/components/database/DatabaseView';
 import BlockPageDocument from './BlockPageDocument';
@@ -129,7 +130,8 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       renameTimer.current = null;
     }
     if (renameFlight.current) return renameFlight.current;
-    if (!hasPendingRenameRef.current || disposedRef.current) return Promise.resolve();
+    // Trying again can't help where the library is view only; the document keeps the title.
+    if (!hasPendingRenameRef.current || disposedRef.current || isNetworkViewOnly(client)) return Promise.resolve();
     if (renameBlocked.current) {
       const delay = renameProbeAt.current - Date.now();
       if (delay > 0) {
@@ -164,7 +166,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
         // 4s retry loop nothing can cancel (adversarial review, 2026-07-03).
         if (disposedRef.current) return;
         setPageSaveStatus(pageId, renameBlocked.current ? 'trashed' : 'save failed', 'title');
-        if (!renameBlocked.current) renameTimer.current = setTimeout(commitRename, 4000);
+        if (!renameBlocked.current && !isNetworkViewOnly(client)) renameTimer.current = setTimeout(commitRename, 4000);
       }).finally(() => {
         renameFlight.current = null;
         if (!disposedRef.current && !renameError.current && hasPendingRenameRef.current && !renameTimer.current) {
@@ -193,7 +195,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       if (renameBlocked.current) void commitRename();
     },
     leave() {
-      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current) return;
+      if (disposedRef.current || !hasPendingRenameRef.current || renameBlocked.current || isNetworkViewOnly(client)) return;
       if (renameFlight.current && sentName.current === nameRef.current) return; // It arrives without us.
       void client.renamePage(pageId, nameRef.current).catch(() => undefined);
     },
@@ -226,7 +228,7 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       setPageSaveStatus(pageId, null, 'title');
       if (renameTimer.current) clearTimeout(renameTimer.current);
       const depart = () => {
-        if (hasPendingRenameRef.current) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
+        if (hasPendingRenameRef.current && !isNetworkViewOnly(client)) void client.renamePage(pageId, nameRef.current).catch(() => undefined);
       };
       if (renameFlight.current || renameBlocked.current) depart();
     };
@@ -361,7 +363,8 @@ export const ConnectedPageDocument: React.FC<ConnectedPageDocumentProps> = ({pag
       // Close any tab showing this page when it is deleted elsewhere. Top-level
       // pages are also covered by the list stream; this additionally handles
       // subpages (database rows), which never appear in the page list.
-      onDeleted: () => closePage(pageId),
+      // Not one that holds the only copy of what was typed: it says so, and leaving it asks.
+      onDeleted: () => { if (!isNetworkViewOnly(client) || !conflictedPageIds().includes(pageId)) closePage(pageId); },
     });
   }, [client, pageId, applyPage, closePage]);
 

@@ -1,4 +1,5 @@
 import {NavBar, SideNav} from '@/components';
+import NetworkViewBar from '@/components/NetworkViewBar';
 import {CommandMenu} from '@/components/CommandMenu';
 import GlobalShortcuts from '@/components/GlobalShortcuts';
 import DragDropGuard from '@/components/DragDropGuard';
@@ -178,6 +179,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
             >
               <div className={cn('ob-sheet flex min-h-0 w-full min-w-0 flex-col', PAGE_UNDER_PANE)}>
                 <NavBar/>
+                <NetworkViewBar/>
                 {/* The document area owns scrolling, one ScrollArea per pane, so the
                   split panes can scroll independently. */}
                 <main tabIndex={-1} className="min-h-0 flex-1 overflow-hidden">

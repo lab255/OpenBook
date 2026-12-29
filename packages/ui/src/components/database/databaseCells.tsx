@@ -298,7 +298,7 @@ export interface PropertyValueCellProps {
   /** Optional form-view copy for the editor's empty state. */
   placeholder?: string;
   /** Accessible field state supplied by form surfaces. */
-  controlProps?: Pick<React.AriaAttributes, 'aria-describedby' | 'aria-invalid' | 'aria-label' | 'aria-required'>;
+  controlProps?: Pick<React.AriaAttributes, 'aria-describedby' | 'aria-invalid' | 'aria-label' | 'aria-required'> & {readOnly?: boolean; 'data-cell'?: ''};
   /** Live exported value (expr columns are read-only and use this). */
   exprValue?: unknown;
   onChange: (value: unknown) => void;
@@ -408,6 +408,7 @@ export const PropertyValueCell: React.FC<PropertyValueCellProps> = ({
         className={inputClass}
         placeholder="Add a person…"
         aria-label={property.name}
+        {...(__OB_SAFE_EXPORT_VIEWER__ ? {} : controlProps)}
       />
     );
   case 'verification':

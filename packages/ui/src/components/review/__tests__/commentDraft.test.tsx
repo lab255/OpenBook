@@ -1,7 +1,8 @@
 import {afterEach, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {I18nProvider} from '@/providers';
-import {setServerUrlOverride} from '@book.dev/sdk';
+import {markNetworkViewOnly, setServerUrlOverride, type DataClient} from '@book.dev/sdk';
+import {DataProvider} from '@/data';
 import type {TextRun} from '@/blockeditor/model';
 import {CommentThread} from '../CommentThread';
 
@@ -52,4 +53,19 @@ it('belongs to one person in one library, and whoever signs in while writing goe
   expect(as('ada')).toBe('new\n\nfrom Ada');
   expect(as(null)).toBe('');
   expect(as('ada')).toBe('new\n\nfrom Ada');
+});
+
+it('says before anything is written that a library is view only, and keeps what was written until then', async () => {
+  const client = {} as DataClient;
+  const onPost = vi.fn();
+  render(<I18nProvider><DataProvider client={client}><CommentThread comments={[]} newComment={{pageId: 'p', blockId: 'a'}} authorName="Me" onPost={onPost} onDelete={vi.fn()} /></DataProvider></I18nProvider>);
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox');
+  fireEvent.change(box, {target: {value: 'half a thought'}});
+  act(() => markNetworkViewOnly(client));
+  expect(screen.getByText('Comments can only be added from the library’s web address.')).toBeTruthy();
+  expect(box.value).toBe('half a thought');
+  expect(screen.getByRole<HTMLButtonElement>('button').disabled).toBe(true);
+  fireEvent.change(box, {target: {value: ''}});
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(onPost).not.toHaveBeenCalled();
 });

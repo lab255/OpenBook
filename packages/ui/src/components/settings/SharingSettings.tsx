@@ -78,6 +78,8 @@ export function accessStatePolicy(state: DefaultAccess): {
  *    authorize rule 0 with `defaultVisibility` dormant, so the shipped default
  *    (`guestAccess:'write'`, `defaultVisibility:'members'`) must still render as
  *    "Anyone can edit" — the widest honest reading — and never move the default.
+ *    A *claimed* library follows `defaultVisibility` instead: without `public`,
+ *    visitors open only the published pages, whatever the gate says ⇒ `published`.
  *  - `guestAccess:'read'`  → the whole library only when `inherit` resolves to
  *    `public`; otherwise just the explicitly-published pages ⇒ `published`.
  *
@@ -95,12 +97,13 @@ export function accessStatePolicy(state: DefaultAccess): {
 export function accessStateFromConfig(config: {
   guestAccess: GuestAccess;
   defaultVisibility?: EffectiveVisibility | null;
+  claimed?: boolean;
 }): DefaultAccess {
   switch (config.guestAccess) {
   case 'off':
     return 'private';
   case 'write':
-    return 'edit';
+    return config.claimed && config.defaultVisibility !== 'public' ? 'published' : 'edit';
   case 'read':
     return config.defaultVisibility === 'public' ? 'view' : 'published';
   }

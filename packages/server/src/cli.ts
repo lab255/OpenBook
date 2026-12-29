@@ -18,6 +18,9 @@ import {isLedgerVerifyAdvisory, verifyLedger} from './ledgerVerify';
  *   --tcp-key-required                       refuse every request on the TCP port that
  *                                            carries no agent token (the desktop app's
  *                                            local port)
+ *   --network-view-only                      other devices can only view the public pages
+ *                                            on the TCP port (the desktop app's local
+ *                                            network access)
  *   --book-dir <path>   | OPENBOOK_BOOK_DIR        on-disk book-file mirror folder
  *   --access-token <t>  | OPENBOOK_ACCESS_TOKEN    require this token on /api/*
  *   ABLE_OAUTH_CLIENT_ID / ABLE_OAUTH_CLIENT_SECRET
@@ -213,6 +216,7 @@ export async function runCli(overrides: CliOverrides = {}): Promise<void> {
     host: wantTcp ? host ?? (databaseUrl ? '0.0.0.0' : '127.0.0.1') : undefined,
     port: wantTcp ? port ?? 4319 : undefined,
     tcpKeyRequired: process.argv.includes('--tcp-key-required'),
+    networkViewOnly: process.argv.includes('--network-view-only'),
     // LGR-7 S2: extra directories the ledger auto-export may write into. Only
     // the operator can widen this (flag/env) — never a request.
     ledgerExportRoots: pathListFlag('ledger-export-root'),

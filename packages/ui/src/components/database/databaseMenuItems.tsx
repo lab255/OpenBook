@@ -30,6 +30,7 @@ import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, type MenuComponentSet} from '@/
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {useTranslation} from '@/providers';
 import {menuItemClass} from '@/components/ui/dropdown-menu';
+import {WhenEditable} from '@/components/WhenEditable';
 import {cn} from '@/lib/utils';
 import type {UseDatabase} from './useDatabase';
 
@@ -117,24 +118,26 @@ export const RowMenuItems: React.FC<{
       <C.Item onSelect={() => copyLink(db.hostPageId, {row: rowId})}>
         <Link2 className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.copyLink')}
       </C.Item>
-      <C.Item onSelect={() => void db.addRowBefore(rowId)}>
-        <Plus className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.insertAbove')}
-      </C.Item>
-      <C.Item onSelect={() => void db.addRowAfter(rowId)}>
-        <Plus className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.insertBelow')}
-      </C.Item>
-      <C.Item onSelect={scopedActions.duplicate}>
-        <Copy className="mr-2 h-3.5 w-3.5" /> {scopedActions.duplicateLabel}
-      </C.Item>
-      {withTemplate && (
-        <C.Item onSelect={() => void db.saveAsTemplate(rowId)}>
-          <Save className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.saveTemplate')}
+      <WhenEditable>
+        <C.Item onSelect={() => void db.addRowBefore(rowId)}>
+          <Plus className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.insertAbove')}
         </C.Item>
-      )}
-      <C.Separator />
-      <C.Item onSelect={scopedActions.delete} className={MENU_DESTRUCTIVE_CLASS}>
-        <Trash2 className="mr-2 h-3.5 w-3.5" /> {scopedActions.deleteLabel}
-      </C.Item>
+        <C.Item onSelect={() => void db.addRowAfter(rowId)}>
+          <Plus className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.insertBelow')}
+        </C.Item>
+        <C.Item onSelect={scopedActions.duplicate}>
+          <Copy className="mr-2 h-3.5 w-3.5" /> {scopedActions.duplicateLabel}
+        </C.Item>
+        {withTemplate && (
+          <C.Item onSelect={() => void db.saveAsTemplate(rowId)}>
+            <Save className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.saveTemplate')}
+          </C.Item>
+        )}
+        <C.Separator />
+        <C.Item onSelect={scopedActions.delete} className={MENU_DESTRUCTIVE_CLASS}>
+          <Trash2 className="mr-2 h-3.5 w-3.5" /> {scopedActions.deleteLabel}
+        </C.Item>
+      </WhenEditable>
     </>
   );
 };

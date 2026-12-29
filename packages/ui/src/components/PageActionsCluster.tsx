@@ -12,6 +12,7 @@ import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
 import {HEADER_FOLDS, HEADER_FOLDS_ON_TOUCH, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
@@ -28,9 +29,10 @@ const STATUS_LABEL: Record<string, TKey | ''> = {
   'save failed': 'page.saveFailed',
   trashed: 'page.saveTrashed',
   conflict: 'page.saveConflict',
+  'view only': 'networkView.unsaved',
 };
 
-const isProblem = (status: SaveStatus): boolean => status === 'save failed' || status === 'trashed' || status === 'conflict';
+const isProblem = (status: SaveStatus): boolean => status === 'save failed' || status === 'trashed' || status === 'conflict' || status === 'view only';
 
 /** A failed save retries by itself every few seconds. The problem stays up until a save
  *  succeeds, or it would blink with every try and close its menu. */
@@ -66,8 +68,9 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
 
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = useSettledStatus(targetPageId);
-  const statusKey = STATUS_LABEL[status];
+  const viewOnly = useNetworkViewOnly();
   const problem = isProblem(status);
+  const statusKey = viewOnly && !problem ? '' : STATUS_LABEL[status];
   const long = problem && status !== 'save failed';
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
@@ -102,7 +105,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
       {recovery && (
         <span className={SAVE_STATUS.actions}>
           <Button variant="ghost" size="sm" onClick={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</Button>
-          <Button variant="ghost" size="sm" onClick={() => { void recovery.reload(); }}>{t('page.conflictReload')}</Button>
+          {recovery.reload && <Button variant="ghost" size="sm" onClick={() => { void recovery.reload?.(); }}>{t('page.conflictReload')}</Button>}
         </span>
       )}
       {/* At-a-glance "this page is live at your address" indicator (GATE-6). Only
@@ -134,7 +137,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
             <DropdownMenuLabel className={SAVE_STATUS.message}>{t(statusKey)}</DropdownMenuLabel>
             {recovery && <>
               <DropdownMenuItem onSelect={() => { void recovery.exportLocal(); }}>{t('page.conflictExport')}</DropdownMenuItem>
-              <DropdownMenuItem onSelectAfterClose={() => { void recovery.reload(); }}>{t('page.conflictReload')}</DropdownMenuItem>
+              {recovery.reload && <DropdownMenuItem onSelectAfterClose={() => { void recovery.reload?.(); }}>{t('page.conflictReload')}</DropdownMenuItem>}
             </>}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -160,7 +163,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
       )}
       {/* The server's answer arrives after the page. Until then the button is
           there and works, like Share in the "…" menu, so the others don't move. */}
-      {actionable && sharing.supported !== false && (
+      {actionable && !viewOnly && sharing.supported !== false && (
         <IconButton
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}

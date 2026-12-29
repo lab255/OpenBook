@@ -6,14 +6,14 @@ import {SAVE_FLUSH_TIMEOUT_MS, waitForSave} from './saveDeadline';
  * {@link lib/pageDocActions} — so the documents and the chrome never reference
  * each other, and a split view can show each pane's page status independently.
  */
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict';
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'save failed' | 'trashed' | 'conflict' | 'view only';
 
 type SaveSource = 'body' | 'title' | `schema:${string}`;
 type PageStatuses = Partial<Record<SaveSource, SaveStatus>>;
 const statuses = new Map<string, PageStatuses>();
 
 // A successful write only confirms its own part of the page.
-const priority: SaveStatus[] = ['trashed', 'conflict', 'save failed', 'saving', 'saved'];
+const priority: SaveStatus[] = ['trashed', 'conflict', 'view only', 'save failed', 'saving', 'saved'];
 function combinedStatus(page: PageStatuses): SaveStatus {
   const active = Object.values(page);
   return priority.find(status => active.includes(status)) ?? 'idle';
@@ -54,7 +54,7 @@ export function anyPageSavePending(): boolean {
     // the visible failure cannot mask another save still in progress.
     for (const [source, status] of Object.entries(page)) {
       if (source.endsWith(':rollback') && status === 'save failed') continue;
-      if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict') return true;
+      if (status === 'saving' || status === 'save failed' || status === 'trashed' || status === 'conflict' || status === 'view only') return true;
     }
   }
   return false;

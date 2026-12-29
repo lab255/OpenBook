@@ -52,6 +52,8 @@ import {showToast} from '@/components/ui/toast';
 import {useData} from '@/data';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {readPageIcon} from '@/lib/pageIcon';
+import {WhenEditable} from '@/components/WhenEditable';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {useCanWrite} from '@/lib/useCanWrite';
 import {useNavigation, useTranslation} from '@/providers';
 import {t, type TKey} from '@/i18n';
@@ -66,7 +68,9 @@ import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from
 import {addQuickFilter, ColumnMenuItems, RowMenuItems, type RowMenuBulk} from './databaseMenuItems';
 import {CutOffTip} from './CutOffTip';
 import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
-import {cellValue, PropertyValueCell, rowsToCsv} from './databaseCells';
+import {cellValue, rowsToCsv} from './databaseCells';
+import {RowValueCell} from './RowValueCell';
+import {UnsavedMark, useUnsavedCell} from './unsavedCells';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
 import {
@@ -134,8 +138,11 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
   db,
   dragHandle,
   tree,
-}) => (
-  <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
+}) => {
+  const viewOnly = useNetworkViewOnly();
+  const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
+  const name = unsaved ? String(unsaved.value ?? '') : row.name ?? '';
+  return <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
     {dragHandle}
     {tree?.hasChildren ? (
       <IconButton
@@ -151,11 +158,14 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
     )}
     <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
     <input
-      defaultValue={row.name ?? ''}
-      key={`${row.id}:${row.name ?? ''}`}
+      defaultValue={name}
+      key={`${row.id}:${name}`}
       data-row-title={row.id}
+      data-cell=""
+      readOnly={viewOnly}
+      aria-invalid={unsaved ? true : undefined}
       onBlur={(e) => {
-        if ((e.target.value || '') !== (row.name ?? '')) void db.renameRow(row.id, e.target.value);
+        if (e.target.value !== name) void db.renameRow(row.id, e.target.value);
       }}
       onKeyDown={(e) => {
         // Enter commits the title (rename happens on blur), like a form field.
@@ -164,8 +174,9 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       placeholder={t('common.untitled')}
       className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
     />
-  </div>
-);
+    {unsaved && <UnsavedMark />}
+  </div>;
+};
 
 /** `columns` are the displayed properties; `schema` is the full set (formula resolution). */
 interface ViewProps {
@@ -257,45 +268,47 @@ export const CellContextMenu: React.FC<{
         <div className="min-h-[1.75rem] w-full [&>*]:w-full">{children}</div>
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
-        {property && view && filter && (
-          <ContextMenuItem onSelect={() => addQuickFilter(db, view, property.id, filter.operator, filter.value)}>
-            <FilterIcon className="mr-2 h-3.5 w-3.5" /> {t('database.cellMenu.filterValue', {name: property.name, phrase: filterPhrase})}
-          </ContextMenuItem>
-        )}
-        {property && view && property.type === 'date' && (
-          <ContextMenuSub>
-            <ContextMenuSubTrigger>
-              <FilterIcon className="mr-2 h-3.5 w-3.5" /> {t('database.cellMenu.filterByDate')}
-            </ContextMenuSubTrigger>
-            <ContextMenuSubContent className={MENU_WIDTH_SM}>
-              {DATE_FILTER_PRESETS.map((preset) => (
-                <ContextMenuItem key={preset.operator} onSelect={() => addQuickFilter(db, view, property.id, preset.operator, undefined)}>
-                  {t(preset.labelKey)}
+        <WhenEditable>
+          {property && view && filter && (
+            <ContextMenuItem onSelect={() => addQuickFilter(db, view, property.id, filter.operator, filter.value)}>
+              <FilterIcon className="mr-2 h-3.5 w-3.5" /> {t('database.cellMenu.filterValue', {name: property.name, phrase: filterPhrase})}
+            </ContextMenuItem>
+          )}
+          {property && view && property.type === 'date' && (
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>
+                <FilterIcon className="mr-2 h-3.5 w-3.5" /> {t('database.cellMenu.filterByDate')}
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent className={MENU_WIDTH_SM}>
+                {DATE_FILTER_PRESETS.map((preset) => (
+                  <ContextMenuItem key={preset.operator} onSelect={() => addQuickFilter(db, view, property.id, preset.operator, undefined)}>
+                    {t(preset.labelKey)}
+                  </ContextMenuItem>
+                ))}
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          )}
+          {property && view && (
+            <>
+              <ContextMenuItem onSelect={() => void db.updateView(view.id, {sorts: [{propertyId: property.id, direction: 'asc'}]})}>
+                <ArrowDownAZ className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.sortAsc')}
+              </ContextMenuItem>
+              <ContextMenuItem onSelect={() => void db.updateView(view.id, {sorts: [{propertyId: property.id, direction: 'desc'}]})}>
+                <ArrowUpAZ className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.sortDesc')}
+              </ContextMenuItem>
+              {view.groupByPropertyId === property.id ? (
+                <ContextMenuItem onSelect={() => void db.updateView(view.id, {groupByPropertyId: undefined})}>
+                  <Rows3 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.ungroup')}
                 </ContextMenuItem>
-              ))}
-            </ContextMenuSubContent>
-          </ContextMenuSub>
-        )}
-        {property && view && (
-          <>
-            <ContextMenuItem onSelect={() => void db.updateView(view.id, {sorts: [{propertyId: property.id, direction: 'asc'}]})}>
-              <ArrowDownAZ className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.sortAsc')}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => void db.updateView(view.id, {sorts: [{propertyId: property.id, direction: 'desc'}]})}>
-              <ArrowUpAZ className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.sortDesc')}
-            </ContextMenuItem>
-            {view.groupByPropertyId === property.id ? (
-              <ContextMenuItem onSelect={() => void db.updateView(view.id, {groupByPropertyId: undefined})}>
-                <Rows3 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.ungroup')}
-              </ContextMenuItem>
-            ) : (
-              <ContextMenuItem onSelect={() => void db.updateView(view.id, {groupByPropertyId: property.id})}>
-                <Rows3 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.groupBy', {name: property.name})}
-              </ContextMenuItem>
-            )}
-            <ContextMenuSeparator />
-          </>
-        )}
+              ) : (
+                <ContextMenuItem onSelect={() => void db.updateView(view.id, {groupByPropertyId: property.id})}>
+                  <Rows3 className="mr-2 h-3.5 w-3.5" /> {t('database.columnMenu.groupBy', {name: property.name})}
+                </ContextMenuItem>
+              )}
+              <ContextMenuSeparator />
+            </>
+          )}
+        </WhenEditable>
         <RowMenuItems db={db} rowId={row.id} menu="context" bulk={bulk} />
       </ContextMenuContent>
     </ContextMenu>
@@ -319,6 +332,8 @@ const ColumnContextMenu: React.FC<{
   // The right-click point, captured so "Edit property…" can anchor the full
   // editor where the user clicked (parity with the `⋯` button position).
   const pointer = useRef({clientX: 0, clientY: 0});
+  const viewOnly = useNetworkViewOnly();
+  if (viewOnly) return <>{children}</>;
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -413,7 +428,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 (Centered via inset-y + items-center, not translate: the desktop
                 WKWebView doesn't apply Tailwind v4's `translate` property.) */}
             <div className="absolute inset-y-0 right-0 z-raised flex items-center gap-0.5 rounded-md bg-card pl-0.5 opacity-0 print:hidden shadow-sm ring-1 ring-border/60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-              {tree && (
+              {tree && <WhenEditable>
                 <IconButton
                   size="sm"
                   onClick={tree.onAddSub}
@@ -423,7 +438,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </IconButton>
-              )}
+              </WhenEditable>}
               <IconButton
                 size="sm"
                 onClick={() => db.openRow(row.id)}
@@ -444,7 +459,8 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         // show the empty placeholder instead of flashing a wrong 0/—.
         const value = db.pendingRollups.has(property.id) ? undefined : cellValue(row, property, db.rollupProperties, db.rollupRows);
         const cell = (
-          <PropertyValueCell
+          <RowValueCell
+            rowId={row.id}
             property={property}
             value={value}
             exprValue={exprValueOf(row, property)}
@@ -573,7 +589,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   };
   // The first select/status column, offered as a one-shot bulk edit.
   const bulkSetProps = schema.filter((p) => p.type === 'select' || p.type === 'status');
-  const selectionOf = (id: string) => ({selected: selected.has(id), onToggle: () => toggleSelect(id)});
+  const selectionOf = (id: string) => viewOnly ? undefined : ({selected: selected.has(id), onToggle: () => toggleSelect(id)});
   // Right-clicking (or ⋯-ing) a row that's part of a 2+ selection offers the
   // whole-selection duplicate/delete pair alongside the single-row actions.
   const bulkFor = (id: string): RowMenuBulk | null =>
@@ -585,7 +601,9 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const hasSubItems = db.visibleRows.some((r) => r.parentId);
   // Manual drag-reorder is only well-defined over the full, unfiltered, unsorted,
   // ungrouped, flat list (otherwise "where does it land?" is ambiguous).
+  const viewOnly = useNetworkViewOnly();
   const canReorder =
+    !viewOnly &&
     !groupProp &&
     !groupByParent &&
     !hasSubItems &&
@@ -754,13 +772,15 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
             <tr className="border-b border-border text-left text-sm font-normal text-muted-foreground">
               <th className="sticky left-0 z-sticky min-w-[220px] border-r border-border bg-background px-2 py-1.5 font-normal">
                 <span className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    className="h-3.5 w-3.5 cursor-pointer accent-primary print:hidden"
-                    aria-label={t('database.table.selectAll')}
-                  />
+                  <WhenEditable>
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleAll}
+                      className="h-3.5 w-3.5 cursor-pointer accent-primary print:hidden"
+                      aria-label={t('database.table.selectAll')}
+                    />
+                  </WhenEditable>
                   {t('database.options.name')}
                 </span>
               </th>
@@ -802,23 +822,25 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                           {sortDir === 'asc' && <ArrowUp className="h-3 w-3 shrink-0 text-muted-foreground/80" />}
                           {sortDir === 'desc' && <ArrowDown className="h-3 w-3 shrink-0 text-muted-foreground/80" />}
                         </span>
-                        <PropertyMenu
-                          ref={(handle) => {
-                            if (handle) propertyMenuRefs.current.set(property.id, handle);
-                            else propertyMenuRefs.current.delete(property.id);
-                          }}
-                          property={property}
-                          db={db}
-                          index={columns.indexOf(property)}
-                          count={columns.length}
-                        />
+                        <WhenEditable>
+                          <PropertyMenu
+                            ref={(handle) => {
+                              if (handle) propertyMenuRefs.current.set(property.id, handle);
+                              else propertyMenuRefs.current.delete(property.id);
+                            }}
+                            property={property}
+                            db={db}
+                            index={columns.indexOf(property)}
+                            count={columns.length}
+                          />
+                        </WhenEditable>
                       </span>
                     </ColumnContextMenu>
                   </th>
                 );
               })}
               <th className="w-10 border-l border-border">
-                <AddPropertyMenu onAdd={(input) => void db.addProperty(input)} />
+                <WhenEditable><AddPropertyMenu onAdd={(input) => void db.addProperty(input)} /></WhenEditable>
               </th>
             </tr>
           </thead>
@@ -867,7 +889,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   group.rows.map((row) => (
                     <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
-                  {!isCollapsed && (
+                  {!isCollapsed && !viewOnly && (
                     <NewRowRow
                       colSpan={colSpan}
                       label={t('database.board.add')}
@@ -891,11 +913,11 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
-              <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />
+              {!viewOnly && <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />}
             </tbody>
           )}
 
-          {db.visibleRows.length > 0 && <tfoot className={hasSummaries ? undefined : 'print:hidden'}>
+          {db.visibleRows.length > 0 && (hasSummaries || !viewOnly) && <tfoot inert={viewOnly} className={hasSummaries ? undefined : 'print:hidden'}>
             <tr className="border-t border-border text-xs">
               <td className="sticky left-0 z-sticky border-r border-border bg-background align-middle">
                 <SummaryPicker
@@ -1006,12 +1028,14 @@ const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, vi
       {db.visibleRows.length === 0 && (
         <DatabaseEmpty db={db} view={view} />
       )}
-      <button
-        onClick={() => void db.addRow()}
-        className="flex w-full items-center gap-1 px-3 py-1.5 text-sm text-muted-foreground print:hidden transition-colors hover:bg-hover hover:text-foreground"
-      >
-        <Plus className="h-4 w-4" /> {t('database.empty.addRow')}
-      </button>
+      <WhenEditable>
+        <button
+          onClick={() => void db.addRow()}
+          className="flex w-full items-center gap-1 px-3 py-1.5 text-sm text-muted-foreground print:hidden transition-colors hover:bg-hover hover:text-foreground"
+        >
+          <Plus className="h-4 w-4" /> {t('database.empty.addRow')}
+        </button>
+      </WhenEditable>
     </div>
   );
 };
@@ -1192,7 +1216,9 @@ export const ViewTabContextMenu: React.FC<{
   children: React.ReactNode;
 }> = ({db, view, onRename, children}) => {
   const {t} = useTranslation();
+  const viewOnly = useNetworkViewOnly();
   const canDeleteView = canDeleteDatabaseView(db.database?.schema.views ?? [], view.id);
+  if (viewOnly) return <>{children}</>;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild onContextMenu={(e) => e.stopPropagation()}>
@@ -1258,6 +1284,7 @@ export const Toolbar: React.FC<{
   onChipEditorChange,
   searchRef,
 }) => {
+  const viewOnly = useNetworkViewOnly();
   const focusAfterRename = useRef<string | null>(null);
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
@@ -1310,7 +1337,7 @@ export const Toolbar: React.FC<{
                 }}
                 title={v.name}
                 draggable
-                onDoubleClick={() => setRenamingId(v.id)}
+                onDoubleClick={() => { if (!viewOnly) setRenamingId(v.id); }}
                 onDragStart={() => setDragView(v.id)}
                 onDragEnd={() => {
                   setDragView(null);
@@ -1341,13 +1368,18 @@ export const Toolbar: React.FC<{
             </ViewTabContextMenu>
           );
         })}
-        <AddViewMenu onAdd={onAddView} />
+        <WhenEditable><AddViewMenu onAdd={onAddView} /></WhenEditable>
       </div>
       <div className={cn('flex shrink-0 items-center gap-1 sm:ml-auto', TOOLBAR.tools)}>
         {rowAware && (
           <>
-            <NewRowMenu db={db} />
+            {!viewOnly && <NewRowMenu db={db} />}
             <SearchBox db={db} inputRef={searchRef} />
+          </>
+        )}
+        {/* These are saved with the view, for everyone. */}
+        {rowAware && !viewOnly && (
+          <>
             <FilterMenu
               database={db.database!}
               view={view}
@@ -1374,7 +1406,7 @@ export const Toolbar: React.FC<{
             </span>
           </>
         )}
-        <ViewOptionsMenu db={db} view={view} />
+        {!viewOnly && <ViewOptionsMenu db={db} view={view} />}
         {rowAware && (
           <span className={cn('px-1 text-xs text-muted-foreground', TOOLBAR.count)}>
             {db.visibleRows.length === db.rows.length
@@ -1418,43 +1450,47 @@ const DatabaseContextMenu: React.FC<{
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
         <ContextMenuLabel className="text-xs font-medium text-muted-foreground">{view.name}</ContextMenuLabel>
-        <ContextMenuItem onSelectAfterClose={onRenameView}>
-          <Pencil className="mr-2 h-4 w-4" />
-          {t('database.viewMenu.rename')}
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void db.duplicateView(view.id)}>
-          <Copy className="mr-2 h-4 w-4" />
-          {t('database.viewMenu.duplicate')}
-        </ContextMenuItem>
-        {canDeleteView && (
-          <ContextMenuItem className={MENU_DESTRUCTIVE_CLASS} onSelect={() => void db.deleteView(view.id)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            {t('database.viewMenu.delete')}
+        <WhenEditable>
+          <ContextMenuItem onSelectAfterClose={onRenameView}>
+            <Pencil className="mr-2 h-4 w-4" />
+            {t('database.viewMenu.rename')}
           </ContextMenuItem>
-        )}
-        <ContextMenuSeparator />
-        <ContextMenuSub>
-          <ContextMenuSubTrigger>
-            <Plus className="mr-2 h-4 w-4" />
-            {t('database.options.addView')}
-          </ContextMenuSubTrigger>
-          <ContextMenuSubContent className={MENU_WIDTH_SM}>
-            {VIEW_TYPES.map(({value, label, Icon}) => (
-              <ContextMenuItem key={value} onSelect={() => onAddView(value)}>
-                <Icon className="mr-2 h-4 w-4" />
-                {label}
-              </ContextMenuItem>
-            ))}
-          </ContextMenuSubContent>
-        </ContextMenuSub>
+          <ContextMenuItem onSelect={() => void db.duplicateView(view.id)}>
+            <Copy className="mr-2 h-4 w-4" />
+            {t('database.viewMenu.duplicate')}
+          </ContextMenuItem>
+          {canDeleteView && (
+            <ContextMenuItem className={MENU_DESTRUCTIVE_CLASS} onSelect={() => void db.deleteView(view.id)}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              {t('database.viewMenu.delete')}
+            </ContextMenuItem>
+          )}
+          <ContextMenuSeparator />
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <Plus className="mr-2 h-4 w-4" />
+              {t('database.options.addView')}
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent className={MENU_WIDTH_SM}>
+              {VIEW_TYPES.map(({value, label, Icon}) => (
+                <ContextMenuItem key={value} onSelect={() => onAddView(value)}>
+                  <Icon className="mr-2 h-4 w-4" />
+                  {label}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </WhenEditable>
         {rowAware && (
           <>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => void db.addRow()}>
-              <Rows3 className="mr-2 h-4 w-4" />
-              {t('database.empty.addRow')}
-            </ContextMenuItem>
-            <ContextMenuSeparator />
+            <WhenEditable>
+              <ContextMenuSeparator />
+              <ContextMenuItem onSelect={() => void db.addRow()}>
+                <Rows3 className="mr-2 h-4 w-4" />
+                {t('database.empty.addRow')}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+            </WhenEditable>
             {/* CSV lives here (data-level, whole-database actions) rather than in
                 the per-view View options popover. Export honours the active view's
                 filters/sorts/search (visibleRows), matching what's on screen. */}
@@ -1470,17 +1506,21 @@ const DatabaseContextMenu: React.FC<{
               <Download className="mr-2 h-4 w-4" />
               {t('database.table.exportCsv')}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={() => importCsvFile(db.importCsv)}>
-              <Upload className="mr-2 h-4 w-4" />
-              {t('database.table.importCsv')}
-            </ContextMenuItem>
+            <WhenEditable>
+              <ContextMenuItem onSelect={() => importCsvFile(db.importCsv)}>
+                <Upload className="mr-2 h-4 w-4" />
+                {t('database.table.importCsv')}
+              </ContextMenuItem>
+            </WhenEditable>
           </>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelectAfterClose={onConfigureExpiry}>
-          <CalendarClock className="mr-2 h-4 w-4" />
-          {t('database.table.expiryMenu')}
-        </ContextMenuItem>
+        <WhenEditable>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelectAfterClose={onConfigureExpiry}>
+            <CalendarClock className="mr-2 h-4 w-4" />
+            {t('database.table.expiryMenu')}
+          </ContextMenuItem>
+        </WhenEditable>
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -1681,6 +1721,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   inline,
 }) => {
   const canEdit = useCanWrite();
+  const viewOnly = useNetworkViewOnly();
   const canManagePublication = useCanManageSharing() === true;
   // A page-level database (the `?page='d host, not an inline embed) mirrors its
   // active view into the URL (`?view=`); the hook further gates on this being
@@ -1719,10 +1760,14 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
         <div
           ref={anchorRootRef}
           className={cn(inline ? undefined : 'mt-1')}
+          // Dragging moves rows, columns, cards and views: all of it is a change.
+          onDragStartCapture={viewOnly ? (e) => { e.preventDefault(); e.stopPropagation(); } : undefined}
         >
           {inline && (
             <input
               defaultValue={db.database.name ?? ''}
+              data-cell=""
+              readOnly={viewOnly}
               onBlur={(e) => e.target.value !== (db.database?.name ?? '') && void db.renameDatabase(e.target.value)}
               placeholder={t('database.table.untitled')}
               className="ob-db-title mb-2 w-full bg-transparent text-base font-semibold outline-hidden placeholder:text-placeholder-foreground"

@@ -4,6 +4,7 @@ import type {PageMeta} from '@book.dev/sdk';
 import {snapshotText} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {getLinksTarget, subscribeLinksPane} from '@/lib/linksPane';
+import {useNetworkViewOnly} from '@/lib/networkView';
 import {setGraphTarget} from '@/lib/graphPane';
 import {GRAPH_PANE_ID} from '@/lib/homePage';
 import {IconButton} from '@/components/ui/icon-button';
@@ -185,6 +186,8 @@ export function LinksPaneBody() {
   useEffect(() => subscribeLinksPane(() => setTarget(getLinksTarget())), []);
 
   const pageId = target.pageId;
+  // Finding the mentions takes a search, which isn't answered there.
+  const viewOnly = useNetworkViewOnly();
 
   // The target's authoritative name drives the unlinked-mention search. Prefer the
   // page list; fall back to a fetch so database rows (absent from the sidebar) work.
@@ -308,7 +311,7 @@ export function LinksPaneBody() {
           </section>
         )}
 
-        {pageId && !empty && (
+        {pageId && !empty && !viewOnly && (
           <section className="flex flex-col gap-1.5" aria-labelledby="links-mentions-heading">
             <h3
               id="links-mentions-heading"
