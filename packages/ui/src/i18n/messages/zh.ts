@@ -2741,7 +2741,9 @@ export const zh: PartialMessages = {
     youGuestNamed: '你正以访客"{name}"的身份编辑。',
     youGuestAnon: '你正以匿名访客身份编辑。',
     defaultAccess: '默认访问',
-    defaultAccessHint: '设置未登录即访问此资料库的人可以执行的操作——通过网络或共享的 ✦.book.cloud 链接——以及新页面的默认可见性。你自己的访问不受影响。',
+    defaultAccessHint: __OB_SAFE_EXPORT_VIEWER__
+      ? '设置未登录即访问此资料库的人可以执行的操作——通过网络或共享的 ✦.book.cloud 链接——以及新页面的默认可见性。你自己的访问不受影响。'
+      : '设置未登录即访问此资料库的人可以执行的操作，以及新页面的默认可见性。你自己的访问不受影响。',
     accessPrivate: '私密（仅成员）',
     accessPublished: '仅已发布页面',
     accessView: '任何人可查看',

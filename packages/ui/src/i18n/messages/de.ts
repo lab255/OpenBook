@@ -2745,7 +2745,9 @@ export const de: PartialMessages = {
     youGuestNamed: 'Du bearbeitest als Gast „{name}".',
     youGuestAnon: 'Du bearbeitest als anonymer Gast.',
     defaultAccess: 'Standardzugriff',
-    defaultAccessHint: 'Legt fest, was Personen tun können, die diese Bibliothek ohne Anmeldung erreichen — über das Netzwerk oder einen geteilten ✦.book.cloud-Link — sowie die Standardsichtbarkeit neuer Seiten. Dein eigener Zugriff bleibt unberührt.',
+    defaultAccessHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'Legt fest, was Personen tun können, die diese Bibliothek ohne Anmeldung erreichen — über das Netzwerk oder einen geteilten ✦.book.cloud-Link — sowie die Standardsichtbarkeit neuer Seiten. Dein eigener Zugriff bleibt unberührt.'
+      : 'Legt fest, was Personen tun können, die diese Bibliothek ohne Anmeldung erreichen, sowie die Standardsichtbarkeit neuer Seiten. Dein eigener Zugriff bleibt unberührt.',
     accessPrivate: 'Privat (nur Mitglieder)',
     accessPublished: __OB_SAFE_EXPORT_VIEWER__ ? 'Nur veröffentlichte Seiten' : 'Nur publizierte Seiten',
     accessView: 'Alle können ansehen',

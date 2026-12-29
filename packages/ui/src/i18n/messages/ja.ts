@@ -2744,7 +2744,9 @@ export const ja: PartialMessages = {
     youGuestNamed: 'ゲスト「{name}」として編集しています。',
     youGuestAnon: '匿名ゲストとして編集しています。',
     defaultAccess: '既定のアクセス',
-    defaultAccessHint: 'サインインせずにこのライブラリへ到達した人ができること（ネットワーク経由や共有 ✦.book.cloud リンクなど）と、新しいページの既定の公開範囲を設定します。自分のアクセスには影響しません。',
+    defaultAccessHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'サインインせずにこのライブラリへ到達した人ができること（ネットワーク経由や共有 ✦.book.cloud リンクなど）と、新しいページの既定の公開範囲を設定します。自分のアクセスには影響しません。'
+      : 'サインインせずにこのライブラリへ到達した人ができることと、新しいページの既定の公開範囲を設定します。自分のアクセスには影響しません。',
     accessPrivate: 'プライベート（メンバーのみ）',
     accessPublished: '公開ページのみ',
     accessView: '誰でも閲覧できる',
