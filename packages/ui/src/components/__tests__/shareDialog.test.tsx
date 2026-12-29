@@ -4,7 +4,7 @@ import type {DataClient, InstanceInfo, PageAcl} from '@book.dev/sdk';
 import {guestPrincipal} from '@book.dev/sdk';
 import ShareDialog from '../ShareDialog';
 import {DataProvider} from '@/data/DataProvider';
-import {I18nProvider} from '@/providers';
+import {HudProvider, I18nProvider, useHud} from '@/providers';
 
 // The forwarded page link is only known while the workspace is published —
 // drive it per-test so we can assert the delivery-help affordance (P0-2)
@@ -69,6 +69,7 @@ const open = () => fireEvent.click(screen.getByLabelText('Share'));
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   mockPublishedHost = null;
 });
 
@@ -139,5 +140,29 @@ describe('ShareDialog delivery help (P0-2)', () => {
     open();
     expect(await screen.findByText('rae@example.com')).toBeTruthy();
     expect(screen.queryByText('Copy link to send')).toBeNull();
+  });
+});
+
+describe('ShareDialog and Settings → Access', () => {
+  it('leads from one page to everyone who can open the library', async () => {
+    const Where = () => {
+      const {hud} = useHud();
+      return <output>{`${hud.settings.open} ${hud.settings.tab}`}</output>;
+    };
+    const client = {
+      getPage: async () => null,
+      getPageVisibility: async () => ({visibility: 'inherit', listed: true}),
+      listPageAcl: async () => [],
+      getInstanceInfo: async () => info(),
+    };
+    render(
+      <I18nProvider><HudProvider>
+        <DataProvider client={client as unknown as DataClient}><ShareDialog pageId="p1" /></DataProvider>
+        <Where />
+      </HudProvider></I18nProvider>,
+    );
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'See all access'}));
+    expect(await screen.findByText('true access')).toBeTruthy();
   });
 });
