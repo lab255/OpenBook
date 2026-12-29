@@ -143,7 +143,7 @@ without a database lookup.
 
 ## Setup
 
-The in-app Settings card uses the HTTP transport; the stdio setup below is the source-checkout/development route and authenticates as an unauthenticated guest rather than with a scoped token.
+The in-app Settings card uses the HTTP transport; the stdio setup below is the source-checkout/development route.
 
 Build once from the repo root:
 
@@ -154,20 +154,24 @@ pnpm install && pnpm build:libs && pnpm --filter @book.dev/mcp build
 Then register the binary with your MCP client.
 
 - `OPENBOOK_URL` points at the workspace. It defaults to `http://127.0.0.1:4319`, the desktop app's local server — but the packaged desktop app only opens that loopback port **while the local-MCP/agent toggle is ON** (Settings → Agents & AI admin → Enable agent API). With the toggle off the app is reachable only over its private IPC socket, and nothing of the app listens on 4319. Note the delta: unlike the FS-permissioned IPC socket, the loopback port — once the toggle is ON — is reachable by any local process, so it is a real added surface, which is why it is gated behind an explicit opt-in. Cross-origin BROWSER reachability is now closed (STAB-8): the sidecar reflects CORS `Access-Control-Allow-Origin` only for the app's own webview / loopback dev origins (a foreign web page gets no readable response), and an unauthenticated guest WRITE must carry the first-party `X-OpenBook-Client` header — which a cross-origin browser simple-request cannot attach — so a random web page can no longer read or write the local library. The MCP connector (like every first-party client) sends that header automatically via the sdk transport; you do not set it yourself.
-- `OPENBOOK_INSTANCE_ID` (recommended) is this library's stable id. When set, the connector verifies the server it reached advertises the **same** id and refuses to adopt anything else — so a stray responder on port 4319 (a leftover `pnpm dev` with its own data dir, a different app) is rejected with a clear error instead of silently reporting your real pages as "nonexistent". Find a library's id at `GET /api/instance` (`instanceId`).
+- `OPENBOOK_INSTANCE_ID` is this library's stable id. Set it when you connect without a token; a token already belongs to one library, so it isn't used then. When set, the connector verifies the server it reached advertises the **same** id and refuses to adopt anything else — so a stray responder on port 4319 (a leftover `pnpm dev` with its own data dir, a different app) is rejected with a clear error instead of silently reporting your real pages as "nonexistent". Find a library's id at `GET /api/instance` (`instanceId`).
+
+- `OPENBOOK_TOKEN` is an agent token: in OpenBook, open Settings → Agents & AI admin, turn on the agent API and create a token. The connector then acts with that token's scope. Without one it connects as an unauthenticated guest, which only works where the server admits guests. Pass it in the environment, never as an argument; the connector never prints it.
 
 The connector always talks to your default local library, even if you switch libraries in the app.
 
-Claude Code:
+It is for a library on this computer, or on a server you reach directly. For a library's web address, don't use the connector: turn on remote access in Settings → Agents & AI admin, then connect your MCP client straight to `https://<address>/api/mcp` with a token as `Authorization: Bearer <token>`.
+
+Claude Code, with `OPENBOOK_TOKEN` set in the environment you start it from. The quotes matter: they store the variable's name in Claude Code's settings, not the token.
 
 ```sh
-claude mcp add openbook \
+claude mcp add openbook --scope user \
   --env OPENBOOK_URL=http://127.0.0.1:4319 \
-  --env OPENBOOK_INSTANCE_ID=<your-library-id> \
+  --env 'OPENBOOK_TOKEN=${OPENBOOK_TOKEN}' \
   -- node <repo>/packages/mcp/dist/bin.js
 ```
 
-Claude Desktop (`claude_desktop_config.json`):
+Claude Desktop (`claude_desktop_config.json`). The token is stored in this file, so keep the file private:
 
 ```json
 {
@@ -177,14 +181,20 @@ Claude Desktop (`claude_desktop_config.json`):
       "args": ["<repo>/packages/mcp/dist/bin.js"],
       "env": {
         "OPENBOOK_URL": "http://127.0.0.1:4319",
-        "OPENBOOK_INSTANCE_ID": "<your-library-id>"
+        "OPENBOOK_TOKEN": "<your-token>"
       }
     }
   }
 }
 ```
 
-At startup the connector performs a single `GET /api/instance` handshake (guest-readable, leaks no secret). It exits with a clear message if no OpenBook server is reachable, or if the server at `OPENBOOK_URL` reports a different `OPENBOOK_INSTANCE_ID` than configured (a foreign responder / port conflict).
+At startup the connector checks the server and exits with a clear message if none is reachable, or if the server refuses it, in which case it prints the server's reason. If the app is closed later, each tool call says that OpenBook can't be reached.
+
+**What it checks before sending a token.** Before every request that carries the token, the connector sends a random number to `GET /api/agent-proof`, and the server answers with a value that takes the token to compute. The token itself is not part of that exchange. A program that only took the port cannot answer and never receives the token. The check does not protect against a program that can also reach your library, or read your files.
+
+A token needs OpenBook 4.6.3 or later. An older server cannot answer, so the connector stops and says so.
+
+Without a token, the connector makes the library-id check only, and only when `OPENBOOK_INSTANCE_ID` is set.
 
 ## Direct edits vs. reviewable suggestions
 

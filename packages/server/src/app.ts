@@ -105,12 +105,15 @@ import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolveP
 import {isAuthenticatedPrincipal, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
+  AGENT_PROOF_PATH,
+  AGENT_PROOF_RATE_LIMIT,
   AGENT_RATE_WINDOW_MS,
   AGENT_TOKEN_RATE_LIMIT,
   FixedWindowLimiter,
   agentPrincipal,
   agentRequireRemoteFlagOn,
   agentScopeAllows,
+  answerAgentProof,
   bearerAgentToken,
   clientIpKey,
   hashAgentToken,
@@ -653,6 +656,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // be brute-forced or used to DoS the lookup.
   const patTokenLimiter = new FixedWindowLimiter(AGENT_TOKEN_RATE_LIMIT, AGENT_RATE_WINDOW_MS);
   const patFailLimiter = new FixedWindowLimiter(AGENT_FAILED_RATE_LIMIT, AGENT_RATE_WINDOW_MS);
+  const proofLimiter = new FixedWindowLimiter(AGENT_PROOF_RATE_LIMIT, AGENT_RATE_WINDOW_MS);
   // FORM-6: uploads and submissions share a per-socket-peer/form budget. The
   // client-settable forwarded marker never selects the bucket. Adapters without a
   // trustworthy socket peer use a much larger shared floor sized for honest tunnel
@@ -850,6 +854,21 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     await next();
+  });
+
+  // A connector's check that this is the library that issued its token (see
+  // AGENT_PROOF_PATH). It must work before the caller has authenticated, so it sits ahead
+  // of every credential gate. It is absent while the agent API is off, and never answers
+  // a forwarded request: a public address is identified by its TLS certificate.
+  app.get(AGENT_PROOF_PATH, async (c) => {
+    const forwarded = !!c.req.header(FORWARDED_HEADER);
+    if (!forwarded && proofLimiter.exceeded('all')) return c.json({error: 'too many token checks'}, 429);
+    const proof = !forwarded && (await isAgentApiEnabled(store))
+      ? answerAgentProof(await store.liveAgentTokenHashes(), c.req.query('id') ?? '', c.req.query('nonce') ?? '')
+      : null;
+    return proof === null
+      ? c.json({error: 'no active agent token matches', code: 'agent-token-unknown'}, 404)
+      : c.json({proof});
   });
 
   // Access-token gate (only when published on the LAN). A missing/wrong token is
