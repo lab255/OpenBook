@@ -449,6 +449,73 @@ describe('the web address stays with the account that turned it on', () => {
     expect(sites).toHaveLength(1);
   });
 
+  describe('when the app ends, or a window opens, while the key of the account is being deleted', () => {
+    /** Neither on the web, nor signed in, nor able to come back by itself. */
+    const gone = (app: App, mira: string): void => {
+      expect(onTheWeb()).toEqual([]);
+      expect(h.library.off).toBe(true);
+      expect(localStorage.getItem('openbook.forwarding.signedOut')).toBe(mira);
+      expect(app.result.current.account.accounts.map((account) => account.id)).not.toContain(mira);
+      expect(app.result.current.web.waitsFor).toMatchObject({reason: 'signIn', account: 'mira@example.com'});
+    };
+    const backAfterSignIn = async (app: App): Promise<void> => {
+      await signIn(app, 'mira-2');
+      await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+      expect(h.library.off).toBe(false);
+      expect(sites).toHaveLength(1);
+    };
+    /** The app is gone before the key is. */
+    const cutShort = async (app: App, id: string): Promise<App> => {
+      deleting = new Promise(() => undefined);
+      act(() => app.result.current.account.signOut(id));
+      await waitFor(() => expect(h.library.off).toBe(true));
+      app.unmount();
+      deleting = null;
+      expect(secrets.has(`token ${id}`)).toBe(true);
+      const again = openApp();
+      await settle();
+      return again;
+    };
+
+    it('stays off the web and signed out, with no other account', async () => {
+      const app = openApp();
+      const mira = await signIn(app, 'mira-1');
+      await act(async () => app.result.current.web.enable());
+      await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
+      const again = await cutShort(app, mira);
+      gone(again, mira);
+      expect(again.result.current.account).toMatchObject({activeAccountId: null, status: 'disconnected', accounts: []});
+      expect(secrets.has(`token ${mira}`)).toBe(false); // and the key is deleted now
+      await backAfterSignIn(again);
+    });
+
+    it('stays off the web with another account in use', async () => {
+      const {app, mira, firm} = await sharedByMira();
+      const again = await cutShort(app, mira);
+      gone(again, mira);
+      expect(again.result.current.account).toMatchObject({activeAccountId: firm, status: 'connected'});
+      expect(secrets.has(`token ${mira}`)).toBe(false);
+      await backAfterSignIn(again);
+    });
+
+    it('stays off the web in a new window, also after the key is deleted', async () => {
+      const {app, mira} = await sharedByMira();
+      let go = (): void => undefined;
+      deleting = new Promise((done) => { go = done; });
+      act(() => app.result.current.account.signOut(mira));
+      await waitFor(() => expect(h.library.off).toBe(true));
+      const other = openApp();
+      await settle();
+      gone(other, mira);
+      go();
+      await settle();
+      gone(other, mira);
+      gone(app, mira);
+      expect(secrets.has(`token ${mira}`)).toBe(false);
+      await backAfterSignIn(other);
+    });
+  });
+
   it('and leaves no removed account in use when the next one’s key can’t be read', async () => {
     const {app, mira, firm} = await sharedByMira();
     act(() => app.result.current.account.setActiveAccount(mira));

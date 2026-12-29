@@ -1,4 +1,5 @@
 import {API, CLIENT_HEADER, getIdentityCredential, type FetchLike} from '@book.dev/sdk';
+import {answerWithin} from '@/lib/answerWithin';
 
 /**
  * What the windows of the app share about the web address, and the library's own switch
@@ -34,18 +35,23 @@ export const markStopped = (): void => store(STOPPED_KEY, `${Date.now()}-${Math.
 export const readSignedOut = (): string | null => stored(SIGNED_OUT_KEY);
 export const writeSignedOut = (id: string | null): void => store(SIGNED_OUT_KEY, id);
 
+/** How long the library may take. The next change of the switch waits for this one, and so
+ *  does a new sign-in's address. Whoever asked tries again. */
+const SWITCH_LIMIT_MS = 10_000;
+
 /** The library's switch, asked over the app's own way to it, so it needs no network and
  *  no account. */
 export function librarySwitch(localFetch: FetchLike = (input, init) => fetch(input, init)): {turnOff(): Promise<void>; turnOn(): Promise<void>} {
-  const ask = async (init?: {method: string; body: string}): Promise<{webAddressOff?: boolean}> => {
+  const ask = (init?: {method: string; body: string}) => answerWithin(SWITCH_LIMIT_MS, async (signal): Promise<{webAddressOff?: boolean}> => {
     const {jws} = getIdentityCredential();
     const res = await localFetch(API.instance, {
       ...init,
+      signal,
       headers: {'content-type': 'application/json', [CLIENT_HEADER]: '1', ...(jws ? {'X-OpenBook-Identity': jws} : {})},
     });
     if (!res.ok) throw Object.assign(new Error(`${API.instance} → ${res.status}`), {status: res.status});
     return await res.json() as {webAddressOff?: boolean};
-  };
+  });
   const set = (webAddressOff: boolean) => ask({method: 'PUT', body: JSON.stringify({webAddressOff})});
   // One after the other, so that the last one asked for is the one that holds.
   let last: Promise<unknown> = Promise.resolve();

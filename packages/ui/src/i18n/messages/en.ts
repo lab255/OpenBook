@@ -2820,7 +2820,7 @@ export const en = {
     },
   },
   account: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; signOutWeb: string; webLibrary: {mac: string; computer: string}; keepsAddress: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {person: {you: Record<'mac' | 'browser' | 'device', string>; place: Record<'mac' | 'browser' | 'device', string>; openBookAccount: string; signIn: string; signedOut: string; signInAgain: string; accountSettings: string; signOutOf: string; signOutTitle: string; signOutSync: string; signOutHere: string; signOutNext: string; signOutWeb: string; webLibrary: {mac: string; computer: string}; removeFromWeb: {mac: string; computer: string}; keepsAddress: string; without: string; withoutWrite: string; withoutOffline: string; withoutFiles: string; with: string; withSync: string; withName: string; withAddress: string}} : {
       person: {
         you: {
           mac: 'You, on this Mac',
@@ -2841,6 +2841,7 @@ export const en = {
         signOutNext: 'OpenBook then uses {account}.',
         signOutWeb: 'Nobody can open {library} on the web until you sign in as {account} again. Shared links, forms, apps and your other devices stop too.',
         webLibrary: {mac: 'the library on this Mac', computer: 'the library on this computer'},
+        removeFromWeb: {mac: 'This Mac then no longer knows {name}. No pages are deleted.', computer: 'This computer then no longer knows {name}. No pages are deleted.'},
         keepsAddress: 'If the account has a web address, {here} remembers it in case you add the account again.',
         without: 'Without an account',
         withoutWrite: 'Write, organise and search',

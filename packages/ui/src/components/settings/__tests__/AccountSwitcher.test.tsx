@@ -121,6 +121,7 @@ describe('AccountSwitcher', () => {
 
   it('says first that the library leaves the web, for signing out and for removing', async () => {
     h.leavesWeb.mockReturnValue(true);
+    h.supported = true;
     h.confirm.mockResolvedValue(false);
     render(<AccountSwitcher />);
     fireEvent.click(screen.getByRole('button', {name: 'account.person.signOutOf home@example.com'}));
@@ -135,8 +136,9 @@ describe('AccountSwitcher', () => {
       expect(first.textContent).toMatch(new RegExp(`^account\\.person\\.signOutWeb .*${name}`)); // on its own, and not grey
       expect(first.className).toContain('text-foreground');
       expect(others).toHaveLength(0);
-      expect(container.textContent).toMatch(index ? /account\.switcher\.removeConfirmBody/ : /account\.person\.signOutSync/);
+      expect(container.textContent).toMatch(index ? /account\.person\.removeFromWeb\.(mac|computer) work@example\.com$/ : /account\.person\.signOutSync/);
     }
+    h.supported = false;
     h.leavesWeb.mockReturnValue(false);
     h.confirm.mockReset();
   });

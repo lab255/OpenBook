@@ -2674,6 +2674,7 @@ export const de: PartialMessages = {
         signOutNext: 'OpenBook verwendet danach {account}.',
         signOutWeb: 'Bis du dich wieder als {account} anmeldest, kann niemand {library} im Web öffnen. Das gilt auch für geteilte Links, Formulare, Apps und deine anderen Geräte.',
         webLibrary: {mac: 'die Bibliothek auf diesem Mac', computer: 'die Bibliothek auf diesem Computer'},
+        removeFromWeb: {mac: 'Dieser Mac kennt {name} dann nicht mehr. Es werden keine Seiten gelöscht.', computer: 'Dieser Computer kennt {name} dann nicht mehr. Es werden keine Seiten gelöscht.'},
         keepsAddress: 'Hat das Konto eine Webadresse, merkt {here} sie sich, falls du das Konto wieder hinzufügst.',
         without: 'Ohne Konto',
         withoutWrite: 'Schreiben, ordnen, suchen',

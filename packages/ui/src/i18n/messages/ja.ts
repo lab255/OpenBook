@@ -2673,6 +2673,7 @@ export const ja: PartialMessages = {
         signOutNext: 'その後、OpenBook は {account} を使います。',
         signOutWeb: '{account} で再度サインインするまで、Webからは誰も{library}を開けません。共有リンク、フォーム、アプリ、ほかのデバイスも使えなくなります。',
         webLibrary: {mac: 'この Mac のライブラリ', computer: 'このコンピューターのライブラリ'},
+        removeFromWeb: {mac: 'この Mac では {name} を使えなくなります。ページは削除されません。', computer: 'このコンピューターでは {name} を使えなくなります。ページは削除されません。'},
         keepsAddress: 'アカウントにWebアドレスがある場合は、もう一度追加するときのために{here}に残ります。',
         without: 'アカウントなし',
         withoutWrite: '書く、整理する、探す',

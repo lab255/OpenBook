@@ -474,6 +474,34 @@ describe('AccountProvider — multi-account (OB-194)', () => {
     expect(ableRefreshRequests).toEqual([{method: 'DELETE', authorization: 'Bearer left-behind'}]);
   });
 
+  it('doesn’t wait for the end of an able session longer than ten seconds', async () => {
+    const {result} = renderAccount();
+    act(() => result.current.submitCode(fakeJws('tok-work', {marker: 'one'})));
+    await waitFor(() => expect(result.current.status).toBe('connected'));
+    const id = result.current.activeAccountId!;
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    let asked = 0;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (init?.method !== 'DELETE') return answers(input, init);
+      asked += 1;
+      return new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('', 'AbortError'))));
+    });
+    vi.useFakeTimers();
+    try {
+      const again = fakeJws('tok-work', {marker: 'two'});
+      act(() => result.current.signOut());
+      act(() => result.current.submitCode(again)); // waits for that
+      await act(() => vi.advanceTimersByTimeAsync(9_900));
+      expect(asked).toBe(1);
+      expect(localStorage.getItem(tokenKey(id))).not.toBe(again);
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(localStorage.getItem(tokenKey(id))).toBe(again);
+      expect(result.current).toMatchObject({activeAccountId: id, status: 'connected'});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('marks an expired stored bridged identity as errored when able renewal fails', async () => {
     const id = 'expired-bridge';
     const expired = `${b64u({alg: 'EdDSA', typ: 'JWT'})}.${b64u({
@@ -1247,6 +1275,98 @@ describe('AccountProvider — answers that come too late', () => {
     await waitFor(() => expect(keys.size).toBe(0));
     await waitFor(() => expect(localStorage.getItem(NOTE)).toBeNull());
     expect(result.current.account).toMatchObject({accounts: [], status: 'disconnected'});
+  });
+
+  describe('while the key of a removed account is still stored', () => {
+    const NOTE = 'openbook.accounts.undeleted';
+    /** The account was removed, the app has quit, and its key is still there. */
+    const leftBehind = async (able = false) => {
+      const keys = new Map<string, string>();
+      const on = {get: async (): Promise<void> => undefined, delete: async (): Promise<void> => undefined};
+      const reads: string[] = [];
+      const secretStore: AccountSecretStore = {
+        get: async (id) => { reads.push(id); await on.get(); return keys.get(id) ?? null; },
+        set: async (id, tok) => { keys.set(id, tok); },
+        delete: async (id) => { await on.delete(); keys.delete(id); },
+      };
+      keys.set('gone', 'tok-old');
+      localStorage.setItem(NOTE, JSON.stringify({gone: able}));
+      return {keys, on, reads, open: () => both({account: {secretStore}}).result};
+    };
+
+    it('deletes it without reading it, unless a session has to be ended with it', async () => {
+      const {keys, reads, open} = await leftBehind();
+      open();
+      await waitFor(() => expect(keys.size).toBe(0));
+      expect(reads).toEqual([]);
+    });
+
+    it('leaves a new key alone that another window has stored meanwhile', async () => {
+      const {keys, on, open} = await leftBehind(true);
+      let read = (): void => undefined;
+      on.get = () => new Promise((done) => { read = done; });
+      open();
+      // What signing in does in the other window.
+      localStorage.removeItem(NOTE);
+      keys.set('gone', 'tok-new');
+      await act(async () => {
+        read();
+        await new Promise((done) => setTimeout(done, 50));
+      });
+      expect(keys.get('gone')).toBe('tok-new');
+      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'DELETE')).toEqual([]); // nor is its session ended
+    });
+
+    it('keeps it noted when it can’t be deleted, but not once a new sign-in has replaced it', async () => {
+      const {on, open} = await leftBehind();
+      on.delete = async () => { throw new Error('locked'); };
+      open();
+      await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+      expect(JSON.parse(localStorage.getItem(NOTE)!)).toEqual({gone: false});
+      cleanup();
+      let fail = (): void => undefined;
+      on.delete = () => new Promise((_done, reject) => { fail = () => reject(new Error('locked')); });
+      open();
+      await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+      localStorage.removeItem(NOTE); // signed in again in another window
+      await act(async () => { fail(); });
+      expect(localStorage.getItem(NOTE)).toBeNull();
+    });
+  });
+
+  it('leaves an account that another window signed in to again, and lists it there', async () => {
+    const keys = new Map<string, string>();
+    let read = (): void => undefined;
+    let slow = false;
+    const secretStore: AccountSecretStore = {
+      get: async (id) => {
+        if (slow) await new Promise<void>((done) => { read = done; });
+        return keys.get(id) ?? null;
+      },
+      set: async (id, tok) => { keys.set(id, tok); },
+      delete: async (id) => { keys.delete(id); },
+    };
+    const start = () => both({account: {secretStore}}).result;
+    let result = start();
+    act(() => result.current.account.submitCode(fakeJws('tok-personal', {marker: 'one'})));
+    await waitFor(() => expect(result.current.account.status).toBe('connected'));
+    const able = result.current.account.activeAccountId!;
+    await signInAs(result, 'tok-work');
+    cleanup();
+    result = start(); // the key of the able account isn't in memory
+    await waitFor(() => uses(result, 'tok-work', 'Work'));
+    slow = true;
+    act(() => result.current.account.removeAccount(able));
+    // What signing in does in the other window.
+    localStorage.removeItem('openbook.accounts.undeleted');
+    keys.set(able, 'tok-new');
+    await act(async () => {
+      read();
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(result.current.account.accounts.map((a) => a.email)).toEqual(['work@corp.example']);
+    expect(keys.get(able)).toBe('tok-new');
+    expect(readIndex().map((row) => row.id)).toContain(able);
   });
 
   it('goes back to the account before when a new key can’t be stored', async () => {

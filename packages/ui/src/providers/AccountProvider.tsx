@@ -13,6 +13,7 @@ import {usePlatformCapabilities, type AccountSecretStore} from './PlatformCapabi
 import {usePreferences, mergePreferences, type Preferences, type DeepPartial} from './PreferencesProvider';
 import {useLibrary, type Library} from './LibraryProvider';
 import {t} from '@/i18n';
+import {answerWithin} from '@/lib/answerWithin';
 import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {forgetReturnPlace, rememberReturnPlace, SIGN_IN_WINDOW, type SignInResultMessage} from '@/lib/signInReturn';
 import {identityUnavailable, personLeft, signingOut, trackPerson} from '@/lib/person';
@@ -182,9 +183,13 @@ const INDEX_KEY = 'openbook.accounts';
 /** Which id an account had here before it was signed out, by subject. Its web address is
  *  stored under that id, so signing in again has to find the same one. */
 const FORMER_KEY = 'openbook.accounts.former';
-/** Accounts that were removed while their key couldn't be deleted, and whether it is an
- *  able one. That is tried again at the next start. */
+/** Accounts that were removed and whose key may still be stored, and whether it is an able
+ *  one. Written before the key is deleted, so that a removal which was cut short still
+ *  counts: such an account is gone when a window starts, and its key is deleted then.
+ *  If the app ever gets another identity, this record has to move there with the keys. */
 const UNDELETED_KEY = 'openbook.accounts.undeleted';
+/** How long the end of an able session may take. Signing in to it again waits for that. */
+const END_SESSION_LIMIT_MS = 10_000;
 /** The active account id. */
 const ACTIVE_KEY = 'openbook.accounts.active';
 /** Pre-OB-194 single-account record (`{token, connectedAt, lastServerUpdatedAt}`),
@@ -446,6 +451,13 @@ function readStoredIndex(): StoredIndexRow[] | null {
 
 const readIndex = (): StoredIndexRow[] => readStoredIndex() ?? [];
 
+/** The accounts when a window starts: without those whose removal was cut short, or is
+ *  under way in another window. */
+function readIndexAtStart(): StoredIndexRow[] {
+  const leaving = readUndeleted();
+  return readIndex().filter((row) => leaving[row.id] === undefined);
+}
+
 /** Stores the account list, and says whether that worked (private mode / quota). */
 function writeIndex(rows: StoredIndexRow[]): boolean {
   try {
@@ -653,8 +665,11 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const [signedIn, setSignedIn] = useState<AccountContextValue['signedIn']>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [accounts, setAccounts] = useState<StoredIndexRow[]>(() => readIndex());
-  const [activeAccountId, setActiveAccountId] = useState<string | null>(() => readActiveId());
+  const [accounts, setAccounts] = useState<StoredIndexRow[]>(readIndexAtStart);
+  const [activeAccountId, setActiveAccountId] = useState<string | null>(() => {
+    const id = readActiveId();
+    return id && readUndeleted()[id] === undefined ? id : null;
+  });
   const [ableMode, setAbleMode] = useState(false);
   const [signInPending, setSignInPending] = useState(false);
   // The active account's synced library list (LM-4). Tracked separately from the
@@ -1205,26 +1220,45 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
     }
   }, []);
 
-  /** Deletes the key of account `id`. An able one is a session, which ends with it if the
-   *  service can be reached. */
-  const eraseKey = useCallback(async (id: string, able: boolean, cached?: string): Promise<void> => {
+  /** Deletes the key of account `id`, which is noted as such. An able one is a session,
+   *  which ends with it if the service can be reached. False when the note was gone before
+   *  that: another window has seen to the key, or stored a new one that has to stay. */
+  const eraseKey = useCallback(async (id: string, able: boolean, cached?: string): Promise<boolean> => {
+    const noted = readUndeleted()[id] !== undefined; // unless nothing can be stored here
+    const settled = (): boolean => noted && readUndeleted()[id] === undefined;
     // Without its key, as in a locked keychain, the account can still be removed.
-    const key = cached ?? (await secretStoreRef.current.get(id).catch(() => null));
-    if (able && key) {
+    const key = able ? cached ?? (await secretStoreRef.current.get(id).catch(() => null)) : null;
+    if (key && !settled()) {
       try {
-        await fetch(API.ableOauthRefresh, {
+        await answerWithin(END_SESSION_LIMIT_MS, (signal) => fetch(API.ableOauthRefresh, {
           method: 'DELETE',
           headers: {authorization: `Bearer ${key}`},
-        });
+          signal,
+        }));
       } catch {
         /* best-effort cleanup: local sign-out must still complete while offline */
       }
     }
+    if (settled()) return false;
     try {
       await secretStoreRef.current.delete(id);
       noteUndeleted(id, null);
     } catch {
-      noteUndeleted(id, able);
+      /* it stays noted, and is tried again at the next start */
+    }
+    return true;
+  }, []);
+
+  /** Stores the new key of account `id`, once an earlier one is deleted. */
+  const storeKey = useCallback(async (id: string, key: string): Promise<void> => {
+    while (leavingRef.current.has(id)) await leavingRef.current.get(id);
+    const noted = readUndeleted()[id];
+    noteUndeleted(id, null); // first, or another window could still delete the new one
+    try {
+      await secretStoreRef.current.set(id, key);
+    } catch (error) {
+      if (noted !== undefined) noteUndeleted(id, noted);
+      throw error;
     }
   }, []);
 
@@ -1234,6 +1268,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   const forgetAccount = useCallback(
     async (id: string, removed = false): Promise<void> => {
       const leaver = indexRef.current.find((candidate) => candidate.id === id);
+      noteUndeleted(id, leaver?.identityOnly === true); // from here on it is gone, even if the app quits
       for (const listener of leaveListeners.current) listener(id, removed);
       if (forwarding) rememberId(leaver); // elsewhere it has no web address to find again
       // When forgetting the ACTIVE account, drop its live identity JWS (and refresh
@@ -1255,10 +1290,16 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         dropIdentity();
         const cached = tokensRef.current.get(id);
         tokensRef.current.delete(id); // from here on no answer to it counts
-        await eraseKey(id, leaver?.identityOnly === true, cached);
+        const erased = await eraseKey(id, leaver?.identityOnly === true, cached);
         tokensRef.current.delete(id);
-        if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
-        changeIndex((rows) => rows.filter((r) => r.id !== id));
+        if (erased) {
+          if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+          changeIndex((rows) => rows.filter((r) => r.id !== id));
+        } else {
+          // Another window may have signed in to it again, so it only leaves this one.
+          indexRef.current = indexRef.current.filter((r) => r.id !== id);
+          setAccounts(indexRef.current);
+        }
       });
       const back = (): boolean => indexRef.current.some((r) => r.id === id); // signed in anew
       if (back()) return;
@@ -1391,9 +1432,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
             lastServerUpdatedAt: null,
             identityOnly: true,
           };
-          while (leavingRef.current.has(id)) await leavingRef.current.get(id);
-          await secretStore.set(id, tok);
-          noteUndeleted(id, null);
+          await storeKey(id, tok);
           tokensRef.current.set(id, tok);
           if (activeIdRef.current !== id) leaveActive();
           upsertRow(row);
@@ -1453,9 +1492,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
           connectedAt: Date.now(),
           lastServerUpdatedAt: updatedAt,
         };
-        while (leavingRef.current.has(id)) await leavingRef.current.get(id);
-        await secretStore.set(id, tok);
-        noteUndeleted(id, null);
+        await storeKey(id, tok);
         tokensRef.current.set(id, tok);
         upsertRow(row);
         const result = {ok: true, name: persona?.name || persona?.email || null};
@@ -1493,7 +1530,7 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
         activatingDepth.current = Math.max(0, activatingDepth.current - 1);
       }
     },
-    [client, reconcileSettings, secretStore, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
+    [client, reconcileSettings, storeKey, upsertRow, patchRow, commitActiveId, clearIdentity, restingStatus, accountUrlDefault, unsentLibraries, leaveActive, presentBridgedIdentity],
   );
 
   /**
@@ -1570,7 +1607,8 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
   //    active account (loading its token from the secret store). Once, on mount. ─
   useEffect(() => {
     void (async () => {
-      let rows = readIndex();
+      let rows = readIndexAtStart();
+      if (rows.length < readIndex().length) writeIndex(rows);
       let activeId = readActiveId();
       // One-time migration of the pre-OB-194 single account into the namespaced store.
       if (rows.length === 0) {
@@ -1611,14 +1649,19 @@ export const AccountProvider: React.FC<PropsWithChildren<unknown>> = ({children}
       // None chosen yet, or it was removed in another window.
       if (!rows.some((row) => row.id === activeId)) activeId = accountAfter(rows, '')?.id ?? null;
       for (const [id, able] of Object.entries(readUndeleted())) {
-        if (!rows.some((row) => row.id === id)) void whileLeaving(id, () => eraseKey(id, able));
+        if (rows.some((row) => row.id === id)) continue;
+        if (!__OB_SAFE_EXPORT_VIEWER__) clearCommentDrafts(id);
+        void whileLeaving(id, async () => void await eraseKey(id, able));
       }
       if (rows.length) {
         indexRef.current = rows;
         setAccounts(rows);
       }
       const target = activeId ? rows.find((r) => r.id === activeId) : undefined;
-      if (!target) return;
+      if (!target) {
+        if (!activeIdRef.current) writeActiveId(null);
+        return;
+      }
       commitActiveId(target.id);
       setLastSyncedAt(target.lastServerUpdatedAt);
       const tok = await secretStoreRef.current.get(target.id);

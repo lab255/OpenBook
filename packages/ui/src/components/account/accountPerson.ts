@@ -82,18 +82,20 @@ export function useRemoveAccount(): (account: ConnectedAccount) => Promise<void>
   const {t} = useTranslation();
   const confirm = useConfirm();
   const {accounts, activeAccountId, removeAccount} = useAccount();
-  const {supported} = useForwarding();
+  const {supported, leavesWeb} = useForwarding();
   const question = useQuestion();
   const {place} = usePlace();
   return async (account) => {
     const inUse = account.id === activeAccountId;
     const next = inUse && accountAfter(accounts, account.id);
     const name = accountPerson(account, t).label;
+    const web = leavesWeb?.(account.id); // the question then says that the address comes back
     const ok = await confirm({
       title: t('account.switcher.removeConfirmTitle', {name}),
       description: question(account, [
-        t('account.switcher.removeConfirmBody', {name, here: place}),
-        supported && !account.identityOnly && t('account.person.keepsAddress', {here: place}),
+        web ? t(isMacPlatform ? 'account.person.removeFromWeb.mac' : 'account.person.removeFromWeb.computer', {name})
+          : t('account.switcher.removeConfirmBody', {name, here: place}),
+        !web && supported && !account.identityOnly && t('account.person.keepsAddress', {here: place}),
         next && !next.needsSignIn && t('account.person.signOutNext', {account: accountPerson(next, t).label}),
       ]),
       confirmText: t('common.remove'),
