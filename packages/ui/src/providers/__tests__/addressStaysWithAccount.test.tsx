@@ -155,14 +155,23 @@ function Shell({children}: {children: React.ReactNode}) {
   return <React.Fragment key={opened}>{children}</React.Fragment>;
 }
 
+/** Counts the tests. */
+let test = 0;
+/** For an app of this test only: one that is still at work when its test ends gets no further answer. */
+function forThisTest<A extends unknown[], R>(answers: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  const mine = test;
+  return (...args) => (test === mine ? answers(...args) : new Promise<R>(() => undefined));
+}
+
 /** Opens the app, on the settings and keys that the last one left. */
 function openApp(more: PlatformCapabilities = {}) {
+  const backend = {
+    get: forThisTest(async (key: string) => secrets.get(key) ?? null),
+    set: forThisTest(async (key: string, value: string) => void secrets.set(key, value)),
+    delete: forThisTest(async (key: string) => void secrets.delete(key)),
+  };
   const keysOf = (getAccountId: () => string | null) => createNamespacedKeyStore({
-    backend: {
-      get: async (key) => secrets.get(key) ?? null,
-      set: async (key, value) => void secrets.set(key, value),
-      delete: async (key) => void secrets.delete(key),
-    },
+    backend,
     baseKey: 'site',
     getAccountId,
   });
@@ -182,7 +191,7 @@ function openApp(more: PlatformCapabilities = {}) {
         secrets.delete(`token ${id}`);
       },
     }},
-    forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch},
+    forwarding: {keyStore: keysOf(readActiveAccountId), keyStoreFor: (id) => keysOf(() => id), localFetch: forThisTest(localFetch)},
   };
   return renderHook(() => ({account: useAccount(), web: useForwarding()}), {
     wrapper: ({children}: {children: React.ReactNode}) => (
@@ -235,8 +244,15 @@ async function restart(app: App, status = network ? 'connected' : 'error', close
   await settle();
   return again;
 }
+/** The address goes on the web, and no other one before it. */
+async function comesOn({result}: App, host: string): Promise<void> {
+  await waitFor(() => expect(onTheWeb()).not.toEqual([]));
+  expect(onTheWeb()).toEqual([host]);
+  await waitFor(() => expect(result.current.web.publishedHost).toBe(host));
+}
 
 beforeEach(() => {
+  test += 1;
   localStorage.clear();
   h.library.owner = null;
   h.library.off = false;
@@ -277,23 +293,21 @@ describe('the web address stays with the account that turned it on', () => {
   it('after a restart with another account in use', async () => {
     const {app} = await sharedByMira();
     const again = await restart(app);
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    await comesOn(again, 'mira.book.cloud');
     expect(sites.map((site) => site.owner)).toEqual(['mira']);
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
-    expect(again.result.current.web.publishedHost).toBe('mira.book.cloud');
   });
 
   it('after a restart of an app that did not record the account yet', async () => {
     const {app} = await sharedByMira();
     localStorage.removeItem(RECORD);
     const again = await restart(app);
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    await comesOn(again, 'mira.book.cloud');
     expect(again.result.current.web.waitsFor).toBeNull();
     // A library without an owner is that of the account in use, as before.
     localStorage.removeItem(RECORD);
     h.library.owner = null;
-    await restart(again);
-    expect(onTheWeb()).toEqual(['firm.book.cloud']);
+    await comesOn(await restart(again), 'firm.book.cloud');
   });
 
   it('off, while nothing is recorded and the library’s owner isn’t signed in here', async () => {
@@ -349,6 +363,7 @@ describe('the web address stays with the account that turned it on', () => {
     const {app, mira} = await sharedByMira();
     changeRow(mira, {subject: null});
     const first = await restart(app);
+    await comesOn(first, 'mira.book.cloud');
     expect(localStorage.getItem(RECORD)).toContain(`${ISSUER}#mira`); // what is known stays
     change(RECORD, (record: object) => ({...record, subject: null}));
     const again = await restart(first);
@@ -537,7 +552,7 @@ describe('the web address stays with the account that turned it on', () => {
       const {app, mira, firm} = await sharedByMira();
       const again = await cutShort(app, mira);
       gone(again, mira);
-      expect(again.result.current.account).toMatchObject({activeAccountId: firm, status: 'connected'});
+      await waitFor(() => expect(again.result.current.account).toMatchObject({activeAccountId: firm, status: 'connected'}));
       expect(secrets.has(`token ${mira}`)).toBe(false);
       await backAfterSignIn(again);
     });
@@ -658,8 +673,7 @@ describe('the web address stays with the account that turned it on', () => {
     await act(async () => app.result.current.web.disable());
     await act(async () => app.result.current.web.enable());
     await waitFor(() => expect(onTheWeb()).toEqual(['firm.book.cloud']));
-    await restart(app);
-    expect(onTheWeb()).toEqual(['firm.book.cloud']);
+    await comesOn(await restart(app), 'firm.book.cloud');
   });
 
   /** Mira is the first to sign in, while nobody can say who that is. */
@@ -695,8 +709,7 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
     known();
     await signIn(again, 'firm-1');
-    await restart(again);
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    await comesOn(await restart(again), 'mira.book.cloud');
     expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({id: mira});
     known();
   });
@@ -734,6 +747,8 @@ describe('the web address stays with the account that turned it on', () => {
     await waitFor(() => expect(app.result.current.web.publishedHost).toBe('mira.book.cloud'));
     expect(h.library.owner).toBe(`${ISSUER}#firm`);
     expect(app.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: true});
+    // What can be set for the address without an identity is set.
+    await waitFor(() => expect(app.result.current.web.audienceNotice?.code).toBe('partialUnscoped'));
     return {app, mira, firm};
   }
 
@@ -754,7 +769,7 @@ describe('the web address stays with the account that turned it on', () => {
     const {app, mira, firm} = await sharedBeforeTheIdentity();
     identities = true;
     const again = await restart(app, 'connected', () => localStorage.setItem('openbook.accounts.active', firm));
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
+    await comesOn(again, 'mira.book.cloud');
     expect(h.library.owner).toBe(`${ISSUER}#firm`);
     expect(again.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: true});
     act(() => again.result.current.account.setActiveAccount(mira));
@@ -769,9 +784,8 @@ describe('the web address stays with the account that turned it on', () => {
     identities = true;
     await act(async () => void app.result.current.account.remintIdentity());
     await waitFor(() => expect(app.result.current.web.ownedByOther).toEqual({account: 'mira@example.com', id: mira, pending: false}));
-    await restart(app);
+    await comesOn(await restart(app), 'mira.book.cloud');
     expect(h.library.owner).toBe(`${ISSUER}#anna`);
-    expect(onTheWeb()).toEqual(['mira.book.cloud']);
   });
 
   it('while a library that somebody took back stays theirs, until a person turns the address on again', async () => {
@@ -783,8 +797,8 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.owner).toBe(`${ISSUER}#firm`);
     h.library.owner = `${ISSUER}#mira`; // "Repair" in Diagnostics
     const again = await restart(app);
+    await comesOn(again, 'firm.book.cloud');
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
-    expect(onTheWeb()).toEqual(['firm.book.cloud']);
     expect(again.result.current.web.ownedByOther).toEqual({account: 'firm@example.com', id: firm, pending: false});
     await act(async () => void again.result.current.account.remintIdentity());
     await act(async () => again.result.current.web.enable()); // on already: only tried again
@@ -792,9 +806,9 @@ describe('the web address stays with the account that turned it on', () => {
     expect(h.library.owner).toBe(`${ISSUER}#mira`);
     await act(async () => again.result.current.web.disable());
     await act(async () => again.result.current.web.enable(agrees));
-    await waitFor(() => expect(h.library.owner).toBe(`${ISSUER}#firm`));
-    await waitFor(() => expect(again.result.current.web.ownedByOther).toBeNull());
-    expect(onTheWeb()).toEqual(['firm.book.cloud']);
+    await comesOn(again, 'firm.book.cloud'); // after the library went to the firm
+    expect(h.library.owner).toBe(`${ISSUER}#firm`);
+    expect(again.result.current.web.ownedByOther).toBeNull();
   });
 
   it('and nobody else’s address serves the library of somebody the record can’t name', async () => {
@@ -905,7 +919,7 @@ describe('the web address stays with the account that turned it on', () => {
     await signIn(app, 'mira-1');
     await act(async () => app.result.current.web.enable(agrees));
     await waitFor(() => expect(onTheWeb()).toEqual(['mira.book.cloud']));
-    await waitFor(() => expect(h.changes).toContainEqual({audience: 'mira.book.cloud', requireAudience: false}));
+    await waitFor(() => expect(h.changes).toEqual(expect.arrayContaining([{audience: 'mira.book.cloud', requireAudience: false}, {requireAudience: true}])));
     // A copied link leads to the page's own library, not to this device's address.
     expect(pageLinkUrl('p')).toBe('https://other.example/?page=p');
     h.changes = [];
@@ -999,7 +1013,7 @@ describe('the web address stays with the account that turned it on', () => {
     go();
     await settle();
     expect(onTheWeb()).toEqual([]);
-    expect(h.library.off).toBe(true);
+    await waitFor(() => expect(h.library.off).toBe(true));
     expect(again.result.current.web.waitsFor).toEqual({reason: 'signIn', account: 'mira@example.com', id: null});
     expect(again.result.current.web.leavesWeb?.(firm)).toBe(false);
 
