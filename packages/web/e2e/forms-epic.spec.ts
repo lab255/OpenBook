@@ -105,7 +105,7 @@ async function startClaimedInstance(workerIndex: number): Promise<ClaimedInstanc
     const claim = await fetch(`${url}/api/instance`, {
       method: 'PUT',
       headers: ownerHeaders,
-      body: JSON.stringify({ownerSubject: 'server-binds-the-verified-subject'}),
+      body: JSON.stringify({ownerSubject: `${ISSUER}#${ownerSubject}`}),
     });
     if (!claim.ok) throw new Error(`could not claim FORM-8 instance: ${claim.status}`);
     const policy = (await claim.json()) as {

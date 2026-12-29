@@ -7,16 +7,17 @@ const state = vi.hoisted(() => ({
   ableMode: false,
   signInPending: false,
   activeAccountId: null as string | null,
-  accounts: [] as Array<{id: string; name?: string; needsSignIn?: boolean}>,
+  accountUrl: 'https://account.book.pub',
+  accounts: [] as Array<{id: string; email?: string; needsSignIn?: boolean}>,
   error: null as string | null,
   identityExpired: false,
 }));
 const actions = vi.hoisted(() => ({signIn: vi.fn(), submitCode: vi.fn(), cancel: vi.fn(), syncNow: vi.fn()}));
 
 const copy: Record<string, string> = {
-  'account.signin.title': 'Account & sync',
-  'account.signin.description': 'Sign in to account.book.pub to sync your preferences and libraries across devices.',
-  'account.signin.signInButton': 'Continue with account.book.pub',
+  'account.signin.title': 'Account',
+  'account.signin.description': 'OpenBook works without an account.',
+  'account.signin.signInButton': 'Continue with GitHub',
   'account.signin.connecting': 'Waiting for sign-in in your browser…',
   'account.signin.manualToggle': 'Paste a sign-in code',
   'account.signin.able.description': 'Sign in to OpenBook to use your verified identity on this library.',
@@ -32,8 +33,9 @@ const copy: Record<string, string> = {
   'account.signin.openAgain': 'Open browser again',
 };
 
+vi.mock('@/providers/AccountProvider', () => ({accountAfter: vi.fn()}));
 vi.mock('@/providers', () => ({
-  useTranslation: () => ({t: (key: string) => copy[key] ?? key}),
+  useTranslation: () => ({t: (key: string, params?: Record<string, string>) => [copy[key] ?? key, ...Object.values(params ?? {})].join(' ')}),
   useAccount: () => ({
     ...state,
     ...actions,
@@ -52,6 +54,7 @@ vi.mock('@/components/settings/AccountSwitcher', () => ({default: () => <div>swi
 describe('AccountSettings able whitelabel copy', () => {
   beforeEach(() => {
     state.ableMode = false;
+    state.accountUrl = 'https://account.book.pub';
     state.signInPending = false;
     state.activeAccountId = null;
     vi.clearAllMocks();
@@ -60,12 +63,30 @@ describe('AccountSettings able whitelabel copy', () => {
     state.identityExpired = false;
   });
 
-  it('keeps account.book.pub copy when delegated sign-in is inactive', () => {
-    render(<AccountSettings />);
+  it('says first that no account is needed, and names GitHub, not a server', () => {
+    const view = render(<AccountSettings />);
 
-    expect(screen.getByRole('button', {name: 'Continue with account.book.pub'})).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'Continue with GitHub'})).toBeTruthy();
     expect(screen.getByRole('button', {name: 'Paste a sign-in code'})).toBeTruthy();
-    expect(screen.getByText(/Sign in to account\.book\.pub/)).toBeTruthy();
+    expect(screen.getByText('OpenBook works without an account.')).toBeTruthy();
+    expect(screen.getByText('account.person.withoutOffline')).toBeTruthy();
+    expect(screen.getByText('account.person.withAddress')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('account.book.pub');
+  });
+
+  it('says what an account is for only while there is none', () => {
+    const view = render(<AccountSettings />);
+    expect(screen.queryByText('OpenBook works without an account.')).toBeTruthy();
+    state.accounts = [{id: 'home', email: 'home@example.com'}];
+    view.rerender(<AccountSettings />);
+    expect(screen.queryByText('OpenBook works without an account.')).toBeNull();
+  });
+
+  it('names no way in when another account service is set', () => {
+    state.accountUrl = 'https://account.example';
+    render(<AccountSettings />);
+    expect(screen.getByRole('button', {name: 'Sign in'})).toBeTruthy();
+    expect(screen.queryByText('Continue with GitHub')).toBeNull();
   });
 
   it('switches to neutral OpenBook copy when the cached able probe succeeds', () => {
@@ -106,12 +127,15 @@ describe('AccountSettings able whitelabel copy', () => {
   });
 
   it('asks a refused account to sign in again, without the other notice', () => {
-    state.accounts = [{id: 'other', name: 'Home', needsSignIn: false}, {id: 'work', name: 'Work', needsSignIn: true}];
+    state.accounts = [{id: 'other', email: 'home@example.com', needsSignIn: false}, {id: 'work', email: 'work@example.com', needsSignIn: true}];
     state.activeAccountId = 'work';
     state.identityExpired = true;
     const view = render(<AccountSettings />);
 
     expect(screen.queryByText('Sign-in expired')).toBeNull();
+    // The box says who, and only its button asks to sign in.
+    expect(screen.getByText('account.reauth.signedOut work@example.com')).toBeTruthy();
+    expect(screen.getAllByText('Sign in again')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', {name: 'Sign in again'}));
     expect(actions.signIn).toHaveBeenCalledTimes(1);
 

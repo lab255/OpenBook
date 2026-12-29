@@ -54,3 +54,30 @@ export const APP_PALETTE = '**:[[cmdk-list]]:max-h-[min(420px,60vh)] **:[[cmdk-l
   + '**:[[cmdk-group]]:p-0 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-3 [&_[data-fluid-hover]+[cmdk-group]_[cmdk-group-heading]]:pt-1 **:[[cmdk-item]]:px-2 [&_[cmdk-item]_kbd]:-my-1 '
   + '**:[[cmdk-input-wrapper]]:px-4 **:[[cmdk-input]]:h-12';
 export const APP_ESC = '-mr-1 ml-2 flex h-control-sm shrink-0 cursor-pointer items-center rounded-md px-1 outline-hidden focus-visible:shadow-[var(--ring-control)]';
+
+/** A person in a list or at the sidebar's foot: avatar, name, and the address under it. */
+export const PERSON_TEXT = 'flex min-w-0 flex-1 flex-col text-left leading-4';
+export const PERSON_NAME = 'truncate text-sm font-medium leading-5';
+export const PERSON_DETAIL = 'truncate text-xs font-normal text-muted-foreground';
+/** The sidebar's foot has two lines, so it is taller than a one-line control. */
+export const PERSON_FOOT = 'h-auto! min-h-control-lg min-w-0 grow justify-start gap-2 px-2 py-1';
+/** The plain figure of somebody without a name. */
+export const PERSON_FIGURE = 'h-3/5 w-3/5';
+export const PERSON_AVATAR = 'h-7 w-7 text-[11px] [&[data-avatar-kind=emoji]]:text-base';
+export const PERSON_MENU = 'w-72 max-w-[calc(100vw-20px)]';
+/** Five and a half rows of 44px, so a longer list shows that it scrolls. */
+export const PERSON_LIST = 'flex max-h-[242px] flex-col overflow-y-auto overscroll-contain';
+export const PERSON_ROW = 'min-h-11! shrink-0 gap-2 py-1 aria-checked:bg-brand/10';
+/** Under a name, so it reads as part of that account. */
+export const PERSON_ACTION = 'pl-11';
+/** Settings' list of accounts. In a narrow window a signed-out account's state and its
+ *  way back go under the name, so the name keeps its room. */
+export const ACCOUNT_LIST = '@container flex flex-col gap-1.5';
+export const ACCOUNT_SIGNED_OUT = '@max-[30rem]:flex-wrap';
+export const ACCOUNT_WAY_BACK = 'flex shrink-0 items-center gap-3 @max-[30rem]:order-last @max-[30rem]:basis-full @max-[30rem]:justify-between @max-[30rem]:pl-12';
+/** In a narrow window the list marks only the account in use and the signed-out ones. */
+export const ACCOUNT_DORMANT = '@max-[30rem]:hidden';
+/** A button that names the account: a long address wraps inside it. */
+export const ACCOUNT_LEAVE = 'h-auto! min-h-control-sm max-w-full whitespace-normal! py-1 text-left';
+/** A long address wraps, so the action before or after it is never cut off. */
+export const PERSON_WRAP = 'min-w-0 [overflow-wrap:anywhere]';

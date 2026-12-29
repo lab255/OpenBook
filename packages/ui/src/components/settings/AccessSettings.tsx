@@ -6,6 +6,7 @@ import {useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCap
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {initialsOf, monogramHue} from '@/components/ProfileAvatar';
+import {accountPerson} from '@/components/account/accountPerson';
 import {SettingsScreen} from '@/components/settings/primitives';
 import {isForbidden, isSignedOut} from '@/components/settings/adminGate';
 import {accessRows, hasAccess, pagesLevel, worksOverWeb, type AccessLevel, type AudienceRow, type PageEntry, type PersonRow} from '@/lib/accessRows';
@@ -158,7 +159,7 @@ export default function AccessSettings() {
   const {selectPage} = useNavigation();
   const {serverControls, browserLocalLibrary} = usePlatformCapabilities();
   const account = useOptionalAccount();
-  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility, retryPending} = useForwarding();
+  const {supported: hasWebAddress, enabled: webOn, status, host, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn} = useForwarding();
 
   const [facts, setFacts] = useState<{summary: AccessSummary; partial: boolean; info: InstanceInfo; network: ServerInfo | null} | null>(null);
   const [failure, setFailure] = useState<'signedOut' | 'forbidden' | 'outdated' | 'failed' | null>(null);
@@ -244,7 +245,7 @@ export default function AccessSettings() {
   const using = accounts.find((a) => a.id === account?.activeAccountId);
   const isYou = summary.ownerSubject !== null && info.you.subject === summary.ownerSubject;
   const ownerAccount = accounts.find((a) => a.subject === summary.ownerSubject);
-  const ownerName = ownerAccount?.name ?? (isYou ? info.you.email ?? info.you.name : null);
+  const ownerName = (ownerAccount && accountPerson(ownerAccount, t).label) ?? (isYou ? info.you.email ?? info.you.name : null);
   const displayName = (isYou && info.you.name) || ownerName || t('access.owner');
   const elsewhere = here && summary.ownerSubject !== null && Boolean(using?.subject) && using?.subject !== summary.ownerSubject;
 
@@ -295,11 +296,15 @@ export default function AccessSettings() {
     }
     if (!here) return {dot: null, title: t('access.openTo', {who: openTo(false)}), hint: t('access.elsewhereHint')};
     if (elsewhere) {
-      const vars = {me: using?.name ?? '', device};
+      const vars = {me: using ? accountPerson(using, t).label : '', device};
       const dot = online ? STATUS_DOT_CLASS.ok : off;
-      return ownerName
-        ? {dot, title: t('access.belongsTo', {owner: ownerName}), hint: hints(t('access.belongsToHint', {...vars, owner: ownerName}), lanHint)}
-        : {dot, title: t('access.belongsToOther'), hint: hints(t('access.belongsToOtherHint', vars), lanHint)};
+      // The address can belong to yet another account than the library.
+      const address = !ownedByOther && (ownerName ? t('access.addressWith', {owner: ownerName}) : t('access.addressWithOther'));
+      return {
+        dot,
+        title: ownerName ? t('access.belongsTo', {owner: ownerName}) : t('access.belongsToOther'),
+        hint: hints(t('access.belongsToHint', vars), address, lanHint),
+      };
     }
     const awake = t('access.onlineHint', {device});
     if (online) return {dot: STATUS_DOT_CLASS.ok, title: t('access.online', {who: openTo(true)}), hint: hints(awake, lanHint)};
@@ -307,9 +312,11 @@ export default function AccessSettings() {
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.connecting'), hint: hints(awake, lanHint)};
     }
     if (webOn) {
-      const cause = !account?.connected || errorClass === 'auth' ? 'access.offlineSignIn'
-        : !retryPending ? 'access.offlineStopped'
-          : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
+      // Those wait for a person, and Manage leads to what to do.
+      const cause = waitsFor || needsTurn ? 'access.offlineStopped'
+        : !account?.connected || errorClass === 'auth' ? 'access.offlineSignIn'
+          : !retryPending ? 'access.offlineStopped'
+            : navigator.onLine === false ? 'access.offlineNoInternet' : 'access.offlineRetry';
       return {dot: STATUS_DOT_CLASS.warn, title: t('access.offline'), hint: hints(t(cause), t('access.stillHere', {device}), lanHint)};
     }
     if (lan === 'on') return {dot: STATUS_DOT_CLASS.ok, title: lanText('access.lanTitlePages', 'access.lanTitleNone'), hint: hints(t('access.webIsOff'), awake)};

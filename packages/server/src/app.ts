@@ -1977,6 +1977,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // hidden), and one who can read but not write can't restore (403). The store's
   // `page_id`-scoped queries also mean a version id from another page never resolves
   // here — no cross-page leak even for a caller who could read both pages.
+  // A version kept for text that the page doesn't show is only for those who can edit the
+  // page, in the list and by id.
+  const canEditPage = async (c: Context<AppEnv>, id: string): Promise<boolean> =>
+    c.get('agentToken')?.scope !== 'read' && (await store.decidePageAccess(c.get('principal'), id)).decision.canWrite;
 
   // List a page's captured versions (metadata only — no snapshot payload), newest
   // first. `?limit=` caps the page (store clamps 1..1000; default 100). Read-gated.
@@ -1985,7 +1989,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', id);
     const limitRaw = c.req.query('limit');
     const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Number(limitRaw) : undefined;
-    return c.json(await store.listPageVersions(id, limit));
+    return c.json(await store.listPageVersions(id, limit, await canEditPage(c, id)));
   });
 
   // Read one captured version WITH its snapshot payload (the state to roll back to).
@@ -1995,7 +1999,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/versions/:vid`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    const version = await store.getPageVersion(id, c.req.param('vid'));
+    const version = await store.getPageVersion(id, c.req.param('vid'), await canEditPage(c, id));
     return version ? c.json(version) : c.json({error: 'version not found'}, 404);
   });
 
@@ -2270,12 +2274,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
     // Owner-claim (OB-182 §2.6 B2). Setting `ownerSubject` on a still-unclaimed
     // instance is the ONE-TIME claim: route it through the atomic compare-and-set
-    // and bind the VERIFIED claimer's own subject — never a client-supplied value,
-    // and only a verified (jws) identity may claim. The CAS makes first-writer-wins
+    // and bind the VERIFIED claimer's own subject — a request that names another one is
+    // refused, and only a verified (jws) identity may claim. The CAS makes first-writer-wins
     // race-safe; a second concurrent claim 409s rather than silently overwriting.
     if (!current.ownerSubject && patch.ownerSubject !== undefined) {
       if (principal.verifiedVia !== 'jws') {
         return c.json({error: 'only a verified identity can claim instance ownership'}, 403);
+      }
+      // As with a repair below. The app can have another account in use by the time its
+      // request leaves, and the library must not go to that one.
+      if (patch.ownerSubject !== principal.subject) {
+        return c.json({error: 'ownership can only be claimed for your own verified identity'}, 403);
       }
       const response = await executeDurableWrite(c, async (activeStore) => {
         const {config, claimed} = await activeStore.claimOwnership(principal.subject);

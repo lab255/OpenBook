@@ -5,7 +5,9 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
+  confirm: vi.fn(async () => true),
   capabilities: {} as Record<string, unknown>,
+  account: {connected: true, signIn: vi.fn(), setActiveAccount: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
   section: null as string | null,
   client: {} as Record<string, unknown>,
 }));
@@ -26,7 +28,9 @@ vi.mock('@/providers', async () => {
 
   return {
     useForwarding: () => h.forwarding,
-    useAccount: () => ({connected: true, remintIdentity: vi.fn()}),
+    useConfirm: () => h.confirm,
+    useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
+    useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
     useHud: () => ({hud: {settings: {section: h.section}}}),
     useTranslation: () => ({t: translate}),
@@ -77,6 +81,106 @@ const renderFailure = (errorClass: ForwardingErrorClass, enabled = false, retryP
 };
 
 afterEach(cleanup);
+
+const online = {supported: true, enabled: true, status: 'online', host: 'x.book.cloud', publishedHost: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: null, signInPending: false, waitsFor: null, enable: vi.fn(), disable: vi.fn()};
+
+describe('ForwardingSection while the library belongs to another account than the address', () => {
+  const box = (forwarding: object, account: object = {}) => {
+    const before = {...h.account};
+    Object.assign(h.account, {connected: true}, account);
+    h.forwarding = {...online, ...forwarding};
+    const {container} = render(<ForwardingSection />);
+    Object.assign(h.account, before);
+    return container.querySelector('[role=status]')!.textContent;
+  };
+  const fact = (account: string) => `The web address is on and belongs to ${account}. This library still belongs to another account.`;
+  const FIRM = 'firm@example.com';
+  const MIRA = 'mira@example.com';
+
+  it.each<[string, string, string, boolean, string]>([
+    ['its account in use, soon', 'firm', FIRM, true, `OpenBook is checking your sign-in. After that the library belongs to ${FIRM}, like the address.Check again`],
+    ['its account in use', 'firm', FIRM, false, `To move the library to ${FIRM}, turn “Publish this library” off and on again. The address stays the same. The library then belongs to ${FIRM} only, and stays linked to it when you turn the address off.`],
+    ['another one in use, soon', 'mira', MIRA, true, `Switch to ${MIRA}, and the library belongs to that account, like the address.Switch to ${MIRA}`],
+    ['another one in use', 'mira', MIRA, false, `To change that, switch to ${MIRA}, then turn “Publish this library” off and on again.Switch to ${MIRA}`],
+  ])('says so and what helps, with %s', (_words, id, account, pending, what) => {
+    expect(box({ownedByOther: {account, id, pending}})).toBe(fact(account) + what);
+  });
+
+  it.each([
+    ['nobody in use', {activeAccountId: null}],
+    ['an account in use that only confirms who you are', {accounts: [{id: 'firm', email: FIRM, name: 'Firm', identityOnly: true}]}],
+  ])('offers to switch with %s', (_words, account) => {
+    expect(box({ownedByOther: {account: MIRA, id: 'mira', pending: false}}, account)).toMatch(/Switch to mira@example\.com$/);
+  });
+
+  it('says only the fact where the account service confirms nobody', () => {
+    expect(box({ownedByOther: {account: FIRM, id: 'firm', pending: true}}, {identityIssuance: 'unconfigured'})).toBe(fact(FIRM));
+  });
+
+  const OFF_ON = `The web address is off. To turn it on with ${FIRM}, turn “Publish this library” off and on again. This links the library to ${FIRM}. It stays linked when you turn the address off.`;
+  it.each([
+    ['somebody else’s library', 'issuer#mira', `The web address is off, because this library belongs to another account. If that account is yours, use it instead. To move the library to ${FIRM}, turn “Publish this library” off and on again. It then belongs to ${FIRM} only, no longer to the other account.`],
+    ['a library without an owner', null, OFF_ON],
+    ['its own library', 'issuer#firm', OFF_ON],
+  ])('says how to turn the address on when nobody knows whose it was, for %s', (_words, owner, text) => {
+    const off = {status: 'offline', claimRefusal: 'unverified', needsTurn: {owner}};
+    expect(box(off, {accounts: [{id: 'firm', email: FIRM, name: 'Firm', subject: 'issuer#firm'}]})).toBe(text);
+    expect(screen.queryByRole('button', {name: 'Refresh identity'})).toBeNull();
+  });
+
+  it('asks before the library moves', async () => {
+    const enable = vi.fn(async (mayMove: (account: string) => Promise<boolean>) => { await mayMove(FIRM); });
+    h.forwarding = {...online, enabled: false, status: 'offline', enable};
+    render(<ForwardingSection />);
+    fireEvent.click(screen.getByRole('button', {name: 'Publish this library'}));
+    await waitFor(() => expect(h.confirm).toHaveBeenCalledWith({
+      title: `Move this library to ${FIRM}?`, description: `It belongs to another account now. After the move it belongs to ${FIRM} only.`, confirmText: 'Move', cancelText: 'Cancel',
+    }));
+  });
+});
+
+describe('ForwardingSection while the account of the address is away', () => {
+  type Waits = {reason: 'signIn' | 'switch' | 'noAddress'; account: string | null; id: string | null};
+  const show = (waitsFor: Waits, connected = true) => {
+    h.account.connected = connected;
+    h.account.signIn.mockClear();
+    h.forwarding = {supported: true, enabled: true, status: 'offline', host: null, busy: false, error: null, errorClass: null, audienceNotice: null, claimRefusal: 'unverified', signInPending: false, waitsFor, enable: vi.fn(), disable: vi.fn()};
+    const {container} = render(<ForwardingSection />);
+    // Refreshing the identity in use would not help.
+    expect(screen.queryByRole('button', {name: 'Refresh identity'})).toBeNull();
+    return container.querySelector('[role=status]')!;
+  };
+  const INSTEAD = 'To use firm@example.com instead, turn “Publish this library” off and on again. The address then changes, and links you shared stop working.';
+
+  it('says whom to sign in as, and how to use the account in use instead', () => {
+    const box = show({reason: 'signIn', account: 'mira@example.com', id: null});
+    expect(box.textContent).toContain('The web address is waiting for mira@example.com. Sign in as mira@example.com to turn it on again.');
+    expect(box.textContent).toContain(INSTEAD);
+    fireEvent.click(screen.getByRole('button', {name: 'Sign in as mira@example.com'}));
+    expect(h.account.signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when only the library knows the account, and offers no other one when signed out', () => {
+    const box = show({reason: 'signIn', account: null, id: null}, false);
+    expect(box.textContent).toMatch(/^The web address is off. This library belongs to an account that isn’t signed in on this (Mac|computer). Sign in with it to turn the address on again.Add account$/);
+    expect(screen.queryByText(/Sign in to your account first/)).toBeNull();
+  });
+
+  it('offers to switch when only that account can become the owner', () => {
+    show({reason: 'switch', account: 'mira@example.com', id: 'mira'});
+    fireEvent.click(screen.getByRole('button', {name: 'Switch to mira@example.com'}));
+    expect(h.account.setActiveAccount).toHaveBeenCalledWith('mira');
+  });
+
+  it('says that an account signed in only for its identity can’t have an address', () => {
+    expect(show({reason: 'noAddress', account: 'mira@example.com', id: 'mira'}).textContent)
+      .toBe(`mira@example.com is only used to confirm who you are, so it can’t have a web address.${INSTEAD}Add account`);
+    cleanup();
+    // In use itself, so there is no other one to offer.
+    expect(show({reason: 'noAddress', account: 'firm@example.com', id: 'firm'}).textContent)
+      .toContain('To use another account, add it, then turn “Publish this library” off and on again.');
+  });
+});
 
 describe('ForwardingSection failure copy', () => {
   it.each([

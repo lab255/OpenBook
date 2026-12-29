@@ -154,6 +154,8 @@ export interface ForwardingClientOptions {
 export class ForwardingClient {
   private tunnel?: TunnelClient;
   private identity?: SiteIdentity;
+  /** Counts the calls of {@link stop}, so that a start still under way notices one. */
+  private stops = 0;
   private readonly fetchImpl: FetchLike;
 
   constructor(private readonly opts: ForwardingClientOptions) {
@@ -437,9 +439,12 @@ export class ForwardingClient {
   }
 
   /** Begin forwarding the local instance. Ticket minting happens inside the
-   *  reconnecting tunnel, so a failed first mint cannot abort this start call. */
+   *  reconnecting tunnel, so a failed first mint cannot abort this start call.
+   *  Opens nothing when {@link stop} was called while the site was being looked up. */
   async start(): Promise<{host: string}> {
+    const stops = this.stops;
     const id = await this.ensureSite();
+    if (this.stops !== stops) return {host: id.host};
     let reportedHost: string | undefined;
     this.tunnel = new TunnelClient({
       ticketProvider: async () => {
@@ -471,6 +476,7 @@ export class ForwardingClient {
 
   /** Stop forwarding (the site stays registered; reconnect later with the same key). */
   stop(): void {
+    this.stops += 1;
     this.tunnel?.stop();
     this.tunnel = undefined;
   }
