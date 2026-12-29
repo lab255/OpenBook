@@ -26,7 +26,6 @@ import {TooltipProvider} from '@/components/ui/tooltip';
 import {copyPageLink} from '@/lib/pageActions';
 import {clearShareTarget, readShareTarget, shareDialogVersion, subscribeShareDialog} from '@/lib/shareDialog';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
-import {SETTINGS_SECTION_PEOPLE} from '@/lib/hud';
 import {enabledFormBlockId, formBlockReadyForSubmissions} from '@/blockeditor/formBlock';
 import {openKitPanel} from '@/blockeditor/kit/kitPanel';
 import type {TKey} from '@/i18n';
@@ -1058,10 +1057,7 @@ export default function ShareDialog({
                 </div>
               )}
 
-              {/* Library-level surfaces this dialog summarizes, all now on the one
-                Sharing tab (SHR-5): the guest gate / publishing at its top, the
-                member roster in its People section. Managers get one-click paths so
-                "who can see this?" never requires knowing which surface applies. */}
+              {/* Everyone else who can open the library, beyond this one page. */}
               {canManage && (
                 <div className="flex items-center gap-4 border-t border-border pt-3 text-xs">
                   <button
@@ -1071,28 +1067,13 @@ export default function ShareDialog({
                       setOpen(false);
                       setHud((draft) => {
                         draft.settings.open = true;
-                        draft.settings.tab = 'sharing';
+                        draft.settings.tab = 'access';
                         draft.settings.section = null;
                         return draft;
                       });
                     }}
                   >
-                    {t('share.manageLibrary')}
-                  </button>
-                  <button
-                    type="button"
-                    className="cursor-pointer text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
-                    onClick={() => {
-                      setOpen(false);
-                      setHud((draft) => {
-                        draft.settings.open = true;
-                        draft.settings.tab = 'sharing';
-                        draft.settings.section = SETTINGS_SECTION_PEOPLE;
-                        return draft;
-                      });
-                    }}
-                  >
-                    {t('share.manageMembers')}
+                    {t('access.fromShare')}
                   </button>
                 </div>
               )}

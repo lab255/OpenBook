@@ -2,7 +2,7 @@ import React from 'react';
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {renderHook, act, waitFor, cleanup, fireEvent, screen} from '@testing-library/react';
 import {API, AccountClient, decodeIdentity, getIdentityCredential, setForwardingAudience, setIdentityToken} from '@book.dev/sdk';
-import {AccountProvider, useAccount} from '../AccountProvider';
+import {ACCOUNT_CHANNEL, AccountProvider, useAccount} from '../AccountProvider';
 import {PlatformCapabilitiesProvider, type AccountSecretStore, type PlatformCapabilities} from '../PlatformCapabilitiesProvider';
 import {PreferencesProvider, usePreferences} from '../PreferencesProvider';
 import {LibraryProvider, useLibrary} from '../LibraryProvider';
@@ -261,6 +261,95 @@ describe('AccountProvider — delegated able sign-in', () => {
     expect(result.current.ableMode).toBe(false);
     expect(new URL(expected).searchParams.get('state')).toBe(state);
     expect(state).not.toBe('');
+  });
+
+  it('tells the sign-in window whom it signed in, or that it couldn\'t, and answers no other window', async () => {
+    popupHarness();
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    const answers: unknown[] = [];
+    channel.addEventListener('message', (event) => answers.push(event.data));
+    const {result} = renderAccount();
+    const returnWith = (token: string): string => {
+      act(() => result.current.signIn());
+      const state = pendingState();
+      channel.postMessage({type: 'openbook-account-token', token, state: 'another sign-in'});
+      channel.postMessage({type: 'openbook-account-token', token, state});
+      return state;
+    };
+    const first = returnWith('tok-work');
+    await waitFor(() => expect(answers).toEqual([
+      {type: 'openbook-account-result', state: first, ok: true, name: 'Work User'},
+    ]));
+    await waitFor(() => expect(result.current.signedIn).toEqual({name: 'Work User'}));
+    const announced = result.current.signedIn;
+    const second = returnWith('refused-token');
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(answers[1]).toEqual({type: 'openbook-account-result', state: second, ok: false, name: null});
+    expect(result.current.signedIn).toBe(announced);
+    channel.close();
+  });
+
+  it('tells the sign-in window whom it signed in, also when the person chose another account meanwhile', async () => {
+    popupHarness();
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    const answers: unknown[] = [];
+    channel.addEventListener('message', (event) => answers.push(event.data));
+    const keys = new Map<string, string>();
+    let stored = Promise.resolve();
+    const {result} = renderAccount({account: {secretStore: {
+      get: async (id) => keys.get(id) ?? null,
+      set: async (id, tok) => { await stored; keys.set(id, tok); },
+      delete: async (id) => void keys.delete(id),
+    }}});
+    await addAccount(result, 'tok-work');
+    const work = result.current.activeAccountId!;
+    let release = (): void => undefined;
+    stored = new Promise((resolve) => { release = resolve; });
+    act(() => result.current.signIn());
+    const state = pendingState();
+    channel.postMessage({type: 'openbook-account-token', token: 'tok-personal', state});
+    await waitFor(() => expect(decodeIdentity(getIdentityCredential().jws ?? '')?.claims.sub).toBe('personal'));
+    act(() => result.current.setActiveAccount(work));
+    release();
+    await waitFor(() => expect(answers).toEqual([{type: 'openbook-account-result', state, ok: true, name: 'Home'}]));
+    await waitFor(() => expect(result.current.signedIn).toEqual({name: 'Home'}));
+    expect(result.current.activeAccountId).toBe(work);
+    expect(result.current.token).toBe('tok-work');
+    channel.close();
+  });
+
+  it('stops waiting when its own sign-in ended, and not for another', async () => {
+    popupHarness();
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    const {result} = renderAccount();
+    act(() => result.current.signIn());
+    const state = pendingState();
+    expect(result.current.status).toBe('connecting');
+    channel.postMessage({type: 'openbook-account-ended', state: 'another sign-in'});
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    expect(result.current.status).toBe('connecting');
+    expect(result.current.signInPending).toBe(true);
+    channel.postMessage({type: 'openbook-account-ended', state});
+    await waitFor(() => expect(result.current.status).toBe('disconnected'));
+    expect(result.current.signInPending).toBe(false);
+    expect(sessionStorage.getItem('openbook.account.pending')).toBeNull();
+    channel.close();
+  });
+
+  it('remembers the page only when the sign-in has to use this tab', async () => {
+    const replace = popupHarness();
+    history.replaceState(null, '', '/?page=p1#b2');
+    sessionStorage.setItem('openbook.account.return', '/left-over');
+    const {result} = renderAccount();
+    act(() => result.current.signIn());
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(sessionStorage.getItem('openbook.account.return')).toBeNull();
+
+    vi.mocked(window.open).mockReturnValue(null); // blocked
+    vi.spyOn(console, 'error').mockImplementation(() => undefined); // jsdom can't navigate
+    act(() => result.current.signIn());
+    await waitFor(() => expect(sessionStorage.getItem('openbook.account.return')).toBe('/?page=p1#b2'));
+    history.replaceState(null, '', '/');
   });
 });
 

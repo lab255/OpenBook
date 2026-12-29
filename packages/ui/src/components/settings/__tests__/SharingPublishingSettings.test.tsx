@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   forwarding: {} as Record<string, unknown>,
   capabilities: {} as Record<string, unknown>,
   account: {connected: true, signIn: vi.fn(), setActiveAccount: vi.fn(), signInPending: false, activeAccountId: 'firm', accounts: [{id: 'firm', email: 'firm@example.com', name: 'Firm'}]},
+  section: null as string | null,
 }));
 
 vi.mock('@/providers', async () => {
@@ -26,6 +27,7 @@ vi.mock('@/providers', async () => {
     useAccount: () => ({connected: h.account.connected, remintIdentity: vi.fn()}),
     useOptionalAccount: () => h.account,
     usePlatformCapabilities: () => h.capabilities,
+    useHud: () => ({hud: {settings: {section: h.section}}}),
     useTranslation: () => ({t: translate}),
   };
 });
@@ -41,7 +43,9 @@ vi.mock('@/components/settings/primitives', () => ({
   ),
   SettingsField: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
   SettingsScreen: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
-  SettingsAdvancedSection: ({children}: {children: React.ReactNode}) => <div>{children}</div>,
+  SettingsAdvancedSection: ({id, defaultOpen, children}: {id?: string; defaultOpen?: boolean; children: React.ReactNode}) => (
+    <div id={id} data-open={defaultOpen}>{children}</div>
+  ),
 }));
 vi.mock('@/components/settings/SharingSettings', () => ({SharingSection: () => null}));
 vi.mock('@/components/settings/MembersSettings', () => ({PeopleSection: () => null}));
@@ -180,6 +184,19 @@ describe('Local network access', () => {
     h.forwarding = {supported: false, status: 'idle'};
     return {controls, ...render(<SharingPublishingSettings />)};
   };
+
+  it('is folded, unless a link from Access leads to it', async () => {
+    const open = () => document.getElementById('settings-sharing-network')?.dataset.open;
+    renderScreen(info({}), true);
+    await toggle();
+    expect(open()).toBe('false');
+    cleanup();
+    h.section = 'settings-sharing-network';
+    renderScreen(info({}), true);
+    h.section = null;
+    await toggle();
+    expect(open()).toBe('true');
+  });
 
   it('can’t be turned on for a library without an owner, and says why', async () => {
     const {controls} = renderScreen(info({}), true);

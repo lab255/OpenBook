@@ -1,4 +1,5 @@
 import type {
+  AccessSummary,
   AclLevel,
   AgentEditsMode,
   AgentEditsPolicy,
@@ -778,6 +779,12 @@ export class LocalDataClient implements DataClient {
   // ── Sharing: the instance member roster (OB-191) ──────────────────────────────
   // The single-process owner manages the roster directly; resolveInvitee
   // normalizes the free email-or-handle string exactly as the HTTP route does.
+
+  async getAccessSummary(): Promise<AccessSummary> {
+    // Forms and agent tokens need a server, so a library in the browser has neither.
+    const agents = {enabled: false, remote: false, edits: 'suggest' as const, directPages: [], tokens: []};
+    return {...await this.store.libraryAccess(), forms: [], agents};
+  }
 
   listMembers(): Promise<Member[]> {
     return this.store.listMembers();

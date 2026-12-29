@@ -1,7 +1,8 @@
 /** HTTP routes for the optional able server-side OIDC relying party. */
 
 import {API} from '@book.dev/sdk';
-import type {Hono} from 'hono';
+import type {Context, Hono} from 'hono';
+import {AbleStateError} from './ableOidcError';
 import type {AppEnv} from './appEnv';
 import type {PageStore} from './store';
 import {AbleOidcError, AbleOidcService, type AbleOidcOptions} from './ableOidc';
@@ -23,6 +24,19 @@ function bearerAssertion(header: string | undefined): string {
   return assertion;
 }
 
+type SignInProblem = 'cancelled' | 'expired' | 'unavailable' | 'failed';
+
+/** A person's browser goes to the web app's return page, which explains the problem
+ * in their language; other callers get JSON. The address carries only one of our own
+ * words, and the state the app gave this sign-in, so that it can stop waiting. That
+ * comes from our own record; nothing the request or the sign-in service said does. */
+function signInProblem(c: Context<AppEnv>, error: AbleOidcError, problem: SignInProblem): Response {
+  if (!c.req.header('Accept')?.includes('text/html')) return c.json({error: error.message}, error.status);
+  c.header('Cache-Control', 'no-store');
+  const fragment = new URLSearchParams({error: problem, ...(error.appState ? {state: error.appState} : {})});
+  return c.redirect(`/account/callback#${fragment}`, 302);
+}
+
 export function mountAbleOidcRoutes(
   app: Hono<AppEnv>,
   store: PageStore,
@@ -30,6 +44,8 @@ export function mountAbleOidcRoutes(
 ): void {
   const oidc = new AbleOidcService(store, options);
   const refreshLimiter = new FixedWindowLimiter(ABLE_REFRESH_RATE_LIMIT, ABLE_REFRESH_RATE_WINDOW_MS);
+  // Many renewals must not keep somebody from signing out: their session would stay here.
+  const signOutLimiter = new FixedWindowLimiter(ABLE_REFRESH_RATE_LIMIT, ABLE_REFRESH_RATE_WINDOW_MS);
 
   app.get(API.ableOauthAuthorize, async (c) => {
     // Same-origin web shells use this side-effect-free capability probe to
@@ -41,21 +57,32 @@ export function mountAbleOidcRoutes(
       return c.redirect(target, 302);
     } catch (error) {
       const known = error instanceof AbleOidcError ? error : new AbleOidcError(502, 'able sign-in is unavailable');
-      return c.json({error: known.message}, known.status);
+      return signInProblem(c, known, 'unavailable');
     }
   });
 
   app.get(API.ableOauthCallback, async (c) => {
+    const upstream = c.req.query('error');
+    const code = c.req.query('code') ?? '';
     try {
-      if (c.req.query('error')) {
-        throw new AbleOidcError(400, 'able authorization was not completed');
+      if (upstream !== undefined || !code) {
+        const refused = new AbleOidcError(400, 'able authorization was not completed');
+        refused.appState = await oidc.abandon(c.req.query('state') ?? '');
+        throw refused;
       }
       const origin = new URL(c.req.url).origin;
-      const target = await oidc.callback(origin, c.req.query('state') ?? '', c.req.query('code') ?? '');
+      const target = await oidc.callback(origin, c.req.query('state') ?? '', code);
+      c.header('Cache-Control', 'no-store'); // the address carries the token
       return c.redirect(target, 302);
     } catch (error) {
       const known = error instanceof AbleOidcError ? error : new AbleOidcError(502, 'able sign-in failed');
-      return c.json({error: known.message}, known.status);
+      return signInProblem(
+        c,
+        known,
+        upstream === 'access_denied' ? 'cancelled'
+          : known instanceof AbleStateError ? 'expired'
+            : known.status >= 500 || upstream === 'temporarily_unavailable' ? 'unavailable' : 'failed',
+      );
     }
   });
 
@@ -78,7 +105,7 @@ export function mountAbleOidcRoutes(
 
   app.delete(API.ableOauthRefresh, async (c) => {
     try {
-      if (refreshLimiter.exceeded(clientIpKey(c))) {
+      if (signOutLimiter.exceeded(clientIpKey(c))) {
         c.header('Retry-After', String(ABLE_REFRESH_RATE_WINDOW_MS / 1000));
         throw new AbleOidcError(429, 'too many able session requests');
       }

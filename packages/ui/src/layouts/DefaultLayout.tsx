@@ -7,6 +7,7 @@ import TemplateGallery from '@/components/TemplateGallery';
 import ImportDialog from '@/components/ImportDialog';
 import MovePageDialog from '@/components/MovePageDialog';
 import {MeetingSessionHost} from '@/components/MeetingSessionHost';
+import {SignedInNotice} from '@/components/account/SignedInNotice';
 import {ToastHost} from '@/components/ui/toast';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {ShareDialogHost} from '@/components/ShareDialog';
@@ -148,6 +149,7 @@ export default function DefaultLayout(props: DefaultLayoutProps) {
             <ImportDialog/>
             <MovePageDialog/>
             <MeetingSessionHost/>
+            <SignedInNotice/>
             <ToastHost/>
             <AiBridgeHost/>
             <AgentConversationHost/>
