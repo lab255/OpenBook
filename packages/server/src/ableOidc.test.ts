@@ -19,6 +19,7 @@ const DISCOVERY_URL = `${UPSTREAM_ISSUER}/.well-known/openid-configuration`;
 const AUTHORIZE_URL = `${UPSTREAM_ISSUER}/oauth2/authorize`;
 const TOKEN_URL = `${UPSTREAM_ISSUER}/oauth2/token`;
 const JWKS_URL = `${UPSTREAM_ISSUER}/oauth2/jwks`;
+const USERINFO_URL = `${UPSTREAM_ISSUER}/oauth2/userinfo`;
 const CLIENT_ID = 'openbook';
 const CLIENT_SECRET = 'test client:secret+never/log';
 const NOW = Date.now();
@@ -52,6 +53,10 @@ const EMAIL_CLAIMS: Record<EmailAnswer, Record<string, unknown>> = {
   'confirmed-as-text': {name: 'Ada Able', email: 'ADA@EXAMPLE.COM', email_verified: 'true'},
 };
 
+/** The answer to a request for the person's name and email, or a function that fails. */
+type UserInfoAnswer = Record<string, unknown> | (() => Response | Promise<Response>);
+const ADA = {sub: 'able-user-7', name: 'Ada Able', email: 'ADA@EXAMPLE.COM', email_verified: true};
+
 interface IdpHarness {
   options: AbleOidcOptions;
   tokenCalls: Array<{authorization: string; body: URLSearchParams}>;
@@ -59,6 +64,9 @@ interface IdpHarness {
   setTokenKind: (kind: 'valid' | 'bad-iss' | 'bad-aud' | 'expired' | 'bad-sig') => void;
   setSubject: (subject: string) => void;
   setEmail: (email: EmailAnswer) => void;
+  /** Offers the userinfo endpoint, at `url` if given. */
+  setUserInfo: (answer: UserInfoAnswer, url?: string) => void;
+  userInfoCalls: RequestInit[];
   setRefreshIdToken: (included: boolean) => void;
   setNow: (now: number) => void;
   failDiscovery: () => void;
@@ -79,6 +87,9 @@ async function idpHarness(): Promise<IdpHarness> {
   let refreshes = 0;
   let discoveryDown = false;
   let discoveries = 0;
+  let userInfo: UserInfoAnswer | undefined;
+  let userInfoUrl = USERINFO_URL;
+  const userInfoCalls: RequestInit[] = [];
   const tokenCalls: Array<{authorization: string; body: URLSearchParams}> = [];
 
   const idToken = async (): Promise<string> => {
@@ -106,11 +117,16 @@ async function idpHarness(): Promise<IdpHarness> {
         issuer: UPSTREAM_ISSUER,
         authorization_endpoint: AUTHORIZE_URL,
         token_endpoint: TOKEN_URL,
+        ...(userInfo ? {userinfo_endpoint: userInfoUrl} : {}),
         jwks_uri: JWKS_URL,
         id_token_signing_alg_values_supported: ['RS256', 'HS256', 'none'],
       });
     }
     if (url === JWKS_URL) return Response.json({keys: [publicJwk]});
+    if (url === USERINFO_URL && userInfo) {
+      userInfoCalls.push(init ?? {});
+      return typeof userInfo === 'function' ? userInfo() : Response.json(userInfo);
+    }
     if (url === TOKEN_URL) {
       const headers = new Headers(init?.headers);
       const body = new URLSearchParams(String(init?.body ?? ''));
@@ -119,6 +135,7 @@ async function idpHarness(): Promise<IdpHarness> {
       if (isRefresh) refreshes += 1;
       return Response.json({
         token_type: 'Bearer',
+        access_token: 'upstream-access-token',
         ...(!isRefresh || includeRefreshIdToken ? {id_token: await idToken()} : {}),
         refresh_token: isRefresh
           ? `upstream-refresh-token-rotated-${refreshes}`
@@ -150,6 +167,11 @@ async function idpHarness(): Promise<IdpHarness> {
     setEmail: (value) => {
       email = value;
     },
+    setUserInfo: (answer, url = USERINFO_URL) => {
+      userInfo = answer;
+      userInfoUrl = url;
+    },
+    userInfoCalls,
     setRefreshIdToken: (included) => {
       includeRefreshIdToken = included;
     },
@@ -647,6 +669,106 @@ describe('able OIDC relying party', () => {
     });
   });
 
+  describe('a name and email from the userinfo endpoint', () => {
+    const SUBJECT = `${UPSTREAM_ISSUER}#able-user-7`;
+    const mount = (idp: IdpHarness): ReturnType<typeof createApp> => createApp(store, undefined, new PageHub(), {ableOidc: idp.options});
+    const renew = async (app: ReturnType<typeof createApp>, assertion: string): Promise<string> => {
+      const response = await app.request(API.ableOauthRefresh, {method: 'POST', headers: {authorization: `Bearer ${assertion}`}});
+      expect(response.status).toBe(200);
+      return (await response.json() as {identity: string}).identity;
+    };
+    /** Signs in with an ID token that has neither, as able's does. */
+    const signInWith = async (answer: UserInfoAnswer, url?: string) => {
+      const idp = await idpHarness();
+      idp.setEmail('absent');
+      idp.setUserInfo(answer, url);
+      const app = mount(idp);
+      const assertion = await signIn(app, idp);
+      return {idp, app, assertion, claims: decodeJwt(assertion)};
+    };
+
+    it('are passed on, and the access token goes to that address only', async () => {
+      const {idp, app, assertion, claims} = await signInWith(ADA);
+      expect(claims).toMatchObject({sub: 'able-user-7', name: 'Ada Able', email: 'ADA@EXAMPLE.COM'});
+      expect(idp.userInfoCalls).toHaveLength(1);
+      expect(idp.userInfoCalls[0].redirect).toBe('error');
+      expect(new Headers(idp.userInfoCalls[0].headers).get('authorization')).toBe('Bearer upstream-access-token');
+      expect(JSON.stringify(claims)).not.toContain('upstream-access-token');
+      const {you} = await (await app.request(API.instance, {headers: {[IDENTITY_HEADER]: assertion}})).json() as {you: object};
+      expect(you).toMatchObject({name: 'Ada Able', email: 'ada@example.com', subject: SUBJECT});
+    });
+
+    for (const [what, more] of [
+      ['unconfirmed', {email_verified: false}],
+      ['confirmed only as text', {email_verified: 'true'}],
+      ['not said to be confirmed', {email_verified: undefined}],
+    ] as const) {
+      it(`leave out an email that is ${what}`, async () => {
+        const {claims} = await signInWith({...ADA, ...more});
+        expect(claims.name).toBe('Ada Able');
+        expect(claims.email).toBeUndefined();
+        expect(claims.email_confirmed_at).toBeUndefined();
+      });
+    }
+
+    it('never overrule an ID token that says the email is not confirmed', async () => {
+      const idp = await idpHarness();
+      idp.setEmail('unconfirmed');
+      idp.setUserInfo(ADA);
+      expect(decodeJwt(await signIn(mount(idp), idp)).email).toBeUndefined();
+    });
+
+    it('count only for the person who signed in', async () => {
+      for (const sub of ['somebody-else', undefined]) {
+        const {claims} = await signInWith({...ADA, sub});
+        expect(claims.sub).toBe('able-user-7');
+        expect(claims.name).toBeUndefined();
+        expect(claims.email).toBeUndefined();
+      }
+    });
+
+    it('are not needed for signing in', async () => {
+      const failures: UserInfoAnswer[] = [
+        () => new Response(null, {status: 503}),
+        () => new Response('not json'),
+        () => Response.json(null),
+        () => { throw new TypeError('redirected'); },
+      ];
+      for (const failure of failures) expect((await signInWith(failure)).claims).toMatchObject({sub: 'able-user-7'});
+      // An address that can't be used is never asked.
+      const {idp, claims} = await signInWith(ADA, 'http://able.test/userinfo');
+      expect(claims.name).toBeUndefined();
+      expect(idp.userInfoCalls).toHaveLength(0);
+    });
+
+    it('keep a name on one line and free of direction marks', async () => {
+      const {claims} = await signInWith({...ADA, name: `  Ada\n\u202eAble\u2066 ${'x'.repeat(400)}`});
+      expect(claims.name).toMatch(/^Ada Able x+$/);
+      expect([...String(claims.name)]).toHaveLength(200);
+    });
+
+    it('stay for a day while renewals get no answer, and follow a changed answer at once', async () => {
+      const {idp, app, assertion} = await signInWith(ADA);
+      let current = assertion;
+      const at = async (hours: number): Promise<Record<string, unknown>> => {
+        idp.setNow(NOW + hours * 3_600_000);
+        current = await renew(app, current);
+        return decodeJwt(current);
+      };
+      idp.setUserInfo(() => new Response(null, {status: 503}));
+      for (let hour = 1; hour < 24; hour += 1) expect((await at(hour)).email).toBe('ADA@EXAMPLE.COM');
+      expect(await at(24)).toMatchObject({name: 'Ada Able'});
+      expect(decodeJwt(current).email).toBeUndefined();
+
+      // The answer alone is enough: a renewal need not bring an ID token.
+      idp.setRefreshIdToken(false);
+      idp.setUserInfo({...ADA, name: 'Ada B.', email: 'new@example.com'});
+      expect(await at(25)).toMatchObject({name: 'Ada B.', email: 'new@example.com'});
+      idp.setUserInfo({...ADA, email_verified: false});
+      expect((await at(26)).email).toBeUndefined();
+    });
+  });
+
   describe('email invitations', () => {
     const PAGE_DATA = {editorjs: {blocks: []}, values: [], names: []};
 
@@ -700,6 +822,16 @@ describe('able OIDC relying party', () => {
       expect(await open(app, page, await signIn(app, idp))).toBe(404);
       expect((await store.getPageAcl(page))[0]).toMatchObject({email: 'ada@example.com', subject: null});
       expect(await open(app, page, invited)).toBe(404);
+    });
+
+    it('treats an email from the userinfo endpoint like one from the ID token', async () => {
+      for (const [authority, status] of [[undefined, 404], [UPSTREAM_ISSUER, 200]] as const) {
+        const {app, idp, page, owner} = await sharedLibrary(authority);
+        expect((await share(app, page, owner, 'ada@example.com')).status).toBe(201);
+        idp.setEmail('absent');
+        idp.setUserInfo(ADA);
+        expect(await open(app, page, await signIn(app, idp))).toBe(status);
+      }
     });
 
     it('needs a confirmed email where the owner has chosen able for invitations', async () => {

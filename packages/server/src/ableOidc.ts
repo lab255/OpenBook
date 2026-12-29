@@ -34,28 +34,65 @@ export const ABLE_OIDC_DISCOVERY_URL =
 export const ABLE_OIDC_SCOPES = 'openid profile email offline_access';
 
 /** The bridge's own claims. An email is always written together with the time (in
- * seconds) at which an ID token last confirmed it. */
+ * seconds) at which the service last confirmed it. */
 type BridgeClaims = IdentityClaims & {email_confirmed_at?: number};
 type EmailClaims = Pick<BridgeClaims, 'email' | 'email_confirmed_at'>;
 
-/** How long an email may be carried through renewals that return no ID token. */
+/** How long an email may be carried through renewals that don't confirm it again. */
 const EMAIL_CONFIRMATION_TTL_SEC = 24 * 60 * 60;
+/** How long signing in, and a renewal, wait for a name and an email. Other windows wait
+ * three seconds for a renewal, so that one is short. */
+const USERINFO_TIMEOUT_MS = {signIn: 5_000, renewal: 1_500};
+const NAME_MAX_LENGTH = 200;
 
-/** The email from an ID token: it counts only when the service says, with a literal
- * `true`, that it has been confirmed. */
-function confirmedEmail(idToken: JWTPayload, now: number): EmailClaims {
-  return typeof idToken.email === 'string' && idToken.email_verified === true
-    ? {email: idToken.email, email_confirmed_at: now}
+/** The email in an answer from the service: it counts only when the service says,
+ * with a literal `true`, that it has been confirmed. */
+function confirmedEmail(answer: JWTPayload, now: number): EmailClaims {
+  return typeof answer.email === 'string' && answer.email_verified === true
+    ? {email: answer.email, email_confirmed_at: now}
     : {};
 }
 
 /** The email from this server's previous assertion, while its confirmation is
- * recent. Its time isn't renewed, so only another ID token can extend it. */
-function carriedEmail(prior: JWTPayload, now: number): EmailClaims {
-  const at = prior.email_confirmed_at;
-  return typeof prior.email === 'string' && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
+ * recent. Its time isn't renewed, so only another answer can extend it. */
+function carriedEmail(prior: JWTPayload | undefined, now: number): EmailClaims {
+  const at = prior?.email_confirmed_at;
+  return typeof prior?.email === 'string' && typeof at === 'number' && now - at < EMAIL_CONFIRMATION_TTL_SEC
     ? {email: prior.email, email_confirmed_at: at}
     : {};
+}
+
+/** A name as one line of plain text. People choose it themselves, so characters that
+ * break a line or change the reading direction are left out. */
+function plainName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const name = [...value.replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/g, ' ').trim()]
+    .slice(0, NAME_MAX_LENGTH).join('');
+  return name || undefined;
+}
+
+/** What the service says about a person besides the ID token: `null` when it should
+ * have answered and didn't, `undefined` when there was nobody to ask. */
+type UserInfo = JWTPayload | null | undefined;
+
+/** Who signed in. The ID token is signed, so it comes first. An answer that says an
+ * email isn't confirmed always wins over one that says it is. */
+function describePerson(
+  now: number,
+  {idToken, userInfo, prior}: {idToken?: JWTPayload; userInfo: UserInfo; prior?: JWTPayload},
+): Pick<BridgeClaims, 'name'> & EmailClaims {
+  const answers = [idToken, userInfo].filter((answer): answer is JWTPayload => !!answer);
+  const refused = answers.some((answer) => answer.email_verified === undefined
+    ? answer.email !== undefined
+    : answer.email_verified !== true);
+  const silent = answers.length === 0 || (userInfo === null && idToken?.email === undefined);
+  const name = plainName(idToken?.name) ?? plainName(userInfo?.name) ??
+    (userInfo ? undefined : plainName(prior?.name));
+  const said = answers.map((answer) => confirmedEmail(answer, now)).find((email) => email.email);
+  return {
+    ...(name ? {name} : {}),
+    ...(refused ? {} : said ?? (silent ? carriedEmail(prior, now) : {})),
+  };
 }
 
 /** Startup note naming the sign-in services whose people can't use an email
@@ -94,11 +131,13 @@ interface DiscoveryDocument {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
+  userinfo_endpoint?: string;
   jwks_uri: string;
   id_token_signing_alg_values_supported?: string[];
 }
 
 interface TokenResponse {
+  access_token?: unknown;
   id_token?: unknown;
   refresh_token?: unknown;
 }
@@ -130,6 +169,15 @@ function safeUrl(value: unknown, field: string): string {
   }
 }
 
+/** Signing in works without this one, so a missing or unusable address is no error. */
+function optionalUrl(value: unknown): string | undefined {
+  try {
+    return safeUrl(value, 'userinfo endpoint');
+  } catch {
+    return undefined;
+  }
+}
+
 function safeStringEqual(left: unknown, right: string): boolean {
   if (typeof left !== 'string') return false;
   const a = Buffer.from(left);
@@ -144,11 +192,13 @@ function normalizeDiscovery(value: unknown, expectedIssuer: string): DiscoveryDo
   const algorithms = Array.isArray(raw.id_token_signing_alg_values_supported)
     ? raw.id_token_signing_alg_values_supported.filter((alg): alg is string => typeof alg === 'string')
     : undefined;
+  const userinfo = optionalUrl(raw.userinfo_endpoint);
   return {
     issuer: raw.issuer,
     authorization_endpoint: safeUrl(raw.authorization_endpoint, 'authorization endpoint'),
     token_endpoint: safeUrl(raw.token_endpoint, 'token endpoint'),
     jwks_uri: safeUrl(raw.jwks_uri, 'JWKS URI'),
+    ...(userinfo ? {userinfo_endpoint: userinfo} : {}),
     ...(algorithms ? {id_token_signing_alg_values_supported: algorithms} : {}),
   };
 }
@@ -340,6 +390,31 @@ export class AbleOidcService {
     }
   }
 
+  /** Asks the service for the person's name and email, which an ID token need not
+   * carry. Signing in never depends on the answer. It counts only for `subject`, the
+   * person a verified token or assertion names. */
+  private async userInfo(
+    accessToken: unknown,
+    subject: string,
+    moment: keyof typeof USERINFO_TIMEOUT_MS,
+  ): Promise<UserInfo> {
+    try {
+      const endpoint = (await this.discovery()).userinfo_endpoint;
+      if (!endpoint || typeof accessToken !== 'string' || !accessToken) return undefined;
+      const response = await (this.opts.fetchImpl ?? fetch)(endpoint, {
+        // The access token goes to this address only.
+        redirect: 'error',
+        signal: AbortSignal.timeout(USERINFO_TIMEOUT_MS[moment]),
+        headers: {authorization: `Bearer ${accessToken}`, accept: 'application/json'},
+      });
+      if (!response.ok) return null;
+      const answer = await response.json() as JWTPayload | null;
+      return answer && typeof answer === 'object' && safeStringEqual(answer.sub, subject) ? answer : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async newEncryptedBridgeKey(): Promise<{
     publicJwk: Jwk;
     privateKeyCiphertext: string;
@@ -379,7 +454,10 @@ export class AbleOidcService {
     }
   }
 
-  private async mintBridgeAssertion(payload: JWTPayload, email: EmailClaims): Promise<{assertion: string; jti: string}> {
+  private async mintBridgeAssertion(
+    subject: string,
+    person: Pick<BridgeClaims, 'name'> & EmailClaims,
+  ): Promise<{assertion: string; jti: string}> {
     const key = await this.bridgeKey();
     const config = await this.store.getInstanceConfig();
     const currentBridge = config.trustedIssuers.find((entry) => entry.issuer === this.issuer);
@@ -399,9 +477,8 @@ export class AbleOidcService {
     const jti = randomUUID();
     const claims: BridgeClaims = {
       iss: this.issuer,
-      sub: payload.sub as string,
-      ...(typeof payload.name === 'string' ? {name: payload.name} : {}),
-      ...email,
+      sub: subject,
+      ...person,
       iat: now,
       exp: now + ASSERTION_TTL_SEC,
       jti,
@@ -488,21 +565,19 @@ export class AbleOidcService {
 
     const tokens = await this.exchangeRefreshToken(refreshToken);
     const now = Math.floor(this.now() / 1000);
-    let refreshed = prior;
-    let email = carriedEmail(prior, now);
+    let idToken: JWTPayload | undefined;
     if (tokens.id_token !== undefined) {
       if (typeof tokens.id_token !== 'string' || !tokens.id_token) {
         throw new AbleOidcError(502, 'able session could not be renewed');
       }
       try {
-        refreshed = await this.verifyIdToken(tokens.id_token);
+        idToken = await this.verifyIdToken(tokens.id_token);
       } catch {
         throw new AbleOidcError(502, 'able session could not be renewed');
       }
-      if (!safeStringEqual(refreshed.sub, subject)) {
+      if (!safeStringEqual(idToken.sub, subject)) {
         throw new AbleOidcError(401, 'able session could not be renewed');
       }
-      email = confirmedEmail(refreshed, now);
     }
 
     const nextRefresh = tokens.refresh_token === undefined ? refreshToken : tokens.refresh_token;
@@ -510,7 +585,8 @@ export class AbleOidcService {
       throw new AbleOidcError(502, 'able session could not be renewed');
     }
     const encrypted = encryptSecret(nextRefresh, this.encryptionKey);
-    const renewed = await this.mintBridgeAssertion(refreshed, email);
+    const userInfo = await this.userInfo(tokens.access_token, subject, 'renewal');
+    const renewed = await this.mintBridgeAssertion(subject, describePerson(now, {idToken, userInfo, prior}));
     await this.store.setAbleOidcRefreshToken({
       issuer: this.issuer,
       subject,
@@ -549,13 +625,18 @@ export class AbleOidcService {
     const tokens = await this.exchangeCode(code, verifier, pending.redirectUri);
     if (typeof tokens.id_token !== 'string') throw new AbleOidcError(502, 'able token response has no ID token');
     const payload = await this.verifyIdToken(tokens.id_token, pending.nonce);
-    const assertion = await this.mintBridgeAssertion(payload, confirmedEmail(payload, Math.floor(this.now() / 1000)));
+    const subject = payload.sub as string;
+    const userInfo = await this.userInfo(tokens.access_token, subject, 'signIn');
+    const assertion = await this.mintBridgeAssertion(
+      subject,
+      describePerson(Math.floor(this.now() / 1000), {idToken: payload, userInfo}),
+    );
 
     if (typeof tokens.refresh_token === 'string' && tokens.refresh_token.length > 0) {
       const encrypted = encryptSecret(tokens.refresh_token, this.encryptionKey);
       await this.store.setAbleOidcRefreshToken({
         issuer: this.issuer,
-        subject: payload.sub as string,
+        subject,
         tokenCiphertext: encrypted.ciphertext,
         tokenIv: encrypted.iv,
         assertionJti: assertion.jti,
