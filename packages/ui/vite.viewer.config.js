@@ -69,6 +69,7 @@ const APP_ONLY_CLASSES = [
   "components/ui/dialog-app-classes.ts",
   "components/ui/menu-app-classes.ts",
   "components/ui/toast-app-classes.ts",
+  "components/account",
   "components/ui/key-cap.tsx",
   "components/ui/kbd.tsx",
   "components/CommandMenu.tsx",
