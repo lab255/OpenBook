@@ -76,11 +76,11 @@ import type {Db} from './dbCore';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {
-  accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, othersLose, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, stopEnds, underAfter,
-  type AccessNodes, type MovePlan, type StoredAccessNode,
+  accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, othersLose, settingsTried, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, stopEnds, underAfter,
+  childrenOf, type AccessNodes, type MovePlan, type StoredAccessNode,
 } from './accessTree';
 import {Proposals, proposedSchema, type Place, type ProposedPage} from './proposals';
-import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, opensToVisitors, perList, settingOfCopy, standsAlone, unshared, type AccessNode, type Anyway, type PageAccess} from './pageAccess';
+import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, opensToVisitors, perKey, perList, settingOfCopy, standsAlone, unshared, type AccessNode, type Anyway, type PageAccess} from './pageAccess';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
@@ -6668,16 +6668,20 @@ export class PageStore {
   /** What sharing a page with those under it takes in, and who reaches it from above. */
   async pageSharing(pageId: string, principal: Principal): Promise<PageSharing> {
     pageId = plainId(pageId);
-    const {library, within, can, forms, anyway} = await dependencyTransaction(this.db, async (tx) => {
+    const {library, within, check, forms, anyway} = await dependencyTransaction(this.db, async (tx) => {
       const library = await this.libraryVisibility(tx);
       const within = await accessWithin(tx, [pageId], library);
       const [{forms}] = await tx.query<{forms: number | string}>('SELECT count(*) AS forms FROM database_form_capabilities f JOIN databases d ON d.id = f.database_id WHERE d.page_id = $1', [pageId]);
-      return {library, within, can: await this.accessCheck(tx, principal, within), forms: Number(forms), anyway: await this.withoutBeingAddedTx(tx)};
+      return {library, within, check: await this.accessCheck(tx, principal, within), forms: Number(forms), anyway: await this.withoutBeingAddedTx(tx)};
     });
-    // All is read. Under thousands of pages the rest takes a while too, so let others go first.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // All is read. Under thousands of pages the rest takes a while too, so let others go first,
+    // and in between.
+    const others = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await others();
     const {nodes} = within;
     const page = nodes.get(pageId)!;
+    const today = perKey((id: string) => check(id));
+    const can: typeof check = (id, then) => (then ? check(id, then) : today(id));
     // What anybody was added to above is for those to know who manage that page.
     const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
     const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
@@ -6687,20 +6691,25 @@ export class PageStore {
     const known = new Set(shown.map(who));
     const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
     const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
-    const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
+    const reachers = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
     const reads = (id: string, then?: Parameters<typeof can>[1]) => can(id, then).canRead;
-    const [stop, lose] = [stopEnds(within, pageId, library, reads, others, anyway), othersLose(within, pageId, library, reads, anyway)];
+    const setting = settingsTried(within, pageId, library);
+    const stop = stopEnds(within, pageId, library, reads, reachers, anyway);
+    await others();
+    const lose = othersLose(within, pageId, library, reads, anyway, setting);
+    await others();
+    const under = childrenOf(nodes);
     return {
-      people: sharingUnder(nodes, pageId, library, 'people', can),
-      visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
-      keeps: keptAlone(within, pageId, library, reads),
+      people: sharingUnder(nodes, pageId, library, 'people', can, under),
+      visibility: sharingUnder(nodes, pageId, library, 'visibility', can, under),
+      keeps: keptAlone(within, pageId, library, reads, setting),
       ...(after ? {underAfter: after} : {}),
       ...(stop ? {stop: {...stop, forms}} : {}),
       ...(Object.keys(lose).length ? {othersLose: lose} : {}),
       above: standsAlone(page) ? [] : shown,
       moreAbove: standsAlone(page) ? 0 : more,
       // One that is closed and also kept separate would still be kept separate without its setting.
-      ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
+      ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: reachers} : page.ownAccess ? {apartFrom: reachers} : {}),
     };
   }
 

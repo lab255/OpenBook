@@ -4,7 +4,7 @@ import {PAGE_VISIBILITIES, type AclEntry, type AclLevel, type EffectiveVisibilit
 import type {Db} from './dbCore';
 import {dependentChildren} from './pageDependencies';
 import {
-  accessAt, alone, closes, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, opensToVisitors, sameAccess, unshared, type Anyway, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
+  accessAt, alone, closes, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, opensToVisitors, perKey, perList, sameAccess, unshared, type Anyway, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
 } from './pageAccess';
 
 /** Changes to what pages hand on, and to where pages are, happen one after another. Whatever
@@ -196,12 +196,27 @@ export function keptUnder(nodes: AccessNodes, id: string, setting: PageVisibilit
   return narrowerSetting(place, had) === place ? null : had;
 }
 
+/** What {@link underBefore} found for the same pages. */
+const underTried = perList<AccessWithin, Map<string, Map<string, PageAccess>>>(() => new Map());
+
 /** How the pages of `before` would be after a change to one of them that says nothing of those
  *  under it. */
 const tried = (before: AccessWithin, id: string, library: EffectiveVisibility, page: StoredAccessNode) => {
   const nodes: AccessNodes = new Map(before.nodes).set(id, page);
-  return keptClosed(nodes, underBefore(before, nodes, id), library, (one) => !nodes.get(one)!.trashed);
+  // Which rows go with the page depends on nothing else about it.
+  const [known, which] = [underTried(before), `${id} ${!page.visibilityUnder}`];
+  const under = known.get(which) ?? underBefore(before, nodes, id);
+  known.set(which, under);
+  return keptClosed(nodes, under, library, (one) => !nodes.get(one)!.trashed);
 };
+type Tried = ReturnType<typeof tried>;
+
+/** The page with another general setting by itself. Each is worked out once. */
+export function settingsTried(before: AccessWithin, id: string, library: EffectiveVisibility): (visibility: PageVisibility) => Tried {
+  const page = before.nodes.get(id)!;
+  return perKey((visibility) => tried(before, id, library, {...page, visibility, visibilityUnder: keptUnder(before.nodes, id, visibility, page.ownAccess, library)}));
+}
+
 const liveUnder = (before: AccessWithin, id: string): string[] => [...before.access.keys()].filter((one) => one !== id && !before.nodes.get(one)!.trashed);
 
 /**
@@ -211,28 +226,26 @@ const liveUnder = (before: AccessWithin, id: string): string[] => [...before.acc
  * have then, for those that the person would lose, whether or not they need anything kept.
  * Changes without any of all this are left out.
  */
-export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean): NonNullable<PageSharing['keeps']> {
+export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean, setting = settingsTried(before, id, library)): NonNullable<PageSharing['keeps']> {
   const page = before.nodes.get(id)!;
   const live = liveUnder(before, id);
   const seen = new Set(live.filter((one) => reads(one)));
   const out: NonNullable<PageSharing['keeps']> = {};
-  const note = (what: keyof typeof out, change: Partial<AccessNode>): void => {
-    const then = tried(before, id, library, {...page, ...change});
+  const note = (what: keyof typeof out, then: Tried): void => {
     const patches = [...then.patches].filter(([one]) => seen.has(one));
     const separate = patches.filter(([one, {ownAccess}]) => ownAccess && !before.nodes.get(one)!.ownAccess).map(([one]) => one);
-    const setting = patches.length - separate.length;
+    const keep = patches.length - separate.length;
     let lose = 0;
     for (const one of seen) if (!reads(one, {node: then.nodes.get(one)!, access: then.access(one)!})) lose += 1;
     if (!patches.length && !lose) return;
     out[what] = {
-      separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, then.access(one)!)), setting, atLeast: seen.size < live.length,
+      separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, then.access(one)!)), setting: keep, atLeast: seen.size < live.length,
       ...(lose ? {lose} : {}),
     };
   };
-  note('only', {visibilityUnder: null, grants: page.grants.map((grant) => ({...grant, under: null}))});
+  if (page.visibilityUnder || page.grants.some(({under}) => under)) note('only', tried(before, id, library, {...page, visibilityUnder: null, grants: page.grants.map((grant) => ({...grant, under: null}))}));
   for (const visibility of PAGE_VISIBILITIES) {
-    if (visibility === page.visibility) continue;
-    note(visibility, {visibility, visibilityUnder: keptUnder(before.nodes, id, visibility, page.ownAccess, library)});
+    if (visibility !== page.visibility) note(visibility, setting(visibility));
   }
   return out;
 }
@@ -242,18 +255,16 @@ export function keptAlone(before: AccessWithin, id: string, library: EffectiveVi
  * setting by itself. What keeps those pages closed is stored with them, so the old setting
  * mostly doesn't bring it back. Rows that go with the page aren't counted: they do what it does.
  */
-export function othersLose(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string) => boolean, anyway: Anyway): NonNullable<PageSharing['othersLose']> {
+export function othersLose(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string) => boolean, anyway: Anyway, setting = settingsTried(before, id, library)): NonNullable<PageSharing['othersLose']> {
   const page = before.nodes.get(id)!;
   const seen = liveUnder(before, id).filter((one) => reads(one));
   const out: NonNullable<PageSharing['othersLose']> = {};
-  const set = (at: AccessWithin, visibility: PageVisibility) =>
-    tried(at, id, library, {...at.nodes.get(id)!, visibility, visibilityUnder: keptUnder(at.nodes, id, visibility, page.ownAccess, library)});
   for (const visibility of PAGE_VISIBILITIES) {
     if (visibility === page.visibility) continue;
-    const then = set(before, visibility);
+    const then = setting(visibility);
     const lost = seen.filter((one) => !goesWithDatabase(before.nodes, one, id) && closes(before.access.get(one)!, then.access(one)!, anyway));
     if (!lost.length) continue;
-    const back = set({nodes: new Map(then.nodes), access: new Map([...before.access.keys()].map((one) => [one, then.access(one)!]))}, page.visibility);
+    const back = settingsTried({nodes: new Map(then.nodes), access: new Map([...before.access.keys()].map((one) => [one, then.access(one)!]))}, id, library)(page.visibility);
     out[visibility] = {pages: lost.length, gone: lost.filter((one) => closes(before.access.get(one)!, back.access(one)!, anyway)).length};
   }
   return out;
@@ -294,7 +305,7 @@ const NAMED = 200;
  * its general setting. Only pages that `can` reads are counted and named.
  */
 export function sharingUnder(
-  nodes: AccessNodes, id: string, library: EffectiveVisibility, what: 'people' | 'visibility', can: (id: string) => {canRead: boolean; canWrite: boolean},
+  nodes: AccessNodes, id: string, library: EffectiveVisibility, what: 'people' | 'visibility', can: (id: string) => {canRead: boolean; canWrite: boolean}, under = childrenOf(nodes),
 ): SharingUnder {
   const mark: AccessGrant = {level: 'read', under: 'read'};
   const trial = new Map<string, AccessNode>(nodes);
@@ -304,7 +315,6 @@ export function sharingUnder(
     const now = access(page)!;
     return what === 'people' ? now.grants.some(({grant}) => grant === mark) : now.from === id && now.visibility === 'public';
   };
-  const under = childrenOf(nodes);
   const out: SharingUnder = {pages: 0, rows: 0, names: [], leftOut: [], allowed: true};
   const seen = new Set([id]);
   const stack = [...(under.get(id) ?? [])].reverse();
@@ -333,7 +343,7 @@ export function sharingUnder(
 }
 
 /** The live pages directly under each page, in the order of the page tree. */
-function childrenOf(nodes: AccessNodes): Map<string, StoredAccessNode[]> {
+export function childrenOf(nodes: AccessNodes): Map<string, StoredAccessNode[]> {
   const under = new Map<string, StoredAccessNode[]>();
   for (const node of nodes.values()) {
     if (!node.up || node.trashed) continue;

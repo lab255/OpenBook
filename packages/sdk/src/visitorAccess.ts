@@ -29,7 +29,7 @@ export interface VisitorShown {
   access: VisitorAccess
     /** The web address lets nobody through who isn't signed in. Elsewhere the library's own part counts. */
     | 'nothingAtAddress'
-    /** They open nothing, but everybody with an account opens every page. */
+    /** They open nothing, but everybody with an account opens every page without a setting of its own. */
     | 'accounts';
   write: boolean;
 }
@@ -60,9 +60,10 @@ export const isAddressClosed = (address: AddressGate): boolean => address === 'r
 
 /** What the library allows by itself, whatever its web address does. */
 export function visitorsInLibrary(library: VisitorLibrary): VisitorShown & {access: VisitorAccess | 'accounts'} {
-  const open = usualOf(library) === 'public';
+  const usual = usualOf(library);
+  const open = usual === 'public';
   const write = library.guestAccess === 'write';
-  if (library.guestAccess === 'off') return {access: open && owned(library) ? 'accounts' : 'nothing', write: false};
+  if (library.guestAccess === 'off') return {access: (open || usual === 'authenticated') && owned(library) ? 'accounts' : 'nothing', write: false};
   // Without an owner no page has a setting that counts.
   return {access: open || !owned(library) ? 'every' : 'shared', write};
 }
@@ -81,10 +82,12 @@ export function visitorChoices({library, address}: VisitorSetting): VisitorAcces
   return ['nothing', ...(owned(library) ? ['shared'] as const : []), ...(every ? ['every'] as const : [])];
 }
 
-/** The usual access of pages when visitors no longer open every page. */
-function usualAfter(library: VisitorLibrary): EffectiveVisibility {
+/** The usual access of pages when visitors no longer open every page. With `nothing`, everybody
+ *  with an account doesn't either: no other choice ends that. */
+function usualAfter(library: VisitorLibrary, access: Exclude<VisitorAccess, 'every'>): EffectiveVisibility {
   const usual = usualOf(library);
   if (usual === 'public') return library.usualBefore ?? 'members';
+  if (usual === 'authenticated' && access === 'nothing') return 'members';
   return owned(library) || usual === 'restricted' ? usual : 'members';
 }
 
@@ -94,11 +97,11 @@ export function visitorPlan({access, write}: VisitorChoice, now: VisitorSetting)
   const shown = visitorAccess(now);
   if (shown.access === access && shown.write === write) return {policy: null, opensAddress: false};
   if (!visitorChoices(now).includes(access)) return null;
-  if (access === 'nothing') return write ? null : {policy: {guestAccess: 'off', defaultVisibility: usualAfter(library)}, opensAddress: false};
+  if (access === 'nothing') return write ? null : {policy: {guestAccess: 'off', defaultVisibility: usualAfter(library, access)}, opensAddress: false};
   // Comments on shared pages only are something that an older setting can have left.
   if (access === 'shared' && write) return null;
   return {
-    policy: {guestAccess: write ? 'write' : 'read', defaultVisibility: access === 'every' && owned(library) ? 'public' : usualAfter(library)},
+    policy: {guestAccess: write ? 'write' : 'read', defaultVisibility: access === 'every' && owned(library) ? 'public' : usualAfter(library, 'shared')},
     opensAddress: owned(library) && isAddressClosed(address),
   };
 }
@@ -120,13 +123,16 @@ export type VisitorOutcome =
   | 'done'
   /** Something else holds by now than what was shown. Nothing more was written; ask again. */
   | 'changed'
-  /** The library has the choice, but its web address didn't follow and is still closed. */
+  /** It can't be made there. Nothing was written, and asking again doesn't help. */
+  | 'notOffered'
+  /** The library has the choice, but its web address didn't say that it follows. Read it again. */
   | 'addressClosed';
 
 /**
  * Makes a choice that somebody agreed to while `seen` was shown. The library comes first and
  * its address after it, so that in between nobody has more than before and after.
- * What `read` and `save` throw is passed on; the address is then as it was.
+ * What `read` and `save` throw is passed on; the address is then as it was. An address that
+ * can't be reached is `addressClosed`, because the library has changed by then.
  */
 export async function chooseVisitorAccess(choice: VisitorChoice, seen: VisitorSetting, by: {
   /** Both as they are at this moment, not as they were shown. */
@@ -138,11 +144,11 @@ export async function chooseVisitorAccess(choice: VisitorChoice, seen: VisitorSe
   const now = await by.read();
   if (!same(now, seen)) return 'changed';
   const plan = visitorPlan(choice, now);
-  if (!plan) return 'changed';
+  if (!plan) return 'notOffered';
   if (plan.policy) {
     const saved = await by.save(plan.policy);
     if (saved.guestAccess !== plan.policy.guestAccess || saved.defaultVisibility !== plan.policy.defaultVisibility) return 'changed';
   }
   if (!plan.opensAddress) return 'done';
-  return await by.openAddress() ? 'done' : 'addressClosed';
+  return await by.openAddress().catch(() => false) ? 'done' : 'addressClosed';
 }

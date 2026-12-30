@@ -163,10 +163,13 @@ describe('every choice, from every setting that there can be', () => {
 describe('what is shown and offered', () => {
   const at = (library: Partial<VisitorLibrary>, address: AddressGate = null): VisitorSetting => ({address, library: {guestAccess: 'read', defaultVisibility: 'members', claimed: true, ownerSubject: null, usualBefore: null, ...library}});
 
-  it('says that everybody with an account opens the pages, and lets that be ended', () => {
-    const from = at({guestAccess: 'off', defaultVisibility: 'public'}, 'published');
+  it.each(['public', 'authenticated'] as const)('says that everybody with an account opens the pages (%s), and lets that be ended', (defaultVisibility) => {
+    const from = at({guestAccess: 'off', defaultVisibility}, 'published');
     expect(visitorAccess(from)).toEqual({access: 'accounts', write: false});
     expect(visitorPlan({access: 'nothing', write: false}, from)).toEqual({policy: {guestAccess: 'off', defaultVisibility: 'members'}, opensAddress: false});
+    expect(visitorPlan({access: 'nothing', write: false}, at({defaultVisibility}))?.policy).toEqual({guestAccess: 'off', defaultVisibility: 'members'});
+    // Shared pages say nothing about people with an account, so it stays.
+    expect(visitorPlan({access: 'shared', write: false}, from)?.policy).toEqual({guestAccess: 'read', defaultVisibility: defaultVisibility === 'public' ? 'members' : 'authenticated'});
   });
 
   it('opens nothing where the gate of the address isn\'t known', () => {
@@ -233,6 +236,12 @@ describe('making a choice', () => {
     expect(await info()).toMatchObject({guestAccess: 'off', defaultVisibility: 'public'});
   });
 
+  it('writes nothing for a choice that isn\'t offered there', async () => {
+    address = 'unread';
+    expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('notOffered');
+    expect(writes).toEqual([]);
+  });
+
   it('leaves the address closed if the library isn\'t as asked', async () => {
     const save = async () => ({...await put({guestAccess: 'read'}), defaultVisibility: 'public' as const});
     expect(await chooseVisitorAccess({access: 'shared', write: false}, await by.read(), {...by, save})).toBe('changed');
@@ -244,6 +253,7 @@ describe('making a choice', () => {
     follows = false;
     expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('addressClosed');
     expect(visitorAccess(await by.read())).toEqual({access: 'nothingAtAddress', write: false});
+    expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), {...by, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressClosed');
     follows = true;
     expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('done');
     expect(address).toBe('published');
