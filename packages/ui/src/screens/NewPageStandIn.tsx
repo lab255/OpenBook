@@ -1,10 +1,12 @@
-import React, {useCallback, useEffect, useLayoutEffect, useRef} from 'react';
+import React, {useCallback, useLayoutEffect, useRef} from 'react';
+import {Trash2} from 'lucide-react';
 import {BlockEditor, type BlockEditorHandle} from '@/blockeditor/BlockEditor';
 import {Button} from '@/components/ui/button';
+import {IconButton} from '@/components/ui/icon-button';
 import {HEADER_TOOLS} from './page-app-classes';
-import {changeNewPage, hasContent, type NewPage} from '@/lib/newPage';
+import {changeNewPage, type NewPage} from '@/lib/newPage';
 import {cn} from '@/lib/utils';
-import {usePreferences, useTranslation} from '@/providers';
+import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {PageFrame, pageColumnClass} from './PageFrame';
 import {PageHeader, type PageTitleHandle} from './pageChrome';
 
@@ -12,6 +14,7 @@ import {PageHeader, type PageTitleHandle} from './pageChrome';
 export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<HTMLDivElement | null>; className?: string}> = ({page, rootRef, className}) => {
   const {t} = useTranslation();
   const {preferences} = usePreferences();
+  const confirm = useConfirm();
   const titleRef = useRef<PageTitleHandle>(null);
   const editorRef = useRef<BlockEditorHandle>(null);
   const toTitle = useCallback(() => titleRef.current?.focusEnd(), []);
@@ -28,17 +31,9 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
     return () => clearTimeout(timer);
   }, [rootRef, toTitle]);
 
-  const latest = useRef(page);
-  latest.current = page;
-  useEffect(() => {
-    const protect = (event: BeforeUnloadEvent) => {
-      if (!hasContent(latest.current)) return;
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', protect);
-    return () => window.removeEventListener('beforeunload', protect);
-  }, []);
+  const discard = async () => {
+    if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.discardClose'), confirmText: t('unsaved.discardConfirm'), destructive: true})) page.discard();
+  };
 
   return (
     <div ref={rootRef} data-new-page={state} className={className}>
@@ -46,7 +41,20 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
         className={cn(readOnly && 'obe-readonly')}
         columnClass={pageColumnClass(database, database)}
         hasDatabase={database}
-        tools={<div className={cn('h-8', HEADER_TOOLS)} />}
+        // In the row that is empty until the page is there, so that nothing moves.
+        tools={(
+          <div className={cn('flex h-8 min-w-0 flex-1 items-end', state !== 'failed' && HEADER_TOOLS)}>
+            {state === 'failed' && (
+              <div role="alert" className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
+                <span className="min-w-0 flex-1 pr-2">{t('unsaved.newPageText')}</span>
+                <Button size="sm" variant="secondary" className="shrink-0" onClick={page.make}>{t('unsaved.tryAgain')}</Button>
+                <IconButton aria-label={t('unsaved.discardConfirm')} title={t('unsaved.discardConfirm')} onClick={() => void discard()}>
+                  <Trash2 className="h-4 w-4" />
+                </IconButton>
+              </div>
+            )}
+          </div>
+        )}
         title={(
           <PageHeader
             title={title}
@@ -57,12 +65,6 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
             focusRef={titleRef}
             onLeaveToEditor={toText}
           />
-        )}
-        notice={state === 'failed' && (
-          <div role="alert" className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-border py-2 pl-3 pr-2 text-sm">
-            <span className="w-60 min-w-0 grow">{t('unsaved.newPageText')}</span>
-            <Button size="sm" variant="secondary" className="ml-auto shrink-0" onClick={page.make}>{t('unsaved.tryAgain')}</Button>
-          </div>
         )}
         text={(
           <BlockEditor

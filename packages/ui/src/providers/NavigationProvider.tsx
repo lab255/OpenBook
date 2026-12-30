@@ -29,7 +29,7 @@ import {pagePathLabel} from '@/lib/pagePath';
 import {removeFavorite} from '@/lib/favorites';
 import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
-import {showToast} from '@/components/ui/toast';
+import {dismissToast, showToast} from '@/components/ui/toast';
 import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
@@ -629,12 +629,33 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         setWin((w) => w && (before && W.activeTab(w).split === id ? W.replacePage(w, id, before) : W.reconcile(w, (one) => one !== id, HOME_PAGE_ID)));
         drop();
       };
+      // As long as there is something in it, also after it was left.
+      const protect = (event: BeforeUnloadEvent): void => {
+        const now = newPage(id);
+        if (!now || !hasContent(now)) return;
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      let message: number | undefined;
+      const unsay = (): void => { if (message !== undefined) dismissToast(message); };
       const drop = (): void => {
+        unsay();
+        window.removeEventListener('beforeunload', protect);
         unregister();
         setPageSaveStatus(id, null);
         dropNewPage(id);
       };
+      /** The lists have the page without what was typed as its title, until that is stored. */
+      let listed = name ?? '';
+      const showTitle = (): void => {
+        const typed = newPage(id)?.title.trim();
+        if (!typed) return;
+        const before = [name ?? '', listed]; // or somebody else named it
+        listed = typed;
+        setPages((list) => list.map((page) => page.id === made && before.includes(page.name ?? '') ? {...page, name: typed} : page));
+      };
       const arrive = (): void => {
+        showTitle();
         setWin((w) => w && W.replacePage(w, id, made!));
         drop();
       };
@@ -647,7 +668,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         if (!isShown(id)) sayUnsaved();
       };
       const sayUnsaved = (): void => {
-        showToast({message: bareT('unsaved.newPage'), actionLabel: bareT('unsaved.showNewPage'), onAction: () => update((w) => W.navigatePane(w, 'primary', id)), durationMs: Infinity});
+        unsay();
+        message = showToast({message: bareT('unsaved.newPage'), actionLabel: bareT('unsaved.showNewPage'), onAction: () => update((w) => W.navigatePane(w, 'primary', id)), durationMs: Infinity, keep: true});
       };
       /** It stays with who typed it. Who signs in after typing goes on with it. */
       const mine = (): void => {
@@ -673,6 +695,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const make = async (): Promise<void> => {
         const again = tried;
         tried = true;
+        unsay();
         changeNewPage(id, {state: 'making'});
         setPageSaveStatus(id, 'saving');
         try {
@@ -681,6 +704,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           made ??= (await client.savePage({name, data: emptyPageSnapshot(), parentId, idempotencyKey: id})).id;
           if (database && !(again && (await client.getPage(made))?.hostedDatabaseId)) await client.createDatabase({pageId: made, name: null, schema: defaultDatabaseSchema()});
           await reload().catch(() => undefined); // the list comes by itself, too
+          showTitle();
         } catch (error) {
           await onScreen();
           fail(error);
@@ -712,6 +736,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         leave: () => {},
         hasUnsavedEdits: () => { const now = newPage(id); return !!now && hasContent(now); },
       });
+      window.addEventListener('beforeunload', protect);
       forgetCursor();
       update((w) => go(w, id), (accepted) => { if (accepted) work = make(); else drop(); });
     })),

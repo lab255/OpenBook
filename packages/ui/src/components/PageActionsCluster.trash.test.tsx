@@ -2,6 +2,7 @@ import {render, screen, cleanup, act, fireEvent, within} from '@testing-library/
 import {afterEach, expect, test, vi} from 'vitest';
 import {registerPageDocActions} from '@/lib/pageDocActions';
 import {setPageSaveStatus} from '@/lib/pageSaveStatus';
+import type {NewPage} from '@/lib/newPage';
 import {en} from '@/i18n/messages/en';
 const nav = vi.hoisted(() => ({inWindowTabs: false}));
 const forwarding = vi.hoisted(() => ({}) as {publishedHost?: string; siteVisibility?: string});
@@ -39,6 +40,20 @@ test('Share is there before the server answers, and goes only if it says no', ()
   sharing.supported = false;
   view.rerender(<PageActionsCluster pageId="page" />);
   expect(share()).toBeNull();
+});
+test('a new page has a place for every button before they can be used', () => {
+  sharing.supported = true;
+  const names = () => screen.getAllByRole<HTMLButtonElement>('button').map((button) => button.getAttribute('aria-label'));
+  const arriving = {database: false} as NewPage;
+  const view = render(<PageActionsCluster pageId={null} arriving={arriving} />);
+  const early = names();
+  expect(screen.getAllByRole<HTMLButtonElement>('button').every((button) => button.disabled)).toBe(true);
+  view.rerender(<PageActionsCluster pageId="page" />);
+  expect(names()).toEqual(early);
+  expect(early).toContain('page.present');
+  view.rerender(<PageActionsCluster pageId={null} arriving={{...arriving, database: true}} />);
+  expect(names()).not.toContain('page.present');
+  sharing.supported = false;
 });
 test('Copy link says for a moment that the link was copied, and nothing when it was not', async () => {
   vi.useFakeTimers();

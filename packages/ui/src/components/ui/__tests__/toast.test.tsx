@@ -44,6 +44,17 @@ describe('toast', () => {
     expect(screen.queryByText('Saved')).toBeNull();
   });
 
+  it('has no close button when its action is the only way back', () => {
+    render(<ToastHost />);
+    const onAction = vi.fn();
+    act(() => { showToast({message: 'Not saved', actionLabel: 'Show', onAction, durationMs: Infinity, keep: true}); });
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Show']);
+    fireEvent.click(screen.getByText('Show'));
+    act(() => void vi.runAllTimers());
+    expect(onAction).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Not saved')).toBeNull();
+  });
+
   it('does not restart a leaving toast when the pointer leaves the stack', () => {
     const {container} = render(<ToastHost />);
     let id = 0;

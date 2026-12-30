@@ -1,4 +1,4 @@
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {PageRevisionConflictError, setIdentityToken, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
@@ -132,6 +132,8 @@ it('is there at once, and hands title, text and cursor to the page when that has
   expect(books.text('old')).toEqual(['old text']);
 });
 
+/** What closing the window does now. */
+const closing = () => window.dispatchEvent(new Event('beforeunload', {cancelable: true})) ? 'closes' : 'asks';
 const ready = () => waitFor(() => expect(standIn()).toBeNull());
 const textOf = (line: string) => [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((el) => el.textContent === line)!;
 const click = (el: HTMLElement) => { fireEvent.pointerDown(el); fireEvent.mouseDown(el); act(() => el.focus()); getSelection()!.collapse(el, 0); fireEvent.pointerUp(el); };
@@ -360,12 +362,48 @@ it('offers the text again if the page fails after you left', async () => {
   await type('milk');
   await act(async () => nav.goBack());
   await books.go('make');
-  await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({message: 'A new page couldn’t be saved', durationMs: Infinity})));
+  // Nothing but "Show" ends the message, and closing the window asks.
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({message: 'A new page couldn’t be saved', durationMs: Infinity, keep: true})));
+  expect(closing()).toBe('asks');
   await act(async () => showToast.mock.lastCall![0].onAction());
   expect(lines()).toEqual(['milk']);
   fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
   await ready();
   await stored('p1', ['milk']);
+  await waitFor(() => expect(closing()).toBe('closes'));
+});
+
+it('gives up what is in a page that can’t be made only when you say so', async () => {
+  await open();
+  books.fail();
+  await start();
+  name('Plan');
+  const answer = async (button: string) => {
+    fireEvent.click(await screen.findByRole('button', {name: 'Discard'}));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', {name: button}));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  await answer('Cancel');
+  expect(title().value).toBe('Plan');
+  await answer('Discard');
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+  expect(closing()).toBe('closes');
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+it('is in the lists under the title that was typed', async () => {
+  await open();
+  books.hold('make'); books.hold('load');
+  await start();
+  name('Plan');
+  await books.go('make');
+  const listed = () => nav.pages.find(({id}) => id === 'p1')?.name;
+  await waitFor(() => expect(listed()).toBe('Plan'));
+  name('Plan B');
+  await books.go('load');
+  await ready();
+  expect(listed()).toBe('Plan B');
+  expect(nav.pageLabel('p1')).toBe('Plan B');
 });
 
 it('goes back to the page before if making one is refused', async () => {

@@ -51,7 +51,7 @@ const subscribe = (listener: () => void): (() => void) => {
 };
 
 export const newPage = (id: string): NewPage | undefined => pages.get(id);
-export const useNewPage = (id: string): NewPage | undefined => useSyncExternalStore(subscribe, () => pages.get(id), () => undefined);
+export const useNewPage = (id: string | null | undefined): NewPage | undefined => useSyncExternalStore(subscribe, () => pages.get(id ?? ''), () => undefined);
 
 export function addNewPage(given: Pick<NewPage, 'name' | 'database' | 'make' | 'arrive' | 'fail' | 'leave' | 'discard'>): NewPage {
   const id = PREFIX + crypto.randomUUID();

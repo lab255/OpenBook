@@ -30,6 +30,8 @@ export interface ToastInput {
   onAction?: () => void;
   /** The person closed it with its close button. */
   onClose?: () => void;
+  /** Only its action ends it: it is the one way back to something. So it has no close button. */
+  keep?: boolean;
   /** Auto-dismiss delay; defaults to 7s (toasts with an action deserve slack).
    *  Pass `Infinity` for a persistent toast that only dismisses explicitly
    *  (close button / action) — e.g. "security update ready, restart". */
@@ -156,7 +158,7 @@ function Toast({item}: {item: ToastItem}) {
           </Button>
         )}
       </div>
-      <IconButton
+      {(__OB_SAFE_EXPORT_VIEWER__ || !item.keep) && <IconButton
         aria-label={t('common.close')}
         onClick={() => {
           item.onClose?.();
@@ -164,7 +166,7 @@ function Toast({item}: {item: ToastItem}) {
         }}
       >
         <X className="h-4 w-4" />
-      </IconButton>
+      </IconButton>}
     </div>
   );
 }
