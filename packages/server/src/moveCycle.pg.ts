@@ -4,7 +4,7 @@ import type {Db} from './dbCore';
 import {PageStore} from './store';
 import {externalPgUrl, provisionPostgres, type ProvisionedPostgresDb} from './ledgerFixtureSeed';
 import {createBarrier, withQueryBarrier} from './testUtils/concurrency';
-import {assertMainMoveBaseline, mainMoveDb, persistedForest, moveLockCost, purgedMoveDestination} from './testUtils/moveCycle';
+import {assertMainMoveBaseline, mainMoveDb, mainMoveInTurnsDb, persistedForest, moveLockCost, purgedMoveDestination, waitsForTurn, withoutTurns} from './testUtils/moveCycle';
 const url = externalPgUrl();
 const token: Principal = {kind: 'user', name: 'owner', subject: 'https://verify.example#owner', issuer: 'https://verify.example', verifiedVia: 'pat'};
 async function until(check: () => Promise<boolean>, label: string) {
@@ -59,9 +59,12 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
   });
   // Baseline runs first in this suite. The SQL mutation is verified against the
   // entire pinned main method, not inferred from a simulated tree.
-  for (const baseline of [true, false]) for (const principal of ['human', 'token'] as const)
+  // Two things keep moves from making a ring: they take turns, and each locks the pages that
+  // it decides from. Each is tested without the other, and both together.
+  const variants = {'main baseline': mainMoveDb, fixed: (db: Db) => db, 'fixed, locks on pages alone': withoutTurns, 'fixed, turns alone': mainMoveInTurnsDb};
+  for (const variant of Object.keys(variants) as Array<keyof typeof variants>) for (const principal of ['human', 'token'] as const)
     for (const shape of ['plain', 'rows', 'host-through-row'] as const) for (const count of [2, 3]) for (const reverse of [false, true]) {
-      test(`${baseline ? 'main baseline' : 'fixed'} ${principal} ${shape} ${count} opposite moves reverse=${reverse}`, async () => {
+      test(`${variant} ${principal} ${shape} ${count} opposite moves reverse=${reverse}`, async () => {
         const setup = new PageStore(f.db); await setup.updateInstanceConfig({agentEdits: 'direct'});
         const sources: string[] = [], targets: string[] = [];
         for (let i = 0; i < count; i++) {
@@ -72,12 +75,13 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
         const dbs = await f.participants(count);
         const pids = await Promise.all(dbs.map(async db => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
         const order = Array.from({length: count}, (_, i) => i); if (reverse) order.reverse();
-        const wrong = baseline && principal === 'human';
+        const wrong = variant === 'main baseline' && principal === 'human';
+        const turns = variant === 'fixed' || variant === 'fixed, turns alone';
         const barrier = createBarrier(wrong ? count + 1 : 2), faults: unknown[] = [], attempts = Array(count).fill(0);
         const completed = Array(count).fill(false);
         const calls: Array<Promise<number> | undefined> = Array(count);
         const run = (i: number) => {
-          const raw = baseline ? mainMoveDb(dbs[i]) : dbs[i];
+          const raw = variants[variant](dbs[i]);
           const counted: Db = {query: raw.query.bind(raw), close: raw.close.bind(raw), begin: (fn, options) => {attempts[i]++; return raw.begin(fn, options);}};
           let paused = false;
           const db = withQueryBarrier(counted, {barrier, harnessFaults: faults, rendezvous: 'after-query', rendezvousTimeoutMs: 15000,
@@ -98,6 +102,8 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
             for (const i of order.slice(1)) {
               await until(async () => completed[i] || (await f.db.query<{n: number}>('SELECT cardinality(pg_blocking_pids($1)) AS n', [pids[i]]))[0].n > 0, 'competing move blocks');
               expect(completed[i]).toBe(false);
+              if (turns) await until(() => waitsForTurn(f.db, pids[i]), 'competing move waits for its turn');
+              else expect(await waitsForTurn(f.db, pids[i])).toBe(false);
             }
           }
         } finally {
@@ -116,8 +122,10 @@ describe.skipIf(!url)('W3 committed move cycles', () => {
 // Same first-wave commits and blocked ancestry statements as the red CI head.
 // The fixed implementation must prevent the second pair of decisions from
 // passing together; the reviewed source adapter retains that counterexample.
+// Moves take turns now, so this schedule only exists without that lock. How they
+// run with it is tested as well.
 describe.skipIf(!url)('F1 stale ancestry rings', () => {
-  const observed = new Map<number, boolean>();
+  const observed = new Map<string, boolean>();
   let f: ProvisionedPostgresDb;
   beforeEach(async () => {f = await provisionPostgres(url!, 'ob_cwd11_');});
   afterEach(async () => {await f?.destroy();});
@@ -126,15 +134,14 @@ describe.skipIf(!url)('F1 stale ancestry rings', () => {
       const {moveRing} = await import('./testUtils/moveRing');
       await moveRing(f.db, await f.participants(count), count, reverse, 'human', true);
     });
-    for (const mode of ['human', 'tokens-early', 'tokens-late'] as const) test(`F1 fixed ${count}-move ring, ${mode}, reverse=${reverse}`, async () => {
-      const {moveRing} = await import('./testUtils/moveRing');
-      const forest = await moveRing(f.db, await f.participants(count), count, reverse, mode);
-      if (mode === 'human' && !reverse) observed.set(count, forest);
+    for (const mode of ['human', 'tokens-early', 'tokens-late'] as const) for (const turns of [false, true]) test(`F1 fixed ${count}-move ring, ${mode}, reverse=${reverse}, turns=${turns}`, async () => {
+      const {moveRing, moveRingInTurns} = await import('./testUtils/moveRing');
+      const forest = await (turns ? moveRingInTurns : moveRing)(f.db, await f.participants(count), count, reverse, mode);
+      if (mode === 'human' && !reverse) observed.set(`${count} ${turns}`, forest);
     });
   }
   // Converted from the scoped expected failures on the reproduction-only head.
   for (const count of [4, 5]) test(`F1 desired forest invariant for forced ${count}-move ring`, () => {
-    expect(observed.has(count)).toBe(true);
-    expect(observed.get(count)).toBe(true);
+    for (const turns of [false, true]) expect(observed.get(`${count} ${turns}`)).toBe(true);
   });
 });

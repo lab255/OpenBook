@@ -2808,7 +2808,10 @@ export class PageStore {
       // window, and publish a new content epoch so live editors adopt or conflict.
       captureMode = 'force';
     }
-    if (prior.length === 0 && input.parentId) await this.assertPageLiveTx(tx, input.parentId);
+    if (prior.length === 0 && input.parentId) {
+      if (input.copyOf || input.ownAccess) await lockAccessTree(tx);
+      await this.assertPageLiveTx(tx, input.parentId);
+    }
     const start = prior.length === 0
       ? await this.startAccessTx(tx, {id, up: input.parentId ?? null, row: false}, input.copyOf, !!input.ownAccess)
       : {visibility: 'inherit' as const, ownAccess: false, listed: true};
@@ -3192,7 +3195,7 @@ export class PageStore {
           );
         }
         return store.getPage(id);
-      }, parentId === null);
+      }, parentId === null, (tx) => this.lockMoveAccessTx(tx, id, parentId && plainId(parentId)));
     }
     [id, parentId] = [plainId(id), parentId && plainId(parentId)];
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never
@@ -3581,6 +3584,7 @@ export class PageStore {
     select: (tx: Db) => Promise<{pages: string[]; databases: string[]; policy: string[]}>,
     write: (store: PageStore, policy: string[]) => Promise<T>,
     serializeRootOrder = false,
+    first?: (tx: Db) => Promise<unknown>,
   ): Promise<T> {
     const changed = Symbol('agent edit membership changed');
     const normalized = (set: {pages: string[]; databases: string[]; policy: string[]}) => ({
@@ -3594,6 +3598,7 @@ export class PageStore {
           await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
           // Root siblings have no parent row to lock; see the token branch of movePage.
           if (serializeRootOrder) await tx.query('SELECT pg_advisory_xact_lock($1)', [AGENT_ROOT_ORDER_LOCK]);
+          await first?.(tx);
           // A database's page can decide for its rows, so it is held as well.
           const selected = async () => {
             const set = await select(tx);
@@ -4378,6 +4383,7 @@ export class PageStore {
     const clientKey = opts?.idempotency?.key.trim();
     if (scope && clientKey) {
       return this.pageWriteTx(async (tx) => {
+        if (input.copyOf || input.restrictIfPublic) await lockAccessTree(tx);
         await this.assertDatabaseHostLiveTx(tx, databaseId);
         if (opts?.formPageId) await this.assertPageLiveTx(tx, opts.formPageId);
         const databaseForm = opts?.databaseForm;
@@ -4430,6 +4436,7 @@ export class PageStore {
     author?: Principal,
     writtenBy = verifiedSubject(author),
   ): Promise<StoredPage> {
+    if (input.copyOf || input.restrictIfPublic) await lockAccessTree(tx);
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
