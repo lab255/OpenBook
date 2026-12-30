@@ -43,16 +43,16 @@ describe('a new page that waits', () => {
   it('says what would be made, where and for whom', async () => {
     await show(proposal());
     const card = document.querySelector('[data-proposal]')!.textContent!.replace(/[\u2068\u2069]/g, '');
-    for (const part of ['Claude (agent)', 'New page', 'Plan', 'First line', 'under “Shelf”', 'Every member', 'Rejecting deletes the proposed text.']) expect(card).toContain(part);
+    for (const part of ['Claude (agent)', 'New page', 'Plan', 'First line', 'under “Shelf”', 'Every member', 'Rejecting deletes the proposed content.']) expect(card).toContain(part);
     expect(card).not.toContain('More people');
     expect(screen.getByText('Open suggestions · 1')).toBeTruthy();
   });
 
   it.each([
     ['page', {opensTo: 'invited', sharedAround: true}, ['New page', 'Only the owner, admins and people invited', 'More people can open the page it goes under, but not this one until you share it.']],
-    ['page', {sharedAround: true}, ['Every member', 'not this one until you share it or open the library.']],
+    ['page', {sharedAround: true}, ['Every member', 'not this one until you share it or open this library to more people.']],
     ['row', {database: 'Tasks', opensTo: 'invited', sharedAround: true}, ['New row', 'to “Tasks”', 'More people can open the database, but not this row until you share it.']],
-    ['row', {database: 'Tasks', sharedAround: true}, ['not this row until you share it or open the library.']],
+    ['row', {database: 'Tasks', sharedAround: true}, ['not this row until you share it or open this library to more people.']],
     ['database', {}, ['New database', 'under “Shelf”']],
   ] as const)('says so for a %s', async (kind, about, parts) => {
     await show(proposal({kind}, about));
@@ -181,6 +181,14 @@ describe('a new page that waits', () => {
     expect(screen.getByText('Rejected')).toBeTruthy();
     expect(screen.queryByRole('button', {name: 'Accept'})).toBeNull();
     expect(screen.queryByRole('button', {name: 'Show everything'})).toBeNull();
+  });
+
+  it('keeps the way to the new page plain to see and easy to tap', async () => {
+    await show(proposal({status: 'accepted', shown: undefined, made: {pageId: 'made', name: 'Plan'}}));
+    const row = document.querySelector<HTMLElement>('[data-proposal-made]')!;
+    expect(row.className).toMatch(/\bob-compact\b.*\btext-foreground\b/);
+    expect(row.closest('.opacity-70')).toBeNull();
+    expect(screen.getByText('Accepted').closest('.opacity-70')).toBeTruthy();
   });
 
   it('is left out where the library doesn\'t know proposals', async () => {

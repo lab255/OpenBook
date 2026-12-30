@@ -348,7 +348,7 @@ export const zh: PartialMessages = {
       other: '1 个其他块',
       others: '{count} 个其他块',
       someone: '未知发送者',
-      deletes: '拒绝会删除提议的文本。',
+      deletes: '拒绝会删除提议的内容。',
       all: '显示全部',
       asText: '公式和嵌入内容以文本显示。',
       unfit: '数据库已更改，此行不再适用。请拒绝它，并要求重新提议。',

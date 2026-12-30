@@ -21,7 +21,7 @@ const PARTS: Record<ProposalPart, [TKey, TKey]> = {
   text: ['review.moreText', 'review.moreText'], formula: ['review.formula', 'review.formulas'], embed: ['review.embed', 'review.embeds'], image: ['review.image', 'review.images'],
   table: ['review.tableOne', 'review.tables'], link: ['review.link', 'review.links'], other: ['review.other', 'review.others'],
 };
-const QUIET_LINK = 'inline-flex items-center gap-1 self-start text-[11px] text-muted-foreground transition-colors hover:text-foreground';
+const SMALL_LINK = 'ob-hit ob-hit-line inline-flex items-center gap-1 self-start text-[11px] transition-colors';
 /** The line of properties ends at the edge of the card, long before this many. */
 const MOST = 20;
 
@@ -109,8 +109,9 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
   );
 
   return (
-    <div data-proposal={proposal.id} data-proposal-status={status} className={cn('flex flex-col gap-2 rounded-lg border border-border bg-background/60 px-3 py-2.5', status !== 'open' && 'opacity-70')}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <div data-proposal={proposal.id} data-proposal-status={status} className={cn('flex flex-col gap-2 rounded-lg border border-border bg-background/60 px-3 py-2.5', status !== 'open' && 'border-border/70')}>
+      {/* Once decided, all but the way to the new page steps back. */}
+      <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1', status !== 'open' && 'opacity-70')}>
         <Sender className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 break-words text-xs font-medium" dir="auto">{visitor ? bareName(t, sender) : nameless ? t(sender.app ? 'review.someApp' : 'review.someone') : visibleText(sender.name)}</span>
         {needsMark(sender) && <AuthorMark>{t('review.visitorMark')}</AuthorMark>}
@@ -125,7 +126,7 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
       </div>
 
       {made && (
-        <button type="button" data-proposal-made onClick={() => onOpen(made.pageId)} className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-sm font-medium transition-colors hover:bg-hover">
+        <button type="button" data-proposal-made onClick={() => onOpen(made.pageId)} className="ob-compact flex min-w-0 items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-hover">
           <span className="min-w-0 flex-1 break-words">{named(made.name)}</span>
           <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         </button>
@@ -139,7 +140,7 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
             {shown.lines.map((line, i) => <p key={i} className="break-words text-xs text-muted-foreground" dir="auto">{visibleText(line)}</p>)}
           </div>
           {besides(shown) && <p data-proposal-also className="text-xs text-muted-foreground">{besides(shown)}</p>}
-          <button type="button" className={cn(QUIET_LINK, 'ob-hit ob-hit-line')} data-proposal-show onClick={() => void showAll()}>{t('review.all')}</button>
+          <button type="button" className={cn(SMALL_LINK, 'text-primary underline-offset-2 hover:underline')} data-proposal-show onClick={() => void showAll()}>{t('review.all')}</button>
           {consequences(proposal)}
         </>
       )}
@@ -148,13 +149,14 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
 
       {/* From when it was a suggestion. A proposal takes no new ones. */}
       {comments.length > 0 && (
-        <>
-          <button type="button" className={QUIET_LINK} aria-expanded={showThread} onClick={() => setShowThread((now) => !now)}>
+        <div className={cn('flex flex-col gap-2', status !== 'open' && 'opacity-70')}>
+          {/* The margin keeps its tap area off the buttons above. */}
+          <button type="button" className={cn(SMALL_LINK, 'mt-0.5 text-muted-foreground hover:text-foreground')} aria-expanded={showThread} onClick={() => setShowThread((now) => !now)}>
             <Chevron className="size-3" aria-hidden />
             {t(comments.length === 1 ? 'review.one' : 'review.many', {count: comments.length})}
           </button>
           {showThread && <CommentList comments={comments} onDelete={onDeleteComment} />}
-        </>
+        </div>
       )}
 
       {whole?.shown && (
