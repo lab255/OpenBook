@@ -300,13 +300,13 @@ test('web sharing surfaces disclose the in-browser workspace honestly', {tag: ['
 
   // Share dialog: the browser-local disclosure replaces the unclaimed-instance
   // one, and the copy-link hint admits the link opens the recipient's OWN
-  // library. The controls stay functional (scope picker + invite field).
+  // library. The controls stay functional (who can open it + adding people).
   await page.getByRole('button', {name: 'Share', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Only this browser can reach this library/)).toBeVisible();
   await expect(dialog.getByText(/for anyone else it opens their own library/)).toBeVisible();
   await expect(dialog.getByText(/These settings take effect once this library has an owner/)).toHaveCount(0);
-  await expect(dialog.locator('#share-scope')).toBeVisible();
+  await expect(dialog.getByRole('radiogroup', {name: 'Who can open this page?'})).toBeVisible();
   await page.keyboard.press('Escape');
 
   // Sharing & publishing settings: no "publish it to the web" promise — a

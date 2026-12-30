@@ -1,4 +1,4 @@
-import {test, expect, takeSnapshot, chooseValue, openInfoTip} from './fixtures';
+import {test, expect, takeSnapshot, openInfoTip} from './fixtures';
 import {newPage, SERVER} from './seed';
 
 // The per-page Share dialog (OB-203): open it from the page-actions cluster, set
@@ -22,7 +22,7 @@ test('share: set the page scope and grant a person view access', {tag: ['@sharin
 
   await openShare(page, id);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('Share this page')).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: /^Share “/})).toBeVisible();
 
   // The worker instance is unclaimed, so the dialog honestly discloses that these
   // saved but unenforced until the library is claimed (OB-203 pre-claim notice).
@@ -31,19 +31,20 @@ test('share: set the page scope and grant a person view access', {tag: ['@sharin
   await takeSnapshot(page, testInfo); // visual: the open Share dialog
 
   // 1. Set the page's visibility scope → persisted via setPageVisibility.
-  await chooseValue(page, '#share-scope', 'restricted');
-  await expect(page.locator('#share-scope')).toHaveAttribute('data-value', 'restricted');
+  await dialog.getByRole('radio', {name: /^Only people I add/}).click();
+  await expect(dialog.getByRole('radio', {name: /^Only people I add/})).toBeChecked();
   await expect
     .poll(async () => (await (await request.get(`${SERVER}/api/pages/${id}/visibility`)).json()).visibility)
     .toBe('restricted');
 
   // 2. Add a person as can-view → persisted via sharePage, then listed.
-  await dialog.getByPlaceholder('Invite by email').fill('alice@example.com');
+  await dialog.getByLabel('Add people').fill('alice@example.com');
   await dialog.getByRole('button', {name: 'Add', exact: true}).click();
 
   const grant = dialog.getByRole('listitem').filter({hasText: 'alice@example.com'});
   await expect(grant).toBeVisible();
-  await expect(grant.getByText('Can view')).toBeVisible();
+  await expect(grant.getByRole('combobox', {name: 'What alice@example.com can do'})).toHaveText('Can view');
+  await expect(dialog.getByText('OpenBook doesn’t send email.')).toBeVisible();
   await expect
     .poll(async () => (await (await request.get(`${SERVER}/api/pages/${id}/acl`)).json()).length)
     .toBe(1);
@@ -56,52 +57,53 @@ test('share: set the page scope and grant a person view access', {tag: ['@sharin
     .toBe(0);
 });
 
-// SHR-4 progressive disclosure: the scope picker surfaces only the everyday
-// scopes (Workspace default / public / restricted) up front and tucks the
-// obscure `authenticated` behind a "More options" reveal, hiding the
-// dormant `members` scope entirely. The reveal moves focus onto the picker so a
-// keyboard user lands on the control that just gained options, and a scope
-// chosen from behind the reveal persists and rehydrates on reopen.
-test('share: the scope picker progressively discloses advanced scopes', {tag: ['@sharing']}, async ({page, request}, testInfo) => {
+// Every choice takes effect at once, so the arrow keys only move between them. A page that
+// is open to anybody signed in keeps that, and it is offered nowhere else.
+test('share: the choices work with the keyboard, and an older one stays until another is chosen', {tag: ['@sharing']}, async ({page, request}, testInfo) => {
   const id = await newPage(request, `Share Scope E2E ${testInfo.workerIndex}`);
+  const stored = async () => (await (await request.get(`${SERVER}/api/pages/${id}/visibility`)).json()).visibility;
   await openShare(page, id);
   const dialog = page.getByRole('dialog');
+  const choice = (name: RegExp) => dialog.getByRole('radio', {name});
 
-  const option = (v: string) => page.locator(`[role="option"][data-value="${v}"]`);
-
-  // Collapsed: the three primary scopes are offered; `authenticated`/`members`
-  // are not.
-  await page.locator('#share-scope').click();
-  await expect(option('inherit')).toBeVisible();
-  await expect(option('public')).toBeVisible();
-  await expect(option('restricted')).toBeVisible();
-  await expect(option('authenticated')).toHaveCount(0);
-  await expect(option('members')).toHaveCount(0);
-  await page.keyboard.press('Escape'); // dismiss the listbox
-  await expect(page.locator('[role="option"]')).toHaveCount(0);
-
-  // The reveal exposes `authenticated` and shifts focus onto the scope Select.
-  await dialog.getByRole('button', {name: 'More options'}).click();
-  await expect(page.locator('#share-scope')).toBeFocused();
-  await page.locator('#share-scope').click();
-  await expect(option('authenticated')).toBeVisible();
-
-  // Select the newly-revealed scope → it persists via setPageVisibility.
-  await option('authenticated').click({force: true});
-  await expect(page.locator('[role="option"]')).toHaveCount(0);
-  await expect(page.locator('#share-scope')).toHaveAttribute('data-value', 'authenticated');
-  await expect
-    .poll(async () => (await (await request.get(`${SERVER}/api/pages/${id}/visibility`)).json()).visibility)
-    .toBe('authenticated');
-
-  // Round-trip: reopen the dialog — the stored advanced scope rehydrates and is
-  // still shown even though it lives behind the reveal (the current value is
-  // always offered).
+  await expect(choice(/^Anyone signed in/)).toHaveCount(0);
+  await choice(/^Members of this library/).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(choice(/^Anyone with the link/)).toBeFocused();
+  await expect(choice(/^Members of this library/)).toBeChecked();
+  await page.keyboard.press('Space');
+  await expect(choice(/^Anyone with the link/)).toBeChecked();
+  await expect.poll(stored).toBe('public');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+
+  await request.put(`${SERVER}/api/pages/${id}/visibility`, {data: {visibility: 'authenticated'}});
   await page.getByRole('button', {name: 'Share', exact: true}).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.locator('#share-scope')).toHaveAttribute('data-value', 'authenticated');
+  await expect(choice(/^Anyone signed in/)).toBeChecked();
+  await choice(/^Only people I add/).click();
+  await expect(choice(/^Only people I add/)).toBeChecked();
+  await expect(choice(/^Anyone signed in/)).toHaveCount(0);
+  await expect.poll(stored).toBe('restricted');
+});
+
+test('share: stop sharing says what ends, and ends it all', {tag: ['@sharing', '@visual']}, async ({ownerPage: page, ownerRequest}, testInfo) => {
+  const id = await newPage(ownerRequest, `Stop sharing E2E ${testInfo.workerIndex}`);
+  await openShare(page, id);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', {name: /^Anyone with the link/}).click();
+  await dialog.getByLabel('Add people').fill('alice@example.com');
+  await dialog.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(dialog.getByText('alice@example.com', {exact: true})).toBeVisible();
+
+  await dialog.getByRole('button', {name: 'Stop sharing'}).click();
+  await expect(dialog.getByRole('button', {name: 'Cancel'})).toBeFocused();
+  await expect(dialog.getByRole('list', {name: 'This ends:'}).getByRole('listitem')).toHaveCount(2);
+  await takeSnapshot(page, testInfo);
+  await dialog.getByRole('button', {name: 'Stop sharing'}).click();
+  await expect(dialog.getByRole('radio', {name: /^Members of this library/})).toBeChecked();
+  await expect(dialog.getByRole('button', {name: 'Stop sharing'})).toHaveCount(0);
+  expect((await (await ownerRequest.get(`${SERVER}/api/pages/${id}/visibility`)).json()).visibility).toBe('inherit');
+  expect(await (await ownerRequest.get(`${SERVER}/api/pages/${id}/acl`)).json()).toEqual([]);
 });
 
 // UP-3 manager-verified visual: do not run locally with Chromium for this task;
@@ -116,8 +118,7 @@ test('share: hide a reachable page and retain its owner sidebar badge', {tag: ['
   await expect(hidden).toBeEnabled();
   await hidden.click();
   await expect(hidden).toBeChecked();
-  const copyRow = dialog.getByRole('button', {name: 'Copy link'}).locator('..');
-  await openInfoTip(page, copyRow.getByRole('button', {name: 'More info'}), /hidden from navigation and search/);
+  await openInfoTip(page, hidden.locator('..').getByRole('button', {name: 'More info'}), /access still follows the library default/);
   await expect
     .poll(async () => (await (await ownerRequest.get(`${SERVER}/api/pages/${id}/visibility`)).json()).listed)
     .toBe(false);

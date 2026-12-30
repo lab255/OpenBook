@@ -1,36 +1,46 @@
 import {useState} from 'react';
 import type {PageSharing, PageVisibility, SharingKept} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
-import {Label} from '@/components/ui/label';
-import {Select} from '@/components/ui/select';
 import {databaseRows} from '@/lib/networkAudience';
 import {includedPages} from '@/lib/sharePages';
 import {isBlank, shownName} from '@/lib/shownName';
 import {useTranslation} from '@/providers';
+import {ChoiceList} from './ChoiceList';
 
 /** How many pages the sentence names before "and 9 more". */
 const NAMED = 3;
 
+/** What a choice would do, before it is made. */
+function Question({text, action, busy, onCancel, onGo}: {text: string; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
+  const {t} = useTranslation();
+  return (
+    <div role="group" className="flex flex-col gap-2.5 rounded-md bg-muted px-3 py-2.5 text-sm">
+      <p aria-live="polite" className="break-words">{text}</p>
+      <span className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button size="sm" disabled={busy} onClick={onGo}>{action}</Button>
+      </span>
+    </div>
+  );
+}
+
 /** Asked before a change for one page keeps pages under it separate, or gives them the
- *  setting they had as their own, or takes some from the person who makes it. All of it is
- *  hard to undo. */
-export function KeptAsTheyAre({kept: {separate, same, setting, atLeast, lose}, action, busy, onCancel, onGo}: {kept: SharingKept; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
+ *  setting they had as their own, or takes some from others or the person who makes it. All
+ *  of it is hard to undo. */
+export function KeptAsTheyAre({kept, lost = null, action, busy, onCancel, onGo}: {kept: SharingKept | null; lost?: {pages: number; gone: number} | null; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
   const {t, locale} = useTranslation();
+  const {separate, same, setting, atLeast, lose} = kept ?? {separate: 0, same: false, setting: 0, atLeast: false};
   const some = (n: number) => (n === 1 ? 'One' : 'Many');
   const first = separate || setting;
   const text = first > 0 && t(
     separate && setting ? `sharePages.both${some(separate)}${some(setting)}` : `sharePages.${!separate ? 'keepSetting' : same ? 'staysSeparate' : 'separates'}${some(first)}`,
     {n: atLeast ? t('sharePages.atLeast', {n: first}) : first, m: setting},
   );
-  const lost = !!lose && t('sharePages.lose', {n: lose});
+  const mine = !!lose && t('sharePages.lose', {n: lose});
+  const others = !!lost && t(lost.pages === 1 ? 'sharePage.losesOne' : 'sharePage.losesMany', {n: lost.pages});
+  const gone = !!lost && lost.gone > 0 && t(lost.gone === lost.pages ? 'sharePage.goneAll' : 'sharePage.goneSome', {n: lost.gone});
   return (
-    <div role="group" data-share-line className="flex items-center justify-between gap-3 text-xs">
-      <span aria-live="polite" className="min-w-0 break-words">{[text, lost].filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ')}</span>
-      <span className="flex shrink-0 gap-2">
-        <Button variant="outline" size="xs" onClick={onCancel}>{t('common.cancel')}</Button>
-        <Button size="xs" disabled={busy} onClick={onGo}>{action}</Button>
-      </span>
-    </div>
+    <Question text={[others, gone, text, mine].filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ')} action={action} busy={busy} onCancel={onCancel} onGo={onGo} />
   );
 }
 
@@ -99,33 +109,26 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
     </div>
   );
 
+  // Until the page is shared, there is nothing to choose where no page is under it.
+  if (!shared && !still && pages === 0 && rows === 0 && leftOut.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1" data-testid="share-pages-under">
-      <div data-share-line className="flex items-center justify-between gap-3">
-        <Label className="shrink-0 whitespace-nowrap" htmlFor="share-pages">{t('sharePages.label')}</Label>
-        <Select
-          id="share-pages"
-          inputSize="sm"
-          aria-label={t('sharePages.label')}
-          title={listed ? under : t('sharePages.only')}
-          value={listed ? 'under' : 'only'}
-          disabled={busy}
-          wrapperClassName="min-w-44"
-          onChange={(e) => {
-            const next = e.target.value === 'under';
-            onChoose();
-            if (next && shared && !include) setAsking('under');
-            else if (!next && shared && include && kept) setAsking('only');
-            else {
-              setAsking(null);
-              if (next !== include) onChange(next);
-            }
-          }}
-        >
-          <option value="under" disabled={!allowed && !include}>{under}</option>
-          <option value="only">{t('sharePages.only')}</option>
-        </Select>
-      </div>
+    <div className="flex flex-col gap-2" data-testid="share-pages-under">
+      <ChoiceList
+        label={t('sharePages.label')}
+        choices={[{value: 'under', label: under, disabled: !allowed && !include}, {value: 'only', label: t('sharePages.only')}]}
+        value={listed ? 'under' : 'only'}
+        busy={busy}
+        onChoose={(value) => {
+          const next = value === 'under';
+          onChoose();
+          if (next && shared && !include) setAsking('under');
+          else if (!next && shared && include && kept) setAsking('only');
+          else {
+            setAsking(null);
+            if (next !== include) onChange(next);
+          }
+        }}
+      />
       {still === null && !asking && <p className="text-xs text-muted-foreground">{t('sharePages.stillClosed')}</p>}
       {still && !asking && (
         <div data-share-stack className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
@@ -162,13 +165,7 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
         />
       )}
       {asking === 'under' && (
-        <div role="group" data-share-line className="flex items-center justify-between gap-3 text-xs">
-          <span aria-live="polite">{t('sharePages.ask')}</span>
-          <span className="flex shrink-0 gap-2">
-            <Button variant="outline" size="xs" onClick={() => setAsking(null)}>{t('common.cancel')}</Button>
-            <Button size="xs" disabled={busy} onClick={() => {setAsking(null); onChange(true);}}>{t('sharePages.include')}</Button>
-          </span>
-        </div>
+        <Question text={t('sharePages.ask')} action={t('sharePages.include')} busy={busy} onCancel={() => setAsking(null)} onGo={() => {setAsking(null); onChange(true);}} />
       )}
     </div>
   );

@@ -67,6 +67,7 @@ const APP_ONLY_CLASSES = [
   "components/settings/AccessSettings.tsx",
   "components/ui/danger-app-classes.ts",
   "components/ui/dialog-app-classes.ts",
+  "components/share",
   "components/ui/menu-app-classes.ts",
   "components/ui/toast-app-classes.ts",
   "components/account",
@@ -93,6 +94,8 @@ const PINNED_CLASSES = [
   "rounded-tl-sm",
   // Dialogs
   "sm:text-center",
+  // Share
+  "w-[116px]", "min-w-40", "pt-4",
   // Page header
   "sm:flex", "sm:inline",
   // Avatars
