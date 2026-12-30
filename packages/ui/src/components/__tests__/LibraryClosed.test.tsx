@@ -43,7 +43,7 @@ const said = (element: HTMLElement) => element.textContent.replace(/^\[data-.*\}
 
 /** A library with one page that takes only sign-ins for its address, until it is told
  *  otherwise. Somebody without a sign-in sees no page. */
-function library({jws = identity('mira'), url = 'https://books.example', change = 200, body = {error: 'identity rejected: wrong-audience'} as object, strict = true, tabs = false} = {}) {
+function library({jws = identity('mira'), url = 'https://books.example', change = 200, body = {error: 'identity rejected: wrong-audience'} as object, strict = true, tabs = false, app = false} = {}) {
   const changes: object[] = [];
   const server = {change, strict, jws};
   const fetchImpl = async (input: string, init: RequestInit = {}) => {
@@ -77,7 +77,7 @@ function library({jws = identity('mira'), url = 'https://books.example', change 
       <SplitPane />
     </>;
   }
-  const platform = tabs ? {tabs: {inWindow: true, openWindow: () => undefined} as never} : {};
+  const platform = {...(tabs ? {tabs: {inWindow: true, openWindow: () => undefined} as never} : {}), ...(app ? {serverControls: {} as never} : {})};
   const view = () => <PlatformCapabilitiesProvider value={platform}><I18nProvider><DataProvider client={client}><NavigationProvider><ConfirmProvider><LibraryClosedProvider><Window /></LibraryClosedProvider></ConfirmProvider></NavigationProvider></DataProvider></I18nProvider></PlatformCapabilitiesProvider>;
   const {rerender} = render(view());
   return {client, changes, server, seen, again: () => rerender(view()), open: (id: string) => act(async () => navigation.selectPage(id)), nav: () => navigation};
@@ -234,15 +234,16 @@ it('only says what is left when the library would have to be given another name'
 });
 
 it.each([
-  ['this computer’s own library', {url: ''}],
-  ['a sign-in that was refused for another reason', {body: {error: 'identity rejected: expired'}}],
-  ['nobody', {jws: ''}],
-])('is not there for %s', async (_who, options) => {
+  ['this computer’s own library', {url: '', app: true}, true],
+  // Nothing says so here, but nobody can add a page to a library that lets them in for nothing.
+  ['a sign-in that was refused for another reason', {body: {error: 'identity rejected: expired'}}, false],
+  ['nobody', {jws: ''}, true],
+])('is not there for %s', async (_who, options, offers) => {
   const {client} = library(options);
   await read(client);
   await settle();
   expect(screen.queryByText(TITLE)).toBeNull();
-  expect(offersPages()).toBe(true);
+  expect(offersPages()).toBe(offers);
 });
 
 it('says that an address is only for apps, also to somebody without an account', async () => {

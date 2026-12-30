@@ -52,7 +52,7 @@ import {blockChildren, blockId as modelBlockId, blockText, blockType, findBlock,
 import {customSlashItems} from './registry';
 import {aiSlashItems} from './aiBlocks';
 import {featureShown, readFeatureVisibility, type FeatureVisibility} from '@/lib/aiFeatures';
-import {pageLinks, type SubpageKind} from '@/lib/pageLinks';
+import {pageLinks, pagesCanBeAdded, type SubpageKind} from '@/lib/pageLinks';
 import {t, type TKey} from '../i18n';
 import {
   observePopupPosition,
@@ -291,7 +291,7 @@ export const SlashMenu: React.FC<{
 
   const items = useMemo(() => {
     const q = state.query.toLowerCase();
-    const pages: SlashItem[] = [...(pageId ? pageItems(pageId) : []), ...(onLink ? LINK_ITEMS : [])];
+    const pages: SlashItem[] = [...(pageId && (__OB_SAFE_EXPORT_VIEWER__ || pagesCanBeAdded()) ? pageItems(pageId) : []), ...(onLink ? LINK_ITEMS : [])];
     const core: SlashItem[] = [...pages, ...SLASH_ITEMS].map((item) => ({
       ...item,
       label: tr(`slash.${item.id}.label`, item.label),

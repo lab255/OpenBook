@@ -38,6 +38,8 @@ export interface PageLinkBridge {
    *  `parentId` to nest it under a page (the "[[" wikilink auto-create nests the
    *  new page under the page it was typed in). */
   createPage: (name: string, parentId?: string | null) => Promise<string>;
+  /** Whether pages can be added to this library by whoever is here. */
+  canAdd?: boolean;
 }
 
 let bridge: PageLinkBridge | null = null;
@@ -57,6 +59,9 @@ export const subscribePageLinks = (cb: () => void): (() => void) => {
   subscribers.add(cb);
   return () => subscribers.delete(cb);
 };
+
+/** Whether to offer what adds a page. */
+export const pagesCanBeAdded = (): boolean => bridge?.canAdd !== false;
 
 /** The bridge actions, safe to call before the provider mounts (they no-op). */
 export const pageLinks: PageLinkBridge = {

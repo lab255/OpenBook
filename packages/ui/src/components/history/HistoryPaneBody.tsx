@@ -19,6 +19,7 @@ import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
 import {VisitorMark} from '@/components/MarkedName';
 import {bareName, type Someone} from '@/lib/authors';
 import {isBlank} from '@/lib/shownName';
+import {useRights} from '@/lib/rights';
 import {cn} from '@/lib/utils';
 import {openVersion, readOlderText, versionHidesOlderText} from '@/blockeditor/olderText';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
@@ -145,6 +146,7 @@ export function HistoryPaneBody() {
   useEffect(() => subscribeHistoryPane(() => setTarget(getHistoryTarget())), []);
 
   const pageId = target.pageId;
+  const restores = useRights(pageId).can('edit');
   const client = useData();
   const confirm = useConfirm();
   const {pageLabel} = useNavigation();
@@ -313,10 +315,10 @@ export function HistoryPaneBody() {
             {!loading && !error && versions.length === 0 && (
               <div className="flex flex-col items-center gap-2 py-8 text-center">
                 <History className="size-5 text-muted-foreground" aria-hidden />
-                <p className="text-xs text-muted-foreground">{t('history.empty')}</p>
-                <p className="max-w-[16rem] text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">{t(restores ? 'history.empty' : 'rights.noVersions')}</p>
+                {restores && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
                   {t('history.emptyHint')}
-                </p>
+                </p>}
               </div>
             )}
             {items.map((item) => {
@@ -365,14 +367,16 @@ export function HistoryPaneBody() {
                       <GitCompareArrows className="mr-2 h-4 w-4" />
                       {t('menu.diffAgainstCurrent')}
                     </ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem
-                      disabled={restoringId !== null}
-                      onSelectAfterClose={() => void restore(item.version)}
-                    >
-                      <RotateCcw className="mr-2 h-4 w-4" />
-                      {t('history.restore')}
-                    </ContextMenuItem>
+                    {restores && <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        disabled={restoringId !== null}
+                        onSelectAfterClose={() => void restore(item.version)}
+                      >
+                        <RotateCcw className="mr-2 h-4 w-4" />
+                        {t('history.restore')}
+                      </ContextMenuItem>
+                    </>}
                   </ContextMenuContent>
                 </ContextMenu>
               );
@@ -446,7 +450,7 @@ export function HistoryPaneBody() {
                     {t('history.compare')}
                   </Button>
                 </div>
-                <Button
+                {restores && <Button
                   size="sm"
                   variant="outline"
                   className="flex-1"
@@ -457,7 +461,7 @@ export function HistoryPaneBody() {
                   {restoringId === selectedItem.version.id
                     ? t('history.restoring')
                     : <span className="truncate">{t('history.restore')}</span>}
-                </Button>
+                </Button>}
               </div>
             )}
           </div>

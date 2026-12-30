@@ -62,6 +62,11 @@ vi.mock('@/components/BackForwardCluster', () => ({default: () => <button type="
 vi.mock('@/components/PageIcon', () => ({PageIcon: () => null}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({supported: true})}));
 vi.mock('@/lib/pageIcon', () => ({readPageIcon: () => '', subscribePageIcon: () => () => {}}));
+vi.mock('@/lib/rights', () => ({
+  useRights: () => ({settled: true, can: () => true}),
+  useLibraryRights: () => ({settled: true, open: true, change: true, member: true, owner: true}),
+  useSettingsTabWorks: () => () => true,
+}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
 vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false, togglePageFullWidth: vi.fn()}));
 vi.mock('@/lib/favorites', () => ({isFavorite: () => false, toggleFavorite: mocks.toggleFavorite}));

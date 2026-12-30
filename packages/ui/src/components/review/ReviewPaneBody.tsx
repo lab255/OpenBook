@@ -2,6 +2,7 @@ import {t} from '@/i18n';
 import {useEffect, useRef, useState} from 'react';
 import {MessageSquare} from 'lucide-react';
 import {getReviewTarget, subscribeReviewPane} from '@/lib/reviewPane';
+import {useRights} from '@/lib/rights';
 import {useNavigation, usePreferences} from '@/providers';
 import {CommentThread} from './CommentThread';
 import {SuggestionCard} from './SuggestionCard';
@@ -30,6 +31,7 @@ export function ReviewPaneBody() {
   const pageId = target.pageId;
   const {pageLabel} = useNavigation();
   const authorName = useAuthorName();
+  const edits = useRights(pageId).can('edit');
   const {
     suggestions,
     comments,
@@ -106,7 +108,7 @@ export function ReviewPaneBody() {
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <MessageSquare className="size-5 text-muted-foreground" aria-hidden />
             <p className="text-xs text-muted-foreground">{t(hidden ? 'review.hidden' : 'review.empty')}</p>
-            {!hidden && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
+            {!hidden && edits && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
               {t('review.hint')}
             </p>}
           </div>
@@ -125,6 +127,7 @@ export function ReviewPaneBody() {
               <SuggestionCard
                 key={s.id}
                 suggestion={s}
+                edits={edits}
                 comments={commentsForSuggestion(s.id)}
                 authorName={authorName}
                 focused={s.id === target.focusSuggestionId}
@@ -156,7 +159,7 @@ export function ReviewPaneBody() {
                   newComment={{pageId, blockId, suggestionId: null}}
                   authorName={authorName}
                   onPost={postComment}
-                  onDelete={deleteComment}
+                  onDelete={edits ? deleteComment : undefined}
                   hidden={hidden}
                 />
               </div>
@@ -173,6 +176,7 @@ export function ReviewPaneBody() {
               <SuggestionCard
                 key={s.id}
                 suggestion={s}
+                edits={edits}
                 comments={commentsForSuggestion(s.id)}
                 authorName={authorName}
                 busy={busyId === s.id}

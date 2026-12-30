@@ -18,6 +18,7 @@ import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {useLibraryRights} from '@/lib/rights';
 import {readRecents, subscribeRecents} from '@/lib/recents';
 import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {
@@ -81,7 +82,8 @@ function WidgetHeading({icon: Icon, children}: {icon: typeof Clock; children: st
  */
 export default function HomeScreen() {
   const {t, locale} = useTranslation();
-  const editable = !useNetworkViewOnly();
+  const {settled, change: editable} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
   const {setHud} = useHud();
   const {pages, asVisitor, selectPage, createPage, createDatabasePage, reload} = useNavigation();
   const {profile} = usePreferences().preferences;
@@ -279,7 +281,7 @@ export default function HomeScreen() {
         </header>
 
         <div className="flex flex-col gap-8">
-          {firstRun && !editable && <p className="text-sm text-muted-foreground">{t('networkView.noPages')}</p>}
+          {firstRun && settled && !editable && <p className="text-sm text-muted-foreground">{t(viewOnly ? 'networkView.noPages' : 'rights.noPages')}</p>}
           {firstRun && editable && (
             <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5" data-home-widget="get-started">
               <WidgetHeading icon={Sparkles}>{t('home.getStarted')}</WidgetHeading>

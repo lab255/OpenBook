@@ -1,0 +1,92 @@
+import {useCallback, useMemo} from 'react';
+import {useData} from '@/data';
+import {isInstanceOwner} from '@/components/settings/adminGate';
+import type {SettingsTab} from '@/lib/hud';
+import {isDocumentPage} from '@/lib/homePage';
+import {useLibraryClosed} from '@/lib/libraryClosed';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {useNetworkViewOnly} from '@/lib/networkView';
+import {useInstanceAnswer, usePageAccess, useWriteAccess} from '@/lib/useCanWrite';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
+
+/**
+ * What a control needs from whoever is here. Everything that offers a control asks here: menus,
+ * the header, the sidebar, the command palette, the shortcuts and Settings.
+ *
+ * What somebody can never do in a library isn't offered. The server refuses it by itself; this
+ * only keeps it off the screen.
+ */
+export type Need =
+  /** Whoever sees it can do it. */
+  | 'read'
+  /** The library itself answers: not on the local network, and not when it refuses a sign-in. */
+  | 'open'
+  /** Changing this page, its settings and its place, and putting it in the trash. */
+  | 'edit'
+  /** Adding pages, and what belongs to the whole library: its trash, settings and backups. */
+  | 'change'
+  /** Being one of the library's people. */
+  | 'member';
+
+export interface LibraryRights {
+  /** Whether the library has said who is here. Until then only what everybody can do is offered. */
+  settled: boolean;
+  open: boolean;
+  change: boolean;
+  member: boolean;
+  /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
+  owner: boolean | null;
+}
+
+export function useLibraryRights(): LibraryRights {
+  const own = isOwnLibrary(useData(), !!usePlatformCapabilities().serverControls);
+  const access = useWriteAccess();
+  const {info} = useInstanceAnswer(false);
+  const viewOnly = useNetworkViewOnly();
+  const {refusal} = useLibraryClosed();
+  const open = !viewOnly && refusal === null;
+  const change = open && access === 'yes';
+  const member = open && (change || info?.youRole === 'viewer');
+  const owner = own ? true : info && isInstanceOwner(info);
+  const settled = !open || access !== 'waiting';
+  return useMemo(() => ({settled, open, change, member, owner}), [settled, open, change, member, owner]);
+}
+
+export interface Rights {
+  /** Whether everything about this page and the library is known. */
+  settled: boolean;
+  can: (need: Need) => boolean;
+}
+
+/** What whoever is here may do with this page and around it. */
+export function useRights(pageId: string | null | undefined): Rights {
+  const library = useLibraryRights();
+  const id = pageId && isDocumentPage(pageId) ? pageId : null;
+  const {access} = usePageAccess(id);
+  const edit = library.open && id !== null && access === 'yes';
+  const settled = library.settled && (id === null || !library.open || access !== 'waiting');
+  const can = useCallback((need: Need) => need === 'read' || (need === 'edit' ? edit : library[need]), [library, edit]);
+  return useMemo(() => ({settled, can}), [settled, can]);
+}
+
+/** What each settings screen is about. */
+const TABS: Record<SettingsTab, 'anybody' | 'person' | 'library' | 'computer'> = {
+  general: 'anybody', appearance: 'anybody', customisation: 'anybody', libraries: 'anybody', diagnostics: 'anybody',
+  // Nobody signs in to a library on the local network.
+  profile: 'person', signin: 'person',
+  access: 'library', ai: 'library', extensions: 'library', admin: 'library', agents: 'library',
+  // In the desktop app this is also about the computer's own web address and network.
+  sharing: 'computer',
+};
+
+/** Whether a settings screen can do anything for whoever is here. */
+export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
+  const {change} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
+  const inApp = !!usePlatformCapabilities().serverControls;
+  return useCallback((tab) => {
+    const about = TABS[tab];
+    return about === 'anybody' || (about === 'library' ? change : about === 'person' ? inApp || !viewOnly : inApp || change);
+  }, [change, viewOnly, inApp]);
+}
+

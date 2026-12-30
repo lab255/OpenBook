@@ -16,6 +16,7 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
+import {useLibraryRights} from '@/lib/rights';
 import {AddressWaits, HereOnly, useShareLibrary} from '@/components/AddressWaits';
 import {isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
@@ -397,6 +398,8 @@ export default function SharingPublishingSettings() {
   // The in-browser (PGlite) library: no publish affordance exists here and
   // no one else can reach the data, so the intro must not promise publishing.
   const browserLocal = usePlatformCapabilities().browserLocalLibrary === true;
+  // The rest is about this computer, whatever library is open.
+  const {change} = useLibraryRights();
   return (
     <SettingsScreen
       title={t('sharingScreen.title')}
@@ -405,8 +408,8 @@ export default function SharingPublishingSettings() {
     >
       {browserLocal && <BrowserLocalPointerSection />}
       <ForwardingSection />
-      <SharingSection />
-      <PeopleSection />
+      {change && <SharingSection />}
+      {change && <PeopleSection />}
       <LanPublishSection />
     </SettingsScreen>
   );

@@ -8,7 +8,8 @@ import {Input} from '@/components/ui/input';
 import {Select} from '@/components/ui/select';
 import {IconButton} from '@/components/ui/icon-button';
 import {SettingsField, SettingsScreen, SettingsSection, SettingsToggle} from '@/components/settings/primitives';
-import {isForbidden, useIsSettingsAdmin} from '@/components/settings/adminGate';
+import {isForbidden} from '@/components/settings/adminGate';
+import {useLibraryRights} from '@/lib/rights';
 import McpSettings from '@/components/settings/McpSettings';
 import AiUsageSettings from '@/components/settings/AiUsageSettings';
 import AgentEditsSettings from '@/components/settings/AgentEditsSettings';
@@ -42,7 +43,7 @@ const fmtDate = (iso: string | null): string | null => (iso ? new Date(iso).toLo
  * ({@link AgentTokenSetup}; the plaintext is shown exactly ONCE), and a revocable
  * list. Below it sit the two other admin-only surfaces relocated out of the everyday AI tab: external tools (MCP client) and AI usage/pricing/retention.
  * The whole tab is hidden from the rail for a confirmed non-admin
- * ({@link useIsSettingsAdmin}); each surface still self-gates (server-side
+ * ({@link useLibraryRights}); each surface still self-gates (server-side
  * `requireInstanceAdmin` is authoritative) as defence in depth for a deep-link.
  * Runs against a real server — the in-webview browser store reports the token
  * feature unavailable.
@@ -51,7 +52,7 @@ export default function AgentTokensSettings() {
   const client = useData();
   const {t} = useTranslation();
   const confirm = useConfirm();
-  const isAdmin = useIsSettingsAdmin();
+  const {settled, change} = useLibraryRights();
   // The desktop host can bind the loopback TCP endpoint a local MCP connector needs
   // (STAB-5). Absent on the web / an old host — a local token has no address to use then.
   const {serverControls} = usePlatformCapabilities();
@@ -226,7 +227,7 @@ export default function AgentTokensSettings() {
   // confirmed non-admin therefore never sees anything sensitive, and the three
   // embedded surfaces (tokens, MCP, usage) are uniformly SILENT on a server
   // refusal rather than mixing inline notices with `return null`.
-  if (isAdmin === false) {
+  if (settled && !change) {
     return (
       <SettingsScreen title={t('agents.title')} description={t('agents.description')} scope="library">
         <p className="text-sm text-muted-foreground">{t('agents.adminOnly')}</p>

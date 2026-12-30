@@ -696,7 +696,7 @@ export const zh: PartialMessages = {
     title: '共享此页面',
     description: '选择谁可以访问此页面，并邀请他人查看或编辑。',
     loadError: '无法加载此页面的共享设置。',
-    unclaimedNotice: '认领此资料库后，设置才会生效；在此之前，任何能访问的人都可以编辑。',
+    unclaimedNotice: __OB_SAFE_EXPORT_VIEWER__ ? '认领此资料库后，设置才会生效；在此之前，任何能访问的人都可以编辑。' : '此资料库有所有者后，这些设置才会生效。在此之前，大家可以做什么取决于资料库的默认设置。',
     browserLocalNotice: '只有此浏览器可以访问此资料库 — 请通过桌面应用发布以便共享。',
     enforcementCaveat:
       '你邀请的人可能还无法通过已发布的 book.cloud 链接打开此页面——此功能正在逐步推出。直接访问已按此处的设置受到限制。',
@@ -1811,6 +1811,15 @@ export const zh: PartialMessages = {
     text: '登录完成后，你的页面会打开。',
     outTitle: '你已退出登录',
     outText: '请重新登录以打开你的页面。',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {rights: {
+    library: '你不能在此资料库中添加或移除页面。',
+    page: '你只能阅读此页面。',
+    refused: '你没有权限在此执行此操作。',
+    noVersions: '没有更早的版本。',
+    signInToComment: '登录后评论',
+    ownerInstalls: '只有所有者可以安装扩展。',
+    noPages: '这里没有你可以打开的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
     refused: '未保存：你只能查看此页面。请复制文本或导出副本以保留内容',

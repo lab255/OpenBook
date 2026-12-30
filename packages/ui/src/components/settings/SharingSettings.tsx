@@ -120,7 +120,6 @@ const ACCESS_HINT: Record<DefaultAccess, TKey> = {
 
 /** Ties the live hint to the picker for assistive tech (`aria-describedby`). */
 const ACCESS_HINT_ID = 'default-access-hint';
-const OWNER_LOCKED_ID = 'default-access-owner-locked';
 
 /**
  * The honest description for `state` under `info` — the base one-liner plus any
@@ -252,26 +251,29 @@ export function SharingSection() {
         : t('sharing.youGuestAnon');
   const state = accessStateFromConfig(info);
   const {hint, caveat} = accessStateDescription(state, info);
+  const labels: Record<DefaultAccess, TKey> = {
+    private: 'sharing.accessPrivate',
+    published: 'sharing.accessPublished',
+    view: 'sharing.accessView',
+    edit: info.claimed ? 'sharing.accessComment' : 'sharing.accessEdit',
+  };
 
   return (
     <SettingsSection title={t('sharing.title')} description={t('sharing.description')}>
       <p className="text-sm text-muted-foreground">{youLine}</p>
       <SettingsField label={t('sharing.defaultAccess')} hint={t('sharing.defaultAccessHint')}>
-        <Select
+        {isOwner ? <Select
           ref={picker}
           inputSize="sm"
           value={state}
           wrapperClassName="w-full max-w-[280px]"
           aria-label={t('sharing.defaultAccess')}
-          aria-describedby={isOwner ? ACCESS_HINT_ID : `${ACCESS_HINT_ID} ${OWNER_LOCKED_ID}`}
-          disabled={busy || !isOwner}
+          aria-describedby={ACCESS_HINT_ID}
+          disabled={busy}
           onChange={(e) => void changeAccess(e.target.value as DefaultAccess)}
         >
-          <option value="private">{t('sharing.accessPrivate')}</option>
-          <option value="published">{t('sharing.accessPublished')}</option>
-          <option value="view">{t('sharing.accessView')}</option>
-          <option value="edit">{t(info.claimed ? 'sharing.accessComment' : 'sharing.accessEdit')}</option>
-        </Select>
+          {(Object.keys(labels) as DefaultAccess[]).map((one) => <option key={one} value={one}>{t(labels[one])}</option>)}
+        </Select> : <p className="text-sm">{t(labels[state])}</p>}
         {/* The honest one-liner for whatever is CURRENTLY selected. Four states that
             differ only in who sees what can't be told apart by their labels alone.
             `SiteVisibilityControl.SCOPE_HINT` is the precedent for the per-state
@@ -319,7 +321,7 @@ export function SharingSection() {
         </div>
       </SettingsField>
       {!isOwner && (
-        <p id={OWNER_LOCKED_ID} className="text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {t('sharing.ownerLocked')}
         </p>
       )}

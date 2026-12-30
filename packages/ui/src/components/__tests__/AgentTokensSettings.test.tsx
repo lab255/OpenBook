@@ -24,10 +24,7 @@ vi.mock('@/providers/ForwardingProvider', async (original) => ({
   ...(await original<object>()),
   useForwarding: () => forwarding,
 }));
-vi.mock('@/components/settings/adminGate', () => ({
-  isForbidden: () => false,
-  useIsSettingsAdmin: () => true,
-}));
+vi.mock('@/lib/rights', () => ({useLibraryRights: () => ({settled: true, open: true, change: true, member: true, owner: true})}));
 vi.mock('@/components/settings/McpSettings', () => ({default: () => null}));
 vi.mock('@/components/settings/AiUsageSettings', () => ({default: () => null}));
 vi.mock('@/components/settings/AgentEditsSettings', () => ({default: () => null}));

@@ -26,12 +26,12 @@ test('A6 UI gates over the shared domain, with explicit coarse exceptions', () =
         throw new Error('A6 unexpected owner-settings allowance');
       if (ui && !d.canWrite) {
         optimistic++;
-        if (!(p.verifiedVia === 'jws' || p.subject === c.config.ownerSubject))
+        if (!((p.verifiedVia === 'jws' && c.config.ownerSubject === undefined) || p.subject === c.config.ownerSubject))
           throw new Error('A6 unexpected optimistic UI writer');
       }
       if (!ui && d.canWrite) {
         pessimistic++;
-        if (!(youRole === 'viewer' || (p.verifiedVia === 'pat' && (c.config.ownerSubject === undefined || d.reason === 'acl-write'))))
+        if (!(youRole === 'viewer' || d.reason === 'acl-write' || (p.verifiedVia === 'pat' && c.config.ownerSubject === undefined)))
           throw new Error('A6 unexpected pessimistic UI writer');
       }
       count++;

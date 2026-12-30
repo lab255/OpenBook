@@ -47,14 +47,17 @@ import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/
 import {pluginCommands, subscribePluginCommands} from '@/plugins';
 import {EXPORT_ITEMS} from '@/components/PageContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
-import {useNothingToChange} from '@/lib/libraryClosed';
-import {useSettingsTabWorks} from '@/lib/networkView';
+import {isDocumentPage} from '@/lib/homePage';
+import {useLibraryRights, useRights, useSettingsTabWorks, type Need} from '@/lib/rights';
+import {agentConversation} from '@/lib/agentConversation';
 
 /** A command's bucket in the palette (each renders as a labelled group). */
 export type CommandGroup = 'create' | 'view' | 'navigation' | 'app';
 
 export interface AppCommand {
   id: string;
+  /** Who gets it at all. */
+  needs: Need;
   group: CommandGroup;
   /** Localised display label. */
   title: string;
@@ -72,15 +75,19 @@ export interface AppCommand {
   searchOnly?: boolean;
 }
 
-/** Commands outside the "create" group that change the library, or show what only its people see. */
-const CHANGES: ReadonlySet<string> = new Set(['ask-assistant', 'customise-page', 'review-suggestions', 'version-history', 'share-page', 'open-trash']);
+/** The commands that whoever is here can use on the open page. */
+export function useAppCommands(): AppCommand[] {
+  const commands = useAllAppCommands();
+  const {can} = useRights(useNavigation().currentPageId);
+  return React.useMemo(() => commands.filter(({needs}) => can(needs)), [commands, can]);
+}
 
 /**
- * The single source of truth for app-level commands. The command palette
- * renders them, the global key handler ({@link useGlobalShortcuts}) fires the
- * ones with a shortcut, and both stay in sync because they read this list.
+ * The single source of truth for app-level commands, whoever is here. The command palette
+ * renders those that can be used ({@link useAppCommands}). The global key handler answers for
+ * every shortcut, and says so when its command can't be used.
  */
-export function useAppCommands(): AppCommand[] {
+export function useAllAppCommands(): AppCommand[] {
   const {setHud} = useHud();
   const {
     createPage,
@@ -96,15 +103,15 @@ export function useAppCommands(): AppCommand[] {
     reload,
     selectPage,
     pages,
-    asVisitor,
   } = useNavigation();
   const {colorScheme, setMode} = useTheme();
   const {t} = useTranslation();
   const client = useData();
-  // Sharing capability gates the Share command (disabled, not hidden, when the
-  // server predates sharing) — parity with the "…" menu's Share item.
   const sharing = useSharingCapability();
-  const fixed = useNothingToChange() || asVisitor;
+  // Whoever can change the library can also set the assistant up.
+  const chat = agentConversation(client);
+  const assistant = React.useSyncExternalStore(chat.subscribe, chat.isAvailable, () => false);
+  const {change} = useLibraryRights();
   const tabWorks = useSettingsTabWorks();
 
   // Re-derive the favourite command's label/icon when the pin state changes.
@@ -146,6 +153,7 @@ export function useAppCommands(): AppCommand[] {
       // ── Create ──────────────────────────────────────────────────────────
       {
         id: 'new-page',
+        needs: 'change',
         group: 'create',
         title: t('command.createPage'),
         keywords: 'new page create document add',
@@ -155,6 +163,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'new-database',
+        needs: 'change',
         group: 'create',
         title: t('command.newDatabase'),
         keywords: 'new database table grid create',
@@ -163,6 +172,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'new-from-template',
+        needs: 'change',
         group: 'create',
         title: t('command.newFromTemplate'),
         keywords: 'template gallery starter tasks roadmap reading grocery savings intake map create',
@@ -171,6 +181,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'import-content',
+        needs: 'change',
         group: 'create',
         title: t('command.importContent'),
         keywords: 'import notion markdown bring content migrate upload zip',
@@ -179,6 +190,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'ask-assistant',
+        needs: 'open',
         group: 'navigation',
         title: t('command.askAssistant'),
         keywords: 'ai assistant agent chat ask help library',
@@ -187,6 +199,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'insert-sample',
+        needs: 'change',
         group: 'create',
         title: t('command.insertSample'),
         keywords: 'sample document explore example learn tour reactive slider chart demo insert',
@@ -196,6 +209,7 @@ export function useAppCommands(): AppCommand[] {
       // ── View ────────────────────────────────────────────────────────────
       {
         id: 'toggle-sidebar',
+        needs: 'read',
         group: 'view',
         title: t('command.toggleSidebar'),
         keywords: 'sidebar panel hide show toggle',
@@ -209,11 +223,13 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'toggle-full-width',
+        needs: 'edit',
         group: 'view',
         title: t('command.toggleFullWidth'),
         keywords: 'full width wide narrow column layout',
         icon: StretchHorizontal,
         shortcut: SHORTCUTS.toggleFullWidth,
+        disabled: !currentPageId || !isDocumentPage(currentPageId),
         // Full width is a per-page layout choice — toggle the focused page's.
         // Pass its database-ness so DB pages toggle around the full-width default.
         run: () => {
@@ -226,6 +242,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'toggle-theme',
+        needs: 'read',
         group: 'view',
         title: isDark ? t('command.themeToLight') : t('command.themeToDark'),
         keywords: 'theme dark light mode appearance color',
@@ -235,6 +252,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'dataflow-view',
+        needs: 'read',
         group: 'view',
         title: t('flow.open'),
         keywords: 'dataflow graph network nodes flow wiring reactive',
@@ -244,6 +262,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'customise-page',
+        needs: 'edit',
         group: 'view',
         title: t('command.customisePage'),
         keywords: 'customise customize page theme accent font typeface appearance style',
@@ -257,6 +276,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'review-suggestions',
+        needs: 'open',
         group: 'view',
         title: t('command.reviewSuggestions'),
         keywords: 'review suggestions comments edits accept reject feedback ai',
@@ -270,6 +290,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'page-graph',
+        needs: 'read',
         group: 'view',
         title: t('command.pageGraph'),
         keywords: 'page graph link network map connections mentions relations backlinks neighborhood',
@@ -283,6 +304,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'linked-references',
+        needs: 'read',
         group: 'view',
         title: t('command.linkedReferences'),
         keywords: 'linked references backlinks links mentions unlinked incoming who links here',
@@ -296,6 +318,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'version-history',
+        needs: 'open',
         group: 'view',
         title: t('command.versionHistory'),
         keywords: 'version history revisions snapshots restore timeline changes',
@@ -309,6 +332,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'present-fullscreen',
+        needs: 'read',
         group: 'view',
         title: t('command.presentFull'),
         keywords: 'present presentation slides deck slideshow full screen',
@@ -324,6 +348,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'present-presenter',
+        needs: 'read',
         group: 'view',
         title: t('command.presentPresenter'),
         keywords: 'present presenter view speaker notes console slides timer',
@@ -339,6 +364,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'split-view',
+        needs: 'read',
         group: 'view',
         title: splitOpen ? t('command.closeSplit') : t('command.splitView'),
         keywords: 'split view pane side by side columns',
@@ -353,6 +379,7 @@ export function useAppCommands(): AppCommand[] {
       ...EXPORT_ITEMS.filter((item) => docActions?.exportKinds.includes(item.kind)).map(
         ({kind, labelKey, icon}): AppCommand => ({
           id: `export-${kind}`,
+          needs: 'read',
           group: 'view',
           title: t('command.exportAs', {name: t(labelKey)}),
           keywords: `export download save ${t(labelKey)}`,
@@ -364,6 +391,7 @@ export function useAppCommands(): AppCommand[] {
       // ── Navigation ──────────────────────────────────────────────────────
       {
         id: 'go-back',
+        needs: 'read',
         group: 'navigation',
         title: t('command.goBack'),
         keywords: 'back previous history navigate',
@@ -374,6 +402,7 @@ export function useAppCommands(): AppCommand[] {
       },
       {
         id: 'go-forward',
+        needs: 'read',
         group: 'navigation',
         title: t('command.goForward'),
         keywords: 'forward next history navigate',
@@ -385,6 +414,7 @@ export function useAppCommands(): AppCommand[] {
       // ── App ─────────────────────────────────────────────────────────────
       {
         id: 'toggle-favorite',
+        needs: 'read',
         group: 'app',
         title: fav ? t('command.unfavorite') : t('command.favorite'),
         keywords: 'favorite favourite pin star bookmark unpin',
@@ -395,21 +425,21 @@ export function useAppCommands(): AppCommand[] {
         },
       },
       {
-        // Share/Publish (PUB-DISC): reachable from the palette even when the
-        // cluster's Share icon is hidden; disabled-with-parity when the server
-        // doesn't support sharing. Opens the modal via its imperative store.
+        // Share/Publish (PUB-DISC): opens the modal via its imperative store.
         id: 'share-page',
+        needs: 'member',
         group: 'app',
         title: t('command.sharePage'),
         keywords: 'share publish access permissions collaborate invite link who can access',
         icon: Share2,
-        disabled: !currentPageId || currentPageId === HOME_PAGE_ID || sharing.supported === false,
+        disabled: !currentPageId || currentPageId === HOME_PAGE_ID,
         run: () => {
           if (currentPageId) requestShareDialog(currentPageId);
         },
       },
       {
         id: 'open-settings',
+        needs: 'read',
         group: 'app',
         title: t('command.openSettings'),
         keywords: 'settings preferences options config',
@@ -426,6 +456,7 @@ export function useAppCommands(): AppCommand[] {
       ...SETTINGS_TABS.filter(tabWorks).map(
         (settingsTab): AppCommand => ({
           id: `settings-${settingsTab}`,
+          needs: 'read',
           group: 'app',
           title: t('command.settingsFor', {name: t(`settings.tab.${settingsTab}`)}),
           keywords: `settings preferences ${settingsTab} ${settingsKeywordsForTab(settingsTab)}`,
@@ -441,6 +472,7 @@ export function useAppCommands(): AppCommand[] {
       ),
       ...pluginCommands().map((cmd) => ({
         id: cmd.id,
+        needs: 'read' as const,
         group: 'app' as const,
         title: cmd.title,
         keywords: cmd.keywords,
@@ -449,6 +481,7 @@ export function useAppCommands(): AppCommand[] {
       })),
       {
         id: 'open-trash',
+        needs: 'change',
         group: 'app',
         title: t('command.openTrash'),
         keywords: 'trash bin deleted restore recover',
@@ -461,9 +494,12 @@ export function useAppCommands(): AppCommand[] {
           }),
       },
     ];
-    return fixed ? commands.filter(({id, group}) => group !== 'create' && !CHANGES.has(id)) : commands;
+    // What this library doesn't have.
+    const missing = new Set([!(change || assistant) && 'ask-assistant', sharing.supported === false && 'share-page']);
+    return commands.filter(({id}) => !missing.has(id));
   }, [
-    fixed,
+    change,
+    assistant,
     tabWorks,
     t,
     colorScheme,

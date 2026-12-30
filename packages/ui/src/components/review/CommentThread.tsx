@@ -15,7 +15,8 @@ import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {copyText} from '@/lib/pageActions';
-import {useTranslation} from '@/providers';
+import {useInstanceAnswer} from '@/lib/useCanWrite';
+import {useHud, useTranslation} from '@/providers';
 import {AuthorLabel} from './AuthorLabel';
 import {useCommentDraft} from './useCommentDraft';
 
@@ -32,7 +33,8 @@ export interface CommentThreadProps {
   newComment: Omit<CommentInput, 'body' | 'authorName'>;
   authorName: string;
   onPost: (input: CommentInput) => Promise<void> | void;
-  onDelete: (id: string) => Promise<void> | void;
+  /** Not given to whoever may not delete a comment here. */
+  onDelete?: (id: string) => Promise<void> | void;
   /** Whether this reader may comment but not read the comments, their own included. `null`
    *  while that isn't known: nothing is sent before. */
   hidden?: boolean | null;
@@ -54,9 +56,14 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
   const [posting, setPosting] = useState(false);
   const [sent, setSent] = useState(false);
   const viewOnly = useNetworkViewOnly();
+  const {setHud} = useHud();
+  const {info} = useInstanceAnswer(false);
+  // Visitors comment only where the library lets them. Anybody who signs in may.
+  const signIn = info?.you?.kind === 'guest' && info.guestAccess !== 'write';
+  const locked = viewOnly || signIn;
 
   const post = async (): Promise<void> => {
-    if (!runsHaveText(draft) || posting || hidden === null) return;
+    if (!runsHaveText(draft) || posting || locked || hidden === null) return;
     setPosting(true);
     setSent(false);
     try {
@@ -81,7 +88,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
                       <span className="inline-block whitespace-nowrap text-[11px] text-muted-foreground">{fmtTime(c.createdAt)}</span>
                     </AuthorLabel>
                     <span className="flex-1" />
-                    {!viewOnly && <IconButton
+                    {!viewOnly && onDelete && <IconButton
                       size="sm"
                       className="opacity-0 transition-opacity group-hover:opacity-100"
                       aria-label={t('comments.delete')}
@@ -99,7 +106,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
                   <Copy className="mr-2 h-4 w-4" />
                   {t('common.copy')}
                 </ContextMenuItem>
-                {!viewOnly && <>
+                {!viewOnly && onDelete && <>
                   <ContextMenuSeparator />
                   <ContextMenuItem className={MENU_DESTRUCTIVE_CLASS} onSelect={() => void onDelete(c.id)}>
                     <Trash2 className="mr-2 h-4 w-4" />
@@ -112,9 +119,14 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
         </ul>
       )}
       {viewOnly && <p className="text-xs text-muted-foreground">{t('networkView.comment')}</p>}
-      {hidden && !viewOnly && <p className="text-xs text-muted-foreground">{t('review.hiddenBefore')}</p>}
+      {!viewOnly && signIn && <Button size="sm" variant="outline" className="self-start" onClick={() => setHud((draft) => {
+        draft.settings.open = true;
+        draft.settings.tab = 'signin';
+        return draft;
+      })}>{t('rights.signInToComment')}</Button>}
+      {hidden && !locked && <p className="text-xs text-muted-foreground">{t('review.hiddenBefore')}</p>}
       {/* What was written before the library turned view only stays, to be copied or sent later. */}
-      {(!viewOnly || runsHaveText(draft)) && <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
+      {(!locked || runsHaveText(draft)) && <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
           value={draft}
           onChange={(runs) => change(runs)}
@@ -122,7 +134,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
           placeholder={t('review.add')}
           ariaLabel={t('review.body')}
         />
-        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || viewOnly || hidden === null} onClick={() => void post()}>
+        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || locked || hidden === null} onClick={() => void post()}>
           {t('review.comment')}
         </Button>
       </div>}

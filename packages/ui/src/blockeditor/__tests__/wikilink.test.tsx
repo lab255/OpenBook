@@ -3,7 +3,7 @@ import {render, cleanup, act, fireEvent} from '@testing-library/react';
 import * as Y from 'yjs';
 import {createDoc, rootBlocks, blockText, blockPlainText, type BlockMap} from '../model';
 import {BlockEditor} from '../BlockEditor';
-import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
+import {setPageLinkBridge, type PageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {I18nProvider} from '@/providers';
 
 /**
@@ -155,6 +155,15 @@ describe('wikilink accept — create path (child of current page)', () => {
     expect(r.some((x) => x.t.includes('[') || x.t.includes(']'))).toBe(false);
     const anchor = container.querySelector('a.obe-mention');
     expect(anchor!.getAttribute('data-page-id')).toBe('new-page-1');
+  });
+
+  it('makes no page for whoever can’t add one', async () => {
+    setPageLinkBridge({createPage, canAdd: false, searchPages: () => [], label: () => '', icon: () => ''} as unknown as PageLinkBridge);
+    const {doc, el} = mount('host-page');
+    typeText(el, '[[New name]]');
+    await flush();
+    expect(createPage).not.toHaveBeenCalled();
+    expect(runs(doc).map(({t}) => t).join('')).toBe('[[New name]]');
   });
 
   it('renders the Create row LAST with matches, FIRST + selected with none, and suppresses it on an exact match', () => {

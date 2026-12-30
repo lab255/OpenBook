@@ -4,6 +4,11 @@ import Settings from '../Settings';
 import SettingsPanel from '../SettingsPanel';
 import {ConfirmProvider, HudProvider, I18nProvider, PreferencesProvider, useHud} from '@/providers';
 
+vi.mock('@/lib/rights', () => ({
+  useRights: () => ({settled: true, can: () => true}),
+  useLibraryRights: () => ({settled: true, open: true, change: true, member: true, owner: true}),
+  useSettingsTabWorks: () => () => true,
+}));
 const noop = () => {};
 
 function renderPanel(
