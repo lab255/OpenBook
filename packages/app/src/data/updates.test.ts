@@ -126,6 +126,28 @@ describe('on Windows, where the installer ends the app', () => {
     expect(calls.at(-1)).toBe('install 4.5.1');
   });
 
+  it('installs nothing when a newer download took its place during the save', async () => {
+    const updates = createDesktopUpdates();
+    await updates.downloadAndInstall();
+    offer('4.5.1');
+    mockIPC(async (cmd) => {
+      calls.push(cmd);
+      await updates.downloadAndInstall();
+      return true;
+    });
+    await updates.relaunch();
+    expect(calls).toEqual(['download 4.5.0', 'save_before_install', 'download 4.5.1', 'close 4.5.0']);
+  });
+
+  it('downloads and installs although storage fails', async () => {
+    const full = () => { throw new Error('QuotaExceededError'); };
+    vi.stubGlobal('localStorage', {getItem: full, setItem: full, removeItem: full});
+    const updates = createDesktopUpdates();
+    await expect(updates.downloadAndInstall()).resolves.toBe(true);
+    await updates.relaunch();
+    expect(calls.at(-1)).toBe('install 4.5.0');
+  });
+
   it('looks again at the next start when it was closed without a restart', async () => {
     await createDesktopUpdates().downloadAndInstall();
     stored.set('updates.lastCheckAt', '1');

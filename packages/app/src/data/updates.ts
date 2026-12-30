@@ -63,6 +63,21 @@ async function findUpdate(upgradeMajor?: number, options?: {timeout: number}): P
 
 const WAITING_KEY = 'updates.waiting';
 
+/** Notes that an update waits for a restart. Only a hint: full storage must not stop the update. */
+function noteWaiting(version: string): void {
+  try { localStorage.setItem(WAITING_KEY, version); } catch { /* the next check is just not sooner */ }
+}
+
+/** If the app was closed while an update waited, that update is gone. Look again now, not
+ *  when the next check is due. Other windows leave this to the main one. */
+function lookAgainIfClosed(): void {
+  try {
+    if (!localStorage.getItem(WAITING_KEY) || getCurrentWindow().label !== 'main') return;
+    localStorage.removeItem(WAITING_KEY);
+    localStorage.removeItem('updates.lastCheckAt');
+  } catch { /* the next check comes when it is due */ }
+}
+
 /** `Required`: this app always checks the exact build before it installs an upgrade. */
 export function createDesktopUpdates(): Required<UpdatesPlatform> {
   // The Windows installer ends the app itself, so nothing may start it but the person. The
@@ -70,12 +85,7 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
   const installerQuits = /Windows/i.test(navigator.userAgent);
   /** On Windows: the downloaded update within this major, for relaunch() to install. */
   let waiting: Update | null = null;
-  // The app was closed while one waited, so it is gone. Look again now, not when the next
-  // check is due. Other windows leave this to the main one.
-  if (installerQuits && globalThis.localStorage?.getItem(WAITING_KEY) && getCurrentWindow().label === 'main') {
-    localStorage.removeItem(WAITING_KEY);
-    localStorage.removeItem('updates.lastCheckAt');
-  }
+  if (installerQuits) lookAgainIfClosed();
   return {
     installsOnRelaunch: installerQuits,
 
@@ -118,7 +128,7 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
           await update.download();
           const older = waiting;
           waiting = update;
-          globalThis.localStorage?.setItem(WAITING_KEY, update.version);
+          noteWaiting(update.version);
           if (older) await release(older);
         } else if (upgrade || handoff) {
           await update.download();
@@ -150,8 +160,10 @@ export function createDesktopUpdates(): Required<UpdatesPlatform> {
     // The host saves in every window first, and asks there if it can't.
     savesBeforeRestart: true,
     relaunch: async () => {
-      if (!waiting) return invoke('restart_app');
-      if (await invoke<boolean>('save_before_install')) await waiting.install(); // the process ends here
+      const chosen = waiting;
+      if (!chosen) return invoke('restart_app');
+      // A newer download can take its place while a save question is open. That one asks for itself.
+      if (await invoke<boolean>('save_before_install') && waiting === chosen) await chosen.install(); // the process ends here
     },
   };
 }
