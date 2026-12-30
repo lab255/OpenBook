@@ -7,8 +7,8 @@
  * running call instead of doubling it.
  *
  * `lastCheckSuccessAt` is stamped here when a check completed (what Settings shows as
- * "Last checked"). `lastCheckAt`, the background timer, belongs to the scheduler: only a
- * check that it acts on may move it, or looking for updates would put off installing them.
+ * "Last checked"). `lastCheckAt`, the background timer, belongs to the scheduler: only its
+ * own checks may move it, or looking for updates would put off installing them.
  */
 
 import {t} from '../i18n';

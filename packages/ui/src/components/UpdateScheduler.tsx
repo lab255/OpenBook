@@ -21,7 +21,7 @@ import {
   UPGRADE_PROGRESS,
   type MajorUpgrade,
 } from '@/lib/majorUpgrade';
-import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck, subscribeUpdateCheckResults} from '@/lib/updateRunner';
+import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -31,7 +31,7 @@ import {
 } from '@/lib/updateScheduler';
 import {useConfirm} from '@/providers/ConfirmProvider';
 import {useHud} from '@/providers/HudProvider';
-import {usePlatformCapabilities, type UpdateCheckResult} from '@/providers/PlatformCapabilitiesProvider';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
 /** The least time between two notices that an upgrade is waiting. */
 const REMIND_MS = 24 * 60 * 60 * 1000;
@@ -73,11 +73,6 @@ export default function UpdateScheduler() {
   // the runner's single-flight already covers that; this ref just keeps a
   // single mount from stacking ticks.
   const busyRef = useRef(false);
-  /** A result that came in meanwhile, to act on next. */
-  const nextRef = useRef<UpdateCheckResult | null>(null);
-  /** While the scheduler's own check runs. */
-  const ownRef = useRef(false);
-  const readyToastRef = useRef<number | null>(null);
   const remindRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -105,135 +100,112 @@ export default function UpdateScheduler() {
       }
     };
 
-    // Acts on every completed check, whoever asked for it, so that looking for updates in
-    // Settings never puts one off. The timer moves only with a check that is acted on.
-    const act = async (result: UpdateCheckResult): Promise<void> => {
-      setUpdateLastCheckAt(Date.now());
-      nextRef.current = result;
+    const tick = async (retry = false): Promise<void> => {
       if (busyRef.current) return;
       busyRef.current = true;
       try {
-        while (nextRef.current) {
-          const next = nextRef.current;
-          nextRef.current = null;
-          await handle(next);
+        // Preferences are re-read every tick so a cadence change in Settings
+        // takes effect immediately, no restart needed.
+        const prefs = readUpdatePreferences();
+        const due = isBackgroundCheckDue({
+          cadence: prefs.cadence,
+          lastCheckAt: prefs.lastCheckAt,
+          now: Date.now(),
+          jitter: Math.random(),
+        });
+        if (!retry && !due) return;
+
+        const result = await runUpdateCheck(updates);
+        // Only this check moves the timer, and only it may install: on Windows that ends
+        // the app, so looking for updates in Settings must neither do it nor put it off.
+        setUpdateLastCheckAt(Date.now());
+        if (result.status === 'error') {
+          // Background failures are silent: retry on a later tick (the attempt
+          // timestamp was stamped, so the cadence still throttles retries).
+          console.debug('OpenBook: background update check failed:', result.error);
+          return;
+        }
+        await upgradeSettled();
+
+        // An unacknowledged advisory owns the foreground decision. Do not race
+        // its Update now / Snooze / Dismiss choices with a background install.
+        // Once snoozed or dismissed, the user's existing auto-update preference
+        // resumes on later checks.
+        if (
+          result.advisory &&
+          !isUpdateAdvisoryDismissed(result.advisory.id) &&
+          !isUpdateAdvisorySnoozed(result.advisory.id)
+        ) {
+          return;
+        }
+
+        const currentVersion = await updates.getAppVersion();
+        const action = decideUpdateAction(result, {
+          currentVersion,
+          securityOnly: prefs.securityOnly,
+          announcedMajor: getAnnouncedMajor(),
+        });
+
+        const major = action.announceMajor;
+        const upgrade = majorUpgrade();
+        if (major !== null && (isUpgradeInSettings() || (upgrade?.phase === 'withdrawn' && upgrade.major === major))) {
+          setAnnouncedMajor(major); // the tab, or its notice, already offers this one
+        } else if (major !== null && !isUpgrading(upgrade)) {
+          setAnnouncedMajor(major);
+          showToast({
+            message: t('updates.majorAvailable', {major}),
+            actionLabel: t('updates.show'),
+            // The tab has both choices with their versions, and starts either.
+            onAction: () => setHudRef.current((draft) => {
+              draft.settings.open = true;
+              draft.settings.tab = 'updates';
+              return draft;
+            }),
+          });
+        }
+
+        if (action.install !== null) {
+          let staged: boolean;
+          try {
+            staged = await (action.install === 'security' ? runSecurityUpdate : runDownloadAndInstall)(updates);
+          } catch (e) {
+            if (isSettingsSaveError(e)) {
+              showToast({
+                message: t('updates.settingsSaveError'),
+                actionLabel: t('navigation.loadError.retry'),
+                onAction: () => void tick(true),
+                durationMs: Infinity,
+              });
+            } else {
+              console.debug('OpenBook: background update download failed:', e);
+            }
+            return;
+          }
+          // A 204 no-op stages nothing — suppress the "ready to restart" toast,
+          // whose action would relaunch onto the same version. Only announce a
+          // restart when an update is actually waiting to be applied.
+          if (!staged) return;
+          showToast({
+            message: action.install === 'security' ? t('updates.securityReadyToast') : t('updates.readyToast'),
+            actionLabel: t('updates.restartAction'),
+            onAction: () => void restart(),
+            // A staged security fix must stay visible until the user deals
+            // with it; a routine update can auto-dismiss (it applies on the
+            // next natural restart anyway).
+            durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
+          });
         }
       } finally {
         busyRef.current = false;
       }
     };
 
-    const tick = async (retry = false): Promise<void> => {
-      if (busyRef.current || ownRef.current) return;
-      // Preferences are re-read every tick so a cadence change in Settings
-      // takes effect immediately, no restart needed.
-      const {cadence, lastCheckAt} = readUpdatePreferences();
-      if (!retry && !isBackgroundCheckDue({cadence, lastCheckAt, now: Date.now(), jitter: Math.random()})) return;
-      ownRef.current = true;
-      const result = await runUpdateCheck(updates).finally(() => { ownRef.current = false; });
-      if (result.status === 'error') {
-        // Background failures are silent: retry on a later tick (stamping the
-        // attempt lets the cadence throttle retries).
-        setUpdateLastCheckAt(Date.now());
-        console.debug('OpenBook: background update check failed:', result.error);
-        return;
-      }
-      await act(result);
-    };
-
-    const handle = async (result: UpdateCheckResult): Promise<void> => {
-      const prefs = readUpdatePreferences();
-      await upgradeSettled();
-
-      // An unacknowledged advisory owns the foreground decision. Do not race
-      // its Update now / Snooze / Dismiss choices with a background install.
-      // Once snoozed or dismissed, the user's existing auto-update preference
-      // resumes on later checks.
-      if (
-        result.advisory &&
-        !isUpdateAdvisoryDismissed(result.advisory.id) &&
-        !isUpdateAdvisorySnoozed(result.advisory.id)
-      ) {
-        return;
-      }
-
-      const currentVersion = await updates.getAppVersion();
-      const action = decideUpdateAction(result, {
-        currentVersion,
-        securityOnly: prefs.securityOnly,
-        announcedMajor: getAnnouncedMajor(),
-      });
-
-      const major = action.announceMajor;
-      const upgrade = majorUpgrade();
-      if (major !== null && (isUpgradeInSettings() || (upgrade?.phase === 'withdrawn' && upgrade.major === major))) {
-        setAnnouncedMajor(major); // the tab, or its notice, already offers this one
-      } else if (major !== null && !isUpgrading(upgrade)) {
-        setAnnouncedMajor(major);
-        showToast({
-          message: t('updates.majorAvailable', {major}),
-          actionLabel: t('updates.show'),
-          // The tab has both choices with their versions, and starts either.
-          onAction: () => setHudRef.current((draft) => {
-            draft.settings.open = true;
-            draft.settings.tab = 'updates';
-            return draft;
-          }),
-        });
-      }
-
-      if (action.install !== null) {
-        let staged: boolean;
-        try {
-          staged = await (action.install === 'security' ? runSecurityUpdate : runDownloadAndInstall)(updates);
-        } catch (e) {
-          if (isSettingsSaveError(e)) {
-            showToast({
-              message: t('updates.settingsSaveError'),
-              actionLabel: t('navigation.loadError.retry'),
-              onAction: () => void tick(true),
-              durationMs: Infinity,
-            });
-          } else {
-            console.debug('OpenBook: background update download failed:', e);
-          }
-          return;
-        }
-        // A 204 no-op stages nothing — suppress the "ready to restart" toast,
-        // whose action would relaunch onto the same version. Only announce a
-        // restart when an update is actually waiting to be applied.
-        if (!staged) return;
-        if (readyToastRef.current !== null) dismissToast(readyToastRef.current);
-        readyToastRef.current = showToast({
-          message: action.install === 'security' ? t('updates.securityReadyToast') : t('updates.readyToast'),
-          actionLabel: t('updates.restartAction'),
-          onAction: () => void restart(),
-          // A staged security fix must stay visible until the user deals
-          // with it; a routine update can auto-dismiss (it applies on the
-          // next natural restart anyway).
-          durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
-        });
-      }
-    };
-
     if (updates.backgroundChecks === false) return;
-    let replayed = false; // the last result of an earlier mount, already acted on
-    const unsubscribe = subscribeUpdateCheckResults((result) => {
-      if (!replayed || ownRef.current || result.status === 'error') return;
-      // An upgrade checks for itself, and must not be put behind a download that nobody
-      // chose. With checks off, nothing is downloaded without being asked for.
-      if (isUpgrading(majorUpgrade()) || readUpdatePreferences().cadence === 'never') return;
-      void act(result);
-    });
-    replayed = true;
     // The reminder needs no check, so it comes also when one fails or none is due.
     const run = () => void tick().finally(() => remindRef.current());
     run();
     const interval = setInterval(run, SCHEDULER_TICK_MS);
-    return () => {
-      unsubscribe();
-      clearInterval(interval);
-    };
+    return () => clearInterval(interval);
   }, [updates]);
 
   // The notice follows an upgrade to its end, wherever it was started. It closes with

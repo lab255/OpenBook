@@ -192,35 +192,31 @@ describe('UpdateScheduler host', () => {
   });
 
   describe('a check from the open tab', () => {
-    const HALF_DUE = 6.5 * 24 * 60 * 60 * 1000;
-    const open = async (result: UpdateCheckResult, prefs: Record<string, string>) => {
-      const last = String(Date.now() - HALF_DUE);
-      for (const [key, value] of Object.entries({cadence: 'weekly', lastCheckAt: last, ...prefs})) {
-        localStorage.setItem(UPDATE_PREFERENCE_KEYS[key as 'cadence'], value);
-      }
-      // `never` has to be pressed; otherwise the tab looks as it opens.
-      vi.spyOn(Math, 'random').mockReturnValue(0.5);
-      const platform = makePlatform(result);
-      mount(platform, <><UpdateScheduler /><UpdatesSettings /></>);
-      await flush();
-      if (prefs.cadence === 'never') {
+    // On Windows an install ends the app, so only the person or the timer may start one.
+    it('installs nothing and does not put off a security fix that is due soon', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5); // due after exactly a week
+      const last = String(Date.now() - 6.5 * 24 * 60 * 60 * 1000);
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.cadence, 'weekly');
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.lastCheckAt, last);
+      const platform = makePlatform(SECURITY_UPDATE);
+      const quit = vi.fn();
+      platform.install.mockImplementation(() => { quit(); return new Promise(() => {}); });
+      try {
+        mount(platform, <><UpdateScheduler /><UpdatesSettings /></>);
+        await flush();
+        expect(platform.check).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByTestId('check-for-updates'));
         await flush();
+        expect(platform.check).toHaveBeenCalledTimes(2);
+        await act(async () => { await vi.advanceTimersByTimeAsync(11.5 * 60 * 60 * 1000); });
+        expect(quit).not.toHaveBeenCalled();
+        expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).toBe(last);
+        await act(async () => { await vi.advanceTimersByTimeAsync(60 * 60 * 1000); });
+        expect(quit).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.restoreAllMocks();
       }
-      expect(platform.check).toHaveBeenCalledTimes(1);
-      return {platform, moved: localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt) !== last};
-    };
-    afterEach(() => vi.restoreAllMocks());
-
-    it.each<[string, UpdateCheckResult, Record<string, string>, number, boolean]>([
-      ['installs a waiting security fix at once', SECURITY_UPDATE, {securityOnly: 'true'}, 1, true],
-      ['downloads no other update with security only', PLAIN_UPDATE, {securityOnly: 'true'}, 0, true],
-      ['downloads nothing with automatic checks off', SECURITY_UPDATE, {cadence: 'never'}, 0, false],
-      ['leaves the timer alone when it fails', {status: 'error', error: 'offline'}, {}, 0, false],
-    ])('%s', async (_, result, prefs, installs, timerMoves) => {
-      const {platform, moved} = await open(result, prefs);
-      expect(platform.install).toHaveBeenCalledTimes(installs);
-      expect(moved).toBe(timerMoves);
     });
 
     it('is not repeated each time the tab opens after a failure', async () => {
