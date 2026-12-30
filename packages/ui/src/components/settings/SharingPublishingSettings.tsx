@@ -162,7 +162,7 @@ export function ForwardingSection() {
         <p className="text-xs text-muted-foreground">{t(isMacPlatform ? 'forwarding.visitorsHere.mac' : 'forwarding.visitorsHere.computer')}</p>
       )}
       {enabled && keepAwake && (
-        <SettingsToggle label={t('forwarding.awake')} hint={t('forwarding.awakeHint')} checked={awake} onCheckedChange={writeKeepAwake} />
+        <SettingsToggle plain label={t('forwarding.awake')} hint={t('forwarding.awakeHint')} checked={awake} onCheckedChange={writeKeepAwake} />
       )}
       {error && (
         <div className={enabled && errorClass === 'ipc' ? STATUS_INK_CLASS.warn : 'text-destructive'}>

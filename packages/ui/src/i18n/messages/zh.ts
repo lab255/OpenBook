@@ -2924,8 +2924,8 @@ export const zh: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
-      awake: '接通电源时保持这台 Mac 唤醒',
-      awakeHint: '网址会保持可访问，屏幕仍可关闭。使用电池或合上盖子时，Mac 会照常睡眠。',
+      awake: '接通电源时防止这台 Mac 进入睡眠',
+      awakeHint: '这样即使屏幕关闭，网址也能继续使用。使用电池或合上盖子时，这台 Mac 会照常进入睡眠。',
       waitsForAccount: '网址正在等待 {account}。以 {account} 登录即可重新开启。',
       waitsForOwner: '网址已关闭。此资料库属于一个未{here}登录的账户。以该账户登录即可重新开启网址。',
       waitsHere: {mac: '在这台 Mac 上', computer: '在这台电脑上'},

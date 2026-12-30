@@ -235,7 +235,7 @@ describe('Keep this Mac awake', () => {
   it('is off at first, stays as it was left, and says what it doesn’t cover', () => {
     const toggle = show(true, async () => undefined)!;
     expect(toggle.dataset.checked).toBe('false');
-    expect(toggle.title).toContain('On battery or with the lid closed, your Mac sleeps as usual.');
+    expect(toggle.title).toContain('On battery or with the lid closed, this Mac sleeps as usual.');
     fireEvent.click(toggle);
     expect(toggle.dataset.checked).toBe('true');
     cleanup();

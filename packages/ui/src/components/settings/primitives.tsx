@@ -151,17 +151,22 @@ export function SettingsToggle({
   checked,
   onCheckedChange,
   disabled,
+  plain,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** Without the card, for a choice that depends on the switch above it. Its own switch
+   *  still lines up with that one. */
+  plain?: boolean;
 }) {
   return (
     <label
       className={cn(
-        'flex items-center justify-between gap-6 rounded-md border border-border px-3.5 py-3',
+        'flex items-center justify-between gap-6',
+        plain ? 'py-1 pr-3.75' : 'rounded-md border border-border px-3.5 py-3',
         disabled && 'opacity-60',
       )}
     >

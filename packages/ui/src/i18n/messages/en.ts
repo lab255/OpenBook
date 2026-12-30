@@ -3106,7 +3106,7 @@ export const en = {
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {awake: string; awakeHint: string; waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
       awake: 'Keep this Mac awake while plugged in',
-      awakeHint: 'Keeps your web address working, and the screen can still turn off. On battery or with the lid closed, your Mac sleeps as usual.',
+      awakeHint: 'So your web address keeps working, even while the screen is off. On battery or with the lid closed, this Mac sleeps as usual.',
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
       waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
       waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
