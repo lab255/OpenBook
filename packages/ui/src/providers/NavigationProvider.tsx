@@ -1,25 +1,26 @@
 import {conflictedPageIds, keptPageIds, hasPageLeaveGuard, confirmPageLeave, useCoveredPages, useHeldPages} from '@/lib/pageDocActions';
-import {trashAfterSaving} from '@/lib/pageSaveStatus';
+import {registerPageSaver, setPageSaveStatus, trashAfterSaving} from '@/lib/pageSaveStatus';
 import React, {
   createContext,
   PropsWithChildren,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type DataClient, type PageMeta} from '@book.dev/sdk';
+import {defaultDatabaseSchema, emptyPageSnapshot, getServerUrlOverride, isNetworkViewOnly, setServerUrlOverride, type DataClient, type PageMeta} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {isOwnLibrary} from '@/lib/networkAudience';
-import {isSigningIn, isSignInMissing, onArrival, present, signInSettles, watchPerson} from '@/lib/person';
+import {isSigningIn, isSignInMissing, lastPerson, onArrival, present, signInSettles, watchPerson} from '@/lib/person';
 import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
 import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
-import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
+import {DEFAULT_PAGE_ICON, hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
-import {forTitle} from '@/lib/newPage';
+import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type StoreNewPage} from '@/lib/newPage';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
@@ -29,7 +30,7 @@ import {pagePathLabel} from '@/lib/pagePath';
 import {removeFavorite} from '@/lib/favorites';
 import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
-import {showToast} from '@/components/ui/toast';
+import {dismissToast, showToast} from '@/components/ui/toast';
 import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
@@ -150,6 +151,8 @@ export interface NavigationContextValue {
    * Returns the new page's id.
    */
   createSubpage: (parentId: string, kind?: 'page' | 'database') => Promise<string>;
+  /** Create a child page nested under `parentId` and open it, in the focused pane unless told. */
+  openSubpage: (parentId: string, kind: 'page' | 'database', pane?: PaneId) => Promise<string>;
   /** Duplicate a page (its content, name, and icon) as a sibling, then open it. */
   duplicatePage: (id: string) => Promise<void>;
   /** Delete a page; closes its panes and falls back if nothing remains open. */
@@ -355,6 +358,19 @@ export const clearLastPage = (): void => {
   }
 };
 
+/** What a new page needs of the window for as long as its library is open in it. */
+interface Here {
+  library: string | null;
+  client: DataClient;
+  reload(): Promise<unknown>;
+  setWin(change: (w: WindowState | null) => WindowState | null): void;
+  setPages(change: (pages: PageMeta[]) => PageMeta[]): void;
+  /** Shows the new page that somebody asked for, as soon as there is a window for it. */
+  goToWaiting(): void;
+}
+let inWindow: Here | null = null;
+let waiting: string | null = null;
+
 export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({children}) => {
   const client = useData();
   const platform = usePlatformCapabilities();
@@ -430,7 +446,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   useEffect(() => {
     if (!win || win === standIn.current) return;
     const split = W.activeTab(win).split;
-    const ephemeral = split === CONFIG_PANE_ID || split === AGENT_PANE_ID || isCovered(split);
+    const ephemeral = split === CONFIG_PANE_ID || split === AGENT_PANE_ID || isCovered(split) || isNewPage(split);
     const covered = isCovered(W.primaryPage(win));
     const primary = covered ? HOME_PAGE_ID : W.primaryPage(win);
     // A page-targeting pane records its target — but only when it differs from
@@ -445,8 +461,16 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     // pushes a new entry so Back returns here; every other change (pane/view/
     // anchor, or a Back/Forward the popstate handler already applied) replaces
     // in place. `browserIndexRef` tracks what the browser currently reflects.
-    const index = W.activeTab(win).index;
+    // A new page that was just left is about to go from the history. What follows takes its place.
+    const {history, index: position} = W.activeTab(win);
+    const index = position - history.slice(0, position).filter(isNewPage).length;
     const push = webHistory && browserIndexRef.current !== null && index > browserIndexRef.current;
+    if (isNewPage(primary)) {
+      // A step of its own, but no address before the library has it.
+      if (webHistory) window.history[push ? 'pushState' : 'replaceState']({obIndex: index} satisfies HistoryEntryState, '');
+      if (webHistory) browserIndexRef.current = index;
+      return;
+    }
     writeUrl(
       primary,
       ephemeral ? null : split,
@@ -597,6 +621,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (id === AGENT_PANE_ID) return bareT('pane.agent');
       if (id === HISTORY_PANE_ID) return bareT('pane.history');
       if (isCovered(id)) return bareT('unsaved.changes');
+      if (isNewPage(id)) return newPage(id)?.title.trim() || bareT('common.untitled');
       const meta = pages.find((p) => p.id === id);
       if (meta) return meta.name && meta.name.trim().length > 0 ? meta.name : bareT('common.untitled');
       return titleHints[id] ?? bareT('common.untitled');
@@ -604,31 +629,178 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     [pages, titleHints, isCovered],
   );
 
-  const createPage = useMemo(
-    () => sayRefusal(async (name: string | null = null, parentId: string | null = null): Promise<string> => {
-      const page = await forTitle(async () => {
-        const made = await client.savePage({name, data: emptyPageSnapshot(), parentId});
-        await reload();
-        return made;
-      });
-      selectPage(page.id);
-      return page.id;
-    }),
-    [client, reload, selectPage],
-  );
+  const [library] = useState(getServerUrlOverride);
+  const goToWaiting = useCallback(() => {
+    const id = waiting;
+    if (!id || !winRef.current || newPage(id)?.library !== library) return;
+    waiting = null;
+    update((w) => W.navigatePane(w, 'primary', id));
+  }, [library, update]);
+  const here = useMemo<Here>(() => ({library, client, reload, setWin, setPages, goToWaiting}), [library, client, reload, goToWaiting]);
+  useLayoutEffect(() => {
+    inWindow = here;
+    return () => { if (inWindow === here) inWindow = null; };
+  }, [here]);
+  useEffect(goToWaiting, [win, goToWaiting]);
 
-  const createDatabasePage = useMemo(
-    () => sayRefusal(async (parentId: string | null = null): Promise<string> => {
-      const page = await forTitle(async () => {
-        const made = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
-        await client.createDatabase({pageId: made.id, name: null, schema: defaultDatabaseSchema()});
-        await reload();
-        return made;
+  /** Opens a new page at once, where `go` says, and makes it meanwhile. Resolves to its id in the
+   *  library. If that fails, the page stays open with what was typed, and can try again: it says so
+   *  itself, so nobody has to wait for the answer. */
+  const openNewPage = useMemo(() => {
+    const open = sayRefusal((go: (w: WindowState, id: string) => WindowState, {name = null, parentId = null, database = false}: {name?: string | null; parentId?: string | null; database?: boolean} = {}): Promise<string> => new Promise((resolve, reject) => {
+      const before = winRef.current && W.activeTab(winRef.current).split;
+      // The window can show another library by the time something happens here.
+      const at = (): Here | null => inWindow?.library === library ? inWindow : null;
+      const data = (): DataClient => at()?.client ?? client;
+      let made: string | undefined;
+      let tried = false;
+      let work: Promise<void> = Promise.resolve();
+      let left = false;
+      let storeText: StoreNewPage = async () => {}; // never on screen, so nothing was typed
+
+      const close = (): void => {
+        at()?.setWin((w) => w && (before && W.activeTab(w).split === id ? W.replacePage(w, id, before) : W.reconcile(w, (one) => one !== id, HOME_PAGE_ID)));
+        drop();
+      };
+      // As long as there is something in it, also after it was left.
+      const protect = (event: BeforeUnloadEvent): void => {
+        const now = newPage(id);
+        if (!now || !hasContent(now)) return;
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      let message: number | undefined;
+      const unsay = (): void => { if (message !== undefined) dismissToast(message); };
+      const drop = (): void => {
+        unsay();
+        window.removeEventListener('beforeunload', protect);
+        unregister();
+        setPageSaveStatus(id, null);
+        dropNewPage(id);
+      };
+      /** The lists have the page without what was typed as its title, until that is stored. */
+      let listed = name ?? '';
+      const showTitle = (): void => {
+        const typed = newPage(id)?.title.trim();
+        if (!typed) return;
+        const before = [name ?? '', listed]; // or somebody else named it
+        listed = typed;
+        at()?.setPages((list) => list.map((page) => page.id === made && before.includes(page.name ?? '') ? {...page, name: typed} : page));
+      };
+      const arrive = (): void => {
+        showTitle();
+        at()?.setWin((w) => w && W.replacePage(w, id, made!));
+        drop();
+      };
+      const fail = (error: unknown): void => {
+        const now = newPage(id);
+        if (!now) return;
+        if (!hasContent(now) && (isRefused(error) || !isShown(id))) return close();
+        changeNewPage(id, {state: 'failed'});
+        setPageSaveStatus(id, 'save failed');
+        if (!isShown(id)) sayUnsaved();
+      };
+      const sayUnsaved = (): void => {
+        unsay();
+        const show = (): void => {
+          waiting = id;
+          if (at()) at()!.goToWaiting();
+          else setServerUrlOverride(library);
+        };
+        message = showToast({message: bareT('unsaved.newPage'), actionLabel: bareT('unsaved.showNewPage'), onAction: show, durationMs: Infinity, keep: true});
+      };
+      /** It stays with who typed it. Who signs in after typing goes on with it. */
+      const mine = (): void => {
+        const by = newPage(id)?.by ?? null;
+        if (by !== null && by !== lastPerson()) throw new Error('Somebody else is here now');
+        if (by === null) changeNewPage(id, {by: lastPerson()});
+      };
+      const store = async (): Promise<void> => {
+        const now = newPage(id);
+        if (now?.state !== 'open' || isShown(id)) return;
+        changeNewPage(id, {state: 'storing'});
+        try {
+          mine();
+          await storeText(data(), now);
+          if (now.icon !== DEFAULT_PAGE_ICON) writePageIcon(made!, now.icon);
+          arrive();
+        } catch (error) { fail(error); }
+      };
+      /** The answer can be faster than the screen, and look as if they had left already. */
+      const onScreen = async (): Promise<void> => {
+        for (let i = 0; i < 100 && !left && !isShown(id); i++) await new Promise((done) => setTimeout(done, 10));
+      };
+      const make = async (): Promise<void> => {
+        const again = tried;
+        tried = true;
+        unsay();
+        changeNewPage(id, {state: 'making'});
+        setPageSaveStatus(id, 'saving');
+        try {
+          mine();
+          // With the same key, trying again finds the page if only the answer was lost.
+          made ??= (await data().savePage({name, data: emptyPageSnapshot(), parentId, idempotencyKey: id})).id;
+          if (database && !(again && (await data().getPage(made))?.hostedDatabaseId)) await data().createDatabase({pageId: made, name: null, schema: defaultDatabaseSchema()});
+          await at()?.reload().catch(() => undefined); // the list comes by itself, too
+          showTitle();
+        } catch (error) {
+          await onScreen();
+          fail(error);
+          return reject(error);
+        }
+        changeNewPage(id, {pageId: made, state: 'open'});
+        resolve(made);
+        await onScreen();
+        await store();
+      };
+
+      const {id} = addNewPage({
+        name: name ?? '', library, database, arrive, fail, seen: unsay,
+        discard: (trash) => {
+          const given = newPage(id)!;
+          close();
+          // Once, and after what is still on its way, which can make it. If that fails, it stays.
+          void work.then(async () => {
+            const here = at();
+            if (!made || !here) return;
+            await trash(here.client, given, made);
+            await here.reload();
+          }).catch(() => undefined);
+        },
+        make: () => { work = make(); },
+        leave: (put) => {
+          left = true;
+          storeText = put;
+          at()?.setWin((w) => w && W.forgetPage(w, id));
+          const now = newPage(id)!;
+          if (now.state === 'open') work = store();
+          if (now.state !== 'failed') return;
+          if (hasContent(now)) sayUnsaved();
+          else drop();
+        },
       });
-      selectPage(page.id);
-      return page.id;
-    }),
-    [client, reload, selectPage],
+      const unregister = registerPageSaver(id, {
+        flush: () => work,
+        resume: () => { if (newPage(id)?.state === 'failed') work = make(); },
+        leave: () => {},
+        hasUnsavedEdits: () => { const now = newPage(id); return !!now && hasContent(now); },
+      });
+      window.addEventListener('beforeunload', protect);
+      forgetCursor();
+      update((w) => go(w, id), (accepted) => { if (accepted) work = make(); else drop(); });
+    }));
+    return (...args: Parameters<typeof open>): Promise<string> => {
+      const made = open(...args);
+      made.catch(() => undefined);
+      return made;
+    };
+  }, [client, library, update]);
+
+  const createPage = useCallback((name: string | null = null, parentId: string | null = null) => openNewPage(W.navigateFocused, {name, parentId}), [openNewPage]);
+  const createDatabasePage = useCallback((parentId: string | null = null) => openNewPage(W.navigateFocused, {parentId, database: true}), [openNewPage]);
+  const openSubpage = useCallback(
+    (parentId: string, kind: 'page' | 'database', pane?: PaneId) => openNewPage((w, id) => pane ? W.navigatePane(w, pane, id) : W.navigateFocused(w, id), {parentId, database: kind === 'database'}),
+    [openNewPage],
   );
 
   const createSubpage = useMemo(
@@ -645,16 +817,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
 
   const newPageIn = useMemo(
     () => sayRefusal(async (target: NewViewTarget): Promise<void> => {
-      const make = async () => {
-        const made = await client.savePage({name: null, data: emptyPageSnapshot()});
-        await reload();
-        return made;
-      };
-      // Another window takes the cursor by itself.
-      const page = await (target === 'tab' && platform.tabs?.inWindow ? forTitle(make) : make());
+      if (target === 'tab' && platform.tabs?.inWindow) return void openNewPage(W.addTab);
+      const page = await client.savePage({name: null, data: emptyPageSnapshot()});
+      await reload();
       openInNew(page.id, target);
     }),
-    [client, platform, reload, openInNew],
+    [client, platform, reload, openInNew, openNewPage],
   );
 
   const duplicatePage = useMemo(
@@ -862,7 +1030,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       // Duplicate names are allowed (migration 0015) — a "[[" wikilink to a name
       // that already exists still creates a fresh child page when the user picks
       // the explicit Create row, so no dedupe here.
-      const page = await client.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId});
+      const parent = isNewPage(parentId) ? await whenMade(parentId!) : parentId;
+      const page = await client.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId: parent});
       await reload();
       return page.id;
     }),
@@ -1020,8 +1189,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       createPage: createLinkedPage,
       canAdd,
     });
-    return () => setPageLinkBridge(null);
   }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage, canAdd]);
+  // Taken away only at the end, not whenever it changes: a menu can choose in that same update,
+  // and what is chosen would be lost.
+  useEffect(() => () => setPageLinkBridge(null), []);
 
   // Let an interactive block "Expand" its settings into the side pane (reusing
   // the split mechanism rather than a bespoke drawer).
@@ -1101,6 +1272,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     // Home/trash/flow/config are places, not documents — they never enter the recents trail.
     if (
       currentPageId &&
+      !isNewPage(currentPageId) &&
       currentPageId !== HOME_PAGE_ID &&
       currentPageId !== TRASH_PAGE_ID &&
       currentPageId !== FLOW_PANE_ID &&
@@ -1125,8 +1297,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   const value = useMemo<NavigationContextValue>(
     () => ({
       pages,
-      currentPageId: isCovered(currentPageId) ? null : currentPageId,
-      primaryPageId: isCovered(primaryPageId) ? null : primaryPageId,
+      currentPageId: isCovered(currentPageId) || isNewPage(currentPageId) ? null : currentPageId,
+      primaryPageId: isCovered(primaryPageId) || isNewPage(primaryPageId) ? null : primaryPageId,
       loading,
       asVisitor,
       error,
@@ -1167,6 +1339,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       createPage,
       createDatabasePage,
       createSubpage,
+      openSubpage,
       duplicatePage,
       deletePage,
       renamePage,
@@ -1180,7 +1353,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       closeSplit, closePane, openInNew, newPageIn, closePage, pageLabel, setPageHint, viewParam, setActiveViewParam,
       rowAnchor, groupAnchor, blockAnchor, clearRowAnchor, clearGroupAnchor, clearBlockAnchor,
       selectPage, selectPageAtBlock, selectPageInPane, goBack,
-      goForward, canGoBack, canGoForward, createPage, createDatabasePage, createSubpage, duplicatePage, deletePage, renamePage,
+      goForward, canGoBack, canGoForward, createPage, createDatabasePage, createSubpage, openSubpage, duplicatePage, deletePage, renamePage,
       movePage, reload, searchRows,
     ],
   );

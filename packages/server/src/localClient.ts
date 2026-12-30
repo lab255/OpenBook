@@ -77,6 +77,8 @@ import type {
   PluginPackage,
   RowInput,
   RowUpdate,
+  RowLinksInput,
+  RowLinksResult,
   StoredComment,
   StoredDatabase,
   StoredEdit,
@@ -458,6 +460,12 @@ export class LocalDataClient implements DataClient {
     if (!row) throw new Error('row not found');
     await this.broadcastRows(databaseId);
     return row;
+  }
+
+  async linkRows(databaseId: string, rowId: string, links: RowLinksInput): Promise<RowLinksResult> {
+    const {databases, row, linked} = await this.store.linkRows(databaseId, rowId, links, localPrincipal());
+    for (const id of databases) await this.broadcastRows(id);
+    return {row, linked};
   }
 
   async reorderRows(databaseId: string, orderedIds: string[]): Promise<void> {

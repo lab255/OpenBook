@@ -60,6 +60,9 @@ import {
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
+  RowLinksError,
+  type RowLinksInput,
+  type RowLinksResult,
   PROPOSAL_MAX_BYTES,
   asksForNewDatabase,
   type AcceptedProposal,
@@ -3322,6 +3325,27 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return durableWriteResponse(c, response);
   });
 
+  // Both ends of a two-way link, or neither. The store asks for the rights to every row that
+  // changes, in the transaction that changes them; what is asked here is the same for the row
+  // itself, so that it is refused like any other edit of it.
+  app.post(`${API.databases}/:id/rows/:rowId/links`, async (c) => {
+    const [id, rowId] = [c.req.param('id'), c.req.param('rowId')];
+    await requireAccess(c, store, 'write', rowId);
+    rejectManaged(id);
+    await requireAgentDirectWrite(c, rowId);
+    const input = await c.req.json<RowLinksInput>().catch(() => null);
+    const by = c.get('principal');
+    try {
+      const {row, linked, databases, changed} = await store.linkRows(id, rowId, input, by);
+      for (const databaseId of databases) await broadcastRows(databaseId);
+      for (const pageId of changed) logEdit(c, pageId, 'row.update');
+      return c.json({row, linked} satisfies RowLinksResult);
+    } catch (error) {
+      if (!(error instanceof RowLinksError)) throw error;
+      return c.json({error: error.message, code: error.code, ...(error.rows === undefined ? {} : {rows: error.rows})}, error.status);
+    }
+  });
+
   // ── Ledger: server-enforced double-entry accounting (LGR-3) ─────────────────
   // Thin route skins over `store.ledger` (the LedgerStore — the ONLY writer of
   // ledger rows; the store layer itself rejects every other write path, so
@@ -3734,7 +3758,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
     const pageId = c.req.param('id')!;
     await requireAccess(c, store, 'write', pageId);
-    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app);
+    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app, c.req.header('host') ?? new URL(c.req.url).host);
     logEdit(c, pageId, 'proposal.create');
     return receipt;
   };

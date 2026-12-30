@@ -124,11 +124,26 @@ export const UNSAVED_NAME = {
   table: '@container',
   name: 'min-w-0 truncate text-sm',
   beside: 'flex shrink-0 items-center gap-1 pointer-coarse:gap-3.5 pointer-coarse:pl-2 @min-[30rem]:hidden',
-  retryIcon: 'ob-hit text-destructive hover:text-destructive',
+  retryIcon: 'ob-hit text-destructive hover:text-destructive aria-disabled:opacity-50',
   rest: 'ob-fixed-controls sticky left-[calc(220px+0.5rem)] flex w-fit items-center gap-2 whitespace-nowrap',
   mark: 'text-xs text-destructive',
   after: 'flex items-center gap-1 pointer-coarse:gap-3 @max-[30rem]:hidden',
-  retry: 'relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
+  trying: 'animate-spin motion-reduce:animate-none',
+  inPlace: 'absolute',
+  replaced: 'opacity-0',
+  /** In a row that exists, the other columns have values, so all of it is in the Name column. */
+  cell: '@container',
+  tools: 'flex shrink-0 items-center gap-1 pl-1 print:hidden pointer-coarse:gap-3.5 pointer-coarse:pl-2',
+  /** With no button beside it, something red has to be in sight. */
+  markIcon: 'size-3.5 shrink-0 text-destructive',
+  markIfNone: 'size-3.5 shrink-0 text-destructive @min-[18rem]:hidden',
+  markIfRoom: 'whitespace-nowrap text-xs text-destructive @max-[18rem]:sr-only',
+  foot: 'ob-fixed-controls sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] items-center gap-2 py-0.5',
+  /** A long text has the button under it in a narrow table, with an outline, as nothing beside it
+   *  says that it can be pressed. The outline is taken off the 36px for a finger, so they are given back. */
+  footLong: '@max-[30rem]:flex-col @max-[30rem]:items-start @max-[30rem]:gap-1.5 @max-[30rem]:py-1.5 @max-[30rem]:[&>button]:border @max-[30rem]:[&>button]:border-input @max-[30rem]:pointer-coarse:[&>button]:before:-inset-y-[5px]',
+  footText: 'min-w-0 text-xs text-destructive',
+  action: 'relative shrink-0 aria-disabled:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
 };
 
 /** The page's own text, above its database. While that is one line of text, it sits close

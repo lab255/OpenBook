@@ -54,6 +54,8 @@ import type {
   RowInput,
   StoredComment,
   StoredDatabase,
+  RowLinksInput,
+  RowLinksResult,
   StoredEdit,
   StoredPage,
   StoredSuggestion,
@@ -66,7 +68,7 @@ import type {
 import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID, type PageMoveAccess, type PageSharing, asksForNewDatabase, snapshotBlocks} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
-import {canonicalId, suggestedRow, suggestionFit, WEB_PAGE_LIMITS} from '@book.dev/sdk';
+import {canonicalId, ROW_LINKS_MAX, RowLinksError, suggestedRow, suggestionFit, WEB_PAGE_LIMITS} from '@book.dev/sdk';
 import {askerOf, assistantFor, emailKeyFor, emailKeyOf, isVisitor, namedAs, reviewAuthor, type Account, type Asker} from './authorship';
 import {authoredSubject} from './agentWriteGate';
 import {AbleOidcError} from './ableOidcError';
@@ -647,9 +649,36 @@ const AGENT_ORDER_UNREADABLE =
   'Cannot reorder pages this token cannot read; omit orderedIds to move the page without reordering its siblings';
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
+
+type ReadRowLinks = Required<RowLinksInput>;
+interface LinkEnd {
+  databaseId: string;
+  /** Null where that property is gone: then nothing changes at the other end. */
+  propertyId: string | null;
+}
+interface LinkedRows extends RowLinksResult {
+  /** The rows that changed, and the databases they are in. */
+  changed: string[];
+  databases: string[];
+}
+
+const linkedIds = ({add, remove}: Omit<ReadRowLinks, 'propertyId'>): string[] => [...add, ...remove].filter((id) => UUID_SHAPE.test(id));
+
+/** Ids that can't be one name no row, which is the answer to a row that isn't there. */
+function readRowLinks(input: unknown): ReadRowLinks {
+  const {propertyId, add = [], remove = []} = (input ?? {}) as Partial<RowLinksInput>;
+  if (typeof propertyId !== 'string' || !isStringArray(add) || !isStringArray(remove)) {
+    throw new HTTPException(400, {message: 'propertyId must be a property id, and add and remove arrays of row ids'});
+  }
+  if (add.length + remove.length > ROW_LINKS_MAX) throw new HTTPException(400, {message: `at most ${ROW_LINKS_MAX} rows can be linked at once`});
+  const [more, less] = [add, remove].map((ids) => [...new Set(ids.map(plainId))]);
+  if (more.some((id) => less.includes(id))) throw new HTTPException(400, {message: 'a row can be added or removed, not both'});
+  if (more.some((id) => !UUID_SHAPE.test(id))) throw new RowLinksError(404, 'row-not-found', 'a row to link to was not found');
+  return {propertyId, add: more, remove: less};
+}
+
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
-/** Each statement sees everything committed before it. */
 /** Throws when whoever asked for a change may no longer make it. It gets the store within the
  *  change's own transaction, when that has waited for all it waits for. */
 export type StillAllowed = (store: PageStore) => Promise<void>;
@@ -659,7 +688,13 @@ export function requireDecision(need: 'read' | 'write', {decision, exists}: {dec
   if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
   if (need === 'write' && !decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
 }
+/** Each statement sees everything committed before it. */
 const SEES_COMMITTED = {isolationLevel: 'read committed'} as const;
+/** A page got another place while its move waited for the page itself. Moves take their turn
+ *  before that, so this one starts again, as after a deadlock. */
+class MovedMeanwhileError extends Error {
+  readonly code = '40P01';
+}
 /** How many databases in databases are followed to find who decides about a row. */
 const MAX_HOST_DEPTH = 32;
 interface AgentMovePlanRow {id: string; next_position: number; written: boolean; crosses: boolean}
@@ -2819,8 +2854,10 @@ export class PageStore {
       captureMode = 'force';
     }
     if (prior.length === 0) {
-      if (input.copyOf || (input.ownAccess && input.parentId)) await lockAccessTree(tx);
-      if (input.copyOf && author && !(await new PageStore(tx).decideCreateAccess(author)).canWrite) throw new HTTPException(403, {message: NO_CREATE});
+      if (input.copyOf || (input.ownAccess && input.parentId)) {
+        await lockAccessTree(tx);
+        await this.requireStillCreateTx(tx, author);
+      }
       if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     }
     const start = prior.length === 0
@@ -3165,6 +3202,7 @@ export class PageStore {
       // this move also writes or passes, the row locks order the two.
       // The plan kept from the last `select` call is read after the row locks.
       let plan: AgentMovePlanRow[] = [];
+      let turn = false;
       return this.withAgentEditLocks(async (tx) => {
         plan = await tx.query<AgentMovePlanRow>(AGENT_MOVE_PLAN, [id, parentId, orderedIds]);
         const pages = [id, ...plan.filter(row => row.written || row.crosses).map(row => row.id)];
@@ -3191,6 +3229,7 @@ export class PageStore {
           if ((row.written || row.crosses) && !await readable(row.id)) throw unreadable;
         }
         await store.requireAgentEditSet(store.db, policy);
+        if (!turn && await store.getsOtherParentTx(store.db, id, parentId)) throw new MovedMeanwhileError();
         // The human path owns the ledger, existence and cycle rules and the parent
         // write. Positions are then written only where the locked plan says they
         // change (the same no-op skip as the human path).
@@ -3207,7 +3246,8 @@ export class PageStore {
         }
         return store.getPage(id);
       }, parentId === null, async (tx) => {
-        if (await this.lockMoveAccessTx(tx, id, parentId && plainId(parentId))) await this.requireStillWriteTx(tx, id, author);
+        turn = await this.lockMoveAccessTx(tx, id, parentId);
+        await this.requireStillWriteTx(tx, id, author);
       });
     }
     [id, parentId] = [plainId(id), parentId && plainId(parentId)];
@@ -3278,17 +3318,23 @@ export class PageStore {
     return ok ? this.getPage(id) : null;
   }
 
-  /** True when the page would get another parent. Moves that can change who reads a page take turns. */
-  private async lockMoveAccessTx(tx: Db, id: string, parentId: string | null, locked = false): Promise<boolean> {
+  private async getsOtherParentTx(tx: Db, id: string, parentId: string | null): Promise<boolean> {
     const [now] = await tx.query<{parent_id: string | null}>('SELECT parent_id FROM pages WHERE id = $1', [id]);
-    if (!now || now.parent_id === parentId) return false;
-    if (!locked) await lockAccessTree(tx);
+    return !!now && now.parent_id !== (parentId && plainId(parentId));
+  }
+
+  /** Moves that can change who reads a page take turns: those that give it another parent.
+   *  True when this is one, and it is its turn. */
+  private async lockMoveAccessTx(tx: Db, id: string, parentId: string | null): Promise<boolean> {
+    if (!await this.getsOtherParentTx(tx, id, parentId)) return false;
+    await lockAccessTree(tx);
     return true;
   }
 
   /** What the move does to who can read, or null when it can't change that. */
   private async planMoveAccessTx(tx: Db, id: string, parentId: string | null, turn: boolean, author?: Principal, confirm?: string): Promise<MoveAccess | null> {
-    if (!await this.lockMoveAccessTx(tx, id, parentId, turn)) return null; // read again: the page is locked now
+    if (!await this.getsOtherParentTx(tx, id, parentId)) return null; // read again: the page is locked now
+    if (!turn) throw new MovedMeanwhileError();
     await this.requireStillWriteTx(tx, id, author);
     const library = await this.libraryVisibility(tx);
     // Most moves are between places that share nothing with the pages under them.
@@ -4451,9 +4497,12 @@ export class PageStore {
     author?: Principal,
     writtenBy = verifiedSubject(author),
   ): Promise<StoredPage> {
-    if (input.copyOf || input.restrictIfPublic) await lockAccessTree(tx);
-    const copiedTo = input.copyOf && author ? await this.hostPageTx(tx, databaseId) : null;
-    if (copiedTo) await this.requireStillWriteTx(tx, copiedTo, author);
+    // Neither is set for the answers to a form, which come from people who can't write here.
+    if (input.copyOf || input.restrictIfPublic) {
+      await lockAccessTree(tx);
+      const host = author ? await this.hostPageTx(tx, databaseId) : null;
+      if (host) await this.requireStillWriteTx(tx, host, author);
+    }
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
@@ -4653,6 +4702,119 @@ export class PageStore {
     });
   }
 
+  /**
+   * Link a row to others by a two-way property, and unlink it: at both ends, or at neither. Who
+   * asks has to be able to change the row, and every row whose other end changes. A row that
+   * they can't open is one that isn't there: it can't be linked to, and unlinking it leaves it
+   * alone. Asked twice, the second time changes nothing.
+   */
+  async linkRows(databaseId: string, rowId: string, input: unknown, by: Principal): Promise<LinkedRows> {
+    const links = readRowLinks(input);
+    const id = plainId(rowId);
+    const turn = async (tx: Db) => {
+      await lockAccessTree(tx);
+      await this.asOfNowTx(tx, by);
+    };
+    if (by.verifiedVia !== 'pat') {
+      return this.pageWriteTx(async (tx) => {
+        await turn(tx);
+        return this.linkRowsTx(tx, databaseId, id, links, by);
+      });
+    }
+    return this.withAgentEditLocks(async (tx) => {
+      const {database, end} = await this.linkEndsTx(tx, databaseId, links.propertyId);
+      const ids = linkedIds(links);
+      const others = database && end ? await tx.query<{id: string}>(
+        'SELECT id FROM pages WHERE id = ANY($1::uuid[]) AND database_id = $2 AND deleted_at IS NULL', [ids, end.databaseId]) : [];
+      const pages = [id, ...others.map((row) => row.id)];
+      return {pages, databases: database ? [...new Set([database.id, ...(end ? [end.databaseId] : [])])] : [], policy: pages};
+    }, (store) => store.linkRowsTx(store.db, databaseId, id, links, by), false, turn);
+  }
+
+  /** The database, its two-way property, and where the other end of that is. */
+  private async linkEndsTx(tx: Db, databaseId: string, propertyId: string): Promise<{database: StoredDatabase | null; end: LinkEnd | null}> {
+    const q = new PageStore(tx);
+    const database = await q.getDatabase(databaseId);
+    const property = database?.schema.properties.find(({id}) => id === propertyId);
+    if (property?.type === 'dependency' && property.syncedPropertyId) {
+      const back = database!.schema.properties.find(({id, type}) => id === property.syncedPropertyId && type === 'dependency');
+      return {database, end: {databaseId: database!.id, propertyId: back?.id ?? null}};
+    }
+    if (property?.type !== 'relation' || !property.reversePropertyId || !property.relationDatabaseId) return {database, end: null};
+    const other = UUID_SHAPE.test(property.relationDatabaseId) ? await q.getDatabase(property.relationDatabaseId) : null;
+    const back = other?.schema.properties.find(({id, type, relationDatabaseId}) => id === property.reversePropertyId && type === 'relation' && relationDatabaseId === database!.id);
+    return {database, end: {databaseId: plainId(property.relationDatabaseId), propertyId: back?.id ?? null}};
+  }
+
+  /** Under {@link lockAccessTree} and {@link asOfNowTx}, so nobody's access changes meanwhile,
+   *  and links take turns. */
+  private async linkRowsTx(tx: Db, databaseId: string, rowId: string, {propertyId, add, remove}: ReadRowLinks, by: Principal): Promise<LinkedRows> {
+    await this.assertDatabaseHostLiveTx(tx, databaseId);
+    const {database, end} = await this.linkEndsTx(tx, databaseId, propertyId);
+    // A database in the trash has no rows to link to, like one that isn't there.
+    const there = !!end && UUID_SHAPE.test(end.databaseId) && await this.assertDatabaseHostLiveTx(tx, end.databaseId).then(() => true, (error: unknown) => {
+      if (error instanceof PageTrashedError) return false;
+      throw error;
+    });
+    // One order for everybody, and only then what they hold and who may change them.
+    const rows = await tx.query<PageRow & {database_id: string}>(
+      `SELECT id, rev, content_epoch, name, data, properties, created_at, updated_at, database_id FROM pages
+       WHERE deleted_at IS NULL AND ((id = $1 AND database_id = $2) OR (id = ANY($3::uuid[]) AND database_id = $4))
+       ORDER BY id FOR UPDATE`, [rowId, databaseId, there ? linkedIds({add, remove}) : [], there ? end.databaseId : databaseId]);
+    const can = await this.accessCheck(tx, by, {nodes: await readAccessNodes(tx, rows.map(({id}) => id))});
+    const own = rows.find(({id, database_id: within}) => id === rowId && within === plainId(databaseId));
+    if (!own || !can(rowId).canRead) throw new HTTPException(404, {message: 'page not found'});
+    if (!can(rowId).canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
+    await this.assertNotManagedTx(tx, databaseId);
+    if (!database || !end) throw new RowLinksError(400, 'not-two-way', 'this property has no other end');
+
+    const open = new Map(rows.filter(({id, database_id: within}) => within === end.databaseId && can(id).canRead).map((row) => [row.id, row]));
+    if (add.some((id) => !open.has(id))) throw new RowLinksError(404, 'row-not-found', 'a row to link to was not found');
+
+    const values = new Map(rows.map(({id, properties}) => [id, {...parseJson<Record<string, unknown>>(properties, {})}]));
+    const changed = new Set<string>();
+    const change = (id: string, property: string, more: string[], less: string[]): void => {
+      const had = values.get(id)![property];
+      // A damaged value keeps the links that are in it.
+      const list = (Array.isArray(had) ? had : [had]).filter((link): link is string => typeof link === 'string' && link !== '');
+      const next = [...list.filter((link) => !less.includes(plainId(link))), ...more.filter((link) => !list.some((other) => plainId(other) === link))];
+      if (next.length === list.length && next.every((link, i) => link === list[i])) return;
+      values.get(id)![property] = next;
+      changed.add(id);
+    };
+    change(rowId, propertyId, add, remove);
+    if (end.propertyId) {
+      for (const id of add) change(id, end.propertyId, [rowId], []);
+      for (const id of remove) if (open.has(id)) change(id, end.propertyId, [], [rowId]);
+    }
+    const others = [...changed].filter((id) => id !== rowId);
+    const refused = others.filter((id) => !can(id).canWrite).length;
+    if (refused) throw new RowLinksError(403, 'rows-refused', 'you do not have write access to every row at the other end', refused);
+    if (others.length) await this.assertNotManagedTx(tx, end.databaseId);
+    if (by.verifiedVia === 'pat') await this.requireAgentEditSet(tx, [rowId, ...others]);
+
+    const saved = new Map<string, DatabaseRow>();
+    for (const {id} of rows) {
+      if (!changed.has(id)) continue;
+      const [row] = await tx.query<PageRow>(
+        `UPDATE pages SET properties = $2::jsonb, updated_at = now() WHERE id = $1
+         RETURNING id, rev, content_epoch, name, data, properties, created_at, updated_at`, [id, JSON.stringify(values.get(id))]);
+      saved.set(id, rowFromPage(row));
+    }
+    return {
+      row: saved.get(rowId) ?? rowFromPage(own), linked: others.map((id) => saved.get(id)!), changed: [...saved.keys()],
+      databases: [...new Set(rows.filter(({id}) => changed.has(id)).map(({database_id: within}) => within))],
+    };
+  }
+
+  private async assertNotManagedTx(tx: Db, databaseId: string): Promise<void> {
+    const q = new PageStore(tx);
+    await q.assertNotLedgerDatabase(databaseId);
+    if (await q.isManagedDatabase(databaseId)) {
+      throw new HTTPException(403, {message: 'this database is server-managed and cannot be edited via the API'});
+    }
+  }
+
   // ── Plugins (installed extensions) ───────────────────────────────────────────
 
   async listPlugins(): Promise<StoredPlugin[]> {
@@ -4732,6 +4894,7 @@ export class PageStore {
       database: (tx, pageId) => new PageStore(tx).getDatabaseByPage(pageId),
       managed: (tx, databaseId) => new PageStore(tx).isManagedDatabase(databaseId),
       plugins: async (tx) => new Set((await new PageStore(tx).listPlugins()).map(({manifest}) => manifest.id)),
+      address: async (tx) => (await new PageStore(tx).getInstanceConfig()).audience,
       place: (tx, up, row) => this.proposedPlace(tx, up, row),
       openable: async (tx, who, ids) => {
         const nodes = await readAccessNodes(tx, ids);
@@ -6452,9 +6615,24 @@ export class PageStore {
    */
   private async requireStillWriteTx(tx: Db, pageId: string, by?: Principal): Promise<void> {
     if (!by) return;
+    const store = await this.asOfNowTx(tx, by);
+    requireDecision('write', await store.decidePageAccess(by, pageId));
+  }
+
+  /** The same for somebody who adds a page to the library. */
+  private async requireStillCreateTx(tx: Db, by?: Principal): Promise<void> {
+    if (!by) return;
+    const store = await this.asOfNowTx(tx, by);
+    if (!(await store.decideCreateAccess(by)).canWrite) throw new HTTPException(403, {message: NO_CREATE});
+  }
+
+  /** Holds still what decides about somebody, and refuses an agent whose token has ended. */
+  private async asOfNowTx(tx: Db, by: Principal): Promise<PageStore> {
+    const store = new PageStore(tx);
     await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
     await tx.query('SELECT 1 FROM members WHERE subject = $1 ORDER BY id FOR SHARE', [by.subject]);
-    requireDecision('write', await new PageStore(tx).decidePageAccess(by, pageId));
+    if (by.verifiedVia === 'pat' && by.assertion?.kid) await store.requireAgentToken(by.assertion.kid);
+    return store;
   }
 
   /** Change how a page is shared, and refuse if that includes or opens a page under it that
@@ -7372,14 +7550,17 @@ export class PageStore {
 
   /** Under {@link withAgentEditLocks}: the token still lives and may still change the page. */
   private async assertAgentMayWrite({tokenId, principal}: {tokenId: string; principal: Principal}, pageId: string): Promise<void> {
+    await this.requireAgentToken(tokenId);
+    requireDecision('write', await this.decidePageAccess(principal, pageId));
+  }
+
+  /** Within a transaction: the token still lives, may change things, and stays so until the end. */
+  private async requireAgentToken(tokenId: string): Promise<void> {
     const live = await this.db.query(
       `SELECT 1 FROM agent_tokens WHERE id = $1 AND scope = 'write' AND revoked_at IS NULL
-         AND (expires_at IS NULL OR expires_at > now()) FOR SHARE`, [tokenId],
+         AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE`, [tokenId],
     );
     if (!live.length || !(await isAgentApiEnabled(this))) throw new HTTPException(401, {message: 'unauthorized'});
-    const {decision, exists} = await this.decidePageAccess(principal, pageId);
-    if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
-    if (!decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
   }
 
   private async assetStorageBytesUsing(db: Db): Promise<number> {

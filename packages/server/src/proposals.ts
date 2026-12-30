@@ -17,6 +17,7 @@ import {authoredSubject} from './agentWriteGate';
 import type {Db} from './dbCore';
 import {lockAccessTree} from './accessTree';
 import {isVisitor, namedAs} from './authorship';
+import {isLoopbackHostname} from './hostGuard';
 import {randomUUID} from './uuid';
 
 interface Column {
@@ -59,6 +60,8 @@ export interface ProposalStore {
   /** Kept by the server, not by people. */
   managed(tx: Db, databaseId: string): Promise<boolean>;
   plugins(tx: Db): Promise<ReadonlySet<string>>;
+  /** The library's web address, usually only its host. */
+  address(tx: Db): Promise<string | undefined>;
   /** Who could open what {@link make} makes there, and whether the page, or what it hands on,
    *  is open to more people than the members. */
   place(tx: Db, pageId: string, row: boolean): Promise<Place>;
@@ -179,18 +182,25 @@ const COUNTED: Readonly<Record<string, ProposalPart>> = {formula: 'formula', htm
 const PLAIN: ReadonlySet<string> = new Set([...TEXT_BLOCK_TYPES, ...CONTAINER_BLOCK_TYPES, 'divider']);
 const PARTS: readonly ProposalPart[] = ['text', 'formula', 'embed', 'image', 'table', 'link', 'other', 'file'];
 
-const FILE_PATH = /^\/api\/assets\/([0-9a-f]{64})/;
-/** The file that a value stands for, by its id or as an address in this library. */
-const fileOf = (key: string, value: unknown): string | null =>
-  typeof value !== 'string' || !value ? null : key === 'assetId' ? value : FILE_PATH.exec(value)?.[1] ?? null;
+/** Whether an address with this host is one in this library. */
+type Ours = (host: string) => boolean;
+const FILE_PATH = /^(?:(?:https?:)?\/\/([^/?#]+))?\/api\/assets\/([0-9a-f]{64})/;
+/** The file that a value stands for, by its id or as an address in a library. `ours` says
+ *  whether a full address is one of this library: another one has files of its own. */
+const fileOf = (key: string, value: unknown, ours: Ours): string | null => {
+  if (typeof value !== 'string' || !value) return null;
+  if (key === 'assetId') return value;
+  const [, host, file] = FILE_PATH.exec(value) ?? [];
+  return file && (!host || ours(host.toLowerCase())) ? file : null;
+};
 
 /** The files that some content is meant to show. Text (`t`) that only mentions one doesn't count. */
-function namedFiles(content: unknown): string[] {
+function namedFiles(content: unknown, ours: Ours): string[] {
   const found = new Set<string>();
   const walk = (value: unknown): void => {
     if (!value || typeof value !== 'object') return;
     for (const [key, each] of Object.entries(value)) {
-      const file = key === 't' ? null : fileOf(key, each);
+      const file = key === 't' ? null : fileOf(key, each, ours);
       if (file) found.add(file);
       walk(each);
     }
@@ -199,20 +209,21 @@ function namedFiles(content: unknown): string[] {
   return [...found];
 }
 
-/** The files that a picture or an embed shows, and that a card so counts as one of those. */
-function shownFiles(blocks: readonly ProjectedBlock[], found = new Set<string>()): Set<string> {
+/** The files that a picture or an embed shows, and that a card so counts as one of those. What
+ *  another address shows can be something else than the file here with the same id. */
+function shownFiles(blocks: readonly ProjectedBlock[], ours: Ours, found = new Set<string>()): Set<string> {
   for (const {type, props, children} of blocks) {
-    const file = type === 'image' ? fileOf('assetId', props?.assetId) ?? fileOf('src', props?.src) : type === 'htmlArtifact' ? fileOf('assetId', props?.assetId) : null;
+    const file = type === 'image' ? fileOf('assetId', props?.assetId, ours) ?? fileOf('src', props?.src, ours) : type === 'htmlArtifact' ? fileOf('assetId', props?.assetId, ours) : null;
     if (file) found.add(file);
-    shownFiles(children ?? [], found);
+    shownFiles(children ?? [], ours, found);
   }
   return found;
 }
 
 /** What is in the blocks beside the lines that a card shows. `files` are all that go along. */
-function besideLines(blocks: readonly ProjectedBlock[], all: boolean, files: readonly string[]): ProposalShown['also'] {
+function besideLines(blocks: readonly ProjectedBlock[], all: boolean, files: readonly string[], ours: Ours): ProposalShown['also'] {
   const count = new Map<ProposalPart, number>(all ? [] : [['text', 1]]);
-  const shown = shownFiles(blocks);
+  const shown = shownFiles(blocks, ours);
   const more = files.filter((id) => !shown.has(id)).length;
   if (more) count.set('file', more);
   const add = (part: ProposalPart) => count.set(part, (count.get(part) ?? 0) + 1);
@@ -275,8 +286,9 @@ export class Proposals {
   constructor(private readonly store: ProposalStore) {}
 
   /** Keep a proposal. The caller has checked that the sender may write at the page. With `app`,
-   *  an app without a key says that it isn't the person it counts as. */
-  async propose(pageId: string, input: ProposalInput, who: Principal, app = false): Promise<ProposalReceipt> {
+   *  an app without a key says that it isn't the person it counts as. `host` is where it was
+   *  sent to: addresses there are addresses in this library. */
+  async propose(pageId: string, input: ProposalInput, who: Principal, app = false, host?: string): Promise<ProposalReceipt> {
     const {store} = this;
     return store.write(async (tx) => {
       await store.live(tx, pageId);
@@ -296,7 +308,9 @@ export class Proposals {
       // Until this is stored, nothing that is decided here lets go of a file it needs.
       await this.holdFiles(tx, pageId);
       const has = new Set(await this.filesOf(tx, pageId, text));
-      const missing = namedFiles(content).filter((file) => !has.has(file));
+      const web = await this.onTheWeb(tx);
+      const ours = (at: string) => web(at) || at === host?.toLowerCase() || isLoopbackHostname(at.replace(/:\d+$/, ''));
+      const missing = namedFiles(content, ours).filter((file) => !has.has(file));
       if (missing.length) refuse(400, `This page doesn't have the file ${missing[0].slice(0, 80)}. Upload it to this page again, then send the proposal with the id you get.`);
       const sender = {...senderOf(who), ...(app && isPerson(who) ? {name: '', app} : {})};
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`proposals:${sender.key}`]);
@@ -402,6 +416,13 @@ export class Proposals {
     await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`proposal files:${pageId}`]);
   }
 
+  /** Whether a host is the one of the library's web address. */
+  private async onTheWeb(tx: Db): Promise<Ours> {
+    // Mostly only the host is kept there, but it can be a whole address.
+    const web = (await this.store.address(tx))?.toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
+    return (host) => host === web;
+  }
+
   /** Those files of a page whose id is anywhere in some text. */
   private async filesOf(tx: Db, pageId: string, text: string): Promise<string[]> {
     return (await tx.query<{asset_id: string}>('SELECT asset_id FROM asset_refs WHERE page_id = $1 AND position(asset_id IN $2) > 0 ORDER BY asset_id', [pageId, text])).map((ref) => ref.asset_id);
@@ -439,7 +460,7 @@ export class Proposals {
     const {opensTo, shared} = await this.store.place(tx, row.page_id, row.kind === 'row');
     const {lines, all} = firstLines(blocks);
     const shown: ProposalShown = {
-      name: row.name ?? '', lines, also: besideLines(blocks, all, await this.filesOf(tx, row.page_id, JSON.stringify(row.content))), blocks,
+      name: row.name ?? '', lines, also: besideLines(blocks, all, await this.filesOf(tx, row.page_id, JSON.stringify(row.content)), await this.onTheWeb(tx)), blocks,
       opensTo, sharedAround: shared, fits: true,
       ...(columns ? {columns} : {}),
     };

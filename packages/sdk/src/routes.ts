@@ -121,6 +121,9 @@ export const API = {
   /** A single row: `PATCH` (title + manual properties). Row content/deletion use the page routes. */
   databaseRow: (id: string, rowId: string): string =>
     `/api/databases/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}`,
+  /** Both ends of a row's two-way links: `POST` {@link RowLinksInput}. */
+  databaseRowLinks: (id: string, rowId: string): string =>
+    `/api/databases/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}/links`,
   /** SSE stream of a database's row list (any row created / edited / deleted). */
   databaseStream: (id: string): string => `/api/databases/${encodeURIComponent(id)}/stream`,
 

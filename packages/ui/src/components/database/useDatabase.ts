@@ -1,6 +1,7 @@
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import {MeetingPageContext} from '@/blockeditor/meetingPageContext';
 import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {
   applyView,
   defaultStatusOptions,
@@ -11,11 +12,11 @@ import {
   isDatabaseViewType,
   isNetworkViewOnly,
   relationSides,
+  RowLinksError,
   removeProperty,
   rowValue,
   SELECT_COLORS,
   shortId,
-  syncInverseUpdates,
   TITLE_PROPERTY_ID,
   type DatabaseProperty,
   type DatabaseFormField,
@@ -41,11 +42,12 @@ import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type Col
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
-import {newRowNames} from './newRowNames';
+import {rowNames} from './rowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
+import {inTurn, otherEndOf, saveChanged, saveLinks} from './rowLinks';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -168,8 +170,6 @@ export interface UseDatabase {
   /** Create a row whose name was typed in `group`. If that fails, the name is kept and shown
    *  as not saved, and there is no id. */
   addNamedRow: (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}) => Promise<string | undefined>;
-  /** Try such a name again. */
-  retryNamedRow: (key: string) => Promise<string | undefined>;
   /** Create one row from an in-app form without loading or refreshing the row
    *  stream. The table view will load it when the user switches back. */
   submitFormRow: (initial: Record<string, unknown>, name?: string) => Promise<string | undefined>;
@@ -520,7 +520,7 @@ export function useDatabase(
       next.forEach((r, i) => {
         // Background assignment — swallow transient failures (e.g. a row removed
         // mid-flight) so the effect never surfaces an unhandled rejection.
-        if (r !== rows[i]) void client.updateRow(database.id, r.id, {properties: r.properties}).catch(() => {});
+        if (r !== rows[i]) void saveChanged(client, database, r.id, r.properties, idProps.map(({id}) => id).filter((id) => r.properties[id] !== rows[i].properties[id])).catch(() => {});
       });
     }
   }, [database, rows, client, rowBlind]);
@@ -609,8 +609,9 @@ export function useDatabase(
     if (!database) return;
     const before = rowsMutationVersion.current;
     const turn = (refetches.current += 1);
+    const named = rowNames(client, database.id).keepInRows();
     const fresh = await client.listRows(database.id).catch(() => undefined);
-    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
+    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? named(fresh) : prev));
   }, [client, database]);
 
   // Does something to a row, and says so if that is refused: the server says no, or `action` gives
@@ -652,22 +653,24 @@ export function useDatabase(
   const addNamedRow = useCallback(
     async (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
       if (!database) return undefined;
-      const id = await newRowNames(client, database.id).add(group, {...input, name});
+      const id = await rowNames(client, database.id).add(group, {...input, name});
       if (id) await refetchRows();
       return id;
     },
     [client, database, refetchRows],
   );
 
-  const retryNamedRow = useCallback(
-    async (key: string): Promise<string | undefined> => {
-      if (!database) return undefined;
-      const id = await newRowNames(client, database.id).retry(key);
-      if (id) await refetchRows();
-      return id;
-    },
-    [client, database, refetchRows],
-  );
+  // A name that couldn't be saved at first can arrive at any time.
+  const databaseId = database?.id;
+  useEffect(() => {
+    if (!databaseId) return;
+    return rowNames(client, databaseId).onSavedLate((rowId, name) => {
+      if (name === undefined) return void refetchRows();
+      rowsMutationVersion.current += 1;
+      flushSync(() => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name} : r))));
+      setPageHint(rowId, name);
+    });
+  }, [client, databaseId, refetchRows, setPageHint]);
 
   const submitFormRow = useCallback(
     async (initial: Record<string, unknown>, name?: string): Promise<string | undefined> => {
@@ -804,27 +807,27 @@ export function useDatabase(
     async (rowId: string, name: string): Promise<void> => {
       if (!database) return;
       const next = name.trim().length > 0 ? name : null;
-      changes.sent(rowId, TITLE_PROPERTY_ID, rowsRef.current.find((r) => r.id === rowId)?.name ?? null, next);
+      const shown = rowsRef.current.find((r) => r.id === rowId)?.name ?? null;
       setPageHint(rowId, name);
       // Optimistic: reflect the new title at once so a `formula`/`title` column
       // recomputes immediately (the row stream then confirms it).
+      const show = (title: string | null) => setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: title} : r)));
       rowsMutationVersion.current += 1;
-      setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: next} : r)));
-      try {
-        await client.updateRow(database.id, rowId, {name: next});
-        if (changes.accepted(rowId, TITLE_PROPERTY_ID, next)) dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
-      } catch (error) {
-        const {saved, latest} = changes.refused(rowId, TITLE_PROPERTY_ID);
-        const prevName = saved as string | null;
-        // The rename failed in transit (names are not unique, so this is a
-        // transport error, not a title conflict). Revert the optimistic title
-        // instead of letting the rejection bubble up as an unhandled crash.
-        setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, name: prevName} : r)));
-        setPageHint(rowId, prevName ?? '');
-        if (isKept(error)) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, prevName, latest);
-      }
+      show(next);
+      let refused = false;
+      const outcome = await rowNames(client, database.id).rename(rowId, next, shown, (error, saved, latest) => {
+        refused = isKept(error);
+        if (refused) keepUnsavedCell(client, rowId, TITLE_PROPERTY_ID, saved, latest);
+        return refused;
+      });
+      if (outcome === 'replaced') return;
+      if (outcome === 'saved' || !refused) dropUnsavedCell(client, rowId, TITLE_PROPERTY_ID);
+      if (outcome === 'saved') return;
+      // The row goes back to the library's name. The typed one stays where it was typed.
+      show(outcome.saved);
+      setPageHint(rowId, outcome.saved ?? '');
     },
-    [client, database, setPageHint, changes, isKept],
+    [client, database, setPageHint, isKept],
   );
 
   // Save values already shown in a row. If they are refused, the row
@@ -833,7 +836,7 @@ export function useDatabase(
     async (rowId: string, properties: Record<string, unknown>, before: Record<string, unknown>, changed: string[]): Promise<boolean> => {
       for (const id of changed) changes.sent(rowId, id, before[id], properties[id]);
       try {
-        await client.updateRow(database!.id, rowId, {properties});
+        await saveChanged(client, database!, rowId, properties, changed);
         for (const id of changed) {
           if (changes.accepted(rowId, id, properties[id])) dropUnsavedCell(client, rowId, id);
         }
@@ -850,6 +853,42 @@ export function useDatabase(
     [client, database, changes, isKept],
   );
 
+  // Save a two-way link that the row already shows. The rows at the other end show it once the
+  // library has it. If it isn't saved, the row goes back too. If not, gives
+  // whether it was `said` why.
+  const saveLink = useCallback(
+    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{said: boolean} | null> => {
+      const end = otherEndOf(database!, propertyId)!;
+      const show = (id: string, property: string, links: unknown) =>
+        setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, [property]: links}} : r)));
+      changes.sent(rowId, propertyId, before[propertyId], value);
+      try {
+        const saved = await saveLinks(client, database!, {id: rowId, properties: before}, propertyId, value);
+        rowsMutationVersion.current += 1;
+        const own = saved.find((r) => r.id === rowId);
+        const links = own ? own.properties[propertyId] : value;
+        if (changes.accepted(rowId, propertyId, value)) {
+          dropUnsavedCell(client, rowId, propertyId);
+          show(rowId, propertyId, links);
+        }
+        if (end.databaseId === database!.id) for (const r of saved) show(r.id, end.propertyId, r.properties[end.propertyId]);
+        return null;
+      } catch (error) {
+        const {saved, latest} = changes.refused(rowId, propertyId);
+        rowsMutationVersion.current += 1;
+        show(rowId, propertyId, saved);
+        void inTurn(client, refetchRows); // without an answer, it can have been saved
+        const others = error instanceof RowLinksError && error.code === 'rows-refused' ? error.rows ?? 1 : 0;
+        const why = others > 1 ? bareT('rights.otherEnds', {count: others}) : others ? bareT('rights.otherEnd') : undefined;
+        if (why || isKept(error)) keepUnsavedCell(client, rowId, propertyId, saved, latest, why);
+        if (!why && isRefused(error)) return {said: false};
+        sayRefused(why ?? bareT('rights.linkFailed'));
+        return {said: true};
+      }
+    },
+    [client, database, changes, isKept, refetchRows],
+  );
+
   const setRowProperty = useCallback(
     async (rowId: string, propertyId: string, value: unknown): Promise<void> => {
       if (!database) return;
@@ -859,53 +898,10 @@ export function useDatabase(
       // Optimistic: reflect the edit immediately, the stream confirms it.
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      if (!(await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]))) return;
-
-      // Two-way dependency: mirror the change onto the related rows' inverse column.
-      const prop = database.schema.properties.find((p) => p.id === propertyId);
-      if (prop?.type === 'dependency' && prop.syncedPropertyId) {
-        const oldIds = Array.isArray(row?.properties[propertyId]) ? (row!.properties[propertyId] as string[]) : [];
-        const newIds = Array.isArray(value) ? (value as string[]) : [];
-        const updates = syncInverseUpdates(rowId, oldIds, newIds, snapshot, prop.syncedPropertyId);
-        if (updates.length > 0) {
-          const valueByRow = new Map(updates.map((u) => [u.rowId, u.value]));
-          setRows((prev) =>
-            prev.map((r) =>
-              valueByRow.has(r.id) ? {...r, properties: {...r.properties, [prop.syncedPropertyId!]: valueByRow.get(r.id)}} : r,
-            ),
-          );
-          for (const u of updates) {
-            const related = snapshot.find((r) => r.id === u.rowId);
-            await client.updateRow(database.id, u.rowId, {
-              properties: {...(related?.properties ?? {}), [prop.syncedPropertyId]: u.value},
-            });
-          }
-        }
-      }
-
-      // Two-way relation: mirror onto the TARGET database's rows' reverse column.
-      // The reverse rows live in another database, so fetch them and write across.
-      if (prop?.type === 'relation' && prop.reversePropertyId && prop.relationDatabaseId) {
-        const oldIds = Array.isArray(row?.properties[propertyId]) ? (row!.properties[propertyId] as string[]) : [];
-        const newIds = Array.isArray(value) ? (value as string[]) : [];
-        if (oldIds.join(' ') !== newIds.join(' ')) {
-          try {
-            const targetRows = await client.listRows(prop.relationDatabaseId);
-            const updates = syncInverseUpdates(rowId, oldIds, newIds, targetRows, prop.reversePropertyId);
-            const byId = new Map(targetRows.map((r) => [r.id, r]));
-            for (const u of updates) {
-              const t = byId.get(u.rowId);
-              await client.updateRow(prop.relationDatabaseId, u.rowId, {
-                properties: {...(t?.properties ?? {}), [prop.reversePropertyId]: u.value},
-              });
-            }
-          } catch {
-            // Target database unreachable or row gone — keep the forward link.
-          }
-        }
-      }
+      if (otherEndOf(database, propertyId)) await saveLink(rowId, propertyId, row?.properties ?? {}, value);
+      else await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]);
     },
-    [client, database, saveValues],
+    [database, saveLink, saveValues],
   );
 
   // Several properties of one row in a single optimistic update + PATCH.
@@ -921,9 +917,21 @@ export function useDatabase(
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
       // For cards and bars that are dragged: they go back, and don't show what was kept.
-      await unlessRefused(rowId, () => saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch)));
+      await unlessRefused(rowId, async () => {
+        const before = row?.properties ?? {};
+        const rest = Object.keys(patch).filter((id) => !otherEndOf(database, id));
+        for (const id of Object.keys(patch).filter((one) => !rest.includes(one))) {
+          const saved = await saveLink(rowId, id, before, patch[id]);
+          if (!saved) continue;
+          // It goes back whole.
+          const had = Object.fromEntries(rest.map((one) => [one, before[one]]));
+          setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
+          return saved.said;
+        }
+        return rest.length === 0 || saveValues(rowId, properties, before, rest);
+      });
     },
-    [database, saveValues, unlessRefused],
+    [database, saveLink, saveValues, unlessRefused],
   );
 
   const reorderRows = useCallback(
@@ -1444,7 +1452,6 @@ export function useDatabase(
     setSearch,
     addRow,
     addNamedRow,
-    retryNamedRow,
     submitFormRow,
     addSubItem,
     setRowParent,

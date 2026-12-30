@@ -27,6 +27,7 @@ test('what is typed right after ⌘N or + is the title of the one new page', {ta
   await page.keyboard.type('Second one');
   await expect(title).toHaveValue('Second one');
   await expect(title).toBeFocused();
+  await expect(page.locator('[data-new-page]')).toHaveCount(0); // the library has it
   expect(await count() - before).toBe(2);
   await expect(text).toBeHidden();
 });

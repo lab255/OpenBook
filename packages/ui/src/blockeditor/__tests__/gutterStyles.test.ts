@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 
 const CSS = readFileSync('src/index.css', 'utf8');
 const DOCUMENT = readFileSync('src/screens/BlockPageDocument.tsx', 'utf8');
+const PAGE_FRAME = readFileSync('src/screens/PageFrame.tsx', 'utf8');
 const EDITOR_LAB = readFileSync('../web/src/components/EditorLab.tsx', 'utf8');
 
 function ruleBody(selector: string): string {
@@ -37,8 +38,8 @@ describe('block gutter pane geometry', () => {
     expect(ruleBody('.obe-editor-pane')).toMatch(/container-name:\s*obe-editor-pane/);
     expect(ruleBody('.obe-editor-pane')).toMatch(/container-type:\s*inline-size/);
     expect(CSS).not.toMatch(/\.obe-editor-wrap\s*{[^}]*container-type/);
-    expect(DOCUMENT).toContain('\'obe-editor-pane w-full pb-40\'');
-    expect(DOCUMENT).toContain('cn(hasDatabase ? DATABASE_PAGE_TEXT : \'min-h-[40vh] pt-2\', \'obe-editor-wrap relative\')');
+    expect(PAGE_FRAME).toContain('\'obe-editor-pane w-full pb-40\'');
+    expect(PAGE_FRAME).toContain('cn(hasDatabase ? DATABASE_PAGE_TEXT : \'min-h-[40vh] pt-2\', \'obe-editor-wrap relative\')');
     expect(EDITOR_LAB).toContain('className="obe-editor-pane"');
   });
 
@@ -53,7 +54,7 @@ describe('block gutter pane geometry', () => {
 
   it('reserves the complete gutter on every shared full-width document column', () => {
     expect(CSS).toContain('--obe-gutter-room: calc(var(--obe-gutter-btn) + var(--obe-gutter-gap) + var(--obe-handle-w) + var(--obe-gutter-clear))');
-    expect(DOCUMENT).toContain(
+    expect(PAGE_FRAME).toContain(
       'fullWidth ? (hasDatabase ? DATABASE_PAGE_COLUMN : \'max-w-none px-[var(--obe-gutter-room)]\') : \'max-w-content\'',
     );
     // A database page fills a narrow window, so its reserve starts at `sm`. (Tailwind

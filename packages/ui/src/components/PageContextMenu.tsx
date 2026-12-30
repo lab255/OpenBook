@@ -33,7 +33,6 @@ import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/
 import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
-import {forTitle} from '@/lib/newPage';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {useRights, type Need} from '@/lib/rights';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
@@ -225,7 +224,7 @@ export function PageMenuItems({
   /** The page header has no room for the assistant's button. */
   assistant?: Pick<Assistant, 'action' | 'activity' | 'state' | 'toggle'> | null;
 }) {
-  const {openInNew, openInSplit, createSubpage, duplicatePage, deletePage, selectPage, pages} =
+  const {openInNew, openInSplit, openSubpage, duplicatePage, deletePage, selectPage, pages} =
     useNavigation();
   const confirm = useConfirm();
   const {preferences} = usePreferences();
@@ -411,11 +410,11 @@ export function PageMenuItems({
       )}
 
       {pageScoped && can('change') && <><C.Separator />
-        <C.Item onSelect={() => id && void forTitle(() => createSubpage(id, 'page')).then(selectPage)}>
+        <C.Item onSelect={() => id && void openSubpage(id, 'page')}>
           <FilePlus2 className="mr-2 h-4 w-4" />
           {t('menu.addSubpage')}
         </C.Item>
-        <C.Item onSelect={() => id && void forTitle(() => createSubpage(id, 'database')).then(selectPage)}>
+        <C.Item onSelect={() => id && void openSubpage(id, 'database')}>
           <Table2 className="mr-2 h-4 w-4" />
           {t('menu.addDatabase')}
         </C.Item></>}

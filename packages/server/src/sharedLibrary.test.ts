@@ -2,7 +2,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, expect, it, vi} from 'vitest';
-import {PageRevisionConflictError, type PageMeta, type StoredPage} from '@book.dev/sdk';
+import {PageRevisionConflictError, RowLinksError, type PageMeta, type StoredPage} from '@book.dev/sdk';
 import {createLocalDataClient, LocalDataClient, openBrowserLibrary, type Db} from './browser';
 import {LibraryHandoverError, openSharedLibrary, SHARED_METHODS, type OpenLibrary, type SharedLibrary} from './sharedLibrary';
 
@@ -59,6 +59,12 @@ it('two tabs work on one database: writes, live updates and revision conflicts',
   expect(heard.at(-1)?.name).toBe('edited in b');
   // The stale edit is refused with the error type the editor looks for.
   await expect(b.savePage({id: page.id, name: 'stale', data, expectedRev: page.rev})).rejects.toBeInstanceOf(PageRevisionConflictError);
+  // So is a link that can't be made.
+  const table = await a.createDatabase({pageId: page.id, name: 'table'});
+  const row = await a.createRow(table.id, {name: 'row'});
+  const refused = await b.linkRows(table.id, row.id, {propertyId: 'none', add: []}).catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(RowLinksError);
+  expect(refused).toMatchObject({code: 'not-two-way', status: 400});
   expect(opened).toHaveLength(1);
 });
 

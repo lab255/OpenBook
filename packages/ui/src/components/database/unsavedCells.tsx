@@ -10,6 +10,8 @@ import {useTranslation} from '@/providers';
  */
 interface UnsavedCell {
   value: unknown;
+  /** What stands in the way, if it isn't the row itself. */
+  why?: string;
 }
 
 const cells = new WeakMap<object, Map<string, UnsavedCell>>();
@@ -22,12 +24,12 @@ const comparable = (value: unknown): string =>
     : typeof value === 'object' ? JSON.stringify(value) : String(value).trim();
 
 /** Keep `value` for the cell to show, unless it is what the library has anyway. */
-export function keepUnsavedCell(client: object, rowId: string, propertyId: string, saved: unknown, value: unknown): void {
+export function keepUnsavedCell(client: object, rowId: string, propertyId: string, saved: unknown, value: unknown, why?: string): void {
   const kept = cells.get(client) ?? new Map<string, UnsavedCell>();
   const key = keyOf(rowId, propertyId);
   const before = kept.get(key);
   if (comparable(value) === comparable(before ? before.value : saved)) return;
-  cells.set(client, kept.set(key, {value}));
+  cells.set(client, kept.set(key, {value, why}));
   listeners.forEach((listener) => listener());
 }
 
@@ -82,11 +84,11 @@ export function useUnsavedCell(rowId: string, propertyId: string): UnsavedCell |
 }
 
 /** Stands next to such a value. */
-export function UnsavedMark() {
+export function UnsavedMark({why}: {why?: string}) {
   const {t} = useTranslation();
   const viewOnly = useNetworkViewOnly();
   return (
-    <span data-unsaved title={t(viewOnly ? 'networkView.notSaved' : 'unsaved.cell')} className="shrink-0 whitespace-nowrap pr-2 text-xs text-destructive">
+    <span data-unsaved title={why ?? t(viewOnly ? 'networkView.notSaved' : 'unsaved.cell')} className="shrink-0 whitespace-nowrap pr-2 text-xs text-destructive">
       {t('networkView.mark')}
     </span>
   );

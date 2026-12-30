@@ -1,6 +1,7 @@
 declare const __OB_SAFE_EXPORT_VIEWER__: boolean;
 import {PageRevisionConflictError} from './pageRevision.js';
 import {PageTrashedError, TrashOperationBlockedError, type TrashPurgeResult} from './pageTrash.js';
+import {RowLinksError, type RowLinksInput, type RowLinksRefusal, type RowLinksResult} from './rowLinks.js';
 import {API, type ApiError, type CompactResult} from './routes.js';
 import type {PluginPackage, StoredPlugin} from './plugins.js';
 import type {
@@ -465,6 +466,11 @@ export interface DataClient {
   createRow(databaseId: string, input?: RowInput, options?: {idempotencyKey?: string}): Promise<StoredPage>;
   /** Update a row's title and/or manual property values. */
   updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow>;
+  /**
+   * Link a row to others and unlink it, at both ends or at neither. Refused with a
+   * {@link RowLinksError}. `null` from a server that is too old to do this.
+   */
+  linkRows(databaseId: string, rowId: string, links: RowLinksInput): Promise<RowLinksResult | null>;
   /** Set the manual order of a database's rows (full ordered id list). */
   reorderRows(databaseId: string, orderedIds: string[]): Promise<void>;
   /** Subscribe to a database's live row-list updates. Returns an unsubscribe fn. */
@@ -1950,6 +1956,21 @@ export class HttpDataClient implements DataClient {
 
   async updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow> {
     return this.request<DatabaseRow>('PATCH', API.databaseRow(databaseId, rowId), patch);
+  }
+
+  async linkRows(databaseId: string, rowId: string, links: RowLinksInput): Promise<RowLinksResult | null> {
+    const res = await this.authFetch(`${this.baseUrl}${API.databaseRowLinks(databaseId, rowId)}`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(links),
+    });
+    if (res.ok) return (await res.json()) as RowLinksResult;
+    const body = await res.clone().json().catch(() => null) as {error?: string; code?: RowLinksRefusal; rows?: number} | null;
+    // Only a server that doesn't know the address answers without saying what is missing.
+    if (res.status === 404 && !body?.error) return null;
+    if (body?.code === 'row-not-found' || body?.code === 'rows-refused' || body?.code === 'not-two-way') {
+      throw new RowLinksError(res.status as RowLinksError['status'], body.code, body.error ?? '', body.rows);
+    }
+    await throwIfNotOk(res);
+    return null;
   }
 
   async reorderRows(databaseId: string, orderedIds: string[]): Promise<void> {

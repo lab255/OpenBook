@@ -535,6 +535,14 @@
       "writer": 409
     }
   },
+  "POST /api/databases/:id/rows/:rowId/links": {
+    "decision": "refused",
+    "reason": "Page, database host, row, review item or asset attachment is read-only while trashed.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
   "POST /api/ledger": {
     "decision": "exempt",
     "reason": "Managed ledger has its own state machine; generic trash cannot target ledger pages.",

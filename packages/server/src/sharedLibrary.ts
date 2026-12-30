@@ -2,6 +2,7 @@ import {
   LedgerError,
   PageRevisionConflictError,
   PageTrashedError,
+  RowLinksError,
   TrashOperationBlockedError,
   type DataClient,
 } from '@book.dev/sdk';
@@ -110,7 +111,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   putAsset: 'write', getAsset: 'read',
   // Databases
   getDatabase: 'read', getPageDatabase: 'read', createDatabase: 'write', updateDatabase: 'write', deleteDatabase: 'write',
-  listRows: 'read', createRow: 'write', updateRow: 'write', reorderRows: 'write', subscribeRows: 'live',
+  listRows: 'read', createRow: 'write', updateRow: 'write', linkRows: 'write', reorderRows: 'write', subscribeRows: 'live',
   // Ledger
   ledgerInfo: 'read', ledgerInit: 'write', ledgerRestoreSection: 'write',
   ledgerListAccounts: 'read', ledgerGetAccount: 'read', ledgerCreateAccount: 'write', ledgerUpdateAccount: 'write',
@@ -180,7 +181,7 @@ interface Subscription {
 
 // Structured clone drops an error's class and fields, and callers test both.
 const ERROR_TYPES: Record<string, {prototype: object}> = {
-  LedgerError, PageRevisionConflictError, PageTrashedError, TrashOperationBlockedError,
+  LedgerError, PageRevisionConflictError, PageTrashedError, RowLinksError, TrashOperationBlockedError,
 };
 
 function toWire(error: unknown): WireError {

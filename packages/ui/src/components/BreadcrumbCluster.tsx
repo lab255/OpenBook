@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {isNewPage} from '@/lib/newPage';
 import {useCovered} from '@/lib/pageDocActions';
 import {Check, ChevronDown, MoreHorizontal} from 'lucide-react';
 import type {PageMeta} from '@book.dev/sdk';
@@ -43,7 +44,7 @@ export default function BreadcrumbCluster() {
   // rather than following focus into the side pane.
   const {covers} = useLibraryClosed();
   const openPageId = panes[0]?.pageId ?? currentPageId;
-  const primaryPageId = useCovered(openPageId) || covers ? null : openPageId;
+  const primaryPageId = useCovered(openPageId) || isNewPage(openPageId) || covers ? null : openPageId;
 
   // Crumb clicks act on the primary pane regardless of which pane has focus.
   const goToCrumb = (id: string): void => selectPageInPane(id, 'primary');

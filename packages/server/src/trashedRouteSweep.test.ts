@@ -118,6 +118,7 @@ for (const who of ['owner', 'writer'] as const) {
           body = { data: 'AQID', mime: 'audio/wav' };
         if (route.path.endsWith('/proposals')) body = {kind: 'page', name: 'proposed'};
         if (route.path.endsWith('/accept')) body = {fingerprint};
+        if (route.path.endsWith('/links')) body = {propertyId: 'any', add: []};
         if (route.path === '/api/pages' && method === 'POST') body = {id: page.id, name: 'targeted upsert', data: snapshot};
         if (route.path === '/api/import') body = {mode: 'overwrite', pages: [page], databases: []};
         if (route.path.endsWith('/awareness')) body = {update: awarenessUpdate, clientId: awarenessDoc.clientID};

@@ -40,6 +40,7 @@ let db: PgliteDb;
 let store: PageStore;
 let app: ReturnType<typeof createApp>;
 let tables: string;
+const tokens: Record<string, string> = {};
 const headers: Record<string, Record<string, string>> = {};
 const keys = mintIdentityKeypair('k1');
 beforeAll(async () => {
@@ -59,9 +60,11 @@ beforeEach(async () => {
   }
   await store.ensureInstanceId();
   await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true});
-  const {token, hash, preview} = generateAgentToken();
-  await store.createAgentToken({name: 'bo', tokenHash: hash, preview, subject: subjectOf('bo'), issuer, scope: 'write', createdBy: 'test', expiresAt: null});
-  headers['bo\'s agent'] = {Authorization: `Bearer ${token}`};
+  for (const sub of ['owner', 'bo']) {
+    const {token, hash, preview} = generateAgentToken();
+    ({id: tokens[sub]} = await store.createAgentToken({name: sub, tokenHash: hash, preview, subject: subjectOf(sub), issuer, scope: 'write', createdBy: 'test', expiresAt: null}));
+    headers[`${sub}'s agent`] = {Authorization: `Bearer ${token}`};
+  }
   app = createApp(store, undefined, new PageHub(), {identity: new IdentityService(store)});
 }, 60_000);
 afterAll(() => db.close());
@@ -77,26 +80,30 @@ const page = async (name: string, parentId?: string) => (await store.upsertPage(
 const share = (id: string, sub: string, level: 'read' | 'write') => store.setPageAcl(id, {subject: subjectOf(sub), level}, owner);
 /** All that such a request could change. */
 const stored = async () => ({
-  pages: await db.query('SELECT id, name, parent_id, position, visibility, visibility_under, own_access, listed, deleted_at FROM pages ORDER BY id'),
+  pages: await db.query('SELECT id, name, parent_id, position, visibility, visibility_under, own_access, listed, deleted_at, properties FROM pages ORDER BY id'),
   acl: await db.query('SELECT page_id, subject, email, level, under FROM page_acl ORDER BY page_id, subject, email'),
   members: await db.query('SELECT id, subject, email, role, status FROM members ORDER BY id'),
   settings: await db.query('SELECT key, value FROM settings WHERE key = \'instance\''),
   forms: await db.query('SELECT database_id, view_id, capability_hash FROM database_form_capabilities'),
 });
 
-interface Library {x: string; under: string; other: string; database: string; cy: string; bo: string}
+interface Library {x: string; under: string; other: string; database: string; rows: string[]; cy: string; bo: string}
 /** Bo may change X, or manages the library as well. */
 const library = async (role?: 'admin'): Promise<Library> => {
   const x = await page('X');
   const [under, other, elsewhere] = [await page('Under', x), await page('Other'), await page('Elsewhere')];
-  const {id: database} = await store.createDatabase({pageId: x, name: 'Table', schema: {properties: [], views: [{id: 'form', name: 'Form', type: 'form'}]}} as never);
+  const {id: database} = await store.createDatabase({pageId: x, name: 'Table', schema: {properties: [
+    {id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'},
+    {id: 'after', name: 'After', type: 'dependency', syncedPropertyId: 'before'},
+  ], views: [{id: 'form', name: 'Form', type: 'form'}]}} as never);
+  const rows = [(await store.createRow(database, {name: 'One'})).id, (await store.createRow(database, {name: 'Two'})).id];
   await store.setPageVisibility(x, 'restricted');
   await store.setPageAcl(x, {subject: subjectOf('bo'), level: 'write', under: true}, owner);
   await share(other, 'bo', 'read');
   await share(x, 'cy', 'read');
   const cy = await store.addMember({subject: subjectOf('cy'), role: 'viewer', status: 'active'});
   const bo: Member | null = role ? await store.addMember({subject: subjectOf('bo'), role, status: 'active'}) : null;
-  return {x, under, other: elsewhere, database, cy: cy.id, bo: bo?.id ?? ''};
+  return {x, under, other: elsewhere, database, rows, cy: cy.id, bo: bo?.id ?? ''};
 };
 
 type Request = (one: Library) => [method: string, path: string, body?: unknown];
@@ -110,7 +117,9 @@ const ON_PAGE: Array<[says: string, request: Request, at?: typeof turn]> = [
   ['makes the page separate', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {ownAccess: true}]],
   ['leaves the page out of lists', ({x}) => ['PUT', `/api/pages/${x}/visibility`, {listed: false}]],
   ['moves the page', ({x, other}) => ['PUT', `/api/pages/${x}/move`, {parentId: other, orderedIds: [x]}]],
+  ['adds a row that stays closed', ({database}) => ['POST', `/api/databases/${database}/rows`, {name: 'New', restrictIfPublic: true}]],
   ['copies a row', ({x, database}) => ['POST', `/api/databases/${database}/rows`, {name: 'Copy', copyOf: x}]],
+  ['links two rows', ({database, rows: [one, two]}) => ['POST', `/api/databases/${database}/rows/${one}/links`, {propertyId: 'before', add: [two]}]],
   ['publishes a form', ({database}) => ['POST', `/api/databases/${database}/views/form/capability`], table],
 ];
 
@@ -170,9 +179,58 @@ const ON_LIBRARY: Array<[says: string, request: Request, at: typeof turn]> = [
   ['keeps their own role', ({bo}) => ['PATCH', `/api/members/${bo}`, {role: 'admin', status: 'active'}], members],
   ['removes a member', ({cy}) => ['DELETE', `/api/members/${cy}`], members],
   ['copies a page', ({x}) => ['POST', '/api/pages', {name: 'Copy', data: emptyPageSnapshot(), copyOf: x}], turn],
+  ['adds a page that stays separate', ({x}) => ['POST', '/api/pages', {name: 'New', data: emptyPageSnapshot(), parentId: x, ownAccess: true}], turn],
   ['imports a library', () => ['POST', '/api/import', {mode: 'copy', pages: [{...imported}], databases: []}], turn],
 ];
 const imported = {id: randomUUID(), name: 'Imported', data: emptyPageSnapshot(), databaseId: null, parentId: null, properties: {}, position: 0, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z'};
+
+describe('an agent', () => {
+  const suggests = (id: string) => db.query('UPDATE pages SET agent_edits = \'suggest\' WHERE id = $1', [id]);
+  const order = (sql: string) => sql.includes('FROM members WHERE subject = $1');
+  const ON_TOKEN: Array<[says: string, request: Request, at: typeof turn, before?: (one: Library) => Promise<unknown>]> = [
+    ['moves a page', ({x, other}) => ['PUT', `/api/pages/${x}/move`, {parentId: other, orderedIds: [x]}], turn],
+    ['changes the order of pages', ({x, other}) => ['PUT', `/api/pages/${x}/move`, {parentId: null, orderedIds: [other, x]}], order],
+    ['adds a page under one whose changes are reviewed', ({x}) => ['POST', '/api/pages', {name: 'New', data: emptyPageSnapshot(), parentId: x}], turn, ({x}) => suggests(x)],
+    ['adds a row to a table whose changes are reviewed', ({database}) => ['POST', `/api/databases/${database}/rows`, {name: 'New'}], turn, ({x}) => suggests(x)],
+    ['copies a page', ({x}) => ['POST', '/api/pages', {name: 'Copy', data: emptyPageSnapshot(), copyOf: x}], turn],
+    ['links two rows', ({database, rows: [one, two]}) => ['POST', `/api/databases/${database}/rows/${one}/links`, {propertyId: 'before', add: [two]}], turn],
+  ];
+  const live = async () => ({...await stored(), settings: null});
+  for (const [says, request, at, first] of ON_TOKEN) {
+    it(`${says}`, async () => {
+      const one = await library();
+      await first?.(one);
+      const before = await live();
+      meanwhile = {at, change: async () => {}};
+      const {status, text} = await send('owner\'s agent', ...request(one));
+      expect([200, 201], text).toContain(status);
+      expect(meanwhile).toBeNull();
+      expect(await live()).not.toEqual(before);
+    });
+    for (const [now, change] of [
+      ['its key is taken back', 'UPDATE agent_tokens SET revoked_at = now() WHERE id = $1'],
+      ['its key runs out', 'UPDATE agent_tokens SET expires_at = clock_timestamp() WHERE id = $1'],
+      ['its key may only read', 'UPDATE agent_tokens SET scope = \'read\' WHERE id = $1'],
+      ['agents are turned off', `UPDATE settings SET value = '{"enabled": false}'::jsonb WHERE key = '${AGENT_API_SETTING_KEY}' AND $1::text IS NOT NULL`],
+    ] as const) it(`${says}, and ${now} while that waits`, async () => {
+      const one = await library();
+      await first?.(one);
+      const before = await live();
+      meanwhile = {at, change: (tx) => tx.query(change, [tokens.owner])};
+      expect(await send('owner\'s agent', ...request(one))).toMatchObject({status: 401});
+      expect(meanwhile).toBeNull();
+      expect(await live()).toEqual(before);
+    });
+  }
+});
+
+it('takes the answers to a form from people who can\'t write there', async () => {
+  const {x, database} = await library();
+  await store.setPageVisibility(x, 'public');
+  const row = await store.createRow(database, {name: 'Answer'}, {kind: 'guest', subject: 'guest', name: 'Guest', verifiedVia: 'guest'} as Principal,
+    {idempotency: {scope: 'form', key: 'one'}});
+  expect(row).toMatchObject({created: true});
+});
 
 describe('an admin', () => {
   for (const [says, request, at] of ON_LIBRARY) {

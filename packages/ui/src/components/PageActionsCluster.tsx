@@ -10,6 +10,7 @@ import {useOpenAddress} from '@/lib/useOpenAddress';
 import {useData} from '@/data';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
+import type {NewPage} from '@/lib/newPage';
 import type {Assistant} from '@/components/useAssistant';
 import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
@@ -58,8 +59,10 @@ function useSettledStatus(pageId: string | null): SaveStatus {
  *
  * The save status and the published globe come and go, so they sit left of every
  * button, including the ones passed as `children`; nothing moves when they appear.
+ *
+ * `arriving` is a new page that the library doesn't have yet: every button has its place already.
  */
-export default function PageActionsCluster({pageId, assistant, children}: {pageId: string | null; assistant?: Assistant | null; children?: ReactNode}) {
+export default function PageActionsCluster({pageId, arriving, assistant, children}: {pageId: string | null; arriving?: NewPage; assistant?: Assistant | null; children?: ReactNode}) {
   const {t} = useTranslation();
   const {pages, inWindowTabs, splitOpen} = useNavigation();
   const {setHud} = useHud();
@@ -70,7 +73,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   // "…" menu's Present submenu). Derived from the nav list — it can briefly
   // lag a just-created DB page; self-heals on the next page-list refresh.
   const isDatabase = actionable && !!pages.find((p) => p.id === targetPageId)?.hostedDatabaseId;
-  const canPresent = actionable && !isDatabase;
+  const canPresent = arriving ? !arriving.database : actionable && !isDatabase;
 
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = useSettledStatus(targetPageId);
@@ -192,6 +195,7 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
           submenu. Hidden (not disabled) on database hosts, like the submenu. */}
       {canPresent && (
         <IconButton
+          disabled={!actionable}
           onClick={() =>
             setHud((d) => {
               d.present = {open: true, mode: 'fullscreen', pageId: targetPageId!};
@@ -206,9 +210,10 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
         </IconButton>
       )}
       {/* Until it is known who is here its place is kept, so the others don't move. */}
-      {actionable && !shares && !settled && <span className={cn('h-7 w-7', HEADER_FOLDS)} aria-hidden />}
-      {actionable && shares && (
+      {(actionable || arriving) && !shares && !settled && <span className={cn('h-7 w-7', HEADER_FOLDS)} aria-hidden />}
+      {(actionable || arriving) && shares && (
         <IconButton
+          disabled={!actionable}
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
           aria-description={published ?? undefined}

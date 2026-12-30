@@ -61,7 +61,7 @@ export function usePageProperties(pageId: string): PagePropertiesState {
       setProperties(p.properties ?? {});
       setDatabaseId(p.databaseId ?? null);
       hydratePageAppearance(pageId, p.properties);
-    });
+    }).catch(() => undefined);
     const unsub = client.subscribePage(pageId, {
       onPage: (p) => {
         setProperties(p.properties ?? {});

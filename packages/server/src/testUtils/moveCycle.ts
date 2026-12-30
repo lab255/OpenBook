@@ -14,7 +14,9 @@ export const moveRowRead = 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS
 const accessLines: Array<[head: string, reviewed: string]> = [
   ['    author?: Principal,\n    confirm?: string,\n', '    author?: Principal,\n'],
   ['    [id, parentId] = [plainId(id), parentId && plainId(parentId)];\n', ''],
-  ['      }, parentId === null, async (tx) => {\n        if (await this.lockMoveAccessTx(tx, id, parentId && plainId(parentId))) await this.requireStillWriteTx(tx, id, author);\n      });\n', '      }, parentId === null);\n'],
+  ['      let turn = false;\n', ''],
+  ['        if (!turn && await store.getsOtherParentTx(store.db, id, parentId)) throw new MovedMeanwhileError();\n', ''],
+  ['      }, parentId === null, async (tx) => {\n        turn = await this.lockMoveAccessTx(tx, id, parentId);\n        await this.requireStillWriteTx(tx, id, author);\n      });\n', '      }, parentId === null);\n'],
   ['    let access: MoveAccess | null = null;\n', ''],
   ['      const turn = await this.lockMoveAccessTx(tx, id, parentId);\n', ''],
   ['      access = await this.planMoveAccessTx(tx, id, parentId, turn, author, confirm);\n', ''],

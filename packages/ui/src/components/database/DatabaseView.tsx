@@ -1,6 +1,6 @@
 import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, RotateCw, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
+import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, CircleAlert, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, RotateCw, Rows3, Save, Search, Trash2, Undo2, Upload, X} from 'lucide-react';
 import {
   buildRowTree,
   dateStart,
@@ -57,7 +57,7 @@ import {readPageIcon} from '@/lib/pageIcon';
 import {WhenEditable} from '@/components/WhenEditable';
 import {ReadOnlyHere, useReadOnlyHere} from '@/lib/readOnlyHere';
 import {usePageAccess} from '@/lib/useCanWrite';
-import {useNavigation, useTranslation} from '@/providers';
+import {useConfirm, useNavigation, useTranslation} from '@/providers';
 import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useSharingCapability} from '@/components/ShareDialog';
@@ -74,7 +74,7 @@ import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, rowsToCsv} from './databaseCells';
 import {RowValueCell} from './RowValueCell';
 import {UnsavedMark, useUnsavedCell} from './unsavedCells';
-import {newRowNames, useUnsavedNames, type NewRowName} from './newRowNames';
+import {rowNames, useUnsavedNames, useUnsavedRename, type UnsavedName, type UnsavedNewRow} from './rowNames';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
 import {
@@ -137,16 +137,36 @@ interface RowTreeInfo {
 
 /** The title cell: indent + expand toggle (sub-items), drag handle, icon + name.
  *  Row actions (add-sub / open / menu) are {@link DataRow}'s, at the cell's edge. */
-const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo; entry: RowEntry}> = ({
+const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo; entry: RowEntry; kept?: UnsavedName}> = ({
   row,
   db,
   dragHandle,
   tree,
   entry,
+  kept,
 }) => {
   const viewOnly = useReadOnlyHere();
-  const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
-  const name = unsaved ? String(unsaved.value ?? '') : row.name ?? '';
+  // What the library refused, and what never reached it (`kept`). The row has the library's own name.
+  const refused = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
+  const name = kept ? kept.name : refused ? String(refused.value ?? '') : row.name ?? '';
+  const input = useRef<HTMLInputElement>(null);
+  const shown = useRef(name);
+  useLayoutEffect(() => {
+    const field = input.current!;
+    // Somebody else can name the row meanwhile. What is being typed here stays.
+    if (document.activeElement !== field || field.value === shown.current) field.value = name;
+    shown.current = name;
+  }, [name]);
+  const save = (field: HTMLInputElement) => {
+    if (field.value !== name || (refused && !viewOnly)) void db.renameRow(row.id, field.value);
+  };
+  // React reports no blur for a field that is removed.
+  const leave = useRef(save);
+  leave.current = save;
+  useLayoutEffect(() => {
+    const field = input.current!;
+    return () => { if (document.activeElement === field) leave.current(field); };
+  }, []);
   return <div data-title={row.name?.trim() || t('common.untitled')} className="flex items-center gap-1" style={tree ? {paddingLeft: tree.depth * 16} : undefined}>
     {dragHandle}
     {tree?.hasChildren ? (
@@ -163,14 +183,14 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
     )}
     <PageIcon value={readPageIcon(row.id)} className="shrink-0 text-sm leading-none" />
     <input
+      ref={input}
       defaultValue={name}
-      key={`${row.id}:${name}`}
       data-row-title={row.id}
       data-cell=""
       readOnly={viewOnly}
-      aria-invalid={unsaved ? true : undefined}
+      aria-invalid={refused || kept ? true : undefined}
       onBlur={(e) => {
-        if (e.target.value !== name || (unsaved && !viewOnly)) void db.renameRow(row.id, e.target.value);
+        save(e.target);
         entry.left(row.id, e.target);
       }}
       onKeyDown={(e) => {
@@ -179,7 +199,7 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       placeholder={t('common.untitled')}
       className={cn('w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground', ROW_TOOLS.name)}
     />
-    {unsaved && <UnsavedMark />}
+    {refused && <UnsavedMark />}
   </div>;
 };
 
@@ -374,6 +394,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
+  const unsavedName = useUnsavedRename(db.database!.id, row.id);
   const hasDependency = columns.some((c) => c.type === 'dependency');
   const rowOptions = hasDependency
     ? db.rows.filter((r) => r.id !== row.id).map((r) => ({id: r.id, label: r.name?.trim() || t('common.untitled'), icon: readPageIcon(r.id)}))
@@ -417,7 +438,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         {/* The title cell right-clicks into the same row menu as every other
             cell (no property section — there's no title quick-filter). */}
         <CellContextMenu db={db} view={db.activeView} row={row} bulk={bulk} onAddSub={tree?.onAddSub}>
-          <div className={cn('flex min-h-7 items-center', ROW_TOOLS.cell)}>
+          <div className={cn('flex min-h-7 items-center', ROW_TOOLS.cell, unsavedName && UNSAVED_NAME.cell)}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {selection && (
                 <input
@@ -433,13 +454,13 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 />
               )}
               <div className="min-w-0 flex-1">
-                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} entry={entry} />
+                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} entry={entry} kept={unsavedName} />
               </div>
             </div>
             {/* The name gives way to these while they show, so they never lie over it.
                 Tailwind also reads this file for the exported viewer, whose bytes stay the
                 same with two classes that nothing here needs: pl-0.5 ring-border/60 */}
-            <div className={ROW_TOOLS.bar}>
+            {unsavedName ? <UnsavedRename databaseId={db.database!.id} row={row} unsaved={unsavedName} /> : <div className={ROW_TOOLS.bar}>
               {tree && <WhenEditable>
                 <IconButton
                   size="sm"
@@ -461,7 +482,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 <PanelRightOpen className="h-3.5 w-3.5" />
               </IconButton>
               <RowMenu db={db} rowId={row.id} bulk={bulk} onAddSub={tree?.onAddSub} />
-            </div>
+            </div>}
           </div>
         </CellContextMenu>
       </td>
@@ -552,13 +573,54 @@ const NameCell: React.FC<{inset: React.ReactNode; tools?: React.ReactNode; child
   </td>
 );
 
-/** Typed names that weren't saved, with what to do about them: beside the name in a narrow
- *  table, in the rest of the row in a wide one. */
-const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; inset: React.ReactNode; colSpan: number}> = ({db, names, inset, colSpan}) => {
-  const client = useData();
-  return names.map(({key, name}) => {
-    const retry = () => void db.retryNamedRow(key).then((id) => id && focusRow(id));
-    const discard = (
+/** "Try again" where only one name wasn't saved. With more, the table's foot has it for all. */
+const RetryIcon: React.FC<{trying: boolean; onClick: () => void}> = ({trying, onClick}) => (
+  <IconButton size="sm" className={UNSAVED_NAME.retryIcon} aria-label={t('unsaved.retry')} title={t('unsaved.retry')} aria-disabled={trying || undefined} onClick={() => { if (!trying) onClick(); }}>
+    <RotateCw className={cn('h-3.5 w-3.5', trying && UNSAVED_NAME.trying)} />
+  </IconButton>
+);
+
+const RetryButton: React.FC<{trying: boolean; onClick: () => void}> = ({trying, onClick}) => (
+  <Button variant="ghost" size="xs" aria-disabled={trying || undefined} className={UNSAVED_NAME.action} onClick={() => { if (!trying) onClick(); }}>
+    {trying && <RotateCw className={cn('h-3.5 w-3.5', UNSAVED_NAME.trying, UNSAVED_NAME.inPlace)} aria-hidden />}
+    <span className={trying ? UNSAVED_NAME.replaced : undefined}>{t('unsaved.tryAgain')}</span>
+  </Button>
+);
+
+/** Stands in for a row's tools while the row's new name wasn't saved. */
+const UnsavedRename: React.FC<{databaseId: string; row: DatabaseRow; unsaved: UnsavedName}> = ({databaseId, row, unsaved: {key, trying}}) => {
+  const names = rowNames(useData(), databaseId);
+  const alone = useUnsavedNames(databaseId).count === 1;
+  const back = t('unsaved.keepOld', {name: row.name?.trim() || t('common.untitled')});
+  return (
+    <div className={UNSAVED_NAME.tools}>
+      <span role="alert" className={alone ? 'sr-only' : UNSAVED_NAME.markIfRoom}>{t('networkView.mark')}</span>
+      {alone
+        ? <RetryIcon trying={trying} onClick={() => void names.retry(key).then((id) => id && focusRow(id))} />
+        : <CircleAlert className={UNSAVED_NAME.markIfNone} aria-hidden />}
+      <IconButton
+        size="sm"
+        className={ROW_TOOLS.tool}
+        aria-label={back}
+        title={back}
+        onClick={() => {
+          names.discard(key);
+          rowTitle(row.id)?.focus();
+        }}
+      >
+        <Undo2 className="h-3.5 w-3.5" />
+      </IconButton>
+    </div>
+  );
+};
+
+/** Names typed for new rows that weren't saved, with what to do about them: beside the name in a
+ *  narrow table, in the rest of the row in a wide one. */
+const UnsavedNames: React.FC<{db: UseDatabase; names: UnsavedNewRow[]; alone: boolean; inset: React.ReactNode; colSpan: number}> = ({db, names, alone, inset, colSpan}) => {
+  const all = rowNames(useData(), db.database!.id);
+  return names.map(({key, name, trying}) => {
+    const retry = () => void all.retry(key).then((id) => id && focusRow(id));
+    const cross = (
       <IconButton
         size="sm"
         className={ROW_TOOLS.tool}
@@ -566,7 +628,7 @@ const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; inset: React
         title={t('unsaved.discardRow', {name})}
         onClick={(e) => {
           e.currentTarget.closest('table')?.querySelector<HTMLElement>('[data-new-row]')?.focus();
-          newRowNames(client, db.database!.id).discard(key);
+          all.discard(key);
         }}
       >
         <X className="h-3.5 w-3.5" />
@@ -578,10 +640,8 @@ const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; inset: React
           inset={inset}
           tools={
             <div className={UNSAVED_NAME.beside}>
-              <IconButton size="sm" className={UNSAVED_NAME.retryIcon} aria-label={t('unsaved.tryAgain')} title={t('unsaved.tryAgain')} onClick={retry}>
-                <RotateCw className="h-3.5 w-3.5" />
-              </IconButton>
-              {discard}
+              {alone ? <RetryIcon trying={trying} onClick={retry} /> : <CircleAlert className={UNSAVED_NAME.markIcon} aria-hidden />}
+              {cross}
             </div>
           }
         >
@@ -593,14 +653,51 @@ const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; inset: React
               <span className="sr-only">{name} </span>{t('networkView.mark')}
             </span>
             <div className={UNSAVED_NAME.after}>
-              <Button variant="ghost" size="xs" className={UNSAVED_NAME.retry} onClick={retry}>{t('unsaved.tryAgain')}</Button>
-              {discard}
+              {alone && <RetryButton trying={trying} onClick={retry} />}
+              {cross}
             </div>
           </div>
         </td>
       </tr>
     );
   });
+};
+
+/** At the table's foot: what is there to be done about names that weren't saved, in one line. */
+const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseId, colSpan}) => {
+  const names = rowNames(useData(), databaseId);
+  const {count, trying, others} = useUnsavedNames(databaseId);
+  const confirm = useConfirm();
+  const discardOthers = async () => {
+    if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.othersNames'), confirmText: t('unsaved.discardConfirm'), destructive: true})) names.discardOthers();
+  };
+  const retry = (table: Element | null) => void names.retry().then(() => {
+    // The button is gone if at most one is left.
+    if (document.activeElement === document.body) table?.querySelector<HTMLElement>('[data-new-row]')?.focus();
+  });
+  const line = (key: string, text: string, action: React.ReactNode) => (
+    <tr key={key} data-unsaved-foot={key} className="h-[33px] border-b border-border/70 print:hidden">
+      <td colSpan={colSpan} className="px-2 py-0 align-middle">
+        {/* Leaving the row being typed would move this line away before the click lands on it. */}
+        <div className={cn(UNSAVED_NAME.foot, key === 'others' && UNSAVED_NAME.footLong)} onMouseDown={(e) => e.preventDefault()}>
+          <span role="status" className={UNSAVED_NAME.footText}>{text}</span>
+          {action}
+        </div>
+      </td>
+    </tr>
+  );
+  const foot = useRef<HTMLTableSectionElement>(null);
+  if (count < 2 && !others) return null;
+  return (
+    <tbody ref={foot}>
+      {count > 1 && line('mine', t('unsaved.count', {count}), <RetryButton trying={trying} onClick={() => retry(foot.current?.closest('table') ?? null)} />)}
+      {/* Names typed by whoever used this window before. They can't be read or saved by who is
+          here now, but they keep the window from closing. Whose they are isn't said. */}
+      {others > 0 && line('others', t('unsaved.othersNames'), (
+        <Button variant="ghost" size="xs" className={UNSAVED_NAME.action} onClick={() => void discardOthers()}>{t('unsaved.discardConfirm')}</Button>
+      ))}
+    </tbody>
+  );
 };
 
 /** The next row while it is only a name on this screen. However it goes away, it hands on what
@@ -669,12 +766,14 @@ const NewRows: React.FC<{
   inset: React.ReactNode;
   drafting: boolean;
   onDraftEnd: () => void;
-  unsaved: NewRowName[];
+  unsaved: UnsavedNewRow[];
+  /** Whether only one name in the table wasn't saved. */
+  unsavedAlone: boolean;
   add: () => Promise<string | undefined>;
   addNamed: (name: string) => Promise<string | undefined>;
   /** A row without a name yet, from the button. */
   onAdded: (rowId: string) => void;
-}> = ({db, colSpan, label, inset, drafting, onDraftEnd, unsaved, add, addNamed, onAdded}) => {
+}> = ({db, colSpan, label, inset, drafting, onDraftEnd, unsaved, unsavedAlone, add, addNamed, onAdded}) => {
   const draft = useRef<HTMLInputElement>(null);
   const take = (input: HTMLInputElement): Promise<string | undefined> | undefined => {
     const name = input.value;
@@ -683,7 +782,7 @@ const NewRows: React.FC<{
   };
   return (
     <>
-      <UnsavedNames db={db} names={unsaved} inset={inset} colSpan={colSpan} />
+      <UnsavedNames db={db} names={unsaved} alone={unsavedAlone} inset={inset} colSpan={colSpan} />
       {drafting && <DraftRow colSpan={colSpan} inset={inset} field={draft} take={take} onEnd={onDraftEnd} />}
       <tr className="print:hidden">
         <td colSpan={colSpan} className="p-0">
@@ -750,7 +849,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   // The group whose next row is being named, and the row "New row" has just made.
   const [draftIn, setDraftIn] = useState<string | null>(null);
   const newRow = useRef<{id: string; group: string; initial?: Record<string, unknown>} | null>(null);
-  const unsavedNames = useUnsavedNames(db.database!.id);
+  const {rows: unsavedNames, count: unsavedCount, others: namesOfOthers} = useUnsavedNames(db.database!.id);
   const entry: RowEntry = {
     left: (id, input) => {
       if (newRow.current?.id === id && document.activeElement !== input) newRow.current = null;
@@ -778,6 +877,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
     db,
     colSpan,
     unsaved: unsavedNames.filter((n) => n.group === group),
+    unsavedAlone: unsavedCount === 1,
     add: () => (parentId ? db.addSubItem(parentId) : db.addRow(properties)),
     addNamed: (name: string) => db.addNamedRow(group, name, {properties, parentId}),
     drafting: draftIn === group,
@@ -927,7 +1027,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   });
 
   return (
-    <div className={unsavedNames.length ? UNSAVED_NAME.table : undefined}>
+    <div className={unsavedCount || namesOfOthers ? UNSAVED_NAME.table : undefined}>
       {selected.size > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm print:hidden">
           <span className="font-medium">{t('database.table.selected', {count: selected.size})}</span>
@@ -1145,7 +1245,8 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
             </tbody>
           )}
 
-          {namesElsewhere.length > 0 && <tbody><UnsavedNames db={db} names={namesElsewhere} inset={inset} colSpan={colSpan} /></tbody>}
+          {namesElsewhere.length > 0 && <tbody><UnsavedNames db={db} names={namesElsewhere} alone={unsavedCount === 1} inset={inset} colSpan={colSpan} /></tbody>}
+          <UnsavedFoot databaseId={db.database!.id} colSpan={colSpan} />
 
           {db.visibleRows.length > 0 && (hasSummaries || !viewOnly) && <tfoot inert={viewOnly} className={hasSummaries ? undefined : 'print:hidden'}>
             <tr className="border-t border-border text-xs">

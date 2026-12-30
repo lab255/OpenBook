@@ -38,7 +38,10 @@ for (const who of classes) {
         await f.store.setPageAgentEdits(page.id, 'direct');
         const database = await f.store.createDatabase({
           pageId: page.id, schema: {
-            properties: [], views: [
+            properties: [
+              {id: 'before', name: 'Before', type: 'dependency', syncedPropertyId: 'after'},
+              {id: 'after', name: 'After', type: 'dependency', syncedPropertyId: 'before'},
+            ], views: [
               {
                 id: 'form', name: 'Fixture', type: 'form', filters: [], sorts: [], visiblePropertyIds: [],
                 formConfig: { acceptingResponses: true },
@@ -115,6 +118,7 @@ for (const who of classes) {
           body = { data: 'AQID', mime: 'audio/wav' };
         if (route.path.endsWith('/proposals')) body = {kind: 'page', name: 'proposed'};
         if (route.path.endsWith('/accept')) body = {fingerprint};
+        if (route.path.endsWith('/links')) body = {propertyId: 'before', add: [resource.row.id]};
         if (route.path === '/api/pages' && method === 'POST') body = {name: 'created', data: snapshot};
         let headers = f.headers[who];
         // Keep one app; rotate PAT credentials before the per-token rate ceiling.
@@ -171,7 +175,7 @@ for (const who of classes) {
 afterAll(() => {
   expect(Object.keys(observations)).toHaveLength(classes.length);
   const protectedRoutes = inventory.filter((r) => !['public', 'public-oidc', 'enumeration'].includes(r.gate));
-  expect(protectedRoutes).toHaveLength(138);
+  expect(protectedRoutes).toHaveLength(139);
   expect(protectedRoutes.filter((r) => r.unexercised)).toHaveLength(55);
   for (const route of protectedRoutes) {
     if (route.unexercised) {

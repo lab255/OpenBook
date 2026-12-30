@@ -147,7 +147,7 @@ import {readGroupSync, subscribeGroupSync, valueEqual, writeGroupSync} from './k
 import type {PageLinkResult} from '@/lib/pageLinks';
 import {InlineToolbar, type ToolbarState} from './InlineToolbar';
 import {useEditorUndo} from './useEditorUndo';
-import {useBlockEditor, type BlockEditorController} from './useBlockEditor';
+import {useBlockEditor, type BlockEditorController, type CaretRequest} from './useBlockEditor';
 import type {InlineAttrs} from './model';
 import {getPageIdForDoc} from '@/lib/aiBridge';
 import {requestComment, requestSuggestEdit, suggestHostReady} from '@/lib/suggestBridge';
@@ -220,6 +220,8 @@ export interface EditorUI {
 export interface BlockEditorHandle {
   /** Focus the first text block at its start, creating a paragraph if empty. */
   focusStart(): void;
+  /** Let `put` write into the document, as one step to undo, and put the caret where it says. */
+  takeIn?(put: () => CaretRequest | null): void;
 }
 
 export type DropRegion = 'above' | 'below' | 'left' | 'right';
@@ -245,6 +247,8 @@ export const BlockEditor: React.FC<{
   spellcheck?: boolean;
   /** The page hosting this editor — powers the "New page/database" commands. */
   pageId?: string;
+  /** A page that isn't in the library yet: where pages go that "[[" makes. */
+  parentPageId?: string;
   /** Imperative handle so the title can hand the caret to the first block. */
   focusRef?: React.Ref<BlockEditorHandle>;
   /** Leave the editor for the title above (caret at the top of the document). */
@@ -252,7 +256,7 @@ export const BlockEditor: React.FC<{
   /** Report the local caret/selection so peers can render it as a remote cursor
    *  (Collab T5). Fired throttled (~10Hz) as the selection moves; null on blur. */
   onSelectionChange?: (selection: LocalSelection | null) => void;
-}> = ({doc, readOnly = false, ariaLabel, fullWidth = false, compact = false, spellcheck = true, pageId, focusRef, onLeaveToTitle, onSelectionChange}) => {
+}> = ({doc, readOnly = false, ariaLabel, fullWidth = false, compact = false, spellcheck = true, pageId, parentPageId, focusRef, onLeaveToTitle, onSelectionChange}) => {
   // Build-time constant: hook order is fixed separately in editor/viewer builds.
   if (!__OB_SAFE_EXPORT_VIEWER__) useIdentityRepairWriter(doc, !readOnly);
   const editor = useBlockEditor(doc, readOnly);
@@ -288,6 +292,12 @@ export const BlockEditor: React.FC<{
   // Title → editor: focus the first text block, caret at its start. Load-time
   // text-less docs are seeded above; the fallback covers docs emptied later.
   useImperativeHandle(focusRef, () => ({
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? null : {takeIn(put: () => CaretRequest | null) {
+      editor.undo.stopCapturing();
+      const caret = put();
+      editor.undo.stopCapturing();
+      if (caret) editor.requestCaret(caret);
+    }}),
     focusStart() {
       // A read-only page (viewer / present) has no caret surface to hand off to —
       // and must never enter an editing state. Guarding here covers every entry
@@ -371,10 +381,10 @@ export const BlockEditor: React.FC<{
   // pageLinks.label would also resolve it, but the typed name avoids a flash).
   const createWikiPage = useCallback(
     async (name: string): Promise<PageLinkResult> => {
-      const id = await pageLinks.createPage(name, pageId ?? null);
+      const id = await pageLinks.createPage(name, pageId ?? (__OB_SAFE_EXPORT_VIEWER__ ? null : parentPageId ?? null));
       return {id, label: name, icon: pageLinks.icon(id)};
     },
-    [pageId],
+    __OB_SAFE_EXPORT_VIEWER__ ? [pageId] : [pageId, parentPageId],
   );
 
   // Embed a live database view as its own block (the "Link to database"

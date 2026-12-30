@@ -21,7 +21,7 @@ function Home() {
   return <div>{useNavigation().pages.length ? 'Home' : 'Welcome'}</div>;
 }
 vi.mock('@/screens', () => ({
-  ConnectedPageDocument: ({pageId}: {pageId: string}) => <div>Page {pageId}</div>,
+  PaneDocument: ({pageId}: {pageId: string}) => <div>Page {pageId}</div>,
   HomeScreen: () => <Home />,
   TrashScreen: () => <div>Trash</div>,
 }));

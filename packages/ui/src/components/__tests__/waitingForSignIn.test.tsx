@@ -14,7 +14,7 @@ vi.mock('@/providers/LibraryProvider', () => ({
   libraryHostLabel: (url: string) => new URL(url).host,
 }));
 vi.mock('@/screens', () => ({
-  ConnectedPageDocument: ({pageId}: {pageId: string}) => <div>Page {pageId}</div>,
+  PaneDocument: ({pageId}: {pageId: string}) => <div>Page {pageId}</div>,
   HomeScreen: () => <div>Home screen</div>,
   TrashScreen: () => <div>Trash screen</div>,
 }));
