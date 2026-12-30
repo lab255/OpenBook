@@ -452,7 +452,7 @@ test('claimed owner builds and publishes a file form; anonymous submit and MCP s
     );
     expect(suggestions).toHaveLength(1);
     expect(suggestions[0]).toMatchObject({
-      authorName: 'MCP client',
+      authorName: 'FORM-8 e2e (agent)',
       status: 'open',
       target: {blockId: form.blockId},
       payload: {applyKind: 'set_block_props', blockId: form.blockId},
