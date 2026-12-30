@@ -17,7 +17,7 @@ import {countPages, type Pages} from '@/lib/addressOpens';
 import {useTranslation} from '@/providers';
 import {isOwned, usualEffect, visitorEffect, type Facts} from './lines';
 import {Said} from './Said';
-import {Gone, Stale, useAccessChange} from './useAccessChange';
+import {Gone, Stale, useAccessChange, useAttempt} from './useAccessChange';
 
 const NAME: Record<VisitorShown['access'], TKey> = {
   nothing: 'visitors.nothing', shared: 'visitors.shared', every: 'visitors.every', nothingAtAddress: 'visitors.nothingAtAddress', accounts: 'visitors.accounts',
@@ -27,8 +27,9 @@ type Asked = {about: 'visitors'; to: VisitorChoice} | {about: 'usual'; to: 'memb
 
 /**
  * What people can open who aren't signed in, in one question for the whole library, and who
- * opens pages without a setting of their own. A choice that opens or closes anything is asked
- * about first, with what it does for whom. The old choice stays marked until then.
+ * opens pages without a setting of their own. A choice that opens or closes anything, or the web
+ * address itself, is asked about first, with what it does for whom. The old choice stays marked
+ * until then. Only comments are turned on and off at once: their switch says all of it.
  */
 export function Visitors({info, summary, web, host, network, again}: {
   info: InstanceInfo;
@@ -42,6 +43,7 @@ export function Visitors({info, summary, web, host, network, again}: {
 }) {
   const {t, locale} = useTranslation();
   const client = useData();
+  const attempt = useAttempt();
   const {busy, said, run, clear} = useAccessChange(again);
   const [asked, setAsked] = useState<Asked | null>(null);
   const usualId = useId();
@@ -73,7 +75,7 @@ export function Visitors({info, summary, web, host, network, again}: {
       return {library, address};
     };
   };
-  const save: DataClient['setInstancePolicy'] = (policy) => client.setInstancePolicy(policy);
+  const save: DataClient['setInstancePolicy'] = (policy) => attempt(() => client.setInstancePolicy(policy));
   const make = async (one: Asked) => {
     const read = readFor(one);
     const done = await run(() => (one.about === 'usual' ? chooseUsualAccess(one.to, facts, {read, save})
@@ -85,7 +87,7 @@ export function Visitors({info, summary, web, host, network, again}: {
     clear();
     setAsked(null);
     if (one.about === 'visitors' && one.to.access === shown.access && one.to.write === shown.write) return;
-    if (linesOf(facts, one).length > 0) setAsked(one);
+    if (linesOf(facts, one).length > 0 || effect(facts, one).address) setAsked(one);
     else void make(one);
   };
   const endWrites = () => {
@@ -96,18 +98,33 @@ export function Visitors({info, summary, web, host, network, again}: {
   const by = summary?.pagesBy;
   const add = (...all: Pages[]): Pages => all.reduce((a, b) => ({pages: a.pages + b.pages, rows: a.rows + b.rows}), {pages: 0, rows: 0});
   const none = (pages: Pages) => pages.pages + pages.rows === 0;
-  const now = (pages: Pages) => t('visitors.now', {pages: countPages(t, pages)});
+  // What they can do there belongs to the choice that holds, or that is being asked about.
+  const reads = (access: VisitorAccess) => ((known && access === shown.access) || (asked?.about === 'visitors' && asked.to.access === access)) && t('visitors.canRead');
   const accounts = by && add(by.authenticated, by.public);
   const formLinks = !!summary?.forms.some(({kind, accepting}) => kind === 'database' && accepting);
   const inside = visitorsInLibrary(info).access;
   const hint: Record<VisitorShown['access'], string> = {
     nothing: owned ? say(t('visitors.nothingHint'), !!accounts && !none(accounts) && t('visitors.nothingAccounts', {pages: countPages(t, accounts)}), formLinks && t('sharePage.formLinks')) : t('visitors.nothingUnowned'),
-    shared: by && none(by.public) ? t('visitors.noLinks') : say(by && now(by.public), t('visitors.canRead')),
-    every: say(by && owned && now(add(by.usual, by.public)), owned && t('visitors.everyHint'), t('visitors.canRead')),
+    shared: by && none(by.public) ? t('visitors.noLinks') : say(by && t('visitors.now', {pages: countPages(t, by.public)}), reads('shared')),
+    every: say(owned && (by ? t('visitors.nowExcept', {pages: countPages(t, add(by.usual, by.public))}) : t('visitors.everyHint')), reads('every')),
     nothingAtAddress: say(t('visitors.signInAt', {host: host ?? ''}), network === 'on' && t(inside === 'every' ? 'visitors.networkEvery' : 'visitors.networkShared'), network === 'unknown' && t('access.lanUnknownHint')),
     accounts: t('visitors.accountsHint'),
   };
-  const row = (access: VisitorShown['access'], disabled = false): Choice<VisitorShown['access']> => ({value: access, label: t(NAME[access]), hint: hint[access], disabled});
+  const writes = t(owned ? 'visitors.comment' : 'visitors.edit');
+  const mayWrite = known && (shown.access === 'every' || shown.write) && asked?.about !== 'visitors';
+  const row = (access: VisitorShown['access'], disabled = false): Choice<VisitorShown['access']> => ({
+    value: access, label: t(NAME[access]), hint: hint[access], disabled,
+    more: mayWrite && access === shown.access && (
+      <SettingsToggle
+        plain
+        label={writes}
+        hint={owned ? t('visitors.commentHint') : undefined}
+        checked={shown.write}
+        disabled={busy}
+        onCheckedChange={(on) => (on ? choose({about: 'visitors', to: {access: 'every', write: true}}) : endWrites())}
+      />
+    ),
+  });
   const all: VisitorAccess[] = ['nothing', ...(owned ? ['shared'] as const : []), 'every'];
   const choices = [
     // What isn't offered is shown for as long as it holds.
@@ -119,23 +136,21 @@ export function Visitors({info, summary, web, host, network, again}: {
   const mayPickUsual = owned && inside !== 'every';
   const question = asked && canBe(facts, asked) && (() => {
     const {opens, closes, address} = effect(facts, asked);
+    const writing = asked.about === 'visitors' && asked.to.access === shown.access;
     const closing = asked.about === 'visitors' && asked.to.access === 'nothing';
     const name = t(asked.about === 'usual' ? asked.to === 'members' ? 'sharePage.members' : 'sharePage.onlyAdded' : NAME[asked.to.access]);
     return (
       <Question
         key={JSON.stringify(asked)}
-        title={address ? t('visitors.openTitle', {host: host ?? ''}) : closing ? t('visitors.closeTitle') : t('sharePage.changeTo', {choice: name})}
+        title={address ? t('visitors.openTitle', {host: host ?? ''}) : closing ? t('visitors.closeTitle') : writing ? t('visitors.changeTitle') : t('sharePage.changeTo', {choice: name})}
         lines={[...opens, ...closes]}
-        action={t(address ? 'visitors.openAddress' : closing ? 'visitors.closeLibrary' : 'sharePage.change')}
+        action={t(address ? 'visitors.openAddress' : closing ? 'visitors.closeLibrary' : writing ? 'visitors.letChange' : 'sharePage.change')}
         busy={busy}
         onCancel={() => {clear(); setAsked(null);}}
         onGo={() => void make(asked)}
       />
     );
   })();
-  const writes = t(owned ? 'visitors.comment' : 'visitors.edit');
-  const writesHint = owned ? t('visitors.commentHint') : undefined;
-  const mayWrite = known && (shown.access === 'every' || shown.write);
 
   return (
     <div className="flex flex-col gap-6">
@@ -157,16 +172,6 @@ export function Visitors({info, summary, web, host, network, again}: {
           </div>
         )}
         {asked?.about === 'visitors' && question}
-        {mayChange && mayWrite && (
-          <SettingsToggle
-            plain
-            label={writes}
-            hint={writesHint}
-            checked={shown.write}
-            disabled={busy}
-            onCheckedChange={(on) => (on ? choose({about: 'visitors', to: {access: 'every', write: true}}) : endWrites())}
-          />
-        )}
         {!known && (web.loading ? (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />{t('visitors.checking')}</p>
         ) : (

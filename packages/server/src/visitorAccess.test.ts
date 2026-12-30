@@ -206,7 +206,7 @@ describe('making a choice', () => {
     openAddress: async () => {
       writes.push('address');
       if (follows) address = 'published';
-      return follows;
+      return follows ? 'open' as const : 'closed' as const;
     },
   };
   let mine: string;
@@ -236,6 +236,19 @@ describe('making a choice', () => {
     expect(await info()).toMatchObject({guestAccess: 'off', defaultVisibility: 'public'});
   });
 
+  it('closes the library also when its address can be read again by then', async () => {
+    await put({guestAccess: 'read'});
+    address = 'unread';
+    const seen = await by.read();
+    address = 'published';
+    writes = [];
+    expect(await chooseVisitorAccess({access: 'nothing', write: false}, seen, by)).toBe('done');
+    expect([writes, (await info()).guestAccess]).toEqual([['library'], 'off']);
+    // What the library itself allows still has to be what was shown.
+    await put({guestAccess: 'write'});
+    expect(await chooseVisitorAccess({access: 'nothing', write: false}, seen, by)).toBe('changed');
+  });
+
   it('writes nothing for a choice that isn\'t offered there', async () => {
     address = 'unread';
     expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('notOffered');
@@ -253,7 +266,8 @@ describe('making a choice', () => {
     follows = false;
     expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('addressClosed');
     expect(visitorAccess(await by.read())).toEqual({access: 'nothingAtAddress', write: false});
-    expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), {...by, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressClosed');
+    expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), {...by, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressUnknown');
+    expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), {...by, openAddress: async () => 'unknown'})).toBe('addressUnknown');
     follows = true;
     expect(await chooseVisitorAccess({access: 'every', write: false}, await by.read(), by)).toBe('done');
     expect(address).toBe('published');
@@ -322,7 +336,7 @@ describe('the smaller changes beside it', () => {
   it('opens an address only while it is closed, and never the library', async () => {
     for (const now of ALL) {
       let opened = 0;
-      const is = await openVisitorAddress(now, {read: async () => now, openAddress: async () => {opened++; return true;}});
+      const is = await openVisitorAddress(now, {read: async () => now, openAddress: async () => {opened++; return 'open';}});
       expect([is, opened]).toEqual(isAddressClosed(now.address) ? ['done', 1] : ['notOffered', 0]);
     }
   });
@@ -335,7 +349,7 @@ describe('the smaller changes beside it', () => {
     expect(await endVisitorWrites(seen, by)).toBe('changed');
     expect(await chooseUsualAccess('restricted', seen, by)).toBe('changed');
     expect(await openVisitorAddress(seen, by)).toBe('changed');
-    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: async () => false})).toBe('addressClosed');
-    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressClosed');
+    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: async () => 'closed'})).toBe('addressClosed');
+    expect(await openVisitorAddress(seen, {read: async () => seen, openAddress: () => Promise.reject(new Error('away'))})).toBe('addressUnknown');
   });
 });

@@ -26,7 +26,7 @@ nothing else. The rule is the one the web address uses for a visitor who isn't s
 | **Nothing** | nothing (401) |
 
 Rows of a database open with its page. If the web address asks everyone to sign in, the
-network still doesn't: the panel says so.
+network still doesn't: the question about people who aren't signed in says so.
 
 Everything else is refused (403, code `network-view-only`, with a sentence that says where to
 go instead), whatever the request carries: signing in, agent tokens, MCP, comments, edits,

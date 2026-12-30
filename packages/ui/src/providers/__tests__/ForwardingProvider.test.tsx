@@ -425,7 +425,7 @@ describe('ForwardingProvider — who the address lets in', () => {
     expect(result.current.siteVisibilityBusy).toBe(false);
   });
 
-  it('counts only the last of several reads', async () => {
+  it('counts only the last of several reads, for whoever asked', async () => {
     h.readVisibility.mockResolvedValue('published');
     const {result} = await online();
     await waitFor(() => expect(result.current.siteVisibility).toBe('published'));
@@ -435,10 +435,27 @@ describe('ForwardingProvider — who the address lets in', () => {
       const first = result.current.readSiteVisibility!();
       expect(await result.current.readSiteVisibility!()).toBe('restricted');
       late('published');
-      expect(await first).toBeUndefined();
+      expect(await first).toBe('restricted');
     });
     expect(result.current.siteVisibility).toBe('restricted');
     expect(result.current.siteVisibilityUnread).toBe(false);
+  });
+
+  it('says what a change did also when something else reads at the same moment', async () => {
+    h.readVisibility.mockResolvedValue('published');
+    const {result} = await online();
+    await waitFor(() => expect(result.current.siteVisibility).toBe('published'));
+    h.readVisibility.mockClear();
+    let answer: (to: string) => void = () => {};
+    h.readVisibility.mockReturnValueOnce(new Promise<string>((done) => {answer = done;}) as never).mockResolvedValue('restricted');
+    await act(async () => {
+      const change = result.current.setSiteVisibility('restricted');
+      await vi.waitFor(() => expect(h.readVisibility).toHaveBeenCalledTimes(1));
+      const other = result.current.readSiteVisibility!();
+      answer('restricted');
+      expect(await change).toBe('restricted');
+      expect(await other).toBe('restricted');
+    });
   });
 });
 

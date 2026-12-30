@@ -28,15 +28,15 @@ const off = {
 const on = {...off, enabled: true, status: 'online', host: HOST, publishedHost: HOST};
 const account = {...h.account};
 
-function show(forwarding: object, {gate = 'published' as AddressGate, info = {}, tokens = 0, platform = {}, unknown = false}: {
-  gate?: AddressGate; info?: Partial<InstanceInfo>; tokens?: number; platform?: PlatformCapabilities; unknown?: boolean;
+function show(forwarding: object, {gate = 'published' as AddressGate, info = {}, tokens = 0, platform = {}, unknown = false, forms = false, link = 2}: {
+  gate?: AddressGate; info?: Partial<InstanceInfo>; tokens?: number; platform?: PlatformCapabilities; unknown?: boolean; forms?: boolean; link?: number;
 } = {}) {
   h.forwarding = {...off, enable: vi.fn(async (_: MayMove, stillSo: StillSo) => {await stillSo();}), disable: vi.fn(), ...forwarding};
   const at = {
     info: {ownerSubject: 'o', claimed: true, guestAccess: 'read', defaultVisibility: 'members', you: {kind: 'user', subject: 'o', verifiedVia: 'jws'}, ...info} as InstanceInfo,
     summary: {
-      ownerSubject: 'o', guestAccess: 'read', defaultVisibility: 'members', members: [], pageGrants: [], openPages: [], forms: [], membersFollowLibrary: false, emailAuthority: null,
-      pagesBy: {usual: {pages: 3, rows: 0}, public: {pages: 2, rows: 0}, authenticated: {pages: 0, rows: 0}, members: {pages: 0, rows: 0}, restricted: {pages: 0, rows: 0}},
+      ownerSubject: 'o', guestAccess: 'read', defaultVisibility: 'members', members: [], pageGrants: [], openPages: [], forms: forms ? [{id: 'f', page: {id: 'p', name: 'P', trashed: false}, kind: 'database', accepting: true}] : [], membersFollowLibrary: false, emailAuthority: null,
+      pagesBy: {usual: {pages: 3, rows: 0}, public: {pages: link, rows: 0}, authenticated: {pages: 0, rows: 0}, members: {pages: 0, rows: 0}, restricted: {pages: 0, rows: 0}},
       agents: {enabled: true, remote: true, edits: 'suggest', directPages: [], tokens: Array.from({length: tokens}, (_, i) => ({id: `${i}`, remote: true}) as AgentTokenMeta)},
     } as unknown as AccessSummary,
     gate,
@@ -75,6 +75,14 @@ describe('turning it on', () => {
     expect(screen.queryByRole('button', {name: 'Turn on web address'})).toBeNull();
   });
 
+  it('says that visitors can also comment, and that links to forms work', async () => {
+    const {at} = show({}, {forms: true});
+    at.summary = {...at.summary, guestAccess: 'write'};
+    fireEvent.click(toggle());
+    expect(await screen.findByText('They can also comment there and suggest changes.')).toBeTruthy();
+    expect(screen.getByText('Links to forms work there without signing in.')).toBeTruthy();
+  });
+
   it('checks once more, and shows what changed instead of turning on', async () => {
     let still: boolean | undefined;
     const {at} = show({enable: vi.fn(async (_: MayMove, stillSo: StillSo) => {still = await stillSo();})});
@@ -100,7 +108,7 @@ describe('turning it on', () => {
     expect(screen.getByText(`To turn this on, open the library on ${HERE} first.`)).toBeTruthy();
     cleanup();
     show({...on, otherLibrary: 'https://other.example'}, {unknown: true, gate: 'elsewhere'});
-    expect(screen.getByText(`To change who can visit, open the library on ${HERE}.`)).toBeTruthy();
+    expect(screen.getByText(`To change who can open this library, open it on ${HERE}.`)).toBeTruthy();
     expect(sign()).toBeNull();
     fireEvent.click(toggle());
     expect(h.forwarding.disable).toHaveBeenCalledTimes(1);
@@ -161,6 +169,28 @@ describe('everyone signs in at the web address', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Something changed in the meantime.');
     expect(set).not.toHaveBeenCalled();
     expect(question()[1]).toBe('Anyone can open all 5 pages.');
+  });
+
+  it.each<[AddressGate, string]>([
+    ['unread', 'OpenBook couldn’t check who the web address lets in now.'], ['restricted', 'The web address still asks everyone to sign in. Try again.'],
+  ])('says what is known after opening it while the account says %s', async (then, text) => {
+    const {at, set} = show(on, {gate: 'restricted'});
+    set.mockImplementation(async () => (at.gate = then));
+    fireEvent.click(sign()!);
+    go('Open web address');
+    await waitFor(() => expect(screen.getAllByRole('alert').map((one) => one.textContent)).toContain(text));
+  });
+
+  it.each<[string, Parameters<typeof show>[1], string[]]>([
+    ['comments', {info: {guestAccess: 'write', defaultVisibility: 'public'}}, ['Anyone can open all 5 pages.', 'They can also comment there and suggest changes.']],
+    ['forms', {forms: true}, ['Anyone with the link can open the 2 pages shared by link.', 'Links to forms work there without signing in.']],
+    ['nothing to comment on', {info: {guestAccess: 'write'}, link: 0}, ['Pages you share by link later can be opened there without signing in.']],
+    ['pages for everybody with an account, with visitors turned away', {gate: 'members', info: {guestAccess: 'off', defaultVisibility: 'public'}},
+      ['Anyone with an OpenBook account can open the 2 pages shared by link.', 'Anyone with an OpenBook account can open the 3 pages that follow the library.']],
+  ])('names %s before it is opened', (_, how, lines) => {
+    show(on, {gate: 'restricted', ...how});
+    fireEvent.click(sign()!);
+    expect(question().slice(1)).toEqual(lines);
   });
 
   it.each<[string, Parameters<typeof show>[1]]>([

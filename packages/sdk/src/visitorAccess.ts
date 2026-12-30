@@ -115,9 +115,10 @@ export function opensWhenOwned(library: VisitorLibrary): 'visitors' | 'accounts'
   return usual === 'public' || usual === 'authenticated' ? 'accounts' : null;
 }
 
-const same = (a: VisitorSetting, b: VisitorSetting): boolean =>
-  a.address === b.address && a.library.guestAccess === b.library.guestAccess && usualOf(a.library) === usualOf(b.library)
+const sameLibrary = (a: VisitorSetting, b: VisitorSetting): boolean =>
+  a.library.guestAccess === b.library.guestAccess && usualOf(a.library) === usualOf(b.library)
   && owned(a.library) === owned(b.library) && (a.library.usualBefore ?? null) === (b.library.usualBefore ?? null);
+const same = (a: VisitorSetting, b: VisitorSetting): boolean => a.address === b.address && sameLibrary(a, b);
 
 export type VisitorOutcome =
   | 'done'
@@ -126,7 +127,12 @@ export type VisitorOutcome =
   /** It can't be made there. Nothing was written, and asking again doesn't help. */
   | 'notOffered'
   /** The library has the choice, but its web address didn't say that it follows. Read it again. */
-  | 'addressClosed';
+  | 'addressClosed'
+  /** The library has the choice, but nobody could tell whether its web address follows. */
+  | 'addressUnknown';
+
+/** What a web address does once it was asked to let people through who aren't signed in. */
+export type AddressOpened = 'open' | 'closed' | 'unknown';
 
 export interface VisitorChange {
   /** Both as they are at this moment, not as they were shown. */
@@ -137,9 +143,9 @@ export interface VisitorChange {
 const policyOf = (library: VisitorLibrary): VisitorPolicy => ({guestAccess: library.guestAccess, defaultVisibility: usualOf(library)});
 
 /** Saves what a choice that was made while `seen` was shown comes to now. `make` says null if it can't be made. */
-async function change(seen: VisitorSetting, {read, save}: VisitorChange, make: (now: VisitorSetting) => VisitorPlan | null): Promise<{is: VisitorOutcome; plan?: VisitorPlan}> {
+async function change(seen: VisitorSetting, {read, save}: VisitorChange, make: (now: VisitorSetting) => VisitorPlan | null, holds = same): Promise<{is: VisitorOutcome; plan?: VisitorPlan}> {
   const now = await read();
-  if (!same(now, seen)) return {is: 'changed'};
+  if (!holds(now, seen)) return {is: 'changed'};
   const plan = make(now);
   if (!plan) return {is: 'notOffered'};
   if (plan.policy) {
@@ -149,19 +155,22 @@ async function change(seen: VisitorSetting, {read, save}: VisitorChange, make: (
   return {is: 'done', plan};
 }
 
+const opened = async (openAddress: () => Promise<AddressOpened>): Promise<VisitorOutcome> =>
+  ({open: 'done', closed: 'addressClosed', unknown: 'addressUnknown'} as const)[await openAddress().catch(() => 'unknown' as const)];
+
 /**
  * Makes a choice that somebody agreed to while `seen` was shown. The library comes first and
  * its address after it, so that in between nobody has more than before and after.
  * What `read` and `save` throw is passed on; the address is then as it was. An address that
- * can't be reached is `addressClosed`, because the library has changed by then.
+ * can't be reached is `addressUnknown`, because the library has changed by then.
  */
 export async function chooseVisitorAccess(choice: VisitorChoice, seen: VisitorSetting, by: VisitorChange & {
   /** Lets people through who aren't signed in, and says whether the address does so now. */
-  openAddress(): Promise<boolean>;
+  openAddress(): Promise<AddressOpened>;
 }): Promise<VisitorOutcome> {
-  const {is, plan} = await change(seen, by, (now) => visitorPlan(choice, now));
-  if (!plan?.opensAddress) return is;
-  return await by.openAddress().catch(() => false) ? 'done' : 'addressClosed';
+  // Closing the library is the same whatever its address does.
+  const {is, plan} = await change(seen, by, (now) => visitorPlan(choice, now), choice.access === 'nothing' ? sameLibrary : same);
+  return plan?.opensAddress ? opened(by.openAddress) : is;
 }
 
 /** Ends that visitors may comment, or change pages where nobody owns the library. What they can
@@ -170,11 +179,11 @@ export const endVisitorWrites = async (seen: VisitorSetting, by: VisitorChange):
   (await change(seen, by, ({library}) => ({policy: library.guestAccess === 'write' ? {...policyOf(library), guestAccess: 'read'} : null, opensAddress: false}))).is;
 
 /** Lets people through at a closed web address who aren't signed in. The library stays as it is. */
-export async function openVisitorAddress(seen: VisitorSetting, by: Pick<VisitorChange, 'read'> & {openAddress(): Promise<boolean>}): Promise<VisitorOutcome> {
+export async function openVisitorAddress(seen: VisitorSetting, by: Pick<VisitorChange, 'read'> & {openAddress(): Promise<AddressOpened>}): Promise<VisitorOutcome> {
   const now = await by.read();
   if (!same(now, seen)) return 'changed';
   if (!isAddressClosed(now.address)) return 'notOffered';
-  return await by.openAddress().catch(() => false) ? 'done' : 'addressClosed';
+  return opened(by.openAddress);
 }
 
 /** Who opens pages without a setting of their own, apart from visitors. While those open every

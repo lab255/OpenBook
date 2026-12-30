@@ -9,6 +9,7 @@ import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useForwarding, usePlatformCapabilities, useTranslation} from '@/providers';
 import {CopyButton} from './CopyButton';
+import {useAttempt} from './useAccessChange';
 
 /** Whether the library of this computer has no owner yet; null when that can't be told. */
 const askOwnerMissing = async (controls: ServerControls | undefined): Promise<boolean | null> => (await controls?.lanNeedsOwner?.().catch(() => null)) ?? null;
@@ -18,19 +19,18 @@ const askOwnerMissing = async (controls: ServerControls | undefined): Promise<bo
  * nothing else; the server refuses the rest (its `networkView.ts`). What that is, is said
  * before it is turned on, and read again at that moment.
  */
-export function Network({info, summary, loading, closed, onChange, again}: {
+export function Network({info, summary, loading, onChange, again}: {
   /** Null if it can't be read. */
   info: ServerInfo | null;
   /** Who can open this computer's library. Null while that isn't known, or another one is open. */
   summary: AccessSummary | null;
   loading: boolean;
-  /** At the web address, everybody has to sign in. */
-  closed: boolean;
   onChange: (info: ServerInfo) => void;
   again: () => Promise<void>;
 }) {
   const {t} = useTranslation();
   const client = useData();
+  const attempt = useAttempt();
   const {serverControls} = usePlatformCapabilities();
   const {status, otherLibrary} = useForwarding();
   const [busy, setBusy] = useState(false);
@@ -48,7 +48,7 @@ export function Network({info, summary, loading, closed, onChange, again}: {
     if (opensNothing(audience)) return t('networkView.nothing');
     return [
       t(on ? 'networkView.opens' : 'networkView.willOpen', {pages: networkPages(t, audience)}),
-      audience.every && now.guestAccess === 'write' && t('networkView.viewOnly'),
+      !on && audience.every && now.guestAccess === 'write' && t('networkView.viewOnly'),
     ].filter(Boolean).join(' ');
   }, [t]);
 
@@ -72,7 +72,7 @@ export function Network({info, summary, loading, closed, onChange, again}: {
           return;
         }
       }
-      const then = await serverControls.publish!(next);
+      const then = await attempt(() => serverControls.publish!(next));
       onChange(then);
       if (next && !then.published) {
         // The host left it off: there is no owner, or it couldn't tell.
@@ -110,7 +110,6 @@ export function Network({info, summary, loading, closed, onChange, again}: {
             {info.lanAddress && <CopyButton text={info.lanAddress} />}
           </div>
           <p className="text-xs text-muted-foreground">{t('connection.openInBrowserHint')}</p>
-          {closed && summary && !opensNothing(networkAudience(summary)) && <p className="text-xs text-muted-foreground">{t('networkView.webSignsIn')}</p>}
         </>
       )}
       {problem && <p role="alert" className="text-sm">{problem}</p>}

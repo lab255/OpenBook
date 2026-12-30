@@ -1,5 +1,5 @@
 import {useCallback} from 'react';
-import {isAddressClosed, type AddressGate, type SiteVisibility} from '@book.dev/sdk';
+import {isAddressClosed, type AddressGate, type AddressOpened, type SiteVisibility} from '@book.dev/sdk';
 import {useOpenAddress} from '@/lib/useOpenAddress';
 import {usePlatformCapabilities} from '@/providers';
 
@@ -25,8 +25,8 @@ export function useAddressGate(): WebGate {
   return {gate, loading: gate === 'unread' && !siteVisibilityUnread, read, set};
 }
 
-/** For a choice that opens the address: whether it is open now. */
-export const opensGate = ({set}: WebGate) => async (): Promise<boolean> => {
+/** For a choice that opens the address: what it does now. */
+export const opensGate = ({set}: WebGate) => async (): Promise<AddressOpened> => {
   const now = await set('published');
-  return now !== 'unread' && !isAddressClosed(now);
+  return now === 'unread' ? 'unknown' : isAddressClosed(now) ? 'closed' : 'open';
 };

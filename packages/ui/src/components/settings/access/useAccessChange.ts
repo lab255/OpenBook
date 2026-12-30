@@ -1,6 +1,11 @@
-import {useCallback, useState} from 'react';
+import {createContext, useCallback, useContext, useState} from 'react';
 import type {VisitorOutcome} from '@book.dev/sdk';
 import type {TKey} from '@/i18n';
+
+export type Attempt = <T>(make: () => Promise<T>) => Promise<T>;
+/** Whatever writes goes through this, so that Settings → Access knows of it if it can't read afterwards. */
+export const AttemptContext = createContext<Attempt>((make) => make());
+export const useAttempt = (): Attempt => useContext(AttemptContext);
 
 /** What was shown when somebody agreed to it isn't what would happen now. */
 export class Stale extends Error {}
@@ -8,7 +13,7 @@ export class Stale extends Error {}
 export class Gone extends Error {}
 
 const PROBLEM: Partial<Record<VisitorOutcome, TKey>> = {
-  changed: 'visitors.changed', notOffered: 'visitors.notOffered', addressClosed: 'visitors.stillClosed',
+  changed: 'visitors.changed', notOffered: 'visitors.notOffered', addressClosed: 'visitors.stillClosed', addressUnknown: 'visitors.gateUnknown',
 };
 
 /**

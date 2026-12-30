@@ -837,7 +837,7 @@ export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
 export {
   chooseUsualAccess, chooseVisitorAccess, endVisitorWrites, isAddressClosed, openVisitorAddress, opensWhenOwned, visitorAccess, visitorChoices, visitorPlan, visitorsInLibrary,
-  type AddressGate, type VisitorAccess, type VisitorChoice, type VisitorLibrary, type VisitorOutcome, type VisitorPlan, type VisitorPolicy, type VisitorSetting, type VisitorShown,
+  type AddressGate, type AddressOpened, type VisitorAccess, type VisitorChoice, type VisitorLibrary, type VisitorOutcome, type VisitorPlan, type VisitorPolicy, type VisitorSetting, type VisitorShown,
 } from './visitorAccess.js';
 export {noticeWebSources, WEB_SOURCE_BLOCK, WEB_SOURCE_DIFFERS, WEB_SOURCE_LIST_NOTE, WEB_SOURCE_LOCKED, WEB_SOURCE_NOTE, WEB_SOURCE_ORDER, webSourceNote, webSourceRefusal, webSourceSaveRefusal, withWebSourceNote, type BlockChange} from './webSource.js';
 

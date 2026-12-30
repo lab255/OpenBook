@@ -3,7 +3,7 @@ import {
 } from '@book.dev/sdk';
 import type {TKey} from '@/i18n';
 import {accessRows, hasAccess, worksOverWeb} from '@/lib/accessRows';
-import {countPages, type Pages} from '@/lib/addressOpens';
+import {countPages, visitorsAlso, type Pages} from '@/lib/addressOpens';
 
 /**
  * What a change to who can open the library does, for whom, and to how many pages. All of it is
@@ -40,7 +40,7 @@ function everyPage(t: Say, facts: Facts): string {
 
 /** What people can do at the web address once it asks nobody to sign in, beyond what visitors can. */
 function gateOpens(t: Say, facts: Facts, usual: EffectiveVisibility): string[] {
-  const {summary, address} = facts;
+  const {summary, address, library} = facts;
   // Whoever signs in gets through any other closed gate.
   const members = address === 'members';
   const people = summary && accessRows(summary, true).people.filter(hasAccess);
@@ -48,21 +48,27 @@ function gateOpens(t: Say, facts: Facts, usual: EffectiveVisibility): string[] {
   const apps = summary?.agents.tokens.filter((token) => worksOverWeb(token, summary.agents)).length ?? null;
   const signedIn = by(facts, 'authenticated');
   const follow = by(facts, 'usual');
+  // With visitors turned away, what is open to them opens for everybody with an account.
+  const off = library.guestAccess === 'off';
+  const link = by(facts, 'public');
   return [
     members && added !== 0 && (added === null ? t('visitors.addedAny') : t(added === 1 ? 'visitors.addedOne' : 'visitors.addedMany', {n: added})),
     members && !summary?.membersFollowLibrary && people?.some(({library}) => library) !== false && t('visitors.membersReach'),
     apps !== 0 && t('visitors.appsReach'),
     members && some(signedIn) && t('visitors.accountsOpen', {pages: phrase(t, 'signedIn', signedIn)}),
-    members && usual === 'authenticated' && some(follow) && t('visitors.accountsOpen', {pages: phrase(t, 'follow', follow)}),
+    members && off && some(link) && t('visitors.accountsOpen', {pages: phrase(t, 'link', link)}),
+    members && (usual === 'authenticated' || (off && usual === 'public')) && some(follow) && t('visitors.accountsOpen', {pages: phrase(t, 'follow', follow)}),
   ].filter((line) => line !== false);
 }
 
 /** What opening the web address does, while the library itself stays as it is. */
 export function opensAddress(t: Say, facts: Facts): string[] {
-  const {access} = visitorsInLibrary(facts.library);
+  const {access, write} = visitorsInLibrary(facts.library);
   const link = by(facts, 'public');
+  const opens = access === 'every' ? some(by(facts, 'usual')) || some(link) : access === 'shared' && some(link);
   return [
-    ...(access === 'every' ? [everyPage(t, facts)] : access === 'shared' && some(link) ? [t('visitors.linkOpen', {pages: phrase(t, 'link', link)})] : []),
+    ...(access === 'every' ? [everyPage(t, facts)] : access === 'shared' ? [some(link) ? t('visitors.linkOpen', {pages: phrase(t, 'link', link)}) : t('visitors.linkLater')] : []),
+    ...visitorsAlso(t, write && opens, facts.summary),
     ...gateOpens(t, facts, usualOf(facts)),
   ];
 }
@@ -80,7 +86,7 @@ export function visitorEffect(t: Say, facts: Facts, choice: VisitorChoice): Effe
   if (!isOwned(facts.library)) {
     // No page has a setting that counts.
     if (choice.access === 'nothing') effect.closes.push(t('visitors.allLose'));
-    else if (before.access === 'nothing') effect.opens.push(t(choice.write ? 'visitors.allChange' : 'visitors.allOpen'));
+    else if (before.access === 'nothing' || (choice.write && !before.write)) effect.opens.push(t(choice.write ? 'visitors.allChange' : 'visitors.allOpen'));
     return effect;
   }
   if (plan.opensAddress) effect.opens.push(...opensAddress(t, after));
@@ -99,9 +105,15 @@ export function visitorEffect(t: Say, facts: Facts, choice: VisitorChoice): Effe
   if (losesLink) effect.closes.push(t(losesFollow ? 'visitors.loseToo' : 'visitors.lose', {pages: phrase(t, 'link', link)}));
   if (before.write && !choice.write && !nobody && choice.access !== 'nothing') effect.closes.push(t('visitors.loseComments'));
   if (some(follow)) effect.closes.push(...usualLoses(t, facts, usual, then, losesFollow));
+  if (WIDE.indexOf(then) < WIDE.indexOf(usual) && someDepend(facts)) effect.closes.push(t('visitors.dependLose'));
   if ((losesFollow || losesLink) && usual !== 'authenticated') effect.closes.push(t('visitors.back'));
   return effect;
 }
+
+const WIDE: EffectiveVisibility[] = ['restricted', 'members', 'authenticated', 'public'];
+/** A page with a setting of its own can still depend on the usual access, through what is above
+ *  it. The server doesn't count those, so this is only whether there can be any. */
+const someDepend = (facts: Facts): boolean => WIDE.some((one) => some(by(facts, one)));
 
 /** Who no longer opens pages without a setting of their own, apart from visitors. */
 function usualLoses(t: Say, facts: Facts, usual: EffectiveVisibility, then: EffectiveVisibility, those: boolean): string[] {
@@ -115,7 +127,11 @@ function usualLoses(t: Say, facts: Facts, usual: EffectiveVisibility, then: Effe
 /** What another usual access does to pages without a setting of their own. */
 export function usualEffect(t: Say, facts: Facts, to: 'members' | 'restricted'): string[] {
   const follow = by(facts, 'usual');
-  if (!some(follow)) return [];
   const usual = usualOf(facts);
-  return usual === 'restricted' && to === 'members' ? [t('visitors.membersOpen', {pages: phrase(t, 'follow', follow)})] : usualLoses(t, facts, usual, to, false);
+  if (usual === to) return [];
+  const opens = usual === 'restricted';
+  return [
+    ...(!some(follow) ? [] : opens ? [t('visitors.membersOpen', {pages: phrase(t, 'follow', follow)})] : usualLoses(t, facts, usual, to, false)),
+    ...(someDepend(facts) ? [t(opens ? 'visitors.dependOpen' : 'visitors.dependLose')] : []),
+  ];
 }

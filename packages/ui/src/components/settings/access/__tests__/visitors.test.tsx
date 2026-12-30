@@ -40,6 +40,7 @@ const radio = (name: string) => screen.getByText(name).closest('[role=radio]')!;
 const marked = () => screen.queryAllByRole('radio').filter((one) => one.getAttribute('aria-checked') === 'true').map((one) => one.getAttribute('data-value'));
 const question = () => [...screen.getByRole('group').querySelectorAll('p')].map((p) => p.textContent);
 const go = (name: string) => fireEvent.click(within(screen.getByRole('group')).getByRole('button', {name}));
+const DEPEND = 'Some people can lose pages that have a setting of their own but still depend on the library.';
 const BACK = 'The pages keep their own settings, so you can bring this back by choosing again.';
 
 afterEach(cleanup);
@@ -63,7 +64,7 @@ it('names who loses access before “Nothing”, and changes nothing when that i
   fireEvent.click(radio('Nothing'));
   expect(question()).toEqual([
     'Close this library to people who aren’t signed in?', 'People who aren’t signed in can no longer open the 14 pages that follow the library.', 'They can no longer open the 2 pages shared by link.',
-    'People with an OpenBook account who aren’t members can no longer open those pages either. Members and people you added keep them.', BACK,
+    'People with an OpenBook account who aren’t members can no longer open those pages either. Members and people you added keep them.', DEPEND, BACK,
   ]);
   go('Cancel');
   expect(screen.queryByRole('group')).toBeNull();
@@ -76,6 +77,13 @@ it('doesn’t ask when nobody loses anything', async () => {
   fireEvent.click(radio('Nothing'));
   await waitFor(() => expect(marked()).toEqual(['nothing']));
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('says that pages can close when only others than those that follow the library depend on it', async () => {
+  const {save} = library({info: {defaultVisibility: 'public', usualBefore: 'restricted'}, by: {usual: NONE, public: NONE, members: pages(2)}});
+  fireEvent.click(radio('Nothing'));
+  expect(question()).toEqual(['Close this library to people who aren’t signed in?', DEPEND]);
+  expect(save).not.toHaveBeenCalled();
 });
 
 it('writes nothing for the choice that holds', () => {
@@ -97,12 +105,46 @@ it('opens the web address too, after saying whom it lets in', async () => {
   expect(save.mock.calls.every(([policy]) => policy.defaultVisibility === 'members')).toBe(true);
 });
 
-it('says so when the web address stays closed, and doesn’t claim it is open', async () => {
+it('asks before the address opens also while no page is shared by link', async () => {
+  const {save, open} = library({gate: 'restricted', by: {public: NONE}});
+  fireEvent.click(radio('Only pages shared by link'));
+  expect(question()).toEqual(['Let people reach garden.example without signing in?', 'Pages you share by link later can be opened there without signing in.']);
+  expect(save).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  go('Open web address');
+  await waitFor(() => expect(marked()).toEqual(['shared']));
+});
+
+it('asks before everybody may change a library without an owner', async () => {
+  const {save} = library({info: {ownerSubject: null, claimed: false, guestAccess: 'read'}, summary: null});
+  const change = () => screen.queryByRole('switch', {name: /They can also change pages/});
+  fireEvent.click(change()!);
+  expect(question()).toEqual(['Let people change pages without signing in?', 'Anyone who can reach this library can open and change every page, without signing in.']);
+  // Its switch would only compete with the question.
+  expect(change()).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  go('Let them change pages');
+  await waitFor(() => expect(change()!.getAttribute('aria-checked')).toBe('true'));
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('says what people can do there only for the choice that holds or is asked about', () => {
+  library();
+  const DO = 'They can read them and send forms on them.';
+  expect(radio('Only pages shared by link').textContent).toBe(`Only pages shared by link2 pages now. ${DO}`);
+  expect(radio('Every page').textContent).toBe('Every page16 pages now, except pages with a stricter setting of their own.');
+  fireEvent.click(radio('Every page'));
+  expect(radio('Every page').textContent).toContain(DO);
+});
+
+it.each<[AddressGate, string]>([
+  ['restricted', 'The web address still asks everyone to sign in. Try again.'], ['unread', 'OpenBook couldn’t check who the web address lets in now.'],
+])('claims neither open nor closed beyond what the address says then (%s)', async (then, text) => {
   const {open} = library({gate: 'restricted'});
-  open.mockResolvedValue('restricted');
+  open.mockResolvedValue(then);
   fireEvent.click(radio('Only pages shared by link'));
   go('Open web address');
-  expect((await screen.findByRole('alert')).textContent).toBe('The web address still asks everyone to sign in. Try again.');
+  expect((await screen.findByRole('alert')).textContent).toBe(text);
   expect(marked()).toEqual(['nothingAtAddress']);
 });
 
@@ -157,7 +199,7 @@ it('shows what an older setting left until something else is chosen', async () =
   const {save} = library({info: {guestAccess: 'off', defaultVisibility: 'authenticated'}});
   expect(marked()).toEqual(['accounts']);
   fireEvent.click(radio('Nothing'));
-  expect(question()).toEqual(['Close this library to people who aren’t signed in?', 'People with an OpenBook account who aren’t members can no longer open the 14 pages that follow the library. Members and people you added keep them.']);
+  expect(question()).toEqual(['Close this library to people who aren’t signed in?', 'People with an OpenBook account who aren’t members can no longer open the 14 pages that follow the library. Members and people you added keep them.', DEPEND]);
   go('Close library');
   await waitFor(() => expect(marked()).toEqual(['nothing']));
   expect(save).toHaveBeenCalledWith({guestAccess: 'off', defaultVisibility: 'members'});
@@ -179,6 +221,9 @@ it('turns comments off without touching what can be opened', async () => {
   const {save} = library({info: {guestAccess: 'write'}, gate: 'restricted'});
   const comments = screen.getByRole('switch', {name: /They can also comment/});
   expect(comments.getAttribute('aria-checked')).toBe('true');
+  // It stands inside the choice that holds, and the arrow keys stay its own.
+  expect(comments.closest('[role=radiogroup]')).toBeTruthy();
+  expect(comments.closest('[role=radio]')).toBeNull();
   fireEvent.click(comments);
   await waitFor(() => expect(save).toHaveBeenCalledWith({guestAccess: 'read', defaultVisibility: 'members'}));
   // Comments on shared pages only aren't offered again.
@@ -210,7 +255,7 @@ it('asks before members lose the pages that follow the library', async () => {
   // What an older setting allows isn't offered.
   expect(screen.getAllByRole('option').map((one) => one.textContent)).toEqual(['Members of this library', 'Only people I add']);
   fireEvent.click(screen.getByRole('option', {name: 'Only people I add'}));
-  expect(question()).toEqual(['Change to “Only people I add”?', 'Members can no longer open the 14 pages that follow the library. Admins and people you added keep them.']);
+  expect(question()).toEqual(['Change to “Only people I add”?', 'Members can no longer open the 14 pages that follow the library. Admins and people you added keep them.', DEPEND]);
   expect(save).not.toHaveBeenCalled();
   go('Change access');
   await waitFor(() => expect(save).toHaveBeenCalledWith({guestAccess: 'read', defaultVisibility: 'restricted'}));

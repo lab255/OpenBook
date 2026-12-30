@@ -33,7 +33,7 @@ test('members: list, invite by email, and change a role', {tag: ['@sharing', '@v
 
   const row = page.getByRole('listitem').filter({hasText: email});
   await expect(row).toBeVisible();
-  await expect(row.getByText(/Invited, hasn’t opened it yet/)).toBeVisible();
+  await expect(row.getByText(/Hasn’t signed in yet/)).toBeVisible();
   await expect
     .poll(async () => (await (await ownerRequest.get(`${SERVER}/api/members`)).json()).length)
     .toBe(1);

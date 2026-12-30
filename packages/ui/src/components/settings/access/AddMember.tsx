@@ -7,6 +7,7 @@ import {Label} from '@/components/ui/label';
 import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
 import {useTranslation} from '@/providers';
+import {useAttempt} from './useAccessChange';
 
 /** What a member's role lets them do, in the words of the rows. */
 export function RoleSelect({name, value, disabled, onChange}: {name: string; value: MemberRole; disabled: boolean; onChange: (role: MemberRole) => void}) {
@@ -23,6 +24,7 @@ export function RoleSelect({name, value, disabled, onChange}: {name: string; val
 export function AddMember({onAdded, onCancel}: {onAdded: (who: string) => void; onCancel: () => void}) {
   const {t} = useTranslation();
   const client = useData();
+  const attempt = useAttempt();
   const id = useId();
   const [who, setWho] = useState('');
   const [role, setRole] = useState<MemberRole>('viewer');
@@ -34,7 +36,7 @@ export function AddMember({onAdded, onCancel}: {onAdded: (who: string) => void; 
     setBusy(true);
     setError(null);
     try {
-      await client.inviteMember(value, {role});
+      await attempt(() => client.inviteMember(value, {role}));
       onAdded(value);
     } catch (e) {
       setError(cleanError(e, t('access.failed')));

@@ -18,8 +18,14 @@ export function countPages(t: Say, {pages, rows}: Pages): string {
   return rows === 0 ? text : pages === 0 ? databaseRows(t, rows) : t('networkView.withRows', {pages: text, rows: databaseRows(t, rows)});
 }
 
+/** What else people who aren't signed in can do at an address that lets them through. */
+export const visitorsAlso = (t: Say, comment: boolean, summary: Partial<Pick<AccessSummary, 'forms'>> | null): string[] => [
+  ...(comment ? [t('visitors.opensComments')] : []),
+  ...(!summary || summary.forms?.some(({kind, accepting}) => kind === 'database' && accepting) ? [t('visitors.opensForms')] : []),
+];
+
 /** What a library that has an owner lets others open as soon as it has a web address. */
-export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, pagesBy}: Pick<AccessSummary, 'guestAccess' | 'defaultVisibility' | 'pagesBy'>): string[] {
+export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, pagesBy, forms}: Pick<AccessSummary, 'guestAccess' | 'defaultVisibility' | 'pagesBy'> & Partial<Pick<AccessSummary, 'forms'>>): string[] {
   if (!pagesBy) throw new Error('This server does not count the pages.');
   const visitors = guestAccess !== 'off';
   const link = pagesBy.public;
@@ -28,6 +34,7 @@ export function opensAtAddress(t: Say, {guestAccess, defaultVisibility: usual, p
   const accounts = both(pagesBy.authenticated, usual === 'authenticated' ? pagesBy.usual : both(), ...(visitors ? [] : [usual === 'public' ? every : link]));
   return [
     visitors && (usual === 'public' ? some(every) && t('sharePage.opensEvery', {pages: countPages(t, every)}) : some(link) && t('sharePage.opensLinks', {pages: countPages(t, link)})),
+    ...visitorsAlso(t, guestAccess === 'write' && some(usual === 'public' ? every : link), {forms}),
     some(accounts) && t('sharePage.opensAccountPages', {pages: countPages(t, accounts)}),
   ].filter((line) => line !== false);
 }
@@ -41,7 +48,7 @@ function opensByOwner(t: Say, {info, summary}: Known): string[] {
   return [
     ...(usual ? [t(usual === 'visitors' ? 'sharePage.opensVisitors' : 'sharePage.opensAccounts')] : []),
     // The line above is about the pages without a setting of their own.
-    ...(summary?.pagesBy ? opensAtAddress(t, {...summary, defaultVisibility: 'members'}) : [t('sharePage.opensSet')]),
+    ...(summary?.pagesBy ? opensAtAddress(t, {...summary, defaultVisibility: 'members', guestAccess: summary.guestAccess === 'write' ? 'read' : summary.guestAccess}) : [t('sharePage.opensSet')]),
   ];
 }
 

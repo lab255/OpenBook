@@ -14,8 +14,8 @@ const LAN = 'http://192.168.1.4:4319';
 const page = (pages = 0, rows = 0) => ({page: {id: 'p', trashed: false}, visibility: 'public', pages, rows}) as unknown as AccessSummary['openPages'][number];
 const base = {ownerSubject: 'o', guestAccess: 'read', defaultVisibility: 'members', closedPages: 0, openPages: [page()]} as unknown as AccessSummary;
 
-async function show({on = false, summary = base as AccessSummary | null, needsOwner = false as boolean | null, server = {} as Partial<ServerInfo> | null, closed = false, publish}: {
-  on?: boolean; summary?: AccessSummary | null; needsOwner?: boolean | null; server?: Partial<ServerInfo> | null; closed?: boolean; publish?: (on: boolean) => Promise<ServerInfo>;
+async function show({on = false, summary = base as AccessSummary | null, needsOwner = false as boolean | null, server = {} as Partial<ServerInfo> | null, publish}: {
+  on?: boolean; summary?: AccessSummary | null; needsOwner?: boolean | null; server?: Partial<ServerInfo> | null; publish?: (on: boolean) => Promise<ServerInfo>;
 } = {}) {
   const now = {summary, needsOwner};
   const infoFor = (published: boolean) => ({managed: true, published, lanAddress: published ? LAN : null, ...server}) as ServerInfo;
@@ -33,7 +33,7 @@ async function show({on = false, summary = base as AccessSummary | null, needsOw
     const [info, setInfo] = useState<ServerInfo | null>(server && infoFor(on));
     const [known, setKnown] = useState(summary);
     const reread = useCallback(async () => {await again(); setKnown(now.summary);}, []);
-    return <Network info={info} summary={known} loading={false} closed={closed} onChange={setInfo} again={reread} />;
+    return <Network info={info} summary={known} loading={false} onChange={setInfo} again={reread} />;
   };
   await act(async () => {
     render(<I18nProvider><PlatformCapabilitiesProvider value={{serverControls: controls}}><DataProvider client={client}><Shown /></DataProvider></PlatformCapabilitiesProvider></I18nProvider>);
@@ -49,12 +49,12 @@ afterEach(() => {
 });
 
 describe('what this network lets people view', () => {
-  const will = (pages: string) => `Anyone on this network will be able to view ${pages}, without signing in.`;
+  const will = (pages: string) => `Anyone on this network will be able to open ${pages}, without signing in.`;
   it.each<[string, object, string]>([
     ['one shared page', {}, will('1 page')],
     ['pages and rows', {openPages: [page(2, 40)]}, will('3 pages and 40 database rows')],
     ['every page', {defaultVisibility: 'public'}, will('every page')],
-    ['every page but some, and only to view', {defaultVisibility: 'public', closedPages: 2, guestAccess: 'write'}, `${will('every page except 2')} On this network they can only view.`],
+    ['every page but some, and only to view', {defaultVisibility: 'public', closedPages: 2, guestAccess: 'write'}, `${will('every page except 2')} On this network they can only read.`],
     ['nothing shared', {openPages: []}, 'Nothing opens yet: no page is open to anyone with the link.'],
     ['visitors turned away', {guestAccess: 'off'}, 'Nothing opens yet: no page is open to anyone with the link.'],
   ])('is said before it is turned on: %s', async (_, facts, text) => {
@@ -62,11 +62,11 @@ describe('what this network lets people view', () => {
     expect(says()!.startsWith(text)).toBe(true);
   });
 
-  it('is said while it is on, with the address, and that the web address asks people to sign in', async () => {
-    await show({on: true, closed: true});
-    expect(says()).toBe('Anyone on this network can view 1 page, without signing in.');
+  it('is said while it is on, with the address and what else is possible', async () => {
+    await show({on: true, summary: {...base, guestAccess: 'write'}});
+    expect(says()).toBe('Anyone on this network can open 1 page, without signing in.');
     expect(screen.getByText(LAN)).toBeTruthy();
-    expect(screen.getByText('Your web address asks people to sign in. This network doesn’t.')).toBeTruthy();
+    expect(screen.getByText('They can only read. For anything else, use the web address.')).toBeTruthy();
   });
 });
 
@@ -104,7 +104,7 @@ describe('turning it on', () => {
     cleanup();
     const {turn} = await show({summary: null, on: true});
     // No claim about how many pages.
-    expect(says()).toBe('Anyone on this network can view the pages that anyone with the link can open, without signing in.');
+    expect(says()).toBe('Anyone on this network can open the pages that anyone with the link can open, without signing in.');
     fireEvent.click(toggle()!);
     await waitFor(() => expect(turn).toHaveBeenCalledWith(false));
   });

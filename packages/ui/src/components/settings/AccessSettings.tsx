@@ -1,6 +1,6 @@
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, UserCheck, UserPlus, UserRound, X} from 'lucide-react';
-import {DEFAULT_ACCOUNT_URL, isAddressClosed, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type MemberRole, type ServerInfo} from '@book.dev/sdk';
+import {Fragment, useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
+import {ChevronRight, FileInput, Globe, Laptop, Library, Link2, Loader2, LogIn, Mail, Trash2, UserCheck, UserPlus, UserRound} from 'lucide-react';
+import {DEFAULT_ACCOUNT_URL, type AccessSummary, type AgentTokenMeta, type DataClient, type InstanceInfo, type MemberRole, type ServerInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {useConfirm, useForwarding, useHud, useNavigation, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {HereOnly} from '@/components/AddressWaits';
@@ -13,11 +13,12 @@ import {SettingsScreen} from '@/components/settings/primitives';
 import {AddMember, RoleSelect} from '@/components/settings/access/AddMember';
 import {CopyButton} from '@/components/settings/access/CopyButton';
 import {Network} from '@/components/settings/access/Network';
+import {AttemptContext, type Attempt} from '@/components/settings/access/useAccessChange';
 import {Visitors} from '@/components/settings/access/Visitors';
 import {WebAddress} from '@/components/settings/access/WebAddress';
 import {cleanError, isForbidden, isSignedOut} from '@/components/settings/adminGate';
 import {accessRows, hasAccess, pagesLevel, worksOverWeb, type AccessLevel, type AudienceRow, type PageEntry, type PersonRow} from '@/lib/accessRows';
-import {useAddressGate} from '@/lib/addressGate';
+import {useAddressGate, type WebGate} from '@/lib/addressGate';
 import {databaseRows, isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_PEOPLE, type SettingsTab} from '@/lib/hud';
 import {ACCESS_SECTIONS} from '@/lib/settingsIndex';
@@ -93,7 +94,7 @@ const ICON = 'flex h-7 w-7 shrink-0 items-center justify-center';
 function Row({icon, name, detail, action, dim}: {
   icon?: ReactNode;
   name: ReactNode;
-  detail?: string;
+  detail?: ReactNode;
   action?: ReactNode;
   /** What the row shows doesn't work at the moment. */
   dim?: boolean;
@@ -136,6 +137,22 @@ function PagesButton({label, name, onClick}: {label: string; name: string; onCli
   );
 }
 
+/** "Can edit 1 page ›", in the line under a name. */
+function PagesLink({label, name, onClick}: {label: string; name: string; onClick: (opener: HTMLElement) => void}) {
+  return (
+    <button
+      type="button"
+      aria-label={`${name}: ${label}`}
+      aria-haspopup="dialog"
+      onClick={(e) => onClick(e.currentTarget)}
+      className="inline-flex min-h-6 cursor-pointer items-center gap-0.5 rounded-[4px] outline-hidden transition-colors duration-(--motion-fast) hover:text-foreground focus-visible:shadow-[var(--ring-control)]"
+    >
+      {label}
+      <ChevronRight className="h-3 w-3" />
+    </button>
+  );
+}
+
 function ShowAll({count, onClick}: {count: number; onClick: () => void}) {
   const {t} = useTranslation();
   return (
@@ -175,8 +192,28 @@ export default function AccessSettings() {
   const {selectPage} = useNavigation();
   const {serverControls, browserLocalLibrary} = usePlatformCapabilities();
   const account = useOptionalAccount();
-  const {supported: hasWebAddress, enabled: webOn, status, host, publishedHost, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn, otherLibrary} = useForwarding();
-  const web = useAddressGate();
+  const {supported: hasWebAddress, enabled: webOn, status, host, publishedHost, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn, otherLibrary, busy} = useForwarding();
+  const gate = useAddressGate();
+  // Every change that was tried from here, and how many of them the last read has seen.
+  const tries = useRef(0);
+  const [tried, setTried] = useState(0);
+  const [seen, setSeen] = useState(0);
+  const attempt = useCallback<Attempt>(async (make) => {
+    setTried(++tries.current);
+    try {
+      return await make();
+    } finally {
+      setTried(++tries.current);
+    }
+  }, []);
+  const web: WebGate = {...gate, set: (to) => attempt(() => gate.set(to))};
+  // The web address is turned on and off elsewhere, and can take a while.
+  const wasOn = useRef(webOn);
+  useEffect(() => {
+    if (wasOn.current === webOn && !busy) return;
+    wasOn.current = webOn;
+    setTried(++tries.current);
+  }, [webOn, busy]);
 
   const [read, setFacts] = useState<Facts | null>(null);
   const facts = read?.client === client ? read : null;
@@ -199,6 +236,7 @@ export default function AccessSettings() {
 
   const load = useCallback(async () => {
     const turn = ++reads.current;
+    const before = tries.current;
     const [summary, info, network] = await Promise.allSettled([client.getAccessSummary(), client.getInstanceInfo(), serverControls?.info(), readGate.current()]);
     const old = summary.status === 'rejected' && info.status === 'fulfilled' && /\(404\b/.test(String(summary.reason));
     const members = old ? await client.listMembers().catch(() => null) : null;
@@ -209,6 +247,7 @@ export default function AccessSettings() {
       const {ownerSubject, defaultVisibility} = info.value;
       setFacts({client, info: info.value, is: 'roster', summary: {...unownedSummary(info.value), ownerSubject, defaultVisibility: defaultVisibility ?? 'members', members}});
       setFailure(null);
+      setSeen(before);
       return;
     }
     // Nobody may read the summary over a server until someone owns the library. That everyone can
@@ -226,6 +265,7 @@ export default function AccessSettings() {
       info: info.value,
     });
     setFailure(null);
+    setSeen(before);
   }, [client, serverControls]);
   // Turning the web address on gives the library an owner, so read again when it changes.
   useEffect(() => { void load(); }, [load, status]);
@@ -275,24 +315,29 @@ export default function AccessSettings() {
       <HereOnly />
       <div className="divide-y divide-border rounded-lg border border-border">
         <WebAddress info={here && !failure ? facts?.info ?? null : null} summary={whole} web={web} again={load} />
-        <Network info={network} summary={here ? whole : null} loading={!settled} closed={webOn && isAddressClosed(web.gate)} onChange={setNetwork} again={load} />
+        <Network info={network} summary={here ? whole : null} loading={!settled} onChange={setNetwork} again={load} />
       </div>
     </div>
   );
 
   const screen = (above: ReactNode, below?: ReactNode, belongsTo?: string | null) => (
-    <SettingsScreen title={t('access.title')} description={belongsTo ? t('visitors.belongs', {owner: belongsTo}) : t('access.description')}>
-      {above}
-      {computer}
-      {below}
-    </SettingsScreen>
+    <AttemptContext.Provider value={attempt}>
+      <SettingsScreen title={t('access.title')} description={belongsTo ? t('visitors.belongs', {owner: belongsTo}) : t('access.description')}>
+        {above}
+        {computer}
+        {below}
+      </SettingsScreen>
+    </AttemptContext.Provider>
   );
   // Rows that were read stay while a later read fails, but never as if they were current.
   if (failure) {
     return screen(
       <div role="alert" className="flex flex-col items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          {t(failure === 'signedOut' ? 'access.signedOut' : failure === 'forbidden' ? 'access.adminOnly' : failure === 'outdated' ? 'access.outdated' : 'access.failed')}
+        <p className="text-sm">
+          {[
+            t(failure === 'signedOut' ? 'access.signedOut' : failure === 'forbidden' ? 'access.adminOnly' : failure === 'outdated' ? 'access.outdated' : 'access.failed'),
+            tried > seen ? t('access.changeUnread') : failure === 'failed' && t('access.unchanged'),
+          ].filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ')}
         </p>
         {(failure === 'failed' || failure === 'signedOut') && <Button variant="outline" size="sm" onClick={() => void load()}>{t('access.tryAgain')}</Button>}
       </div>,
@@ -336,21 +381,23 @@ export default function AccessSettings() {
 
   /** You, then everyone in the rows below, widest first. Over a web address, only who that lets in. */
   const openTo = (overWeb: boolean): string => {
-    // An address for anyone signed in opens to them what is open to everyone.
-    const membersOnly = overWeb && signInOnly && siteVisibility !== 'authenticated';
-    const shown = membersOnly ? audiences.filter((a) => a.who !== 'link' && a.who !== 'formLink') : audiences;
+    // Where everyone signs in, whoever has an account opens what is open to everyone. Only an
+    // address for members turns the others away.
+    const membersOnly = overWeb && siteVisibility === 'members';
+    const shown = membersOnly ? audiences.filter((a) => a.who !== 'link' && a.who !== 'formLink' && a.who !== 'signedIn') : audiences;
+    const persons = membersOnly ? open.filter(({library}) => library) : open;
     const reaching = !overWeb ? apps : signInOnly ? [] : apps.filter((token) => worksOverWeb(token, agents));
     const forms = shown.filter((a) => a.level === 'answer').reduce((n, a) => n + a.pages.length, 0);
     const everyone = shown.some((a) => a.who === 'reach');
     const names = shown.map(({who, library, level, pages}) =>
       who === 'reach' ? t(level === 'edit' ? 'access.allReachingEdit' : 'access.allReachingView')
-        : who === 'link' && !(overWeb && signInOnly) ? (library ? t('access.everyone') : count(pages.length, 'access.oneLink', 'access.links'))
+        : who === 'link' && !(overWeb && signInOnly) ? (library ? t('access.everyone') : count(pages.reduce((n, p) => n + 1 + (p.under ?? 0), 0), 'access.oneLink', 'access.links'))
           : (who === 'link' || who === 'signedIn') && t(library === 'all' ? 'access.allSignedInEdit' : 'access.everyoneSignedIn'));
     return [
       !everyone && t('access.you'),
       ...new Set(names),
       forms > 0 && count(forms, 'access.oneForm', 'access.forms'),
-      open.length > 0 && count(open.length, 'access.onePerson', 'access.people'),
+      persons.length > 0 && count(persons.length, 'access.onePerson', 'access.people'),
       reaching.length > 0 && count(reaching.length, 'access.oneApp', 'access.apps'),
     ].filter(Boolean).join(comma);
   };
@@ -406,7 +453,7 @@ export default function AccessSettings() {
     setChanging(true);
     setRefused(null);
     setAdded(null);
-    const problem = await one().then(() => null, (e: unknown) => cleanError(e, t('visitors.failed')));
+    const problem = await attempt(one).then(() => null, (e: unknown) => cleanError(e, t('visitors.failed')));
     await load();
     setChanging(false);
     setRefused(problem);
@@ -437,6 +484,8 @@ export default function AccessSettings() {
     setList(next);
   };
   const dots = (...parts: Array<string | false | null>) => parts.filter(Boolean).join(' · ');
+  /** The same with something to press among them. */
+  const dotted = (...parts: ReactNode[]) => parts.filter(Boolean).map((part, i) => <Fragment key={i}>{i > 0 && ' · '}{part}</Fragment>);
   const inTrash = (pages: PageEntry[]) => {
     const n = pages.filter((p) => p.page.trashed).length;
     return n > 0 && t('access.someInTrash', {n});
@@ -456,28 +505,31 @@ export default function AccessSettings() {
     const mayChange = person.members.length > 0 && !self;
     const role = mayChange && !person.suspended && person.library !== null;
     const nothing = (person.suspended || person.invalid) && !hasAccess(person);
+    const extra = pages.length > 0 && (person.suspended ? count(pages.length, 'access.stillOnePage', 'access.stillPages')
+      : person.library && editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length));
+    const showPages = show({title: name, pages});
     return (
       <Row
         key={person.key}
         icon={nameless ? <Glyph><UserRound /></Glyph> : <Monogram name={name} round />}
         name={nameless ? <span title={person.subject ?? undefined}>{name}</span> : name}
         dim={nothing}
-        detail={dots(
+        detail={dotted(
           self && t('access.youLabel'),
           person.library && t(person.library === 'manage' ? 'access.wholeLibrary' : 'access.memberPages'),
           person.suspended && t(nothing ? 'access.suspended' : 'access.suspendedMember'),
-          pages.length > 0 && (person.suspended ? count(pages.length, 'access.stillOnePage', 'access.stillPages')
-            : person.library && editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length)),
+          // Beside the role there is no room for them.
+          role && extra ? <PagesLink name={name} label={extra} onClick={showPages} /> : extra,
           // Not how many: shares of a page and of one under it count the same pages twice.
           pages.some((p) => p.under) && t(pages.length === 1 ? 'sharePages.grantUnder' : 'sharePages.grantUnderMany'),
           inTrash(pages),
-          person.invalid ? t('access.inviteInvalid') : person.waiting && t('access.waiting'),
+          person.invalid ? t('access.inviteInvalid') : person.waiting && t('sharePage.waiting'),
         )}
         action={(
           <span className="flex flex-wrap items-center gap-x-1 gap-y-1">
-            {pages.length > 0
-              ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={role ? t('access.showPages') : label} onClick={show({title: name, pages})} />
-              : !role && <Level>{label}</Level>}
+            {!role && (pages.length > 0
+              ? <PagesButton name={`${name}, ${countPages(pages.length)}`} label={label} onClick={showPages} />
+              : <Level>{label}</Level>)}
             {role && (
               <RoleSelect
                 name={t('members.changeRole', {name})}
@@ -488,7 +540,7 @@ export default function AccessSettings() {
             )}
             {mayChange && (
               <IconButton size="sm" aria-label={t('members.remove', {name})} title={t('members.remove', {name})} disabled={changing} onClick={() => void remove(person, name)}>
-                <X className="h-4 w-4" />
+                <Trash2 className="h-4 w-4" />
               </IconButton>
             )}
           </span>
@@ -593,7 +645,7 @@ export default function AccessSettings() {
                     <strong className="font-medium">{t('sharePage.noEmail')}</strong>{locale === 'ja' || locale === 'zh' ? '' : ' '}
                     {t(address ? 'visitors.memberSend' : 'visitors.memberSendLater', {who: added})}
                   </p>
-                  {address && <CopyButton text={address} />}
+                  {address && <CopyButton text={address} label={t('visitors.copyAddress')} />}
                 </div>
               )}
             </div>

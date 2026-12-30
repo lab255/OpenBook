@@ -857,18 +857,26 @@ export const ForwardingProvider: React.FC<PropsWithChildren> = ({children}) => {
   // Sharing tab say so honestly (and offer the one-flip fix) instead of implying
   // "anyone with the link" works. Cleared the moment we're not published.
   const visReads = useRef(0);
-  const readSiteVisibility = useCallback(async () => {
+  const lastVisRead = useRef<Promise<SiteVisibility | undefined> | null>(null);
+  const readSiteVisibility = useCallback((): Promise<SiteVisibility | undefined> => {
     const client = clientRef.current;
     const read = ++visReads.current;
-    const now = await client?.getSiteVisibility().catch(() => undefined);
-    // Only the last answer counts, and only for the address it is about.
-    if (read !== visReads.current || client !== clientRef.current) return undefined;
-    if (now) setSiteVis(now);
-    setSiteVisUnread(!!client && !now); // the last value may no longer hold
-    return now;
+    const reading = (async () => {
+      const now = await client?.getSiteVisibility().catch(() => undefined);
+      // Only the last answer counts, and only for the address it is about. Whoever asked
+      // earlier gets that one too.
+      if (client !== clientRef.current) return undefined;
+      if (read !== visReads.current) return lastVisRead.current ?? undefined;
+      if (now) setSiteVis(now);
+      setSiteVisUnread(!!client && !now); // the last value may no longer hold
+      return now;
+    })();
+    lastVisRead.current = reading;
+    return reading;
   }, []);
   useEffect(() => {
     visReads.current += 1;
+    lastVisRead.current = null;
     setSiteVis(null);
     setSiteVisUnread(false);
     if (publishedHost) void readSiteVisibility();

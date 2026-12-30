@@ -8,6 +8,8 @@ export interface Choice<T extends string> {
   /** A word beside the label, such as what is usual. */
   mark?: string;
   disabled?: boolean;
+  /** What else can be set for it, inside it and below its line. */
+  more?: ReactNode;
 }
 
 /**
@@ -24,7 +26,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
   const list = useRef<HTMLDivElement>(null);
   const move = (event: KeyboardEvent) => {
     const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[event.key];
-    if (!step) return;
+    if (!step || (event.target as HTMLElement).role !== 'radio') return;
     event.preventDefault();
     const all = [...list.current!.querySelectorAll<HTMLElement>('[role=radio]:not([aria-disabled=true])')];
     const at = all.indexOf(document.activeElement as HTMLElement);
@@ -35,9 +37,10 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
     <div className="flex flex-col gap-1.5">
       <span aria-hidden className="text-sm font-medium">{label}</span>
       <div ref={list} role="radiogroup" aria-label={label} aria-busy={busy} onKeyDown={move} className="-mx-2 flex flex-col gap-0.5">
-        {choices.map(({value: one, label: name, hint, mark, disabled}) => {
+        {choices.map(({value: one, label: name, hint, mark, disabled, more}) => {
           const on = one === value;
-          return (
+          const fill = on ? 'bg-primary/10 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]' : 'not-aria-disabled:hover:bg-muted';
+          const choice = (
             <button
               key={one}
               type="button"
@@ -49,7 +52,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
               onClick={() => {if (!disabled && !busy) onChoose(one);}}
               className={cn(
                 'flex min-h-control-lg w-full cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 text-left text-sm leading-5 outline-hidden transition-colors focus-visible:shadow-[var(--ring-control)] aria-disabled:cursor-default aria-disabled:opacity-50',
-                on ? 'bg-primary/10 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]' : 'not-aria-disabled:hover:bg-muted',
+                !more && fill,
               )}
             >
               <span aria-hidden className={cn('mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-primary bg-primary' : 'border-muted-foreground')}>
@@ -64,6 +67,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
               </span>
             </button>
           );
+          return more ? <div key={one} className={cn('rounded-md', fill)}>{choice}<div className="pb-2 pl-8.5 pr-2">{more}</div></div> : choice;
         })}
       </div>
     </div>
