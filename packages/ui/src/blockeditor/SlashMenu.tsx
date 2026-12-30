@@ -60,6 +60,7 @@ import {
   SLASH_MENU_POSITION_OPTIONS,
   type PopupPosition,
 } from './popupPosition';
+import {triggerRect} from './richtext';
 import type {BlockEditorController} from './useBlockEditor';
 import {FluidHover, MENU_FILL} from '@/components/ui/fluid-hover';
 
@@ -84,6 +85,8 @@ export interface SlashState {
    *  single-char and leave this undefined; the wikilink menu sets "[[" so the
    *  query tracker and the accept-path know the trigger is two characters). */
   trigger?: string;
+  /** "No matches" is showing. There is nothing to choose, so the text keeps its keys. */
+  empty?: boolean;
 }
 
 /** Slash-menu categories, in display order. */
@@ -273,7 +276,9 @@ export const SlashMenu: React.FC<{
   pageId?: string;
   /** Open the link picker for a "Link to page/database" command. */
   onLink?: (kind: 'page' | 'database', blockId: string, anchorOffset: number) => void;
-}> = ({state, editor, anchorEl, rootEl, onClose, pageId, onLink}) => {
+  /** Says whether "No matches" is showing. */
+  onEmpty?: (empty: boolean) => void;
+}> = ({state, editor, anchorEl, rootEl, onClose, pageId, onLink, onEmpty}) => {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PopupPosition | null>(null);
   const [index, setIndex] = useState(0);
@@ -359,7 +364,7 @@ export const SlashMenu: React.FC<{
   useLayoutEffect(() => {
     return observePopupPosition({
       popup: () => ref.current,
-      anchor: () => selectionAnchorRect(anchorEl, true),
+      anchor: () => __OB_SAFE_EXPORT_VIEWER__ ? selectionAnchorRect(anchorEl, true) : triggerRect(anchorEl, state.anchorOffset),
       onPosition: setPos,
       options: {...SLASH_MENU_POSITION_OPTIONS, preferredPlacement: pos?.placement, follow: {anchorEl, onClose}},
     });
@@ -394,10 +399,18 @@ export const SlashMenu: React.FC<{
     // (deliberately keyed on the event counter alone)
   }, [state.keyEvent?.n]);  
 
-  // Empty result set closes the menu (the query no longer matches anything).
+  // A typo leaves "No matches" standing, so it can be put right. Someone who goes on past a
+  // space or a mark is writing, not looking for a block.
+  const writing = !__OB_SAFE_EXPORT_VIEWER__
+    && (/^\s/.test(state.query) || (items.length === 0 && /[\s\p{P}]/u.test(state.query)));
   useEffect(() => {
-    if (items.length === 0) onClose();
-  }, [items.length, onClose]);
+    if (__OB_SAFE_EXPORT_VIEWER__ ? items.length === 0 : writing) onClose();
+  }, [__OB_SAFE_EXPORT_VIEWER__ ? items.length : writing, onClose]);
+
+  if (!__OB_SAFE_EXPORT_VIEWER__) {
+    const empty = items.length === 0;
+    useLayoutEffect(() => onEmpty?.(empty), [empty]);
+  }
 
   const pick = (item: SlashItem | undefined): void => {
     if (!item) return;
@@ -428,6 +441,9 @@ export const SlashMenu: React.FC<{
       role="listbox"
       aria-label={t('editor.edit.insertABlock')}
     >
+      {!__OB_SAFE_EXPORT_VIEWER__ && items.length === 0 && (
+        <div role="option" aria-disabled aria-selected={false}><span>{t('slash.noMatches')}</span></div>
+      )}
       {items.map((item, i) => {
         const newGroup = item.group !== items[i - 1]?.group;
         return (

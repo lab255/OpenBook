@@ -2013,6 +2013,7 @@ export const zh: PartialMessages = {
   },
   slash: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      noMatches: '无匹配结果',
       group: {
         pages: '页面',
         basic: '基础块',

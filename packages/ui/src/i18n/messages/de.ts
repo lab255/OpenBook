@@ -2016,6 +2016,7 @@ export const de: PartialMessages = {
   },
   slash: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      noMatches: 'Keine Treffer',
       group: {
         pages: 'Seiten',
         basic: 'Grundblöcke',

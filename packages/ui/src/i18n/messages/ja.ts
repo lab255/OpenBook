@@ -2015,6 +2015,7 @@ export const ja: PartialMessages = {
   },
   slash: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      noMatches: '一致する項目がありません',
       group: {
         pages: 'ページ',
         basic: '基本ブロック',

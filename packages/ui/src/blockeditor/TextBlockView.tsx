@@ -144,6 +144,8 @@ export const TextBlockView: React.FC<{
   const apply = (fn: () => void): void => {
     editor.doc.transact(fn, 'local');
   };
+  // The slash menu says "No matches", so keys do here what they do without it.
+  const noMatches = __OB_SAFE_EXPORT_VIEWER__ ? false : ui.slash.open && !!ui.slash.empty && ui.slash.blockId === id;
 
   const replaceMention = (subject: InlineLinkSubject, result: PageLinkResult): void => {
     const icon = pageIconToText(result.icon);
@@ -348,7 +350,8 @@ export const TextBlockView: React.FC<{
 
     case 'insertParagraph': {
       ev.preventDefault();
-      if (ui.slash.open || ui.mention.open || ui.wiki.open || ui.emoji.open) return; // Enter belongs to the open menu
+      if (noMatches) ui.closeSlash();
+      else if (ui.slash.open || ui.mention.open || ui.wiki.open || ui.emoji.open) return; // Enter belongs to the open menu
       if (type === 'cell') {
         // Tables are grids: Enter moves down the column, growing the table
         // at the bottom edge — it never splits a cell.
@@ -384,6 +387,7 @@ export const TextBlockView: React.FC<{
 
     case 'insertLineBreak': {
       ev.preventDefault();
+      if (noMatches) ui.closeSlash();
       apply(() => {
         deleteSelection(sel);
         insertPlain(sel.start, '\n');
@@ -573,7 +577,9 @@ export const TextBlockView: React.FC<{
   // ── Keyboard (structure + formatting) ──────────────────────────────────────
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     const el = ref.current!;
-    if (ui.slash.open && ui.slash.blockId === id) {
+    if (noMatches && e.key !== 'Escape') {
+      if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(e.key)) ui.closeSlash();
+    } else if (ui.slash.open && ui.slash.blockId === id) {
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
         e.preventDefault();
         ui.slashKey(e.key);

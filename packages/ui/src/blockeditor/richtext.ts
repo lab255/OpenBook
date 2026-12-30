@@ -122,6 +122,18 @@ export function offsetToDom(root: HTMLElement, offset: number): {node: Node; off
   return last;
 }
 
+/** Where the trigger was typed, such as "/". The typing menus stay there while the caret moves on. */
+export function triggerRect(anchorEl: HTMLElement | null, offset: number): DOMRect | null {
+  if (!anchorEl) return null;
+  const from = offsetToDom(anchorEl, offset);
+  const to = offsetToDom(anchorEl, offset + 1);
+  const range = document.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset);
+  const rect = range.getBoundingClientRect();
+  return rect.width || rect.height ? rect : anchorEl.getBoundingClientRect();
+}
+
 /** The current selection within `root` as linear offsets, or null. */
 export function readSelection(root: HTMLElement): {start: number; end: number} | null {
   const sel = document.getSelection();

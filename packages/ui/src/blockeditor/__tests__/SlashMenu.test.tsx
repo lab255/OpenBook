@@ -147,3 +147,78 @@ it('closes immediately when a remote edit deletes the open menu’s block', () =
   act(() => doc.transact(() => rootBlocks(doc).delete(1, 1), 'remote'));
   expect(menu.isConnected).toBe(false);
 });
+
+describe('while the query changes', () => {
+  const texts = (doc: ReturnType<typeof createDoc>) => rootBlocks(doc).toArray().map((block) => String(block.get('text')));
+
+  it('stays where the slash was typed', () => {
+    const {menu, input} = openMenu();
+    // Every character is ten wide.
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      return new DOMRect(100 + this.startOffset * 10, 520, 10, 20);
+    });
+    input('h');
+    const {left, top} = menu.style;
+    for (const letter of 'eading') input(letter);
+    expect([menu.style.left, menu.style.top]).toEqual([left, top]);
+    expect(left).toBe('100px');
+  });
+
+  it('says that nothing matches, until the typo is put right', () => {
+    const {menu, input} = openMenu();
+    for (const letter of 'tabel') input(letter);
+    expect(menu.querySelectorAll('.obe-slash-item')).toHaveLength(0);
+    expect(menu.textContent).toBe('No matches');
+    for (let i = 0; i < 2; i++) fireEvent(document.activeElement!, new InputEvent('beforeinput', {inputType: 'deleteContentBackward', bubbles: true, cancelable: true}));
+    expect(menu.textContent).toContain('Table');
+  });
+
+  it.each(['zzz ', 'zzz,', ' '])('goes away for somebody who writes on: /%s', (typed) => {
+    const {doc, menu, input} = openMenu();
+    for (const letter of typed) input(letter);
+    expect(menu.isConnected).toBe(false);
+    expect(texts(doc)).toEqual(['', `/${typed}`]);
+  });
+
+  it('stays for a query of two words', () => {
+    const {menu, input} = openMenu();
+    for (const letter of 'heading 2') input(letter);
+    expect(menu.querySelectorAll('.obe-slash-item').length).toBeGreaterThan(0);
+  });
+
+  it('leaves the text on Escape', () => {
+    const {doc, menu, input} = openMenu();
+    for (const letter of 'zzz') input(letter);
+    fireEvent.keyDown(document.activeElement!, {key: 'Escape'});
+    expect(menu.isConnected).toBe(false);
+    expect(texts(doc)).toEqual(['', '/zzz']);
+  });
+
+  /** What a browser does with a key that nobody took. */
+  const press = (key: string, inputType: string, shiftKey = false) => {
+    if (fireEvent.keyDown(document.activeElement!, {key, shiftKey})) {
+      fireEvent(document.activeElement!, new InputEvent('beforeinput', {inputType, bubbles: true, cancelable: true}));
+    }
+  };
+
+  it.each([
+    ['Enter', false, 4, ['', '/zzz', '']],
+    ['Enter', false, 0, ['', '', '/zzz']],
+    ['Shift+Enter', true, 4, ['', '/zzz\n']],
+  ])('leaves the keys to the text when nothing matches: %s, shift %s, at %i', (_, shift, at, expected) => {
+    const {doc, menu, input} = openMenu();
+    for (const letter of 'zzz') input(letter);
+    const node = document.activeElement!.firstChild!.firstChild ?? document.activeElement!.firstChild!;
+    document.getSelection()!.collapse(node, at);
+    press('Enter', shift ? 'insertLineBreak' : 'insertParagraph', shift);
+    expect(menu.isConnected).toBe(false);
+    expect(texts(doc)).toEqual(expected);
+  });
+
+  it.each(['ArrowDown', 'ArrowUp', 'Tab'])('goes away on %s when nothing matches', (key) => {
+    const {menu, input} = openMenu();
+    for (const letter of 'zzz') input(letter);
+    fireEvent.keyDown(document.activeElement!, {key});
+    expect(menu.isConnected).toBe(false);
+  });
+});

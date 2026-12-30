@@ -1443,6 +1443,7 @@ export const BlockEditor: React.FC<{
           onClose={ui.closeSlash}
           pageId={pageId}
           onLink={(kind, blockId, anchorOffset) => setLinkPicker({kind, blockId, anchorOffset})}
+          {...(__OB_SAFE_EXPORT_VIEWER__ ? null : {onEmpty: (empty: boolean) => setSlash((s) => ({...s, empty}))})}
         />
       )}
       {mention.open && (

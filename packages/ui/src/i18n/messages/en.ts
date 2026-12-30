@@ -1756,6 +1756,7 @@ export const en = {
     },
   },
   slash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noMatches: string} : {noMatches: 'No matches'}),
     group: {
       pages: 'Pages',
       basic: 'Basic blocks',
