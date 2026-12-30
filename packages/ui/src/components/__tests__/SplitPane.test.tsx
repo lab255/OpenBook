@@ -16,7 +16,7 @@ vi.mock('@/providers', () => ({
   }),
   useTranslation: () => ({t: (key: string, values?: {page: string}) => (values ? `${key} ${values.page}` : key)}),
 }));
-vi.mock('@/screens', () => ({ConnectedPageDocument: () => null, DataflowView: () => null, HomeScreen: () => null}));
+vi.mock('@/screens', () => ({PaneDocument: () => null, DataflowView: () => null, HomeScreen: () => null}));
 vi.mock('@/components/PageActionsCluster', () => ({default: () => null}));
 vi.mock('@/components/appearance/PageCustomiseBody', () => ({PageCustomiseBody: () => body.value}));
 vi.mock('@/components/review/ReviewPaneBody', () => ({ReviewPaneBody: () => null}));

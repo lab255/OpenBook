@@ -4,7 +4,7 @@ import {seedJsonPage, sharesHistory, hasForeignRoot, copySnapshotRevision, snaps
 import {isPageTrashedError} from '@book.dev/sdk';
 import {IdentityRepairPermission} from '@/blockeditor/identityRepairHost';
 import {SharedGutter} from '@/blockeditor/SharedGutter';
-import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import * as Y from 'yjs';
 import type {PageSnapshot} from '@book.dev/sdk';
 import {ICON_PROPERTY_ID, gatherLedgerExportSection} from '@book.dev/sdk';
@@ -65,7 +65,8 @@ import {SuggestHost} from '@/components/review/SuggestHost';
 import {BlockReviewMarkers} from '@/components/review/BlockReviewMarkers';
 import {useConfirm, useNavigation, usePreferences, useTheme, useTranslation} from '@/providers';
 import {downloadText, safeFilename} from '@/lib/download';
-import {DATABASE_PAGE_COLUMN, DATABASE_PAGE_TEXT} from './page-app-classes';
+import {ArrivingPage} from './arrivingPage';
+import {PageFrame, pageColumnClass} from './PageFrame';
 import {cn} from '@/lib/utils';
 import {PageHeader, type PageDocumentProps, type PageTitleHandle} from './pageChrome';
 
@@ -266,7 +267,13 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // would. onLeaveToTitle is a dep of BlockEditor's `ui` useMemo, so an unstable
   // one rebuilds that surface on every render (e.g. each save-status tick).
   const leaveToTitle = useCallback(() => titleRef.current?.focusEnd(), []);
-  const leaveToEditor = useCallback(() => editorRef.current?.focusStart(), []);
+  // Until the text is there, the cursor is nowhere: the page visibly takes nothing yet.
+  const toText = useRef(false);
+  const leaveToEditor = useCallback(() => {
+    if (editorRef.current) return editorRef.current.focusStart();
+    toText.current = true;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
   // The keyboard's undo needs the caret in the editor. On touch it would open the keyboard.
   const focusShownText = (): void => { if (!window.matchMedia?.('(pointer: coarse)').matches) leaveToEditor(); };
 
@@ -280,6 +287,10 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     setDoc(next);
     setUnstored(loadedBinary.current === undefined && hasOwnConversion(next) ? next : null);
   }, []);
+
+  // This is a new page, and somebody writes in its stand-in already.
+  const arriving = useContext(ArrivingPage);
+  const arrivingRef = useRef(arriving); arrivingRef.current = arriving;
 
   // ── Load (or migrate) ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -313,7 +324,10 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
       const converted = await openLegacyPage(pageId ?? 'page', snap, (id) => client.getPage(id));
       if (cancelled) { converted.destroy(); return; }
       installDoc(converted);
-    })();
+    })().catch((error: unknown) => {
+      if (!arrivingRef.current) throw error;
+      if (!cancelled) arrivingRef.current.fail(error);
+    });
     return () => {
       cancelled = true;
     };
@@ -581,6 +595,16 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
     const conn = connectPageRelay(doc, pageId, client, acceptRemote);
     return () => conn.disconnect();
   }, [doc, pageId, client, shared, acceptRemote]);
+
+  // What was written in the stand-in moves here once it can be saved, so after the saver is there.
+  const arrival = useRef({title, onTitleChange, onIconChange}); arrival.current = {title, onTitleChange, onIconChange};
+  useEffect(() => {
+    if (!doc || !canWrite) return undefined;
+    if (arriving) return arriving.arrive({doc, page: arrival, titleRef, editorRef});
+    if (toText.current && document.activeElement === document.body) editorRef.current?.focusStart();
+    toText.current = false;
+    return undefined;
+  }, [doc, canWrite, arriving]);
 
   // Live presence/awareness (Collab T4): publish this user's identity + selection
   // and receive peers' over the read-gated awareness channel (so viewers appear
@@ -915,11 +939,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // Full width is a per-page choice (see lib/pageFullWidth); database-hosting
   // pages default to full-width when the user hasn't set an explicit override.
   const fullWidth = usePageFullWidth(pageId ?? '', hasDatabase);
-  const columnClass = cn(
-    'mx-auto w-full',
-    // eslint-disable-next-line tailwind/no-arbitrary-spacing -- BB-6: the gutter reserve is a pane-scoped CSS variable zeroed for read-only and coarse-pointer surfaces.
-    fullWidth ? (hasDatabase ? DATABASE_PAGE_COLUMN : 'max-w-none px-[var(--obe-gutter-room)]') : 'max-w-content',
-  );
+  const columnClass = pageColumnClass(fullWidth, hasDatabase);
 
   // Per-page overrides recolor (theme) and restyle (fonts) just this page.
   const pageThemeStyle = usePageThemeStyle(pageId ?? '');
@@ -931,98 +951,84 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   // Right-clicking the page body opens the shared page actions (favorite,
   // open in split, rename, duplicate, trash, …) — same menu as classic pages.
   const body = (
-    <div
+    <PageFrame
       data-document-page={pageId}
       // Not even its sliders and fields: what is changed here would be saved by its author.
       inert={held}
       className={cn(
-        'obe-editor-pane w-full pb-40',
         !canWrite && 'obe-readonly',
         fontStyle && 'ob-page-fonts',
         hasBackground && 'ob-page-bg',
       )}
       style={{...pageThemeStyle, ...fontStyle}}
-    >
-      {/* The cover + title region. Hovering it reveals the header controls
-          (customise / owner / verification / backlinks) — Notion-style — so they
-          stay out of the way while reading the body below. */}
-      <div className="group/pagehead">
-        {pageId && <PageCoverBanner pageId={pageId} />}
-        <div className="px-6 pt-6 md:px-10">
-          <div className={columnClass}>
-            {/* The cover-area controls (hover-revealed) sit left; the live
-                "who's here" presence stack stays right, always visible. The
-                controls take the slack (flex-1 min-w-0) so their own internal
-                right-alignment ("Add cover" ml-auto) still works. */}
-            <div className="flex items-start gap-2">
-              {pageId && (
-                <div className="min-w-0 flex-1">
-                  <PageHeaderControls pageId={pageId} />
-                </div>
-              )}
-              {pageId && <PresenceAvatars pageId={pageId} />}
-            </div>
-
-            <PageHeader
-              title={title}
-              icon={icon}
-              pageId={pageId}
-              readOnly={!canWrite}
-              onTitleChange={onTitleChange}
-              onIconChange={onIconChange}
-              onTitleActiveChange={onTitleActiveChange}
-              focusRef={titleRef}
-              onLeaveToEditor={leaveToEditor}
-            />
-            {pageId && <PageProperties pageId={pageId} />}
+      columnClass={columnClass}
+      hasDatabase={hasDatabase}
+      cover={pageId && <PageCoverBanner pageId={pageId} />}
+      tools={pageId && (
+        <>
+          <div className="min-w-0 flex-1">
+            <PageHeaderControls pageId={pageId} />
           </div>
-        </div>
-      </div>
-
-      <div className="px-6 md:px-10">
-        <div className={columnClass}>
-          {pageId && doc && repairWritable && (
-            <OlderTextNotice key={doc.guid} pageId={pageId} doc={doc} stored={() => lastSnapshot.current} onShown={focusShownText} />
+          <PresenceAvatars pageId={pageId} />
+        </>
+      )}
+      title={(
+        <>
+          <PageHeader
+            title={title}
+            icon={icon}
+            pageId={pageId}
+            readOnly={!canWrite}
+            unnamed={!!arriving}
+            onTitleChange={onTitleChange}
+            onIconChange={onIconChange}
+            onTitleActiveChange={onTitleActiveChange}
+            focusRef={titleRef}
+            onLeaveToEditor={leaveToEditor}
+          />
+          {pageId && <PageProperties pageId={pageId} />}
+        </>
+      )}
+      notice={pageId && doc && repairWritable && (
+        <OlderTextNotice key={doc.guid} pageId={pageId} doc={doc} stored={() => lastSnapshot.current} onShown={focusShownText} />
+      )}
+      textRef={editorWrapRef}
+      text={(
+        <>
+          {doc && (
+            <FormOriginContext.Provider value={formOriginUrl(pageId)}>
+              <IdentityRepairPermission.Provider value={repairWritable && !held}>
+                <BlockEditor
+                  doc={doc}
+                  readOnly={!canWrite}
+                  ariaLabel={title || 'Page content'}
+                  fullWidth={fullWidth}
+                  compact={hasDatabase}
+                  spellcheck={preferences.general.spellcheck}
+                  pageId={pageId}
+                  focusRef={editorRef}
+                  onLeaveToTitle={leaveToTitle}
+                  onSelectionChange={handleLocalSelection}
+                />
+              </IdentityRepairPermission.Provider>
+            </FormOriginContext.Provider>
           )}
-          <div
-            ref={editorWrapRef}
-            className={cn(hasDatabase ? DATABASE_PAGE_TEXT : 'min-h-[40vh] pt-2', 'obe-editor-wrap relative')}
-          >
-            {doc && (
-              <FormOriginContext.Provider value={formOriginUrl(pageId)}>
-                <IdentityRepairPermission.Provider value={repairWritable && !held}>
-                  <BlockEditor
-                    doc={doc}
-                    readOnly={!canWrite}
-                    ariaLabel={title || 'Page content'}
-                    fullWidth={fullWidth}
-                    compact={hasDatabase}
-                    spellcheck={preferences.general.spellcheck}
-                    pageId={pageId}
-                    focusRef={editorRef}
-                    onLeaveToTitle={leaveToTitle}
-                    onSelectionChange={handleLocalSelection}
-                  />
-                </IdentityRepairPermission.Provider>
-              </FormOriginContext.Provider>
-            )}
-            {doc && canWrite && <SharedGutter key={pageId} containerRef={editorWrapRef} />}
-            {/* Inline review affordances (provider-aware, portaled into the
-                editor wrapper since the editor's own root is provider-less). */}
-            {pageId && doc && <BlockReviewMarkers pageId={pageId} containerRef={editorWrapRef} />}
-            {/* Remote carets + selections of live peers (Collab T5), same
-                portal-into-the-editor-wrapper pattern. Decorative + inert. */}
-            {pageId && doc && <RemoteCursors pageId={pageId} containerRef={editorWrapRef} />}
-          </div>
+          {doc && canWrite && <SharedGutter key={pageId} containerRef={editorWrapRef} />}
+          {/* Inline review affordances (provider-aware, portaled into the
+              editor wrapper since the editor's own root is provider-less). */}
+          {pageId && doc && <BlockReviewMarkers pageId={pageId} containerRef={editorWrapRef} />}
+          {/* Remote carets + selections of live peers (Collab T5), same
+              portal-into-the-editor-wrapper pattern. Decorative + inert. */}
+          {pageId && doc && <RemoteCursors pageId={pageId} containerRef={editorWrapRef} />}
+        </>
+      )}
+    >
+      {/* Bridges the editor's inline "Suggest edit"/"Comment" menu items to
+          the data client + Review pane. */}
+      {pageId && doc && <SuggestHost />}
 
-          {/* Bridges the editor's inline "Suggest edit"/"Comment" menu items to
-              the data client + Review pane. */}
-          {pageId && doc && <SuggestHost />}
-
-          {footer}
-        </div>
-      </div>
-    </div>
+      {footer}
+    </PageFrame>
   );
 
   return (

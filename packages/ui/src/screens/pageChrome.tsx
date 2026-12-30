@@ -1,5 +1,4 @@
 import React, {useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef} from 'react';
-import {flushSync} from 'react-dom';
 import type {PageSnapshot, StoredPage} from '@book.dev/sdk';
 import {SmilePlus, Trash2} from 'lucide-react';
 import {useTranslation} from '@/providers';
@@ -13,8 +12,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
-import {consumePendingRename, onRenamePageRequest} from '@/lib/pageActions';
-import {takeNewPage} from '@/lib/newPage';
+import {consumePendingRename, consumePendingTitle, onRenamePageRequest} from '@/lib/pageActions';
 
 /**
  * Shared page-document chrome: the prop contract a page editor speaks to
@@ -57,6 +55,8 @@ export interface PageDocumentProps {
 export interface PageTitleHandle {
   /** Focus the title and place the caret at the end (editor → title hand-off). */
   focusEnd(): void;
+  /** Take the title that was typed in a new page's stand-in, with its selection. */
+  takeIn(title: string, start: number, end: number): void;
 }
 
 export const PageHeader: React.FC<{
@@ -65,6 +65,8 @@ export const PageHeader: React.FC<{
   pageId?: string;
   /** Read-only (a viewer who can't write the page): the title + icon lock down. */
   readOnly?: boolean;
+  /** Not on screen yet: the page's stand-in has the name "Page title". */
+  unnamed?: boolean;
   onTitleChange?: (title: string) => void;
   onIconChange?: (emoji: string) => void;
   onTitleActiveChange?: (active: boolean) => void;
@@ -72,7 +74,7 @@ export const PageHeader: React.FC<{
   onLeaveToEditor?: () => void;
   /** Lets the host (BlockPageDocument) drive focus back here from the editor. */
   focusRef?: React.Ref<PageTitleHandle>;
-}> = ({title, icon, pageId, readOnly = false, onTitleChange, onIconChange, onTitleActiveChange, onLeaveToEditor, focusRef}) => {
+}> = ({title, icon, pageId, readOnly = false, unnamed = false, onTitleChange, onIconChange, onTitleActiveChange, onLeaveToEditor, focusRef}) => {
   const {t} = useTranslation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const iconButtonId = React.useId();
@@ -91,7 +93,25 @@ export const PageHeader: React.FC<{
       const end = el.value.length;
       el.setSelectionRange(end, end);
     },
+    takeIn(next, start, end) {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      // Like typing, so that the browser can undo it.
+      el.select();
+      if (el.value !== next && !(document.execCommand?.('insertText', false, next) && el.value === next)) changeRef.current?.(next);
+      place.current = [start, end];
+      el.setSelectionRange(start, end);
+    },
   }), []);
+  // React writes the title after that, which would leave the caret at its end.
+  const place = useRef<[number, number] | null>(null);
+  const changeRef = useRef(onTitleChange);
+  changeRef.current = onTitleChange;
+  useLayoutEffect(() => {
+    if (place.current && document.activeElement === inputRef.current) inputRef.current?.setSelectionRange(...place.current);
+    place.current = null;
+  }, [title]);
 
   // Auto-grow the title textarea to its content (it never scrolls).
   useEffect(() => {
@@ -101,31 +121,23 @@ export const PageHeader: React.FC<{
     el.style.height = `${el.scrollHeight}px`;
   }, [title]);
 
-  // A new page takes the cursor, with what was typed while it opened. Its name can arrive
-  // after that, so the cursor is placed again until the person does something.
-  const placing = useRef<{select: boolean} | null>(null);
-  const place = () => {
+  // A page from a template opens with its title selected. Its name can arrive after that, so
+  // it is selected again until the person does something.
+  const selecting = useRef(false);
+  const settled = () => { selecting.current = false; };
+  const select = () => {
     const el = inputRef.current;
-    if (!el || !placing.current || document.activeElement !== el) return;
-    el.setSelectionRange(placing.current.select ? 0 : el.value.length, el.value.length);
+    if (el && selecting.current && document.activeElement === el) el.select();
   };
-  const settled = () => { placing.current = null; };
-  useLayoutEffect(place, [title]);
-  const changeRef = useRef(onTitleChange);
-  changeRef.current = onTitleChange;
+  useLayoutEffect(select, [title]);
   useEffect(() => {
     if (!pageId || readOnly) return;
-    // Not before the page has set its own title up.
+    // Not before the dialog with the templates lets go of the focus.
     const timer = setTimeout(() => {
-      const el = inputRef.current;
-      const page = el && takeNewPage(pageId, el.value);
-      if (!page) return;
-      // The text is in the field before the focus is, or the next key would come before it.
-      if (page.typed) flushSync(() => changeRef.current?.((page.select ? '' : el.value) + page.typed));
-      if (page.left) return;
-      el.focus();
-      placing.current = {select: page.select && !page.typed};
-      place();
+      if (!consumePendingTitle(pageId)) return;
+      selecting.current = true;
+      inputRef.current?.focus();
+      select();
     });
     return () => clearTimeout(timer);
   }, [pageId, readOnly]);
@@ -222,7 +234,7 @@ export const PageHeader: React.FC<{
           settled();
           onTitleActiveChange?.(false);
         }}
-        aria-label={t('page.titleLabel')}
+        aria-label={unnamed ? undefined : t('page.titleLabel')}
       />
     </div>
   );

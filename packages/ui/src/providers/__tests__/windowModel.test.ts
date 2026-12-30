@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import * as W from '../windowModel';
 import {
   activeTab,
   addTab,
@@ -193,5 +194,20 @@ describe('windowModel', () => {
     w = openSplit(w, 'c');
     w = addTab(w, 'd');
     expect(new Set(allOpenPageIds(w))).toEqual(new Set(['a', 'b', 'c', 'd']));
+  });
+});
+
+describe('a new page', () => {
+  it('is replaced wherever it is, by the page that was made for it', () => {
+    const w = W.navigateFocused(W.initWindow('a', 'new'), 'new');
+    expect(W.panesOf(W.replacePage(w, 'new', 'p')).map((pane) => pane.pageId)).toEqual(['p', 'p']);
+    expect(W.activeTab(W.replacePage(w, 'new', 'p')).history).toEqual(['a', 'p']);
+  });
+
+  it('is forgotten for going back and forward, except where it is on screen', () => {
+    const at = (history: string[], index: number) => { const w = W.initWindow('x'); return {...w, tabs: [{...w.tabs[0], history, index}]}; };
+    for (const [history, index, left, now] of [
+      [['a', 'new'], 0, ['a'], 0], [['a', 'new', 'b'], 2, ['a', 'b'], 1], [['a', 'new', 'b', 'c'], 2, ['a', 'b', 'c'], 1], [['a', 'new'], 1, ['a', 'new'], 1],
+    ] as const) expect(W.activeTab(W.forgetPage(at([...history], index), 'new'))).toMatchObject({history: left, index: now});
   });
 });

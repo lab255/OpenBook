@@ -6,6 +6,7 @@ import WindowActionsCluster from '@/components/WindowActionsCluster';
 import {useAssistant} from '@/components/useAssistant';
 import {useLibraryClosed} from '@/lib/libraryClosed';
 import {useNavigation} from '@/providers';
+import {isNewPage} from '@/lib/newPage';
 import {useCovered} from '@/lib/pageDocActions';
 import {HEADER_ACTIONS_WAITING, PAGE_HEADER_BAR} from '@/screens/page-app-classes';
 import {cn} from '@/lib/utils';
@@ -19,7 +20,7 @@ export default function NavBar() {
   const assistant = useAssistant();
   const {covers} = useLibraryClosed();
   const primaryPageId = covers ? null : panes[0]?.pageId ?? currentPageId;
-  const covered = useCovered(primaryPageId);
+  const covered = useCovered(primaryPageId) || isNewPage(primaryPageId);
   return (
     <nav className={cn('sticky top-0 z-overlay flex h-12 items-center justify-between gap-2 border-b border-border bg-background/80 px-2 backdrop-blur-md print:hidden', PAGE_HEADER_BAR)}>
       <div className="flex min-w-0 flex-1 items-center gap-1">

@@ -1894,6 +1894,9 @@ export const zh: PartialMessages = {
     noPages: '这里没有你可以打开的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    newPage: '新页面未能保存',
+    newPageText: '此页面未能保存。你写的内容仍在这里。',
+    showNewPage: '显示',
     row: '“{name}”未保存',
     rows: '{count}个名称未保存',
     count: '{count}个名称未保存',

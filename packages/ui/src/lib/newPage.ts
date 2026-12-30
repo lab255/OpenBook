@@ -1,96 +1,98 @@
-import {forgetCursor} from '@/components/ui/cursor-return';
-import {touchPointer} from '@/components/ui/dialog-focus';
-import {isComposing} from '@/lib/composing';
+import {useSyncExternalStore} from 'react';
+import type * as Y from 'yjs';
+import type {DataClient} from '@book.dev/sdk';
+import {createDoc, docToJSON} from '@/blockeditor/model';
+import {lastPerson} from './person';
+import {DEFAULT_PAGE_ICON} from './pageIcon';
 
 /**
- * A new page takes the cursor in its title. Until it is open, the keys typed are kept for the
- * title: none acts on the page that is still there, and Enter or Space doesn't press the button
- * that made the page a second time.
- *
- * Whoever goes elsewhere meanwhile keeps the cursor there. What they typed still becomes the
- * title, as no other place has it.
+ * A new page is there at once, before the library has it: a title and an editor with a document
+ * of their own. In the window it is a place like Home, so going back, tabs and panes need no
+ * rules for it. Once the page in the library has loaded, title, text and cursor move there, and
+ * the page takes this one's place.
  */
-interface NewPage {
-  id?: string;
-  /** What the page was called when it was made. */
+export interface NewPage {
+  id: string;
+  /** The page in the library, once it can be opened. */
+  pageId?: string;
+  /** The name it is made with. */
   name: string;
-  typed: string;
-  /** The page came with a title, which typing replaces. */
-  select: boolean;
-  /** The person went elsewhere. */
-  left: boolean;
-  leave: () => void;
+  title: string;
+  icon: string;
+  doc: Y.Doc;
+  database: boolean;
+  /** Who writes it. It is nobody else's to see. */
+  by: string | null;
+  /** `arrived`: the page in the library has everything, and is about to take over. */
+  state: 'making' | 'open' | 'storing' | 'arrived' | 'failed';
+  /** Makes it, or tries again. */
+  make(): void;
+  /** Its page in the library has everything. */
+  arrive(): void;
+  /** Its page in the library can't be opened. */
+  fail(error: unknown): void;
+  /** It isn't on screen any more. `store` puts what is in it in its page. */
+  leave(store: StoreNewPage): void;
+  /** Gives up what is in it. */
+  discard(): void;
 }
 
-/** After this long, whoever is typing means something else. */
-const PATIENCE_MS = 10_000;
-const OPEN_DIALOG = '[role="dialog"][data-state="open"]';
-const coming: NewPage[] = [];
-const drop = (page: NewPage): void => {
-  page.leave();
-  coming.splice(coming.indexOf(page), 1);
+export type StoreNewPage = (client: DataClient, page: NewPage) => Promise<void>;
+
+const PREFIX = 'new:';
+export const isNewPage = (id: string | null | undefined): boolean => !!id?.startsWith(PREFIX);
+
+const pages = new Map<string, NewPage>();
+const listeners = new Set<() => void>();
+const tell = (): void => listeners.forEach((listener) => listener());
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 };
 
-function expect(select: boolean): NewPage {
-  for (const page of coming) page.leave();
-  const from = document.querySelector(OPEN_DIALOG); // such as the template gallery
-  const onKey = (event: KeyboardEvent): void => {
-    const dialog = event.target instanceof Element ? event.target.closest(OPEN_DIALOG) : null;
-    if (event.key === 'Escape' || (dialog && dialog !== from)) return page.leave();
-    // Windows sends AltGr, which types characters such as @, as Ctrl+Alt.
-    const command = (event.metaKey || event.ctrlKey) && !event.getModifierState('AltGraph');
-    if (command || /^F\d/.test(event.key) || isComposing(event)) return;
-    if (event.key === 'Backspace') page.typed = [...page.typed].slice(0, -1).join('');
-    else if ([...event.key].length === 1) page.typed = (page.typed + event.key).trimStart();
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  const page: NewPage = {
-    name: '', typed: '', select, left: false,
-    leave: () => {
-      page.left = true;
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('pointerdown', page.leave, true);
-      clearTimeout(timer);
-    },
-  };
-  const timer = setTimeout(page.leave, PATIENCE_MS);
-  window.addEventListener('keydown', onKey, true);
-  window.addEventListener('pointerdown', page.leave, true);
-  coming.push(page);
+export const newPage = (id: string): NewPage | undefined => pages.get(id);
+export const useNewPage = (id: string): NewPage | undefined => useSyncExternalStore(subscribe, () => pages.get(id), () => undefined);
+
+export function addNewPage(given: Pick<NewPage, 'name' | 'database' | 'make' | 'arrive' | 'fail' | 'leave' | 'discard'>): NewPage {
+  const id = PREFIX + crypto.randomUUID();
+  const page: NewPage = {...given, id, title: given.name, icon: DEFAULT_PAGE_ICON, doc: createDoc(), by: lastPerson(), state: 'making'};
+  pages.set(id, page);
   return page;
 }
 
-/** Makes a page that is opened next, and gives its title the cursor. */
-export async function forTitle<T extends string | {id: string; name?: string | null}>(make: () => Promise<T>, {select = false} = {}): Promise<T> {
-  const page = expect(select);
-  // Shortcuts such as paste, and input methods, find no text to change either. On a touch
-  // screen this would take the keyboard away.
-  let blurred: HTMLElement | null = null;
-  if (!touchPointer()) {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && !focused.closest(OPEN_DIALOG)) blurred = focused;
-    blurred?.blur();
-    forgetCursor();
-  }
-  try {
-    const made = await make();
-    if (typeof made === 'string') page.id = made;
-    else [page.id, page.name] = [made.id, made.name ?? ''];
-    return made;
-  } catch (error) {
-    if (!page.left && document.activeElement === document.body) blurred?.focus({preventScroll: true});
-    drop(page);
-    throw error;
-  }
+export function changeNewPage(id: string, change: Partial<NewPage>): void {
+  const page = pages.get(id);
+  if (!page) return;
+  pages.set(id, {...page, ...change});
+  tell();
 }
 
-/** For the title of `pageId`, now `title`: what to do if this is a new page, once. */
-export function takeNewPage(pageId: string, title: string): Pick<NewPage, 'typed' | 'select' | 'left'> | null {
-  const page = coming.find((one) => one.id === pageId);
-  if (!page) return null;
-  const {select, left} = page;
-  drop(page);
-  // It can be opened much later, and have been given another name by then.
-  return {typed: left && title !== page.name ? '' : page.typed, select, left};
+export function dropNewPage(id: string): void {
+  if (pages.delete(id)) tell();
+}
+
+/** Whether somebody put something in that the page in the library doesn't have. */
+export function hasContent({title, name, icon, doc}: NewPage): boolean {
+  if (title !== name || icon !== DEFAULT_PAGE_ICON) return true;
+  const blocks = docToJSON(doc);
+  return blocks.length > 1 || blocks.some((block) => block.type !== 'paragraph' || !!block.text?.length);
+}
+
+/** The name that the page in the library gets, `now` being the one it has. Undefined: it keeps
+ *  its own, which somebody else gave it. */
+export const nameFor = ({title, name}: Pick<NewPage, 'title' | 'name'>, now: string): string | undefined =>
+  now === title || now === name ? title : undefined;
+
+// ── Where it is open ──────────────────────────────────────────────────────────
+
+const shown: string[] = [];
+export const isShown = (id: string): boolean => shown.includes(id);
+/** `store` comes from the screen, so that the exported viewer, which has none, stays without it. */
+export function showNewPage(id: string, store: StoreNewPage): () => void {
+  shown.push(id);
+  return () => {
+    shown.splice(shown.indexOf(id), 1);
+    // React can take a part away and put it back at once.
+    queueMicrotask(() => { if (!isShown(id)) pages.get(id)?.leave(store); });
+  };
 }

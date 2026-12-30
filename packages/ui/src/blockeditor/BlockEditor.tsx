@@ -147,7 +147,7 @@ import {readGroupSync, subscribeGroupSync, valueEqual, writeGroupSync} from './k
 import type {PageLinkResult} from '@/lib/pageLinks';
 import {InlineToolbar, type ToolbarState} from './InlineToolbar';
 import {useEditorUndo} from './useEditorUndo';
-import {useBlockEditor, type BlockEditorController} from './useBlockEditor';
+import {useBlockEditor, type BlockEditorController, type CaretRequest} from './useBlockEditor';
 import type {InlineAttrs} from './model';
 import {getPageIdForDoc} from '@/lib/aiBridge';
 import {requestComment, requestSuggestEdit, suggestHostReady} from '@/lib/suggestBridge';
@@ -220,6 +220,8 @@ export interface EditorUI {
 export interface BlockEditorHandle {
   /** Focus the first text block at its start, creating a paragraph if empty. */
   focusStart(): void;
+  /** Let `put` write into the document, as one step to undo, and put the caret where it says. */
+  takeIn?(put: () => CaretRequest | null): void;
 }
 
 export type DropRegion = 'above' | 'below' | 'left' | 'right';
@@ -288,6 +290,12 @@ export const BlockEditor: React.FC<{
   // Title → editor: focus the first text block, caret at its start. Load-time
   // text-less docs are seeded above; the fallback covers docs emptied later.
   useImperativeHandle(focusRef, () => ({
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? null : {takeIn(put: () => CaretRequest | null) {
+      editor.undo.stopCapturing();
+      const caret = put();
+      editor.undo.stopCapturing();
+      if (caret) editor.requestCaret(caret);
+    }}),
     focusStart() {
       // A read-only page (viewer / present) has no caret surface to hand off to —
       // and must never enter an editing state. Guarding here covers every entry

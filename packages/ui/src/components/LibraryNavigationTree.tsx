@@ -11,7 +11,6 @@ import {useNetworkViewOnly} from '@/lib/networkView';
 import {useLibraryRights} from '@/lib/rights';
 import {cn} from '@/lib/utils';
 import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
-import {forTitle} from '@/lib/newPage';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
 import {LayoutTemplate, MoreHorizontal, Plus, Table2} from 'lucide-react';
 import {t} from '@/i18n';
@@ -51,7 +50,7 @@ export function buildTree(pages: PageMeta[]): TreeDataItem[] {
 }
 
 export default function LibraryNavigationTree() {
-  const {pages, loading, asVisitor, currentPageId, selectPageInPane, createPage, createDatabasePage, createSubpage, movePage} = useNavigation();
+  const {pages, loading, asVisitor, currentPageId, selectPageInPane, createPage, createDatabasePage, openSubpage, movePage} = useNavigation();
   // Sidebar navigation always drives the primary (left) pane — the split pane
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
@@ -136,7 +135,7 @@ export default function LibraryNavigationTree() {
                 size="inline"
                 aria-label={t('menu.addSubpage')}
                 title={t('menu.addSubpage')}
-                onClick={() => void forTitle(() => createSubpage(item.id, 'page')).then(openPrimary)}
+                onClick={() => void openSubpage(item.id, 'page', 'primary')}
               >
                 <Plus className="h-3.5 w-3.5" />
               </IconButton>}

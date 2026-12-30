@@ -1896,6 +1896,9 @@ export const ja: PartialMessages = {
     noPages: 'ここには、開けるページがありません。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    newPage: '新しいページを保存できませんでした',
+    newPageText: 'このページを保存できませんでした。入力した内容は残っています。',
+    showNewPage: '表示',
     row: '「{name}」は保存されませんでした',
     rows: '{count}件の名前は保存されませんでした',
     count: '{count}件の名前が未保存',

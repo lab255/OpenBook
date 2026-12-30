@@ -173,6 +173,17 @@ export function consumePendingRename(pageId: string): boolean {
   return true;
 }
 
+let pendingTitleId: string | null = null;
+/** `pageId` is new and brings a title, which typing replaces: it opens with that selected. */
+export function selectTitleOf(pageId: string): void {
+  pendingTitleId = pageId;
+}
+export function consumePendingTitle(pageId: string): boolean {
+  if (pendingTitleId !== pageId) return false;
+  pendingTitleId = null;
+  return true;
+}
+
 /** Subscribe to rename requests. Returns an unsubscribe fn. */
 export function onRenamePageRequest(cb: (pageId: string) => void): () => void {
   if (typeof window === 'undefined') return () => undefined;

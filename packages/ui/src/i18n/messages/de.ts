@@ -1897,6 +1897,9 @@ export const de: PartialMessages = {
     noPages: 'Hier gibt es keine Seiten, die du öffnen kannst.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    newPage: 'Eine neue Seite konnte nicht gespeichert werden',
+    newPageText: 'Diese Seite konnte nicht gespeichert werden. Dein Text ist noch hier.',
+    showNewPage: 'Anzeigen',
     row: '„{name}“ wurde nicht gespeichert',
     rows: '{count} Namen wurden nicht gespeichert',
     count: '{count} nicht gespeichert',

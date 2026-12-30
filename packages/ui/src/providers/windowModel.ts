@@ -228,3 +228,19 @@ export const reconcile = (
   const activeTabId = tabs.some((t) => t.id === w.activeTabId) ? w.activeTabId : tabs[0].id;
   return {tabs, activeTabId};
 };
+
+/** Put `to` wherever `from` is, such as a page in the library for the new page it was made from. */
+export const replacePage = (w: WindowState, from: string, to: string): WindowState => {
+  const swap = (id: string): string => (id === from ? to : id);
+  return {...w, tabs: w.tabs.map((t) => ({...t, history: t.history.map(swap), split: t.split && swap(t.split)}))};
+};
+
+/** Take a page that isn't kept for going back or forward out of the history. A tab that shows it keeps it. */
+export const forgetPage = (w: WindowState, pageId: string): WindowState => ({
+  ...w,
+  tabs: w.tabs.map((t) => tabPrimary(t) === pageId ? t : {
+    ...t,
+    history: t.history.filter((id) => id !== pageId),
+    index: t.index - t.history.slice(0, t.index).filter((id) => id === pageId).length,
+  }),
+});

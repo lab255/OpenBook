@@ -1,0 +1,479 @@
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {PageRevisionConflictError, setIdentityToken, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
+import {DataProvider} from '@/data';
+import {personLeft} from '@/lib/person';
+import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
+import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
+import {PaneDocument} from '../PaneDocument';
+
+const showToast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/toast', async (original) => ({...await original<object>(), showToast}));
+
+/** A library in memory. `hold` keeps back every answer to `make` or `load` until `go`. */
+function library() {
+  const pages = new Map<string, StoredPage & {key?: string}>();
+  const waiting: {what: string; go: () => void}[] = [];
+  const held = new Set<string>();
+  const pause = (what: string) => held.has(what) ? new Promise<void>((go) => { waiting.push({what, go}); }) : Promise.resolve();
+  const put = (id: string, name: string | null, blocks?: NewBlock[]): StoredPage => {
+    const data = {editorjs: {blocks: []}, values: [], names: [], ...blocks && {editor: 'blocks', blockdoc: encodeSnapshot(createDoc(blocks))}} as unknown as PageSnapshot;
+    const page = {id, name, data, rev: 1, contentEpoch: 0, updatedAt: '2026-01-01', properties: {}, parentId: null, hostedDatabaseId: null} as unknown as StoredPage;
+    pages.set(id, page);
+    return page;
+  };
+  put('old', 'Old', [{id: 'o', type: 'paragraph', text: 'old text'}]);
+  put('other', 'Other', [{id: 't', type: 'paragraph', text: 'other text'}]);
+  let failures = 0, loses = 0, count = 0, readable = true;
+  const methods: Partial<Record<keyof DataClient, unknown>> = {
+    connectionBaseUrl: 'https://books.example',
+    listPages: async () => [...pages.values()],
+    getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
+    getMyPageAccess: undefined,
+    getPage: async (id: string) => { await pause('load'); if (!readable) throw new Error('offline'); return pages.get(id) ?? null; },
+    renamePage: async (id: string, name: string | null) => Object.assign(pages.get(id)!, {name}),
+    savePage: async (input: PageInput & {expectedRev?: number}) => {
+      if (input.id) {
+        const page = pages.get(input.id)!;
+        if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
+        return Object.assign(page, {data: input.data, name: input.name, rev: page.rev! + 1});
+      }
+      await pause('make');
+      if (failures-- > 0) throw new Error('offline');
+      const known = [...pages.values()].find(({key}) => key === input.idempotencyKey);
+      const page = known ?? Object.assign(put(`p${++count}`, input.name ?? null), {key: input.idempotencyKey});
+      if (loses-- > 0) throw new Error('the answer was lost');
+      return page;
+    },
+  };
+  const client = new Proxy(methods, {
+    get: (all, key: string) => key in all ? all[key as keyof DataClient]
+      : /^(subscribe|on)/.test(key) ? () => () => {} : key === 'then' ? undefined : async () => /^list/.test(key) ? [] : null,
+    has: (all, key) => key in all,
+  }) as unknown as DataClient;
+  return {
+    client, pages, put,
+    hold: (what: string) => held.add(what),
+    go: async (what: string) => {
+      held.delete(what);
+      await act(async () => { for (const one of waiting.splice(0)) { if (one.what === what) one.go(); else waiting.push(one); } });
+    },
+    fail: (times = 1) => { failures = times; },
+    lose: () => { loses = 1; },
+    read: (can: boolean) => { readable = can; },
+    text: (id: string) => texts(docToJSON(decodeSnapshot(pages.get(id)!.data.blockdoc as BlockDocSnapshot))),
+    made: () => [...pages.keys()].filter((id) => id.startsWith('p')),
+  };
+}
+const texts = (blocks: {text?: {t: string}[]}[]) => blocks.map(({text}) => (text ?? []).map(({t}) => t).join(''));
+
+let nav: NavigationContextValue;
+let books: ReturnType<typeof library>;
+const Panes = () => {
+  nav = useNavigation();
+  return <>{nav.panes.map((pane) => <section key={pane.id} aria-label={pane.id}><PaneDocument pageId={pane.pageId} /></section>)}<input aria-label="search" /></>;
+};
+const open = async () => {
+  render(
+    <DataProvider client={books.client}><I18nProvider><PreferencesProvider><ThemeProvider><ConfirmProvider><NavigationProvider><Panes /></NavigationProvider></ConfirmProvider></ThemeProvider></PreferencesProvider></I18nProvider></DataProvider>,
+  );
+  await waitFor(() => expect(nav.pages.length).toBeGreaterThan(1));
+  await act(async () => nav.selectPage('old'));
+  await waitFor(() => expect(lines()).toEqual(['old text']));
+};
+const settle = (ms = 20) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+const start = async (make = () => nav.createPage()) => {
+  await act(async () => { make().catch(() => {}); });
+  await settle();
+};
+const title = (pane = 'primary') => screen.getByRole('region', {name: pane}).querySelector<HTMLTextAreaElement>('[aria-label="Page title"]')!;
+const lines = (pane = 'primary') => {
+  const root = screen.getByRole('region', {name: pane});
+  return [...(root.querySelector('[data-new-page]') ?? root).querySelectorAll('[data-block-text]')].map((el) => el.textContent);
+};
+const standIn = () => document.querySelector('[data-new-page]');
+const focused = () => document.activeElement as HTMLElement;
+/** Types in the text that has the cursor, as a browser does. */
+const type = async (text: string) => {
+  for (const data of text) {
+    const key = data === '\n' ? {inputType: 'insertParagraph'} : {inputType: 'insertText', data};
+    await act(async () => { focused().dispatchEvent(new InputEvent('beforeinput', {...key, bubbles: true, cancelable: true})); });
+  }
+};
+const name = (text: string) => fireEvent.change(title(), {target: {value: text}});
+
+beforeEach(() => { books = library(); showToast.mockClear(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/'); });
+
+it('is there at once, and hands title, text and cursor to the page when that has loaded', async () => {
+  await open();
+  books.hold('make'); books.hold('load');
+  await start();
+  expect(focused()).toBe(title());
+  name('Shopping');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk\neg');
+  await books.go('make');
+  await settle();
+  expect(nav.currentPageId).toBeNull(); // nothing can act on it yet
+  await type('gs');
+  expect(lines()).toEqual(['milk', 'eggs']);
+  await books.go('load');
+  await waitFor(() => expect(standIn()).toBeNull());
+  expect(nav.currentPageId).toBe('p1');
+  expect(title().value).toBe('Shopping');
+  expect(lines()).toEqual(['milk', 'eggs']);
+  expect(focused().textContent).toBe('eggs');
+  await type('!');
+  expect(lines()).toEqual(['milk', 'eggs!']);
+  await waitFor(() => expect(books.text('p1')).toEqual(['milk', 'eggs!']), {timeout: 3000});
+  await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Shopping'));
+  expect(books.text('old')).toEqual(['old text']);
+});
+
+const ready = () => waitFor(() => expect(standIn()).toBeNull());
+const textOf = (line: string) => [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((el) => el.textContent === line)!;
+const click = (el: HTMLElement) => { fireEvent.pointerDown(el); fireEvent.mouseDown(el); act(() => el.focus()); getSelection()!.collapse(el, 0); fireEvent.pointerUp(el); };
+const stored = (id: string, text: string[]) => waitFor(() => expect(books.text(id)).toEqual(text), {timeout: 3000});
+
+// The four cases of the review.
+it('gives the text of the page that you went back to its own keys, and the new page what was typed there', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('for the new one');
+  await act(async () => nav.goBack());
+  await waitFor(() => expect(lines()).toEqual(['old text']));
+  click(textOf('old text'));
+  await type('hello ');
+  expect(lines()).toEqual(['hello old text']);
+  await books.go('make');
+  await stored('p1', ['for the new one']);
+  await stored('old', ['hello old text']);
+  expect(nav.currentPageId).toBe('old'); // not taken to the new page any more
+  expect(nav.canGoForward).toBe(false);
+  await act(async () => nav.selectPage('p1'));
+  await waitFor(() => expect(lines()).toEqual(['for the new one']));
+});
+
+it('waits for the text of a page only as long as that page is open', async () => {
+  await open();
+  books.hold('load');
+  await act(async () => nav.selectPage('other'));
+  act(() => title().focus());
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  expect(focused()).toBe(document.body); // takes nothing yet, and shows it
+  await act(async () => nav.goBack());
+  await books.go('load');
+  await waitFor(() => expect(lines()).toEqual(['old text']));
+  click(textOf('old text'));
+  await type('hello ');
+  expect(lines()).toEqual(['hello old text']);
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(lines()).toEqual(['other text']));
+  expect(focused()).toBe(document.body);
+});
+
+it('gives the cursor to the text of a page after Enter in its title, once it is there', async () => {
+  await open();
+  books.hold('load');
+  await act(async () => nav.selectPage('other'));
+  act(() => title().focus());
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await books.go('load');
+  await waitFor(() => expect(focused().textContent).toBe('other text'));
+});
+
+it.each([['at once', 0], ['after more than ten seconds', 11_000]])('goes on where you left off when you come back to the text %s', async (_, ms) => {
+  await open();
+  books.hold('make');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk ');
+  act(() => screen.getByLabelText('search').focus());
+  if (ms) {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+    vi.useRealTimers();
+  }
+  const text = textOf('milk ');
+  act(() => text.focus());
+  getSelection()!.collapse(text.firstChild, 5);
+  await type('eggs');
+  await books.go('make');
+  await ready();
+  expect(lines()).toEqual(['milk eggs']);
+});
+
+// Leaving.
+it('takes the cursor also when the library answers before the screen is drawn', async () => {
+  await open();
+  await act(async () => { // which draws at its end
+    void nav.createPage();
+    await new Promise((done) => setTimeout(done, 30));
+    expect(books.made()).toEqual(['p1']);
+    expect(standIn()).toBeNull();
+  });
+  await ready();
+  expect(nav.currentPageId).toBe('p1');
+  expect(focused()).toBe(title());
+});
+
+it('leaves the cursor with somebody who went elsewhere', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  name('Plan');
+  act(() => screen.getByLabelText('search').focus());
+  await books.go('load');
+  await ready();
+  expect(focused()).toBe(screen.getByLabelText('search'));
+  expect(title().value).toBe('Plan');
+});
+
+it('ends when you open another page, also while its own page loads', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  name('Plan');
+  await act(async () => nav.selectPage('other'));
+  await books.go('load');
+  await waitFor(() => expect(lines()).toEqual(['other text']));
+  await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Plan'));
+  expect(title().value).toBe('Other');
+  await act(async () => nav.goBack());
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+});
+
+it('goes back with the browser too, and from there one page at a time', async () => {
+  await open();
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(lines()).toEqual(['other text']));
+  books.hold('make');
+  await start();
+  name('Plan');
+  history.back();
+  await waitFor(() => expect(nav.currentPageId).toBe('other'));
+  await settle(50);
+  expect(location.search).toContain('page=other');
+  history.back();
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+  await settle(50);
+  expect(location.search).toContain('page=old');
+  await books.go('make');
+  await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Plan'));
+  expect(nav.currentPageId).toBe('old');
+});
+
+it('takes nothing from the page beside it, and stores what it has when its pane closes', async () => {
+  await open();
+  await act(async () => nav.openInSplit('other'));
+  await waitFor(() => expect(lines('secondary')).toEqual(['other text']));
+  books.hold('make');
+  await start();
+  expect(focused()).toBe(title('secondary'));
+  fireEvent.keyDown(title('secondary'), {key: 'Enter'});
+  await type('new');
+  click(textOf('old text'));
+  await type('A ');
+  expect(lines()).toEqual(['A old text']);
+  expect(lines('secondary')).toEqual(['new']);
+  await act(async () => nav.closeSplit());
+  await books.go('make');
+  await stored('p1', ['new']);
+  expect(nav.panes.map(({pageId}) => pageId)).toEqual(['old']);
+});
+
+it('keeps two pages made in a row apart', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  name('First');
+  await start();
+  name('Second');
+  await books.go('make');
+  await ready();
+  await waitFor(() => expect(books.made().map((id) => books.pages.get(id)!.name)).toEqual(['First', 'Second']));
+  expect(title().value).toBe('Second');
+});
+
+it('leaves an empty page behind without a word', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  await act(async () => nav.goBack());
+  await books.go('make');
+  await settle();
+  expect(books.made()).toEqual(['p1']);
+  expect(books.pages.get('p1')!.rev).toBe(1);
+  expect(showToast).not.toHaveBeenCalled();
+});
+
+// Failures.
+it('stays with its text when the page can’t be made, and tries again without making a second one', async () => {
+  await open();
+  books.lose();
+  await start();
+  name('Plan');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  expect(screen.getByRole('alert').textContent).toContain('What you wrote is still here');
+  expect(lines()).toEqual(['milk']);
+  books.fail();
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await settle();
+  expect(screen.getByRole('alert')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  expect(lines()).toEqual(['milk']);
+  await stored('p1', ['milk']);
+  expect(books.made()).toEqual(['p1']);
+});
+
+it('says so when the page is made but can’t be opened, and opens it on trying again', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  name('Plan');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  books.read(false);
+  await books.go('load');
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('What you wrote is still here'));
+  await type(' and tea');
+  books.read(true);
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  expect(title().value).toBe('Plan');
+  await stored('p1', ['milk and tea']);
+  expect(books.made()).toEqual(['p1']);
+});
+
+it('offers the text again if the page fails after you left', async () => {
+  await open();
+  books.hold('make');
+  books.fail();
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  await act(async () => nav.goBack());
+  await books.go('make');
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({message: 'A new page couldn’t be saved', durationMs: Infinity})));
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  expect(lines()).toEqual(['milk']);
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  await stored('p1', ['milk']);
+});
+
+it('goes back to the page before if making one is refused', async () => {
+  await open();
+  books.client.savePage = async () => { throw new Error('OpenBook request failed (403 No): {"error":"no"}'); };
+  await start();
+  expect(nav.currentPageId).toBe('old');
+  expect(standIn()).toBeNull();
+});
+
+// What the page has already.
+it('writes over nothing that somebody else put there meanwhile', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  name('Mine');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('my line');
+  Object.assign(books.pages.get('p1')!, {name: 'Theirs', data: books.put('x', null, [{id: 'h', type: 'paragraph', text: 'their line'}]).data});
+  await books.go('load');
+  await ready();
+  expect(title().value).toBe('Theirs');
+  expect(lines()).toEqual(['Mine', 'my line', 'their line']);
+  expect(focused().textContent).toBe('my line');
+});
+
+it('nor when it is stored after you left', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('my line');
+  await act(async () => nav.selectPage('other'));
+  books.put('x', null, [{id: 'h', type: 'paragraph', text: 'their line'}]);
+  const theirs = {...books.pages.get('p1')!, data: books.pages.get('x')!.data, rev: 2, key: books.pages.get('p1')!.key};
+  const save = books.client.savePage;
+  let first = true;
+  books.client.savePage = async (input) => { if (first) { first = false; books.pages.set('p1', theirs); } return save.call(books.client, input); };
+  await books.go('load');
+  await stored('p1', ['my line', 'their line']);
+});
+
+it('is one step to undo, apart from what follows', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk\neggs');
+  await books.go('load');
+  await ready();
+  await type('!');
+  const undo = () => act(async () => { focused().dispatchEvent(new InputEvent('beforeinput', {inputType: 'historyUndo', bubbles: true, cancelable: true})); });
+  await undo();
+  expect(lines()).toEqual(['milk', 'eggs']);
+  await undo();
+  expect(lines()).toEqual(['']);
+  expect(nav.currentPageId).toBe('p1');
+});
+
+// Paste and input methods.
+it('keeps pasted text, and hands nothing over in the middle of a word from an input method', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  const data = new DataTransfer();
+  data.setData('text/plain', 'one\ntwo');
+  await act(async () => { focused().dispatchEvent(Object.assign(new InputEvent('beforeinput', {inputType: 'insertFromPaste', bubbles: true, cancelable: true}), {dataTransfer: data})); });
+  expect(lines()).toEqual(['one', 'two']);
+  const at = focused();
+  fireEvent.compositionStart(at);
+  await books.go('load');
+  await settle(150);
+  expect(standIn()).not.toBeNull();
+  expect(focused()).toBe(at);
+  fireEvent.compositionEnd(at);
+  await ready();
+  expect(lines()).toEqual(['one', 'two']);
+});
+
+it('opens a database with the title typed for it', async () => {
+  await open();
+  const make = vi.fn(async () => ({}));
+  books.client.createDatabase = make as never;
+  books.hold('make');
+  await start(() => nav.createDatabasePage());
+  name('Tasks');
+  await books.go('make');
+  await ready();
+  expect(make).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Tasks'));
+});
+
+it('shows nothing of it to somebody else, and stores it as nobody else', async () => {
+  const signIn = (sub: string | null) => act(async () => { setIdentityToken(null); personLeft(); if (sub) setIdentityToken(`${btoa('{}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`); });
+  await signIn('mira');
+  await open();
+  books.hold('load');
+  await start();
+  name('Secret plan');
+  await signIn('noor');
+  await books.go('load');
+  await settle();
+  expect(standIn()).toBeNull();
+  expect(document.body.innerHTML).not.toContain('Secret plan');
+  expect(books.pages.get('p1')!.name).toBeNull();
+  await signIn('mira');
+  await ready();
+  await waitFor(() => expect(books.pages.get('p1')!.name).toBe('Secret plan'));
+  await signIn(null);
+});

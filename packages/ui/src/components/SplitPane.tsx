@@ -4,7 +4,7 @@ import {ScrollArea} from '@/components/ui/scroll-area';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import PageActionsCluster from '@/components/PageActionsCluster';
-import {ConnectedPageDocument, DataflowView, HomeScreen} from '@/screens';
+import {PaneDocument, DataflowView, HomeScreen} from '@/screens';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID} from '@/lib/homePage';
 import {closeKitPanel, getKitPanel, setKitPanelHost, subscribeKitPanel} from '@/blockeditor/kit/kitPanel';
 import {PageCustomiseBody} from '@/components/appearance/PageCustomiseBody';
@@ -17,6 +17,7 @@ import {useLibraryClosed} from '@/lib/libraryClosed';
 import {usePaneFocus} from '@/components/usePaneFocus';
 import {useNavigation, useTranslation} from '@/providers';
 import {cn} from '@/lib/utils';
+import {isNewPage} from '@/lib/newPage';
 import {useCovered} from '@/lib/pageDocActions';
 import {HEADER_BAR, PANE_BACK, PANE_COVERS, PANE_DIVIDER} from '@/screens/page-app-classes';
 import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
@@ -138,7 +139,7 @@ export function SplitPane() {
 
   usePaneFocus({paneRef, splitOpen, covering, contents: panes[1]?.pageId, closeSplit});
 
-  const covered = useCovered(panes[1]?.pageId);
+  const covered = useCovered(panes[1]?.pageId) || isNewPage(panes[1]?.pageId);
   if (!splitOpen || panes.length < 2) return null;
   const pane = panes[1];
   const focused = pane.id === focusedPaneId;
@@ -244,7 +245,7 @@ export function SplitPane() {
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1">
-          {pane.pageId === HOME_PAGE_ID ? !refusal && <HomeScreen /> : <ConnectedPageDocument key={pane.pageId} pageId={pane.pageId} />}
+          {pane.pageId === HOME_PAGE_ID ? !refusal && <HomeScreen /> : <PaneDocument pageId={pane.pageId} />}
         </ScrollArea>
       )}
     </aside>
