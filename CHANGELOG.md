@@ -1,3 +1,14 @@
+## 4.7.1 (2026-12-30)
+
+### 🩹 Fixes
+
+- clearer public pages, undo everywhere and smaller fixes for 4.7.1 ([#574](https://github.com/lab255/OpenBook/pull/574))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.7.0 (2026-12-30)
 
 ### 🚀 Features
