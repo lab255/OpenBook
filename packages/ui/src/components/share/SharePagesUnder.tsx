@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useId, useLayoutEffect, useRef, useState} from 'react';
 import type {PageSharing, PageVisibility, SharingKept} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {databaseRows} from '@/lib/networkAudience';
@@ -10,14 +10,27 @@ import {ChoiceList} from './ChoiceList';
 /** How many pages the sentence names before "and 9 more". */
 const NAMED = 3;
 
-/** What a choice would do, before it is made. */
-function Question({text, action, busy, onCancel, onGo}: {text: string; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
+/** What a choice would do, before it is made. The safe answer has the keyboard first, and
+ *  afterwards the keyboard is back where it was. */
+function Question({title, lines, action, busy, onCancel, onGo}: {title?: string; lines: string[]; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
   const {t} = useTranslation();
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const [from] = useState(() => document.activeElement);
+  useLayoutEffect(() => {
+    const own = box.current;
+    return () => {
+      if (own?.contains(document.activeElement) && from instanceof HTMLElement && from.isConnected) from.focus();
+    };
+  }, [from]);
   return (
-    <div role="group" className="flex flex-col gap-2.5 rounded-md bg-muted px-3 py-2.5 text-sm">
-      <p aria-live="polite" className="break-words">{text}</p>
+    <div ref={box} role="group" aria-labelledby={id} className="flex flex-col gap-2.5 rounded-md bg-muted px-3 py-2.5 text-sm">
+      <div id={id} className="flex flex-col gap-1.5 break-words">
+        {title && <p className="font-medium">{title}</p>}
+        {lines.map((line) => <p key={line}>{line}</p>)}
+      </div>
       <span className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button autoFocus variant="outline" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button size="sm" disabled={busy} onClick={onGo}>{action}</Button>
       </span>
     </div>
@@ -27,8 +40,14 @@ function Question({text, action, busy, onCancel, onGo}: {text: string; action: s
 /** Asked before a change for one page keeps pages under it separate, or gives them the
  *  setting they had as their own, or takes some from others or the person who makes it. All
  *  of it is hard to undo. */
-export function KeptAsTheyAre({kept, lost = null, action, busy, onCancel, onGo}: {kept: SharingKept | null; lost?: {pages: number; gone: number} | null; action: string; busy: boolean; onCancel: () => void; onGo: () => void}) {
-  const {t, locale} = useTranslation();
+export function KeptAsTheyAre({kept, lost = null, to, action, busy, onCancel, onGo}: {
+  kept: SharingKept | null;
+  lost?: {pages: number; gone: number} | null;
+  /** The choice it is about. It isn't marked as chosen yet. */
+  to?: string;
+  action?: string;
+  busy: boolean; onCancel: () => void; onGo: () => void}) {
+  const {t} = useTranslation();
   const {separate, same, setting, atLeast, lose} = kept ?? {separate: 0, same: false, setting: 0, atLeast: false};
   const some = (n: number) => (n === 1 ? 'One' : 'Many');
   const first = separate || setting;
@@ -40,7 +59,11 @@ export function KeptAsTheyAre({kept, lost = null, action, busy, onCancel, onGo}:
   const others = !!lost && t(lost.pages === 1 ? 'sharePage.losesOne' : 'sharePage.losesMany', {n: lost.pages});
   const gone = !!lost && lost.gone > 0 && t(lost.gone === lost.pages ? 'sharePage.goneAll' : 'sharePage.goneSome', {n: lost.gone});
   return (
-    <Question text={[others, gone, text, mine].filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ')} action={action} busy={busy} onCancel={onCancel} onGo={onGo} />
+    <Question
+      title={to && t('sharePage.changeTo', {choice: to})}
+      lines={[others, gone, text, mine].filter((line) => line !== false)}
+      action={action ?? t('sharePage.change')}
+      busy={busy} onCancel={onCancel} onGo={onGo} />
   );
 }
 
@@ -116,7 +139,7 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
       <ChoiceList
         label={t('sharePages.label')}
         choices={[{value: 'under', label: under, disabled: !allowed && !include}, {value: 'only', label: t('sharePages.only')}]}
-        value={listed ? 'under' : 'only'}
+        value={include ? 'under' : 'only'}
         busy={busy}
         onChoose={(value) => {
           const next = value === 'under';
@@ -158,14 +181,15 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
       {kept && (asking === 'only' || asking === 'end') && (
         <KeptAsTheyAre
           kept={kept}
-          action={t(asking === 'only' ? 'sharePages.only' : 'sharePages.end')}
+          key={asking}
+          {...(asking === 'only' ? {to: t('sharePages.only')} : {action: t('sharePages.end')})}
           busy={busy}
           onCancel={() => setAsking(null)}
           onGo={() => {setAsking(null); if (asking === 'only') onChange(false); else onEnd();}}
         />
       )}
       {asking === 'under' && (
-        <Question text={t('sharePages.ask')} action={t('sharePages.include')} busy={busy} onCancel={() => setAsking(null)} onGo={() => {setAsking(null); onChange(true);}} />
+        <Question lines={[t('sharePages.ask')]} action={t('sharePages.include')} busy={busy} onCancel={() => setAsking(null)} onGo={() => {setAsking(null); onChange(true);}} />
       )}
     </div>
   );

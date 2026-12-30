@@ -95,7 +95,7 @@ describe('who can open the page', () => {
     expect(screen.getByRole('heading').textContent).toMatch(/^Share “.?Plan.?”$/);
     expect(labels()).toEqual(['Only people I add', 'Members of this library', 'Anyone with the link']);
     expect(radio(/^Members/).getAttribute('aria-checked')).toBe('true');
-    expect(radio(/^Members/).textContent).toBe('Members of this libraryusual for this library2 people.');
+    expect(radio(/^Members/).textContent).toBe('Members of this libraryusual for this library2 people');
     await waitFor(() => expect(says()).toBe('Only members of this library can open it.'));
     expect(screen.queryByRole('button', {name: 'Stop sharing'})).toBeNull();
   });
@@ -207,14 +207,37 @@ describe('adding people', () => {
     expect(screen.queryByText('OpenBook doesn’t send email.')).toBeNull();
   });
 
-  it('puts them first, with who else can open the page folded away', async () => {
+  it.each(['restricted', 'inherit', 'public'] as const)('has one order, with or without people: %s', async (visibility) => {
+    const order = () => [...box().querySelectorAll('h2, [role=radiogroup], input[type=email], ul[aria-label], [role=switch]')].map((one) => one.getAttribute('aria-label') ?? one.tagName);
+    const page = {pages: 1, rows: 0, names: [{id: 'a', name: 'A', row: false}], leftOut: [], allowed: true};
+    const world = {settings: {visibility}, sharing: {people: page, visibility: page, stop: stopping()}};
+    const all = ['H2', 'Who can open this page?', 'What to share', 'INPUT', 'Hide from navigation and search'];
+    await dialog(world);
+    expect(order()).toEqual(all);
+    cleanup();
+    await dialog({...world, grants: [grant('ann@example.com')]});
+    expect(order()).toEqual([...all.slice(0, 4), 'People with access', all[4]]);
+    // The foot has actions only.
+    expect(screen.getByRole('button', {name: 'Stop sharing'}).parentElement!.textContent).toBe('Stop sharingCopy link');
+  });
+
+  it('folds a longer list, not the question', async () => {
+    await dialog({grants: ['ann', 'bo', 'cy', 'di'].map((name) => grant(`${name}@example.com`))});
+    const rows = () => within(screen.getByRole('list', {name: 'People with access'})).getAllByRole('listitem');
+    expect(rows()).toHaveLength(3);
+    expect(radios()).toHaveLength(3);
+    await press('Show everyone');
+    expect(rows()).toHaveLength(5);
+    await press('Show fewer');
+    expect(rows()).toHaveLength(3);
+    // Whoever was just added has to be there to see.
+    await add('eve@example.com');
+    expect(within(box()).getByText('eve@example.com', {selector: 'li *'})).toBeTruthy();
+  });
+
+  it('can change what they can do', async () => {
     const client = await dialog({settings: {visibility: 'restricted'}, grants: [grant('ann@example.com')], members: [member('di@example.com', 'admin')]});
-    expect(screen.queryByRole('radiogroup', {name: 'Who can open this page?'})).toBeNull();
-    const more = screen.getByRole('button', {name: 'Who can open it'});
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(more);
-    expect(document.getElementById(more.getAttribute('aria-controls')!)).toBeTruthy();
-    expect(radio(/^Only people/).textContent).toBe('Only people I addNobody else, except admins.');
+    expect(radio(/^Only people/).textContent).toBe('Only people I addNobody else, except admins');
     fireEvent.click(screen.getByRole('combobox', {name: 'What ann@example.com can do'}));
     await act(async () => {fireEvent.click(screen.getByRole('option', {name: 'Can edit'}));});
     expect(client.sharePage).toHaveBeenCalledWith('p1', 'ann@example.com', 'write');
@@ -222,7 +245,7 @@ describe('adding people', () => {
 
   it('lists the members where they can open it too', async () => {
     await dialog({grants: [grant('zoe@example.com')], members: ['ann', 'bo', 'cy', 'di'].map((name) => member(`${name}@example.com`))});
-    expect(within(box()).getByText('Members of this library').closest('li')!.textContent).toBe('4Members of this libraryann@example.com, bo@example.com, cy@example.com, 1 more personCan view');
+    expect(within(screen.getByRole('list', {name: 'People with access'})).getByText('Members of this library').closest('li')!.textContent).toBe('4Members of this libraryann@example.com, bo@example.com, cy@example.com, 1 more personCan view');
   });
 });
 
@@ -289,7 +312,8 @@ describe('a library without a web address', () => {
     expect(says()).toBe('This library has no web address yet.');
     expect(screen.getByText('This links the library to your OpenBook account. It stays linked when you turn the address off.')).toBeTruthy();
     expect(screen.queryByText(/because of an older setting/)).toBeNull();
-    await press('Turn on web address');
+    // Signed out, so signing in comes first. The button says both.
+    await press('Sign in and turn on web address');
     expect(enable).toHaveBeenCalledTimes(1);
     await press('Not now');
     expect(radios()).toHaveLength(3);
@@ -314,7 +338,7 @@ describe('a library without a web address', () => {
     at.waitsFor = {reason: 'signIn', account: 'mira@example.com', id: null};
     await dialog();
     expect(screen.getByText('The web address is waiting for mira@example.com. Sign in as mira@example.com to turn it on again.')).toBeTruthy();
-    expect(screen.queryByRole('button', {name: 'Turn on web address'})).toBeNull();
+    expect(screen.queryByRole('button', {name: /urn on web address/})).toBeNull();
     cleanup();
     Object.assign(at, {waitsFor: null, needsTurn: {owner: null}});
     await dialog({info: {localOwner: true}});

@@ -10,13 +10,13 @@ export function Line({mark, name, note, children}: {
   children?: ReactNode;
 }) {
   return (
-    <li className="flex min-h-control-lg items-center gap-3 py-1">
+    <li className="flex min-h-control-lg flex-wrap items-center gap-x-3 gap-y-1 py-1">
       <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">{mark ?? initialsOf(name)}</span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 basis-28">
         <span className="block truncate text-sm" title={name}>{name}</span>
         {note && <span className="block break-words text-xs text-muted-foreground">{note}</span>}
       </span>
-      {children && <span className="shrink-0 text-xs text-muted-foreground">{children}</span>}
+      {children && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{children}</span>}
     </li>
   );
 }

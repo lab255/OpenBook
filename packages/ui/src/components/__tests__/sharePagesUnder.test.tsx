@@ -141,7 +141,6 @@ describe('sharing a page with the pages under it', () => {
     expect(screen.getByText('1 person').closest('li')!.textContent).toBe('+11 personFrom a page above');
     expect(screen.getByText('Hasn’t signed in yet · can view pages under it')).toBeTruthy();
     expect(screen.getByRole('combobox', {name: 'What ann@example.com can do'}).textContent).toBe('Can edit');
-    fireEvent.click(screen.getByRole('button', {name: 'Who can open it'}));
     expect(held(WHO)).toMatch(/^Only people I addFrom “.?Handbook.?”/);
   });
 
@@ -171,7 +170,11 @@ describe('sharing a page with the pages under it', () => {
     expect(what()).toBe(ALL);
     expect(screen.queryByText(/kept separate/)).toBeNull();
     await choose(WHAT, ONLY);
-    await act(async () => {fireEvent.click(screen.getByRole('button', {name: ONLY}));});
+    // What holds stays marked until that is answered.
+    expect(what()).toBe(ALL);
+    const box = screen.getByRole('group', {name: /^Change to “This page only”\?/});
+    expect(document.activeElement).toBe(within(box).getByRole('button', {name: 'Cancel'}));
+    await act(async () => {fireEvent.click(within(box).getByRole('button', {name: 'Change access'}));});
     expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {underForAll: false});
     cleanup();
 
@@ -202,27 +205,30 @@ describe('sharing a page with the pages under it', () => {
     await dialog({settings: {visibility: 'authenticated', under: false}, sharing: {keeps: {
       public: kept({separate: 1, lose: 1}), inherit: kept({separate: 2, atLeast: true, lose: 2}), restricted: kept({lose: 3}),
     }}});
-    for (const [option, text] of [
-      ['^Anyone with the link', '1 page under it will be kept separate. You will no longer be able to open 1 of the pages under it.'],
-      ['^Members of this library', 'At least 2 pages under it will be kept separate. You will no longer be able to open 2 of the pages under it.'],
+    for (const [option, ...lines] of [
+      ['^Anyone with the link', '1 page under it will be kept separate.', 'You will no longer be able to open 1 of the pages under it.'],
+      ['^Members of this library', 'At least 2 pages under it will be kept separate.', 'You will no longer be able to open 2 of the pages under it.'],
       ['^Only people I add', 'You will no longer be able to open 3 of the pages under it.'],
     ]) {
       await choose(WHO, option);
-      expect(screen.getByText(text)).toBeTruthy();
+      for (const line of lines) expect(screen.getByText(line)).toBeTruthy();
     }
   });
 
   it('says on how many of them somebody loses access, and whether the old setting brings it back', async () => {
     const client = await dialog({settings: {visibility: 'public', under: false}, sharing: {othersLose: {inherit: {pages: 3, gone: 3}, restricted: {pages: 4, gone: 1}}}});
     await choose(WHO, '^Members of this library');
-    expect(screen.getByText('On 3 pages under it, some people lose access. Choosing the old setting again doesn’t bring it back.')).toBeTruthy();
+    const asks = () => [...screen.getByRole('group').querySelectorAll('p')].map((line) => line.textContent);
+    expect(asks()).toEqual(['Change to “Members of this library”?', 'On 3 pages under it, some people lose access.', 'Choosing the old setting again doesn’t bring their access back.']);
+    // Nothing has changed yet, and it says so.
+    expect(held(WHO)).toMatch(/^Anyone with the link/);
     await choose(WHO, '^Only people I add');
-    expect(screen.getByText('On 4 pages under it, some people lose access. On 1 of them, choosing the old setting again doesn’t bring it back.')).toBeTruthy();
+    expect(asks()).toEqual(['Change to “Only people I add”?', 'On 4 pages under it, some people lose access.', 'On 1 of them, choosing the old setting again doesn’t bring their access back.']);
     expect(client.setPageVisibility).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
     expect(held(WHO)).toMatch(/^Anyone with the link/);
     await choose(WHO, '^Only people I add');
-    await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Only people I add'}));});
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Change access'}));});
     expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'restricted'});
   });
 
@@ -235,10 +241,11 @@ describe('sharing a page with the pages under it', () => {
     expect(rows.map((row) => row.textContent!.match(/cy@|ann@|2 people/)?.[0])).toEqual(['cy@', 'ann@', '2 people']);
   });
 
-  it('shows only a setting that the page has, or is asked about', async () => {
+  it('marks only a setting that the page has', async () => {
     const client = await dialog({settings: {visibility: 'restricted', under: false}, sharing: {keeps: {inherit: {separate: 3, same: true, setting: 0, atLeast: false}}}});
     await choose(WHO, '^Members of this library');
-    expect(held(WHO)).toMatch(/^Members of this library/);
+    expect(screen.getByText('Change to “Members of this library”?')).toBeTruthy();
+    expect(held(WHO)).toMatch(/^Only people I add/);
     await choose(WHAT, ALL);
     expect(held(WHO)).toMatch(/^Only people I add/);
     expect(screen.queryByText(/kept separate/)).toBeNull();
@@ -279,7 +286,7 @@ describe('sharing a page with the pages under it', () => {
     await choose(WHO, '^Members of this library');
     expect(screen.getByText('3 pages under it stay shared as they are now and are kept separate from this page.')).toBeTruthy();
     expect(client.setPageVisibility).not.toHaveBeenCalled();
-    await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Members of this library'}));});
+    await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Change access'}));});
     expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'inherit'});
     expect(screen.queryByText(/kept separate/)).toBeNull();
   });

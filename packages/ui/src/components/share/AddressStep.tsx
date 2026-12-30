@@ -22,7 +22,6 @@ export function AddressStep({library, onNotNow}: {library: VisitorLibrary | null
         <>
           {!owned && <p className="text-sm text-muted-foreground">{t('sharePage.links')}</p>}
           {opens && <p className="text-sm">{t(opens === 'visitors' ? 'sharePage.opensVisitors' : 'sharePage.opensAccounts')}</p>}
-          {!connected && <p className="text-xs text-muted-foreground">{t(signInPending ? 'forwarding.signInPending' : 'forwarding.signInHint')}</p>}
           {claimRefusal === 'unverified' && (
             <p className="text-xs text-muted-foreground">
               {t('forwarding.claimRefusedUnverified')}
@@ -38,6 +37,7 @@ export function AddressStep({library, onNotNow}: {library: VisitorLibrary | null
         </>
       )}
       <div role="status">
+        {!waits && !connected && signInPending && <p className="text-sm">{t('sharePage.signingIn')}</p>}
         {claimRefusal === 'claim-failed' && <p className="text-sm text-destructive">{t('forwarding.claimFailed')}</p>}
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
@@ -46,7 +46,7 @@ export function AddressStep({library, onNotNow}: {library: VisitorLibrary | null
         {!waits && (
           <Button size="sm" disabled={busy} onClick={() => void share()}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {t(busy ? 'forwarding.registering' : 'sharePage.turnOn')}
+            {t(busy ? 'forwarding.registering' : connected ? 'sharePage.turnOn' : 'sharePage.signInTurnOn')}
           </Button>
         )}
       </div>

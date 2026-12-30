@@ -1,6 +1,6 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {Share2} from 'lucide-react';
-import {SharePanel} from '@/components/share/SharePanel';
+import {SHARE_DIALOG, SharePanel} from '@/components/share/SharePanel';
 import {Dialog, DialogContent, DialogTrigger, DIALOG_EXIT_MS} from '@/components/ui/dialog';
 import {focusPanel} from '@/components/ui/dialog-focus';
 import {IconButton} from '@/components/ui/icon-button';
@@ -50,7 +50,7 @@ export default function ShareDialog({pageId, canManage = true, open: openProp, o
       )}
       <TooltipProvider disableHoverableContent>
         {/* The focus starts on the dialog: its first control changes who can open the page. */}
-        <DialogContent size="sm" onOpenAutoFocus={focusPanel}>
+        <DialogContent size="sm" className={SHARE_DIALOG} onOpenAutoFocus={focusPanel}>
           <SharePanel pageId={pageId} canManage={canManage} onClose={() => setOpen(false)} />
         </DialogContent>
       </TooltipProvider>
