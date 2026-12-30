@@ -18,8 +18,9 @@ function dialogFocus() {
   };
 }
 
-export const templatesFocus = dialogFocus();
-export const settingsFocus = dialogFocus();
+// Marked pure so that the exported viewer, which opens neither dialog, leaves them out.
+export const templatesFocus = /* @__PURE__ */ dialogFocus();
+export const settingsFocus = /* @__PURE__ */ dialogFocus();
 
 export const touchPointer = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 
