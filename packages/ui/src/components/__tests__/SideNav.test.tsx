@@ -1,4 +1,4 @@
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import type {PageMeta} from '@book.dev/sdk';
 import SideNav from '@/components/SideNav';
@@ -40,4 +40,23 @@ it('never opens a section that was left closed', () => {
   const Row = () => { seen.push(true); return null; };
   render(<SidebarSection id="suggested" label="Suggested"><Row /></SidebarSection>);
   expect(seen).toEqual([]);
+});
+
+it('draws a line under the heading of the pages while the list is scrolled', () => {
+  Object.assign(nav, {loading: false});
+  const {container, rerender} = render(<SideNav />);
+  const heading = screen.getByText('nav.pages').parentElement!;
+  const list = container.querySelector('[data-radix-scroll-area-viewport]')!;
+  expect(heading.classList).toContain('border-transparent');
+  for (const [top, line] of [[40, 'border-border'], [0, 'border-transparent']] as const) {
+    list.scrollTop = top;
+    fireEvent.scroll(list);
+    expect(heading.classList).toContain(line);
+  }
+  // Another library starts at its top.
+  list.scrollTop = 40;
+  fireEvent.scroll(list);
+  Object.assign(nav, {loading: true});
+  rerender(<SideNav />);
+  expect(heading.classList).toContain('border-transparent');
 });

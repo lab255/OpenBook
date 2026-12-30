@@ -9,6 +9,7 @@ import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
+import {cn} from '@/lib/utils';
 import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
 import {forTitle} from '@/lib/newPage';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
@@ -76,9 +77,17 @@ export default function LibraryNavigationTree() {
     if (plan) void movePage(draggedId, plan.parentId, plan.orderedIds);
   };
 
+  // A line under the heading says that there is more above the first row.
+  const [scrolled, setScrolled] = useState(false);
+  const onScroll = ({target}: React.UIEvent): void => {
+    if (target instanceof Element && target.matches('[data-radix-scroll-area-viewport]')) setScrolled(target.scrollTop > 0);
+  };
+  const listed = !loading && data.length > 0;
+  useEffect(() => { if (!listed) setScrolled(false); }, [listed]);
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+    <div className="flex h-full flex-col" onScrollCapture={onScroll}>
+      <div className={cn('flex items-center justify-between border-b px-3 pb-1 pt-2 transition-colors', scrolled ? 'border-border' : 'border-transparent')}>
         <span className="text-xs font-medium text-muted-foreground">{t('nav.pages')}</span>
         {editable && <div className="flex items-center gap-0.5">
           <IconButton
