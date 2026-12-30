@@ -2820,6 +2820,15 @@
       "evidence": "Clean build:viewer before and after: 1940307 -> 1939701 raw IIFE B. The diff is those six rules and their --tw-content property. The viewer's JavaScript names none of them.",
       "modules": [],
       "usesModules": []
+    },
+    {
+      "name": "moveBlockDown",
+      "rawCostBytes": -204,
+      "measuredAt": "move block down, 2026-12-30, on base 1364ee21",
+      "mechanism": "Signed recovery. The keys and the block menu each worked out a block's new place on their own, and both left a block where it was on the way down. One function in the block model now does it for both, so the second copy leaves the bundle.",
+      "evidence": "Clean build:viewer before and after: 1940307 -> 1940103 raw IIFE B. A locked page has no block menu and moveSelected returns early there, so a reader sees no difference.",
+      "modules": [],
+      "usesModules": []
     }
   ],
   "endpointAttribution": {

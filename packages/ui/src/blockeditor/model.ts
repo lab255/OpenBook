@@ -708,6 +708,18 @@ export function moveBlock(doc: Y.Doc, id: string, targetParentId: string | null,
   }
 }
 
+/** Move a block one place up or down among the blocks beside it. The first and last stay put. */
+export function moveBlockBy(doc: Y.Doc, id: string, delta: -1 | 1): void {
+  const found = findBlock(doc, id);
+  if (!found) return;
+  const siblings = __OB_SAFE_EXPORT_VIEWER__ ? found.parent.toArray() : visibleBlocks(found.parent);
+  const next = siblings[siblings.indexOf(found.block) + delta];
+  if (!next) return;
+  const owner = parentBlockOf(doc, found.parent);
+  const at = found.parent.toArray().indexOf(next);
+  moveBlock(doc, id, owner ? blockId(owner) : null, delta === 1 ? at + 1 : at);
+}
+
 /**
  * The top-most, document-ordered subset of `ids`: ids that are descendants of
  * another id in the set collapse into their ancestor, and the survivors come

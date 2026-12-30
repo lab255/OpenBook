@@ -44,6 +44,7 @@ import {
   findBlock,
   makeBlock,
   moveBlock,
+  moveBlockBy,
   moveBlocks,
   normalizeColumnSpans,
   patchBlock,
@@ -1871,12 +1872,7 @@ function blockOps(editor: BlockEditorController, id: string) {
       if (!found) return;
       editor.doc.transact(() => found.parent.insert(found.index + 1, [cloneBlock(found.block, true)]), 'local');
     },
-    move: (delta: -1 | 1): void => {
-      const found = findBlock(editor.doc, id);
-      if (!found) return;
-      const parentBlock = parentBlockOf(editor.doc, found.parent);
-      moveBlock(editor.doc, id, parentBlock ? blockId(parentBlock) : null, found.index + delta);
-    },
+    move: (delta: -1 | 1): void => moveBlockBy(editor.doc, id, delta),
     remove: (): void => {
       removeBlock(editor.doc, id);
       editor.clearSelection();
