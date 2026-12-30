@@ -117,3 +117,11 @@ it('says that a dragged card went back', async () => {
   expect(db.current.rows[0].properties).toEqual({p: 'old'});
   expect(said.mock.calls).toEqual([[NO]]);
 });
+
+it('says once that a card went back whose parent and value were both to change', async () => {
+  closed = ['a'];
+  const db = await load();
+  await act(async () => { await Promise.all([db.current.setRowParent('a', 'b'), db.current.setRowProperties('a', {p: 'new'})]); });
+  expect(db.current.rows[0]).toMatchObject({parentId: null, properties: {p: 'old'}});
+  expect(said.mock.calls).toEqual([[NO]]);
+});

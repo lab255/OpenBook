@@ -613,26 +613,28 @@ export function useDatabase(
     if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
   }, [client, database]);
 
-  // Does something to a row, and says so if that is refused. `false` if it was. One press can be
-  // for several rows, each asked for by itself: those started together are answered for together.
-  const press = useRef<{rows: number; waiting: number; refused: number} | null>(null);
-  const unlessRefused = useCallback(async (action: () => Promise<unknown>): Promise<boolean> => {
-    const mine = (press.current ??= {rows: 0, waiting: 0, refused: 0});
+  // Does something to a row, and says so if that is refused: the server says no, or `action` gives
+  // `false`. `false` if it was. One press can be for several rows, or change two things about one:
+  // what is started together is answered for together.
+  const press = useRef<{rows: Set<string>; refused: Set<string>; waiting: number} | null>(null);
+  const unlessRefused = useCallback(async (rowId: string, action: () => Promise<unknown>): Promise<boolean> => {
+    const mine = (press.current ??= {rows: new Set(), refused: new Set(), waiting: 0});
     queueMicrotask(() => { if (press.current === mine) press.current = null; });
-    mine.rows += 1;
+    mine.rows.add(rowId);
     mine.waiting += 1;
     try {
-      await action();
-      return true;
+      if ((await action()) !== false) return true;
+      mine.refused.add(rowId);
+      return false;
     } catch (error) {
       if (!isRefused(error)) throw error;
-      mine.refused += 1;
+      mine.refused.add(rowId);
       return false;
     } finally {
       mine.waiting -= 1;
-      if (mine.waiting === 0 && mine.refused > 0) {
+      if (mine.waiting === 0 && mine.refused.size > 0) {
         if (database) askPageAccess(client, database.pageId); // the row can be closed by itself, or all of them
-        sayRefused(mine.refused === mine.rows ? bareT('rights.refused') : bareT('rights.refusedRows', {count: mine.refused, total: mine.rows}));
+        sayRefused(mine.refused.size === mine.rows.size ? bareT('rights.refused') : bareT('rights.refusedRows', {count: mine.refused.size, total: mine.rows.size}));
       }
     }
   }, [client, database]);
@@ -701,7 +703,7 @@ export function useDatabase(
       rowsMutationVersion.current += 1;
       setRows((rows) => rows.map((r) => (r.id === rowId ? {...r, parentId} : r)));
       // It can also fail for another reason (e.g. the move would create a cycle).
-      const moved = await unlessRefused(() => client.movePage(rowId, {parentId, orderedIds: []})).catch(() => false);
+      const moved = await unlessRefused(rowId, () => client.movePage(rowId, {parentId, orderedIds: []})).catch(() => false);
       if (!moved) setRows((rows) => rows.map((r) => (r.id === rowId ? {...r, parentId: prev} : r)));
     },
     [client, database, unlessRefused],
@@ -745,7 +747,7 @@ export function useDatabase(
         }
         if (!done) await tryName(null); // no name, or give up on a unique one; copy the content
       };
-      if (await unlessRefused(copy)) setRows(await client.listRows(database.id));
+      if (await unlessRefused(rowId, copy)) setRows(await client.listRows(database.id));
     },
     [client, database, stripAutoIds, unlessRefused],
   );
@@ -919,9 +921,9 @@ export function useDatabase(
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
       // For cards and bars that are dragged: they go back, and don't show what was kept.
-      if (!(await saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch)))) sayRefused(bareT('rights.refused'));
+      await unlessRefused(rowId, () => saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch)));
     },
-    [database, saveValues],
+    [database, saveValues, unlessRefused],
   );
 
   const reorderRows = useCallback(
@@ -967,7 +969,7 @@ export function useDatabase(
 
   const deleteRow = useCallback(
     async (rowId: string): Promise<void> => {
-      if (!(await unlessRefused(() => trashAfterSaving(rowId, () => client.deletePage(rowId))))) return;
+      if (!(await unlessRefused(rowId, () => trashAfterSaving(rowId, () => client.deletePage(rowId))))) return;
       // Refetch as a fallback (see addRow) so the row leaves the view promptly.
       if (database) setRows(await client.listRows(database.id));
     },
