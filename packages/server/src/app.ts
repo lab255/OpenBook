@@ -2244,6 +2244,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // answer to the same storage cap as uploads.
       const result = await store.importBundle(req, {
         actor: c.get('principal'),
+        still: (then) => requireInstanceAdmin(c, then),
         assetBudgetBytes: ASSET_STORAGE_BUDGET_BYTES > 0 ? ASSET_STORAGE_BUDGET_BYTES : undefined,
       });
       // ER-6: a deduped re-apply wrote nothing — skip the list re-broadcast and the
@@ -2436,7 +2437,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // transport escape hatch for the machine owner.
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 200,
-      body: await activeStore.updateInstanceConfig(patch),
+      body: await activeStore.updateInstanceConfig(patch, (then) => requireInstanceOwner(c, then)),
     }));
     const next = response.body;
     if (next.webAddressOff) web.endOpen();
@@ -2501,7 +2502,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       role: body.role ?? 'viewer',
       status,
       invitedBy: c.get('principal').subject,
-    });
+    }, (then) => requireRosterMutation(c, then));
     logEdit(c, null, 'member.invite', resolved.email ?? resolved.subject ?? '');
     return c.json(member, 201);
   });
@@ -2516,7 +2517,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       return c.json({error: 'status must be a valid member status'}, 400);
     }
     const {role, status} = patch;
-    const member = await store.updateMember(c.req.param('id'), {role, status});
+    const member = await store.updateMember(c.req.param('id'), {role, status}, (then) => requireRosterMutation(c, then));
     if (!member) return c.json({error: 'member not found'}, 404);
     logEdit(c, null, 'member.update', member.id);
     return c.json(member);
@@ -2524,7 +2525,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.delete(`${API.members}/:id`, async (c) => {
     await requireRosterMutation(c, store);
-    const removed = await store.removeMember(c.req.param('id'));
+    const removed = await store.removeMember(c.req.param('id'), (then) => requireRosterMutation(c, then));
     if (!removed) return c.json({error: 'member not found'}, 404);
     logEdit(c, null, 'member.revoke', c.req.param('id'));
     return c.body(null, 204);
@@ -2616,7 +2617,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const subject = c.req.query('subject');
     const email = c.req.query('email');
     if (!subject && !email) return c.json({error: 'a subject or email query param is required'}, 400);
-    const removed = await store.removePageAcl(id, subject ? {subject} : {email: email as string});
+    const removed = await store.removePageAcl(id, subject ? {subject} : {email: email as string}, c.get('principal'));
     if (!removed) return c.json({error: 'acl grant not found'}, 404);
     logEdit(c, id, 'acl.unshare', subject ?? (email as string));
     return c.body(null, 204);
@@ -2963,6 +2964,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       database.id,
       view.id,
       hashDatabaseFormCapability(capability),
+      c.get('principal'),
     );
     if (!published) return c.json({error: 'form not found'}, 404);
     const url = new URL('/', c.req.url);

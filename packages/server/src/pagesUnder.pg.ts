@@ -274,6 +274,8 @@ describe('two people at once', () => {
     expect(allowed).toContainEqual(await outcome(tree));
   });
 
+  /** The same two for all that follows. A server has only so many. */
+  let pair: Promise<Db[]> | undefined;
   // Whoever held a page while waiting here could be waiting for somebody who waits for that
   // page: PostgreSQL then ends one of the two after a second, and it has to start again.
   const app: Principal = {...owner, name: 'Connector (agent)', verifiedVia: 'pat'};
@@ -306,8 +308,8 @@ describe('two people at once', () => {
   for (const [says, act] of TURNS) it.skipIf(!url)(`waits for its turn before it holds a page: ${says}`, async () => {
     await store.updateInstanceConfig({agentEdits: 'direct'});
     const tree = await shelf();
-    const [busy, late] = await connections(2);
-    const pid = (await late.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid;
+    const [busy, late] = await (pair ??= connections(2));
+    const [busyPid, pid] = await Promise.all([busy, late].map(async (db) => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => {finish = resolve;});
     const turn = busy.begin(async (tx) => {
@@ -315,7 +317,7 @@ describe('two people at once', () => {
       await finished;
     });
     let done = false;
-    const running = until(async () => (await f.db.query('SELECT 1 FROM pg_locks WHERE locktype = \'advisory\' AND granted')).length > 0, 'the turn to be taken')
+    const running = until(async () => (await f.db.query('SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = \'advisory\' AND granted', [busyPid])).length > 0, 'the turn to be taken')
       .then(() => act(new PageStore(late), tree)).finally(() => {done = true;});
     try {
       await until(async () => done || waitsForTurn(f.db, pid), 'it to wait, or to be done');
@@ -327,5 +329,102 @@ describe('two people at once', () => {
       await Promise.allSettled([turn, running]);
     }
     await Promise.all([turn, running]);
+  });
+
+  /** One of them is held at a statement while the other one starts, and has to wait for it. */
+  const overlap = async (first: (one: PageStore) => Promise<unknown>, at: string, second: (one: PageStore) => Promise<unknown>) => {
+    const [early, late] = await (pair ??= connections(2));
+    const [earlyPid, latePid] = await Promise.all([early, late].map(async (db) => (await db.query<{pid: number}>('SELECT pg_backend_pid() AS pid'))[0].pid));
+    const barrier = createBarrier(2);
+    const faults: unknown[] = [];
+    let paused = false;
+    const holding = withQueryBarrier(early, {
+      barrier, harnessFaults: faults, rendezvous: 'after-query', rendezvousTimeoutMs: 15_000,
+      matches: (sql) => !paused && sql.includes(at) && (paused = true),
+    });
+    const running = [first(new PageStore(holding))];
+    let done = false;
+    try {
+      await until(async () => barrier.arrived === 1, 'the first to be held');
+      running.push(second(new PageStore(late)).finally(() => {done = true;}));
+      await until(async () => done || (await f.db.query<{blockers: number[]}>('SELECT pg_blocking_pids($1) AS blockers', [latePid]))[0].blockers.includes(earlyPid), 'the second to wait, or to be done');
+      expect(done).toBe(false);
+    } finally {
+      while (barrier.arrived < barrier.parties) void barrier.arriveAndWait();
+      await Promise.allSettled(running);
+    }
+    expect(faults).toEqual([]);
+    return Promise.allSettled(running);
+  };
+  const bo = user('bo');
+  const allStored = async (id: string) => ({
+    page: await f.db.query('SELECT parent_id, visibility, visibility_under, own_access, listed FROM pages WHERE id = $1', [id]),
+    acl: await f.db.query('SELECT subject, email, level, under FROM page_acl WHERE page_id = $1 ORDER BY subject, email', [id]),
+  });
+  const ASKED: Array<[says: string, act: (one: PageStore, id: string) => Promise<unknown>]> = [
+    ['adds somebody', (one, id) => one.setPageAcl(id, {email: 'bo2@example.com', level: 'write'}, bo)],
+    ['opens the page', (one, id) => one.setPageVisibility(id, 'public', {by: bo})],
+    ['removes somebody', (one, id) => one.removePageAcl(id, {subject: user('cy').subject}, bo)],
+    ['moves the page', async (one, id) => one.movePage(id, await page('Elsewhere'), [id], bo)],
+  ];
+  const LOST: Array<[says: string, lose: (one: PageStore, id: string, member: string) => Promise<unknown>, at: string, status: number, role?: 'admin']> = [
+    ['is removed from it', (one, id) => one.removePageAcl(id, {subject: bo.subject}, owner), 'DELETE FROM page_acl', 404],
+    ['may only read it', (one, id) => one.setPageAcl(id, {subject: bo.subject, level: 'read'}, owner), 'INSERT INTO page_acl', 403],
+    ['is no admin any more', (one, _id, member) => one.updateMember(member, {role: 'viewer'}), 'UPDATE members', 403, 'admin'],
+    ['is no member any more', (one, _id, member) => one.removeMember(member), 'DELETE FROM members', 404, 'admin'],
+  ];
+  for (const [asks, act] of ASKED) for (const [loses, lose, at, status, role] of LOST) it.skipIf(!url)(`somebody ${asks}, and ${loses} while that waits`, async () => {
+    const id = await page('Page', null, role ? 'members' : 'restricted');
+    await store.setPageAcl(id, {subject: user('cy').subject, level: 'read'}, owner);
+    const member = role ? await store.addMember({subject: bo.subject, role, status: 'active'}) : await store.setPageAcl(id, {subject: bo.subject, level: 'write'}, owner);
+    try {
+      let after: unknown;
+      const [lost, refused] = await overlap((one) => lose(one, id, role ? (member as {id: string}).id : '').then(async (result) => {
+        after = await allStored(id);
+        return result;
+      }), at, (one) => act(one, id));
+      expect(lost).toMatchObject({status: 'fulfilled'});
+      expect(refused).toMatchObject({status: 'rejected', reason: {status}});
+      expect(await allStored(id)).toEqual(after);
+      expect((await store.decidePageAccess(bo, id)).decision).toMatchObject({canWrite: false});
+    } finally {
+      await f.db.query('DELETE FROM members WHERE subject = $1', [bo.subject]);
+    }
+  });
+
+  it.skipIf(!url)('somebody adds a person, and is removed right after', async () => {
+    const id = await page('Page', null, 'restricted');
+    await store.setPageAcl(id, {subject: bo.subject, level: 'write'}, owner);
+    const both = await overlap(
+      (one) => one.setPageAcl(id, {subject: user('cy').subject, level: 'read'}, bo), 'INSERT INTO page_acl',
+      (one) => one.removePageAcl(id, {subject: bo.subject}, owner),
+    );
+    expect(both).toMatchObject([{status: 'fulfilled'}, {status: 'fulfilled', value: true}]);
+    expect((await store.getPageAcl(id)).map(({subject}) => subject)).toEqual([user('cy').subject]);
+  });
+
+  it.skipIf(!url)('a person is removed while what they may do is changed', async () => {
+    const id = await page('Page', null, 'restricted');
+    await store.setPageAcl(id, {subject: bo.subject, level: 'read'}, owner);
+    const both = await overlap(
+      (one) => one.setPageAcl(id, {subject: bo.subject, level: 'write'}, owner), 'INSERT INTO page_acl',
+      (one) => one.removePageAcl(id, {subject: bo.subject}, owner),
+    );
+    expect(both).toMatchObject([{status: 'fulfilled'}, {status: 'fulfilled', value: true}]);
+    expect(await store.getPageAcl(id)).toEqual([]);
+  });
+
+  it.skipIf(!url)('two admins remove each other: the second is no admin any more', async () => {
+    const [ann, boo] = [await store.addMember({subject: user('ann').subject, role: 'admin', status: 'active'}), await store.addMember({subject: bo.subject, role: 'admin', status: 'active'})];
+    const as = (name: string) => async (then: PageStore) => {
+      if (await then.resolveMemberRole(user(name)) !== 'admin') throw new Error('no admin');
+    };
+    try {
+      const both = await overlap((one) => one.removeMember(boo.id, as('ann')), 'DELETE FROM members', (one) => one.removeMember(ann.id, as('bo')));
+      expect(both).toMatchObject([{status: 'fulfilled', value: true}, {status: 'rejected', reason: {message: 'no admin'}}]);
+      expect((await store.listMembers()).map(({id}) => id)).toEqual([ann.id]);
+    } finally {
+      await f.db.query('DELETE FROM members');
+    }
   });
 });
