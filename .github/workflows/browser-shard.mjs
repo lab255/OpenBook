@@ -11,6 +11,7 @@ const seconds = {
   'ledger-corrections': 29, 'database-view-setup': 28, relations: 28,
   'database-context-menu': 25, 'database-form-publish': 25, onboarding: 24,
   ai: 24, 'update-scheduler': 23,
+  'new-page': 90, // in Chromium and WebKit, with the installation of that
 };
 const weight = file => seconds[file.replace(/\.spec\.ts$/, '')] ?? 8;
 const files = globSync('**/*.{spec,test}.?(c|m)[jt]s?(x)', {cwd: 'packages/web/e2e'}).sort();

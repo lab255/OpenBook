@@ -57,7 +57,12 @@ export default defineConfig({
     // set it inline — `extraHTTPHeaders` only covers Playwright-issued requests.)
     extraHTTPHeaders: {'X-OpenBook-Client': '1'},
   },
-  projects: [{name: 'chromium', use: {...devices['Desktop Chrome']}}],
+  projects: [
+    {name: 'chromium', use: {...devices['Desktop Chrome']}},
+    // The Mac app's engine, for what depends on the order of keys, focus and history. In CI, or
+    // with OPENBOOK_WEBKIT=1 after `playwright install webkit`.
+    ...process.env.CI || process.env.OPENBOOK_WEBKIT ? [{name: 'webkit', testMatch: /new-page\.spec\.ts$/, use: {...devices['Desktop Safari']}}] : [],
+  ],
   webServer: {
     command: `pnpm --filter @book.dev/web exec next dev -p ${WEB_PORT}`,
     url: `http://localhost:${WEB_PORT}`,
