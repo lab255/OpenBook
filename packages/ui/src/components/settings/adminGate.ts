@@ -1,6 +1,4 @@
-import {useEffect, useState} from 'react';
 import type {InstanceInfo} from '@book.dev/sdk';
-import {useOptionalData} from '@/data/DataProvider';
 
 /**
  * Shared admin-gate helpers for the settings admin surfaces (MCP, AI usage,
@@ -59,47 +57,4 @@ export function isInstanceOwner(info: InstanceInfo): boolean {
     info.youRole === 'owner' ||
     (info.ownerSubject != null && info.ownerSubject === info.you.subject)
   );
-}
-
-/**
- * Whether this principal may see the admin-only "Agents & AI admin" tab.
- *
- * `null` while the instance probe is in flight. Resolves `false` only for a
- * *claimed* instance where you are demonstrably not an admin (`ownerSubject`
- * set and {@link isAdminRole} false) — the one case we can decide client-side.
- * On an unclaimed (single-user) instance the writer is the admin-equivalent, and
- * an unreachable/legacy server is inconclusive, so both resolve `true` and let
- * the panels' own server-side gates (`requireInstanceAdmin`) stay authoritative.
- *
- * The rail shows the tab only on an explicit `true`, so a confirmed non-admin
- * never sees it; the individual panels still self-gate as defence in depth for a
- * deep-link straight to the tab.
- */
-export function useIsSettingsAdmin(): boolean | null {
-  // Read the data context optionally so the settings rail still renders in reduced
-  // harnesses (unit tests, previews) without a <DataProvider>; the real app always
-  // supplies one. Without a client we can't probe, so the tab stays hidden.
-  const client = useOptionalData();
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    if (!client) return;
-    let cancelled = false;
-    void client
-      .getInstanceInfo()
-      .then((info) => {
-        if (cancelled) return;
-        setIsAdmin(!info.ownerSubject || isAdminRole(info));
-      })
-      .catch(() => {
-        // Inconclusive (legacy/unreachable server): assume admin-equivalent so the
-        // real owner of a single-user instance isn't hidden from their own tab.
-        if (!cancelled) setIsAdmin(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client]);
-
-  return isAdmin;
 }

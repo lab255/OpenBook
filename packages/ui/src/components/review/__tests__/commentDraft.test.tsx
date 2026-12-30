@@ -5,6 +5,7 @@ import {markNetworkViewOnly, setServerUrlOverride, type DataClient} from '@book.
 import {DataProvider} from '@/data';
 import type {TextRun} from '@/blockeditor/model';
 import {CommentThread} from '../CommentThread';
+vi.mock('@/lib/useCanWrite', async (original) => ({...await original<object>(), useInstanceAnswer: () => ({info: null, said: true})}));
 
 vi.mock('@/blockeditor/RichTextEditor', () => ({
   RichTextEditor: ({value, onChange}: {value: TextRun[]; onChange: (runs: TextRun[]) => void}) =>

@@ -6,7 +6,9 @@ import {IconButton} from '@/components/ui/icon-button';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
-import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
+import {useLibraryClosed} from '@/lib/libraryClosed';
+import {useNetworkViewOnly} from '@/lib/networkView';
+import {useLibraryRights} from '@/lib/rights';
 import {cn} from '@/lib/utils';
 import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
 import {forTitle} from '@/lib/newPage';
@@ -54,7 +56,8 @@ export default function LibraryNavigationTree() {
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
   useForgetSidebarPress(currentPageId);
-  const editable = !useNothingToChange() && !asVisitor;
+  const {settled, change: editable} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
   const closed = useLibraryClosed().refusal !== null;
   const {setHud} = useHud();
   const showTemplates = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -105,14 +108,14 @@ export default function LibraryNavigationTree() {
           </IconButton>
         </div>}
       </div>
-      {loading || ((closed || asVisitor) && data.length === 0) ? (
+      {loading || ((closed || asVisitor || !settled) && data.length === 0) ? (
         // Still listing pages (initial load, or a no-reload library switch): render
         // nothing rather than flash the empty-state starters over a library that
         // does have pages — the tree fills in the moment `listPages()` resolves. The
         // same goes for a library that isn't open: the page area says so.
         <div className="flex-1" />
       ) : data.length === 0 && !editable ? (
-        <p className="px-3 py-2 text-sm text-muted-foreground">{t('networkView.noPages')}</p>
+        <p className="px-3 py-2 text-sm text-muted-foreground">{t(viewOnly ? 'networkView.noPages' : 'rights.noPages')}</p>
       ) : data.length === 0 ? (
         // Home has the first steps, and the buttons above are the same ones.
         <p className="px-3 py-2 text-sm text-muted-foreground" data-pages-empty>{t('nav.emptyPagesHint')}</p>

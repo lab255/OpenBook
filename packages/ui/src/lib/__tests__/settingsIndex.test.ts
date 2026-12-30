@@ -27,43 +27,36 @@ describe('settingsIndex', () => {
   });
 
   it('empty query yields no rows', () => {
-    expect(filterSettingsIndex('', t, {includeAgents: true})).toEqual([]);
-    expect(filterSettingsIndex('   ', t, {includeAgents: true})).toEqual([]);
+    expect(filterSettingsIndex('', t)).toEqual([]);
+    expect(filterSettingsIndex('   ', t)).toEqual([]);
   });
 
   it('matches on translated label text (case-insensitive)', () => {
-    const rows = filterSettingsIndex('block editing', t, {includeAgents: true});
+    const rows = filterSettingsIndex('block editing', t);
     expect(rows.some((r) => r.labelKey === 'customisation.blockShortcuts')).toBe(true);
   });
 
   it('matches on raw keywords a natural query would use', () => {
     // "backup" is only in the admin entry's keywords, not its translated label.
-    const rows = filterSettingsIndex('backup', t, {includeAgents: true});
+    const rows = filterSettingsIndex('backup', t);
     expect(rows.some((r) => r.tab === 'admin')).toBe(true);
   });
 
   it('lands "auto-hide"/"sidebar" on Appearance, and "shortcuts" on the Shortcuts tab (SET2-7)', () => {
     // The auto-hide-sidebar toggle moved from the Shortcuts tab into Appearance.
     for (const q of ['auto-hide', 'sidebar']) {
-      const rows = filterSettingsIndex(q, t, {includeAgents: true});
+      const rows = filterSettingsIndex(q, t);
       expect(rows.some((r) => r.tab === 'appearance')).toBe(true);
       expect(rows.some((r) => r.tab === 'customisation')).toBe(false);
     }
     // The renamed tab (id still `customisation`) still owns the shortcut tables.
-    const shortcutRows = filterSettingsIndex('shortcuts', t, {includeAgents: true});
+    const shortcutRows = filterSettingsIndex('shortcuts', t);
     expect(shortcutRows.some((r) => r.tab === 'customisation')).toBe(true);
   });
 
   it('requires every token to match (AND semantics)', () => {
-    const rows = filterSettingsIndex('block nonsensetoken', t, {includeAgents: true});
+    const rows = filterSettingsIndex('block nonsensetoken', t);
     expect(rows).toEqual([]);
-  });
-
-  it('hides admin-only sections for a non-admin', () => {
-    const asAdmin = filterSettingsIndex('mcp', t, {includeAgents: true});
-    expect(asAdmin.some((r) => r.tab === 'agents')).toBe(true);
-    const asViewer = filterSettingsIndex('mcp', t, {includeAgents: false});
-    expect(asViewer.some((r) => r.tab === 'agents')).toBe(false);
   });
 
   it('joins per-tab keywords for the command palette', () => {

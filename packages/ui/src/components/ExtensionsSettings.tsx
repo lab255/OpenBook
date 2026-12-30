@@ -11,6 +11,7 @@ import {
   type RegistryDocument,
 } from '@book.dev/sdk';
 import {SettingsScreen, SettingsSection} from '@/components/settings/primitives';
+import {useLibraryRights} from '@/lib/rights';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
 import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from '@/components/ui/dialog';
@@ -56,6 +57,7 @@ export default function ExtensionsSettings() {
   const client = useData();
   const {t} = useTranslation();
   const [statuses, setStatuses] = useState<PluginStatus[]>(pluginStatuses());
+  const installs = useLibraryRights().owner !== false;
   const [installError, setInstallError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [catalogue, setCatalogue] = useState<StoreResolution[]>([]);
@@ -116,7 +118,8 @@ export default function ExtensionsSettings() {
 
   return (
     <SettingsScreen title={t('settings.tab.extensions')} description={t('extensions.description')} scope="library">
-      <SettingsSection>
+      {!installs && <p className="text-sm text-muted-foreground">{t('rights.ownerInstalls')}</p>}
+      {installs && <SettingsSection>
         <div className="flex items-center gap-3">
           <input
             ref={fileRef}
@@ -141,7 +144,7 @@ export default function ExtensionsSettings() {
             {installError}
           </p>
         )}
-      </SettingsSection>
+      </SettingsSection>}
 
       <SettingsSection>
         {statuses.length === 0 && (
@@ -149,7 +152,7 @@ export default function ExtensionsSettings() {
             className="rounded-lg border border-dashed border-border"
             icon={<Puzzle className="h-6 w-6 text-muted-foreground/50" />}
             title={t('extensions.empty')}
-            hint={t('extensions.emptyHint')}
+            hint={installs ? t('extensions.emptyHint') : undefined}
           />
         )}
         <div className="flex flex-col gap-2">
@@ -158,14 +161,14 @@ export default function ExtensionsSettings() {
               key={status.plugin.manifest.id}
               status={status}
               updateTo={updates.get(status.plugin.manifest.id)?.entry.latestVersion}
-              onEnabled={setEnabled}
-              onRemove={remove}
+              onEnabled={installs ? setEnabled : undefined}
+              onRemove={installs ? remove : undefined}
             />
           ))}
         </div>
       </SettingsSection>
 
-      <StoreSection statuses={statuses} updates={updates} onCatalogue={setCatalogue} />
+      {installs && <StoreSection statuses={statuses} updates={updates} onCatalogue={setCatalogue} />}
 
       <TrustedRegistries />
 
@@ -691,8 +694,9 @@ const ExtensionCard: React.FC<{
   status: PluginStatus;
   /** A pinned store offers this strictly newer version (semver compare). */
   updateTo?: string;
-  onEnabled: (id: string, enabled: boolean) => void;
-  onRemove: (id: string) => void;
+  /** Only the library's owner gets these. */
+  onEnabled?: (id: string, enabled: boolean) => void;
+  onRemove?: (id: string) => void;
 }> = ({status, updateTo, onEnabled, onRemove}) => {
   const {t} = useTranslation();
   const m = status.plugin.manifest;
@@ -771,18 +775,18 @@ const ExtensionCard: React.FC<{
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Switch
+        {onEnabled && <Switch
           checked={status.plugin.enabled}
           aria-label={t('extensions.enable', {name: m.name})}
           onCheckedChange={(v) => onEnabled(m.id, v)}
-        />
-        <IconButton
+        />}
+        {onRemove && <IconButton
           className="text-muted-foreground hover:text-destructive"
           aria-label={t('extensions.remove', {name: m.name})}
           onClick={() => onRemove(m.id)}
         >
           <Trash2 className="h-4 w-4" />
-        </IconButton>
+        </IconButton>}
       </div>
     </div>
   );

@@ -749,7 +749,7 @@ export const de: PartialMessages = {
     title: 'Diese Seite teilen',
     description: 'Lege fest, wer auf diese Seite zugreifen darf, und lade Personen zum Ansehen oder Bearbeiten ein.',
     loadError: 'Die Freigabeeinstellungen für diese Seite konnten nicht geladen werden.',
-    unclaimedNotice: 'Die Einstellungen gelten, sobald du diese Bibliothek beanspruchst — bis dahin kann jeder, der sie erreichen kann, sie bearbeiten.',
+    unclaimedNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Die Einstellungen gelten, sobald du diese Bibliothek beanspruchst — bis dahin kann jeder, der sie erreichen kann, sie bearbeiten.' : 'Diese Einstellungen gelten, sobald diese Bibliothek jemandem gehört. Bis dahin gilt für alle, was in der Bibliothek als Standard eingestellt ist.',
     browserLocalNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Nur dieser Browser kann diese Bibliothek erreichen — veröffentliche sie zum Teilen aus der Desktop-App.' : 'Nur dieser Browser kann diese Bibliothek erreichen — publiziere sie zum Teilen aus der Desktop-App.',
     enforcementCaveat:
       __OB_SAFE_EXPORT_VIEWER__ ? 'Von dir eingeladene Personen können diese Seite über ihren veröffentlichten book.cloud-Link möglicherweise noch nicht öffnen — das wird gerade ausgerollt. Der direkte Zugriff ist bereits wie hier festgelegt eingeschränkt.' : 'Von dir eingeladene Personen können diese Seite über ihren publizierten book.cloud-Link möglicherweise noch nicht öffnen — das wird gerade ausgerollt. Der direkte Zugriff ist bereits wie hier festgelegt eingeschränkt.',
@@ -1880,6 +1880,16 @@ export const de: PartialMessages = {
     text: 'Deine Seite öffnet sich, sobald sie da ist.',
     outTitle: 'Du bist abgemeldet',
     outText: 'Melde dich wieder an, um deine Seite zu öffnen.',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {rights: {
+    library: 'In dieser Bibliothek kannst du keine Seiten hinzufügen oder entfernen.',
+    page: 'Du kannst diese Seite nur lesen.',
+    refused: 'Dazu hast du hier keine Berechtigung.',
+    noVersions: 'Keine früheren Versionen.',
+    signInToComment: 'Zum Kommentieren anmelden',
+    ownerInstalls: 'Nur wer die Bibliothek besitzt, kann Erweiterungen installieren.',
+    trashEmpty: 'Seiten, die du in den Papierkorb verschiebst, erscheinen hier.',
+    noPages: 'Hier gibt es keine Seiten, die du öffnen kannst.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
     refused: 'Nicht gespeichert: Du kannst diese Seite nur ansehen. Kopiere deinen Text oder exportiere eine Kopie, um ihn zu behalten',

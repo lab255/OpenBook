@@ -50,6 +50,11 @@ vi.mock('@/providers', () => ({
 
 vi.mock('@/i18n', async (original) => ({...(await original<typeof import('@/i18n')>()), t: (key: string) => key}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({supported: true})}));
+vi.mock('@/lib/rights', () => ({
+  useRights: () => ({settled: true, can: () => true}),
+  useLibraryRights: () => ({settled: true, open: true, change: true, member: true, owner: true}),
+  useSettingsTabWorks: () => () => true,
+}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => mocks.copyLink}));
 vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false, togglePageFullWidth: vi.fn()}));
 vi.mock('@/lib/favorites', () => ({isFavorite: () => mocks.favorite, toggleFavorite: vi.fn()}));

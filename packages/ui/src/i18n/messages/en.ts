@@ -756,7 +756,7 @@ export const en = {
     title: 'Share this page',
     description: 'Choose who can access this page, and invite people to view or edit it.',
     loadError: 'Couldn’t load sharing settings for this page.',
-    unclaimedNotice: 'Settings apply once you claim this library — until then anyone who can reach it can edit.',
+    unclaimedNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Settings apply once you claim this library — until then anyone who can reach it can edit.' : 'These settings take effect once this library has an owner. Until then, what people can do depends on the library’s default.',
     browserLocalNotice: 'Only this browser can reach this library — publish from the desktop app to share.',
     enforcementCaveat:
       'People you invite may not be able to open this page at its published link yet — that’s still rolling out. Direct access is already limited as set here.',
@@ -1640,6 +1640,16 @@ export const en = {
     text: 'Your page opens when it arrives.',
     outTitle: 'You’re signed out',
     outText: 'Sign in again to open your page.',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {rights: {library: string; page: string; refused: string; noVersions: string; signInToComment: string; ownerInstalls: string; trashEmpty: string; noPages: string}} : {rights: {
+    library: 'You can’t add or remove pages in this library.',
+    page: 'You can only read this page.',
+    refused: 'You don’t have permission to do this here.',
+    noVersions: 'No earlier versions.',
+    signInToComment: 'Sign in to comment',
+    ownerInstalls: 'Only the owner can install extensions.',
+    trashEmpty: 'Pages you move to the trash appear here.',
+    noPages: 'There are no pages here that you can open.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
     refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',

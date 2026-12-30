@@ -9,6 +9,7 @@ import {I18nProvider} from '@/providers';
 const {copyText} = vi.hoisted(() => ({copyText: vi.fn(async () => true)}));
 
 vi.mock('@/lib/pageActions', () => ({copyText}));
+vi.mock('@/lib/useCanWrite', async (original) => ({...await original<object>(), useInstanceAnswer: () => ({info: null, said: true})}));
 vi.mock('@/blockeditor/RichTextEditor', () => ({
   RichTextEditor: ({ariaLabel}: {ariaLabel: string}) => <textarea aria-label={ariaLabel} />,
   RichTextView: ({runs}: {runs: Array<{t: string}>}) => <p>{runs.map((run) => run.t).join('')}</p>,
@@ -51,7 +52,7 @@ const client = {getPage} as unknown as DataClient;
 const card = (s: StoredSuggestion, onAccept = vi.fn(), onReject = vi.fn()) => (
   <I18nProvider>
     <DataProvider client={client}>
-      <SuggestionCard suggestion={s} comments={[]} authorName="Reviewer" onAccept={onAccept} onReject={onReject} onPostComment={vi.fn()} onDeleteComment={vi.fn()} />
+      <SuggestionCard suggestion={s} comments={[]} authorName="Reviewer" edits onAccept={onAccept} onReject={onReject} onPostComment={vi.fn()} onDeleteComment={vi.fn()} />
     </DataProvider>
   </I18nProvider>
 );

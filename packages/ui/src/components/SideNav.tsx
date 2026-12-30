@@ -13,7 +13,7 @@ import CommandToggle from '@/components/CommandToggle';
 import OnboardingNudge from '@/components/OnboardingNudge';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
-import {useNothingToChange} from '@/lib/libraryClosed';
+import {useLibraryRights} from '@/lib/rights';
 import {cn} from '@/lib/utils';
 import {SIDEBAR_PAGES, SIDEBAR_SCROLL, SIDEBAR_SHELF} from '@/screens/page-app-classes';
 
@@ -25,7 +25,7 @@ export default function SideNav() {
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
   const {servedSameOrigin} = usePlatformCapabilities();
-  const fixed = useNothingToChange();
+  const {settled, person} = useLibraryRights();
   const drawer = useMediaQuery(NARROW);
   const pagesRef = useRef<HTMLDivElement>(null);
   return (
@@ -41,7 +41,8 @@ export default function SideNav() {
           <HomeButton />
           <CommandToggle />
           <SettingsButton />
-          {!fixed && <TrashDialog />}
+          {/* Its place is kept until it is known who is here, so that nothing moves for most. */}
+          {person ? <TrashDialog /> : !settled && <div className="h-7" aria-hidden />}
         </div>
         {/* Separate the action buttons from the navigable content below. */}
         <div className="mx-3 border-t border-border/60" />

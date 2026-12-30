@@ -64,7 +64,7 @@ describe('ShareDialog on a browser-local workspace', () => {
     // The copy-link hint tells the truth: a recipient opens THEIR workspace.
     expect(await screen.findByText(/opens their own library, not this page/)).toBeTruthy();
     // The unclaimed-instance disclosure presupposes reachability — superseded.
-    expect(screen.queryByText(/Settings apply once you claim this library/)).toBeNull();
+    expect(screen.queryByText(/These settings take effect once this library has an owner/)).toBeNull();
     // Still functional, not hidden: the scope picker and invite field render.
     expect(screen.getByLabelText('Who can access')).toBeTruthy();
     expect(screen.getByLabelText('Invite people')).toBeTruthy();
@@ -74,7 +74,7 @@ describe('ShareDialog on a browser-local workspace', () => {
     wrap(<ShareDialog pageId="p1" />);
     fireEvent.click(screen.getByRole('button', {name: 'Share'}));
 
-    expect(await screen.findByText(/Settings apply once you claim this library/)).toBeTruthy();
+    expect(await screen.findByText(/These settings take effect once this library has an owner/)).toBeTruthy();
     expect(screen.queryByText(/Only this browser can reach this library/)).toBeNull();
   });
 });

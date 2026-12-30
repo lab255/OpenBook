@@ -17,6 +17,7 @@ import {requestShareDialog} from '@/lib/shareDialog';
 import {effectiveScope} from '@/lib/sharePages';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {useRights} from '@/lib/rights';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
 import {HEADER_FOLDS, HEADER_FOLDS_ON_TOUCH, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
@@ -74,8 +75,10 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = useSettledStatus(targetPageId);
   const viewOnly = useNetworkViewOnly();
+  const {settled, can} = useRights(targetPageId);
+  const reads = settled && !can('edit');
   const problem = isProblem(status);
-  const statusKey = viewOnly && !problem ? '' : STATUS_LABEL[status];
+  const statusKey = reads && !problem ? '' : STATUS_LABEL[status];
   const long = problem && status !== 'save failed';
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
@@ -106,10 +109,10 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
     () => false,
   );
 
-  // The Share control shows whenever the server supports sharing — a
-  // non-manager gets the read-only "who can access" view instead of nothing.
+  // The people of the library who don't manage sharing see who can open the page.
   const sharing = useSharingCapability();
-  const published = usePublishedLabel(actionable && sharing.supported ? targetPageId : null);
+  const shares = can('member') && sharing.supported !== false;
+  const published = usePublishedLabel(actionable && shares && sharing.supported ? targetPageId : null);
   // Guards the desktop dead-link case (SHR-1): copy on an unpublished desktop
   // toasts + points at publishing rather than silently copying a dead link.
   const copyLink = useCopyPageLink();
@@ -202,9 +205,9 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
           <Presentation className="h-4 w-4" />
         </IconButton>
       )}
-      {/* The server's answer arrives after the page. Until then the button is
-          there and works, like Share in the "…" menu, so the others don't move. */}
-      {actionable && !viewOnly && sharing.supported !== false && (
+      {/* Until it is known who is here its place is kept, so the others don't move. */}
+      {actionable && !shares && !settled && <span className={cn('h-7 w-7', HEADER_FOLDS)} aria-hidden />}
+      {actionable && shares && (
         <IconButton
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}

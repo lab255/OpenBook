@@ -1,6 +1,6 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {FilePlus2, FileText} from 'lucide-react';
-import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
+import {pageLinks, pagesCanBeAdded, type PageLinkResult} from '@/lib/pageLinks';
 import {t} from '../i18n';
 import {blockText, findBlock} from './model';
 import {observePopupPosition, selectionAnchorRect, type PopupPosition} from './popupPosition';
@@ -87,7 +87,7 @@ export const WikilinkMenu: React.FC<{
     // spawning a duplicate child. Only when there are NO matches does Create lead
     // and become the auto-selected row.
     const hasExact = results.some((it) => it.label.trim().toLowerCase() === ql);
-    if (q !== '' && !hasExact) {
+    if (q !== '' && !hasExact && pagesCanBeAdded()) {
       const createItem: WikiItem = {kind: 'create', id: 'create', label: t('mention.create', {name: q}), name: q};
       return results.length > 0 ? [...results, createItem] : [createItem];
     }

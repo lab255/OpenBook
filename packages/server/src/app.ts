@@ -904,12 +904,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   });
 
   // Open apps show what their person may do. A request that changed this for anybody has them
-  // ask again, once it is done, so that they get the new answer. Several in a row count as one.
+  // ask again, once it is done, so that they get the new answer. Several in a row count as one,
+  // and however many follow, the first is told of in time.
   let announcing: ReturnType<typeof setTimeout> | undefined;
   let announced: number | undefined; // the last change of access that open apps were told of
   const announceAccess = (): void => {
-    clearTimeout(announcing);
+    if (announcing) return;
     announcing = setTimeout(() => {
+      announcing = undefined;
       announced = store.accessGeneration();
       hub.publishAccess();
     }, 100);

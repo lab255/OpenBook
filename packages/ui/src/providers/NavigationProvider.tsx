@@ -14,8 +14,8 @@ import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type DataCl
 import {useData} from '@/data';
 import {isOwnLibrary} from '@/lib/networkAudience';
 import {isSigningIn, isSignInMissing, onArrival, present, signInSettles, watchPerson} from '@/lib/person';
-import {canWriteFromInstance} from '@/lib/useCanWrite';
-import {isSignedOut} from '@/components/settings/adminGate';
+import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
+import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
@@ -30,6 +30,7 @@ import {removeFavorite} from '@/lib/favorites';
 import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
 import {showToast} from '@/components/ui/toast';
+import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
 import type {Pane, PaneId, WindowState} from './windowModel';
@@ -197,6 +198,14 @@ const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null,
 
 /** Side panes that are about the page beside them. */
 const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID]);
+
+/** Says that the server refused, wherever that wasn't known before. */
+function sayRefusal<Args extends unknown[], T>(action: (...args: Args) => Promise<T>): (...args: Args) => Promise<T> {
+  return (...args) => action(...args).catch((error: unknown) => {
+    if (isRefused(error)) sayRefused(bareT('rights.refused'));
+    throw error;
+  });
+}
 
 /** Whether a sign-in could show more than this library shows as it is. Not to an owner it
  *  knows anyway, and not where it takes none. */
@@ -574,8 +583,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     [pages, titleHints, isCovered],
   );
 
-  const createPage = useCallback(
-    async (name: string | null = null, parentId: string | null = null): Promise<string> => {
+  const createPage = useMemo(
+    () => sayRefusal(async (name: string | null = null, parentId: string | null = null): Promise<string> => {
       const page = await forTitle(async () => {
         const made = await client.savePage({name, data: emptyPageSnapshot(), parentId});
         await reload();
@@ -583,12 +592,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       });
       selectPage(page.id);
       return page.id;
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const createDatabasePage = useCallback(
-    async (parentId: string | null = null): Promise<string> => {
+  const createDatabasePage = useMemo(
+    () => sayRefusal(async (parentId: string | null = null): Promise<string> => {
       const page = await forTitle(async () => {
         const made = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
         await client.createDatabase({pageId: made.id, name: null, schema: defaultDatabaseSchema()});
@@ -597,24 +606,24 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       });
       selectPage(page.id);
       return page.id;
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const createSubpage = useCallback(
-    async (parentId: string, kind: 'page' | 'database' = 'page'): Promise<string> => {
+  const createSubpage = useMemo(
+    () => sayRefusal(async (parentId: string, kind: 'page' | 'database' = 'page'): Promise<string> => {
       const page = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
       if (kind === 'database') {
         await client.createDatabase({pageId: page.id, name: null, schema: defaultDatabaseSchema()});
       }
       await reload();
       return page.id;
-    },
+    }),
     [client, reload],
   );
 
-  const newPageIn = useCallback(
-    async (target: NewViewTarget): Promise<void> => {
+  const newPageIn = useMemo(
+    () => sayRefusal(async (target: NewViewTarget): Promise<void> => {
       const make = async () => {
         const made = await client.savePage({name: null, data: emptyPageSnapshot()});
         await reload();
@@ -623,12 +632,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       // Another window takes the cursor by itself.
       const page = await (target === 'tab' && platform.tabs?.inWindow ? forTitle(make) : make());
       openInNew(page.id, target);
-    },
+    }),
     [client, platform, reload, openInNew],
   );
 
-  const duplicatePage = useCallback(
-    async (id: string): Promise<void> => {
+  const duplicatePage = useMemo(
+    () => sayRefusal(async (id: string): Promise<void> => {
       const src = await client.getPage(id);
       if (!src) return;
       const name = src.name && src.name.trim().length > 0 ? `${src.name} (copy)` : null;
@@ -686,12 +695,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (icon) writePageIcon(page.id, icon);
       await reload();
       selectPage(page.id);
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const deletePage = useCallback(
-    async (id: string): Promise<void> => {
+  const deletePage = useMemo(
+    () => sayRefusal(async (id: string): Promise<void> => {
       const label = pageLabel(id);
       await trashAfterSaving(id, () => client.deletePage(id));
       removeFavorite(id); // a trashed page shouldn't linger in favourites
@@ -710,21 +719,21 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           });
         },
       });
-    },
+    }),
     [client, reload, pageLabel, selectPage, update],
   );
 
-  const renamePage = useCallback(
-    async (id: string, name: string | null): Promise<void> => {
+  const renamePage = useMemo(
+    () => sayRefusal(async (id: string, name: string | null): Promise<void> => {
       await client.renamePage(id, name);
       setPageHint(id, name);
       await reload();
-    },
+    }),
     [client, reload, setPageHint],
   );
 
-  const movePage = useCallback(
-    async (id: string, parentId: string | null, orderedIds: string[]): Promise<void> => {
+  const movePage = useMemo(
+    () => sayRefusal(async (id: string, parentId: string | null, orderedIds: string[]): Promise<void> => {
       const page = pages.find((p) => p.id === id);
       const to = parentId === null ? null : pages.find((p) => p.id === parentId) ?? {name: null};
       // A server that can't say, and a failed question, both move without opening the page to anybody.
@@ -750,7 +759,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       } finally {
         await reload();
       }
-    },
+    }),
     [client, reload, pages],
   );
 
@@ -827,15 +836,15 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     rowLinkCache.current.clear();
   }, [pages]);
 
-  const createLinkedPage = useCallback(
-    async (name: string, parentId: string | null = null): Promise<string> => {
+  const createLinkedPage = useMemo(
+    () => sayRefusal(async (name: string, parentId: string | null = null): Promise<string> => {
       // Duplicate names are allowed (migration 0015) — a "[[" wikilink to a name
       // that already exists still creates a fresh child page when the user picks
       // the explicit Create row, so no dedupe here.
       const page = await client.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId});
       await reload();
       return page.id;
-    },
+    }),
     [client, reload],
   );
 
@@ -968,6 +977,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     });
   }, [client, update]);
 
+  const canAdd = useWriteAccess() !== 'no';
   // Bridge the inline subpage blocks (which live outside React's context) to
   // navigation. Re-installing on every label/action change refreshes the blocks
   // (e.g. when a linked page is renamed).
@@ -987,9 +997,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       searchPages,
       searchRows,
       createPage: createLinkedPage,
+      canAdd,
     });
     return () => setPageLinkBridge(null);
-  }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage]);
+  }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage, canAdd]);
 
   // Let an interactive block "Expand" its settings into the side pane (reusing
   // the split mechanism rather than a bespoke drawer).

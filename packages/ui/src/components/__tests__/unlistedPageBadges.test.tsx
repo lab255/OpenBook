@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
   selectPageInPane: vi.fn(),
 }));
 
+vi.mock('@/lib/rights', () => ({
+  useRights: () => ({settled: true, can: () => true}),
+  useLibraryRights: () => ({settled: true, open: true, change: true, member: true, owner: true}),
+  useSettingsTabWorks: () => () => true,
+}));
 vi.mock('@/providers', async () => {
   const {t} = await import('@/i18n');
   return {

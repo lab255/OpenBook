@@ -1,7 +1,8 @@
-import {useCallback, useState} from 'react';
+import {useCallback, useRef, useState} from 'react';
 import {showToast} from '@/components/ui/toast';
-import type {PageMeta, TrashOperationBlockedError} from '@book.dev/sdk';
+import type {DataClient, PageMeta, TrashOperationBlockedError} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {useLibraryRights} from '@/lib/rights';
 import {useConfirm, useTranslation} from '@/providers';
 import {t as bareT} from '@/i18n';
 
@@ -20,8 +21,27 @@ export interface TrashController {
   restore: (id: string) => Promise<void>;
   /** Permanently delete a page (guarded by a confirm). */
   purge: (item: PageMeta) => Promise<void>;
-  /** Permanently delete everything in the trash (guarded by a confirm). */
-  emptyTrash: () => Promise<void>;
+  /** Permanently delete everything in the trash (guarded by a confirm). Only for whoever can
+   *  change the library, because it is everybody's. */
+  emptyTrash?: () => Promise<void>;
+}
+
+/** How many pages are asked about at the same time. */
+const AT_ONCE = 6;
+
+/** The pages that whoever is here may put back: a reader sees more in the trash than that.
+ *  `known` keeps the answers, so that the next look asks only about what is new. */
+async function whatIsTheirs(client: DataClient, all: PageMeta[], known: Map<string, boolean>): Promise<PageMeta[]> {
+  const ask = all.filter(({id}) => !known.has(id));
+  const next = async (): Promise<void> => {
+    for (let page = ask.shift(); page; page = ask.shift()) {
+      const {id} = page;
+      // Without an answer the page stays in the list. The server still decides.
+      await client.getMyPageAccess!(id, {again: true}).then((access) => known.set(id, !!access?.edit), () => undefined);
+    }
+  };
+  await Promise.all(Array.from({length: AT_ONCE}, next));
+  return all.filter(({id}) => known.get(id) !== false);
 }
 
 /**
@@ -34,6 +54,9 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const client = useData();
   const confirm = useConfirm();
   const {t} = useTranslation();
+  const {change, settled} = useLibraryRights();
+  const theirs = useRef(new Map<string, boolean>());
+  const latest = useRef(0);
   const [items, setItems] = useState<PageMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,21 +70,31 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     return error instanceof Error ? error.message : String(error);
   }, [t]);
 
-  const refresh = useCallback(async () => {
+  const list = useCallback(async () => {
+    // A slower look from before must not bring back what is gone since.
+    const look = ++latest.current;
     setLoading(true);
+    // Who is here decides what to ask. This is called again once that is known.
+    if (!settled) return;
     try {
-      setItems(await client.listTrash());
+      const all = await client.listTrash();
+      const mine = change || !client.getMyPageAccess ? all : await whatIsTheirs(client, all, theirs.current);
+      if (look === latest.current) setItems(mine);
     } finally {
-      setLoading(false);
+      if (look === latest.current) setLoading(false);
     }
-  }, [client]);
+  }, [client, change, settled]);
+  const refresh = useCallback(() => {
+    theirs.current = new Map();
+    return list();
+  }, [list]);
 
   const restore = useCallback(
     async (id: string) => {
       setBusy(id);
       try {
         const page = await client.restorePage(id);
-        await refresh();
+        await list();
         if (page) onRestored?.(page.id);
       } catch (error) {
         showToast({message: explain(error)});
@@ -69,7 +102,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
         setBusy(null);
       }
     },
-    [client, refresh, onRestored, explain],
+    [client, list, onRestored, explain],
   );
 
   const purge = useCallback(
@@ -84,14 +117,14 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
       setBusy(item.id);
       try {
         await client.purgePage(item.id);
-        await refresh();
+        await list();
       } catch (error) {
         showToast({message: explain(error)});
       } finally {
         setBusy(null);
       }
     },
-    [client, refresh, confirm, t, explain],
+    [client, list, confirm, t, explain],
   );
 
   const emptyTrash = useCallback(async () => {
@@ -106,7 +139,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     try {
       const result = client.emptyTrashDetails ? await client.emptyTrashDetails()
         : {purged: await client.emptyTrash(), blockedCount: 0, blocked: []};
-      await refresh();
+      await list();
       if (result.blockedCount) {
         const names = result.blocked.slice(0, 5).map(page => displayName(page.name));
         if (result.blockedCount > names.length) names.push(t('trash.moreNames', {count: result.blockedCount - names.length}));
@@ -117,7 +150,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     } finally {
       setBusy(null);
     }
-  }, [client, refresh, confirm, t, explain]);
+  }, [client, list, confirm, t, explain]);
 
-  return {items, loading, busy, refresh, restore, purge, emptyTrash};
+  return {items, loading, busy, refresh, restore, purge, emptyTrash: change ? emptyTrash : undefined};
 }

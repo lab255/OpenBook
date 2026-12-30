@@ -1,10 +1,15 @@
 import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
 import {act, render, screen, cleanup, fireEvent} from '@testing-library/react';
+import type {DataClient} from '@book.dev/sdk';
+import {DataProvider} from '@/data';
 import Settings from '../Settings';
 import SettingsPanel from '../SettingsPanel';
 import {ConfirmProvider, HudProvider, I18nProvider, PlatformCapabilitiesProvider, PreferencesProvider, useHud, type PlatformCapabilities} from '@/providers';
 
+// Somebody who can change the library. Which tabs work for them is decided for real.
+vi.mock('@/lib/useCanWrite', async (original) => ({...await original<object>(), useWriteAccess: () => 'yes'}));
 const noop = () => {};
+const client = {getInstanceInfo: () => new Promise(() => {})} as unknown as DataClient;
 
 function renderPanel(
   tab: Parameters<typeof SettingsPanel>[0]['tab'],
@@ -19,7 +24,9 @@ function renderPanel(
               nested in ConfirmProvider. */}
           <PlatformCapabilitiesProvider value={platform}>
             <ConfirmProvider>
-              <SettingsPanel tab={tab} onTabChange={onTabChange} mode="modal" onModeChange={noop} onClose={noop} />
+              <DataProvider client={client}>
+                <SettingsPanel tab={tab} onTabChange={onTabChange} mode="modal" onModeChange={noop} onClose={noop} />
+              </DataProvider>
             </ConfirmProvider>
           </PlatformCapabilitiesProvider>
         </PreferencesProvider>
@@ -150,7 +157,7 @@ describe('SettingsPanel', () => {
         <I18nProvider>
           <HudProvider>
             <PreferencesProvider>
-              <ConfirmProvider><Open /><Settings /></ConfirmProvider>
+              <ConfirmProvider><DataProvider client={client}><Open /><Settings /></DataProvider></ConfirmProvider>
             </PreferencesProvider>
           </HudProvider>
         </I18nProvider>,

@@ -58,7 +58,7 @@ import {usePageAccess} from '@/lib/useCanWrite';
 import {useNavigation, useTranslation} from '@/providers';
 import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
-import {useCanManageSharing} from '@/components/ShareDialog';
+import {useSharingCapability} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
 import {useFolds, usePrinting} from '@/lib/printing';
 import {TOOLBAR} from '@/screens/page-app-classes';
@@ -1722,7 +1722,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
 }) => {
   const canEdit = usePageAccess(pageId).access === 'yes';
   const viewOnly = !canEdit;
-  const canManagePublication = useCanManageSharing() === true;
+  const canManagePublication = useSharingCapability().canManage;
   // A page-level database (the `?page='d host, not an inline embed) mirrors its
   // active view into the URL (`?view=`); the hook further gates on this being
   // the primary pane, so a split-pane database never fights for the param.

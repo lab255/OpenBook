@@ -1,23 +1,31 @@
 import React from 'react';
-import {useHud} from '@/providers';
-import {useAppCommands} from '@/components/useAppCommands';
+import {useHud, useNavigation, useTranslation} from '@/providers';
+import {useAllAppCommands} from '@/components/useAppCommands';
+import {useRights} from '@/lib/rights';
+import {sayRefused} from '@/lib/sayRefused';
 import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
 
 /**
  * Binds the app's global keyboard shortcuts. Every combo uses a modifier (⌘/Ctrl)
  * so it fires even while the editor or a text field has focus without stealing
- * ordinary typing. The shortcuts come from the same {@link useAppCommands}
+ * ordinary typing. The shortcuts come from the same {@link useAllAppCommands}
  * registry the command palette renders, so a key and its menu entry never drift.
+ *
+ * What somebody can't do isn't in their menus, but they can still press its key: then one line
+ * says that they can't. Until that is known the key does nothing.
  *
  * Renders nothing — it's a behavior, mounted once in the layout.
  */
 export default function GlobalShortcuts() {
   const {setHud} = useHud();
-  const commands = useAppCommands();
+  const {t} = useTranslation();
+  const {can, settled} = useRights(useNavigation().currentPageId);
+  const commands = useAllAppCommands();
   // Read the latest commands inside the listener without re-binding it each render
   // (commands change as nav/theme state changes, e.g. Back enabling).
-  const commandsRef = React.useRef(commands);
-  commandsRef.current = commands;
+  const latest = {commands, can, settled, t};
+  const latestRef = React.useRef(latest);
+  latestRef.current = latest;
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -42,12 +50,15 @@ export default function GlobalShortcuts() {
         });
         return;
       }
-      for (const cmd of commandsRef.current) {
+      const {commands, can, settled, t} = latestRef.current;
+      for (const cmd of commands) {
         if (cmd.shortcut && matchShortcut(e, cmd.shortcut)) {
           // Claim the combo even when disabled, so e.g. ⌘[ never falls through
           // to the browser's own Back while we own that key.
           e.preventDefault();
-          if (!cmd.disabled) cmd.run();
+          if (cmd.disabled) return;
+          if (can(cmd.needs)) cmd.run();
+          else if (settled && !e.repeat) sayRefused(t(cmd.needs === 'edit' ? 'rights.page' : 'rights.library'));
           return;
         }
       }

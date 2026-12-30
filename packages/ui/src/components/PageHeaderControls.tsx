@@ -1,5 +1,5 @@
-import {ClipboardCheck, Image as ImageIcon, Link2, MoreHorizontal, Palette} from 'lucide-react';
-import {OWNER_PROPERTY_ID, VERIFICATION_PROPERTY_ID} from '@book.dev/sdk';
+import {BadgeCheck, ClipboardCheck, Image as ImageIcon, Link2, MoreHorizontal, Palette, ShieldAlert} from 'lucide-react';
+import {OWNER_PROPERTY_ID, VERIFICATION_PROPERTY_ID, isVerified, verificationExpired, type VerificationValue} from '@book.dev/sdk';
 import {useNavigation, useTranslation} from '@/providers';
 import {IconButton} from '@/components/ui/icon-button';
 import {
@@ -17,7 +17,9 @@ import {setReviewTarget} from '@/lib/reviewPane';
 import {setLinksTarget} from '@/lib/linksPane';
 import {hasPageCustomisation} from '@/components/appearance/PageCustomiseBody';
 import {HEADER_TOOLS} from '@/screens/page-app-classes';
-import {useNetworkViewOnly} from '@/lib/networkView';
+import {useRights} from '@/lib/rights';
+import {PersonChip} from '@/components/database/databaseCells';
+import {DATA_CHIP_CLASS} from '@/lib/dataColorVars';
 import {cn} from '@/lib/utils';
 
 function HeaderOverflowMenu({
@@ -62,6 +64,23 @@ function HeaderOverflowMenu({
   );
 }
 
+/** What an editor sees as a menu, for whoever can't change it. */
+function Verified({value}: {value?: VerificationValue}) {
+  const {t} = useTranslation();
+  const expired = verificationExpired(value);
+  const Icon = expired ? ShieldAlert : BadgeCheck;
+  return (
+    <span
+      data-page-header-item="verification"
+      title={value?.by ? t('properties.verifiedBy', {name: value.by}) : undefined}
+      className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-xs font-medium', DATA_CHIP_CLASS[expired ? 'yellow' : 'green'])}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden />
+      {t(expired ? 'properties.verifyExpired' : 'properties.verified')}
+    </span>
+  );
+}
+
 /**
  * The cover-area control cluster, sitting above the title: page customisation
  * (accent / fonts → the side pane), owner, verification, backlinks count, and —
@@ -74,8 +93,8 @@ function HeaderOverflowMenu({
  */
 export function PageHeaderControls({pageId}: {pageId: string}) {
   const {t} = useTranslation();
-  // Over the network the library can only be viewed: what changes it isn't offered.
-  const editable = !useNetworkViewOnly();
+  const {can} = useRights(pageId);
+  const editable = can('edit');
   const {openInSplit} = useNavigation();
   const {owner, verification, setProperty} = usePageProperties(pageId);
   const cover = usePageCover(pageId);
@@ -104,7 +123,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
       {/* The two pane entry points stay quietly visible at rest — an invisible
           cluster was the only way into Customise/Review for a long time, and
           hover-gating shuts out touch and keyboard users entirely. */}
-      {editable && <span
+      {(editable || can('review')) && <span
         data-page-header-item="page-tools"
         className={cn(
           'flex items-center gap-1 opacity-50 transition-opacity duration-(--motion-fast)',
@@ -112,21 +131,21 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
           '[&:has([data-state=open])]:opacity-100',
         )}
       >
-        <IconButton
+        {editable && <IconButton
           aria-label={t('command.customisePage')}
           title={t('command.customisePage')}
           onClick={openCustomise}
           className={customised ? 'text-primary hover:text-primary' : undefined}
         >
           <Palette className="h-4 w-4" />
-        </IconButton>
-        <IconButton
+        </IconButton>}
+        {can('review') && <IconButton
           aria-label={t('command.reviewSuggestions')}
           title={t('command.reviewSuggestions')}
           onClick={openReview}
         >
           <ClipboardCheck className="h-4 w-4" />
-        </IconButton>
+        </IconButton>}
       </span>}
       {/* Page metadata (owner / verification / backlinks / provenance / cover)
           reveals on header hover, focus, or an open menu (Notion-style) — at
@@ -152,6 +171,10 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
           <span data-page-header-item="verification" className="shrink-0">
             <VerificationEditor value={verification} onChange={(v) => setProperty(VERIFICATION_PROPERTY_ID, v)} />
           </span></>}
+        {!editable && owner && <span data-page-header-item="owner" className="min-w-0 max-w-40 shrink px-1.5 @max-[30rem]:max-w-28">
+          <PersonChip name={owner} />
+        </span>}
+        {!editable && isVerified(verification) && <Verified value={verification} />}
         <span data-page-header-item="backlinks" className="shrink-0 @max-[30rem]:hidden">
           <BacklinksControl pageId={pageId} onOpen={openBacklinks} />
         </span>

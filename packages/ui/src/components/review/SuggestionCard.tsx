@@ -9,7 +9,6 @@ import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-compon
 import {copyText} from '@/lib/pageActions';
 import {suggestionLabel} from '@/lib/suggestionPreview';
 import {useTranslation} from '@/providers';
-import {useNetworkViewOnly} from '@/lib/networkView';
 import {cn} from '@/lib/utils';
 import {CommentThread} from './CommentThread';
 import {AuthorLabel} from './AuthorLabel';
@@ -27,6 +26,8 @@ export interface SuggestionCardProps {
   suggestion: StoredSuggestion;
   comments: StoredComment[];
   authorName: string;
+  /** Whether whoever is here may change the page, and with it accept, reject and delete. */
+  edits: boolean;
   /** Highlighted (e.g. focused from an inline affordance or the agent panel). */
   focused?: boolean;
   busy?: boolean;
@@ -40,6 +41,7 @@ export function SuggestionCard({
   suggestion: s,
   comments,
   authorName,
+  edits,
   focused,
   busy,
   onAccept,
@@ -48,7 +50,6 @@ export function SuggestionCard({
   onDeleteComment,
 }: SuggestionCardProps) {
   const {t} = useTranslation();
-  const viewOnly = useNetworkViewOnly();
   const [showThread, setShowThread] = useState(comments.length > 0);
   const open = s.status === 'open';
   const Chevron = showThread ? ChevronDown : ChevronRight;
@@ -103,7 +104,7 @@ export function SuggestionCard({
 
           {open && changed && !pointless && <p role="status" className="text-xs font-medium">{t('review.changedSince')}</p>}
 
-          {open && !viewOnly && (
+          {open && edits && (
             <div className="flex items-center gap-2">
               {!pointless && (
                 <Button size="sm" className={TOUCH_HEIGHT} data-suggestion-accept disabled={busy || !acceptable} onClick={() => void accept()}>
@@ -135,13 +136,13 @@ export function SuggestionCard({
               newComment={{pageId: s.pageId, suggestionId: s.id, blockId: null}}
               authorName={authorName}
               onPost={onPostComment}
-              onDelete={onDeleteComment}
+              onDelete={edits ? onDeleteComment : undefined}
             />
           )}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className={MENU_WIDTH_MD}>
-        {open && (
+        {open && edits && (
           <>
             {!pointless && (
               <ContextMenuItem disabled={busy || !acceptable} onSelect={() => void accept()}>

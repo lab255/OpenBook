@@ -2,9 +2,10 @@ import {cn} from '@/lib/utils';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {Check, FileText, Globe, Info, Link2, Loader2, Share2, Trash2} from 'lucide-react';
-import {PAGE_VISIBILITIES, type AclLevel, type GuestAccess, type InstanceInfo, type PageAcl, type PageSharing, type PageVisibility, type PageVisibilitySettings} from '@book.dev/sdk';
+import {PAGE_VISIBILITIES, type AclLevel, type GuestAccess, type PageAcl, type PageSharing, type PageVisibility, type PageVisibilitySettings} from '@book.dev/sdk';
 import {useData} from '@/data';
-import {useInstanceAnswer} from '@/lib/useCanWrite';
+import {useLibraryRights} from '@/lib/rights';
+import {canWriteFromInstance, useInstanceAnswer} from '@/lib/useCanWrite';
 import {useForwarding, useHud, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {DIALOG_EXIT_MS} from './ui/dialog';
 import {focusPanel} from './ui/dialog-focus';
@@ -83,47 +84,16 @@ function shareErrorKey(e: unknown): TKey {
   return 'share.error.generic';
 }
 
-/**
- * Does this principal manage sharing instance-wide? The loopback owner, an
- * instance admin, and the claimed owner all do; on a still-unclaimed instance the
- * legacy guest gate governs (anyone who may write). This is the coarse gate for
- * the Share *entry point* — the per-page routes still enforce write server-side,
- * and the dialog degrades to an error state if a specific page load is refused.
- */
-export function canManageSharing(info: InstanceInfo): boolean {
-  // v1 is deliberately instance-coarse: a page-level ACL-write collaborator who
-  // isn't an instance manager won't see the Share entry (hidden, not broken — the
-  // per-page routes still authorize them). Per-page Share visibility is a follow-up.
-  const {you, ownerSubject, guestAccess, youRole} = info;
-  if (you.verifiedVia === 'local') return true;
-  if (youRole === 'owner' || youRole === 'admin') return true;
-  if (!ownerSubject) return guestAccess === 'write' || you.verifiedVia === 'jws';
-  return you.verifiedVia === 'jws' && you.subject === ownerSubject;
-}
+
 
 /**
- * Whether the current user may manage page sharing (gates the Share control).
- * `null` until the server has said who is asking; `false` if the
- * server predates multi-user (no endpoint) so the control simply stays hidden.
- * @deprecated Use {@link useSharingCapability} — it distinguishes "unsupported
- * server" from "not a manager" so non-managers can get the read-only view.
- */
-export function useCanManageSharing(): boolean | null {
-  const {supported, canManage} = useSharingCapability();
-  return supported === null ? null : supported && canManage;
-}
-
-/**
- * The sharing capability of this instance and user: `supported` is `null`
- * until the server has said who is asking (see {@link useInstanceAnswer}), and `false` when the
- * server predates multi-user sharing (no endpoint — the Share control stays
- * hidden entirely). When supported, everyone gets the Share entry — a
- * non-manager sees a read-only "who can access" view instead of nothing
- * (hidden was indistinguishable from broken).
+ * Whether this library's server can share pages (`null` until it has said who is asking, `false`
+ * for one without accounts of any kind), and whether whoever is here manages sharing. The other
+ * people of the library see who can open a page. Whether Share is offered: see {@link useRights}.
  */
 export function useSharingCapability(): {supported: boolean | null; canManage: boolean} {
   const {info, said} = useInstanceAnswer();
-  const canManage = info !== null && canManageSharing(info);
+  const canManage = info !== null && canWriteFromInstance(info);
   // Until it is known who asks, only a yes counts.
   return {supported: canManage ? true : said ? info !== null : null, canManage};
 }
@@ -553,7 +523,7 @@ export default function ShareDialog({
       .getInstanceInfo()
       .then((info) => {
         if (!live) return;
-        setClaimStatus(info.ownerSubject ? 'claimed' : 'unclaimed');
+        setClaimStatus(info.claimed ?? !!info.ownerSubject ? 'claimed' : 'unclaimed'); // visitors aren't told who the owner is
         setGuestAccess(info.guestAccess);
         setDefaultVisibility(info.defaultVisibility ?? null);
       })
@@ -1249,6 +1219,7 @@ export function ShareDialogHost() {
   const target = readShareTarget();
   const [retainedTarget, setRetainedTarget] = useState(target);
   const {supported, canManage} = useSharingCapability();
+  const {settled, member} = useLibraryRights();
   useEffect(() => {
     if (target !== null) {
       setRetainedTarget(target);
@@ -1261,9 +1232,8 @@ export function ShareDialogHost() {
     return () => window.clearTimeout(timeout);
   }, [retainedTarget, target]);
   const renderedTarget = target ?? retainedTarget;
-  // Unsupported servers have no Share dialog to show; the menu/command entries
-  // stay visible-but-disabled, so a stray request here is simply a no-op.
-  if (!renderedTarget || supported === false) return null;
+  // It isn't offered to them, so this is only about a request from before that was known.
+  if (!renderedTarget || supported === false || (settled && !member)) return null;
   return (
     <ShareDialog
       key={renderedTarget}

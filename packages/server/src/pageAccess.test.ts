@@ -141,9 +141,9 @@ describe('a change of access', () => {
     await reading;
     return text.split('\n').filter((line) => line.startsWith('data:') && line.includes('"access"'));
   }
-  const share = (id: string) => async () => app.request(API.pageAcl(id), {
+  const share = (id: string, level = 'write') => async () => app.request(API.pageAcl(id), {
     method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', ...f.headers.owner},
-    body: JSON.stringify({invitee: `${ISS}#stranger`, level: 'write'}),
+    body: JSON.stringify({invitee: `${ISS}#stranger`, level}),
   });
 
   it('has open apps ask again, and says nothing else', async () => {
@@ -168,6 +168,17 @@ describe('a change of access', () => {
     expect(await told('stranger', under)).toBe(null);
     expect(await hears('stranger', send('PUT', `${API.page(under)}/move`, {parentId: top, orderedIds: [under]}))).toEqual(news);
     expect(await hears('stranger', send('PUT', API.pageVisibility(top), {visibility: 'public', under: true}))).toEqual(news);
+  });
+
+  it('is told of while others keep following it', async () => {
+    const id = await page('public');
+    const heard = await hears('stranger', async () => {
+      for (let i = 0; i < 16; i++) {
+        await share(id, i % 2 ? 'read' : 'write')();
+        await new Promise((done) => setTimeout(done, 40));
+      }
+    });
+    expect(heard.length).toBeGreaterThan(2);
   });
 
   it('is no news for a visitor, who can’t change anything, or for an agent', async () => {

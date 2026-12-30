@@ -10,7 +10,9 @@ vi.mock('@/providers', () => ({
   useHud: () => ({setHud: () => undefined}),
   useTranslation: () => ({t: (key: string) => key}),
 }));
-vi.mock('@/lib/libraryClosed', () => ({useNothingToChange: () => false, useLibraryClosed: () => ({refusal: null})}));
+vi.mock('@/lib/libraryClosed', () => ({useLibraryClosed: () => ({refusal: null})}));
+vi.mock('@/lib/networkView', () => ({useNetworkViewOnly: () => false}));
+vi.mock('@/lib/rights', () => ({useLibraryRights: () => ({settled: true, change: true})}));
 vi.mock('@/components/PageContextMenu', () => ({PageMenuItems: () => null}));
 vi.mock('use-resize-observer', () => ({useResizeObserver: () => ({ref: () => {}, width: 320, height: 480})}));
 

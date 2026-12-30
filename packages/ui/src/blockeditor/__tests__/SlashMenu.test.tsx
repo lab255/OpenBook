@@ -8,6 +8,7 @@ import {registerFormBlock} from '../FormBlockView';
 import {SlashMenu} from '../SlashMenu';
 import {BlockEditor} from '../BlockEditor';
 import {MENU_FILL} from '@/components/ui/fluid-hover';
+import {setPageLinkBridge, type PageLinkBridge} from '@/lib/pageLinks';
 import {I18nProvider} from '@/providers';
 
 afterEach(() => {
@@ -45,6 +46,16 @@ describe('SlashMenu grouping', () => {
     expect(screen.getByText('New database')).toBeTruthy();
     // A basic block is still present.
     expect(screen.getByText('Text')).toBeTruthy();
+  });
+
+  it('leaves out what adds a page for whoever can’t add one', () => {
+    setPageLinkBridge({canAdd: false} as PageLinkBridge);
+    try {
+      renderMenu('parent-page', () => {});
+      expect(screen.queryByText('New page')).toBeNull();
+      expect(screen.queryByText('New database')).toBeNull();
+      expect(screen.getByText('Link to page')).toBeTruthy();
+    } finally { setPageLinkBridge(null); }
   });
 
   it('omits the Pages group when there is no host page and no link handler', () => {

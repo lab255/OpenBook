@@ -47,7 +47,8 @@ export default function TrashList({trash, emptyLabel}: {trash: TrashController; 
     return (
       <EmptyState
         icon={<Trash2 className="h-6 w-6 text-muted-foreground/70" aria-hidden="true" />}
-        title={emptyLabel ?? t('trash.empty')}
+        // Others may have pages in there that this person can't put back.
+        title={trash.emptyTrash ? emptyLabel ?? t('trash.empty') : t('rights.trashEmpty')}
       />
     );
   }
