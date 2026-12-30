@@ -1,3 +1,14 @@
+## 4.8.1 (2026-12-30)
+
+### 🩹 Fixes
+
+- row names, two-way links, new pages and sharing checks for 4.8.1 ([#576](https://github.com/lab255/OpenBook/pull/576))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.8.0 (2026-12-30)
 
 ### 🚀 Features
