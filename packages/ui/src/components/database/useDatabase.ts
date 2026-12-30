@@ -41,6 +41,7 @@ import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type Col
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
+import {newRowNames} from './newRowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 
@@ -124,6 +125,8 @@ export interface UseDatabase {
   loading: boolean;
   /** All rows (unfiltered), in manual order. */
   rows: DatabaseRow[];
+  /** Whether `rows` has arrived, and isn't just empty until then. */
+  rowsLoaded: boolean;
   /**
    * {@link rows} plus the rows of any OTHER database a rollup folds (a rollup
    * whose relation property targets another database). Pass THIS set when
@@ -160,6 +163,11 @@ export interface UseDatabase {
   // Row mutations
   /** Create a row, optionally pre-setting property values. Returns the new id. */
   addRow: (initial?: Record<string, unknown>) => Promise<string | undefined>;
+  /** Create a row whose name was typed in `group`. If that fails, the name is kept and shown
+   *  as not saved, and there is no id. */
+  addNamedRow: (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}) => Promise<string | undefined>;
+  /** Try such a name again. */
+  retryNamedRow: (key: string) => Promise<string | undefined>;
   /** Create one row from an in-app form without loading or refreshing the row
    *  stream. The table view will load it when the user switches back. */
   submitFormRow: (initial: Record<string, unknown>, name?: string) => Promise<string | undefined>;
@@ -298,6 +306,7 @@ export function useDatabase(
 
   const [database, setDatabase] = useState<StoredDatabase | null>(null);
   const [rows, setRows] = useState<DatabaseRow[]>([]);
+  const [rowsLoaded, setRowsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeViewId, setActiveViewIdState] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -333,6 +342,7 @@ export function useDatabase(
     fallback.current = null;
     setDatabase(null);
     setRows([]);
+    setRowsLoaded(false);
     if (databaseIdHint === null) {
       setLoading(false);
       return;
@@ -375,16 +385,21 @@ export function useDatabase(
     if (!database) return;
     if (rowBlind) {
       setRows([]);
+      setRowsLoaded(false);
       return;
     }
     let cancelled = false;
+    const show = (next: DatabaseRow[]): void => {
+      setRows(next);
+      setRowsLoaded(true);
+    };
     void client
       .listRows(database.id)
       .then((initial) => {
-        if (!cancelled) setRows(initial);
+        if (!cancelled) show(initial);
       })
       .catch(() => undefined);
-    const unsubscribe = client.subscribeRows(database.id, (next) => setRows(next));
+    const unsubscribe = client.subscribeRows(database.id, show);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -582,20 +597,48 @@ export function useDatabase(
     [persistSchema],
   );
 
+  // The live row stream normally pushes the new list; refetch as a fallback so
+  // a new row appears immediately even if that event is missed (e.g. a stream
+  // reconnect gap, or an environment where SSE is unavailable). Apply it only
+  // if no local mutation raced it (see rowsMutationVersion), nor a later refetch.
+  // The row is there either way, so a refetch that fails is no failure.
+  const refetches = useRef(0);
+  const refetchRows = useCallback(async (): Promise<void> => {
+    if (!database) return;
+    const before = rowsMutationVersion.current;
+    const turn = (refetches.current += 1);
+    const fresh = await client.listRows(database.id).catch(() => undefined);
+    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
+  }, [client, database]);
+
   const addRow = useCallback(
     async (initial?: Record<string, unknown>): Promise<string | undefined> => {
       if (!database) return undefined;
       const page = await client.createRow(database.id, {name: null, properties: initial});
-      // The live row stream normally pushes the new list; refetch as a fallback so
-      // the row appears immediately even if that event is missed (e.g. a stream
-      // reconnect gap, or an environment where SSE is unavailable). Apply it only
-      // if no local mutation raced it (see rowsMutationVersion).
-      const before = rowsMutationVersion.current;
-      const fresh = await client.listRows(database.id);
-      setRows((prev) => (rowsMutationVersion.current === before ? fresh : prev));
+      await refetchRows();
       return page.id;
     },
-    [client, database],
+    [client, database, refetchRows],
+  );
+
+  const addNamedRow = useCallback(
+    async (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
+      if (!database) return undefined;
+      const id = await newRowNames(client, database.id).add(group, {...input, name});
+      if (id) await refetchRows();
+      return id;
+    },
+    [client, database, refetchRows],
+  );
+
+  const retryNamedRow = useCallback(
+    async (key: string): Promise<string | undefined> => {
+      if (!database) return undefined;
+      const id = await newRowNames(client, database.id).retry(key);
+      if (id) await refetchRows();
+      return id;
+    },
+    [client, database, refetchRows],
   );
 
   const submitFormRow = useCallback(
@@ -618,12 +661,10 @@ export function useDatabase(
     async (parentId: string): Promise<string | undefined> => {
       if (!database) return undefined;
       const page = await client.createRow(database.id, {name: null, parentId});
-      const before = rowsMutationVersion.current;
-      const fresh = await client.listRows(database.id);
-      setRows((prev) => (rowsMutationVersion.current === before ? fresh : prev));
+      await refetchRows();
       return page.id;
     },
-    [client, database],
+    [client, database, refetchRows],
   );
 
   const setRowParent = useCallback(
@@ -917,7 +958,7 @@ export function useDatabase(
     (rowId: string, target: 'split' | 'tab' | 'window') => {
       const row = rowsRef.current.find((r) => r.id === rowId);
       setPageHint(rowId, row?.name ?? null);
-      if (target === 'split') openInSplit(rowId);
+      if (target === 'split') openInSplit(rowId, 'row');
       else openInNew(rowId, target);
     },
     [openInNew, openInSplit, setPageHint],
@@ -1365,6 +1406,7 @@ export function useDatabase(
     hostPageId: pageId,
     loading,
     rows,
+    rowsLoaded,
     rollupRows,
     rollupProperties,
     pendingRollups,
@@ -1376,6 +1418,8 @@ export function useDatabase(
     search,
     setSearch,
     addRow,
+    addNamedRow,
+    retryNamedRow,
     submitFormRow,
     addSubItem,
     setRowParent,

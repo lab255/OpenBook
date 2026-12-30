@@ -19,7 +19,7 @@ import {cn} from '@/lib/utils';
 import {Select} from '@/components/ui/select';
 import type {UseDatabase} from './useDatabase';
 import {dotStyle, swatchColor} from './databaseColors';
-import {groupCollapsed, GroupContextMenu, groupGlyph, groupHeading, RowChips, RowContextMenu, setAllGroupsCollapsed, useRelationGroupTitles} from './databaseLayouts';
+import {foldsEmptyGroups, groupCollapsed, GroupContextMenu, groupGlyph, groupHeading, RowChips, RowContextMenu, setAllGroupsCollapsed, useRelationGroupTitles} from './databaseLayouts';
 import {ViewSetupCard} from './ViewSetupCard';
 import {getLocale} from '@/i18n';
 import {useTranslation} from '@/providers';
@@ -336,7 +336,7 @@ const TimelineCanvas: React.FC<{
   // labelled, collapsible Gantt row band; every row gets a lane within its band.
   // Empty bands fold by default (collapseEmptyGroups) but stay visible.
   const grouped = !!view.groupByPropertyId;
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   const groups = grouped
     ? groupRowsBy(db.visibleRows, view.groupByPropertyId, properties)
     : [{key: '__all__', label: t('database.board.all'), color: undefined, rows: db.visibleRows}];

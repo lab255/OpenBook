@@ -612,6 +612,7 @@ export const en = {
     agent: 'Assistant',
     history: 'Version history',
     hide: 'Hide split pane',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: 'Back to {page}'}),
     makeMain: 'Make this the main pane',
     splitView: 'Split view',
   },
@@ -1651,7 +1652,10 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; tryAgain: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+    row: '“{name}” wasn’t saved',
+    tryAgain: 'Try again',
+    discardRow: 'Discard “{name}”',
     refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',
     cell: 'Not saved. You can only view this.',
     otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
@@ -4662,7 +4666,7 @@ export const en = {
       exported: 'From exported cell',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Wrap cells'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'Wrap cells', allViews: 'All views'}),
       group: 'Group',
       fields: 'Fields',
       removeGrouping: 'Remove grouping',

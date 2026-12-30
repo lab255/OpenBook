@@ -654,6 +654,7 @@ export const de: PartialMessages = {
     graph: 'Seitengraph',
     agent: 'Assistent',
     hide: 'Geteilte Ansicht ausblenden',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: 'Zurück zu {page}'}),
     makeMain: 'Zur Hauptansicht machen',
     splitView: 'Geteilte Ansicht',
   },
@@ -1892,6 +1893,9 @@ export const de: PartialMessages = {
     noPages: 'Hier gibt es keine Seiten, die du öffnen kannst.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '„{name}“ wurde nicht gespeichert',
+    tryAgain: 'Erneut versuchen',
+    discardRow: '„{name}“ verwerfen',
     refused: 'Nicht gespeichert: Du kannst diese Seite nur ansehen. Kopiere deinen Text oder exportiere eine Kopie, um ihn zu behalten',
     cell: 'Nicht gespeichert. Du kannst das nur ansehen.',
     otherAccount: 'Nicht gespeichert: Diese Änderungen stammen von einem anderen Konto und lassen sich nur damit speichern',
@@ -3761,7 +3765,7 @@ export const de: PartialMessages = {
       noSorts: 'Noch keine Sortierungen.',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Zellen umbrechen'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'Zellen umbrechen', allViews: 'Alle Ansichten'}),
       group: 'Gruppieren',
       fields: 'Felder',
       removeGrouping: 'Gruppierung entfernen',

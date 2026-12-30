@@ -6,6 +6,7 @@ import {
   ArrowRightToLine,
   ArrowUpAZ,
   Copy,
+  CornerDownRight,
   ExternalLink,
   EyeOff,
   Filter as FilterIcon,
@@ -83,7 +84,9 @@ export const RowMenuItems: React.FC<{
   withTemplate?: boolean;
   /** Bulk ops replacing duplicate/delete when this row is inside a 2+ row selection. */
   bulk?: RowMenuBulk | null;
-}> = ({db, rowId, menu = 'context', withTemplate, bulk}) => {
+  /** Offer a sub-item, where the view shows rows inside rows. */
+  onAddSub?: () => void;
+}> = ({db, rowId, menu = 'context', withTemplate, bulk, onAddSub}) => {
   const {t} = useTranslation();
   const copyLink = useCopyPageLink();
   const C = MENU_COMPONENTS[menu];
@@ -125,6 +128,11 @@ export const RowMenuItems: React.FC<{
         <C.Item onSelect={() => void db.addRowAfter(rowId)}>
           <Plus className="mr-2 h-3.5 w-3.5" /> {t('database.rowMenu.insertBelow')}
         </C.Item>
+        {onAddSub && (
+          <C.Item onSelect={onAddSub}>
+            <CornerDownRight className="mr-2 h-3.5 w-3.5" /> {t('database.table.addChild')}
+          </C.Item>
+        )}
         <C.Item onSelect={scopedActions.duplicate}>
           <Copy className="mr-2 h-3.5 w-3.5" /> {scopedActions.duplicateLabel}
         </C.Item>

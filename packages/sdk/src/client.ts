@@ -461,7 +461,8 @@ export interface DataClient {
   /** List a database's rows (projected: properties + exported cell values). */
   listRows(databaseId: string): Promise<DatabaseRow[]>;
   /** Create a row (a new page) inside a database. Returns the row page. */
-  createRow(databaseId: string, input?: RowInput): Promise<StoredPage>;
+  /** With the same `idempotencyKey`, trying again adds no second row. */
+  createRow(databaseId: string, input?: RowInput, options?: {idempotencyKey?: string}): Promise<StoredPage>;
   /** Update a row's title and/or manual property values. */
   updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow>;
   /** Set the manual order of a database's rows (full ordered id list). */
@@ -1943,8 +1944,8 @@ export class HttpDataClient implements DataClient {
     return this.request<DatabaseRow[]>('GET', API.databaseRows(databaseId));
   }
 
-  async createRow(databaseId: string, input: RowInput = {}): Promise<StoredPage> {
-    return this.request<StoredPage>('POST', API.databaseRows(databaseId), input);
+  async createRow(databaseId: string, input: RowInput = {}, {idempotencyKey}: {idempotencyKey?: string} = {}): Promise<StoredPage> {
+    return this.request<StoredPage>('POST', API.databaseRows(databaseId), input, idempotencyKey ? {'Idempotency-Key': idempotencyKey} : undefined);
   }
 
   async updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow> {
@@ -2640,10 +2641,10 @@ export class HttpDataClient implements DataClient {
     return full;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     const res = await this.authFetch(`${this.baseUrl}${path}`, {
       method,
-      headers: body === undefined ? undefined : {'Content-Type': 'application/json'},
+      headers: body === undefined ? headers : {'Content-Type': 'application/json', ...headers},
       body: body === undefined ? undefined : JSON.stringify(body),
       // Always hit the server: the desktop WKWebView otherwise serves cached
       // GETs (e.g. a stale empty `GET /api/trash`). See the server's no-store header.

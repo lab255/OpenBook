@@ -65,7 +65,7 @@ import {SuggestHost} from '@/components/review/SuggestHost';
 import {BlockReviewMarkers} from '@/components/review/BlockReviewMarkers';
 import {useConfirm, useNavigation, usePreferences, useTheme, useTranslation} from '@/providers';
 import {downloadText, safeFilename} from '@/lib/download';
-import {DATABASE_PAGE_COLUMN} from './page-app-classes';
+import {DATABASE_PAGE_COLUMN, DATABASE_PAGE_TEXT} from './page-app-classes';
 import {cn} from '@/lib/utils';
 import {PageHeader, type PageDocumentProps, type PageTitleHandle} from './pageChrome';
 
@@ -986,7 +986,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
           )}
           <div
             ref={editorWrapRef}
-            className={cn(hasDatabase ? undefined : 'min-h-[40vh] pt-2', 'obe-editor-wrap relative')}
+            className={cn(hasDatabase ? DATABASE_PAGE_TEXT : 'min-h-[40vh] pt-2', 'obe-editor-wrap relative')}
           >
             {doc && (
               <FormOriginContext.Provider value={formOriginUrl(pageId)}>

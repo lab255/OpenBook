@@ -101,7 +101,7 @@ describe('unknown database view guard', () => {
 
     const unknownRender = render(
       <DataProvider client={{} as DataClient}>
-        <ViewBody db={{} as UseDatabase} view={unknown} columns={[]} schema={[]} />
+        <ViewBody db={{} as UseDatabase} view={unknown} columns={[]} schema={[]} folds={[new Set(), () => {}]} />
       </DataProvider>,
     );
 
@@ -127,7 +127,7 @@ describe('unknown database view guard', () => {
     const formRender = render(
       <DataProvider client={{} as DataClient}>
         <I18nProvider>
-          <ViewBody db={formDb} view={form} columns={[]} schema={[]} canEdit={false} />
+          <ViewBody db={formDb} view={form} columns={[]} schema={[]} canEdit={false} folds={[new Set(), () => {}]} />
         </I18nProvider>
       </DataProvider>,
     );

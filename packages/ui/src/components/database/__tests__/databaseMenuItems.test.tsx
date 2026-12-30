@@ -47,14 +47,14 @@ const makeDb = (): UseDatabase =>
 
 // ── RowMenuItems: bulk (multi-select) section ────────────────────────────────
 
-function renderRowMenu(db: UseDatabase, bulk?: {count: number; onDuplicate: () => void; onDelete: () => void}): void {
+function renderRowMenu(db: UseDatabase, bulk?: {count: number; onDuplicate: () => void; onDelete: () => void}, onAddSub?: () => void): void {
   render(
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <button data-testid="row">Row</button>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <RowMenuItems db={db} rowId="row-1" menu="context" bulk={bulk} />
+        <RowMenuItems db={db} rowId="row-1" menu="context" bulk={bulk} onAddSub={onAddSub} />
       </ContextMenuContent>
     </ContextMenu>,
   );
@@ -182,4 +182,14 @@ describe('ColumnMenuItems (shared column list, TBL-9)', () => {
     // "Edit property…" is a context-menu-only item (the popover IS the editor).
     expect(screen.queryByText('Edit property…')).toBeNull();
   });
+});
+
+it('offers a sub-item only where the view shows rows inside rows', () => {
+  renderRowMenu(makeDb());
+  expect(screen.queryByRole('menuitem', {name: 'Add sub-item'})).toBeNull();
+  cleanup();
+  const onAddSub = vi.fn();
+  renderRowMenu(makeDb(), undefined, onAddSub);
+  fireEvent.click(screen.getByRole('menuitem', {name: 'Add sub-item'}));
+  expect(onAddSub).toHaveBeenCalledTimes(1);
 });

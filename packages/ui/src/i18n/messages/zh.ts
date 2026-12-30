@@ -653,6 +653,7 @@ export const zh: PartialMessages = {
     graph: '页面图谱',
     agent: '助手',
     hide: '隐藏拆分视图',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: '返回{page}'}),
     makeMain: '设为主视图',
     splitView: '拆分视图',
   },
@@ -1889,6 +1890,9 @@ export const zh: PartialMessages = {
     noPages: '这里没有你可以打开的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '“{name}”未保存',
+    tryAgain: '重试',
+    discardRow: '放弃“{name}”',
     refused: '未保存：你只能查看此页面。请复制文本或导出副本以保留内容',
     cell: '未保存。你只能查看此内容。',
     otherAccount: '未保存：这些更改来自另一个账户，只能用该账户保存',
@@ -3751,7 +3755,7 @@ export const zh: PartialMessages = {
       noSorts: '还没有排序。',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: '单元格自动换行'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: '单元格自动换行', allViews: '所有视图'}),
       group: '分组',
       fields: '字段',
       removeGrouping: '移除分组',

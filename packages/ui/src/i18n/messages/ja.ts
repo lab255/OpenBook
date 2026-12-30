@@ -653,6 +653,7 @@ export const ja: PartialMessages = {
     graph: 'ページグラフ',
     agent: 'アシスタント',
     hide: '分割ビューを隠す',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: '{page}に戻る'}),
     makeMain: 'メインビューにする',
     splitView: '分割ビュー',
   },
@@ -1891,6 +1892,9 @@ export const ja: PartialMessages = {
     noPages: 'ここには、開けるページがありません。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '「{name}」は保存されませんでした',
+    tryAgain: 'もう一度試す',
+    discardRow: '「{name}」を破棄',
     refused: '未保存: このページは閲覧のみです。残すには、テキストをコピーするか、コピーをエクスポートしてください',
     cell: '保存されていません。ここは閲覧のみです。',
     otherAccount: '未保存: この変更は別のアカウントのもので、そのアカウントでのみ保存できます',
@@ -3758,7 +3762,7 @@ export const ja: PartialMessages = {
       noSorts: '並べ替えはまだありません。',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'セル内で折り返す'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'セル内で折り返す', allViews: 'すべてのビュー'}),
       group: 'グループ',
       fields: 'フィールド',
       removeGrouping: 'グループ化を解除',

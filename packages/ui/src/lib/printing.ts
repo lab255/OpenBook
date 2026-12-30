@@ -30,8 +30,10 @@ const NONE: Set<string> = /* @__PURE__ */ new Set();
 /** What is folded shut on screen. Nothing is while the page prints, and what was folded stays saved as it is. */
 export const useOpenInPrint = (folds: Set<string>): Set<string> => (usePrinting() ? NONE : folds);
 
+export type Folds = [Set<string>, Dispatch<SetStateAction<Set<string>>>];
+
 /** Folds that last for this visit. */
-export function useFolds(): [Set<string>, Dispatch<SetStateAction<Set<string>>>] {
+export function useFolds(): Folds {
   const [folds, setFolds] = useState<Set<string>>(new Set());
   return [useOpenInPrint(folds), setFolds];
 }

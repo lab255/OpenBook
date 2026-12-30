@@ -1,8 +1,10 @@
+import React from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import type {DatabaseProperty, DatabaseRow, DatabaseView} from '@book.dev/sdk';
-import {BoardView, CalendarView, GalleryView, RowChips} from '../databaseLayouts';
+import {BoardView as Board, CalendarView, FoldAllColumns, GalleryView, RowChips} from '../databaseLayouts';
+import {useFolds, type Folds} from '@/lib/printing';
 import {readPageIcon} from '@/lib/pageIcon';
 import type {UseDatabase} from '../useDatabase';
 
@@ -10,6 +12,8 @@ vi.mock('@/providers', () => ({useNavigation: () => ({setPageHint: vi.fn()})}));
 vi.mock('@/data', () => ({useData: () => ({})}));
 vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
 afterEach(cleanup);
+
+const BoardView = (props: Omit<React.ComponentProps<typeof Board>, 'folds'>): React.ReactElement => <Board {...props} folds={useFolds()} />;
 
 const properties: DatabaseProperty[] = [
   {id: 'status', name: 'Status', type: 'status', options: [{id: 'todo', label: 'Todo', color: 'blue'}]},
@@ -119,5 +123,93 @@ describe('card layout design system', () => {
     expect(tile.hasAttribute('role')).toBe(false);
     fireEvent.dragStart(tile);
     expect(tile.classList.contains('opacity-40')).toBe(true);
+  });
+});
+
+describe('an empty board', () => {
+  const options = [{id: 'todo', label: 'Todo', color: 'gray'}, {id: 'done', label: 'Done', color: 'green'}];
+  const props = [{id: 'status', name: 'Status', type: 'select', options}, {id: 'team', name: 'Team', type: 'select', options: [{id: 'a', label: 'Design'}, {id: 'b', label: 'Print'}]}] as DatabaseProperty[];
+  const saved = {id: 'v', name: 'Board', type: 'board', filters: [], sorts: [], groupByPropertyId: 'status'} as DatabaseView;
+  const card = (id: string, status?: string, team?: string): DatabaseRow => ({id, name: id, properties: {...(status ? {status} : {}), ...(team ? {team} : {})}}) as unknown as DatabaseRow;
+  const dbWith = (...rows: DatabaseRow[]): UseDatabase => ({...makeDb(rows), rows, database: {id: 'db', schema: {properties: props, views: [saved]}}, search: '', addRow: vi.fn()}) as unknown as UseDatabase;
+  const keys = (root: HTMLElement): string[] => [...root.querySelectorAll<HTMLElement>('[data-col-key]')].map((e) => e.dataset.colKey!);
+  const board = (db: UseDatabase, view = saved, canEdit?: boolean): React.ReactElement => <BoardView db={db} view={view} properties={props} cardProperties={[]} canEdit={canEdit} />;
+  afterEach(() => localStorage.clear());
+
+  it('keeps empty columns open, each with a way to add a card, also on a board saved before', () => {
+    const db = dbWith();
+    render(board(db));
+    expect(screen.queryAllByRole('button', {name: /^Expand/})).toHaveLength(0);
+    const add = screen.getAllByRole('button', {name: 'New'});
+    expect(add).toHaveLength(2);
+    fireEvent.click(add[1]);
+    expect(db.addRow).toHaveBeenCalledWith({status: 'done'});
+  });
+
+  it('offers nothing to add to people who may only read', () => {
+    render(board(dbWith(), saved, false));
+    expect(screen.getByLabelText('Collapse Todo column')).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'New'})).toBeNull();
+    expect(screen.queryByRole('button', {name: 'New group'})).toBeNull();
+  });
+
+  it('folds what the person folds, and empty columns only where the view asks for it', () => {
+    const {rerender} = render(board(dbWith(card('one', 'todo'))));
+    fireEvent.click(screen.getByLabelText('Collapse Done column'));
+    rerender(board(dbWith(card('one', 'todo'), card('two', 'done'))));
+    expect(screen.getByLabelText('Expand Done column')).toBeTruthy();
+    cleanup();
+    render(board(dbWith(card('one', 'todo')), {...saved, collapseEmptyGroups: true}));
+    expect(screen.getByLabelText('Expand Done column')).toBeTruthy();
+    expect(screen.getByLabelText('Collapse Todo column')).toBeTruthy();
+  });
+
+  it('folds and opens all columns from outside the board', () => {
+    const Both: React.FC = () => {
+      const folds: Folds = useFolds();
+      const db = dbWith();
+      return <><nav><FoldAllColumns db={db} view={saved} folds={folds} className="" /></nav><Board db={db} view={saved} properties={props} folds={folds} /></>;
+    };
+    const {container} = render(<Both />);
+    fireEvent.click(container.querySelector('nav button')!);
+    expect(screen.getAllByRole('button', {name: /^Expand (Todo|Done) column$/})).toHaveLength(2);
+    fireEvent.click(container.querySelector('nav button')!);
+    expect(screen.getAllByRole('button', {name: /^Collapse (Todo|Done) column$/})).toHaveLength(2);
+  });
+
+  it('puts No value first while it holds the only cards, and leaves it there as they are sorted', () => {
+    const {container, rerender} = render(board(dbWith()));
+    expect(keys(container)).toEqual(['todo', 'done']);
+    rerender(board(dbWith(card('one'), card('two'))));
+    expect(keys(container)).toEqual(['__none__', 'todo', 'done']);
+    rerender(board(dbWith(card('one', 'todo'), card('two'))));
+    expect(keys(container)).toEqual(['__none__', 'todo', 'done']);
+    cleanup();
+    const again = render(board(dbWith(card('one', 'todo'), card('two'))));
+    expect(keys(again.container)).toEqual(['todo', 'done', '__none__']);
+    again.rerender(board(dbWith(card('two'))));
+    expect(keys(again.container)).toEqual(['todo', 'done', '__none__']);
+  });
+
+  it('does not move No value while a search hides the other cards', () => {
+    const rows = [card('one', 'todo'), card('two')];
+    const {container} = render(board({...dbWith(...rows), search: 'two', visibleRows: [rows[1]]} as UseDatabase));
+    expect(keys(container)).toEqual(['todo', 'done', '__none__']);
+  });
+
+  it('brings over the swimlanes folded before, and opens empty ones', () => {
+    const lanes = {...saved, subGroupByPropertyId: 'team'} as DatabaseView;
+    // Before, a stored empty lane was one somebody had opened; a stored full one was folded.
+    localStorage.setItem('ob.board.lanes.v', JSON.stringify(['a', 'b']));
+    // The rows arrive after the board. Until then every lane is empty.
+    const {rerender} = render(board({...dbWith(), rowsLoaded: false}, lanes));
+    rerender(board({...dbWith(card('one', 'todo', 'a')), rowsLoaded: true}, lanes));
+    expect(screen.getByLabelText('Expand Design lane')).toBeTruthy();
+    expect(screen.getByLabelText('Collapse Print lane')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Collapse Print lane'));
+    cleanup();
+    render(board(dbWith(card('one', 'todo', 'a')), lanes));
+    expect(screen.getByLabelText('Expand Print lane')).toBeTruthy();
+    expect(screen.getByLabelText('Expand Design lane')).toBeTruthy();
   });
 });

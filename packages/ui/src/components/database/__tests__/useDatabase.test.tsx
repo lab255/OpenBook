@@ -62,6 +62,8 @@ const database = {
 } as StoredDatabase;
 
 beforeEach(() => {
+  // The view last looked at is remembered.
+  localStorage.clear();
   client.getDatabase.mockReset().mockResolvedValue(database);
   client.listRows.mockReset().mockResolvedValue([]);
   client.subscribeRows.mockReset().mockReturnValue(vi.fn());
@@ -559,6 +561,17 @@ describe('database form mutations and row blindness', () => {
 
     expect(client.listRows).not.toHaveBeenCalled();
     expect(client.subscribeRows).not.toHaveBeenCalled();
+  });
+
+  it('says that a form’s rows are not loaded, also after a table’s were', async () => {
+    client.getDatabase.mockResolvedValue({...formDatabase, schema: {...formDatabase.schema, views: [pinnedView, formView]}});
+    const {result} = await loadDatabase();
+    await waitFor(() => expect(result.current.rowsLoaded).toBe(true));
+    act(() => result.current.setActiveViewId(formView.id));
+    // A board that comes next would take every lane for an empty one.
+    expect(result.current.rowsLoaded).toBe(false);
+    act(() => result.current.setActiveViewId(pinnedView.id));
+    await waitFor(() => expect(result.current.rowsLoaded).toBe(true));
   });
 
   it('submits through createRow without refreshing the row stream', async () => {

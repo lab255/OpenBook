@@ -22,6 +22,8 @@ export interface TabState {
   index: number;
   /** The split pane's page id, or `null` when not split. */
   split: string | null;
+  /** The split pane shows a row opened from a database (see `Pane`). */
+  splitRow?: boolean;
   /** Which pane is focused (drives back/forward target and the breadcrumb). */
   focused: PaneId;
 }
@@ -35,6 +37,8 @@ export interface WindowState {
 export interface Pane {
   id: PaneId;
   pageId: string;
+  /** A row opened from a database. It covers the page where both don't fit. */
+  row?: boolean;
 }
 
 let counter = 0;
@@ -47,11 +51,12 @@ const newId = (): string => {
 
 // ── Tab-level (pure on a single TabState) ─────────────────────────────────────
 
-export const makeTab = (pageId: string, split: string | null = null): TabState => ({
+export const makeTab = (pageId: string, split: string | null = null, splitRow = false): TabState => ({
   id: newId(),
   history: [pageId],
   index: 0,
   split: split && split !== pageId ? split : null,
+  ...(splitRow && {splitRow}),
   focused: 'primary',
 });
 
@@ -60,7 +65,7 @@ const tabIsSplit = (t: TabState): boolean => t.split !== null;
 
 const tabPanes = (t: TabState): Pane[] => {
   const panes: Pane[] = [{id: 'primary', pageId: tabPrimary(t)}];
-  if (t.split !== null) panes.push({id: 'secondary', pageId: t.split});
+  if (t.split !== null) panes.push({id: 'secondary', pageId: t.split, ...(t.splitRow && {row: true})});
   return panes;
 };
 
@@ -78,7 +83,7 @@ const tabPushPrimary = (t: TabState, pageId: string): TabState => {
  *  exists while split — navigating it otherwise falls back to the primary. */
 const tabNavigateIn = (t: TabState, pane: PaneId, pageId: string): TabState => {
   if (pane === 'secondary' && tabIsSplit(t)) {
-    return t.split === pageId ? t : {...t, split: pageId};
+    return t.split === pageId ? t : {...t, split: pageId, splitRow: undefined};
   }
   return tabPushPrimary(t, pageId);
 };
@@ -90,7 +95,7 @@ const tabStep = (t: TabState, delta: -1 | 1): TabState => {
   return index >= 0 && index < t.history.length ? {...t, index} : t;
 };
 
-const tabOpenSplit = (t: TabState, pageId: string): TabState => ({...t, split: pageId, focused: 'secondary'});
+const tabOpenSplit = (t: TabState, pageId: string, row?: boolean): TabState => ({...t, split: pageId, splitRow: row || undefined, focused: 'secondary'});
 
 const tabCloseSplit = (t: TabState): TabState =>
   tabIsSplit(t) ? {...t, split: null, focused: 'primary'} : t;
@@ -118,8 +123,8 @@ const tabReconcile = (t: TabState, exists: (id: string) => boolean): TabState | 
 // ── Window-level ──────────────────────────────────────────────────────────────
 
 /** A fresh window with a single tab on `pageId`, optionally already split. */
-export const initWindow = (pageId: string, split: string | null = null): WindowState => {
-  const tab = makeTab(pageId, split);
+export const initWindow = (pageId: string, split: string | null = null, splitRow = false): WindowState => {
+  const tab = makeTab(pageId, split, splitRow);
   return {tabs: [tab], activeTabId: tab.id};
 };
 
@@ -169,7 +174,7 @@ export const navigatePane = (w: WindowState, pane: PaneId, pageId: string): Wind
   });
 export const goBack = (w: WindowState): WindowState => mapActive(w, (t) => tabStep(t, -1));
 export const goForward = (w: WindowState): WindowState => mapActive(w, (t) => tabStep(t, 1));
-export const openSplit = (w: WindowState, pageId: string): WindowState => mapActive(w, (t) => tabOpenSplit(t, pageId));
+export const openSplit = (w: WindowState, pageId: string, row?: boolean): WindowState => mapActive(w, (t) => tabOpenSplit(t, pageId, row));
 export const closeSplit = (w: WindowState): WindowState => mapActive(w, tabCloseSplit);
 export const closePane = (w: WindowState, pane: PaneId): WindowState => mapActive(w, (t) => tabClosePane(t, pane));
 export const focusPane = (w: WindowState, pane: PaneId): WindowState => mapActive(w, (t) => tabFocusPane(t, pane));

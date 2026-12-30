@@ -67,30 +67,85 @@ export const HEADER_ACTIONS_WAITING = 'invisible';
 
 /** The database toolbar gives way by its own width, because a split is narrow on a
  *  wide screen: the row count goes, then the other views' names, then Group and Fields
- *  fold into View options, then the search field and the open view's name shrink. If
- *  that isn't enough, the tools move to a line of their own, never one by one. Phones
- *  scroll the line sideways instead. */
+ *  fold into View options, then the search field shortens, then it and the open view's
+ *  name shrink to icons. From the fold on it is one line: views that don't fit scroll,
+ *  and a menu lists them all. Phones scroll the whole line sideways instead. */
 export const TOOLBAR = {
   bar: '@container/dbbar',
-  tools: 'sm:@max-3xs/dbbar:flex-wrap sm:@max-3xs/dbbar:shrink',
+  // Asks for no width of its own, so the tools never wrap to a second line.
+  views: 'sm:@max-lg/dbbar:min-w-0 sm:@max-lg/dbbar:grow sm:@max-lg/dbbar:basis-0 sm:@max-lg/dbbar:flex-nowrap sm:@max-3xs/dbbar:min-w-23',
+  // The padding keeps focus rings from being cut off.
+  strip: 'contents sm:@max-lg/dbbar:-m-1 sm:@max-lg/dbbar:flex sm:@max-lg/dbbar:min-w-0 sm:@max-lg/dbbar:items-center sm:@max-lg/dbbar:gap-0.5 sm:@max-lg/dbbar:overflow-x-auto sm:@max-lg/dbbar:p-1 sm:@max-lg/dbbar:[scrollbar-width:none]',
+  stripCut: 'sm:@max-lg/dbbar:ob-edge-fade-x sm:@max-lg/dbbar:pr-5',
+  // Scrolled: a view is cut off at the start as well.
+  stripCutBoth: 'sm:@max-lg/dbbar:[mask-image:linear-gradient(to_right,transparent,black_1.25rem,black_calc(100%-1.25rem),transparent)] sm:@max-lg/dbbar:pr-5',
+  // Narrower than its tools, as in a column of a page: they scroll in their line.
+  tools: 'sm:@max-3xs/dbbar:-m-1 sm:@max-3xs/dbbar:min-w-0 sm:@max-3xs/dbbar:max-w-max sm:@max-3xs/dbbar:shrink sm:@max-3xs/dbbar:grow sm:@max-3xs/dbbar:basis-0 sm:@max-3xs/dbbar:overflow-x-auto sm:@max-3xs/dbbar:p-1 sm:@max-3xs/dbbar:[scrollbar-width:none]',
+  newLabel: 'sm:@max-sm/dbbar:sr-only',
   count: 'whitespace-nowrap sm:@max-2xl/dbbar:hidden',
   label: 'whitespace-nowrap sm:@max-xl/dbbar:sr-only',
   activeLabel: 'whitespace-nowrap sm:@max-sm/dbbar:sr-only',
   sharedLabel: 'whitespace-nowrap sm:@max-xl/dbbar:max-w-24 sm:@max-xl/dbbar:truncate',
   // Takes no room but stays laid out: the Group chip opens its menu from here.
   fold: 'flex items-center gap-1 sm:@max-lg/dbbar:invisible sm:@max-lg/dbbar:-ml-1 sm:@max-lg/dbbar:w-0 sm:@max-lg/dbbar:overflow-hidden',
-  search: 'sm:@max-3xs/dbbar:basis-full',
-  searchInput: 'sm:@max-md/dbbar:w-14',
+  searchInput: 'sm:@max-md/dbbar:w-14 sm:@max-sm/dbbar:not-focus:placeholder-shown:w-0',
   optionsIcon: 'sm:@max-lg/dbbar:hidden',
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
 
-/** In a narrow window the side pane covers the page instead of squeezing it. The page keeps its
+/** What sits under the toolbar gives way with it: how the view is grouped, and folding
+ *  all columns of a board, are both in View options. */
+export const UNDER_TOOLBAR = {
+  bar: '@container/dbunder',
+  fold: '@max-lg/dbunder:hidden',
+};
+
+/** Columns that go on past a board's edge fade out there. Scrolled to the end, the last one is
+ *  clear of the fade. */
+export const BOARD_SCROLL = 'not-print:ob-edge-fade-x not-print:pr-5';
+
+/** A table row's tools stand at the edge of its name, which gives way while they show, so
+ *  they never cover it. Until then they wait there unseen. The cell counts as one fixed
+ *  width in the table: otherwise every column would move when they come. On touch they
+ *  always show, 36px apart. In a narrow window only "…" is left, whose menu has the others. */
+export const ROW_TOOLS = {
+  cell: 'relative not-print:[contain:inline-size] not-print:[contain-intrinsic-inline-size:12.5rem]',
+  name: 'text-ellipsis',
+  bar: 'absolute inset-y-0 right-0 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity print:hidden group-hover:static group-hover:pl-1 group-hover:opacity-100 focus-within:static focus-within:pl-1 focus-within:opacity-100 has-[[data-state=open]]:static has-[[data-state=open]]:pl-1 has-[[data-state=open]]:opacity-100 pointer-coarse:static pointer-coarse:gap-3 pointer-coarse:pl-2 pointer-coarse:opacity-100',
+  tool: 'ob-hit',
+  open: 'ob-hit max-sm:hidden',
+  add: 'pointer-coarse:hidden max-sm:hidden',
+};
+
+/** A typed name that wasn't saved, always on one line. The rest of its row starts right of the
+ *  Name column (at least 220px) and stays there when the table scrolls sideways. In a table
+ *  too narrow for that, the buttons are icons beside the name. Fingers get 36px each. */
+export const UNSAVED_NAME = {
+  table: '@container',
+  name: 'min-w-0 truncate text-sm',
+  beside: 'flex shrink-0 items-center gap-1 pointer-coarse:gap-3.5 pointer-coarse:pl-2 @min-[30rem]:hidden',
+  retryIcon: 'ob-hit text-destructive hover:text-destructive',
+  rest: 'ob-fixed-controls sticky left-[calc(220px+0.5rem)] flex w-fit items-center gap-2 whitespace-nowrap',
+  mark: 'text-xs text-destructive',
+  after: 'flex items-center gap-1 pointer-coarse:gap-3 @max-[30rem]:hidden',
+  retry: 'relative pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1',
+};
+
+/** The page's own text, above its database. While that is one line of text, it sits close
+ *  under the title, so an empty page has no gap there. The line keeps its height: focus
+ *  must not move the database. Read-only pages hide an empty line anyway. */
+export const DATABASE_PAGE_TEXT =
+  'not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mt-4 not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mb-3';
+
+/** In a narrow window the side pane covers the page instead of squeezing it, and so does a
+ *  database's row where the page would be left too narrow (`data-covers`). The page keeps its
  *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */
-export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible';
+export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible not-print:has-[+[data-covers]]:invisible';
 export const PANE_COVERS =
-  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden!';
-export const PANE_DIVIDER = 'max-md:hidden';
+  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden! data-covers:-ml-[100%] data-covers:w-full! data-covers:[border-radius:var(--ob-page-radius)]! data-covers:ring-0 data-covers:before:hidden!';
+export const PANE_DIVIDER = 'max-md:hidden in-data-covers:hidden';
+/** The way back from a row to the page it covers, by name. */
+export const PANE_BACK = {button: 'min-w-0 max-w-64 gap-0.5 pl-1 pr-2 text-sm font-normal', icon: 'h-4 w-4 shrink-0', name: 'truncate'};
 /** Long names, as in German, fit whole on the smallest phone. */
 export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
 export const PANE_TILE = 'max-sm:px-1';
