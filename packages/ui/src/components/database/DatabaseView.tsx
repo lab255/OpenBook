@@ -679,7 +679,7 @@ const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseI
     <tr key={key} data-unsaved-foot={key} className="h-[33px] border-b border-border/70 print:hidden">
       <td colSpan={colSpan} className="px-2 py-0 align-middle">
         {/* Leaving the row being typed would move this line away before the click lands on it. */}
-        <div className={UNSAVED_NAME.foot} onMouseDown={(e) => e.preventDefault()}>
+        <div className={cn(UNSAVED_NAME.foot, key === 'others' && UNSAVED_NAME.footLong)} onMouseDown={(e) => e.preventDefault()}>
           <span role="status" className={UNSAVED_NAME.footText}>{text}</span>
           {action}
         </div>
