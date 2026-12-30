@@ -124,6 +124,8 @@ export interface UseDatabase {
   loading: boolean;
   /** All rows (unfiltered), in manual order. */
   rows: DatabaseRow[];
+  /** Whether `rows` has arrived, and isn't just empty until then. */
+  rowsLoaded: boolean;
   /**
    * {@link rows} plus the rows of any OTHER database a rollup folds (a rollup
    * whose relation property targets another database). Pass THIS set when
@@ -298,6 +300,7 @@ export function useDatabase(
 
   const [database, setDatabase] = useState<StoredDatabase | null>(null);
   const [rows, setRows] = useState<DatabaseRow[]>([]);
+  const [rowsLoaded, setRowsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [activeViewId, setActiveViewIdState] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -333,6 +336,7 @@ export function useDatabase(
     fallback.current = null;
     setDatabase(null);
     setRows([]);
+    setRowsLoaded(false);
     if (databaseIdHint === null) {
       setLoading(false);
       return;
@@ -378,13 +382,17 @@ export function useDatabase(
       return;
     }
     let cancelled = false;
+    const show = (next: DatabaseRow[]): void => {
+      setRows(next);
+      setRowsLoaded(true);
+    };
     void client
       .listRows(database.id)
       .then((initial) => {
-        if (!cancelled) setRows(initial);
+        if (!cancelled) show(initial);
       })
       .catch(() => undefined);
-    const unsubscribe = client.subscribeRows(database.id, (next) => setRows(next));
+    const unsubscribe = client.subscribeRows(database.id, show);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -1365,6 +1373,7 @@ export function useDatabase(
     hostPageId: pageId,
     loading,
     rows,
+    rowsLoaded,
     rollupRows,
     rollupProperties,
     pendingRollups,

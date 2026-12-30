@@ -201,7 +201,9 @@ describe('an empty board', () => {
     const lanes = {...saved, subGroupByPropertyId: 'team'} as DatabaseView;
     // Before, a stored empty lane was one somebody had opened; a stored full one was folded.
     localStorage.setItem('ob.board.lanes.v', JSON.stringify(['a', 'b']));
-    render(board(dbWith(card('one', 'todo', 'a')), lanes));
+    // The rows arrive after the board. Until then every lane is empty.
+    const {rerender} = render(board({...dbWith(), rowsLoaded: false}, lanes));
+    rerender(board({...dbWith(card('one', 'todo', 'a')), rowsLoaded: true}, lanes));
     expect(screen.getByLabelText('Expand Design lane')).toBeTruthy();
     expect(screen.getByLabelText('Collapse Print lane')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Collapse Print lane'));

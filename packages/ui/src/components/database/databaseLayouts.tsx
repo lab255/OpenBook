@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {inputVariants} from '@/components/ui/input';
 import {Select} from '@/components/ui/select';
 import {ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, GripVertical, Palette, PanelRightOpen, Pencil, Plus, Trash2} from 'lucide-react';
@@ -821,11 +821,14 @@ export const BoardView: React.FC<{
   const lanes = swimlaned ? groupRowsBy(db.visibleRows, view.subGroupByPropertyId, properties) : [];
   // Collapsed lanes persist per view (a board with many swimlanes is unwieldy
   // until folded — remember the fold across reloads), mirroring activeViewKey.
-  const [laneFolds, setCollapsedLanes] = usePersistedSet(`ob.board.laneFolds.${view.id}`, () => {
-    // Before boards kept empty lanes open, a stored empty lane was one somebody had opened.
-    const stored = readStoredSet(`ob.board.lanes.${view.id}`);
-    if (stored && view.collapseEmptyGroups === undefined) for (const lane of lanes) if (lane.rows.length === 0) stored.delete(lane.key);
-    return stored;
+  const lanesKey = `ob.board.laneFolds.${view.id}`;
+  const [laneFolds, setCollapsedLanes] = usePersistedSet(lanesKey, () => readStoredSet(`ob.board.lanes.${view.id}`));
+  // Before boards kept empty lanes open, a stored empty lane was one somebody had opened. Which
+  // ones are empty is only known once the rows are here.
+  useEffect(() => {
+    if (!swimlaned || !db.rowsLoaded || db.search?.trim() || readStoredSet(lanesKey) || !readStoredSet(`ob.board.lanes.${view.id}`)) return;
+    const empty = new Set(view.collapseEmptyGroups === undefined ? lanes.filter((lane) => lane.rows.length === 0).map((lane) => lane.key) : []);
+    setCollapsedLanes((prev) => new Set([...prev].filter((key) => !empty.has(key))));
   });
   const collapsedLanes = useOpenInPrint(laneFolds);
 
