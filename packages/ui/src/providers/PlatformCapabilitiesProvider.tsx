@@ -273,6 +273,9 @@ export interface PlatformCapabilities {
   /** Self-update checking. Desktop only; its presence is the "updates
    *  supported" capability flag the UI keys the updates section off. */
   updates?: UpdatesPlatform;
+  /** Keep the computer from going to sleep by itself while it is plugged in, asked for again
+   *  every minute, or let it sleep again. macOS app only; its presence shows the option. */
+  keepAwake?: (on: boolean) => Promise<void>;
   /** Managed desktop sidecar state. Unset in web/remote-library shells. */
   sidecar?: SidecarPlatform;
   /**

@@ -124,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     sectionId: 'settings-sharing',
     labelKey: 'sharing.title',
     hintKey: 'sharing.description',
-    keywords: 'sharing publishing publish guests access permissions link',
+    keywords: 'sharing publishing publish guests access permissions link awake sleep',
   },
   {
     tab: 'sharing',

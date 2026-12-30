@@ -3095,6 +3095,8 @@ export const de: PartialMessages = {
   },
   forwarding: {
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {
+      awake: 'Diesen Mac am Netzteil wach halten',
+      awakeHint: 'So bleibt deine Webadresse erreichbar, auch wenn der Bildschirm aus ist. Im Batteriebetrieb oder mit geschlossenem Deckel geht dieser Mac wie gewohnt in den Ruhezustand.',
       waitsForAccount: 'Die Webadresse wartet auf {account}. Melde dich als {account} an, um sie wieder einzuschalten.',
       waitsForOwner: 'Die Webadresse ist aus. Diese Bibliothek gehört einem Konto, das {here} nicht angemeldet ist. Melde dich damit an, um die Adresse wieder einzuschalten.',
       waitsHere: {mac: 'auf diesem Mac', computer: 'auf diesem Computer'},
