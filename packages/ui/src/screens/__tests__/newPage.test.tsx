@@ -2,11 +2,13 @@ import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {getServerUrlOverride, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
+import {rowNames} from '@/components/database/rowNames';
 import {DataProvider} from '@/data';
 import {isNewPage} from '@/lib/newPage';
 import {pageLinks} from '@/lib/pageLinks';
 import {openPageIds, pageHasUnsavedEdits} from '@/lib/pageSaveStatus';
 import {personLeft} from '@/lib/person';
+import {saveBeforeLeaving} from '@/lib/saveBeforeLeaving';
 import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
 import {PaneDocument} from '../PaneDocument';
@@ -565,6 +567,32 @@ it('gives up what is in a page that can’t be made only when you say so', async
   expect(closing()).toBe('closes');
   expect(showToast).not.toHaveBeenCalled();
   expect(books.trashed).toEqual([]);
+});
+
+it('asks once when the window closes on a new page and a row’s name that aren’t saved, until neither is left', async () => {
+  await open();
+  books.fail();
+  await start();
+  name('Plan');
+  await screen.findByRole('button', {name: 'Discard'});
+  let reachable = false;
+  books.client.updateRow = async () => { if (!reachable) throw new Error('offline'); return {} as never; };
+  const names = rowNames(books.client, 'db');
+  await act(async () => { await names.rename('other', 'New', 'Other', undefined); });
+  expect(closing()).toBe('asks');
+  // The Mac app hears one answer for both, and has one question for that.
+  vi.useFakeTimers({shouldAdvanceTime: true});
+  const heard: string[] = [];
+  const leaving = saveBeforeLeaving((state) => heard.push(state));
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  vi.useRealTimers();
+  expect(await leaving).toBe('failed');
+  expect(heard).toEqual(['saving', 'failed']);
+  await answer('Discard');
+  expect(closing()).toBe('asks'); // for the name
+  reachable = true;
+  await act(async () => { await names.retry(); });
+  expect(closing()).toBe('closes');
 });
 
 it('puts the page of a new page you discard in the Trash, with what was sent to it', async () => {
