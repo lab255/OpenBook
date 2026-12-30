@@ -350,6 +350,7 @@ export const zh: PartialMessages = {
       file: '1 个文件',
       files: '{count} 个文件',
       needsAdmin: '这会向资料库添加页面，因此只有所有者和管理员能接受。',
+      needsAdminDatabase: '这会向资料库添加数据库，因此只有所有者和管理员能接受。',
       someone: '未知发送者',
       deletes: '拒绝会删除提议的内容。',
       all: '显示全部',

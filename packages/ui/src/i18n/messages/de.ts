@@ -350,6 +350,7 @@ export const de: PartialMessages = {
       file: 'eine Datei',
       files: '{count} Dateien',
       needsAdmin: 'Annehmen können das nur Eigentümer und Admins, weil eine Seite zur Bibliothek hinzukommt.',
+      needsAdminDatabase: 'Annehmen können das nur Eigentümer und Admins, weil eine Datenbank zur Bibliothek hinzukommt.',
       someone: 'Unbekannter Absender',
       deletes: 'Ablehnen löscht den vorgeschlagenen Inhalt.',
       all: 'Alles anzeigen',

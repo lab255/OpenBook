@@ -350,6 +350,7 @@ export const ja: PartialMessages = {
       file: 'ファイル1件',
       files: 'ファイル{count}件',
       needsAdmin: 'ライブラリにページが追加されるため、承認できるのはオーナーと管理者だけです。',
+      needsAdminDatabase: 'ライブラリにデータベースが追加されるため、承認できるのはオーナーと管理者だけです。',
       someone: '不明な送信者',
       deletes: '却下すると、提案された内容は削除されます。',
       all: 'すべて表示',

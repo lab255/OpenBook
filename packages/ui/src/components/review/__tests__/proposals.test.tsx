@@ -153,6 +153,10 @@ describe('a new page that waits', () => {
       expect(client.rejectProposal).toHaveBeenLastCalledWith('p1');
       cleanup();
     }
+    await show(proposal({kind: 'database', canAccept: false}));
+    expect(screen.getByText('Only the owner and admins can accept this, because it adds a database to the library.')).toBeTruthy();
+    expect(screen.getByText(/^Accepting makes this database under/)).toBeTruthy();
+    cleanup();
     await show(proposal());
     expect(screen.queryByText(/Only the owner and admins can accept this/)).toBeNull();
   });

@@ -95,7 +95,7 @@ export function ProposalCard({proposal, page, busy, onAccept, onReject, onShow, 
       {about.sharedAround && <p>{t(about.opensTo === 'members' ? (kind === 'row' ? 'review.rowSharedOpen' : 'review.sharedOpen') : kind === 'row' ? 'review.rowShared' : 'review.shared')}</p>}
       <p>{t('review.deletes')}</p>
       {!about.fits && <p className="text-destructive">{t('review.unfit')}</p>}
-      {!canAccept && <p data-proposal-needs className="text-foreground">{t('review.needsAdmin')}</p>}
+      {!canAccept && <p data-proposal-needs className="text-foreground">{t(kind === 'database' ? 'review.needsAdminDatabase' : 'review.needsAdmin')}</p>}
     </div>
   );
   const accept = (about: StoredProposal) => about.canAccept && (

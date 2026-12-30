@@ -170,6 +170,7 @@ export const en = {
     file: string;
     files: string;
     needsAdmin: string;
+    needsAdminDatabase: string;
     someone: string;
     deletes: string;
     all: string;
@@ -268,9 +269,9 @@ export const en = {
       newPage: 'New page',
       newRow: 'New row',
       newDatabase: 'New database',
-      makePage: 'Accept to make this page under “{page}”.',
-      makeRow: 'Accept to add this row to “{page}”.',
-      makeDatabase: 'Accept to make this database under “{page}”.',
+      makePage: 'Accepting makes this page under “{page}”.',
+      makeRow: 'Accepting adds this row to “{page}”.',
+      makeDatabase: 'Accepting makes this database under “{page}”.',
       members: 'Every member of this library can open it then.',
       invited: 'Only the owner, admins and people invited to it can open it then.',
       shared: 'More people can open the page it goes under, but not this one until you share it.',
@@ -294,6 +295,7 @@ export const en = {
       file: 'a file',
       files: '{count} files',
       needsAdmin: 'Only the owner and admins can accept this, because it adds a page to the library.',
+      needsAdminDatabase: 'Only the owner and admins can accept this, because it adds a database to the library.',
       someone: 'Unknown sender',
       deletes: 'Rejecting deletes the proposed content.',
       all: 'Show everything',
