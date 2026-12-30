@@ -27,8 +27,11 @@ export async function databaseRevisionRace(first: Db, second: Db) {
   expect(writes.filter((w) => w.status === 'fulfilled')).toHaveLength(1);
   const current = await remote.getPageDatabase(page.id);
   expect(current?.rev).toBe(2);
+  // Who may change it comes with the answer to opening it, not with one to a save.
+  const {access, ...stored} = current!;
+  expect(access).toEqual({edit: true});
   const conflict = {status: 409, code: 'rev-conflict', details: {
-    expectedRev: 1, currentRev: 2, current, entity: {kind: 'database', id: db.id}, retryable: false,
+    expectedRev: 1, currentRev: 2, current: stored, entity: {kind: 'database', id: db.id}, retryable: false,
     links: {self: `/api/databases/${db.id}`, versionHistory: null},
   }};
   expect(writes.find((w) => w.status === 'rejected')).toMatchObject({reason: conflict});
@@ -38,8 +41,8 @@ export async function databaseRevisionRace(first: Db, second: Db) {
   expect(publish).toHaveBeenCalledTimes(1);
   expect(await store.getDatabaseFormCapabilityHash(db.id, 'form')).toBe('published');
   expect(await remote.getDatabase(db.id)).toEqual(current);
-  expect(await remote.updateDatabase(db.id, {expectedRev: 2, schema: current!.schema})).toEqual(current);
-  expect(await remote.updateDatabase(db.id, {expectedRev: 1, schema: current!.schema})).toEqual(current);
+  expect(await remote.updateDatabase(db.id, {expectedRev: 2, schema: current!.schema})).toEqual(stored);
+  expect(await remote.updateDatabase(db.id, {expectedRev: 1, schema: current!.schema})).toEqual(stored);
   expect((await remote.updateDatabase(db.id, {name: 'Legacy'})).rev).toBe(3);
   const cleared = await remote.updateDatabase(db.id, {expectedRev: 3, name: null});
   expect(cleared).toMatchObject({name: null, rev: 4});

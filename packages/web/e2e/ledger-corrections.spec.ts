@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {test, expect, showReadOnly} from './fixtures';
 import {SERVER} from './seed';
 import {ensureLedgerPlugin} from './ledgerPlugin';
 import {closeAccount, draftCount, ensureAccount, getTransaction, pageWithBlock, postEntry, type ApiTransaction} from './ledgerApi';
@@ -313,13 +313,8 @@ test('on a read-only page the hatch is OFF and the block stops advertising it', 
     .poll(async () => JSON.stringify(await (await request.get(`${SERVER}/api/pages/${pageId}`)).json()).includes(bank), {timeout: 15_000})
     .toBe(true);
 
-  // Present the instance as guest-read-only to this context only, and reload.
-  await page.route('**/api/instance', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const real = await route.fetch();
-    const info = (await real.json()) as Record<string, unknown>;
-    await route.fulfill({json: {...info, guestAccess: 'read'}});
-  });
+  // Present the library and its pages as read-only to this context only, and reload.
+  await showReadOnly(page);
   await page.goto(`/?page=${pageId}`);
   await expect(page.locator('.obe-root')).toHaveClass(/obe-readonly/);
   // The READ side is untouched — the report still renders its rows for a reader.

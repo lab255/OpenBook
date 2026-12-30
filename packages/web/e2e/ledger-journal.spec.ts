@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {test, expect, showReadOnly} from './fixtures';
 import {SERVER} from './seed';
 import {ensureLedgerPlugin} from './ledgerPlugin';
 import {ensureAccount, pageWithBlock, runPaletteCommand, STARTER_ACCOUNT_NAMES, starterAccountNames} from './ledgerApi';
@@ -388,13 +388,8 @@ test('on a read-only page the journal form is inert with the reason stated — n
     .poll(async () => JSON.stringify(await (await request.get(`${SERVER}/api/pages/${pageId}`)).json()).includes('12.00'), {timeout: 15_000})
     .toBe(true);
 
-  // Present the instance as guest-read-only to this context only, and reload.
-  await page.route('**/api/instance', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const real = await route.fetch();
-    const info = (await real.json()) as Record<string, unknown>;
-    await route.fulfill({json: {...info, guestAccess: 'read'}});
-  });
+  // Present the library and its pages as read-only to this context only, and reload.
+  await showReadOnly(page);
   await page.goto(`/?page=${pageId}`);
   // Asserted INDEPENDENTLY of any ledger assertion: a broken intercept must
   // fail here, not stay silently green below.
