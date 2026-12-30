@@ -1567,7 +1567,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await rejectManagedPage(c.req.param('id'));
     await requireAgentDirectWrite(c, c.req.param('id'));
     const body = await c.req.json<{properties?: Record<string, unknown>}>();
+    let wasEmpty = false;
     const response = await executeDurableWrite(c, async (activeStore) => {
+      wasEmpty = await activeStore.isEmptyPage(c.req.param('id'));
       const page = await activeStore.setPageProperties(c.req.param('id'), body.properties ?? {});
       return page
         ? {status: 200, body: page}
@@ -1576,9 +1578,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (!response.replayed && response.status === 200) {
       const page = response.body as Awaited<ReturnType<typeof store.setPageProperties>> & {};
       hub.publishPage(page);
-      // The icon shows in the sidebar (it's part of PageMeta), so re-stream the
-      // page list when it changes; other properties don't affect the list.
-      if (body.properties && 'sys_icon' in body.properties) await broadcastList();
+      // The page list has the icon and says which pages are empty, so re-stream it
+      // when either changes; other properties don't affect the list.
+      if ((body.properties && 'sys_icon' in body.properties) || wasEmpty !== await store.isEmptyPage(page.id)) await broadcastList();
       if (page.databaseId) await broadcastRows(page.databaseId);
       logEdit(c, page.id, 'page.properties');
     }

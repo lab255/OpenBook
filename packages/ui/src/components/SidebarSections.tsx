@@ -136,7 +136,8 @@ const SHOWN_SUGGESTED = 4;
 
 /**
  * Pages that changed recently but aren't in your recent trail — the "you
- * might be looking for this" shelf. Empty (and hidden) in a fresh library.
+ * might be looking for this" shelf. Empty (and hidden) in a fresh library. A page
+ * with no title and nothing in it isn't suggested, unless it has subpages.
  */
 export function SuggestedNav() {
   const {pages} = useNavigation();
@@ -146,8 +147,9 @@ export function SuggestedNav() {
   const items = useMemo<PageMeta[]>(() => {
     void version;
     const skip = new Set([...readRecents().slice(0, SKIP_RECENTS), ...readFavorites()]);
+    const parents = new Set(pages.map((p) => p.parentId));
     return [...pages]
-      .filter((p) => !skip.has(p.id))
+      .filter((p) => !skip.has(p.id) && (!p.empty || parents.has(p.id)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, SHOWN_SUGGESTED);
   }, [pages, version]);

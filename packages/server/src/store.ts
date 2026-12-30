@@ -62,7 +62,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, FULLWIDTH_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageGrant, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, VERIFICATION_PROPERTY_ID} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
@@ -181,6 +181,8 @@ interface PageRow {
   hosted_database_id?: string | null;
   // Projected from `properties->>'sys_icon'` by the meta queries (PageMeta only).
   icon?: string | null;
+  // Computed by the page list ({@link IS_EMPTY_PAGE}).
+  empty?: boolean;
   // Sibling sort key; selected by full page fetches so exports carry it (LGR-15).
   position?: number | string | null;
   // Stored access posture; selected only by the v3 manifest query.
@@ -462,6 +464,7 @@ const metaFromRow = (row: PageRow): PageMeta => ({
   name: row.name,
   listed: row.listed ?? undefined,
   icon: row.icon ?? null,
+  ...(row.empty && {empty: true as const}),
   hostedDatabaseId: row.hosted_database_id ?? null,
   parentId: row.parent_id ?? null,
   deletedAt: toIsoOrNull(row.deleted_at),
@@ -572,6 +575,27 @@ const PAGE_COLUMNS =
 // predicted order can never drift from the real one (µs `created_at`, no id tie-break).
 const PAGE_LIST_ORDER = 'p.position ASC, p.created_at ASC';
 const PAGE_FROM = 'pages p LEFT JOIN databases d ON d.page_id = p.id';
+/**
+ * A page without a title and with nothing in it, or only the empty paragraphs that are left when
+ * text is deleted. An icon, a cover or any other property with a value counts as something; a
+ * cleared one doesn't, and neither does the page's width. In doubt a page is not empty. CASE keeps
+ * the list from reading the content of any page that has a title, hosts a database or is larger
+ * than an empty one can well be.
+ */
+const IS_EMPTY_PAGE = `
+  CASE WHEN COALESCE(p.name, '') !~ '\\S' AND d.id IS NULL AND pg_column_size(p.data) < 8192
+    THEN COALESCE(p.data->>'editor', 'blocks') = 'blocks'
+      AND NOT jsonb_path_exists(p.data, '$.editorjs.blocks[*]')
+      AND NOT jsonb_path_exists(p.data, '$.values[*]')
+      AND NOT jsonb_path_exists(p.data, '$.names[*]')
+      AND NOT jsonb_path_exists(p.data, '$.blockdoc.blocks[*] ? (@.type != "paragraph" || exists(@.text[*]) || exists(@.children[*]))')
+      AND jsonb_typeof(p.properties) = 'object'
+      AND NOT EXISTS (
+        SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(p.properties) = 'object' THEN p.properties END) AS property
+        WHERE property.key <> '${FULLWIDTH_PROPERTY_ID}'
+          AND property.value NOT IN ('null', '""', '[]', '{}')
+          AND NOT (property.key = '${VERIFICATION_PROPERTY_ID}' AND property.value @> '{"verified": false}'))
+    ELSE FALSE END`;
 
 /**
  * One-snapshot plan for a token move ($1 moved page, $2 destination parent,
@@ -1439,12 +1463,21 @@ export class PageStore {
   async listPages(): Promise<PageMeta[]> {
     const rows = await this.db.query<PageRow>(
       `SELECT p.id, p.rev, p.name, p.listed, p.parent_id, p.deleted_at, p.created_at, p.updated_at, d.id AS hosted_database_id,
-              (p.properties->>'sys_icon') AS icon
+              (p.properties->>'sys_icon') AS icon, ${IS_EMPTY_PAGE} AS empty
        FROM ${PAGE_FROM}
        WHERE p.database_id IS NULL AND p.deleted_at IS NULL
        ORDER BY ${PAGE_LIST_ORDER}`,
     );
     return rows.map(metaFromRow);
+  }
+
+  /** Whether {@link listPages} says that this page is empty. */
+  async isEmptyPage(id: string): Promise<boolean> {
+    const rows = await this.db.query<{empty: boolean}>(
+      `SELECT ${IS_EMPTY_PAGE} AS empty FROM ${PAGE_FROM} WHERE p.id = $1 AND p.database_id IS NULL AND p.deleted_at IS NULL`,
+      [id],
+    );
+    return rows[0]?.empty ?? false;
   }
 
   /**

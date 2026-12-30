@@ -307,6 +307,9 @@ export interface PageMeta {
    *  `page.properties` so lists (sidebar, tabs, mentions) resolve it directly,
    *  without a per-page fetch. */
   icon: string | null;
+  /** True for a page without a title, content or filled properties, so lists needn't offer it.
+   *  Absent for every other page, and from older servers. */
+  empty?: true;
   /**
    * If this page *hosts* a database (contains a collection of row pages), the
    * id of that database; otherwise `null`. Lets the sidebar mark database

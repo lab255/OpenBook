@@ -172,12 +172,13 @@ export class LocalDataClient implements DataClient {
   }
 
   async setPageProperties(id: string, properties: Record<string, unknown>): Promise<StoredPage> {
+    const wasEmpty = await this.store.isEmptyPage(id);
     const page = await this.store.setPageProperties(id, properties);
     if (!page) throw new Error('page not found');
     this.hub.publishPage(page);
-    // The icon shows in the sidebar (part of PageMeta), so re-stream the list
-    // when it changes; other properties don't affect the list.
-    if ('sys_icon' in properties) await this.broadcastList();
+    // The page list has the icon and says which pages are empty, so re-stream it
+    // when either changes; other properties don't affect the list.
+    if ('sys_icon' in properties || wasEmpty !== await this.store.isEmptyPage(id)) await this.broadcastList();
     if (page.databaseId) await this.broadcastRows(page.databaseId);
     return page;
   }
