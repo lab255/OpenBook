@@ -19,7 +19,7 @@ import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
 import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {DEFAULT_PAGE_ICON, hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
-import {recordRecent} from '@/lib/recents';
+import {readRecents, recordRecent} from '@/lib/recents';
 import {addNewPage, changeNewPage, dropNewPage, hasContent, isNewPage, isShown, newPage, whenMade, type StoreNewPage} from '@/lib/newPage';
 import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
@@ -661,6 +661,19 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         at()?.setWin((w) => w && (before && W.activeTab(w).split === id ? W.replacePage(w, id, before) : W.reconcile(w, (one) => one !== id, HOME_PAGE_ID)));
         drop();
       };
+      /** Its page in the library goes to the Trash, now or once the library can be reached again,
+       *  unless somebody opened it here since. */
+      const trash = async (): Promise<void> => {
+        await work; // what is still on its way can make it
+        if (!made || readRecents().includes(made)) return;
+        try {
+          await data().deletePage(made);
+          await at()?.reload();
+        } catch (error) {
+          if (isRefused(error)) return;
+          const stop = data().subscribeReconnect?.(() => { stop?.(); void trash(); });
+        }
+      };
       // As long as there is something in it, also after it was left.
       const protect = (event: BeforeUnloadEvent): void => {
         const now = newPage(id);
@@ -754,7 +767,8 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       };
 
       const {id} = addNewPage({
-        name: name ?? '', library, database, arrive, fail, discard: close, seen: unsay,
+        name: name ?? '', library, database, arrive, fail, seen: unsay,
+        discard: () => { close(); void trash(); },
         make: () => { work = make(); },
         leave: (put) => {
           left = true;

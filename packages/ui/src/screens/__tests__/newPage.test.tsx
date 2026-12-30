@@ -28,13 +28,17 @@ function library() {
   };
   put('old', 'Old', [{id: 'o', type: 'paragraph', text: 'old text'}]);
   put('other', 'Other', [{id: 't', type: 'paragraph', text: 'other text'}]);
-  let failures = 0, loses = 0, losesStored = 0, count = 0, readable = true;
+  let failures = 0, loses = 0, losesStored = 0, count = 0, readable = true, reachable = true;
+  const trashed: string[] = [];
+  const reconnected = new Set<() => void>();
   const methods: Partial<Record<keyof DataClient, unknown>> = {
     connectionBaseUrl: 'https://books.example',
     listPages: async () => [...pages.values()],
     getInstanceInfo: async () => ({claimed: true, youRole: 'owner', you: {name: 'Me', subject: 'me', verifiedVia: 'local'}}),
     getMyPageAccess: undefined,
     getPage: async (id: string) => { await pause('load'); if (!readable) throw new Error('offline'); return pages.get(id) ?? null; },
+    deletePage: async (id: string) => { if (!reachable) throw new Error('offline'); trashed.push(id); return pages.delete(id); },
+    subscribeReconnect: (back: () => void) => { reconnected.add(back); return () => { reconnected.delete(back); }; },
     renamePage: async (id: string, name: string | null) => Object.assign(pages.get(id)!, {name}),
     savePage: async (input: PageInput & {expectedRev?: number}) => {
       if (input.id) {
@@ -59,7 +63,8 @@ function library() {
     has: (all, key) => key in all,
   }) as unknown as DataClient;
   return {
-    client, pages, put,
+    client, pages, put, trashed,
+    reach: async (can: boolean) => { reachable = can; if (can) await act(async () => { for (const back of [...reconnected]) back(); }); },
     hold: (what: string) => held.add(what),
     go: async (what: string) => {
       held.delete(what);
@@ -141,8 +146,7 @@ it('is there at once, and hands title, text and cursor to the page when that has
   expect(books.text('old')).toEqual(['old text']);
 });
 
-/** What closing the window does now. */
-/** The browser asks by its own event, the Mac app when a page here still has something unsaved (`saveBeforeLeaving`). */
+/** What closing the window does now: the browser asks by its own event, the Mac app when a page here still has something unsaved (`saveBeforeLeaving`). */
 const closing = () => {
   const [browser, app] = [!window.dispatchEvent(new Event('beforeunload', {cancelable: true})), openPageIds().some(pageHasUnsavedEdits)]
     .map((asks) => asks ? 'asks' : 'closes');
@@ -544,22 +548,50 @@ it('comes back with its library when another one is open by the time it fails', 
   await waitFor(() => expect(closing()).toBe('closes'));
 });
 
+const answer = async (button: string) => {
+  fireEvent.click(await screen.findByRole('button', {name: 'Discard'}));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', {name: button}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+};
+
 it('gives up what is in a page that can’t be made only when you say so', async () => {
   await open();
   books.fail();
   await start();
   name('Plan');
-  const answer = async (button: string) => {
-    fireEvent.click(await screen.findByRole('button', {name: 'Discard'}));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', {name: button}));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  };
   await answer('Cancel');
   expect(title().value).toBe('Plan');
   await answer('Discard');
   await waitFor(() => expect(nav.currentPageId).toBe('old'));
   expect(closing()).toBe('closes');
   expect(showToast).not.toHaveBeenCalled();
+  expect(books.trashed).toEqual([]);
+});
+
+it.each(['at once', 'when the library is back', 'not if you opened it since'])('puts the page of a new page you discard in the Trash: %s', async (when) => {
+  await open();
+  books.read(false);
+  await start();
+  name('Plan');
+  await waitFor(() => expect(books.made()).toEqual(['p1']));
+  if (when !== 'at once') await books.reach(false);
+  await answer('Discard');
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+  if (when !== 'at once') {
+    await settle();
+    expect(nav.pages.map(({id}) => id)).toContain('p1');
+    books.read(true);
+    if (when !== 'when the library is back') await act(async () => nav.selectPage('p1'));
+    await books.reach(true);
+    await books.reach(true); // and only once
+  }
+  if (when === 'not if you opened it since') {
+    await settle();
+    expect(books.trashed).toEqual([]);
+    return;
+  }
+  await waitFor(() => expect(nav.pages.map(({id}) => id)).not.toContain('p1'));
+  expect(books.trashed).toEqual(['p1']);
 });
 
 it('is in the lists under the title that was typed', async () => {
