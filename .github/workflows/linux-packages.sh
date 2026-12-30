@@ -13,20 +13,27 @@
 #
 # Only downloads are cut short and repeated: stopping an installation halfway would leave broken
 # packages. There is no cache of packages: apt checks only the size of those it already has.
+#
+# LIMITS="60 90 90 270" are the seconds for lists and packages: in the first try, then in later ones.
 set -euo pipefail
 
 net="-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Languages=none"
-# Closed drivers. Nothing here needs them, and they are more than half of all lists.
-sudo sed -i -E 's/ main restricted( |$)/ main\1/' /etc/apt/sources.list
+# Ubuntu 22.04 has the first file, 24.04 the second.
+sources=()
+for file in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+  if [ -f "$file" ]; then sources+=("$file"); fi
+done
+# Closed drivers. Nothing here needs them, and they are a third to half of all lists.
+sudo sed -i -E '/^(deb|Components:) /s/ restricted( |$)/\1/' "${sources[@]}"
 
-lists=60 packages=90
+read -r lists packages later_lists later_packages <<< "${LIMITS:-60 90 90 270}"
 for try in 1 2 3; do
   if [ "$try" = 2 ]; then
-    lists=90 packages=270
+    lists=$later_lists packages=$later_packages
     printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' |
       sudo tee /etc/apt/apt-mirrors.txt > /dev/null
     # That is where the runner's sources point to. In case they name a server themselves:
-    sudo sed -i -E 's#http://[a-z0-9.-]*archive\.ubuntu\.com/#https://archive.ubuntu.com/#' /etc/apt/sources.list
+    sudo sed -i -E 's#http://[a-z0-9.-]*archive\.ubuntu\.com/#https://archive.ubuntu.com/#' "${sources[@]}"
   fi
   if sudo timeout -k 10 "$lists" apt-get $net update &&
     sudo timeout -k 10 "$packages" apt-get $net install -y --download-only "$@"; then
