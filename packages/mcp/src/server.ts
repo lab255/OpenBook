@@ -713,6 +713,10 @@ const MCP_SUGGESTION_KIND: Record<McpWriteKind, SuggestionKind> = {
  */
 const MCP_AUTHOR_NAME = 'MCP client';
 
+/** Marks a tool that only reads. An app may then use it without asking first, so a
+ *  tool that writes anything, a suggestion included, must not carry it. */
+const READS = {readOnlyHint: true} as const;
+
 /**
  * The read accessor the per-write agent-edits resolution needs beyond the base
  * {@link DataClient}. An MCP server always runs against an `HttpDataClient`, which
@@ -882,6 +886,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_pages',
     {
+      annotations: READS,
       title: 'List pages',
       description: 'List library pages (id and title), most recently updated first, with the page each one is under. "database" marks a page that hosts one: pass its id as databasePageId.',
       inputSchema: {},
@@ -902,6 +907,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'read_page',
     {
+      annotations: READS,
       title: 'Read a page',
       description: `Read the text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; when there is more, the last line says how much, and which offset and revision to continue with.`,
       inputSchema: {
@@ -933,9 +939,10 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'search_notes',
     {
+      annotations: READS,
       title: 'Search notes',
       description:
-        'Search every note/page in the library; returns ranked matches with snippets. Works without an AI model (keyword ranking) and upgrades to semantic ranking when the server has one.',
+        'Search every note/page in the library; returns ranked matches with snippets. Works without an AI model (keyword ranking) and upgrades to semantic ranking when the server has one. What it returns goes to the AI provider of the connected app.',
       inputSchema: {
         query: z.string().describe('What to look for.'),
         limit: z.number().int().min(1).max(25).optional().describe('Max results (default 8).'),
@@ -1018,6 +1025,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   });
 
   server.registerTool('get_page_properties', {
+    annotations: READS,
     title: 'Get page properties', description: 'Return a page’s stored metadata properties.',
     inputSchema: {pageId: z.string().min(1)},
   }, async ({pageId}) => {
@@ -1244,6 +1252,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_database_rows',
     {
+      annotations: READS,
       title: 'List database rows',
       description: 'List the rows of the database hosted on a page (each row’s id, title, and properties).',
       inputSchema: {pageId: z.string().describe('The id of the page that hosts the database.')},
@@ -1289,6 +1298,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'inspect_page_structure',
     {
+      annotations: READS,
       title: 'Inspect page structure',
       description: 'Show a page\'s BLOCK TREE: block ids, types, and the start of each block\'s text and props (a cut value ends in …; read_page has the whole text). Use before editing blocks or kit values.',
       inputSchema: {pageId: z.string().describe('The page id.')},
@@ -1304,6 +1314,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_block_types',
     {
+      annotations: READS,
       title: 'List block types',
       description:
         'List every block type append_blocks / create_artifact_page / update_block_props accept — core blocks, the interactive kit, and installed plugin blocks — with each type\'s nature (container/text/void), where child-only types must sit, declared props, and whether it publishes a reactive kit value.',
@@ -1325,6 +1336,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_kit_values',
     {
+      annotations: READS,
       title: 'Get kit values',
       description: 'Read the named reactive input values (the inputScope) a page\'s artifact-kit blocks publish.',
       inputSchema: {pageId: z.string().describe('The page id.')},
@@ -1342,6 +1354,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_db_views',
     {
+      annotations: READS,
       title: 'List database views',
       description: 'List the views of the database hosted on a page (id, name, type, group-by property).',
       inputSchema: {pageId: z.string().describe('The page hosting the database.')},
@@ -1362,6 +1375,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_db_row',
     {
+      annotations: READS,
       title: 'Get a database row',
       description: 'Read one database row by id: its title, manual property values, and exported reactive cell values.',
       inputSchema: {
@@ -1386,6 +1400,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_forms',
     {
+      annotations: READS,
       title: 'List forms',
       description:
         'Scan every page this caller can read and list its form blocks: page/form ids, page title, optional label/database binding, enabled state, and field count. Form submission keys are never returned.',
@@ -1432,6 +1447,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_form_schema',
     {
+      annotations: READS,
       title: 'Get a form schema',
       description:
         'Read one form\'s ordered field schema and its enabled/database binding. The submissionKey write capability is recursively redacted and is never returned.',
@@ -1544,6 +1560,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_form_submissions',
     {
+      annotations: READS,
       title: 'List form submissions',
       description:
         'List rows from the form\'s bound database that carry this form\'s sys_form_submission marker. The host page is read first, so the caller\'s ordinary page-read scope governs access. Pagination uses the last returned row id as the next cursor.',
@@ -2062,6 +2079,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   };
 
   server.registerTool('describe_database', {
+    annotations: READS,
     title: 'Describe a database',
     description: 'Return database identity, property schema, first 40 row identities, and total row count.',
     inputSchema: {pageId: z.string().describe('The page hosting the database.')},
@@ -2392,6 +2410,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'inspect_table',
     {
+      annotations: READS,
       title: 'Inspect a table',
       description:
         'Show a block table in RENDER order: its size, whether it has a header row, its column ids, and every row/cell id with the start of its text (a cut value ends in …; read_page has the whole text). Call this BEFORE any table_* tool — the row, column and cell ids it prints are what those tools address, and the indices it prints are the RENDER-order coordinates they take (a stored table\'s array order is NOT its render order once it has been reordered). ' +
