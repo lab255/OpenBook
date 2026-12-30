@@ -1814,6 +1814,9 @@ export const zh: PartialMessages = {
     outText: '请重新登录以打开你的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '“{name}”未保存',
+    tryAgain: '重试',
+    discardRow: '放弃“{name}”',
     refused: '未保存：你只能查看此页面。请复制文本或导出副本以保留内容',
     cell: '未保存。你只能查看此内容。',
     otherAccount: '未保存：这些更改来自另一个账户，只能用该账户保存',

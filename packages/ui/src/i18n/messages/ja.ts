@@ -1816,6 +1816,9 @@ export const ja: PartialMessages = {
     outText: 'ページを開くには、もう一度サインインしてください。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '「{name}」は保存されませんでした',
+    tryAgain: 'もう一度試す',
+    discardRow: '「{name}」を破棄',
     refused: '未保存: このページは閲覧のみです。残すには、テキストをコピーするか、コピーをエクスポートしてください',
     cell: '保存されていません。ここは閲覧のみです。',
     otherAccount: '未保存: この変更は別のアカウントのもので、そのアカウントでのみ保存できます',

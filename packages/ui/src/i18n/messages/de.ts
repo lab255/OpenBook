@@ -1817,6 +1817,9 @@ export const de: PartialMessages = {
     outText: 'Melde dich wieder an, um deine Seite zu öffnen.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
+    row: '„{name}“ wurde nicht gespeichert',
+    tryAgain: 'Erneut versuchen',
+    discardRow: '„{name}“ verwerfen',
     refused: 'Nicht gespeichert: Du kannst diese Seite nur ansehen. Kopiere deinen Text oder exportiere eine Kopie, um ihn zu behalten',
     cell: 'Nicht gespeichert. Du kannst das nur ansehen.',
     otherAccount: 'Nicht gespeichert: Diese Änderungen stammen von einem anderen Konto und lassen sich nur damit speichern',

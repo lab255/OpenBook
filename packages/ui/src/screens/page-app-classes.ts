@@ -117,6 +117,16 @@ export const ROW_TOOLS = {
   add: 'pointer-coarse:hidden max-sm:hidden',
 };
 
+/** A typed name that wasn't saved. It stays in sight however wide the table is, and where its
+ *  buttons don't fit beside it, they take a second line. */
+export const UNSAVED_NAME = {
+  table: '@container',
+  row: 'sticky left-2 flex w-fit max-w-[calc(100cqw-1.25rem)] flex-wrap items-center gap-x-2 text-sm',
+  label: 'flex min-w-0 max-w-full items-center gap-2',
+  name: 'min-w-0 max-w-40 truncate',
+  mark: 'shrink-0 text-xs text-destructive',
+};
+
 /** The page's own text, above its database. While that is one line of text, it sits close
  *  under the title, so an empty page has no gap there. The line keeps its height: focus
  *  must not move the database. Read-only pages hide an empty line anyway. */

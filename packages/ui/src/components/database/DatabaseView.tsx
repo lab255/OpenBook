@@ -1,5 +1,5 @@
 import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
 import {
   buildRowTree,
@@ -64,7 +64,7 @@ import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
 import {isComposing} from '@/lib/composing';
 import {useFolds, usePrinting, type Folds} from '@/lib/printing';
-import {ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
+import {ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR, UNSAVED_NAME} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
@@ -74,6 +74,7 @@ import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, rowsToCsv} from './databaseCells';
 import {RowValueCell} from './RowValueCell';
 import {UnsavedMark, useUnsavedCell} from './unsavedCells';
+import {newRowNames, useUnsavedNames, type NewRowName} from './newRowNames';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
 import {
@@ -525,84 +526,138 @@ function focusRow(rowId: string, find: (rowId: string) => HTMLElement | null | u
   if (attempt < 10) setTimeout(() => focusRow(rowId, find, attempt + 1), 50);
 }
 
+/** Whether a row still has nothing but what it was made with. */
+function isUntouched(rows: DatabaseRow[], id: string, schema: DatabaseProperty[], initial: Record<string, unknown> = {}): boolean {
+  const row = rows.find((r) => r.id === id);
+  if (!row || row.name?.trim() || rows.some((r) => r.parentId === id)) return false;
+  const numbers = new Set(schema.filter((p) => p.type === 'unique_id').map((p) => p.id));
+  return Object.entries(row.properties).every(([key, value]) =>
+    numbers.has(key) || value == null || value === '' || value === false || (Array.isArray(value) && value.length === 0) || JSON.stringify(value) === JSON.stringify(initial[key]));
+}
+
 const newRowButton = (from: Element): HTMLElement | null | undefined => from.closest('tbody')?.querySelector<HTMLElement>('[data-new-row]');
 
+/** Typed names that weren't saved, with what to do about them. */
+const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; colSpan: number}> = ({db, names, colSpan}) => {
+  const client = useData();
+  return names.map(({key, name}) => (
+    <tr key={key} data-unsaved-name className="h-[33px] border-b border-border/70 print:hidden">
+      <td colSpan={colSpan} className="px-2 py-0 align-middle">
+        <div role="alert" className={UNSAVED_NAME.row}>
+          <div className={UNSAVED_NAME.label}>
+            <PageIcon value={null} className="shrink-0 text-sm leading-none" />
+            <span title={name} className={UNSAVED_NAME.name}>{name}</span>
+            <span className={UNSAVED_NAME.mark}>{t('networkView.mark')}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="xs" onClick={() => void db.retryNamedRow(key).then((id) => id && focusRow(id))}>{t('unsaved.tryAgain')}</Button>
+            <IconButton
+              size="sm"
+              aria-label={t('unsaved.discardRow', {name})}
+              title={t('unsaved.discardRow', {name})}
+              onClick={(e) => {
+                e.currentTarget.closest('table')?.querySelector<HTMLElement>('[data-new-row]')?.focus();
+                newRowNames(client, db.database!.id).discard(key);
+              }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
+        </div>
+      </td>
+    </tr>
+  ));
+};
+
+/** The next row while it is only a name on this screen. However it goes away, it hands on what
+ *  was typed: React reports no blur for a field that is removed. */
+const DraftRow: React.FC<{
+  colSpan: number;
+  inset: React.ReactNode;
+  field: React.RefObject<HTMLInputElement | null>;
+  take: (input: HTMLInputElement) => Promise<string | undefined> | undefined;
+  onEnd: () => void;
+}> = ({colSpan, inset, field, take, onEnd}) => {
+  const latest = useRef(take);
+  latest.current = take;
+  useLayoutEffect(() => {
+    const input = field.current;
+    return () => { if (input) void latest.current(input); };
+  }, [field]);
+  return (
+    <tr className="group h-[33px] border-b border-border/70 print:hidden">
+      <td className="sticky left-0 z-sticky border-r border-border bg-background px-2 py-0 align-middle">
+        <div className={cn('flex items-center gap-1.5', ROW_TOOLS.cell)}>
+          <span className="w-3.5 shrink-0" />
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {inset}
+            <PageIcon value={null} className="shrink-0 text-sm leading-none" />
+            <input
+              ref={field}
+              autoFocus
+              enterKeyHint="next"
+              placeholder={t('common.untitled')}
+              aria-label={t('database.empty.addRow')}
+              className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
+              onBlur={(e) => {
+                // Switching to another window leaves the cursor here.
+                if (document.activeElement === e.target) return;
+                void take(e.target);
+                onEnd();
+              }}
+              onKeyDown={(e) => {
+                if (isComposing(e.nativeEvent)) return;
+                const input = e.currentTarget;
+                const named = !!input.value.trim();
+                if (e.key === 'Escape' || (e.key === 'Enter' && !named)) {
+                  e.preventDefault();
+                  newRowButton(input)?.focus();
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void take(input);
+                } else if (e.key === 'Tab' && !e.shiftKey && named) {
+                  e.preventDefault();
+                  void take(input)?.then((id) => id && focusRow(id, cellAfterTitle));
+                  input.blur();
+                }
+              }}
+            />
+          </div>
+        </div>
+      </td>
+      <td colSpan={colSpan - 1} className="border-l border-border/70" />
+    </tr>
+  );
+};
+
 /**
- * "New row", and above it the next row while it is only a name on this screen (`drafting`):
- * typing never waits for the library, and an empty one is never saved. Enter adds it and
- * starts another. Leaving it adds it too.
+ * "New row", and above it the next row (`drafting`): typing never waits for the library, and an
+ * empty one is never saved. Enter adds it and starts another. Leaving it adds it too.
  */
 const NewRows: React.FC<{
+  db: UseDatabase;
   colSpan: number;
   label?: string;
   /** Room for what a row has before its icon, so the draft's name lines up. */
   inset: React.ReactNode;
   drafting: boolean;
   onDraftEnd: () => void;
-  add: (name?: string) => Promise<string | undefined>;
+  unsaved: NewRowName[];
+  add: () => Promise<string | undefined>;
+  addNamed: (name: string) => Promise<string | undefined>;
   /** A row without a name yet, from the button. */
   onAdded: (rowId: string) => void;
-}> = ({colSpan, label, inset, drafting, onDraftEnd, add, onAdded}) => {
+}> = ({db, colSpan, label, inset, drafting, onDraftEnd, unsaved, add, addNamed, onAdded}) => {
   const draft = useRef<HTMLInputElement>(null);
-  const last = useRef<Promise<unknown>>(Promise.resolve());
   const take = (input: HTMLInputElement): Promise<string | undefined> | undefined => {
     const name = input.value;
     input.value = '';
-    if (!name.trim()) return undefined;
-    // One after the other, so the rows keep the order they were typed in.
-    const added = last.current.then(() => add(name)).catch((error: unknown) => {
-      if (input.isConnected && !input.value) input.value = name;
-      throw error;
-    });
-    last.current = added.catch(() => undefined);
-    return added;
+    return name.trim() ? addNamed(name) : undefined;
   };
   return (
     <>
-      {drafting && (
-        <tr className="group h-[33px] border-b border-border/70 print:hidden">
-          <td className="sticky left-0 z-sticky border-r border-border bg-background px-2 py-0 align-middle">
-            <div className={cn('flex items-center gap-1.5', ROW_TOOLS.cell)}>
-              <span className="w-3.5 shrink-0" />
-              <div className="flex min-w-0 flex-1 items-center gap-1">
-                {inset}
-                <PageIcon value={null} className="shrink-0 text-sm leading-none" />
-                <input
-                  ref={draft}
-                  autoFocus
-                  enterKeyHint="next"
-                  placeholder={t('common.untitled')}
-                  aria-label={t('database.empty.addRow')}
-                  className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
-                  onBlur={(e) => {
-                    // Switching to another window leaves the cursor here.
-                    if (document.activeElement === e.target) return;
-                    void take(e.target);
-                    onDraftEnd();
-                  }}
-                  onKeyDown={(e) => {
-                    if (isComposing(e.nativeEvent)) return;
-                    const input = e.currentTarget;
-                    const named = !!input.value.trim();
-                    if (e.key === 'Escape' || (e.key === 'Enter' && !named)) {
-                      e.preventDefault();
-                      newRowButton(input)?.focus();
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void take(input);
-                    } else if (e.key === 'Tab' && !e.shiftKey && named) {
-                      e.preventDefault();
-                      void take(input)?.then((id) => id && focusRow(id, cellAfterTitle));
-                      input.blur();
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          </td>
-          <td colSpan={colSpan - 1} className="border-l border-border/70" />
-        </tr>
-      )}
+      <UnsavedNames db={db} names={unsaved} colSpan={colSpan} />
+      {drafting && <DraftRow colSpan={colSpan} inset={inset} field={draft} take={take} onEnd={onDraftEnd} />}
       <tr className="print:hidden">
         <td colSpan={colSpan} className="p-0">
           <button
@@ -667,7 +722,8 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // The group whose next row is being named, and the row "New row" has just made.
   const [draftIn, setDraftIn] = useState<string | null>(null);
-  const newRow = useRef<{id: string; group: string} | null>(null);
+  const newRow = useRef<{id: string; group: string; initial?: Record<string, unknown>} | null>(null);
+  const unsavedNames = useUnsavedNames(db.database!.id);
   const entry: RowEntry = {
     left: (id, input) => {
       if (newRow.current?.id === id && document.activeElement !== input) newRow.current = null;
@@ -686,17 +742,21 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
         setDraftIn(started.group);
       } else {
         newRowButton(input)?.focus();
-        void db.deleteRow(id);
+        // Somebody else can have put something in it meanwhile.
+        if (isUntouched(db.rows, id, schema, started.initial)) void db.deleteRow(id);
       }
     },
   };
-  const newRows = (group: string, add: (name?: string) => Promise<string | undefined>) => ({
+  const newRows = (group: string, {properties, parentId}: {properties?: Record<string, unknown>; parentId?: string} = {}) => ({
+    db,
     colSpan,
-    add,
+    unsaved: unsavedNames.filter((n) => n.group === group),
+    add: () => (parentId ? db.addSubItem(parentId) : db.addRow(properties)),
+    addNamed: (name: string) => db.addNamedRow(group, name, {properties, parentId}),
     drafting: draftIn === group,
     onDraftEnd: () => setDraftIn((now) => (now === group ? null : now)),
     onAdded: (id: string) => {
-      newRow.current = {id, group};
+      newRow.current = {id, group, initial: properties};
       focusRow(id);
     },
     inset: <>
@@ -822,6 +882,9 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
 
   const collapseEmpty = foldsEmptyGroups(view);
   const groups = groupProp || groupByParent ? groupRowsBy(db.visibleRows, view.groupByPropertyId, schema) : null;
+  // In a folded group, one that is gone, or once this can only be read, they stand at the end.
+  const openGroups = new Set(viewOnly ? [] : groups ? groups.filter((g) => !groupCollapsed(g, collapsed, collapseEmpty)).map((g) => g.key) : ['']);
+  const namesElsewhere = unsavedNames.filter((n) => !openGroups.has(n.group));
   const allCollapsed = !!groups && groups.length > 0 && groups.every((g) => groupCollapsed(g, collapsed, collapseEmpty));
   // Flat (ungrouped) view arranges rows into a sub-item tree.
   const treeRows = flattenRowTree(buildRowTree(db.visibleRows), collapsedRows);
@@ -836,7 +899,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   });
 
   return (
-    <div>
+    <div className={unsavedNames.length ? UNSAVED_NAME.table : undefined}>
       {selected.size > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm print:hidden">
           <span className="font-medium">{t('database.table.selected', {count: selected.size})}</span>
@@ -1001,8 +1064,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     ? {[groupProp.id]: [group.key]}
                     : undefined;
               // In a parent-grouped table, "New" inside a group creates a sub-item.
-              const addInGroup = (name?: string): Promise<string | undefined> =>
-                groupByParent && group.key !== '__none__' ? db.addSubItem(group.key, name) : db.addRow(initial, name);
+              const input = groupByParent && group.key !== '__none__' ? {parentId: group.key} : {properties: initial};
               return (
                 <tbody key={group.key} className="border-b border-border">
                   <tr className="bg-muted/20">
@@ -1034,7 +1096,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} entry={entry} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
                   {!isCollapsed && !viewOnly && (
-                    <NewRows label={t('database.board.add')} {...newRows(group.key, addInGroup)} />
+                    <NewRows label={t('database.board.add')} {...newRows(group.key, input)} />
                   )}
                   {!isCollapsed && hasSummaries && (
                     <GroupSummaryRow db={db} tracks={tracks} rows={group.rows} summaryOf={summaryOf} />
@@ -1051,9 +1113,11 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
-              {!viewOnly && <NewRows {...newRows('', (name) => db.addRow(undefined, name))} />}
+              {!viewOnly && <NewRows {...newRows('')} />}
             </tbody>
           )}
+
+          {namesElsewhere.length > 0 && <tbody><UnsavedNames db={db} names={namesElsewhere} colSpan={colSpan} /></tbody>}
 
           {db.visibleRows.length > 0 && (hasSummaries || !viewOnly) && <tfoot inert={viewOnly} className={hasSummaries ? undefined : 'print:hidden'}>
             <tr className="border-t border-border text-xs">

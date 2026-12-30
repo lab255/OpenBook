@@ -41,6 +41,7 @@ import {saveDatabaseSchema, subscribeSchema, UnverifiedSchemaSaveError, type Col
 import {placeColumn as placeColumnIn, type ColumnTarget} from './columnGroups';
 import {parseCsv} from './databaseCells';
 import {dropUnsavedCell, keepUnsavedCell, SentChanges} from './unsavedCells';
+import {newRowNames} from './newRowNames';
 import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 
@@ -161,12 +162,17 @@ export interface UseDatabase {
 
   // Row mutations
   /** Create a row, optionally pre-setting property values. Returns the new id. */
-  addRow: (initial?: Record<string, unknown>, name?: string) => Promise<string | undefined>;
+  addRow: (initial?: Record<string, unknown>) => Promise<string | undefined>;
+  /** Create a row whose name was typed in `group`. If that fails, the name is kept and shown
+   *  as not saved, and there is no id. */
+  addNamedRow: (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}) => Promise<string | undefined>;
+  /** Try such a name again. */
+  retryNamedRow: (key: string) => Promise<string | undefined>;
   /** Create one row from an in-app form without loading or refreshing the row
    *  stream. The table view will load it when the user switches back. */
   submitFormRow: (initial: Record<string, unknown>, name?: string) => Promise<string | undefined>;
   /** Create a sub-item nested under `parentId`. Returns the new row id. */
-  addSubItem: (parentId: string, name?: string) => Promise<string | undefined>;
+  addSubItem: (parentId: string) => Promise<string | undefined>;
   /** Re-parent a row (`null` = top level). Reverts if the server refuses (e.g. a cycle). */
   setRowParent: (rowId: string, parentId: string | null) => Promise<void>;
   renameRow: (rowId: string, name: string) => Promise<void>;
@@ -590,20 +596,48 @@ export function useDatabase(
     [persistSchema],
   );
 
+  // The live row stream normally pushes the new list; refetch as a fallback so
+  // a new row appears immediately even if that event is missed (e.g. a stream
+  // reconnect gap, or an environment where SSE is unavailable). Apply it only
+  // if no local mutation raced it (see rowsMutationVersion), nor a later refetch.
+  // The row is there either way, so a refetch that fails is no failure.
+  const refetches = useRef(0);
+  const refetchRows = useCallback(async (): Promise<void> => {
+    if (!database) return;
+    const before = rowsMutationVersion.current;
+    const turn = (refetches.current += 1);
+    const fresh = await client.listRows(database.id).catch(() => undefined);
+    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
+  }, [client, database]);
+
   const addRow = useCallback(
-    async (initial?: Record<string, unknown>, name?: string): Promise<string | undefined> => {
+    async (initial?: Record<string, unknown>): Promise<string | undefined> => {
       if (!database) return undefined;
-      const page = await client.createRow(database.id, {name: name ?? null, properties: initial});
-      // The live row stream normally pushes the new list; refetch as a fallback so
-      // the row appears immediately even if that event is missed (e.g. a stream
-      // reconnect gap, or an environment where SSE is unavailable). Apply it only
-      // if no local mutation raced it (see rowsMutationVersion).
-      const before = rowsMutationVersion.current;
-      const fresh = await client.listRows(database.id);
-      setRows((prev) => (rowsMutationVersion.current === before ? fresh : prev));
+      const page = await client.createRow(database.id, {name: null, properties: initial});
+      await refetchRows();
       return page.id;
     },
-    [client, database],
+    [client, database, refetchRows],
+  );
+
+  const addNamedRow = useCallback(
+    async (group: string, name: string, input: {properties?: Record<string, unknown>; parentId?: string}): Promise<string | undefined> => {
+      if (!database) return undefined;
+      const id = await newRowNames(client, database.id).add(group, {...input, name});
+      if (id) await refetchRows();
+      return id;
+    },
+    [client, database, refetchRows],
+  );
+
+  const retryNamedRow = useCallback(
+    async (key: string): Promise<string | undefined> => {
+      if (!database) return undefined;
+      const id = await newRowNames(client, database.id).retry(key);
+      if (id) await refetchRows();
+      return id;
+    },
+    [client, database, refetchRows],
   );
 
   const submitFormRow = useCallback(
@@ -623,15 +657,13 @@ export function useDatabase(
   );
 
   const addSubItem = useCallback(
-    async (parentId: string, name?: string): Promise<string | undefined> => {
+    async (parentId: string): Promise<string | undefined> => {
       if (!database) return undefined;
-      const page = await client.createRow(database.id, {name: name ?? null, parentId});
-      const before = rowsMutationVersion.current;
-      const fresh = await client.listRows(database.id);
-      setRows((prev) => (rowsMutationVersion.current === before ? fresh : prev));
+      const page = await client.createRow(database.id, {name: null, parentId});
+      await refetchRows();
       return page.id;
     },
-    [client, database],
+    [client, database, refetchRows],
   );
 
   const setRowParent = useCallback(
@@ -1385,6 +1417,8 @@ export function useDatabase(
     search,
     setSearch,
     addRow,
+    addNamedRow,
+    retryNamedRow,
     submitFormRow,
     addSubItem,
     setRowParent,
