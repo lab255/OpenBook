@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import {PageRevisionConflictError, type DataClient, type StoredPage} from '@book.dev/sdk';
-import {hasContent, nameFor, type NewPage} from '@/lib/newPage';
+import {changeNewPage, hasContent, nameFor, type NewPage} from '@/lib/newPage';
 import {openLegacyPage} from './legacyPage';
 import {TEXT_BLOCKS, blockChildren, blockId, blockText, blockType, decodeSnapshot, docToJSON, makeBlock, rootBlocks, turnInto, type BlockDocSnapshot, type NewBlock} from './model';
 import {projectBlockPageSnapshot} from './saveProjection';
@@ -38,9 +38,23 @@ export function bringText(from: Y.Doc, to: Y.Doc, lead = ''): Map<string, string
   return moved;
 }
 
-/** What `from` still gets after its text moved, such as a pasted picture that took a moment to
- *  read, moves too. */
+/** Takes out of `to` what an earlier try brought there, if nobody changed it since. That try can
+ *  have arrived although its answer didn't, and the text would be there twice. */
+export function takeBack(to: Y.Doc, {sent}: Pick<NewPage, 'sent'>): void {
+  const ours = written(to).flatMap((block, i) => sent?.blocks.includes(JSON.stringify(block)) ? [i] : []);
+  if (!ours.length) return;
+  to.transact(() => {
+    const root = rootBlocks(to);
+    for (const i of ours.reverse()) root.delete(i, 1);
+    if (!root.length) root.insert(0, [makeBlock({type: 'paragraph'})]);
+  }, 'local');
+}
+
+/** What changes in `from` after its text moved changes in `to` as well, unless it was changed there:
+ *  a picture that took a moment to read, or settings that are open beside the page. */
 export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): void {
+  const content = (block: NewBlock): string => JSON.stringify({...block, id: undefined});
+  const last = new Map(written(from).map((block) => [block.id!, content(block)]));
   from.on('update', () => {
     let after = -1;
     for (const block of written(from)) {
@@ -48,10 +62,17 @@ export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): 
       const known = moved.get(block.id!);
       if (known) {
         after = root.toArray().findIndex((one) => blockId(one) === known);
+        const before = last.get(block.id!), now = content(block);
+        last.set(block.id!, now);
+        if (after >= 0 && now !== before && content(written(to)[after]) === before) {
+          const at = after;
+          to.transact(() => { root.delete(at, 1); root.insert(at, [makeBlock({...block, id: known})]); }, 'local');
+        }
         continue;
       }
       if (isEmpty(block)) continue;
       moved.set(block.id!, block.id!);
+      last.set(block.id!, content(block));
       after += 1;
       to.transact(() => root.insert(after, [makeBlock(block)]), 'local');
     }
@@ -62,13 +83,19 @@ export function followText(from: Y.Doc, to: Y.Doc, moved: Map<string, string>): 
 export async function storeNewPage(client: DataClient, page: NewPage): Promise<void> {
   if (!hasContent(page)) return;
   const id = page.pageId!;
+  let {sent = {blocks: [], names: []}} = page;
   let stored: StoredPage | null = await client.getPage(id);
   for (let attempt = 0; ; attempt++) {
     if (!stored) throw new Error('The page is gone');
     const snapshot = stored.data.blockdoc as BlockDocSnapshot | undefined;
     const doc = snapshot ? decodeSnapshot(snapshot) : await openLegacyPage(id, stored.data, (linked) => client.getPage(linked));
-    const name = nameFor(page, stored.name ?? '');
+    takeBack(doc, {sent});
+    const name = nameFor({...page, sent}, stored.name ?? '');
+    const theirs = written(doc).map((block) => JSON.stringify(block));
     bringText(page.doc, doc, name === undefined ? page.title : '');
+    const ours = written(doc).map((block) => JSON.stringify(block)).filter((block) => !theirs.includes(block));
+    sent = {blocks: [...sent.blocks, ...ours], names: [...sent.names, page.title.trim()]};
+    changeNewPage(page.id, {sent}); // before the answer, which can get lost
     const data = await projectBlockPageSnapshot(doc, stored.data);
     doc.destroy();
     try {

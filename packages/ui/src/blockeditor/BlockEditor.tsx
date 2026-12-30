@@ -247,6 +247,8 @@ export const BlockEditor: React.FC<{
   spellcheck?: boolean;
   /** The page hosting this editor — powers the "New page/database" commands. */
   pageId?: string;
+  /** A page that isn't in the library yet: where pages go that "[[" makes. */
+  parentPageId?: string;
   /** Imperative handle so the title can hand the caret to the first block. */
   focusRef?: React.Ref<BlockEditorHandle>;
   /** Leave the editor for the title above (caret at the top of the document). */
@@ -254,7 +256,7 @@ export const BlockEditor: React.FC<{
   /** Report the local caret/selection so peers can render it as a remote cursor
    *  (Collab T5). Fired throttled (~10Hz) as the selection moves; null on blur. */
   onSelectionChange?: (selection: LocalSelection | null) => void;
-}> = ({doc, readOnly = false, ariaLabel, fullWidth = false, compact = false, spellcheck = true, pageId, focusRef, onLeaveToTitle, onSelectionChange}) => {
+}> = ({doc, readOnly = false, ariaLabel, fullWidth = false, compact = false, spellcheck = true, pageId, parentPageId, focusRef, onLeaveToTitle, onSelectionChange}) => {
   // Build-time constant: hook order is fixed separately in editor/viewer builds.
   if (!__OB_SAFE_EXPORT_VIEWER__) useIdentityRepairWriter(doc, !readOnly);
   const editor = useBlockEditor(doc, readOnly);
@@ -379,10 +381,10 @@ export const BlockEditor: React.FC<{
   // pageLinks.label would also resolve it, but the typed name avoids a flash).
   const createWikiPage = useCallback(
     async (name: string): Promise<PageLinkResult> => {
-      const id = await pageLinks.createPage(name, pageId ?? null);
+      const id = await pageLinks.createPage(name, pageId ?? (__OB_SAFE_EXPORT_VIEWER__ ? null : parentPageId ?? null));
       return {id, label: name, icon: pageLinks.icon(id)};
     },
-    [pageId],
+    __OB_SAFE_EXPORT_VIEWER__ ? [pageId] : [pageId, parentPageId],
   );
 
   // Embed a live database view as its own block (the "Link to database"

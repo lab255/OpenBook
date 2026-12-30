@@ -44,14 +44,18 @@ describe('toast', () => {
     expect(screen.queryByText('Saved')).toBeNull();
   });
 
-  it('has no close button when its action is the only way back', () => {
+  it('stays, without a close button, until what it leads to is there', () => {
     render(<ToastHost />);
     const onAction = vi.fn();
-    act(() => { showToast({message: 'Not saved', actionLabel: 'Show', onAction, durationMs: Infinity, keep: true}); });
+    let id = 0;
+    act(() => { id = showToast({message: 'Not saved', actionLabel: 'Show', onAction, durationMs: Infinity, keep: true}); });
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Show']);
     fireEvent.click(screen.getByText('Show'));
     act(() => void vi.runAllTimers());
     expect(onAction).toHaveBeenCalledOnce();
+    expect(screen.getByText('Not saved')).toBeTruthy();
+    act(() => dismissToast(id));
+    act(() => void vi.runAllTimers());
     expect(screen.queryByText('Not saved')).toBeNull();
   });
 

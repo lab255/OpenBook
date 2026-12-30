@@ -597,7 +597,7 @@ const BlockPageDocument: React.FC<PageDocumentProps> = ({
   }, [doc, pageId, client, shared, acceptRemote]);
 
   // What was written in the stand-in moves here once it can be saved, so after the saver is there.
-  const arrival = useRef({title, onTitleChange, onIconChange}); arrival.current = {title, onTitleChange, onIconChange};
+  const arrival = useRef({title, onTitleChange, onTitleActiveChange, onIconChange}); arrival.current = {title, onTitleChange, onTitleActiveChange, onIconChange};
   useEffect(() => {
     if (!doc || !canWrite) return undefined;
     if (arriving) return arriving.arrive({doc, page: arrival, titleRef, editorRef});

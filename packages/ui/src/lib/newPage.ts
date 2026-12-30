@@ -13,6 +13,8 @@ import {DEFAULT_PAGE_ICON} from './pageIcon';
  */
 export interface NewPage {
   id: string;
+  /** The address of its library. Null: the one that opens without. */
+  library: string | null;
   /** The page in the library, once it can be opened. */
   pageId?: string;
   /** The name it is made with. */
@@ -25,12 +27,16 @@ export interface NewPage {
   by: string | null;
   /** `arrived`: the page in the library has everything, and is about to take over. */
   state: 'making' | 'open' | 'storing' | 'arrived' | 'failed';
+  /** What was sent to its page in the library without an answer. It can be there already. */
+  sent?: {blocks: string[]; names: string[]};
   /** Makes it, or tries again. */
   make(): void;
   /** Its page in the library has everything. */
   arrive(): void;
   /** Its page in the library can't be opened. */
   fail(error: unknown): void;
+  /** It is on screen. */
+  seen(): void;
   /** It isn't on screen any more. `store` puts what is in it in its page. */
   leave(store: StoreNewPage): void;
   /** Gives up what is in it. */
@@ -44,7 +50,7 @@ export const isNewPage = (id: string | null | undefined): boolean => !!id?.start
 
 const pages = new Map<string, NewPage>();
 const listeners = new Set<() => void>();
-const tell = (): void => listeners.forEach((listener) => listener());
+const tell = (): void => [...listeners].forEach((listener) => listener());
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -53,7 +59,7 @@ const subscribe = (listener: () => void): (() => void) => {
 export const newPage = (id: string): NewPage | undefined => pages.get(id);
 export const useNewPage = (id: string | null | undefined): NewPage | undefined => useSyncExternalStore(subscribe, () => pages.get(id ?? ''), () => undefined);
 
-export function addNewPage(given: Pick<NewPage, 'name' | 'database' | 'make' | 'arrive' | 'fail' | 'leave' | 'discard'>): NewPage {
+export function addNewPage(given: Pick<NewPage, 'name' | 'library' | 'database' | 'make' | 'arrive' | 'fail' | 'seen' | 'leave' | 'discard'>): NewPage {
   const id = PREFIX + crypto.randomUUID();
   const page: NewPage = {...given, id, title: given.name, icon: DEFAULT_PAGE_ICON, doc: createDoc(), by: lastPerson(), state: 'making'};
   pages.set(id, page);
@@ -72,16 +78,29 @@ export function dropNewPage(id: string): void {
 }
 
 /** Whether somebody put something in that the page in the library doesn't have. */
-export function hasContent({title, name, icon, doc}: NewPage): boolean {
-  if (title !== name || icon !== DEFAULT_PAGE_ICON) return true;
+export function hasContent({title, name, icon, doc, sent}: NewPage): boolean {
+  if (sent || title !== name || icon !== DEFAULT_PAGE_ICON) return true;
   const blocks = docToJSON(doc);
   return blocks.length > 1 || blocks.some((block) => block.type !== 'paragraph' || !!block.text?.length);
 }
 
 /** The name that the page in the library gets, `now` being the one it has. Undefined: it keeps
  *  its own, which somebody else gave it. */
-export const nameFor = ({title, name}: Pick<NewPage, 'title' | 'name'>, now: string): string | undefined =>
-  now === title || now === name ? title : undefined;
+export const nameFor = ({title, name, sent}: Pick<NewPage, 'title' | 'name' | 'sent'>, now: string): string | undefined =>
+  [title, name, ...sent?.names ?? []].includes(now) ? title : undefined;
+
+/** The id of its page in the library, as soon as there is one. */
+export const whenMade = (id: string): Promise<string> => new Promise((resolve, reject) => {
+  const look = (): void => {
+    const page = pages.get(id);
+    if (page?.pageId) resolve(page.pageId);
+    else if (!page || page.state === 'failed') reject(new Error('The page could not be made'));
+    else return;
+    listeners.delete(look);
+  };
+  listeners.add(look);
+  look();
+});
 
 // ── Where it is open ──────────────────────────────────────────────────────────
 
@@ -90,6 +109,7 @@ export const isShown = (id: string): boolean => shown.includes(id);
 /** `store` comes from the screen, so that the exported viewer, which has none, stays without it. */
 export function showNewPage(id: string, store: StoreNewPage): () => void {
   shown.push(id);
+  pages.get(id)?.seen();
   return () => {
     shown.splice(shown.indexOf(id), 1);
     // React can take a part away and put it back at once.

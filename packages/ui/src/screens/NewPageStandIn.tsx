@@ -75,6 +75,7 @@ export const NewPageStandIn: React.FC<{page: NewPage; rootRef: React.RefObject<H
             compact={database}
             spellcheck={preferences.general.spellcheck}
             focusRef={editorRef}
+            parentPageId={id}
             onLeaveToTitle={toTitle}
           />
         )}

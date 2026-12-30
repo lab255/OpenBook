@@ -1,8 +1,10 @@
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {PageRevisionConflictError, setIdentityToken, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
+import {getServerUrlOverride, PageRevisionConflictError, setIdentityToken, setServerUrlOverride, type DataClient, type PageInput, type PageSnapshot, type StoredPage} from '@book.dev/sdk';
 import {createDoc, decodeSnapshot, docToJSON, encodeSnapshot, type BlockDocSnapshot, type NewBlock} from '@/blockeditor/model';
 import {DataProvider} from '@/data';
+import {isNewPage} from '@/lib/newPage';
+import {pageLinks} from '@/lib/pageLinks';
 import {personLeft} from '@/lib/person';
 import {ConfirmProvider, I18nProvider, PreferencesProvider, ThemeProvider} from '@/providers';
 import {NavigationProvider, useNavigation, type NavigationContextValue} from '@/providers/NavigationProvider';
@@ -25,7 +27,7 @@ function library() {
   };
   put('old', 'Old', [{id: 'o', type: 'paragraph', text: 'old text'}]);
   put('other', 'Other', [{id: 't', type: 'paragraph', text: 'other text'}]);
-  let failures = 0, loses = 0, count = 0, readable = true;
+  let failures = 0, loses = 0, losesStored = 0, count = 0, readable = true;
   const methods: Partial<Record<keyof DataClient, unknown>> = {
     connectionBaseUrl: 'https://books.example',
     listPages: async () => [...pages.values()],
@@ -37,12 +39,15 @@ function library() {
       if (input.id) {
         const page = pages.get(input.id)!;
         if (input.expectedRev !== undefined && input.expectedRev !== page.rev) throw new PageRevisionConflictError(page, 'stale-base');
-        return Object.assign(page, {data: input.data, name: input.name, rev: page.rev! + 1});
+        await pause('store');
+        Object.assign(page, {data: input.data, name: input.name, rev: page.rev! + 1});
+        if (losesStored-- > 0) throw new Error('the answer was lost');
+        return page;
       }
       await pause('make');
       if (failures-- > 0) throw new Error('offline');
-      const known = [...pages.values()].find(({key}) => key === input.idempotencyKey);
-      const page = known ?? Object.assign(put(`p${++count}`, input.name ?? null), {key: input.idempotencyKey});
+      const known = [...pages.values()].find(({key}) => key && key === input.idempotencyKey);
+      const page = known ?? Object.assign(put(`p${++count}`, input.name ?? null), {key: input.idempotencyKey, parentId: input.parentId ?? null});
       if (loses-- > 0) throw new Error('the answer was lost');
       return page;
     },
@@ -61,6 +66,7 @@ function library() {
     },
     fail: (times = 1) => { failures = times; },
     lose: () => { loses = 1; },
+    loseStored: () => { losesStored = 1; },
     read: (can: boolean) => { readable = can; },
     text: (id: string) => texts(docToJSON(decodeSnapshot(pages.get(id)!.data.blockdoc as BlockDocSnapshot))),
     made: () => [...pages.keys()].filter((id) => id.startsWith('p')),
@@ -74,10 +80,12 @@ const Panes = () => {
   nav = useNavigation();
   return <>{nav.panes.map((pane) => <section key={pane.id} aria-label={pane.id}><PaneDocument pageId={pane.pageId} /></section>)}<input aria-label="search" /></>;
 };
+const Library = () => (
+  <DataProvider key={getServerUrlOverride() ?? 'local'} client={books.client}><I18nProvider><PreferencesProvider><ThemeProvider><ConfirmProvider><NavigationProvider><Panes /></NavigationProvider></ConfirmProvider></ThemeProvider></PreferencesProvider></I18nProvider></DataProvider>
+);
+let view: ReturnType<typeof render>;
 const open = async () => {
-  render(
-    <DataProvider client={books.client}><I18nProvider><PreferencesProvider><ThemeProvider><ConfirmProvider><NavigationProvider><Panes /></NavigationProvider></ConfirmProvider></ThemeProvider></PreferencesProvider></I18nProvider></DataProvider>,
-  );
+  view = render(<Library />);
   await waitFor(() => expect(nav.pages.length).toBeGreaterThan(1));
   await act(async () => nav.selectPage('old'));
   await waitFor(() => expect(lines()).toEqual(['old text']));
@@ -134,6 +142,7 @@ it('is there at once, and hands title, text and cursor to the page when that has
 
 /** What closing the window does now. */
 const closing = () => window.dispatchEvent(new Event('beforeunload', {cancelable: true})) ? 'closes' : 'asks';
+const newPageIds = () => nav.panes.map(({pageId}) => pageId).filter(isNewPage);
 const ready = () => waitFor(() => expect(standIn()).toBeNull());
 const textOf = (line: string) => [...document.querySelectorAll<HTMLElement>('[data-block-text]')].find((el) => el.textContent === line)!;
 const click = (el: HTMLElement) => { fireEvent.pointerDown(el); fireEvent.mouseDown(el); act(() => el.focus()); getSelection()!.collapse(el, 0); fireEvent.pointerUp(el); };
@@ -269,6 +278,35 @@ it('goes back with the browser too, and from there one page at a time', async ()
   expect(nav.currentPageId).toBe('old');
 });
 
+it('goes back also from the first page of this browser tab, and forward leads nowhere from a new page', async () => {
+  history.replaceState(null, '', '/?page=old');
+  await open();
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(lines()).toEqual(['other text']));
+  await act(async () => nav.goBack());
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+  books.hold('make');
+  await start();
+  await act(async () => nav.goForward());
+  await settle(50);
+  expect(standIn()).toBeTruthy();
+  await act(async () => nav.goBack());
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+});
+
+it('takes one step back from the page that was opened from a new page', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  await act(async () => nav.selectPage('other'));
+  await waitFor(() => expect(lines()).toEqual(['other text']));
+  await settle(50);
+  history.back();
+  await waitFor(() => expect(nav.currentPageId).toBe('old'));
+  await settle(50);
+  expect(location.search).toContain('page=old');
+});
+
 it('takes nothing from the page beside it, and stores what it has when its pane closes', async () => {
   await open();
   await act(async () => nav.openInSplit('other'));
@@ -367,6 +405,133 @@ it('offers the text again if the page fails after you left', async () => {
   expect(closing()).toBe('asks');
   await act(async () => showToast.mock.lastCall![0].onAction());
   expect(lines()).toEqual(['milk']);
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await ready();
+  await stored('p1', ['milk']);
+  await waitFor(() => expect(closing()).toBe('closes'));
+});
+
+it('stores the title when you go on right after the page took over', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  name('Plan');
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await books.go('load');
+  await ready();
+  await act(async () => nav.selectPage('other'));
+  await settle(50);
+  expect(books.pages.get('p1')!.name).toBe('Plan');
+});
+
+for (const [again, change] of [['as it was', ''], ['with what was typed since', ' and tea']]) {
+  it(`has its text once when storing it worked but the answer was lost, ${again}`, async () => {
+    await open();
+    books.hold('make');
+    books.loseStored();
+    await start();
+    name('Plan');
+    fireEvent.keyDown(title(), {key: 'Enter'});
+    await type('milk\neggs');
+    await act(async () => nav.goBack());
+    await books.go('make');
+    await waitFor(() => expect(showToast).toHaveBeenCalled());
+    expect(books.text('p1')).toEqual(['milk', 'eggs']);
+    await act(async () => showToast.mock.lastCall![0].onAction());
+    if (change) {
+      name('Plan B');
+      act(() => textOf('eggs').focus());
+      getSelection()!.collapse(textOf('eggs').firstChild, 4);
+      await type(change);
+    }
+    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    await ready();
+    expect(lines()).toEqual(['milk', `eggs${change}`]);
+    await stored('p1', ['milk', `eggs${change}`]);
+    await waitFor(() => expect(books.pages.get('p1')!.name).toBe(change ? 'Plan B' : 'Plan'));
+  });
+}
+
+it('has its text once also when it is stored again without being shown', async () => {
+  await open();
+  books.hold('make');
+  books.loseStored();
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  await act(async () => nav.goBack());
+  await books.go('make');
+  await waitFor(() => expect(showToast).toHaveBeenCalled());
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  books.hold('make'); books.hold('load');
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  await act(async () => nav.goBack());
+  await books.go('load');
+  await waitFor(() => expect(closing()).toBe('closes'));
+  expect(books.text('p1')).toEqual(['milk']);
+});
+
+it('waits for the dialog that chooses a picture', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  // Where the picture's block has its field.
+  const field = Object.assign(document.createElement('input'), {type: 'file'});
+  standIn()!.append(field);
+  field.click();
+  await books.go('load');
+  await settle(150);
+  expect(standIn()).toBeTruthy();
+  act(() => { field.dispatchEvent(new Event('cancel', {bubbles: true})); });
+  await ready();
+  await stored('p1', ['milk']);
+});
+
+it('waits while the cursor is in a field of a menu or a block', async () => {
+  await open();
+  books.hold('load');
+  await start();
+  const field = document.createElement('input');
+  standIn()!.append(field);
+  act(() => field.focus());
+  await books.go('load');
+  await settle(150);
+  expect(focused()).toBe(field);
+  act(() => title().focus());
+  await ready();
+});
+
+it('is the parent of a page made with [[ in it, also before the library has it', async () => {
+  await open();
+  books.hold('make');
+  await start();
+  const made = pageLinks.createPage('Child', newPageIds()[0]);
+  await books.go('make');
+  await act(async () => { await made; });
+  expect(books.pages.get('p2')).toMatchObject({name: 'Child', parentId: 'p1'});
+});
+
+it('comes back with its library when another one is open by the time it fails', async () => {
+  await open();
+  const first = books;
+  books.hold('make');
+  books.fail();
+  await start();
+  fireEvent.keyDown(title(), {key: 'Enter'});
+  await type('milk');
+  // As the app does on a change of the address.
+  const change = (to: string | null, next: typeof books) => act(async () => { setServerUrlOverride(to); books = next; view.rerender(<Library />); });
+  await change('https://second.example', library());
+  await waitFor(() => expect(nav.pages.length).toBeGreaterThan(1));
+  await first.go('make');
+  await waitFor(() => expect(showToast).toHaveBeenCalled());
+  expect(closing()).toBe('asks');
+  await act(async () => showToast.mock.lastCall![0].onAction());
+  expect(getServerUrlOverride()).toBeNull();
+  await change(null, first);
+  await waitFor(() => expect(lines()).toEqual(['milk']));
   fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
   await ready();
   await stored('p1', ['milk']);

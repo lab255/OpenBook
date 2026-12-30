@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useRef} from 'react';
 import {flushSync} from 'react-dom';
-import {bringText, followText, storeNewPage} from '@/blockeditor/newPageText';
+import {bringText, followText, storeNewPage, takeBack} from '@/blockeditor/newPageText';
 import {domToOffset} from '@/blockeditor/richtext';
 import HeldPageCover from '@/components/HeldPageCover';
 import {changeNewPage, isNewPage, nameFor, newPage, showNewPage, useNewPage, type NewPage} from '@/lib/newPage';
@@ -29,13 +29,14 @@ function cursorIn(root: HTMLElement): Cursor {
 /** Moves title, text and cursor of a new page to its page in the library, in one go. */
 function handOver(standIn: NewPage, root: HTMLElement, {doc, page, titleRef, editorRef}: Arrival): void {
   const cursor = cursorIn(root);
-  const {title = '', onTitleChange, onIconChange} = page.current;
+  const {title = '', onTitleChange, onTitleActiveChange, onIconChange} = page.current;
   const name = nameFor(standIn, title);
   // Both are there for a moment, so that the focus goes from one to the other directly.
   flushSync(() => changeNewPage(standIn.id, {state: 'arrived'}));
   let moved = new Map<string, string>();
   flushSync(() => {
     editorRef.current?.takeIn?.(() => {
+      takeBack(doc, standIn);
       moved = bringText(standIn.doc, doc, name === undefined ? standIn.title : '');
       const block = cursor && 'block' in cursor && moved.get(cursor.block);
       return block ? {blockId: block, offset: cursor.offset} : null;
@@ -43,17 +44,27 @@ function handOver(standIn: NewPage, root: HTMLElement, {doc, page, titleRef, edi
     followText(standIn.doc, doc, moved);
     if (standIn.icon !== DEFAULT_PAGE_ICON) onIconChange?.(standIn.icon);
     if (cursor && 'title' in cursor) titleRef.current?.takeIn(name ?? title, ...cursor.title);
-    else if (name !== undefined && name !== title) onTitleChange?.(name);
+    else if (name !== undefined && name !== title) {
+      onTitleChange?.(name);
+      onTitleActiveChange?.(false); // stores it now, as leaving the title does
+    }
     if (cursor && 'block' in cursor && !moved.has(cursor.block)) editorRef.current?.focusStart();
   });
   flushSync(() => standIn.arrive());
 }
+
+/** The cursor is in a field that the page has no counterpart for yet: a search, a caption, a setting. */
+const inOtherField = (root: HTMLElement): boolean => {
+  const at = document.activeElement;
+  return !!at && root.contains(at) && at.matches('input, textarea, select, [contenteditable="true"]') && !at.matches('.ob-page-title, [data-block-text]');
+};
 
 /** The document in a pane: a page of the library, or a new page that it doesn't have yet. */
 export const PaneDocument: React.FC<{pageId: string}> = ({pageId}) => {
   const page = useNewPage(pageId);
   const root = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
+  const choosing = useRef(false);
   const {t} = useTranslation();
   const confirm = useConfirm();
   const person = useLastPerson();
@@ -61,13 +72,29 @@ export const PaneDocument: React.FC<{pageId: string}> = ({pageId}) => {
 
   useEffect(() => isNewPage(pageId) ? showNewPage(pageId, storeNewPage) : undefined, [pageId]);
 
+  // The computer's dialog for a picture answers to the field it was opened from. It is closed when
+  // that says so, or when the page gets a key or a press again.
+  const making = !!page;
+  useEffect(() => {
+    if (!making) return undefined;
+    const opened = (event: Event) => { if (event.target instanceof HTMLInputElement && event.target.type === 'file' && root.current?.contains(event.target)) choosing.current = true; };
+    const closed = () => { choosing.current = false; };
+    const ends = ['change', 'cancel', 'keydown', 'pointerdown'];
+    document.addEventListener('click', opened, true);
+    for (const type of ends) document.addEventListener(type, closed, true);
+    return () => {
+      document.removeEventListener('click', opened, true);
+      for (const type of ends) document.removeEventListener(type, closed, true);
+    };
+  }, [making]);
+
   const arriving = useMemo(() => ({fail: (error: unknown) => newPage(pageId)?.fail(error), arrive: (arrival: Arrival) => {
     let timer: ReturnType<typeof setTimeout>;
     const look = () => {
       const now = newPage(pageId);
       if (!now || !root.current || now.state !== 'open') return;
-      // Not in the middle of a word from an input method, a press, or a choice from a menu.
-      const busy = composing.current || root.current.matches(':active')
+      // Not in the middle of a word from an input method, a press, or a choice from a menu or dialog.
+      const busy = composing.current || choosing.current || inOtherField(root.current) || root.current.matches(':active')
         || !!root.current.querySelector('[aria-haspopup][aria-expanded="true"]') || !!document.querySelector('.obe-slash');
       if (busy) timer = setTimeout(look, 50);
       else handOver(now, root.current, arrival);

@@ -30,7 +30,7 @@ export interface ToastInput {
   onAction?: () => void;
   /** The person closed it with its close button. */
   onClose?: () => void;
-  /** Only its action ends it: it is the one way back to something. So it has no close button. */
+  /** The one way back to something: no close button, and it stays, also after its action, until {@link dismissToast}. */
   keep?: boolean;
   /** Auto-dismiss delay; defaults to 7s (toasts with an action deserve slack).
    *  Pass `Infinity` for a persistent toast that only dismisses explicitly
@@ -151,7 +151,7 @@ function Toast({item}: {item: ToastItem}) {
             className="shrink-0"
             onClick={() => {
               item.onAction?.();
-              dismissToast(item.id);
+              if (__OB_SAFE_EXPORT_VIEWER__ || !item.keep) dismissToast(item.id);
             }}
           >
             {item.actionLabel}

@@ -6,7 +6,7 @@ import type {PageDocumentProps, PageTitleHandle} from './pageChrome';
 /** A page from the library that has loaded and can be written in. */
 export interface Arrival {
   doc: Y.Doc;
-  page: RefObject<Pick<PageDocumentProps, 'title' | 'onTitleChange' | 'onIconChange'>>;
+  page: RefObject<Pick<PageDocumentProps, 'title' | 'onTitleChange' | 'onTitleActiveChange' | 'onIconChange'>>;
   titleRef: RefObject<PageTitleHandle | null>;
   editorRef: RefObject<BlockEditorHandle | null>;
 }
