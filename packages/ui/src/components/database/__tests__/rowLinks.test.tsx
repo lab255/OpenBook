@@ -1,6 +1,6 @@
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {RowLinksError, type DatabaseRow, type RowLinksInput, type StoredDatabase} from '@book.dev/sdk';
+import {ROW_LINKS_MAX, RowLinksError, type DatabaseRow, type RowLinksInput, type StoredDatabase} from '@book.dev/sdk';
 import {useDatabase} from '../useDatabase';
 import {useUnsavedCell} from '../unsavedCells';
 
@@ -37,7 +37,10 @@ const database = {
 /** What the library has: rows by id, each in a database. */
 let library: Record<string, {db: string; properties: Record<string, unknown>}>;
 let readOnly: string[];
+/** It has no route for links. */
 let old: boolean;
+/** It replaces all values of a row, as the oldest servers do. */
+let replaces: boolean;
 const rowOf = (id: string) => ({id, name: id, properties: structuredClone(library[id]!.properties), exports: {}, parentId: null, createdAt: '', updatedAt: ''}) as DatabaseRow;
 const links = (id: string, property: string) => (library[id]!.properties[property] ?? []) as string[];
 
@@ -50,13 +53,14 @@ beforeEach(() => {
   };
   readOnly = [];
   old = false;
-  client.getDatabase.mockResolvedValue(database);
+  replaces = false;
+  client.getDatabase.mockImplementation(async () => (replaces ? database : {...database, rev: 1}));
   client.getMyPageAccess.mockResolvedValue({edit: true});
   client.subscribeRows.mockReturnValue(vi.fn());
   client.listRows.mockImplementation(async (db: string) => Object.keys(library).filter((id) => library[id]!.db === db).map(rowOf));
   client.updateRow.mockImplementation(async (_db: string, id: string, {properties}: {properties: Record<string, unknown>}) => {
     if (readOnly.includes(id)) throw refusal();
-    library[id]!.properties = structuredClone(properties); // as the oldest servers do: all of them
+    library[id]!.properties = structuredClone(replaces ? properties : {...library[id]!.properties, ...properties});
     return rowOf(id);
   });
   client.linkRows.mockImplementation(async (_db: string, id: string, {propertyId, add = [], remove = []}: RowLinksInput) => {
@@ -85,8 +89,65 @@ const shown = (result: Shown, id: string) => result.current.db.rows.find((r) => 
 const agrees = (result: Shown) => { for (const id of ['a', 'b', 'c']) expect(shown(result, id), id).toEqual(library[id]!.properties); };
 const set = (result: Shown, property: string, value: unknown, id = 'a') => act(() => result.current.db.setRowProperty(id, property, value));
 
-describe.each([['a server that saves both ends at once', false], ['an older server', true]])('with %s', (_says, isOld) => {
-  beforeEach(() => { old = isOld; });
+describe.each([
+  ['a server that saves both ends at once', false, false], ['an older server', true, false], ['one of the oldest servers', true, true],
+])('with %s', (_says, isOld, isOldest) => {
+  beforeEach(() => { old = isOld; replaces = isOldest; });
+
+  /** The next link waits for its answer, before it is saved or after. */
+  const holdLink = (saved: boolean) => {
+    const link = client.linkRows.getMockImplementation()!;
+    const answer = {give: () => {}};
+    const wait = new Promise<void>((done) => { answer.give = done; });
+    client.linkRows.mockImplementationOnce(async (...args: Parameters<typeof link>) => {
+      if (!saved) await wait;
+      const result = await link(...args);
+      if (saved) await wait;
+      return result;
+    });
+    return answer;
+  };
+
+  it.each([['saved', true], ['about to be saved', false]])('keeps both ends when the other row is edited while a link is %s', async (_when, saved) => {
+    library.b!.properties = {after: ['c']};
+    library.c!.properties = {before: ['b']};
+    const result = await load();
+    const answer = holdLink(saved);
+    let all!: Promise<unknown>;
+    act(() => { all = Promise.all([result.current.db.setRowProperty('a', 'before', ['b']), result.current.db.setRowProperty('b', 'state', 'done')]); });
+    await act(async () => { answer.give(); await all; });
+    expect(library.b!.properties).toEqual({after: ['c', 'a'], state: 'done'});
+    expect(links('a', 'before')).toEqual(['b']);
+    agrees(result);
+  });
+
+  it.each([['one cell', (db: Shown['current']['db']) => db.setRowProperty('a', 'state', 'done')], ['a dragged card', (db: Shown['current']['db']) => db.setRowProperties('a', {state: 'done'})]])('saves neither end when the row is edited while its link is refused: %s', async (_says, edit) => {
+    readOnly = ['b'];
+    const result = await load();
+    const answer = holdLink(false);
+    let link!: Promise<unknown>;
+    act(() => { link = result.current.db.setRowProperty('a', 'before', ['b']); });
+    let edited!: Promise<unknown>;
+    act(() => { edited = edit(result.current.db); });
+    await act(async () => { answer.give(); await Promise.all([link, edited]); });
+    expect([links('a', 'before'), links('b', 'after')]).toEqual([[], []]);
+    expect(library.a!.properties.state).toBe('done');
+    expect(shown(result, 'a')).toMatchObject({state: 'done'});
+    expect(shown(result, 'a').before ?? []).toEqual([]);
+  });
+
+  it('doesn’t save a refused link with the next one', async () => {
+    readOnly = ['b'];
+    const result = await load();
+    const answer = holdLink(false);
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    act(() => { first = result.current.db.setRowProperty('a', 'before', ['b']); });
+    act(() => { second = result.current.db.setRowProperty('a', 'before', ['b', 'c']); });
+    await act(async () => { answer.give(); await Promise.all([first, second]); });
+    expect([links('a', 'before'), links('b', 'after'), links('c', 'after')]).toEqual([['c'], [], ['a']]);
+    agrees(result);
+  });
 
   it('links and unlinks at both ends, and keeps the rest of the rows', async () => {
     const result = await load();
@@ -174,8 +235,8 @@ it('says that a link failed, and shows what the library has then', async () => {
   agrees(result);
 });
 
-describe('an older server that fails halfway', () => {
-  beforeEach(() => { old = true; });
+describe.each([['an older server', false], ['one of the oldest servers', true]])('%s that fails halfway', (_says, isOldest) => {
+  beforeEach(() => { old = true; replaces = isOldest; });
   const failing = (at: string, times = 1, saves = false) => {
     const update = client.updateRow.getMockImplementation()!;
     client.updateRow.mockImplementation(async (...args: Parameters<typeof update>) => {
@@ -200,6 +261,23 @@ describe('an older server that fails halfway', () => {
     await set(result, 'goals', ['g']);
     expect(links('g', 'tasks')).toEqual(['b']);
   });
+  it.each([['(403 Forbidden)', true], ['(404 Not Found)', true], ['(503 Service Unavailable)', false]])('unlinks from a table that is closed or gone, not from one that can’t be reached: %s', async (status, unlinks) => {
+    library.a!.properties = {goals: ['g']};
+    library.g!.properties = {tasks: ['a']};
+    const result = await load();
+    const list = client.listRows.getMockImplementation()!;
+    client.listRows.mockImplementation(async (db: string) => { if (db === 'goals') throw new Error(`OpenBook request failed ${status}: no`); return list(db); });
+    await set(result, 'goals', []);
+    expect(links('a', 'goals')).toEqual(unlinks ? [] : ['g']);
+    expect(said.mock.calls).toEqual(unlinks ? [] : [[FAILED]]);
+  });
+  it('keeps the links that are in a damaged list', async () => {
+    library.a!.properties = {goals: 'h'};
+    library.g!.properties = {tasks: ['b', null]};
+    const result = await load();
+    await set(result, 'goals', ['g']);
+    expect([links('a', 'goals'), links('g', 'tasks')]).toEqual([['h', 'g'], ['b', 'a']]);
+  });
   it('lets a link to a row that is gone go', async () => {
     library.a!.properties = {goals: ['gone']};
     const result = await load();
@@ -223,4 +301,33 @@ it('saves the one end where somebody has made the property one-way meanwhile', a
   await set(result, 'goals', ['g']);
   expect([links('a', 'goals'), links('g', 'tasks')]).toEqual([['g'], []]);
   expect(said).not.toHaveBeenCalled();
+});
+
+describe('more links than fit in one request', () => {
+  const many = Array.from({length: ROW_LINKS_MAX + 1}, (_, i) => `r${i}`);
+  beforeEach(() => {
+    for (const id of many) library[id] = {db: 'goals', properties: {}};
+    const link = client.linkRows.getMockImplementation()!;
+    client.linkRows.mockImplementation(async (db: string, id: string, input: RowLinksInput) => {
+      expect((input.add ?? []).length + (input.remove ?? []).length).toBeLessThanOrEqual(ROW_LINKS_MAX);
+      return link(db, id, input);
+    });
+  });
+  it('are saved, and changed for others, in parts', async () => {
+    const result = await load();
+    await set(result, 'goals', many);
+    expect(links('a', 'goals')).toEqual(many);
+    await set(result, 'goals', ['g', 'h']);
+    expect(links('a', 'goals')).toEqual(['g', 'h']);
+    expect(many.filter((id) => links(id, 'tasks').length)).toEqual([]);
+    agrees(result);
+  });
+  it('are all taken back when one of them is refused', async () => {
+    readOnly = [many[ROW_LINKS_MAX]!];
+    const result = await load();
+    await set(result, 'goals', many);
+    expect(links('a', 'goals')).toEqual([]);
+    expect(many.filter((id) => links(id, 'tasks').length)).toEqual([]);
+    expect(said.mock.calls).toEqual([[ONE]]);
+  });
 });

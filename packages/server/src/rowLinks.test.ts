@@ -95,6 +95,25 @@ describe('both ends of a two-way link', () => {
     expect(await held(t.goal)).toEqual({p_tasks: [t.task]});
   });
 
+  it('keep the links that are in a damaged list', async () => {
+    const third = await row(t.goals, 'third');
+    for (const damaged of [[t.other, null], t.other]) {
+      await f.store.updateRow(t.tasks, t.task, {properties: {p_goals: damaged}});
+      await f.store.updateRow(t.goals, t.goal, {properties: {p_tasks: [7, third]}});
+      expect((await send('writer', goals({add: [t.goal]}))).status).toBe(200);
+      expect([await held(t.task), await held(t.goal)]).toEqual([{p_goals: [t.other, t.goal]}, {p_tasks: [third, t.task]}]);
+      await f.store.updateRow(t.tasks, t.task, {properties: {p_goals: damaged}});
+      expect((await send('writer', goals({remove: [t.other]}))).status).toBe(200);
+      expect(await held(t.task)).toEqual({p_goals: []});
+    }
+  });
+
+  it('don’t need a row that links back already to be changed, also where its list is damaged', async () => {
+    const kept = await row(t.goals, 'kept', 'read', {p_tasks: [t.task, null]});
+    expect((await send('writer', goals({add: [kept]}))).status).toBe(200);
+    expect([await held(t.task), await held(kept)]).toEqual([{p_goals: [kept]}, {p_tasks: [t.task, null]}]);
+  });
+
   it('stay as they are when asked again', async () => {
     for (const links of [goals({add: [t.goal]}), goals({remove: [t.goal]})]) {
       const first = await send('writer', links);

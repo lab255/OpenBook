@@ -4751,7 +4751,8 @@ export class PageStore {
     const changed = new Set<string>();
     const change = (id: string, property: string, more: string[], less: string[]): void => {
       const had = values.get(id)![property];
-      const list = isStringArray(had) ? had : [];
+      // A damaged value keeps the links that are in it.
+      const list = (Array.isArray(had) ? had : [had]).filter((link): link is string => typeof link === 'string' && link !== '');
       const next = [...list.filter((link) => !less.includes(plainId(link))), ...more.filter((link) => !list.some((other) => plainId(other) === link))];
       if (next.length === list.length && next.every((link, i) => link === list[i])) return;
       values.get(id)![property] = next;

@@ -47,7 +47,7 @@ import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
-import {otherEndOf, saveLinks} from './rowLinks';
+import {inTurn, otherEndOf, saveChanged, saveLinks} from './rowLinks';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -520,7 +520,7 @@ export function useDatabase(
       next.forEach((r, i) => {
         // Background assignment — swallow transient failures (e.g. a row removed
         // mid-flight) so the effect never surfaces an unhandled rejection.
-        if (r !== rows[i]) void client.updateRow(database.id, r.id, {properties: r.properties}).catch(() => {});
+        if (r !== rows[i]) void saveChanged(client, database, r.id, r.properties, idProps.map(({id}) => id).filter((id) => r.properties[id] !== rows[i].properties[id])).catch(() => {});
       });
     }
   }, [database, rows, client, rowBlind]);
@@ -835,7 +835,7 @@ export function useDatabase(
     async (rowId: string, properties: Record<string, unknown>, before: Record<string, unknown>, changed: string[]): Promise<boolean> => {
       for (const id of changed) changes.sent(rowId, id, before[id], properties[id]);
       try {
-        await client.updateRow(database!.id, rowId, {properties});
+        await saveChanged(client, database!, rowId, properties, changed);
         for (const id of changed) {
           if (changes.accepted(rowId, id, properties[id])) dropUnsavedCell(client, rowId, id);
         }
@@ -853,10 +853,10 @@ export function useDatabase(
   );
 
   // Save a two-way link that the row already shows. The rows at the other end show it once the
-  // library has it. If it isn't saved, the row goes back too. Gives the links that the library
-  // has then, or whether it was `said` why there are none.
+  // library has it. If it isn't saved, the row goes back too. If not, gives
+  // whether it was `said` why.
   const saveLink = useCallback(
-    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{links: unknown} | {said: boolean}> => {
+    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{said: boolean} | null> => {
       const end = otherEndOf(database!, propertyId)!;
       const show = (id: string, property: string, links: unknown) =>
         setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, [property]: links}} : r)));
@@ -871,12 +871,12 @@ export function useDatabase(
           show(rowId, propertyId, links);
         }
         if (end.databaseId === database!.id) for (const r of saved) show(r.id, end.propertyId, r.properties[end.propertyId]);
-        return {links};
+        return null;
       } catch (error) {
         const {saved, latest} = changes.refused(rowId, propertyId);
         rowsMutationVersion.current += 1;
         show(rowId, propertyId, saved);
-        void refetchRows(); // without an answer, it can have been saved
+        void inTurn(client, refetchRows); // without an answer, it can have been saved
         const others = error instanceof RowLinksError && error.code === 'rows-refused' ? error.rows ?? 1 : 0;
         const why = others > 1 ? bareT('rights.otherEnds', {count: others}) : others ? bareT('rights.otherEnd') : undefined;
         if (why || isKept(error)) keepUnsavedCell(client, rowId, propertyId, saved, latest, why);
@@ -921,10 +921,7 @@ export function useDatabase(
         const rest = Object.keys(patch).filter((id) => !otherEndOf(database, id));
         for (const id of Object.keys(patch).filter((one) => !rest.includes(one))) {
           const saved = await saveLink(rowId, id, before, patch[id]);
-          if ('links' in saved) {
-            properties[id] = saved.links;
-            continue;
-          }
+          if (!saved) continue;
           // It goes back whole.
           const had = Object.fromEntries(rest.map((one) => [one, before[one]]));
           setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
