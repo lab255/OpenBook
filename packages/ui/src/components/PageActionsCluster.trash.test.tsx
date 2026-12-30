@@ -18,7 +18,8 @@ vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/components/NavContextMenu', () => ({default: ({forward}: {forward?: boolean}) => <i data-testid="menu" data-forward={forward} />}));
 const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => sharing}));
-vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
+const copyLink = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => copyLink}));
 import PageActionsCluster from './PageActionsCluster';
 afterEach(() => {cleanup(); setPageSaveStatus('trash-status', null);});
 test('R4 existing save status announces trash and unsaved changes', () => {
@@ -38,6 +39,29 @@ test('Share is there before the server answers, and goes only if it says no', ()
   sharing.supported = false;
   view.rerender(<PageActionsCluster pageId="page" />);
   expect(share()).toBeNull();
+});
+test('Copy link says for a moment that the link was copied, and nothing when it was not', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<PageActionsCluster pageId="page" />);
+    const button = screen.getByRole('button', {name: 'menu.copyLink'});
+    const press = async () => { fireEvent.click(button); await act(async () => { await vi.advanceTimersByTimeAsync(0); }); };
+    copyLink.mockResolvedValueOnce(false);
+    await press();
+    expect(screen.queryByText('share.copied')).toBeNull();
+    expect(button.title).toBe('menu.copyLink');
+    await press();
+    expect(screen.getByText('share.copied').getAttribute('aria-live')).toBe('polite');
+    expect(button.title).toBe('share.copied');
+    // Copying again starts the time again.
+    act(() => { vi.advanceTimersByTime(1000); });
+    await press();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(button.title).toBe('share.copied');
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.queryByText('share.copied')).toBeNull();
+    expect(button.title).toBe('menu.copyLink');
+  } finally { vi.useRealTimers(); }
 });
 test('the save status sits left of every button, so none moves when it appears', () => {
   setPageSaveStatus('trash-status', 'saved');

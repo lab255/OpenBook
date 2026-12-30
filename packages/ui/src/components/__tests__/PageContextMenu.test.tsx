@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   openInNew: vi.fn(),
   openInSplit: vi.fn(),
   goForward: vi.fn(),
+  copyLink: vi.fn(async () => true),
+  favorite: false,
+  showToast: vi.fn(),
 }));
 
 const labels: Record<string, string> = {
@@ -47,9 +50,10 @@ vi.mock('@/providers', () => ({
 
 vi.mock('@/i18n', async (original) => ({...(await original<typeof import('@/i18n')>()), t: (key: string) => key}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => ({supported: true})}));
-vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
+vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => mocks.copyLink}));
 vi.mock('@/lib/pageFullWidth', () => ({usePageFullWidth: () => false, togglePageFullWidth: vi.fn()}));
-vi.mock('@/lib/favorites', () => ({isFavorite: () => false, toggleFavorite: vi.fn()}));
+vi.mock('@/lib/favorites', () => ({isFavorite: () => mocks.favorite, toggleFavorite: vi.fn()}));
+vi.mock('@/components/ui/toast', () => ({showToast: mocks.showToast}));
 
 afterEach(() => {
   cleanup();
@@ -107,6 +111,26 @@ describe('PageMenuItems row surface', () => {
       'Add database',
       'Move to trash',
     ]);
+  });
+});
+
+describe('a row that leaves nothing to see', () => {
+  const choose = async (name: string) => {
+    renderRowMenu();
+    fireEvent.click(screen.getByRole('menuitem', {name}));
+    await Promise.resolve();
+    cleanup();
+    return mocks.showToast.mock.calls.splice(0).map(([toast]) => toast.message);
+  };
+
+  it('confirms a copied link and an added favorite', async () => {
+    expect(await choose('Copy link')).toEqual(['menu.linkCopied']);
+    mocks.copyLink.mockResolvedValueOnce(false);
+    expect(await choose('Copy link')).toEqual([]);
+    expect(await choose('Add to favorites')).toEqual(['menu.favoriteAdded']);
+    mocks.favorite = true;
+    expect(await choose('menu.unfavorite')).toEqual([]);
+    mocks.favorite = false;
   });
 });
 

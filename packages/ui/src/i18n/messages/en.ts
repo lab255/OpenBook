@@ -603,6 +603,7 @@ export const en = {
     // Desktop-only: an `openbook://page/<id>` link that opens the page in the app.
     copyInternalLink: 'Copy internal link',
     internalLinkCopied: 'Internal link copied',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {linkCopied: string; favoriteAdded: string} : {linkCopied: 'Link copied', favoriteAdded: 'Added to favorites'}),
     duplicate: 'Duplicate',
     addSubpage: 'Add subpage',
     addDatabase: 'Add database',

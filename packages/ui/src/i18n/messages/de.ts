@@ -614,7 +614,7 @@ export const de: PartialMessages = {
     noResults: 'Kein Ziel gefunden.',
   },
   menu: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: 'Internen Link kopieren', internalLinkCopied: 'Interner Link kopiert'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: 'Internen Link kopieren', internalLinkCopied: 'Interner Link kopiert', linkCopied: 'Link kopiert', favoriteAdded: 'Zu Favoriten hinzugefügt'}),
     clipboard: {copy: 'Kopieren', cut: 'Ausschneiden', paste: 'Einfügen'},
     colour: {
       default: 'Standard', gray: 'Grau', brown: 'Braun', orange: 'Orange', yellow: 'Gelb',

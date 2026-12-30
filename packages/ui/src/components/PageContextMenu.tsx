@@ -76,6 +76,9 @@ export {MENU_COMPONENTS, type MenuComponentSet} from '@/components/ui/menu-compo
 
 type MenuFamily = 'context' | 'dropdown';
 
+/** A menu closes when a row is chosen, so a notice says that it worked. */
+const BRIEF_MS = 2000;
+
 /** One row per format the open page can export to. */
 function PageExportItems({pageId, menu}: {pageId: string | null; menu: MenuFamily}) {
   const {t} = useTranslation();
@@ -251,13 +254,17 @@ export function PageMenuItems({
   const C = MENU_COMPONENTS[menu];
 
   const favoriteItem = (
-    <C.Item disabled={!pageScoped} onSelect={() => id && toggleFavorite(id)}>
+    <C.Item disabled={!pageScoped} onSelect={() => {
+      if (!id) return;
+      toggleFavorite(id);
+      if (!fav) showToast({message: t('menu.favoriteAdded'), durationMs: BRIEF_MS});
+    }}>
       {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
       {fav ? t('menu.unfavorite') : t('menu.favorite')}
     </C.Item>
   );
   const copyLinkItem = (
-    <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
+    <C.Item disabled={!pageScoped} onSelect={() => id && void copyLink(id).then((ok) => ok && showToast({message: t('menu.linkCopied'), durationMs: BRIEF_MS}))}>
       <Link2 className="mr-2 h-4 w-4" />
       {t('menu.copyLink')}
     </C.Item>

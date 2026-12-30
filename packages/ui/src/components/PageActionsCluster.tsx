@@ -2,7 +2,7 @@ import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/
 import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
-import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
+import {Check, Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {useOptionalAccount} from '@/providers/AccountProvider';
 import {accountPerson} from '@/components/account/accountPerson';
@@ -112,6 +112,14 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   // Guards the desktop dead-link case (SHR-1): copy on an unpublished desktop
   // toasts + points at publishing rather than silently copying a dead link.
   const copyLink = useCopyPageLink();
+  // A new object for each copy, so that copying again starts the time again.
+  const [lastCopy, setLastCopy] = useState<{pageId: string} | null>(null);
+  const copied = !!lastCopy && lastCopy.pageId === targetPageId;
+  useEffect(() => {
+    if (!lastCopy) return;
+    const timer = window.setTimeout(() => setLastCopy(null), 1500); // as in the share dialog
+    return () => window.clearTimeout(timer);
+  }, [lastCopy]);
   // CSS folds the buttons into "…" by the header's width; the menu asks what it did.
   const copyRef = useRef<HTMLButtonElement>(null);
   const isFolded = (): boolean => !!copyRef.current && getComputedStyle(copyRef.current).display === 'none';
@@ -212,13 +220,14 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
       <IconButton
         ref={copyRef}
         disabled={!actionable}
-        onClick={() => targetPageId && copyLink(targetPageId)}
+        onClick={() => targetPageId && void copyLink(targetPageId).then((ok) => ok && setLastCopy({pageId: targetPageId}))}
         aria-label={t('menu.copyLink')}
-        title={t('menu.copyLink')}
+        title={t(copied ? 'share.copied' : 'menu.copyLink')}
         className={HEADER_FOLDS}
       >
-        <Link2 className="h-4 w-4" />
+        {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
       </IconButton>
+      <span aria-live="polite" className="sr-only">{copied && t('share.copied')}</span>
       <IconButton
         disabled={!actionable}
         onClick={() => targetPageId && toggleFavorite(targetPageId)}

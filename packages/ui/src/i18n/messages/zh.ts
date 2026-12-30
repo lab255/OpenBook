@@ -613,7 +613,7 @@ export const zh: PartialMessages = {
     noResults: '未找到目标位置。',
   },
   menu: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '复制内部链接', internalLinkCopied: '已复制内部链接'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '复制内部链接', internalLinkCopied: '已复制内部链接', linkCopied: '已复制链接', favoriteAdded: '已添加到收藏'}),
     clipboard: {copy: '复制', cut: '剪切', paste: '粘贴'},
     colour: {
       default: '默认', gray: '灰色', brown: '棕色', orange: '橙色', yellow: '黄色',

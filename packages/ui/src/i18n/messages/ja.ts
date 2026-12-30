@@ -613,7 +613,7 @@ export const ja: PartialMessages = {
     noResults: '移動先が見つかりません。',
   },
   menu: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '内部リンクをコピー', internalLinkCopied: '内部リンクをコピーしました'}),
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {copyInternalLink: '内部リンクをコピー', internalLinkCopied: '内部リンクをコピーしました', linkCopied: 'リンクをコピーしました', favoriteAdded: 'お気に入りに追加しました'}),
     clipboard: {copy: 'コピー', cut: '切り取り', paste: '貼り付け'},
     colour: {
       default: 'デフォルト', gray: 'グレー', brown: '茶色', orange: 'オレンジ', yellow: '黄色',
