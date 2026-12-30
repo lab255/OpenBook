@@ -1822,6 +1822,7 @@ export const de: PartialMessages = {
     noVersions: 'Keine früheren Versionen.',
     signInToComment: 'Zum Kommentieren anmelden',
     ownerInstalls: 'Nur wer die Bibliothek besitzt, kann Erweiterungen installieren.',
+    trashEmpty: 'Seiten, die du in den Papierkorb verschiebst, erscheinen hier.',
     noPages: 'Hier gibt es keine Seiten, die du öffnen kannst.',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {

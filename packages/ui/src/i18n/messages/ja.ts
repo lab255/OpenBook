@@ -1821,6 +1821,7 @@ export const ja: PartialMessages = {
     noVersions: '以前のバージョンはありません。',
     signInToComment: 'サインインしてコメント',
     ownerInstalls: '拡張機能をインストールできるのはオーナーだけです。',
+    trashEmpty: 'ゴミ箱に移動したページはここに表示されます。',
     noPages: 'ここには、開けるページがありません。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {

@@ -1,8 +1,8 @@
 import React from 'react';
 import {useHud, useNavigation, useTranslation} from '@/providers';
-import {showToast} from '@/components/ui/toast';
 import {useAllAppCommands} from '@/components/useAppCommands';
 import {useRights} from '@/lib/rights';
+import {sayRefused} from '@/lib/sayRefused';
 import {matchShortcut, SHORTCUTS} from '@/lib/shortcuts';
 
 /**
@@ -58,7 +58,7 @@ export default function GlobalShortcuts() {
           e.preventDefault();
           if (cmd.disabled) return;
           if (can(cmd.needs)) cmd.run();
-          else if (settled && !e.repeat) showToast({message: t(cmd.needs === 'edit' ? 'rights.page' : 'rights.library'), durationMs: 4_000});
+          else if (settled && !e.repeat) sayRefused(t(cmd.needs === 'edit' ? 'rights.page' : 'rights.library'));
           return;
         }
       }

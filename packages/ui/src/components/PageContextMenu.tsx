@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
@@ -179,6 +179,20 @@ function useRightsOnceOpen(pageId: string | null): {can: (need: Need) => boolean
   return {can: goesBy.current ?? can, waiting: goesBy.current === null};
 }
 
+/** Keeps the menu out of sight while there is nothing to show in it. It is open all the same, so
+ *  that the keyboard is in it and Escape closes it. */
+function Unseen() {
+  const space = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = space.current?.closest<HTMLElement>('[role="menu"]');
+    // Important, because the menu fades in.
+    menu?.style.setProperty('opacity', '0', 'important');
+    return () => { menu?.style.removeProperty('opacity'); };
+  }, []);
+  // About as high as the items will be, so that the menu finds its place.
+  return <div ref={space} className="h-44" aria-hidden />;
+}
+
 /**
  * The single source of truth for a page's actions, rendered from every entry
  * point. `surface` selects the compact row set vs. the full page set; `menu`
@@ -289,7 +303,7 @@ export function PageMenuItems({
       {t('share.open')}
     </C.Item>
   );
-  if (waiting) return <div className="h-44" aria-hidden />;
+  if (waiting) return <Unseen />;
   // Order, on both surfaces: the page itself, where to open it, what to add
   // under it, how to look at it, how to take it out of the app, and last the one
   // action that removes it. App-level Settings and Trash live in the sidebar and

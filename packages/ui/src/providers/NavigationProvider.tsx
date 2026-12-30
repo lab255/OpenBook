@@ -27,6 +27,7 @@ import {pagePathLabel} from '@/lib/pagePath';
 import {removeFavorite} from '@/lib/favorites';
 import {readCrashedPages} from '@/lib/crashRecovery';
 import {showToast} from '@/components/ui/toast';
+import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
 import type {Pane, PaneId, WindowState} from './windowModel';
@@ -198,7 +199,7 @@ const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, R
 /** Says that the server refused, wherever that wasn't known before. */
 function sayRefusal<Args extends unknown[], T>(action: (...args: Args) => Promise<T>): (...args: Args) => Promise<T> {
   return (...args) => action(...args).catch((error: unknown) => {
-    if (isRefused(error)) showToast({message: bareT('rights.refused'), durationMs: 4_000});
+    if (isRefused(error)) sayRefused(bareT('rights.refused'));
     throw error;
   });
 }

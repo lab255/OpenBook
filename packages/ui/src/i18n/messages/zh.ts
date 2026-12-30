@@ -1819,6 +1819,7 @@ export const zh: PartialMessages = {
     noVersions: '没有更早的版本。',
     signInToComment: '登录后评论',
     ownerInstalls: '只有所有者可以安装扩展。',
+    trashEmpty: '你移到回收站的页面会显示在这里。',
     noPages: '这里没有你可以打开的页面。',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {unsaved: {
