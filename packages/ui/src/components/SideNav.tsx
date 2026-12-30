@@ -19,7 +19,7 @@ import {SIDEBAR_PAGES, SIDEBAR_SCROLL, SIDEBAR_SHELF} from '@/screens/page-app-c
 export default function SideNav() {
   const {hud} = useHud();
   // On desktop the library switcher lives in the titlebar instead.
-  const {inWindowTabs} = useNavigation();
+  const {inWindowTabs, loading} = useNavigation();
   // The sidecar-served LAN UI renders for a network guest: drop the account
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
@@ -43,7 +43,9 @@ export default function SideNav() {
         </div>
         {/* Separate the action buttons from the navigable content below. */}
         <div className="mx-3 border-t border-border/60" />
-        <div className={SIDEBAR_SCROLL} data-sidebar-scroll>
+        {/* Favourites and suggestions come out of the page list. Until it is there nothing shows, so
+            that the pages are drawn once, where they stay. */}
+        <div className={cn(SIDEBAR_SCROLL, loading && 'invisible')} data-sidebar-scroll>
           {/* Favourites + recent — scrollable, so a long list never crowds out the
               page tree (which keeps the remaining space). In a drawer everything
               scrolls together, and the pages come before our suggestions. */}

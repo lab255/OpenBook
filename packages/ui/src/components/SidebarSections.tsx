@@ -38,11 +38,9 @@ const readSections = (): Record<string, boolean> => {
 
 /** A collapsible labelled sidebar group. Open by default; state persists. */
 export function SidebarSection({id, label, children}: {id: string; label: string; children: ReactNode}) {
-  // Default open; localStorage is adopted post-mount (SSR-safe).
-  const [open, setOpen] = useState(true);
-  useEffect(() => {
-    setOpen(readSections()[id] !== false);
-  }, [id]);
+  // Sections wait for the page list, so none is drawn on the server and the first drawing
+  // here can have the stored state.
+  const [open, setOpen] = useState(() => readSections()[id] !== false);
 
   const toggle = (): void => {
     const next = !open;
