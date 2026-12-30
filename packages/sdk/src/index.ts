@@ -402,7 +402,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
-export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess, PageMoveAccess, PageMoveOpens, PageSharing, SharingLeftOut, SharingPage, SharingKept, SharingUnder, SharingUnderAfter} from './access.js';
+export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess, PageMoveAccess, PageMoveOpens, PageSharing, SharingLeftOut, SharingStop, SharingPage, SharingKept, SharingUnder, SharingUnderAfter} from './access.js';
 export {
   authorize,
   hasOwnAccess,

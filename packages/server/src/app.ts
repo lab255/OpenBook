@@ -2635,6 +2635,18 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return c.json(await store.pageSharing(id, c.get('principal')));
   });
 
+  app.post(`${API.pages}/:id/sharing/stop`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    await rejectManagedPage(id);
+    const response = await executeDurableWrite(c, async (activeStore) => (await activeStore.stopSharing(id, c.get('principal')))
+      ? {status: 200, body: (await activeStore.getPageVisibility(id, c.get('principal')))!}
+      : {status: 404, body: {error: 'page not found'}});
+    if (!response.replayed && response.status === 200) logEdit(c, id, 'page.sharing.stop');
+    return durableWriteResponse(c, response);
+  });
+
   // The same as in the answer to opening the page, for an app that has it open already.
   app.get(`${API.pages}/:id/access`, async (c) => {
     const id = c.req.param('id');

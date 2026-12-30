@@ -1,10 +1,10 @@
 /** Reads and writes for the rules in `pageAccess.ts`. */
 
-import {PAGE_VISIBILITIES, type AclEntry, type AclLevel, type EffectiveVisibility, type PageSharing, type PageVisibility, type SharingLeftOut, type SharingUnder, type SharingUnderAfter} from '@book.dev/sdk';
+import {PAGE_VISIBILITIES, type AclEntry, type AclLevel, type EffectiveVisibility, type PageSharing, type PageVisibility, type SharingLeftOut, type SharingStop, type SharingUnder, type SharingUnderAfter} from '@book.dev/sdk';
 import type {Db} from './dbCore';
 import {dependentChildren} from './pageDependencies';
 import {
-  accessAt, alone, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, sameAccess, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
+  accessAt, alone, closes, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, opensToVisitors, sameAccess, unshared, type Anyway, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
 } from './pageAccess';
 
 /** Changes to what pages hand on, and to where pages are, happen one after another. Whatever
@@ -196,6 +196,14 @@ export function keptUnder(nodes: AccessNodes, id: string, setting: PageVisibilit
   return narrowerSetting(place, had) === place ? null : had;
 }
 
+/** How the pages of `before` would be after a change to one of them that says nothing of those
+ *  under it. */
+const tried = (before: AccessWithin, id: string, library: EffectiveVisibility, page: StoredAccessNode) => {
+  const nodes: AccessNodes = new Map(before.nodes).set(id, page);
+  return keptClosed(nodes, underBefore(before, nodes, id), library, (one) => !nodes.get(one)!.trashed);
+};
+const liveUnder = (before: AccessWithin, id: string): string[] => [...before.access.keys()].filter((one) => one !== id && !before.nodes.get(one)!.trashed);
+
 /**
  * What sharing only the page itself (`only`), or giving it another general setting that
  * says nothing of the live pages under it, would do to keep those as closed as they are.
@@ -205,14 +213,13 @@ export function keptUnder(nodes: AccessNodes, id: string, setting: PageVisibilit
  */
 export function keptAlone(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean): NonNullable<PageSharing['keeps']> {
   const page = before.nodes.get(id)!;
-  const live = [...before.access.keys()].filter((one) => one !== id && !before.nodes.get(one)!.trashed);
+  const live = liveUnder(before, id);
   const seen = new Set(live.filter((one) => reads(one)));
   const out: NonNullable<PageSharing['keeps']> = {};
   const note = (what: keyof typeof out, change: Partial<AccessNode>): void => {
-    const nodes: AccessNodes = new Map(before.nodes).set(id, {...page, ...change});
-    const then = keptClosed(nodes, underBefore(before, nodes, id), library, (one) => !nodes.get(one)!.trashed);
+    const then = tried(before, id, library, {...page, ...change});
     const patches = [...then.patches].filter(([one]) => seen.has(one));
-    const separate = patches.filter(([one, {ownAccess}]) => ownAccess && !nodes.get(one)!.ownAccess).map(([one]) => one);
+    const separate = patches.filter(([one, {ownAccess}]) => ownAccess && !before.nodes.get(one)!.ownAccess).map(([one]) => one);
     const setting = patches.length - separate.length;
     let lose = 0;
     for (const one of seen) if (!reads(one, {node: then.nodes.get(one)!, access: then.access(one)!})) lose += 1;
@@ -228,6 +235,55 @@ export function keptAlone(before: AccessWithin, id: string, library: EffectiveVi
     note(visibility, {visibility, visibilityUnder: keptUnder(before.nodes, id, visibility, page.ownAccess, library)});
   }
   return out;
+}
+
+/**
+ * On how many of the pages under a page somebody loses access when it gets another general
+ * setting by itself. What keeps those pages closed is stored with them, so the old setting
+ * mostly doesn't bring it back. Rows that go with the page aren't counted: they do what it does.
+ */
+export function othersLose(before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string) => boolean, anyway: Anyway): NonNullable<PageSharing['othersLose']> {
+  const page = before.nodes.get(id)!;
+  const seen = liveUnder(before, id).filter((one) => reads(one));
+  const out: NonNullable<PageSharing['othersLose']> = {};
+  const set = (at: AccessWithin, visibility: PageVisibility) =>
+    tried(at, id, library, {...at.nodes.get(id)!, visibility, visibilityUnder: keptUnder(at.nodes, id, visibility, page.ownAccess, library)});
+  for (const visibility of PAGE_VISIBILITIES) {
+    if (visibility === page.visibility) continue;
+    const then = set(before, visibility);
+    const lost = seen.filter((one) => !goesWithDatabase(before.nodes, one, id) && closes(before.access.get(one)!, then.access(one)!, anyway));
+    if (!lost.length) continue;
+    const back = set({nodes: new Map(then.nodes), access: new Map([...before.access.keys()].map((one) => [one, then.access(one)!]))}, page.visibility);
+    out[visibility] = {pages: lost.length, gone: lost.filter((one) => closes(before.access.get(one)!, back.access(one)!, anyway)).length};
+  }
+  return out;
+}
+
+/** What {@link unshared} would end, or null when that is nothing. `above` are the people that
+ *  reach the page from other pages, as far as they may be named. */
+export function stopEnds(
+  before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean, above: SharingStop['above'], anyway: Anyway,
+): Omit<SharingStop, 'forms'> | null {
+  const then = tried(before, id, library, unshared(before.nodes, id, library));
+  const [was, now] = [before.access.get(id)!, then.access(id)!];
+  const live = liveUnder(before, id);
+  const lost = new Set(live.filter((one) => closes(before.access.get(one)!, then.access(one)!, anyway)));
+  if (!lost.size && !before.nodes.get(id)!.grants.length && !closes(was, now, anyway)) return null;
+  const seen = live.filter((one) => reads(one));
+  const ended = seen.filter((one) => lost.has(one));
+  const rows = ended.filter((one) => before.nodes.get(one)!.row).length;
+  return {
+    visibility: now.visibility,
+    usual: now.visibility === library,
+    ends: opensScope(now, was) ? was.visibility : null,
+    above: was.grants.some(({from}) => from !== id) ? above : {names: [], more: 0},
+    under: {pages: ended.length - rows, rows},
+    stay: seen.filter((one) => {
+      const {visibility, from, grants} = then.access(one)!;
+      return grants.length > 0 || (from !== null && opensToVisitors(visibility));
+    }).length,
+    ...(reads(id, {node: then.nodes.get(id)!, access: now}) ? {} : {you: true as const}),
+  };
 }
 
 /** How many pages a preview names; the counts are of all of them. */

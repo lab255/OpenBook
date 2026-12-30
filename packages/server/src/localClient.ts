@@ -832,6 +832,11 @@ export class LocalDataClient implements DataClient {
     return this.store.pageSharing(pageId, localPrincipal());
   }
 
+  async stopSharing(pageId: string): Promise<PageVisibilitySettings> {
+    await this.store.stopSharing(pageId);
+    return (await this.store.getPageVisibility(pageId))!;
+  }
+
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean> {
     return this.store.removePageAcl(pageId, key);
   }

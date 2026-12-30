@@ -253,6 +253,7 @@ export const API = {
    * write of the page itself (you manage sharing of pages you can write).
    */
   pageSharing: (id: string): string => `/api/pages/${encodeURIComponent(id)}/sharing`,
+  stopSharing: (id: string): string => `/api/pages/${encodeURIComponent(id)}/sharing/stop`,
   pageMoveAccess: (id: string): string => `/api/pages/${encodeURIComponent(id)}/move-access`,
   pageAcl: (id: string): string => `/api/pages/${encodeURIComponent(id)}/acl`,
   /** What the caller may do with the page: `GET` returns {@link MyPageAccess} (read-gated). */

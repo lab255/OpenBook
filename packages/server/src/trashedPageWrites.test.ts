@@ -21,6 +21,7 @@ const decisions: Record<string, number | string> = {
   'DELETE /api/pages/:id': 404,
   'POST /api/pages/:id/acl': 409,
   'DELETE /api/pages/:id/acl': 409,
+  'POST /api/pages/:id/sharing/stop': 409,
   'PUT /api/pages/:id/visibility': 409,
   'PUT /api/pages/:id/agent-edits': 409,
   'POST /api/pages/:id/proposals': 409,
@@ -62,7 +63,7 @@ for (const who of ['owner', 'writer', 'write-pat', 'stranger']) {
       const body = {id: page.id, pageId: page.id, data: snapshot, name: 'must-not-land', properties: {x: 1}, visibility: 'public', agentEdits: 'direct', subject: `${ISS}#reader`, invitee: `${ISS}#reader`, level: 'write', authorName: 'writer', authorKind: 'human', kind: 'replace-text', body: [], status: 'accepted', parentId: null, orderedIds: [page.id], update: 'AAA='};
       const request = {method, headers: {'Content-Type': 'application/json', ...f.headers[who]}, body: JSON.stringify(body)};
       const response = await app.request(path, request);
-      const policyPat = who === 'write-pat' && (/\/(acl|visibility|agent-edits)$/.test(template!) || template === '/api/databases');
+      const policyPat = who === 'write-pat' && (/\/(acl|sharing\/stop|visibility|agent-edits)$/.test(template!) || template === '/api/databases');
       if (who === 'stranger') {
         const missing = await app.request(path.replace(id, randomUUID()), {...request, body: JSON.stringify({...body, id: randomUUID(), pageId: randomUUID()})});
         expect([response.status, await response.text()], route).toEqual([missing.status, await missing.text()]);

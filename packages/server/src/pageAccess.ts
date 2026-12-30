@@ -232,6 +232,21 @@ const newInPublic = newTo('read');
 export const opens = (before: PageAccess, after: PageAccess): boolean =>
   opensScope(before, after) || newPeople(before, after).length > 0;
 
+/** What a person can still do on a page without being added to it. */
+export type Anyway = (who: AclEntry, setting: EffectiveVisibility) => AclLevel | null;
+
+/** Whether somebody can do less on the page than before. */
+export const closes = (before: PageAccess, after: PageAccess, anyway: Anyway): boolean => {
+  if (opensScope(after, before)) return true;
+  if (before.grants === after.grants) return false;
+  const [was, now] = [levels(before.grants), levels(after.grants)];
+  return before.grants.some(({grant}) => {
+    const had = was.get(key(grant))!;
+    const has = [now.get(key(grant)), anyway(grant, after.visibility)];
+    return !has.includes('write') && (had === 'write' || !has.includes('read'));
+  });
+};
+
 /** Whether everybody can do the same as before on a page. */
 export const sameAccess = (before: PageAccess, after: PageAccess): boolean =>
   before.visibility === after.visibility && (before.grants === after.grants || samePeople(before.grants, after.grants));
@@ -277,6 +292,34 @@ export function settingOfCopy(original: Pick<AccessNode, 'visibility' | 'ownAcce
 /** What a new page would be open to at a place. */
 export const accessAt = (nodes: ReadonlyMap<string, AccessNode>, at: Pick<AccessNode, 'id' | 'up' | 'row'> & {ownAccess?: boolean}, library: EffectiveVisibility): PageAccess =>
   foldAccess(new Map([...nodes, [at.id, {visibility: 'inherit', visibilityUnder: null, ownAccess: false, grants: [], ...at}]]), library)(at.id)!;
+
+/** What is left of a setting that opens a page to more people than usual. */
+const usualOf = (setting: EffectiveVisibility, library: EffectiveVisibility): EffectiveVisibility =>
+  OPENNESS[library] <= OPENNESS[setting] ? library : opensToVisitors(setting) ? 'members' : setting;
+
+/**
+ * The page once it is no longer shared: without its people, and with nothing from the pages
+ * above it. It has the library's usual setting, unless its own is closer than that. So is
+ * what it hands on. Nobody gets more by it.
+ */
+export function unshared<N extends AccessNode>(nodes: ReadonlyMap<string, N>, id: string, library: EffectiveVisibility): N {
+  const page = nodes.get(id)!;
+  const access = foldAccess(nodes, library)(id)!;
+  const above = page.up ? nodes.get(page.up) : undefined;
+  const given = access.from !== null && access.from !== id;
+  const reached = access.grants.some(({from}) => from !== id);
+  const after = {...page, grants: []};
+  if (page.visibility !== 'restricted' && (page.visibility !== 'inherit' || reached || (given && (opensToVisitors(access.visibility) || OPENNESS[access.visibility] > OPENNESS[library])))) {
+    const left = usualOf(access.visibility, library);
+    after.visibility = left === library ? 'inherit' : left;
+    if (above && (handsOn(foldAccess(nodes, library)(above.id)) || (page.row && above.visibility !== 'inherit'))) after.ownAccess = true;
+  }
+  if (page.visibilityUnder) {
+    const left = usualOf(access.passes.visibility!, library);
+    after.visibilityUnder = left === library && left !== 'restricted' ? null : left;
+  }
+  return after;
+}
 
 /** What a page has on its own, with nothing from above but the page of its database. */
 export const alone = (node: AccessNode, up: AccessNode | undefined, library: EffectiveVisibility): PageAccess =>

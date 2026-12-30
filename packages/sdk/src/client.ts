@@ -629,6 +629,8 @@ export interface DataClient {
   sharePage(pageId: string, invitee: string, level?: AclLevel, under?: boolean): Promise<PageAcl>;
   /** What sharing the page takes in, and what reaches it from above (gated on page write). */
   getPageSharing(pageId: string): Promise<PageSharing>;
+  /** End all that {@link PageSharing.stop} names, in one step. Only for servers that name it. */
+  stopSharing(pageId: string): Promise<PageVisibilitySettings>;
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean>;
   /** Everyone and everything that can open the library. Owner and admins only. */
@@ -2393,6 +2395,10 @@ export class HttpDataClient implements DataClient {
 
   async getPageSharing(pageId: string): Promise<PageSharing> {
     return this.request<PageSharing>('GET', API.pageSharing(pageId));
+  }
+
+  async stopSharing(pageId: string): Promise<PageVisibilitySettings> {
+    return this.request<PageVisibilitySettings>('POST', API.stopSharing(pageId), {});
   }
 
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */

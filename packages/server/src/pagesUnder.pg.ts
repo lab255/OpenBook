@@ -365,6 +365,7 @@ describe('two people at once', () => {
     ['adds somebody', (one, id) => one.setPageAcl(id, {email: 'bo2@example.com', level: 'write'}, bo)],
     ['opens the page', (one, id) => one.setPageVisibility(id, 'public', {by: bo})],
     ['removes somebody', (one, id) => one.removePageAcl(id, {subject: user('cy').subject}, bo)],
+    ['stops sharing it', (one, id) => one.stopSharing(id, bo)],
     ['moves the page', async (one, id) => one.movePage(id, await page('Elsewhere'), [id], bo)],
   ];
   const LOST: Array<[says: string, lose: (one: PageStore, id: string, member: string) => Promise<unknown>, at: string, status: number, role?: 'admin']> = [

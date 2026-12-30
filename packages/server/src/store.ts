@@ -76,11 +76,11 @@ import type {Db} from './dbCore';
 import {INDEXABLE_PAGES_SQL, type IndexablePage} from './ai/search';
 import {isAgentApiEnabled, type AgentTokenRow} from './agentTokens';
 import {
-  accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, underAfter,
+  accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, othersLose, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, stopEnds, underAfter,
   type AccessNodes, type MovePlan, type StoredAccessNode,
 } from './accessTree';
 import {Proposals, proposedSchema, type Place, type ProposedPage} from './proposals';
-import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, opensToVisitors, perList, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
+import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, opensToVisitors, perList, settingOfCopy, standsAlone, unshared, type AccessNode, type Anyway, type PageAccess} from './pageAccess';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
@@ -6649,13 +6649,23 @@ export class PageStore {
     return result;
   }
 
+  private async withoutBeingAddedTx(tx: Db): Promise<Anyway> {
+    const {ownerSubject} = await new PageStore(tx).getInstanceConfig();
+    const roles = new Map((await tx.query<{subject: string; role: string}>('SELECT subject, role FROM members WHERE status = \'active\' AND subject IS NOT NULL')).map(({subject, role}) => [subject, role]));
+    return ({subject}, setting) => {
+      const role = subject === ownerSubject ? 'admin' : subject && roles.get(subject);
+      return role === 'admin' ? 'write' : opensToVisitors(setting) || (role && setting === 'members') ? 'read' : null;
+    };
+  }
+
   /** What sharing a page with those under it takes in, and who reaches it from above. */
   async pageSharing(pageId: string, principal: Principal): Promise<PageSharing> {
     pageId = plainId(pageId);
-    const {library, within, can} = await dependencyTransaction(this.db, async (tx) => {
+    const {library, within, can, forms, anyway} = await dependencyTransaction(this.db, async (tx) => {
       const library = await this.libraryVisibility(tx);
       const within = await accessWithin(tx, [pageId], library);
-      return {library, within, can: await this.accessCheck(tx, principal, within)};
+      const [{forms}] = await tx.query<{forms: number | string}>('SELECT count(*) AS forms FROM database_form_capabilities f JOIN databases d ON d.id = f.database_id WHERE d.page_id = $1', [pageId]);
+      return {library, within, can: await this.accessCheck(tx, principal, within), forms: Number(forms), anyway: await this.withoutBeingAddedTx(tx)};
     });
     // All is read. Under thousands of pages the rest takes a while too, so let others go first.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -6671,16 +6681,46 @@ export class PageStore {
     const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
     const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
     const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
+    const reads = (id: string, then?: Parameters<typeof can>[1]) => can(id, then).canRead;
+    const [stop, lose] = [stopEnds(within, pageId, library, reads, others, anyway), othersLose(within, pageId, library, reads, anyway)];
     return {
       people: sharingUnder(nodes, pageId, library, 'people', can),
       visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
-      keeps: keptAlone(within, pageId, library, (id, then) => can(id, then).canRead),
+      keeps: keptAlone(within, pageId, library, reads),
       ...(after ? {underAfter: after} : {}),
+      ...(stop ? {stop: {...stop, forms}} : {}),
+      ...(Object.keys(lose).length ? {othersLose: lose} : {}),
       above: standsAlone(page) ? [] : shown,
       moreAbove: standsAlone(page) ? 0 : more,
       // One that is closed and also kept separate would still be kept separate without its setting.
       ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
     };
+  }
+
+  /**
+   * End all that a page is shared with, at once: see {@link unshared}. `false` when there is no
+   * such page. As with any change to its sharing, no page under it opens to anybody new.
+   */
+  async stopSharing(pageId: string, by?: Principal): Promise<boolean> {
+    pageId = plainId(pageId);
+    const removed = await this.pageWriteTx(async (tx) => {
+      await lockAccessTree(tx);
+      await this.requireStillWriteTx(tx, pageId, by);
+      await this.assertPageLiveTx(tx, pageId);
+      const nodes = await readAccessNodes(tx, [pageId]);
+      if (!nodes.has(pageId)) return null;
+      const {visibility, visibilityUnder, ownAccess} = unshared(nodes, pageId, await this.libraryVisibility(tx));
+      return this.changeSharingTx(tx, pageId, by, false, async () => {
+        await tx.query('UPDATE pages SET visibility = $2, visibility_under = $3, own_access = $4 WHERE id = $1', [pageId, visibility, visibilityUnder, ownAccess]);
+        return tx.query<{subject: string | null; email: string | null}>('DELETE FROM page_acl WHERE page_id = $1 RETURNING subject, email', [pageId]);
+      });
+    });
+    if (!removed) return false;
+    this.bumpAccess();
+    if (removed.length && await this.isLedgerPage(pageId)) {
+      for (const {subject, email} of removed) await this.ledger.recordAclChange('revoke', pageId, {subject, email, level: null});
+    }
+    return true;
   }
 
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or

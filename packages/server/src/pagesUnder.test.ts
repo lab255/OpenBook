@@ -802,7 +802,7 @@ describe('who may include the pages under one', () => {
     await store.updateInstanceConfig({agentEdits: 'direct'});
     for (const [method, path, body] of [
       ['POST', 'acl', {invitee: subjectOf('ann'), under: true}], ['PUT', 'visibility', {visibility: 'public', under: true}],
-      ['GET', 'sharing', undefined], ['GET', 'move-access', undefined],
+      ['GET', 'sharing', undefined], ['POST', 'sharing/stop', {}], ['GET', 'move-access', undefined],
     ] as const) expect((await send('owner\'s agent', method, `/api/pages/${top}/${path}`, body)).status, path).toBe(403);
   });
 });
@@ -1074,4 +1074,119 @@ describe('a backup', () => {
       await expect(store.importBundle({...backup, pageAccess: [{...backup.pageAccess![0], ...spoil}], mode: 'overwrite'} as never)).rejects.toThrow('invalid backup');
     }
   });
+});
+
+describe('stopping to share a page', () => {
+  const stop = (who: string, id: string) => send<PageVisibilitySettings>(who, 'POST', `/api/pages/${id}/sharing/stop`, {});
+  const said = async (id: string, who = 'owner') => (await send<PageSharing>(who, 'GET', `/api/pages/${id}/sharing`)).body.stop;
+
+  it('ends the link, the people and the pages under it, in one step', async () => {
+    const top = await page('Garden plan');
+    const [under, own] = [await page('Beds', top), await page('Seeds', top)];
+    await store.setPageVisibility(top, {visibility: 'public', under: true});
+    await share(top, 'ann', {level: 'write', under: true});
+    await store.setPageVisibility(own, 'public');
+    await store.setPageVisibility(top, {listed: false});
+    expect(await said(top)).toEqual({visibility: 'members', usual: true, ends: 'public', above: {names: [], more: 0}, under: {pages: 2, rows: 0}, stay: 1, forms: 0});
+    const {status, body} = await stop('owner', top);
+    expect([status, body]).toMatchObject([200, {visibility: 'inherit', under: false, listed: false}]);
+    expect(await Promise.all([top, under].map(readers))).toEqual([[], []]);
+    expect(await store.getPageAcl(top)).toEqual([]);
+    // Shared on its own, so only what came from above is gone.
+    expect(await readers(own)).toEqual(['ann', 'bo', 'cy', 'stranger', 'guest']);
+    expect(await said(top)).toBeUndefined();
+    expect((await store.listEdits(top, 1))[0]).toMatchObject({kind: 'page.sharing.stop'});
+  });
+
+  it('opens nothing: a page that is closed to members stays closed to them', async () => {
+    const pay = await page('Pay', null, 'restricted');
+    const under = await page('Salaries', pay);
+    await store.setPageVisibility(pay, {visibility: 'restricted', under: true});
+    await share(pay, 'ann');
+    await store.addMember({subject: subjectOf('cy'), role: 'viewer', status: 'active'});
+    expect(await said(pay)).toMatchObject({visibility: 'restricted', usual: false, ends: null, under: {pages: 1, rows: 0}});
+    await stop('owner', pay);
+    expect(await Promise.all([pay, under].map(readers))).toEqual([[], []]);
+  });
+
+  it('leaves members what is usual, and says so where that is every visitor', async () => {
+    await store.addMember({subject: subjectOf('cy'), role: 'viewer', status: 'active'});
+    const id = await page('Page', null, 'public');
+    // Somebody who is a member as well loses nothing on the pages under it.
+    const under = await page('Under', id);
+    await share(id, 'cy');
+    expect(await said(id)).toMatchObject({visibility: 'members', usual: true, ends: 'public', under: {pages: 0, rows: 0}});
+    await stop('owner', id);
+    expect(await Promise.all([id, under].map(readers))).toEqual([['cy'], ['cy']]);
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
+    await share(id, 'ann', {level: 'write'});
+    expect(await said(id)).toMatchObject({visibility: 'public', usual: true, ends: null});
+    await stop('owner', id);
+    expect(await readers(id)).toEqual(['ann', 'bo', 'cy', 'stranger', 'guest']);
+  });
+
+  it('takes a page out of what is shared above it, and names those people only to who manages them', async () => {
+    const top = await page('Section');
+    const id = await page('Notes', top);
+    await store.setPageVisibility(top, {visibility: 'authenticated', under: true});
+    await share(top, 'ann');
+    await share(id, 'bo', {level: 'write'});
+    expect(await said(id)).toMatchObject({ends: 'authenticated', above: {names: [subjectOf('ann')], more: 0}});
+    expect(await said(id, 'bo')).toMatchObject({above: {names: [], more: 1}, you: true});
+    expect((await stop('bo', id)).status).toBe(200);
+    expect(await readers(id)).toEqual([]);
+    expect(await readers(top)).toEqual(['ann', 'bo', 'cy', 'stranger']);
+  });
+
+  it('is for whoever may change the page, and never for an agent', async () => {
+    const id = await page('Page', null, 'public');
+    await share(id, 'bo', {level: 'write'});
+    await share(id, 'cy', {level: 'read'});
+    const before = [await readers(id), await store.getPageVisibility(id)];
+    for (const [who, status] of [['cy', 403], ['stranger', 403], ['guest', 403], ['bo\'s agent', 403], ['owner\'s agent', 403]] as const) expect([who, (await stop(who, id)).status]).toEqual([who, status]);
+    const closed = await page('Closed', null, 'restricted');
+    expect((await stop('bo', closed)).status).toBe(404);
+    expect((await stop('owner', randomUUID())).status).toBe(404);
+    expect([await readers(id), await store.getPageVisibility(id)]).toEqual(before);
+  });
+
+  it('ends a table\'s link, and says that the link of its form goes on', async () => {
+    const id = await page('Sign-ups', null, 'public');
+    const {id: database} = await store.createDatabase({pageId: id, name: 'Table', schema: {properties: [], views: [{id: 'form', name: 'Form', type: 'form'}]}} as never);
+    const entry = await row(database, 'An entry');
+    expect((await send('owner', 'POST', `/api/databases/${database}/views/form/capability`)).status).toBeLessThan(300);
+    expect(await said(id)).toMatchObject({forms: 1, under: {pages: 0, rows: 1}});
+    await stop('owner', id);
+    expect(await readers(entry)).toEqual([]);
+  });
+
+  it('does all or nothing', async () => {
+    const id = await page('Page', null, 'public');
+    await share(id, 'ann');
+    const failing = new PageStore({...db, query: db.query.bind(db), close: async () => {}, begin: (fn, options) => (db as Db).begin((tx) => fn({
+      ...tx, close: async () => {}, begin: tx.begin.bind(tx), query: async (sql, params) => {
+        if (sql.startsWith('DELETE FROM page_acl')) throw new Error('no space');
+        return tx.query(sql, params);
+      },
+    }), options)});
+    await expect(failing.stopSharing(id)).rejects.toThrow('no space');
+    expect(await store.getPageVisibility(id)).toMatchObject({visibility: 'public'});
+    expect(await readers(id)).toContain('ann');
+  });
+});
+
+it('says on how many pages others lose access by another setting, which the old one doesn\'t bring back', async () => {
+  const top = await page('Section');
+  const id = await page('Pay', top, 'members');
+  const under = [await page('Notes', id), await page('More', id)];
+  await store.setPageVisibility(top, {visibility: 'public', under: true});
+  await share(top, 'cy');
+  await share(under[1], 'cy', {level: 'read'});
+  expect(await readers(under[0])).toEqual(['cy']);
+  // Of the second page they lose nothing: they were added to it as well.
+  expect((await send<PageSharing>('owner', 'GET', `/api/pages/${id}/sharing`)).body.othersLose).toEqual({restricted: {pages: 1, gone: 1}});
+  for (const setting of ['restricted', 'members'] as const) {
+    await store.setPageVisibility(id, setting, {by: principal('owner')});
+    expect(await Promise.all(under.map(readers))).toEqual([[], ['cy']]);
+  }
 });
