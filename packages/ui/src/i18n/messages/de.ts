@@ -3601,7 +3601,7 @@ export const de: PartialMessages = {
       noSorts: 'Noch keine Sortierungen.',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Zellen umbrechen'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'Zellen umbrechen', allViews: 'Alle Ansichten'}),
       group: 'Gruppieren',
       fields: 'Felder',
       removeGrouping: 'Gruppierung entfernen',

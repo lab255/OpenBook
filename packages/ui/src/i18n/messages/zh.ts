@@ -3591,7 +3591,7 @@ export const zh: PartialMessages = {
       noSorts: '还没有排序。',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: '单元格自动换行'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: '单元格自动换行', allViews: '所有视图'}),
       group: '分组',
       fields: '字段',
       removeGrouping: '移除分组',

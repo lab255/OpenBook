@@ -23,6 +23,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -60,8 +62,8 @@ import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
 import {useCanManageSharing} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
-import {useFolds, usePrinting} from '@/lib/printing';
-import {TOOLBAR} from '@/screens/page-app-classes';
+import {useFolds, usePrinting, type Folds} from '@/lib/printing';
+import {TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
@@ -76,6 +78,7 @@ import type {PropertyMenuHandle} from './databaseMenus';
 import {
   BoardView,
   CalendarView,
+  foldsEmptyGroups,
   GalleryView,
   groupCollapsed,
   GroupContextMenu,
@@ -676,7 +679,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
       return next;
     });
 
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   const groups = groupProp || groupByParent ? groupRowsBy(db.visibleRows, view.groupByPropertyId, schema) : null;
   const allCollapsed = !!groups && groups.length > 0 && groups.every((g) => groupCollapsed(g, collapsed, collapseEmpty));
   // Flat (ungrouped) view arranges rows into a sub-item tree.
@@ -971,7 +974,7 @@ const ListRow: React.FC<{db: UseDatabase; columns: DatabaseProperty[]; row: Data
 const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, view}) => {
   const groupByParent = view.groupByPropertyId === PARENT_GROUP_ID;
   const groupProp = !groupByParent && view.groupByPropertyId ? schema.find((p) => p.id === view.groupByPropertyId) : undefined;
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   useRelationGroupTitles(groupProp);
   const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string) =>
@@ -1051,11 +1054,12 @@ const NewerClientRequiredView: React.FC<{type: unknown}> = ({type}) => (
 );
 
 /** Render the active view's body for its layout type. */
-export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: DatabaseProperty[]; schema: DatabaseProperty[]; canEdit?: boolean; canManagePublication?: boolean}> = ({
+export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: DatabaseProperty[]; schema: DatabaseProperty[]; canEdit?: boolean; canManagePublication?: boolean; folds: Folds}> = ({
   db,
   view,
   columns,
   schema,
+  folds,
   canEdit = true,
   canManagePublication = true,
 }) => {
@@ -1084,7 +1088,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
   case 'gallery':
     return <GalleryView db={db} view={view} properties={columns} />;
   case 'board':
-    return <BoardView db={db} view={view} properties={schema} cardProperties={columns} />;
+    return <BoardView key={view.id} db={db} view={view} properties={schema} cardProperties={columns} canEdit={canEdit} folds={folds} />;
   case 'calendar':
     return <CalendarView db={db} view={view} properties={schema} cardProperties={explicitCols} />;
   case 'timeline':
@@ -1125,7 +1129,8 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
 /** Quick-search box: filters the active view's rows across every column. */
 const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
-  <div className={cn('ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border', TOOLBAR.search)}>
+  // A label, because in a narrow toolbar the field is only its icon until it has focus.
+  <label title={t('database.table.searchRows')} className="ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
       ref={inputRef}
@@ -1143,7 +1148,7 @@ const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElemen
         <X className="h-3 w-3" />
       </button>
     )}
-  </div>
+  </label>
 );
 
 /**
@@ -1159,7 +1164,7 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
         onClick={() => void db.addRow()}
         className="ob-compact flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Plus className="h-3.5 w-3.5" /> {t('database.board.add')}
+        <Plus className="h-3.5 w-3.5" /> <span className={TOOLBAR.newLabel}>{t('database.board.add')}</span>
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -1265,6 +1270,49 @@ export const ViewTabContextMenu: React.FC<{
   );
 };
 
+/** Room for the menu that lists every view, and for the fade over the last one in sight. */
+const VIEWS_MENU = 30;
+const VIEWS_FADE = 20;
+
+/** Whether a narrow toolbar cuts off some of its views. Keeps the open one in sight. */
+function useCutViews(strip: React.RefObject<HTMLDivElement | null>, activeId: string, views: DbView[]): boolean {
+  const [cut, setCut] = useState(false);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = (): void => setCut((was) => el.scrollWidth - (was ? VIEWS_FADE : 0) > el.clientWidth + (was ? VIEWS_MENU : 0));
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [strip, activeId, views]);
+  useEffect(() => {
+    const el = strip.current;
+    const tab = [...(el?.querySelectorAll<HTMLElement>('[data-view-tab]') ?? [])].find((t) => t.dataset.viewTab === activeId);
+    if (!cut || !el || !tab) return;
+    // Not scrollIntoView: that would scroll the page as well.
+    const [box, at] = [el.getBoundingClientRect(), tab.getBoundingClientRect()];
+    el.scrollLeft += Math.min(0, at.left - box.left - 4) || Math.max(0, at.right - box.right + VIEWS_FADE);
+  }, [strip, activeId, cut]);
+  return cut;
+}
+
+/** Every view by name, for a toolbar too narrow to show them. */
+const AllViewsMenu: React.FC<{db: UseDatabase; view: DbView}> = ({db, view}) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <IconButton aria-label={t('database.toolbar.allViews')} title={t('database.toolbar.allViews')}>
+        <ChevronDown className="h-4 w-4" />
+      </IconButton>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className={MENU_WIDTH_SM}>
+      <DropdownMenuRadioGroup value={view.id} onValueChange={(id) => db.setActiveViewId(id)}>
+        {db.database!.schema.views.map((v) => <DropdownMenuRadioItem key={v.id} value={v.id}>{v.name}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>
+);
+
 export const Toolbar: React.FC<{
   db: UseDatabase;
   view: DbView;
@@ -1274,6 +1322,7 @@ export const Toolbar: React.FC<{
   chipEditor?: 'filter' | 'sort' | 'group' | null;
   onChipEditorChange?: (editor: 'filter' | 'sort' | 'group' | null) => void;
   searchRef?: React.Ref<HTMLInputElement>;
+  folds?: Folds;
 }> = ({
   db,
   view,
@@ -1283,12 +1332,15 @@ export const Toolbar: React.FC<{
   chipEditor,
   onChipEditorChange,
   searchRef,
+  folds,
 }) => {
   const viewOnly = useReadOnlyHere();
   const focusAfterRename = useRef<string | null>(null);
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
+  const strip = useRef<HTMLDivElement>(null);
+  const cut = useCutViews(strip, view.id, db.database!.schema.views);
   return (
     <div
       className={cn('mb-2 flex items-center gap-2 overflow-x-auto print:hidden max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
@@ -1298,76 +1350,79 @@ export const Toolbar: React.FC<{
           the toolbar stays compact instead of wrapping into three rows (62px).
           Wider windows measure the toolbar itself and give way in steps: see
           TOOLBAR. */}
-      <div className="flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap">
-        {db.database!.schema.views.map((v) => {
-          const Icon = viewIcon(v.type);
-          const active = v.id === view.id;
-          // Icons alone can't tell two views of one type apart, so those keep a name.
-          const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
-          if (renamingId === v.id) {
+      <div className={cn('flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap', TOOLBAR.views)}>
+        <div ref={strip} className={cn(TOOLBAR.strip, cut && TOOLBAR.stripCut)}>
+          {db.database!.schema.views.map((v) => {
+            const Icon = viewIcon(v.type);
+            const active = v.id === view.id;
+            // Icons alone can't tell two views of one type apart, so those keep a name.
+            const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
+            if (renamingId === v.id) {
+              return (
+                <input
+                  key={v.id}
+                  autoFocus
+                  defaultValue={v.name}
+                  onBlur={(e) => {
+                    void db.renameView(v.id, e.target.value);
+                    setRenamingId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                    focusAfterRename.current = v.id;
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    else setRenamingId(null);
+                  }}
+                  className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
+                  aria-label={t('database.viewMenu.rename')}
+                />
+              );
+            }
             return (
-              <input
-                key={v.id}
-                autoFocus
-                defaultValue={v.name}
-                onBlur={(e) => {
-                  void db.renameView(v.id, e.target.value);
-                  setRenamingId(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Enter' && e.key !== 'Escape') return;
-                  focusAfterRename.current = v.id;
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  else setRenamingId(null);
-                }}
-                className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
-                aria-label={t('database.viewMenu.rename')}
-              />
+              <ViewTabContextMenu key={v.id} db={db} view={v} onRename={() => setRenamingId(v.id)}>
+                <button
+                  data-view-tab={v.id}
+                  ref={(tab) => {
+                    if (tab && focusAfterRename.current === v.id) {
+                      focusAfterRename.current = null;
+                      tab.focus({preventScroll: true});
+                    }
+                  }}
+                  title={v.name}
+                  draggable
+                  onDoubleClick={() => { if (!viewOnly) setRenamingId(v.id); }}
+                  onDragStart={() => setDragView(v.id)}
+                  onDragEnd={() => {
+                    setDragView(null);
+                    setOverView(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (dragView && dragView !== v.id) {
+                      e.preventDefault();
+                      setOverView(v.id);
+                    }
+                  }}
+                  onDrop={() => {
+                    if (dragView && dragView !== v.id) void db.reorderView(dragView, v.id);
+                    setDragView(null);
+                    setOverView(null);
+                  }}
+                  onClick={() => db.setActiveViewId(v.id)}
+                  className={cn(
+                    'ob-compact flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
+                    active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover hover:text-foreground',
+                    dragView === v.id && 'opacity-40',
+                    overView === v.id && dragView !== v.id && 'ring-1 ring-brand/50',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
+                </button>
+              </ViewTabContextMenu>
             );
-          }
-          return (
-            <ViewTabContextMenu key={v.id} db={db} view={v} onRename={() => setRenamingId(v.id)}>
-              <button
-                data-view-tab={v.id}
-                ref={(tab) => {
-                  if (tab && focusAfterRename.current === v.id) {
-                    focusAfterRename.current = null;
-                    tab.focus({preventScroll: true});
-                  }
-                }}
-                title={v.name}
-                draggable
-                onDoubleClick={() => { if (!viewOnly) setRenamingId(v.id); }}
-                onDragStart={() => setDragView(v.id)}
-                onDragEnd={() => {
-                  setDragView(null);
-                  setOverView(null);
-                }}
-                onDragOver={(e) => {
-                  if (dragView && dragView !== v.id) {
-                    e.preventDefault();
-                    setOverView(v.id);
-                  }
-                }}
-                onDrop={() => {
-                  if (dragView && dragView !== v.id) void db.reorderView(dragView, v.id);
-                  setDragView(null);
-                  setOverView(null);
-                }}
-                onClick={() => db.setActiveViewId(v.id)}
-                className={cn(
-                  'ob-compact flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
-                  active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover hover:text-foreground',
-                  dragView === v.id && 'opacity-40',
-                  overView === v.id && dragView !== v.id && 'ring-1 ring-brand/50',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
-              </button>
-            </ViewTabContextMenu>
-          );
-        })}
+          })}
+        </div>
+        {cut && <AllViewsMenu db={db} view={view} />}
         <WhenEditable><AddViewMenu onAdd={onAddView} /></WhenEditable>
       </div>
       <div className={cn('flex shrink-0 items-center gap-1 sm:ml-auto', TOOLBAR.tools)}>
@@ -1406,7 +1461,7 @@ export const Toolbar: React.FC<{
             </span>
           </>
         )}
-        {!viewOnly && <ViewOptionsMenu db={db} view={view} />}
+        {!viewOnly && <ViewOptionsMenu db={db} view={view} folds={folds} />}
         {rowAware && (
           <span className={cn('px-1 text-xs text-muted-foreground', TOOLBAR.count)}>
             {db.visibleRows.length === db.rows.length
@@ -1733,6 +1788,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null);
   const [chipEditor, setChipEditor] = useState<'filter' | 'sort' | 'group' | null>(null);
   const [expiryOpen, setExpiryOpen] = useState(false);
+  const folds = useFolds();
   // Add a view. When its layout still needs a property picked (fresh DB with no
   // date/location/dependency/group-by column), the in-body ViewSetupCard offers
   // the one-click fix — no need to pop View options open over it.
@@ -1782,10 +1838,11 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
             chipEditor={chipEditor}
             onChipEditorChange={setChipEditor}
             searchRef={searchRef}
+            folds={folds}
           />
           {rowAware && (
             <>
-              <div className="flex flex-wrap items-center gap-x-3 print:hidden">
+              <div className={cn('flex flex-wrap items-center gap-x-3 print:hidden', UNDER_TOOLBAR.bar)}>
                 <FilterChips db={db} view={view} onEdit={() => setChipEditor('filter')} />
                 <SortChips db={db} view={view} onEdit={() => setChipEditor('sort')} />
                 <GroupChips db={db} view={view} onEdit={() => setChipEditor('group')} />
@@ -1799,6 +1856,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               view={view}
               columns={columns}
               schema={schema}
+              folds={folds}
               canEdit={canEdit}
               canManagePublication={canManagePublication}
             />

@@ -3598,7 +3598,7 @@ export const ja: PartialMessages = {
       noSorts: '並べ替えはまだありません。',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'セル内で折り返す'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'セル内で折り返す', allViews: 'すべてのビュー'}),
       group: 'グループ',
       fields: 'フィールド',
       removeGrouping: 'グループ化を解除',

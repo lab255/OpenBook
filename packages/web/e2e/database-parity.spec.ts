@@ -48,15 +48,6 @@ async function addColumn(page: import('@playwright/test').Page, name: string, ty
   await expect(page.getByText(name, {exact: true})).toBeVisible();
 }
 
-// Empty groups fold by default ("Collapse empty groups" is on), so a board with
-// no rows shows every column as a narrow Expand strip. Turn the toggle off so
-// the empty columns expand into full, draggable/collapsible headers.
-async function expandEmptyGroups(page: import('@playwright/test').Page): Promise<void> {
-  await page.getByRole('button', {name: 'View options'}).click();
-  await page.getByText('Collapse empty groups').click();
-  await page.keyboard.press('Escape');
-}
-
 // A status property edits via a grouped dropdown (To-do / In progress / Complete).
 test('status property: grouped option dropdown', {tag: ['@database']}, async ({page}) => {
   await newDatabase(page);
@@ -130,10 +121,6 @@ test('calendar drag: reschedule a row by dragging to another day', {tag: ['@data
 test('board column reorder: drag a kanban column', {tag: ['@database']}, async ({page}) => {
   await newDatabase(page); // default columns Status (Todo / In progress / Done) + Notes
   await page.getByRole('button', {name: 'Board', exact: true}).click(); // groups by Status
-
-  // A fresh board has no rows, so every status column auto-collapses (empty
-  // groups fold by default). Turn that off so the headers expand + drag.
-  await expandEmptyGroups(page);
 
   // Columns start ordered Todo · In progress · Done.
   const cols = page.locator('[data-col-key]');
@@ -462,7 +449,6 @@ test('reorder select options: drag an option to the top', {tag: ['@database']}, 
 test('board column collapse: fold and unfold a kanban column', {tag: ['@database']}, async ({page}) => {
   await newDatabase(page); // default columns Status (Todo / In progress / Done) + Notes
   await page.getByRole('button', {name: 'Board', exact: true}).click(); // groups by Status
-  await expandEmptyGroups(page); // a rowless board folds every column otherwise
 
   // Collapse the Todo column → its expand affordance appears, collapse one goes.
   // Assert on presence (count), not visibility, so the toggle's width/chevron
@@ -477,34 +463,23 @@ test('board column collapse: fold and unfold a kanban column', {tag: ['@database
   await expect(page.getByRole('button', {name: 'Expand Todo column'})).toHaveCount(0);
 });
 
-// "Collapse empty groups" (on by default) folds groups that currently have no
-// rows; on a board they shrink to a narrow Expand strip, and turning the toggle
-// off reopens them.
-test('collapse empty groups: empty board columns fold by default, toggle reopens them', {tag: ['@database']}, async ({page}) => {
+// A board's empty columns stay open, each with "New", so its first cards have
+// somewhere to go. "Collapse empty groups" folds them for whoever wants that.
+test('empty board columns stay open, and fold with "Collapse empty groups"', {tag: ['@database']}, async ({page}) => {
   await newDatabase(page); // Status select: Todo / In progress / Done
-
-  // One row in the Todo group; the other two status groups stay empty.
-  await page.getByRole('button', {name: 'New row'}).click();
-  await page.getByRole('table').getByRole('button', {name: 'Empty'}).first().click();
-  await page.getByRole('menuitem', {name: 'Todo'}).click();
-
-  // On the board (groups by Status) the empty In progress / Done columns fold to
-  // an Expand strip by default, while the populated Todo column stays open.
   await page.getByRole('button', {name: 'Board', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Expand In progress column'})).toHaveCount(1);
-  await expect(page.getByRole('button', {name: 'Expand Done column'})).toHaveCount(1);
-  await expect(page.getByRole('button', {name: 'Collapse Todo column'})).toHaveCount(1);
+  await expect(page.getByRole('button', {name: /^Collapse .* column$/})).toHaveCount(3);
 
-  // Turn "Collapse empty groups" off → the empty columns reopen (their Collapse
-  // affordance appears; the Expand strip is gone). Count-based so the re-render
-  // settles before the assertions resolve.
+  // The first card goes straight into an empty column.
+  await page.getByRole('button', {name: 'New', exact: true}).nth(1).click();
+  await expect(page.locator('[data-col-key]', {hasText: 'In progress'})).toContainText('1');
+
   await page.getByRole('button', {name: 'View options'}).click();
   await page.getByText('Collapse empty groups').click();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', {name: 'Expand Todo column'})).toHaveCount(1);
+  await expect(page.getByRole('button', {name: 'Expand Done column'})).toHaveCount(1);
   await expect(page.getByRole('button', {name: 'Collapse In progress column'})).toHaveCount(1);
-  await expect(page.getByRole('button', {name: 'Collapse Done column'})).toHaveCount(1);
-  await expect(page.getByRole('button', {name: 'Expand In progress column'})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Expand Done column'})).toHaveCount(0);
 });
 
 // A date property can "Include time", switching its cell to a datetime input

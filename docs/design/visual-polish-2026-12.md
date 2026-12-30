@@ -80,10 +80,13 @@ The neutral sidebar matches the tinted one. `sidebarColours.test.ts` checks ever
 - In a narrow split the toolbar gives way by its own width, in this order. Phones scroll it sideways instead.
   1. Below 672px the row count goes.
   2. Below 576px the other views show only their icon. Views of the same type keep their names, because their icons are the same.
-  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…". Focus returns there when the Group chip's menu closes.
+  3. Below 512px Group and Fields fold into View options, which already has both and now shows "…". Focus returns there when the Group chip's menu closes. The Group chip and a board's Collapse all go too, because View options has them. From here on the toolbar stays one line: views that don't fit scroll, and a menu beside them lists every view by name.
   4. Below 448px the search field shortens.
-  5. Below 384px the open view shows only its icon.
-  6. If that still isn't enough, the tools move to their own line together.
+  5. Below 384px the open view, New and Search show only their icon. The search field opens on focus and stays open while it has text.
+  6. Below 256px, as in a column of a page, the tools scroll in their line.
+- A board's empty columns are open, each with New for people who may add. They fold only if "Collapse empty groups" is on or someone folds them. Lists, tables, galleries and timelines still fold empty groups at first.
+- "No value" is a board's last column, but comes first if it holds the only cards when the board opens. It then keeps its place until the board is opened again, so no column moves under someone's hand.
+- While the text above a database is one line, the line sits close under the title. It keeps its height, so focus never moves the database.
 
 ### Property groups in the table
 

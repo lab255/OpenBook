@@ -67,23 +67,42 @@ export const HEADER_ACTIONS_WAITING = 'invisible';
 
 /** The database toolbar gives way by its own width, because a split is narrow on a
  *  wide screen: the row count goes, then the other views' names, then Group and Fields
- *  fold into View options, then the search field and the open view's name shrink. If
- *  that isn't enough, the tools move to a line of their own, never one by one. Phones
- *  scroll the line sideways instead. */
+ *  fold into View options, then the search field shortens, then it and the open view's
+ *  name shrink to icons. From the fold on it is one line: views that don't fit scroll,
+ *  and a menu lists them all. Phones scroll the whole line sideways instead. */
 export const TOOLBAR = {
   bar: '@container/dbbar',
-  tools: 'sm:@max-3xs/dbbar:flex-wrap sm:@max-3xs/dbbar:shrink',
+  // Asks for no width of its own, so the tools never wrap to a second line.
+  views: 'sm:@max-lg/dbbar:min-w-0 sm:@max-lg/dbbar:grow sm:@max-lg/dbbar:basis-0 sm:@max-lg/dbbar:flex-nowrap sm:@max-3xs/dbbar:min-w-23',
+  // The padding keeps focus rings from being cut off.
+  strip: 'contents sm:@max-lg/dbbar:-m-1 sm:@max-lg/dbbar:flex sm:@max-lg/dbbar:min-w-0 sm:@max-lg/dbbar:items-center sm:@max-lg/dbbar:gap-0.5 sm:@max-lg/dbbar:overflow-x-auto sm:@max-lg/dbbar:p-1 sm:@max-lg/dbbar:[scrollbar-width:none]',
+  stripCut: 'sm:@max-lg/dbbar:ob-edge-fade-x sm:@max-lg/dbbar:pr-5',
+  // Narrower than its tools, as in a column of a page: they scroll in their line.
+  tools: 'sm:@max-3xs/dbbar:-m-1 sm:@max-3xs/dbbar:min-w-0 sm:@max-3xs/dbbar:max-w-max sm:@max-3xs/dbbar:shrink sm:@max-3xs/dbbar:grow sm:@max-3xs/dbbar:basis-0 sm:@max-3xs/dbbar:overflow-x-auto sm:@max-3xs/dbbar:p-1 sm:@max-3xs/dbbar:[scrollbar-width:none]',
+  newLabel: 'sm:@max-sm/dbbar:sr-only',
   count: 'whitespace-nowrap sm:@max-2xl/dbbar:hidden',
   label: 'whitespace-nowrap sm:@max-xl/dbbar:sr-only',
   activeLabel: 'whitespace-nowrap sm:@max-sm/dbbar:sr-only',
   sharedLabel: 'whitespace-nowrap sm:@max-xl/dbbar:max-w-24 sm:@max-xl/dbbar:truncate',
   // Takes no room but stays laid out: the Group chip opens its menu from here.
   fold: 'flex items-center gap-1 sm:@max-lg/dbbar:invisible sm:@max-lg/dbbar:-ml-1 sm:@max-lg/dbbar:w-0 sm:@max-lg/dbbar:overflow-hidden',
-  search: 'sm:@max-3xs/dbbar:basis-full',
-  searchInput: 'sm:@max-md/dbbar:w-14',
+  searchInput: 'sm:@max-md/dbbar:w-14 sm:@max-sm/dbbar:not-focus:placeholder-shown:w-0',
   optionsIcon: 'sm:@max-lg/dbbar:hidden',
   moreIcon: 'hidden sm:@max-lg/dbbar:block',
 };
+
+/** What sits under the toolbar gives way with it: how the view is grouped, and folding
+ *  all columns of a board, are both in View options. */
+export const UNDER_TOOLBAR = {
+  bar: '@container/dbunder',
+  fold: '@max-lg/dbunder:hidden',
+};
+
+/** The page's own text, above its database. While that is one line of text, it sits close
+ *  under the title, so an empty page has no gap there. The line keeps its height: focus
+ *  must not move the database. Read-only pages hide an empty line anyway. */
+export const DATABASE_PAGE_TEXT =
+  'not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mt-4 not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mb-3';
 
 /** In a narrow window the side pane covers the page instead of squeezing it. The page keeps its
  *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */

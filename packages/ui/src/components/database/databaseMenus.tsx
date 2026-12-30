@@ -96,7 +96,9 @@ import {MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {Button} from '@/components/ui/button';
 import {EmptyState} from '@/components/ui/empty-state';
 import {cn} from '@/lib/utils';
-import {TOOLBAR} from '@/screens/page-app-classes';
+import type {Folds} from '@/lib/printing';
+import {TOOLBAR, UNDER_TOOLBAR} from '@/screens/page-app-classes';
+import {FoldAllColumns, foldsEmptyGroups} from './databaseLayouts';
 import {DEFAULT_SWATCH, swatchColor} from './databaseColors';
 import {NEW_PROPERTY_VALUE, setupPropertyInput} from './ViewSetupCard';
 import {canDeleteDatabaseView, type NewPropertyInput, type UseDatabase} from './useDatabase';
@@ -1961,7 +1963,7 @@ export const GroupChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit: 
   const name =
     id === PARENT_GROUP_ID ? translate('database.options.subItemsHint') : id === TITLE_PROPERTY_ID ? translate('database.options.name') : properties.find((p) => p.id === id)?.name ?? translate('database.board.property');
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+    <div className={cn('mb-2 flex flex-wrap items-center gap-1.5', UNDER_TOOLBAR.fold)}>
       <ChipContextMenu
         onEdit={onEdit}
         onRemove={() => void db.updateView(view.id, {groupByPropertyId: undefined, subGroupByPropertyId: undefined})}
@@ -1992,7 +1994,9 @@ export const GroupChips: React.FC<{db: UseDatabase; view: DatabaseView; onEdit: 
 export const ViewOptionsMenu: React.FC<{
   db: UseDatabase;
   view: DatabaseView;
-}> = ({db, view}) => {
+  /** A board's folded columns: a narrow toolbar has no room to fold them all. */
+  folds?: Folds;
+}> = ({db, view, folds}) => {
   const {t} = useTranslation();
   const [isOpen, setOpen] = useState(false);
   const properties = db.database!.schema.properties;
@@ -2112,13 +2116,14 @@ export const ViewOptionsMenu: React.FC<{
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={view.collapseEmptyGroups ?? true}
+              checked={foldsEmptyGroups(view)}
               onChange={(e) => db.updateView(view.id, {collapseEmptyGroups: e.target.checked})}
               className="h-3.5 w-3.5 accent-primary"
             />
             {translate('database.options.collapseEmptyGroups')}
           </label>
         )}
+        {folds && <FoldAllColumns db={db} view={view} folds={folds} className={cn(menuItemClass, 'w-full text-muted-foreground')} />}
 
         {view.type === 'table' && (
           <label className="flex cursor-pointer items-center gap-2 text-sm">

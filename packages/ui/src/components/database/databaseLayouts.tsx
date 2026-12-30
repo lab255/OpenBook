@@ -3,6 +3,7 @@ import {inputVariants} from '@/components/ui/input';
 import {Select} from '@/components/ui/select';
 import {ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, GripVertical, Palette, PanelRightOpen, Pencil, Plus, Trash2} from 'lucide-react';
 import {
+  applyView,
   dateEnd,
   dateStart,
   coverImageUrl,
@@ -38,7 +39,8 @@ import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_MD} from '@/components/ui/menu-compon
 import {WhenEditable} from '@/components/WhenEditable';
 import {useReadOnlyHere} from '@/lib/readOnlyHere';
 import {cn} from '@/lib/utils';
-import {useFolds, useOpenInPrint, usePrintOnly} from '@/lib/printing';
+import {useFolds, useOpenInPrint, usePrintOnly, type Folds} from '@/lib/printing';
+import {UNDER_TOOLBAR} from '@/screens/page-app-classes';
 import {chipBgVar} from '@/lib/dataColorVars';
 import {hydratePageIcons, readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
@@ -79,9 +81,13 @@ export const groupHeading = (group: RowGroup, prop: DatabaseProperty | undefined
     : group.key === '__none__' ? t(group.label === 'No parent' ? 'database.board.noParent' : 'database.board.empty')
       : prop?.type === 'relation' ? pageLinks.label(group.key) : group.label;
 
+/** Whether a view folds its empty groups. A board doesn't unless asked to: its empty
+ *  columns are where the first cards go. */
+export const foldsEmptyGroups = (view: DbView): boolean => view.collapseEmptyGroups ?? view.type !== 'board';
+
 /**
- * Whether a group reads as collapsed. Empty groups fold by default (the view's
- * `collapseEmptyGroups`, on unless set false); the `collapsed` Set stores
+ * Whether a group reads as collapsed. Empty groups fold if the view says so (see
+ * {@link foldsEmptyGroups}); the `collapsed` Set stores
  * *deviations* from that default, so a user can still fold a populated group or
  * unfold an empty one with the same toggle.
  */
@@ -485,7 +491,7 @@ export const GalleryView: React.FC<{db: UseDatabase; view: DbView; properties: D
   // Grouped sections already announce the group value in their header — repeating
   // it as a chip on every card underneath is noise (the board does the same).
   const cardProps = properties.filter((p) => p.id !== groupProp?.id);
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string): void =>
     setCollapsed((prev) => {
@@ -664,7 +670,8 @@ const BoardColumnCards: React.FC<{
   rows: DatabaseRow[];
   canMove: boolean;
   dnd: BoardDnd;
-  newInCell: () => void;
+  /** Absent for people who can't add rows. */
+  newInCell?: () => void;
 }> = ({db, view, properties, cardProps, rows, canMove, dnd, newInCell}) => (
   <>
     <div className="flex flex-col gap-2">
@@ -707,9 +714,40 @@ const BoardColumnCards: React.FC<{
       })}
     </div>
     {rows.length > 0 && <BoardColumnFooter db={db} view={view} properties={properties} rows={rows} />}
-    <NewRowButton onClick={newInCell} label={t('database.board.add')} className="px-1 py-1" />
+    {newInCell && <NewRowButton onClick={newInCell} label={t('database.board.add')} className="px-1 py-1" />}
   </>
 );
+
+/**
+ * A board's columns. "No value" comes last, but first if it holds the only cards when it
+ * appears: new cards land there, and must not start out of sight. It then keeps its place
+ * while the board is open, so it doesn't jump away as its cards are sorted.
+ */
+function useBoardColumns(db: UseDatabase, view: DbView, properties: DatabaseProperty[]): RowGroup[] {
+  const columns = (rows: DatabaseRow[]): RowGroup[] => groupRowsBy(rows, view.groupByPropertyId, properties);
+  const [first, setFirst] = useState<boolean | null>(null);
+  // Searching hides cards for a moment. It doesn't change where they belong.
+  const withCards = columns(db.search?.trim() ? applyView(db.rows, view, db.rollupProperties, db.rollupRows) : db.visibleRows).filter((g) => g.rows.length > 0);
+  const now = withCards.some((g) => g.key === '__none__') ? first ?? withCards.length === 1 : null;
+  if (now !== first) setFirst(now);
+  const groups = columns(db.visibleRows);
+  const none = groups[groups.length - 1];
+  return now && none?.key === '__none__' ? [none, ...groups.slice(0, -1)] : groups;
+}
+
+/** Folds or opens every column of a board. */
+export const FoldAllColumns: React.FC<{db: UseDatabase; view: DbView; folds: Folds; className: string}> = ({db, view, folds: [folded, setFolded], className}) => {
+  const groups = groupRowsBy(db.visibleRows, view.groupByPropertyId, db.database!.schema.properties);
+  if (view.type !== 'board' || groups.length < 2) return null;
+  const collapseEmpty = foldsEmptyGroups(view);
+  const allCollapsed = groups.every((g) => groupCollapsed(g, folded, collapseEmpty));
+  return (
+    <button onClick={() => setFolded(setAllGroupsCollapsed(groups, !allCollapsed, collapseEmpty))} className={className}>
+      <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !allCollapsed && 'rotate-90')} />
+      {allCollapsed ? t('database.board.expandAll') : t('database.board.collapseAll')}
+    </button>
+  );
+};
 
 /**
  * Board (kanban): columns from the view's group-by property. Cards drag between
@@ -726,7 +764,12 @@ export const BoardView: React.FC<{
   properties: DatabaseProperty[];
   /** The view's visible property set, shown as card chips (defaults to all). */
   cardProperties?: DatabaseProperty[];
-}> = ({db, view, properties, cardProperties}) => {
+  /** Whether this person may add cards and groups. */
+  canEdit?: boolean;
+  /** Which columns are folded, kept above the board so that View options can fold them too. */
+  folds: Folds;
+}> = ({db, view, properties, cardProperties, canEdit = true, folds}) => {
+  const viewOnly = useReadOnlyHere();
   const groupByParent = view.groupByPropertyId === PARENT_GROUP_ID;
   const groupProp = groupByParent ? undefined : properties.find((p) => p.id === view.groupByPropertyId);
   // The sub-group (swimlane) dimension. Parent-item sub-grouping isn't a settable
@@ -741,11 +784,7 @@ export const BoardView: React.FC<{
   // Swimlane (sub-group) reorder, mirroring the column dragCol/overKey pair.
   const [dragLane, setDragLane] = useState<string | null>(null);
   const [overLane, setOverLane] = useState<string | null>(null);
-  const [collapsedCols, setCollapsedCols] = useFolds();
-  // Collapsed lanes persist per view (a board with many swimlanes is unwieldy
-  // until folded — remember the fold across reloads), mirroring activeViewKey.
-  const [laneFolds, setCollapsedLanes] = usePersistedSet(`ob.board.lanes.${view.id}`);
-  const collapsedLanes = useOpenInPrint(laneFolds);
+  const [collapsedCols, setCollapsedCols] = folds;
   const dnd: BoardDnd = {dragRow, setDragRow, dragCol, setDragCol, overKey, setOverKey};
 
   const toggleCol = (key: string): void =>
@@ -756,9 +795,9 @@ export const BoardView: React.FC<{
       return next;
     });
 
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   useRelationGroupTitles(groupProp, subProp);
-  const groups = groupRowsBy(db.visibleRows, view.groupByPropertyId, properties);
+  const groups = useBoardColumns(db, view, properties);
   // Select/status columns reorder by dragging their header (write the option order);
   // relation columns write the linked page on drop but have no stored order.
   const colReorderable = groupProp?.type === 'select' || groupProp?.type === 'status';
@@ -780,6 +819,15 @@ export const BoardView: React.FC<{
 
   // Lanes: one per sub-group value (spanning every column).
   const lanes = swimlaned ? groupRowsBy(db.visibleRows, view.subGroupByPropertyId, properties) : [];
+  // Collapsed lanes persist per view (a board with many swimlanes is unwieldy
+  // until folded — remember the fold across reloads), mirroring activeViewKey.
+  const [laneFolds, setCollapsedLanes] = usePersistedSet(`ob.board.laneFolds.${view.id}`, () => {
+    // Before boards kept empty lanes open, a stored empty lane was one somebody had opened.
+    const stored = readStoredSet(`ob.board.lanes.${view.id}`);
+    if (stored && view.collapseEmptyGroups === undefined) for (const lane of lanes) if (lane.rows.length === 0) stored.delete(lane.key);
+    return stored;
+  });
+  const collapsedLanes = useOpenInPrint(laneFolds);
 
   /** Persist a card's move into a (column, lane) cell — both writes in one txn. */
   const drop = (target: BoardDropTarget): void => {
@@ -853,8 +901,6 @@ export const BoardView: React.FC<{
     else if (subProp && laneRelationSingle && subKey && subKey !== '__none__') initial[subProp.id] = [subKey];
     void db.addRow(Object.keys(initial).length ? initial : undefined);
   };
-
-  const allCollapsed = groups.length > 0 && groups.every((g) => groupCollapsed(g, collapsedCols, collapseEmpty));
 
   /** The shared column-header strip (used once for flat, once atop swimlanes). */
   const ColumnHeaders: React.FC = () => (
@@ -952,7 +998,7 @@ export const BoardView: React.FC<{
           rows={rows}
           canMove={canMove}
           dnd={dnd}
-          newInCell={() => newInCell(group.key, subKey)}
+          newInCell={canEdit ? () => newInCell(group.key, subKey) : undefined}
         />
       </div>
     );
@@ -1059,17 +1105,17 @@ export const BoardView: React.FC<{
 
   // ── Flat board (single lane): the original layout. ──────────────────────────
   return (
-    <div>
+    <div className={UNDER_TOOLBAR.bar}>
       <GroupedEmpty db={db} view={view} />
       {groups.length > 1 && (
-        <div className="mb-2 flex justify-end">
-          <button
-            onClick={() => setCollapsedCols(setAllGroupsCollapsed(groups, !allCollapsed, collapseEmpty))}
+        // Whoever can only view has no View options, so for them this stays.
+        <div className={cn('mb-2 flex justify-end', !viewOnly && UNDER_TOOLBAR.fold)}>
+          <FoldAllColumns
+            db={db}
+            view={view}
+            folds={folds}
             className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground print:hidden"
-          >
-            <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', !allCollapsed && 'rotate-90')} />
-            {allCollapsed ? t('database.board.expandAll') : t('database.board.collapseAll')}
-          </button>
+          />
         </div>
       )}
       <div className="flex gap-3 overflow-x-auto pb-2">
@@ -1172,7 +1218,7 @@ export const BoardView: React.FC<{
                     rows={group.rows}
                     canMove={canMove}
                     dnd={dnd}
-                    newInCell={() => newInCell(group.key, null)}
+                    newInCell={canEdit ? () => newInCell(group.key, null) : undefined}
                   />
                 </>
               )}
@@ -1180,23 +1226,25 @@ export const BoardView: React.FC<{
           );
         })}
         {/* New group: mint a select option without leaving the board (select/status only). */}
-        {colReorderable && groupProp && <NewGroupColumn onAdd={(label) => void db.addSelectOption(groupProp.id, label)} />}
+        {canEdit && colReorderable && groupProp && <NewGroupColumn onAdd={(label) => void db.addSelectOption(groupProp.id, label)} />}
       </div>
     </div>
   );
 };
 
-/** A `useState`-backed Set persisted to localStorage under `key` (board lane folds). */
-function usePersistedSet(key: string): [Set<string>, (updater: (prev: Set<string>) => Set<string>) => void] {
-  const [set, setSet] = useState<Set<string>>(() => {
-    if (typeof localStorage === 'undefined') return new Set();
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
-    } catch {
-      return new Set();
-    }
-  });
+function readStoredSet(key: string): Set<string> | null {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+    return raw ? new Set(JSON.parse(raw) as string[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A `useState`-backed Set persisted to localStorage under `key` (board lane folds).
+ *  `earlier` brings over what an older version stored. */
+function usePersistedSet(key: string, earlier: () => Set<string> | null): [Set<string>, (updater: (prev: Set<string>) => Set<string>) => void] {
+  const [set, setSet] = useState<Set<string>>(() => readStoredSet(key) ?? earlier() ?? new Set());
   const update = (updater: (prev: Set<string>) => Set<string>): void =>
     setSet((prev) => {
       const next = updater(prev);

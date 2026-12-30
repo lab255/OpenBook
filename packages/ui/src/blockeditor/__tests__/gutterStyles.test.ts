@@ -38,7 +38,7 @@ describe('block gutter pane geometry', () => {
     expect(ruleBody('.obe-editor-pane')).toMatch(/container-type:\s*inline-size/);
     expect(CSS).not.toMatch(/\.obe-editor-wrap\s*{[^}]*container-type/);
     expect(DOCUMENT).toContain('\'obe-editor-pane w-full pb-40\'');
-    expect(DOCUMENT).toContain('cn(hasDatabase ? undefined : \'min-h-[40vh] pt-2\', \'obe-editor-wrap relative\')');
+    expect(DOCUMENT).toContain('cn(hasDatabase ? DATABASE_PAGE_TEXT : \'min-h-[40vh] pt-2\', \'obe-editor-wrap relative\')');
     expect(EDITOR_LAB).toContain('className="obe-editor-pane"');
   });
 
