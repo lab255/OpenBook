@@ -1,6 +1,9 @@
 import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest';
-import {render, screen, cleanup, fireEvent} from '@testing-library/react';
+import {act, render, screen, cleanup, fireEvent} from '@testing-library/react';
+import {BlockEditor} from '../BlockEditor';
 import {LinkPicker} from '../LinkPicker';
+import {createDoc} from '../model';
+import {readSelection, writeSelection} from '../richtext';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 
 const PAGES: Array<PageLinkResult & {db: boolean}> = [
@@ -194,4 +197,21 @@ describe('LinkPicker', () => {
     fireEvent.mouseDown(document.body);
     expect(onClose).toHaveBeenCalledTimes(3);
   });
+});
+
+it('gives the cursor back to the text on Escape, where the command was typed', () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  const doc = createDoc([{id: 'a', type: 'paragraph', text: 'One two'}]);
+  const {container} = render(<BlockEditor doc={doc} />);
+  const text = container.querySelector<HTMLElement>('[data-block-text="a"]')!;
+  act(() => text.focus());
+  writeSelection(text, 4);
+  for (const data of '/link') fireEvent(text, new InputEvent('beforeinput', {inputType: 'insertText', data, bubbles: true, cancelable: true}));
+  fireEvent.mouseDown(screen.getByText('Link to page').closest('.obe-slash-item')!);
+  const input = screen.getByRole('combobox', {hidden: true});
+  act(() => input.focus());
+  fireEvent.keyDown(input, {key: 'Escape'});
+  expect(screen.queryByRole('combobox', {hidden: true})).toBeNull();
+  expect(document.activeElement).toBe(text);
+  expect(readSelection(text)).toEqual({start: 4, end: 4});
 });

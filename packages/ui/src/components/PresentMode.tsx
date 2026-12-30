@@ -3,6 +3,7 @@ import {RecordingBubble} from './MeetingSessionHost';
 import {usePageAccess} from '@/lib/useCanWrite';
 import React, {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import {withCursorReturn} from '@/components/ui/cursor-return';
 import {ChevronLeft, ChevronRight, Maximize2, Monitor, X} from 'lucide-react';
 import {DialogPortal} from '@/components/ui/dialog';
 import {useHud, useNavigation} from '@/providers';
@@ -14,6 +15,8 @@ import {splitSlides} from '@/blockeditor/present';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
 import type {PresentMode as PresentModeKind} from '@/lib/hud';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
+
+const Panel = withCursorReturn(DialogPrimitive.Content, true);
 
 /**
  * Present mode: a page rendered as a slide deck (split at every `divider`),
@@ -34,7 +37,7 @@ export default function PresentMode() {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(o) => !o && close()}>
       <DialogPortal>
-        <DialogPrimitive.Content
+        <Panel
           aria-label={t('page.present')}
           onContextMenu={suppressContextMenu}
           className="fixed inset-0 z-50 outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0"
@@ -43,7 +46,7 @@ export default function PresentMode() {
           <DialogPrimitive.Description className="sr-only">{t('workspace.slides')}</DialogPrimitive.Description>
           {open && <Deck pageId={pageId} mode={mode} onClose={close} onSetMode={setMode} />}
           {open && <RecordingBubble canWrite={canWrite} presenting />}
-        </DialogPrimitive.Content>
+        </Panel>
       </DialogPortal>
     </DialogPrimitive.Root>
   );

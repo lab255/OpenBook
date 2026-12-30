@@ -41,6 +41,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
+import {forgetCursor, setEditorText} from '@/components/ui/cursor-return';
 import {t} from '@/i18n';
 import {LinkPicker, LinkUrlEditor} from './LinkPicker';
 import type {BlockEditorController} from './useBlockEditor';
@@ -54,6 +55,8 @@ import type {EditorUI} from './BlockEditor';
  * exception is IME composition, where the browser must own the DOM until
  * `compositionend`, after which the result is diffed back into Y.Text.
  */
+
+if (!__OB_SAFE_EXPORT_VIEWER__) setEditorText({domToOffset, offsetToDom});
 
 /** The container type a paste must escape rather than nest into as a cell sibling. */
 const TABLE_BLOCKS: ReadonlySet<BlockType> = new Set<BlockType>(['table']);
@@ -159,6 +162,11 @@ export const TextBlockView: React.FC<{
     editor.requestCaret({blockId: id, offset: subject.end});
   };
 
+  const closeLinkEdit = (back?: boolean): void => {
+    setLinkEdit(null);
+    if (back && linkEdit) editor.requestCaret({blockId: id, offset: linkEdit.end});
+  };
+
   const removeInlineLink = (subject: InlineLinkSubject): void => {
     apply(() => text.format(subject.start, subject.end - subject.start, {a: null, m: null}));
     editor.requestCaret({blockId: id, offset: subject.end});
@@ -167,6 +175,7 @@ export const TextBlockView: React.FC<{
   const openInlineLink = (subject: InlineLinkSubject, target: 'tab' | 'window' | 'split'): void => {
     if (subject.kind === 'mention') {
       if (target === 'split') {
+        if (!__OB_SAFE_EXPORT_VIEWER__) forgetCursor(); // that page is where to go on
         if (navigation) navigation.openInSplit(subject.target);
         else pageLinks.openPage(subject.target, 'secondary');
       } else if (navigation) {
@@ -913,7 +922,7 @@ export const TextBlockView: React.FC<{
         <LinkPicker
           kind="page"
           anchorEl={linkEdit.anchorEl}
-          onClose={() => setLinkEdit(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkEdit(null) : closeLinkEdit}
           onPick={(result) => replaceMention(linkEdit, result)}
         />
       )}
@@ -921,7 +930,7 @@ export const TextBlockView: React.FC<{
         <LinkUrlEditor
           anchorEl={linkEdit.anchorEl}
           href={linkEdit.editValue}
-          onClose={() => setLinkEdit(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkEdit(null) : closeLinkEdit}
           onSave={(href) => replaceExternalLink(linkEdit, href)}
         />
       )}

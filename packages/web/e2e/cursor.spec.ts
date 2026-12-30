@@ -30,3 +30,28 @@ test('what is typed right after ⌘N or + is the title of the one new page', {ta
   expect(await count() - before).toBe(2);
   await expect(text).toBeHidden();
 });
+
+test('closing an overlay gives the selected text back', {tag: ['@shell']}, async ({page, request}) => {
+  const text = await openPage(page, request, 'Overlays');
+  const overlays: Record<string, () => Promise<void>> = {
+    palette: () => page.keyboard.press('ControlOrMeta+k'),
+    settings: () => page.keyboard.press('ControlOrMeta+,'),
+    share: () => page.getByRole('button', {name: 'Share', exact: true}).click(),
+    trash: () => page.getByRole('button', {name: 'Trash', exact: true}).click(),
+  };
+  for (const [name, open] of Object.entries(overlays)) {
+    await text.evaluate((el: HTMLElement) => {
+      el.focus();
+      getSelection()!.setBaseAndExtent(el.firstChild!, 4, el.firstChild!, 0);
+    });
+    await open();
+    const dialog = page.getByRole('dialog').filter({visible: true}).first();
+    await expect(dialog, name).toBeVisible();
+    // On the dialog itself: Space would change its first control.
+    if (name === 'share') await expect(dialog).toBeFocused();
+    await expect(text, name).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(text, name).toBeFocused();
+    expect(await page.evaluate(() => [String(getSelection()), getSelection()!.anchorOffset]), name).toEqual(['Line', 4]);
+  }
+});

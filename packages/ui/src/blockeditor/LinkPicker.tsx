@@ -32,7 +32,8 @@ export const LinkPicker: React.FC<{
   kind: 'page' | 'database';
   anchorEl: HTMLElement | null;
   onPick: (result: PageLinkResult) => void;
-  onClose: () => void;
+  /** `back`: closed from the keyboard, so the cursor goes back into the text. */
+  onClose: (back?: boolean) => void;
 }> = ({kind, anchorEl, onPick, onClose}) => {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
@@ -126,7 +127,8 @@ export const LinkPicker: React.FC<{
       pick(index);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      onClose();
+      if (__OB_SAFE_EXPORT_VIEWER__) onClose();
+      else onClose(true);
     }
   };
 
@@ -191,7 +193,8 @@ export const LinkUrlEditor: React.FC<{
   anchorEl: HTMLElement | null;
   href: string;
   onSave: (href: string) => void;
-  onClose: () => void;
+  /** `back`: closed from the keyboard, so the cursor goes back into the text. */
+  onClose: (back?: boolean) => void;
 }> = ({anchorEl, href, onSave, onClose}) => {
   const [value, setValue] = useState(href);
   const [pos, setPos] = useState<PopupPosition | null>(null);
@@ -251,7 +254,8 @@ export const LinkUrlEditor: React.FC<{
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
-          onClose();
+          if (__OB_SAFE_EXPORT_VIEWER__) onClose();
+          else onClose(true);
         }
       }}
     >

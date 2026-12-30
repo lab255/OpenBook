@@ -35,6 +35,7 @@ import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferenc
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
 import {useNothingToChange} from '@/lib/libraryClosed';
 import {forTitle} from '@/lib/newPage';
+import {forgetCursor} from '@/components/ui/cursor-return';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -370,7 +371,11 @@ export function PageMenuItems({
         </C.Item>
       )}
       {!omit?.openSplit && (
-        <C.Item disabled={!id} onSelect={() => id && openInSplit(id)}>
+        <C.Item disabled={!id} onSelect={() => {
+          if (!id) return;
+          forgetCursor(); // the page beside this one is where to go on
+          openInSplit(id);
+        }}>
           <Columns2 className="mr-2 h-4 w-4" />
           {t('menu.openSplit')}
         </C.Item>

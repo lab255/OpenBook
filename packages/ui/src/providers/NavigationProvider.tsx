@@ -20,6 +20,7 @@ import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
 import {forTitle} from '@/lib/newPage';
+import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
 import {registerKitPanelNav} from '@/blockeditor/kit/kitPanel';
@@ -493,6 +494,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   // page pick fires it too, since the anchor — not the page — changed).
   const selectPageAtBlock = useCallback(
     (id: string, blockId: string) => {
+      forgetCursor();
       setBlockAnchor(blockId);
       update((w) => W.navigateFocused(w, id));
     },

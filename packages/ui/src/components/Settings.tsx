@@ -1,6 +1,7 @@
 import {focusPanelOnTouch, settingsFocus} from '@/components/ui/dialog-focus';
 import React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import {withCursorReturn} from '@/components/ui/cursor-return';
 import {DialogOverlay, DialogPortal} from '@/components/ui/dialog';
 import {OVERLAY_MOTION} from '@/components/ui/overlay-motion';
 import {useHud, useTranslation} from '@/providers';
@@ -8,6 +9,8 @@ import {cn} from '@/lib/utils';
 import {type SettingsMode, type SettingsTab} from '@/lib/hud';
 import SettingsPanel from '@/components/SettingsPanel';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
+
+const Panel = withCursorReturn(DialogPrimitive.Content, true);
 
 // Centered, fixed-size card.
 const MODAL_CLS =
@@ -43,7 +46,7 @@ export default function Settings() {
     <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
       <DialogPortal>
         <DialogOverlay />
-        <DialogPrimitive.Content
+        <Panel
           onOpenAutoFocus={focusPanelOnTouch}
           onCloseAutoFocus={settingsFocus.restore}
           onContextMenu={suppressContextMenu}
@@ -67,7 +70,7 @@ export default function Settings() {
             onModeChange={setMode}
             onClose={() => setOpen(false)}
           />
-        </DialogPrimitive.Content>
+        </Panel>
       </DialogPortal>
     </DialogPrimitive.Root>
   );

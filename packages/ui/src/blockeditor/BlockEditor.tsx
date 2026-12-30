@@ -1479,7 +1479,10 @@ export const BlockEditor: React.FC<{
         <LinkPicker
           kind={linkPicker.kind}
           anchorEl={blockEl(linkPicker.blockId)}
-          onClose={() => setLinkPicker(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkPicker(null) : (back) => {
+            setLinkPicker(null);
+            if (back) editor.requestCaret({blockId: linkPicker.blockId, offset: linkPicker.anchorOffset});
+          }}
           onPick={(r) => {
             if (linkPicker.kind === 'database') insertDbView(linkPicker.blockId, r);
             else insertMention(linkPicker.blockId, linkPicker.anchorOffset, r);

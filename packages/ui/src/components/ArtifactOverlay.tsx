@@ -1,6 +1,7 @@
 import {OVERLAY_MOTION} from '@/components/ui/overlay-motion';
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import {useCursorReturn} from '@/components/ui/cursor-return';
 import {AppWindow, X} from 'lucide-react';
 import {DialogPortal} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -43,10 +44,12 @@ export interface ArtifactOverlayProps {
 }
 
 export function ArtifactOverlay({html, title, onClose}: ArtifactOverlayProps): React.ReactElement {
+  const cursor = __OB_SAFE_EXPORT_VIEWER__ ? null : useCursorReturn();
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
       <DialogPortal>
         <DialogPrimitive.Content
+          {...cursor}
           data-testid="artifact-overlay"
           className={`fixed inset-0 z-lightbox flex flex-col bg-background outline-hidden ${OVERLAY_MOTION.dialog}`}
         >

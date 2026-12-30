@@ -1,11 +1,9 @@
 import {useEffect, useRef, type RefObject} from 'react';
+import {LAYER, TYPING} from '@/components/ui/cursor-return';
 import {touchPointer} from '@/components/ui/dialog-focus';
 import {isComposing} from '@/lib/composing';
 
 const OPEN_DRAWER = '[data-sidebar-drawer][role="dialog"]';
-/** A menu or dialog that closes by itself. The sidebar drawer stays in the page. */
-const LAYER = '[role="menu"], [role="dialog"]:not([data-sidebar-drawer])';
-const TYPING = 'textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="button"])';
 
 const layerOf = (element: Element | null) => element?.closest(LAYER) ?? null;
 

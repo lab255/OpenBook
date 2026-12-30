@@ -1,4 +1,5 @@
 import {createContext, forwardRef, useContext, useLayoutEffect, useRef, type ComponentType, type ForwardedRef, type ForwardRefRenderFunction, type PointerEventHandler, type PropsWithoutRef} from 'react';
+import {withCursorReturn} from './cursor-return';
 
 type Handler = (event: Event) => void;
 type Action = () => void;
@@ -60,7 +61,7 @@ export function withMenuFocus<T, P extends {onCloseAutoFocus?: Handler; onPointe
   render: ForwardRefRenderFunction<T, PropsWithoutRef<P>>,
 ) {
   if (!__OB_SAFE_EXPORT_VIEWER__) render = withOwnPress<T, P>(render);
-  return forwardRef<T, P>(function MenuFocus(props, ref) {
+  let Content = forwardRef<T, P>(function MenuFocus(props, ref) {
     const pending = useContext(Pending);
     const close = (event: Event) => {
       if (!pending?.current) return props.onCloseAutoFocus?.(event);
@@ -71,6 +72,8 @@ export function withMenuFocus<T, P extends {onCloseAutoFocus?: Handler; onPointe
     };
     return render({...props, onCloseAutoFocus: close}, ref);
   });
+  if (!__OB_SAFE_EXPORT_VIEWER__) Content = withCursorReturn(Content as never) as never;
+  return Content;
 }
 
 export interface MenuSelection {

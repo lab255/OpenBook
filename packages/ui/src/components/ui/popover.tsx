@@ -3,6 +3,7 @@ import * as React from "react"
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 
 import { cn } from "@/lib/utils"
+import { withCursorReturn } from "./cursor-return"
 
 const Popover = PopoverPrimitive.Root
 
@@ -10,7 +11,7 @@ const PopoverTrigger = PopoverPrimitive.Trigger
 
 const PopoverAnchor = PopoverPrimitive.Anchor
 
-const PopoverContent = React.forwardRef<
+let PopoverContent: React.ComponentType<React.ComponentPropsWithRef<typeof PopoverPrimitive.Content>> = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
 >(({ className, align = "center", sideOffset = 4, collisionPadding = 8, ...props }, ref) => (
@@ -34,5 +35,6 @@ const PopoverContent = React.forwardRef<
   </PopoverPrimitive.Portal>
 ))
 PopoverContent.displayName = PopoverPrimitive.Content.displayName
+if (!__OB_SAFE_EXPORT_VIEWER__) PopoverContent = withCursorReturn(PopoverContent)
 
 export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent }

@@ -1,3 +1,4 @@
+import {forgetCursor} from '@/components/ui/cursor-return';
 import {touchPointer} from '@/components/ui/dialog-focus';
 import {isComposing} from '@/lib/composing';
 
@@ -70,6 +71,7 @@ export async function forTitle<T extends string | {id: string; name?: string | n
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && !focused.closest(OPEN_DIALOG)) blurred = focused;
     blurred?.blur();
+    forgetCursor();
   }
   try {
     const made = await make();
