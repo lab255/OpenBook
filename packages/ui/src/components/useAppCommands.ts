@@ -276,7 +276,7 @@ export function useAllAppCommands(): AppCommand[] {
       },
       {
         id: 'review-suggestions',
-        needs: 'open',
+        needs: 'review',
         group: 'view',
         title: t('command.reviewSuggestions'),
         keywords: 'review suggestions comments edits accept reject feedback ai',
@@ -481,7 +481,7 @@ export function useAllAppCommands(): AppCommand[] {
       })),
       {
         id: 'open-trash',
-        needs: 'change',
+        needs: 'person',
         group: 'app',
         title: t('command.openTrash'),
         keywords: 'trash bin deleted restore recover',

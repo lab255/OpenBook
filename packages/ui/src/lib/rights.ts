@@ -6,6 +6,7 @@ import {isDocumentPage} from '@/lib/homePage';
 import {useLibraryClosed} from '@/lib/libraryClosed';
 import {isOwnLibrary} from '@/lib/networkAudience';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReviewShown} from '@/lib/reviewAccess';
 import {useInstanceAnswer, usePageAccess, useWriteAccess} from '@/lib/useCanWrite';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
@@ -26,7 +27,11 @@ export type Need =
   /** Adding pages, and what belongs to the whole library: its trash, settings and backups. */
   | 'change'
   /** Being one of the library's people. */
-  | 'member';
+  | 'member'
+  /** Having something in the trash: whoever is signed in can have put a page there. */
+  | 'person'
+  /** Reading the page's comments and suggestions. */
+  | 'review';
 
 export interface LibraryRights {
   /** Whether the library has said who is here. Until then only what everybody can do is offered. */
@@ -34,6 +39,7 @@ export interface LibraryRights {
   open: boolean;
   change: boolean;
   member: boolean;
+  person: boolean;
   /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
   owner: boolean | null;
 }
@@ -47,9 +53,10 @@ export function useLibraryRights(): LibraryRights {
   const open = !viewOnly && refusal === null;
   const change = open && access === 'yes';
   const member = open && (change || info?.youRole === 'viewer');
+  const person = open && (change || info?.you?.verifiedVia === 'jws');
   const owner = own ? true : info && isInstanceOwner(info);
   const settled = !open || access !== 'waiting';
-  return useMemo(() => ({settled, open, change, member, owner}), [settled, open, change, member, owner]);
+  return useMemo(() => ({settled, open, change, member, person, owner}), [settled, open, change, member, person, owner]);
 }
 
 export interface Rights {
@@ -64,8 +71,10 @@ export function useRights(pageId: string | null | undefined): Rights {
   const id = pageId && isDocumentPage(pageId) ? pageId : null;
   const {access} = usePageAccess(id);
   const edit = library.open && id !== null && access === 'yes';
+  const shown = useReviewShown(id);
+  const review = library.open && (shown ?? (edit || library.member));
   const settled = library.settled && (id === null || !library.open || access !== 'waiting');
-  const can = useCallback((need: Need) => need === 'read' || (need === 'edit' ? edit : library[need]), [library, edit]);
+  const can = useCallback((need: Need) => need === 'read' || (need === 'edit' ? edit : need === 'review' ? review : library[need]), [library, edit, review]);
   return useMemo(() => ({settled, can}), [settled, can]);
 }
 
@@ -74,7 +83,9 @@ const TABS: Record<SettingsTab, 'anybody' | 'person' | 'library' | 'computer'> =
   general: 'anybody', appearance: 'anybody', customisation: 'anybody', libraries: 'anybody', diagnostics: 'anybody',
   // Nobody signs in to a library on the local network.
   profile: 'person', signin: 'person',
-  access: 'library', ai: 'library', extensions: 'library', admin: 'library', agents: 'library',
+  // For whoever can't change the library, these show what is kept on this device.
+  ai: 'anybody', extensions: 'anybody',
+  access: 'library', admin: 'library', agents: 'library',
   // In the desktop app this is also about the computer's own web address and network.
   sharing: 'computer',
 };

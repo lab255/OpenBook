@@ -195,16 +195,16 @@ const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null,
 /** Side panes that are about the page beside them. */
 const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID]);
 
-/** Whether a sign-in could show more than this library shows as it is. Not to an owner it
- *  knows anyway, and not where it takes none. */
 /** Says that the server refused, wherever that wasn't known before. */
 function sayRefusal<Args extends unknown[], T>(action: (...args: Args) => Promise<T>): (...args: Args) => Promise<T> {
   return (...args) => action(...args).catch((error: unknown) => {
-    if (isRefused(error)) showToast({message: bareT('rights.refused')});
+    if (isRefused(error)) showToast({message: bareT('rights.refused'), durationMs: 4_000});
     throw error;
   });
 }
 
+/** Whether a sign-in could show more than this library shows as it is. Not to an owner it
+ *  knows anyway, and not where it takes none. */
 async function signInHelps(client: DataClient): Promise<boolean> {
   try {
     const info = await Promise.race([client.getInstanceInfo(), new Promise<never>((_, reject) => { setTimeout(reject, SIGN_IN_WAIT_MS / 2); })]);

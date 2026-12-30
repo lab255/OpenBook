@@ -80,7 +80,7 @@ export default function TrashDialog() {
           <TrashList trash={trash} />
         </ScrollArea>
 
-        {items.length > 0 && (
+        {emptyTrash && items.length > 0 && (
           <DialogFooter>
             <Button
               variant="outline"

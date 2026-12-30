@@ -58,7 +58,7 @@ export default function GlobalShortcuts() {
           e.preventDefault();
           if (cmd.disabled) return;
           if (can(cmd.needs)) cmd.run();
-          else if (settled && !e.repeat) showToast({message: t(cmd.needs === 'edit' ? 'rights.page' : 'rights.library')});
+          else if (settled && !e.repeat) showToast({message: t(cmd.needs === 'edit' ? 'rights.page' : 'rights.library'), durationMs: 4_000});
           return;
         }
       }

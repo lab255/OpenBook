@@ -24,7 +24,7 @@ export default function SideNav() {
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
   const {servedSameOrigin} = usePlatformCapabilities();
-  const {settled, change} = useLibraryRights();
+  const {settled, person} = useLibraryRights();
   const drawer = useMediaQuery(NARROW);
   return (
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
@@ -40,7 +40,7 @@ export default function SideNav() {
           <CommandToggle />
           <SettingsButton />
           {/* Its place is kept until it is known who is here, so that nothing moves for most. */}
-          {change ? <TrashDialog /> : !settled && <div className="h-7" aria-hidden />}
+          {person ? <TrashDialog /> : !settled && <div className="h-7" aria-hidden />}
         </div>
         {/* Separate the action buttons from the navigable content below. */}
         <div className="mx-3 border-t border-border/60" />

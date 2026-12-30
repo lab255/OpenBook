@@ -10,6 +10,7 @@ import {Select} from '@/components/ui/select';
 import {useData} from '@/data';
 import {aiConfigQueue, rebase} from '@/lib/aiConfigQueue';
 import {watchPerson} from '@/lib/person';
+import {useLibraryRights} from '@/lib/rights';
 import {useConfirm, usePreferences, useTranslation} from '@/providers';
 import {AI_FEATURES, type FeatureVisibility} from '@/lib/aiFeatures';
 import {cn} from '@/lib/utils';
@@ -24,11 +25,48 @@ const CONFIGURABLE: AiProvider[] = ['llama', 'mlx', 'openai', 'claude'];
  * Silicon's MLX, and any OpenAI-compatible local server.
  */
 export default function AiSettings() {
+  const {t} = useTranslation();
+  const {settled, change} = useLibraryRights();
+  // Somebody whose sign-in is on its way again keeps what they typed.
+  if (change || !settled) return <LibraryAi />;
+  return <SettingsScreen title={t('ai.title')}><AiFeatures /></SettingsScreen>;
+}
+
+/** Which AI features show. Everybody's own choice, because it is kept on this device. */
+function AiFeatures() {
+  const {t} = useTranslation();
+  const {preferences, update: updatePreferences} = usePreferences();
+  return (
+    <SettingsSection title={t('ai.features')} description={t('ai.featuresHint')}>
+      {/* Feature visibility is stored locally, so it's a per-device exception
+          to the rest of this screen. */}
+      <ScopeChip scope="device" />
+      <div className="flex flex-col gap-2">
+        {AI_FEATURES.map((f) => (
+          <div key={f.id} className="flex items-center justify-between gap-4">
+            <span className="text-sm">{t(f.labelKey)}</span>
+            <Select
+              inputSize="sm"
+              value={preferences.features[f.id] ?? 'recommended'}
+              wrapperClassName="w-[160px]"
+              onChange={(e) => updatePreferences({features: {[f.id]: e.target.value as FeatureVisibility}})}
+            >
+              <option value="recommended">{t('ai.featureVisibility.recommended')}</option>
+              <option value="enabled">{t('ai.featureVisibility.enabled')}</option>
+              <option value="disabled">{t('ai.featureVisibility.disabled')}</option>
+            </Select>
+          </div>
+        ))}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function LibraryAi() {
   const client = useData();
   const queue = aiConfigQueue(client);
   const {t} = useTranslation();
   const confirm = useConfirm();
-  const {preferences, update: updatePreferences} = usePreferences();
   const [status, setStatus] = useState<AiStatus | null>(null);
   // Reopened during a save: carry on from the form being saved.
   const [draft, setDraft] = useState<AiConfig | null>(queue.form);
@@ -396,28 +434,7 @@ export default function AiSettings() {
         </SettingsSection>
       )}
 
-      <SettingsSection title={t('ai.features')} description={t('ai.featuresHint')}>
-        {/* Feature visibility is stored locally, so it's a per-device exception
-            to this otherwise library-scoped screen. */}
-        <ScopeChip scope="device" />
-        <div className="flex flex-col gap-2">
-          {AI_FEATURES.map((f) => (
-            <div key={f.id} className="flex items-center justify-between gap-4">
-              <span className="text-sm">{t(f.labelKey)}</span>
-              <Select
-                inputSize="sm"
-                value={preferences.features[f.id] ?? 'recommended'}
-                wrapperClassName="w-[160px]"
-                onChange={(e) => updatePreferences({features: {[f.id]: e.target.value as FeatureVisibility}})}
-              >
-                <option value="recommended">{t('ai.featureVisibility.recommended')}</option>
-                <option value="enabled">{t('ai.featureVisibility.enabled')}</option>
-                <option value="disabled">{t('ai.featureVisibility.disabled')}</option>
-              </Select>
-            </div>
-          ))}
-        </div>
-      </SettingsSection>
+      <AiFeatures />
 
       <SettingsSection title={t('ai.skills')} description={t('ai.skillsHint')}>
         <SkillsEditor skills={skills} onChange={refreshSkills} confirm={confirm} />

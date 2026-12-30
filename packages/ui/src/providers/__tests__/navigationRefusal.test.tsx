@@ -29,7 +29,7 @@ it('says so when the server refuses what was pressed, each time', async () => {
   for (const [i, press] of all.entries()) {
     await act(async () => { await expect(press()).rejects.toThrow('403'); });
     expect(showToast).toHaveBeenCalledTimes(i + 1);
-    expect(showToast).toHaveBeenLastCalledWith({message: 'You don’t have permission to do this here.'});
+    expect(showToast).toHaveBeenLastCalledWith({message: 'You don’t have permission to do this here.', durationMs: 4_000});
   }
 });
 

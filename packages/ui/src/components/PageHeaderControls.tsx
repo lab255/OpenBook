@@ -123,7 +123,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
       {/* The two pane entry points stay quietly visible at rest — an invisible
           cluster was the only way into Customise/Review for a long time, and
           hover-gating shuts out touch and keyboard users entirely. */}
-      {(editable || can('open')) && <span
+      {(editable || can('review')) && <span
         data-page-header-item="page-tools"
         className={cn(
           'flex items-center gap-1 opacity-50 transition-opacity duration-(--motion-fast)',
@@ -139,7 +139,7 @@ export function PageHeaderControls({pageId}: {pageId: string}) {
         >
           <Palette className="h-4 w-4" />
         </IconButton>}
-        {can('open') && <IconButton
+        {can('review') && <IconButton
           aria-label={t('command.reviewSuggestions')}
           title={t('command.reviewSuggestions')}
           onClick={openReview}

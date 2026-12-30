@@ -54,6 +54,14 @@ import {cn} from '@/lib/utils';
  * remove always one click away — VS Code's extension list, OpenBook's skin.
  */
 export default function ExtensionsSettings() {
+  const {t} = useTranslation();
+  const {settled, change} = useLibraryRights();
+  if (change || !settled) return <LibraryExtensions />;
+  // The rest is the library's. Which registries are trusted is kept on this device.
+  return <SettingsScreen title={t('settings.tab.extensions')} scope="device"><TrustedRegistries /></SettingsScreen>;
+}
+
+function LibraryExtensions() {
   const client = useData();
   const {t} = useTranslation();
   const [statuses, setStatuses] = useState<PluginStatus[]>(pluginStatuses());
@@ -170,7 +178,7 @@ export default function ExtensionsSettings() {
 
       {installs && <StoreSection statuses={statuses} updates={updates} onCatalogue={setCatalogue} />}
 
-      {installs && <TrustedRegistries />}
+      <TrustedRegistries />
 
       <p className="text-xs text-muted-foreground">{t('extensions.trustNote')}</p>
     </SettingsScreen>

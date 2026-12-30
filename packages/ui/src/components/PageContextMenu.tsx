@@ -1,4 +1,4 @@
-import React, {useCallback, useSyncExternalStore} from 'react';
+import React, {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
@@ -33,7 +33,7 @@ import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/
 import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
-import {useRights} from '@/lib/rights';
+import {useRights, type Need} from '@/lib/rights';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -158,6 +158,27 @@ export function PageMenu({pageId, menu, folded, omit, assistant}: Pick<React.Com
  */
 export type PageMenuSurface = 'row' | 'page';
 
+/** How long a menu waits for what somebody may do with its page. */
+const MENU_WAIT_MS = 1_000;
+
+/**
+ * What a menu goes by for as long as it is open, so that its items never move under the pointer.
+ * For a page that isn't open the answer has to be asked for: the items show once it is here. If
+ * that takes too long they show without the ones it is about, and stay like that.
+ */
+function useRightsOnceOpen(pageId: string | null): {can: (need: Need) => boolean; waiting: boolean} {
+  const {can, settled} = useRights(pageId);
+  const [late, setLate] = useState(false);
+  const goesBy = useRef<typeof can | null>(null);
+  if (settled || late) goesBy.current ??= can;
+  useEffect(() => {
+    if (settled) return;
+    const timer = setTimeout(() => setLate(true), MENU_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  return {can: goesBy.current ?? can, waiting: goesBy.current === null};
+}
+
 /**
  * The single source of truth for a page's actions, rendered from every entry
  * point. `surface` selects the compact row set vs. the full page set; `menu`
@@ -198,7 +219,7 @@ export function PageMenuItems({
   const sharing = useSharingCapability();
 
   const id = pageId ?? null;
-  const {can} = useRights(id);
+  const {can, waiting} = useRightsOnceOpen(id);
   const isHome = id === HOME_PAGE_ID;
   // Present/full-width apply to editable document pages, not to database hosts.
   // Derived from the nav list (the only source that covers an arbitrary page id
@@ -268,6 +289,7 @@ export function PageMenuItems({
       {t('share.open')}
     </C.Item>
   );
+  if (waiting) return <div className="h-44" aria-hidden />;
   // Order, on both surfaces: the page itself, where to open it, what to add
   // under it, how to look at it, how to take it out of the app, and last the one
   // action that removes it. App-level Settings and Trash live in the sidebar and
@@ -401,7 +423,7 @@ export function PageMenuItems({
             <GitFork className="mr-2 h-4 w-4" />
             {t('flow.open')}
           </C.Item>
-          {can('open') && <><C.Item
+          {can('review') && <C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -411,8 +433,8 @@ export function PageMenuItems({
           >
             <ClipboardCheck className="mr-2 h-4 w-4" />
             {t('command.reviewSuggestions')}
-          </C.Item>
-          <C.Item
+          </C.Item>}
+          {can('open') && <C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -422,7 +444,7 @@ export function PageMenuItems({
           >
             <History className="mr-2 h-4 w-4" />
             {t('command.versionHistory')}
-          </C.Item></>}
+          </C.Item>}
 
           {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
           {canPresent && !folded && <PageMenuListRow list="present" pageId={id} menu={menu} />}

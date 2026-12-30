@@ -2,6 +2,7 @@ import {useCallback, useState} from 'react';
 import {showToast} from '@/components/ui/toast';
 import type {PageMeta, TrashOperationBlockedError} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {useLibraryRights} from '@/lib/rights';
 import {useConfirm, useTranslation} from '@/providers';
 import {t as bareT} from '@/i18n';
 
@@ -20,8 +21,9 @@ export interface TrashController {
   restore: (id: string) => Promise<void>;
   /** Permanently delete a page (guarded by a confirm). */
   purge: (item: PageMeta) => Promise<void>;
-  /** Permanently delete everything in the trash (guarded by a confirm). */
-  emptyTrash: () => Promise<void>;
+  /** Permanently delete everything in the trash (guarded by a confirm). Only for whoever can
+   *  change the library, because it is everybody's. */
+  emptyTrash?: () => Promise<void>;
 }
 
 /**
@@ -34,6 +36,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const client = useData();
   const confirm = useConfirm();
   const {t} = useTranslation();
+  const {change} = useLibraryRights();
   const [items, setItems] = useState<PageMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -50,11 +53,15 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setItems(await client.listTrash());
+      const all = await client.listTrash();
+      // A reader sees more in there than they may put back.
+      const mine = change || !client.getMyPageAccess ? null
+        : await Promise.all(all.map(({id}) => client.getMyPageAccess!(id, {again: true}).then((access) => !!access?.edit, () => false)));
+      setItems(mine ? all.filter((_, index) => mine[index]) : all);
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, change]);
 
   const restore = useCallback(
     async (id: string) => {
@@ -119,5 +126,5 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
     }
   }, [client, refresh, confirm, t, explain]);
 
-  return {items, loading, busy, refresh, restore, purge, emptyTrash};
+  return {items, loading, busy, refresh, restore, purge, emptyTrash: change ? emptyTrash : undefined};
 }

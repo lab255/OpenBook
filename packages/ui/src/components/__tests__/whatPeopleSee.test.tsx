@@ -36,15 +36,23 @@ vi.mock('@/components/SidebarSections', () => ({SuggestedNav: () => null}));
 vi.mock('@/components/FavoritesNav', () => ({default: () => null}));
 vi.mock('@/lib/useOpenAddress', () => ({useOpenAddress: () => ({publishedHost: null, siteVisibility: null})}));
 
+// Seven people one after another take a while on a busy machine.
+vi.setConfig({testTimeout: 30_000});
+
 const PAGE = {id: 'p1', name: 'Garden plan', parentId: null, listed: true, properties: {}} as unknown as PageMeta;
-type Person = 'visitor' | 'stranger' | 'reader' | 'reader who edits this page' | 'admin' | 'owner';
-const PEOPLE: Person[] = ['visitor', 'stranger', 'reader', 'reader who edits this page', 'admin', 'owner'];
-const ROLE = {visitor: null, stranger: null, reader: 'viewer', 'reader who edits this page': 'viewer', admin: 'admin', owner: 'owner'} as const;
-const edits = (who: Person) => who === 'reader who edits this page' || who === 'admin' || who === 'owner';
+type Person = 'visitor' | 'stranger' | 'stranger who edits this page' | 'reader' | 'reader who edits this page' | 'admin' | 'owner';
+const PEOPLE: Person[] = ['visitor', 'stranger', 'stranger who edits this page', 'reader', 'reader who edits this page', 'admin', 'owner'];
+const ROLE = {visitor: null, stranger: null, 'stranger who edits this page': null, reader: 'viewer', 'reader who edits this page': 'viewer', admin: 'admin', owner: 'owner'} as const;
+const edits = (who: Person) => who.endsWith('who edits this page') || who === 'admin' || who === 'owner';
 
 const token = (sub: string) => `${btoa('{"alg":"EdDSA"}')}.${btoa(JSON.stringify({iss: 'i', sub}))}.s`;
 
 function library(who: Person, {versions = [] as object[], suggestions = [] as object[], comments = [] as object[]} = {}): DataClient {
+  // A page's public isn't shown what others say about it, except by an older server.
+  const review = (all: object[]) => async () => {
+    if ((who === 'visitor' || who === 'stranger') && !suggestions.length) throw new Error('OpenBook request failed (403 Forbidden)');
+    return all;
+  };
   const known: Record<string, unknown> = {
     connectionBaseUrl: 'https://books.example',
     getInstanceInfo: async () => ({
@@ -55,8 +63,8 @@ function library(who: Person, {versions = [] as object[], suggestions = [] as ob
     getPage: async () => ({...PAGE, data: {}, properties: {'sys:owner': 'Mira'}}),
     getPageVisibility: async () => null,
     listVersions: async () => versions,
-    listSuggestions: async () => suggestions,
-    listComments: async () => comments,
+    listSuggestions: review(suggestions),
+    listComments: review(comments),
     listBacklinks: async () => [],
     listTrash: async () => [],
   };
@@ -116,9 +124,10 @@ describe('each kind of person is offered what they can do', () => {
       {
         "admin": "Home · SearchCtrlK · SettingsCtrl, · Trash · Templates · New database · New page · Add subpage · More actions",
         "owner": "Home · SearchCtrlK · SettingsCtrl, · Trash · Templates · New database · New page · Add subpage · More actions",
-        "reader": "Home · SearchCtrlK · SettingsCtrl, · More actions",
-        "reader who edits this page": "Home · SearchCtrlK · SettingsCtrl, · More actions",
-        "stranger": "Home · SearchCtrlK · SettingsCtrl, · More actions",
+        "reader": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
+        "reader who edits this page": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
+        "stranger": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
+        "stranger who edits this page": "Home · SearchCtrlK · SettingsCtrl, · Trash · More actions",
         "visitor": "Home · SearchCtrlK · SettingsCtrl, · More actions",
       }
     `);
@@ -132,6 +141,7 @@ describe('each kind of person is offered what they can do', () => {
         "reader": "Add to favorites · Copy link · Open in new tab · Open in new window · Open in split view",
         "reader who edits this page": "Add to favorites · Rename · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Move to trash",
         "stranger": "Add to favorites · Copy link · Open in new tab · Open in new window · Open in split view",
+        "stranger who edits this page": "Add to favorites · Rename · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Move to trash",
         "visitor": "Add to favorites · Copy link · Open in new tab · Open in new window · Open in split view",
       }
     `);
@@ -144,8 +154,9 @@ describe('each kind of person is offered what they can do', () => {
         "owner": "Add to favorites · Rename · Duplicate · Move to… · Share · Open in new tab · Open in new window · Open in split view · Add subpage · Add database · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
         "reader": "Add to favorites · Share · Open in new tab · Open in new window · Open in split view · Dataflow view · Review suggestions & comments · Version history · Present · Export",
         "reader who edits this page": "Add to favorites · Rename · Move to… · Share · Open in new tab · Open in new window · Open in split view · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
-        "stranger": "Add to favorites · Open in new tab · Open in new window · Open in split view · Dataflow view · Review suggestions & comments · Version history · Present · Export",
-        "visitor": "Add to favorites · Open in new tab · Open in new window · Open in split view · Dataflow view · Review suggestions & comments · Version history · Present · Export",
+        "stranger": "Add to favorites · Open in new tab · Open in new window · Open in split view · Dataflow view · Version history · Present · Export",
+        "stranger who edits this page": "Add to favorites · Rename · Move to… · Open in new tab · Open in new window · Open in split view · Full widthCtrl. · Customise page · Dataflow view · Review suggestions & comments · Version history · Present · Export · Move to trash",
+        "visitor": "Add to favorites · Open in new tab · Open in new window · Open in split view · Dataflow view · Version history · Present · Export",
       }
     `);
   });
@@ -158,6 +169,7 @@ describe('each kind of person is offered what they can do', () => {
         "reader": "Present · Share · Copy link · Add to favorites · Page actions",
         "reader who edits this page": "Present · Share · Copy link · Add to favorites · Page actions",
         "stranger": "Present · Copy link · Add to favorites · Page actions",
+        "stranger who edits this page": "Present · Copy link · Add to favorites · Page actions",
         "visitor": "Present · Copy link · Add to favorites · Page actions",
       }
     `);
@@ -167,8 +179,9 @@ describe('each kind of person is offered what they can do', () => {
         "owner": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
         "reader": "Review suggestions & comments · Linked references — No backlinks · More actions",
         "reader who edits this page": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
-        "stranger": "Review suggestions & comments · Linked references — No backlinks · More actions",
-        "visitor": "Review suggestions & comments · Linked references — No backlinks · More actions",
+        "stranger": "Linked references — No backlinks · More actions",
+        "stranger who edits this page": "Customise page · Review suggestions & comments · Set owner · Verify · Linked references — No backlinks · Add cover · More actions · More actions",
+        "visitor": "Linked references — No backlinks · More actions",
       }
     `);
   });
@@ -180,10 +193,11 @@ describe('each kind of person is offered what they can do', () => {
       {
         "admin": "New page · New database · New from template · Import content · Ask the assistant · Explore the sample document · Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
         "owner": "New page · New database · New from template · Import content · Ask the assistant · Explore the sample document · Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
-        "reader": "Toggle sidebar · Switch to dark mode · Dataflow view · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings",
-        "reader who edits this page": "Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings",
-        "stranger": "Toggle sidebar · Switch to dark mode · Dataflow view · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Open settings",
-        "visitor": "Toggle sidebar · Switch to dark mode · Dataflow view · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Open settings",
+        "reader": "Toggle sidebar · Switch to dark mode · Dataflow view · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
+        "reader who edits this page": "Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Share this page · Open settings · Open trash",
+        "stranger": "Toggle sidebar · Switch to dark mode · Dataflow view · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Open settings · Open trash",
+        "stranger who edits this page": "Toggle sidebar · Toggle full width · Switch to dark mode · Dataflow view · Customise page · Review suggestions & comments · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Open settings · Open trash",
+        "visitor": "Toggle sidebar · Switch to dark mode · Dataflow view · Page graph · Linked references · Version history · Present: full screen · Present: presenter view · Split view · Go back · Go forward · Add to favorites · Open settings",
       }
     `);
   });
@@ -206,13 +220,63 @@ describe('each kind of person is offered what they can do', () => {
       {
         "admin": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
         "owner": "General · Appearance · Shortcuts · Profile · Account · Access · Sharing & publishing · AI · Extensions · Backups & data · Libraries & servers · Agents & AI admin · Diagnostics",
-        "reader": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
-        "reader who edits this page": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
-        "stranger": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
-        "visitor": "General · Appearance · Shortcuts · Profile · Account · Libraries & servers · Diagnostics",
+        "reader": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
+        "reader who edits this page": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
+        "stranger": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
+        "stranger who edits this page": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
+        "visitor": "General · Appearance · Shortcuts · Profile · Account · AI · Extensions · Libraries & servers · Diagnostics",
       }
     `);
   });
+});
+
+describe('what is known only later', () => {
+  /** The menu of a page that isn't open, whose access is answered when `say` is called. */
+  async function menuOf(edit: boolean) {
+    let say!: () => void;
+    const client = library('reader');
+    const asked = new Promise<{edit: boolean}>((resolve) => { say = () => resolve({edit}); });
+    setIdentityToken(token('reader'));
+    render(app(new Proxy(client, {get: (target, name, self) => name === 'getMyPageAccess' ? () => asked : Reflect.get(target, name, self) as unknown}), <Menu><PageMenuItems pageId="p1" /></Menu>));
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    fireEvent.contextMenu(screen.getByRole('button', {name: 'open'}));
+    return {say: () => act(async () => say()), items: () => names([...document.querySelectorAll('[role^="menuitem"]')])};
+  }
+  it('shows the items of a menu together, so that none moves', async () => {
+    const {say, items} = await menuOf(true);
+    expect(items()).toBe('');
+    await say();
+    expect(items()).toBe('Add to favorites · Rename · Move to… · Copy link · Open in new tab · Open in new window · Open in split view · Move to trash');
+  });
+  it('and shows them without what it waited for when that takes too long, for as long as the menu is open', async () => {
+    const {say, items} = await menuOf(true);
+    await waitFor(() => expect(items()).not.toBe(''), {timeout: 3000});
+    const shown = 'Add to favorites · Copy link · Open in new tab · Open in new window · Open in split view';
+    expect(items()).toBe(shown);
+    await say();
+    expect(items()).toBe(shown);
+  });
+  it('offers a page’s comments to somebody it is shared with, once the server has shown them', async () => {
+    setReviewTarget('p1');
+    await show('stranger', <><PageHeaderControls pageId="p1" /><ReviewPaneBody /></>, {suggestions: [{id: 's1', pageId: 'p1', status: 'open', target: {blockId: 'b1'}, payload: {}, authorName: 'Mira', authorKind: 'human', before: 'a', after: 'b', createdAt: '2026-01-01T00:00:00Z'}]});
+    expect(screen.getByRole('button', {name: 'Review suggestions & comments'})).toBeTruthy();
+  });
+});
+
+it('a reader still sets what is kept on their own device', async () => {
+  const headings = async (who: Person, tab: 'ai' | 'extensions') => {
+    const {container} = await show(who, <SettingsPanel tab={tab} onTabChange={() => undefined} mode="modal" onModeChange={() => undefined} onClose={() => undefined} />);
+    const all = [...container.querySelectorAll('h3, h4, h5')].map((heading) => heading.textContent).filter((text) => text !== 'Settings').join(' · ');
+    cleanup();
+    return all;
+  };
+  expect([await headings('reader', 'ai'), await headings('reader', 'extensions'), await headings('visitor', 'extensions')]).toMatchInlineSnapshot(`
+    [
+      "AI · Features",
+      "Extensions · Trusted registries",
+      "Extensions · Trusted registries",
+    ]
+  `);
 });
 
 describe('a shortcut for what somebody can’t do', () => {
@@ -240,9 +304,10 @@ describe('a shortcut for what somebody can’t do', () => {
       {
         "admin": "newPage: done · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
         "owner": "newPage: done · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
-        "reader": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: You can’t add or remove pages in this library. · openSettings: done · trash closed, settings open",
-        "reader who edits this page": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: done · openTrash: You can’t add or remove pages in this library. · openSettings: done · trash closed, settings open",
-        "stranger": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: You can’t add or remove pages in this library. · openSettings: done · trash closed, settings open",
+        "reader": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: done · openSettings: done · trash open, settings open",
+        "reader who edits this page": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
+        "stranger": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: done · openSettings: done · trash open, settings open",
+        "stranger who edits this page": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: done · openTrash: done · openSettings: done · trash open, settings open",
         "visitor": "newPage: You can’t add or remove pages in this library. · toggleFullWidth: You can only read this page. · openTrash: You can’t add or remove pages in this library. · openSettings: done · trash closed, settings open",
       }
     `);
@@ -269,6 +334,7 @@ describe('beside the page', () => {
         "reader": "No earlier versions.",
         "reader who edits this page": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
         "stranger": "No earlier versions.",
+        "stranger who edits this page": "No saved versions yet.Versions are captured automatically as you edit and save this page.",
         "visitor": "No earlier versions.",
       }
     `);
@@ -287,6 +353,7 @@ describe('beside the page', () => {
         "reader": "Compare with current | Preview · Compare",
         "reader who edits this page": "Compare with current · Restore this version | Preview · Compare · Restore this version",
         "stranger": "Compare with current | Preview · Compare",
+        "stranger who edits this page": "Compare with current · Restore this version | Preview · Compare · Restore this version",
         "visitor": "Compare with current | Preview · Compare",
       }
     `);
@@ -300,8 +367,9 @@ describe('beside the page', () => {
         "owner": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
         "reader": "ReviewGarden planNo suggestions or comments yet.",
         "reader who edits this page": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
-        "stranger": "ReviewGarden planNo suggestions or comments yet.",
-        "visitor": "ReviewGarden planNo suggestions or comments yet.",
+        "stranger": "ReviewGarden planComments and suggestions are shown only to members of this library and people this page is shared with.",
+        "stranger who edits this page": "ReviewGarden planNo suggestions or comments yet.Select text or a block in the document and choose “Suggest edit”, or ask the assistant to propose changes.",
+        "visitor": "ReviewGarden planComments and suggestions are shown only to members of this library and people this page is shared with.",
       }
     `);
     const comment = {id: 'c1', pageId: 'p1', blockId: 'b1', suggestionId: null, body: [{t: 'Nice'}], authorName: 'Mira', authorKind: 'human', createdAt: '2026-01-01T00:00:00Z'};
@@ -313,6 +381,7 @@ describe('beside the page', () => {
         "reader": "Discuss · bold · italic · underline · link · Comment",
         "reader who edits this page": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",
         "stranger": "Discuss · bold · italic · underline · link · Comment",
+        "stranger who edits this page": "Accept · Reject · Discuss · Delete comment · bold · italic · underline · link · Comment",
         "visitor": "Discuss · Sign in to comment",
       }
     `);
