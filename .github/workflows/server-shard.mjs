@@ -49,6 +49,7 @@ const normal = {
     'forwardedAccess', 'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
     'identityLifecycle', 'identityInAddress', 'lanUiGuestPosture', 'olderTextAccess',
     'publicPageAudience', 'pageAccess', 'pageAccessRules', 'pagesUnder', 'pagesUnderRandom',
+    'stillAllowed',
   ],
   // Who is asking: owners, keys, identities and requests from other origins or hosts.
   callers: [

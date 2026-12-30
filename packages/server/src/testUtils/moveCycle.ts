@@ -14,7 +14,7 @@ export const moveRowRead = 'SELECT id FROM pages WHERE id = $1 AND deleted_at IS
 const accessLines: Array<[head: string, reviewed: string]> = [
   ['    author?: Principal,\n    confirm?: string,\n', '    author?: Principal,\n'],
   ['    [id, parentId] = [plainId(id), parentId && plainId(parentId)];\n', ''],
-  ['      }, parentId === null, (tx) => this.lockMoveAccessTx(tx, id, parentId && plainId(parentId)));\n', '      }, parentId === null);\n'],
+  ['      }, parentId === null, async (tx) => {\n        if (await this.lockMoveAccessTx(tx, id, parentId && plainId(parentId))) await this.requireStillWriteTx(tx, id, author);\n      });\n', '      }, parentId === null);\n'],
   ['    let access: MoveAccess | null = null;\n', ''],
   ['      const turn = await this.lockMoveAccessTx(tx, id, parentId);\n', ''],
   ['      access = await this.planMoveAccessTx(tx, id, parentId, turn, author, confirm);\n', ''],
@@ -72,7 +72,8 @@ function priorMoveDb(db: Db, main: boolean, turns = false): Db {
   }, begin: (fn, options) => db.begin(tx => fn(priorMoveDb(tx, main, turns)), options), close: () => db.close()};
 }
 export const mainMoveDb = (db: Db): Db => priorMoveDb(db, true);
-/** Main's moves, taking turns: nothing else keeps them from making a ring. */
+/** Main's moves, taking turns: nothing else keeps those of people from making a ring. Those of
+ * agents lock their pages in any version. */
 export const mainMoveInTurnsDb = (db: Db): Db => priorMoveDb(db, true, true);
 export const reviewedMoveDb = (db: Db): Db => priorMoveDb(db, false);
 export async function persistedForest(db: Db): Promise<boolean> {

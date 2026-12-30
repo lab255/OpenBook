@@ -650,6 +650,15 @@ const isStringArray = (value: unknown): value is string[] =>
 /** Transaction-scoped advisory lock serializing token moves among root pages. */
 const AGENT_ROOT_ORDER_LOCK = 0x0b_a6_e7_01;
 /** Each statement sees everything committed before it. */
+/** Throws when whoever asked for a change may no longer make it. It gets the store within the
+ *  change's own transaction, when that has waited for all it waits for. */
+export type StillAllowed = (store: PageStore) => Promise<void>;
+export const NO_CREATE = 'you do not have write access on this instance';
+/** What somebody is told who can't do this with a page. One they can't read doesn't exist. */
+export function requireDecision(need: 'read' | 'write', {decision, exists}: {decision: Decision; exists: boolean}): void {
+  if (!exists || !decision.canRead) throw new HTTPException(404, {message: 'page not found'});
+  if (need === 'write' && !decision.canWrite) throw new HTTPException(403, {message: 'you do not have write access to this page'});
+}
 const SEES_COMMITTED = {isolationLevel: 'read committed'} as const;
 /** How many databases in databases are followed to find who decides about a row. */
 const MAX_HOST_DEPTH = 32;
@@ -1785,9 +1794,9 @@ export class PageStore {
    * `opts.actor` is recorded on the `ledger.restore` provenance event when the
    * bundle carries a ledger section; `opts.assetBudgetBytes` applies the
    * instance's asset-storage budget to restored evidence bytes (same cap the
-   * upload door enforces).
+   * upload door enforces). `opts.still` is asked once it is this import's turn.
    */
-  async importBundle(req: ImportRequest, opts: {actor?: Principal; assetBudgetBytes?: number} = {}): Promise<ImportResult> {
+  async importBundle(req: ImportRequest, opts: {actor?: Principal; assetBudgetBytes?: number; still?: StillAllowed} = {}): Promise<ImportResult> {
     if (new Set(req.databases.map(d => d.id)).size !== req.databases.length) {
       throw new HTTPException(400, {message: 'duplicate database ids in import bundle'});
     }
@@ -1845,6 +1854,7 @@ export class PageStore {
       // …and any entry that targets the server-managed LEDGER (LGR-3).
       const {pages, databases} = await this.stripManagedLedger(tx, stripped.pages, stripped.databases, ledger);
       await lockAccessTree(tx);
+      await opts.still?.(new PageStore(tx));
       const library = await this.libraryVisibility(tx);
       // While no page shares anything with those under it, a page's place opens nothing.
       const placeCounts = req.pageAccess?.some((access) => access.visibilityUnder || access.acl.some((acl) => acl.under))
@@ -2808,9 +2818,10 @@ export class PageStore {
       // window, and publish a new content epoch so live editors adopt or conflict.
       captureMode = 'force';
     }
-    if (prior.length === 0 && input.parentId) {
-      if (input.copyOf || input.ownAccess) await lockAccessTree(tx);
-      await this.assertPageLiveTx(tx, input.parentId);
+    if (prior.length === 0) {
+      if (input.copyOf || (input.ownAccess && input.parentId)) await lockAccessTree(tx);
+      if (input.copyOf && author && !(await new PageStore(tx).decideCreateAccess(author)).canWrite) throw new HTTPException(403, {message: NO_CREATE});
+      if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     }
     const start = prior.length === 0
       ? await this.startAccessTx(tx, {id, up: input.parentId ?? null, row: false}, input.copyOf, !!input.ownAccess)
@@ -3195,7 +3206,9 @@ export class PageStore {
           );
         }
         return store.getPage(id);
-      }, parentId === null, (tx) => this.lockMoveAccessTx(tx, id, parentId && plainId(parentId)));
+      }, parentId === null, async (tx) => {
+        if (await this.lockMoveAccessTx(tx, id, parentId && plainId(parentId))) await this.requireStillWriteTx(tx, id, author);
+      });
     }
     [id, parentId] = [plainId(id), parentId && plainId(parentId)];
     // LGR-3: a ledger page is never the MOVED page, and a ledger page is never
@@ -3276,6 +3289,7 @@ export class PageStore {
   /** What the move does to who can read, or null when it can't change that. */
   private async planMoveAccessTx(tx: Db, id: string, parentId: string | null, turn: boolean, author?: Principal, confirm?: string): Promise<MoveAccess | null> {
     if (!await this.lockMoveAccessTx(tx, id, parentId, turn)) return null; // read again: the page is locked now
+    await this.requireStillWriteTx(tx, id, author);
     const library = await this.libraryVisibility(tx);
     // Most moves are between places that share nothing with the pages under them.
     const nodes = await readAccessNodes(tx, parentId ? [id, parentId] : [id]);
@@ -4280,7 +4294,7 @@ export class PageStore {
   }
 
   /** First-publish or rotate one database form capability digest. */
-  async setDatabaseFormCapabilityHash(databaseId: string, viewId: string, capabilityHash: string): Promise<boolean> {
+  async setDatabaseFormCapabilityHash(databaseId: string, viewId: string, capabilityHash: string, by?: Principal): Promise<boolean> {
     return this.pageWriteTx(async (tx) => {
       await this.assertDatabaseHostLiveTx(tx, databaseId);
       // Serialize publication with updateDatabase's schema write. Without this
@@ -4293,6 +4307,7 @@ export class PageStore {
       );
       if (rows.length === 0) return false;
       const database = databaseFromRow(rows[0]);
+      await this.requireStillWriteTx(tx, database.pageId, by);
       const matching = Array.isArray(database.schema.views)
         ? database.schema.views.filter((view) =>
           view && typeof view === 'object' && view.id === viewId && view.type === 'form',
@@ -4437,6 +4452,8 @@ export class PageStore {
     writtenBy = verifiedSubject(author),
   ): Promise<StoredPage> {
     if (input.copyOf || input.restrictIfPublic) await lockAccessTree(tx);
+    const copiedTo = input.copyOf && author ? await this.hostPageTx(tx, databaseId) : null;
+    if (copiedTo) await this.requireStillWriteTx(tx, copiedTo, author);
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
@@ -5694,7 +5711,7 @@ export class PageStore {
   }
 
   /** Atomically shallow-merge a patch into the instance policy and persist it. */
-  async updateInstanceConfig(patch: Partial<InstanceConfig>): Promise<InstanceConfig> {
+  async updateInstanceConfig(patch: Partial<InstanceConfig>, still?: StillAllowed): Promise<InstanceConfig> {
     const next = await this.db.begin(async (tx) => {
       // Materialize the singleton before locking it. The INSERT's unique-key
       // conflict also serializes two first-ever config writes on real Postgres;
@@ -5705,6 +5722,7 @@ export class PageStore {
       const rows = await tx.query<{value: InstanceConfig | string}>(
         'SELECT value FROM settings WHERE key = \'instance\' FOR UPDATE',
       );
+      await still?.(new PageStore(tx));
       const current: InstanceConfig = {
         ...DEFAULT_INSTANCE_CONFIG,
         ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
@@ -5919,24 +5937,35 @@ export class PageStore {
    * (Sasha N1). For an email row, `issuer` pins the email-authority (B1); it
    * defaults to the instance's `emailAuthority` when omitted.
    */
-  async addMember(input: AddMemberInput): Promise<Member> {
+  async addMember(input: AddMemberInput, still?: StillAllowed): Promise<Member> {
     const email = normalizeEmail(input.email);
     const subject = input.subject ?? null;
     if (!email && !subject) throw new Error('a member needs a subject or an email');
     const issuer = input.issuer ?? (await this.getInstanceConfig()).emailAuthority ?? DEFAULT_ACCOUNT_URL;
-    const rows = await this.db.query<MemberRow>(
+    const rows = await this.membersTx(still, (tx) => tx.query<MemberRow>(
       `INSERT INTO members (id, subject, email, issuer, role, status, source, invited_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING ${MEMBER_COLS}`,
       [randomUUID(), subject, email, issuer, input.role ?? 'viewer', input.status, input.source ?? 'local', input.invitedBy ?? null],
-    );
+    ));
     this.bumpAccess(); // a new roster grant can change decisions (Collab T1)
     return memberFromRow(rows[0]);
   }
 
+  /** Changes to the members happen one after another, and only while whoever makes one may:
+   *  the one before can have been about them. */
+  private membersTx<T>(still: StillAllowed | undefined, change: (tx: Db) => Promise<T>): Promise<T> {
+    return this.pageWriteTx(async (tx) => {
+      await tx.query('SELECT value FROM settings WHERE key = \'instance\' FOR SHARE');
+      await tx.query('SELECT 1 FROM members ORDER BY id FOR UPDATE');
+      await still?.(new PageStore(tx));
+      return change(tx);
+    });
+  }
+
   /** Patch a roster row's bound subject / role / status (activate, suspend, …). */
-  async updateMember(id: string, patch: MemberPatch): Promise<Member | null> {
-    const rows = await this.db.query<MemberRow>(
+  async updateMember(id: string, patch: MemberPatch, still?: StillAllowed): Promise<Member | null> {
+    const rows = await this.membersTx(still, (tx) => tx.query<MemberRow>(
       `UPDATE members SET
          subject = COALESCE($2, subject),
          role    = COALESCE($3, role),
@@ -5944,14 +5973,14 @@ export class PageStore {
        WHERE id = $1
        RETURNING ${MEMBER_COLS}`,
       [id, patch.subject ?? null, patch.role ?? null, patch.status ?? null],
-    );
+    ));
     if (rows.length > 0) this.bumpAccess(); // role/status change alters decisions (Collab T1)
     return rows.length > 0 ? memberFromRow(rows[0]) : null;
   }
 
   /** Remove a roster row by id. */
-  async removeMember(id: string): Promise<boolean> {
-    const rows = await this.db.query('DELETE FROM members WHERE id = $1 RETURNING id', [id]);
+  async removeMember(id: string, still?: StillAllowed): Promise<boolean> {
+    const rows = await this.membersTx(still, (tx) => tx.query('DELETE FROM members WHERE id = $1 RETURNING id', [id]));
     if (rows.length > 0) this.bumpAccess(); // a revoked grant removes access (Collab T1)
     return rows.length > 0;
   }
@@ -5979,7 +6008,7 @@ export class PageStore {
    */
   async syncManagedRoster(desired: ManagedMemberInput[]): Promise<RosterSyncResult> {
     return this.db.begin(async (tx) => {
-      const rows = await tx.query<MemberRow>(`SELECT ${MEMBER_COLS} FROM members`);
+      const rows = await tx.query<MemberRow>(`SELECT ${MEMBER_COLS} FROM members ORDER BY id FOR UPDATE`);
       // Index existing rows by their identity keys, partitioned by provenance.
       const managedBySubject = new Map<string, MemberRow>();
       const managedByEmail = new Map<string, MemberRow>();
@@ -6191,6 +6220,7 @@ export class PageStore {
     if ((update.under || update.underForAll) && !opts.internal && await this.isLedgerPage(pageId)) throw new LedgerError('managed', 'the ledger is shared page by page');
     const changed = await this.pageWriteTx(async (tx) => {
       await lockAccessTree(tx);
+      await this.requireStillWriteTx(tx, pageId, opts.by);
       await this.assertPageLiveTx(tx, pageId);
       const [before] = await tx.query<{visibility: PageVisibility; visibility_under: EffectiveVisibility | null; own_access: boolean; listed: boolean}>(
         'SELECT visibility, visibility_under, own_access, listed FROM pages WHERE id = $1',
@@ -6382,6 +6412,7 @@ export class PageStore {
     if (grant.under && await this.isLedgerPage(pageId)) throw new LedgerError('managed', 'the ledger is shared page by page');
     return this.pageWriteTx(async (tx) => {
       await lockAccessTree(tx);
+      await this.requireStillWriteTx(tx, pageId, by);
       await this.assertPageLiveTx(tx, pageId);
       const key = subject ? 'subject = $2' : 'lower(email) = $2';
       const [had] = await tx.query<{level: AclLevel; under: AclLevel | null}>(`SELECT level, under FROM page_acl WHERE page_id = $1 AND ${key}`, [pageId, subject ?? email]);
@@ -6412,6 +6443,18 @@ export class PageStore {
       }
       return acl;
     });
+  }
+
+  /**
+   * Refuse, as when the request came in, somebody who may no longer change the page. For
+   * changes to who can open a page, asked once it is their turn: they may have waited for
+   * long. What the answer depends on holds still until the change is stored.
+   */
+  private async requireStillWriteTx(tx: Db, pageId: string, by?: Principal): Promise<void> {
+    if (!by) return;
+    await tx.query('SELECT 1 FROM settings WHERE key = \'instance\' FOR SHARE');
+    await tx.query('SELECT 1 FROM members WHERE subject = $1 ORDER BY id FOR SHARE', [by.subject]);
+    requireDecision('write', await new PageStore(tx).decidePageAccess(by, pageId));
   }
 
   /** Change how a page is shared, and refuse if that includes or opens a page under it that
@@ -6464,8 +6507,11 @@ export class PageStore {
 
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or
    *  `(page_id, lower(email))` [Quinn]. */
-  async removePageAcl(pageId: string, key: AclKey): Promise<boolean> {
+  async removePageAcl(pageId: string, key: AclKey, by?: Principal): Promise<boolean> {
+    pageId = plainId(pageId);
     const rows = await this.pageWriteTx(async (tx) => {
+      await lockAccessTree(tx);
+      await this.requireStillWriteTx(tx, pageId, by);
       await this.assertPageLiveTx(tx, pageId);
       return 'subject' in key
         ? await tx.query('DELETE FROM page_acl WHERE page_id = $1 AND subject = $2 RETURNING page_id', [

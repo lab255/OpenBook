@@ -301,7 +301,7 @@ test.describe('PUB-1: published-pages-only default access', () => {
       const visibility = await (
         await fetch(`${instance.url}/api/pages/${publishedId}/visibility`, {headers: instance.owner})
       ).json();
-      expect(visibility).toEqual({visibility: 'public', listed: true});
+      expect(visibility).toEqual({visibility: 'public', listed: true, under: false, ownAccess: false, above: null});
       expect((await anonGet(publishedId)).status()).toBe(200);
       expect((await anonGet(unpublishedId)).status()).toBe(404);
 
