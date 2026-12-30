@@ -301,7 +301,7 @@ it('every table is either in the summary or grants nothing', async () => {
   const summarised = ['agent_tokens', 'database_form_capabilities', 'databases', 'members', 'page_acl', 'pages', 'settings'];
   const grantNothing = [
     '_migrations', 'asset_refs', 'assets', 'comments', 'edit_log', 'form_uploads', 'idempotency_responses', 'import_log',
-    'ledger_audit', 'page_revision_watermarks', 'page_versions', 'plugins', 'purged_database_revisions', 'suggestions', 'write_keys',
+    'ledger_audit', 'page_revision_watermarks', 'page_versions', 'plugins', 'proposals', 'purged_database_revisions', 'suggestions', 'write_keys',
     // Sign-in state. It proves who somebody is; the tables above decide what they can open.
     'able_oidc_bridge_keys', 'able_oidc_refresh_tokens', 'able_oidc_states',
   ];

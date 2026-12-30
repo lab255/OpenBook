@@ -3,7 +3,7 @@ import {mergeSchema, saveDatabaseSchema} from '@/components/database/saveDatabas
 import {trashAfterSaving} from '@/lib/pageSaveStatus';
 import * as Y from 'yjs';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
-import {richTextRuns, type RichTextInput} from '@book.dev/sdk';
+import {asksForNewDatabase, richTextRuns, type RichTextInput} from '@book.dev/sdk';
 import {
   buildMovePlan,
   defaultDatabaseSchema,
@@ -572,7 +572,7 @@ export const applyProposal = async (client: ApplyClient, p: AgentProposal, signa
     const schema = newDatabaseSchema(p);
     // An older connector made the page first. Otherwise the page takes the id of the
     // suggestion, so accepting it again, here or on another device, finds the first one.
-    await client.createDatabase(payload.pageId
+    await client.createDatabase(!asksForNewDatabase({...payload, applyKind: 'create_database'})
       ? {pageId: String(payload.pageId), name, schema}
       : {pageId: p.id, name, schema, newPage: {name, parentId: String(payload.parentId)}});
     return;

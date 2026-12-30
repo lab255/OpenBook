@@ -123,6 +123,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   ledgerListAudit: 'read', ledgerExportCsv: 'read', ledgerExportBeancount: 'read', ledgerVerify: 'read',
   // Review
   listSuggestions: 'read', createSuggestion: 'write', updateSuggestion: 'write', deleteSuggestion: 'write',
+  listProposals: 'read', getProposal: 'read', createProposal: 'write', acceptProposal: 'write', rejectProposal: 'write',
   listComments: 'read', createComment: 'write', deleteComment: 'write',
   // Sharing and settings
   getInstanceInfo: 'read', setInstancePolicy: 'write', listPageEdits: 'read',

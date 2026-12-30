@@ -35,6 +35,8 @@ export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcom
   'database-read': (who) => page(who, {write: false}),
   'database-write': (who) => page(who, {write: true}),
   ledger: (who, route) => page(who, {write: route.method !== 'GET'}),
+  // Only people who may write at its page. To everybody else it isn't there.
+  proposal: (who) => writers.includes(who) ? admitted : denied(404, 'proposal not found'),
   'asset-read': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
   'asset-read+paid-inference': (who) => readers.includes(who) ? admitted : denied(404, 'asset not found'),
   authenticated: (who) => who === 'guest' ? denied(401, 'sign in to view this on this instance') : admitted,

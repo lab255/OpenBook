@@ -710,5 +710,29 @@
       "owner": 409,
       "writer": 409
     }
+  },
+  "POST /api/pages/:id/proposals": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
+  "POST /api/proposals/:id/accept": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
+  "POST /api/proposals/:id/reject": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
   }
 }

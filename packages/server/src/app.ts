@@ -59,6 +59,11 @@ import {
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
+  PROPOSAL_MAX_BYTES,
+  asksForNewDatabase,
+  type AcceptedProposal,
+  type ProposalInput,
+  type ProposalReceipt,
   type StoredSuggestion,
   type SuggestionInput,
   type SuggestionStatus,
@@ -103,6 +108,7 @@ import {
   type IdempotencyResponse,
 } from './store';
 import {PageHub} from './hub';
+import {suggestedColumns} from './proposals';
 import {CollabRelay} from './collab';
 import {ServerAuthoritativePersister} from './collabPersist';
 import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwareness';
@@ -3677,6 +3683,48 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     throw new HTTPException(403, {message: 'Comments and suggestions are shown only to members of this library and people this page is shared with'});
   };
 
+  // New pages, rows and databases wait here until a person accepts them (see proposals.ts).
+  // Sending one takes the same right as making it would, and nothing is said back but its id.
+  const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
+    const pageId = c.req.param('id')!;
+    await requireAccess(c, store, 'write', pageId);
+    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app);
+    logEdit(c, pageId, 'proposal.create');
+    return receipt;
+  };
+
+  app.get(`${API.pages}/:id/proposals`, async (c) => {
+    await requireAccess(c, store, 'read', c.req.param('id'));
+    return c.json(await store.proposals.list(c.req.param('id'), c.get('principal')));
+  });
+
+  app.post(
+    `${API.pages}/:id/proposals`,
+    // Room for the escapes of a full proposal; the store counts what it keeps.
+    bodyLimit({maxSize: 2 * PROPOSAL_MAX_BYTES, onError: (c) => c.json({error: 'A proposal can hold 1 MB. Send a shorter one.'}, 413)}),
+    async (c) => c.json(await propose(c, await c.req.json<ProposalInput>()), 201),
+  );
+
+  app.get('/api/proposals/:id', async (c) => c.json(await store.proposals.get(c.req.param('id'), c.get('principal'))));
+
+  app.post('/api/proposals/:id/accept', async (c) => {
+    const {fingerprint} = await c.req.json<{fingerprint?: unknown}>();
+    const {pageId, made} = await store.proposals.accept(c.req.param('id'), fingerprint, c.get('principal'));
+    if (made) {
+      hub.publishPage(made);
+      await broadcastList();
+      if (made.databaseId) await broadcastRows(made.databaseId);
+      logEdit(c, pageId, 'proposal.accept', made.name ?? '');
+    }
+    return c.json({pageId} satisfies AcceptedProposal);
+  });
+
+  app.post('/api/proposals/:id/reject', async (c) => {
+    const {pageId} = await store.proposals.reject(c.req.param('id'), c.get('principal'));
+    logEdit(c, pageId, 'proposal.reject');
+    return c.json({ok: true});
+  });
+
   app.get(`${API.pages}/:id/suggestions`, async (c) => {
     await requireReview(c, c.req.param('id'));
     const status = c.req.query('status') as SuggestionStatus | undefined;
@@ -3688,6 +3736,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // can't write the page) may still propose a never-auto-applied suggestion.
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<SuggestionInput>();
+    // How connectors asked for a new database before there were proposals. It waits as one now,
+    // and they only use the id of the answer.
+    if (asksForNewDatabase(input.payload)) {
+      const {title, schema} = input.payload!;
+      const receipt = await propose(c, {kind: 'database', name: typeof title === 'string' ? title : '', properties: suggestedColumns(schema)}, input.authorKind === 'ai');
+      const now = new Date().toISOString();
+      return c.json({...receipt, authorKind: 'ai', authorName: '', kind: 'database-op', target: {}, before: '', after: '', status: 'open', payload: {}, createdAt: now, updatedAt: now} satisfies StoredSuggestion, 201);
+    }
     const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
     logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);

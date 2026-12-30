@@ -110,6 +110,9 @@ const joined = (mine: People, above: People): People => (mine.length ? join(mine
 
 const OPENNESS: Record<EffectiveVisibility, number> = {restricted: 0, members: 1, authenticated: 2, public: 3};
 
+/** Whether a page can be opened by people who aren't members: by anyone, or by anyone signed in. */
+export const opensToVisitors = (visibility: EffectiveVisibility): boolean => visibility === 'public' || visibility === 'authenticated';
+
 type Scope = {visibility: EffectiveVisibility; from: string | null};
 const narrower = (a: Scope, b: Scope): Scope => (OPENNESS[b.visibility] < OPENNESS[a.visibility] ? b : a);
 export const narrowerSetting = (a: EffectiveVisibility, b: EffectiveVisibility): EffectiveVisibility => (OPENNESS[b] < OPENNESS[a] ? b : a);

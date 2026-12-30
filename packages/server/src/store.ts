@@ -61,7 +61,7 @@ import type {
   SuggestionUpdate,
   VerifiedVia,
 } from '@book.dev/sdk';
-import {AGENT_EDITS_POLICIES, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PluginPackage, type StoredPlugin, type PageMoveAccess, type PageSharing} from '@book.dev/sdk';
+import {AGENT_EDITS_POLICIES, asksForNewDatabase, authorize, BACKUP_VERSION, dateStart, DEFAULT_ACCOUNT_URL, DEFAULT_BACKUP_CONFIG, DEFAULT_INSTANCE_CONFIG, emptyPageSnapshot, extractMentionIds, extractPropertyReferenceIds, FORM_SUBMISSION_PROPERTY_ID, guestPrincipal, hasOwnAccess, isEmailAuthoritative, latestSnapshotAuthor, PAGE_VISIBILITIES, parseDay, projectExports, propertiesReferencePage, remapBundle, resolveAgentEdits, resolveAutoExpiry, snapshotBlocks, stampSnapshotAuthors, stampSnapshotAuthorsPerBlock, stampSnapshotMtimes, verifiedSubject, type AccessOpenPage, type AccessPageRef, type AccessSummary, type AgentEditsMode, type Decision, type EffectiveVisibility, type PageGraph, type PageGraphEdge, type PageMoveAccess, type PageSharing, type PluginPackage, type StoredPlugin} from '@book.dev/sdk';
 import {LedgerError, LEDGER_AUDIT_ACTIONS, ASSET_MIMES, DEFAULT_MAX_ASSET_BYTES, canonicalLedgerJson, ledgerAuditEventHash, ledgerRestorePayloadContent, verifyLedgerAuditChain} from '@book.dev/sdk';
 import {compareSemver, isSemver} from '@book.dev/sdk';
 import {canonicalId, suggestedRow, suggestionFit} from '@book.dev/sdk';
@@ -75,7 +75,8 @@ import {
   accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, underAfter,
   type AccessNodes, type MovePlan, type StoredAccessNode,
 } from './accessTree';
-import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, perList, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
+import {Proposals, proposedSchema, type Place, type ProposedPage} from './proposals';
+import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, opensToVisitors, perList, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
@@ -2989,7 +2990,7 @@ export class PageStore {
       if (existing[0].deleted_at != null) throw new PageTrashedError();
       return pageFromRow(existing[0]);
     }
-    if (prior.length === 0 && input.copyOf) await this.keepCopyWithMakerTx(tx, id, author);
+    if (prior.length === 0 && input.copyOf) await this.keepWithMakerTx(tx, id, author);
     return pageFromRow(rows[0]);
   }
 
@@ -4102,14 +4103,18 @@ export class PageStore {
         await this.upsertPageTx(tx, input.pageId, {id: input.pageId, name, data: emptyPageSnapshot(), ...(parentId ? {parentId} : {})}, author);
       }
       await this.assertPageLiveTx(tx, input.pageId);
-      const rows = await tx.query<DatabaseRowRecord>(
-        `INSERT INTO databases (id, page_id, name, schema, updated_at)
-         VALUES ($1, $2, $3, $4::jsonb, now())
-         RETURNING id, page_id, name, schema, created_at, updated_at, rev`,
-        [id, input.pageId, input.name ?? null, JSON.stringify(input.schema ?? EMPTY_SCHEMA)],
-      );
-      return databaseFromRow(rows[0]);
+      return this.insertDatabaseTx(tx, id, input);
     });
+  }
+
+  private async insertDatabaseTx(tx: Db, id: string, {pageId, name, schema}: DatabaseInput): Promise<StoredDatabase> {
+    const rows = await tx.query<DatabaseRowRecord>(
+      `INSERT INTO databases (id, page_id, name, schema, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, now())
+       RETURNING id, page_id, name, schema, created_at, updated_at, rev`,
+      [id, pageId, name ?? null, JSON.stringify(schema ?? EMPTY_SCHEMA)],
+    );
+    return databaseFromRow(rows[0]);
   }
 
   /** Fetch a database by id, or `null` if it does not exist. */
@@ -4379,13 +4384,14 @@ export class PageStore {
     databaseId: string,
     input: RowInput,
     author?: Principal,
+    writtenBy = verifiedSubject(author),
   ): Promise<StoredPage> {
     await this.assertDatabaseHostLiveTx(tx, databaseId);
     if (input.parentId) await this.assertPageLiveTx(tx, input.parentId);
     // A fresh row has no prior content, so every block is stamped "now" and
     // attributed to its (verified) creator (OB-170).
     const stamped = stampSnapshotMtimes(null, input.data ?? emptyPageSnapshot(), new Date().toISOString());
-    const data = stampSnapshotAuthors(null, stamped, verifiedSubject(author));
+    const data = stampSnapshotAuthors(null, stamped, writtenBy);
     const start = await this.startAccessTx(tx, {id, up: input.copyOf ? await this.hostPageTx(tx, databaseId) : null, row: true}, input.copyOf);
     const {visibility, ownAccess} = input.restrictIfPublic && (await this.sharesNewRowTx(tx, databaseId))
       ? {visibility: 'restricted' as const, ownAccess: false} : start;
@@ -4406,7 +4412,7 @@ export class PageStore {
         start.listed,
       ],
     );
-    if (input.copyOf) await this.keepCopyWithMakerTx(tx, id, author);
+    if (input.copyOf) await this.keepWithMakerTx(tx, id, author);
     return visibility === 'restricted' ? {...pageFromRow(rows[0]), restricted: true} : pageFromRow(rows[0]);
   }
 
@@ -4417,7 +4423,7 @@ export class PageStore {
     const host = await this.hostPageTx(tx, databaseId);
     if (!host) return true;
     const {visibility, grants} = accessAt(await readAccessNodes(tx, [host]), {id: databaseId, up: host, row: true}, await this.libraryVisibility(tx));
-    return visibility === 'public' || visibility === 'authenticated' || grants.length > 0;
+    return opensToVisitors(visibility) || grants.length > 0;
   }
 
   private async hostPageTx(tx: Db, databaseId: string): Promise<string | null> {
@@ -4443,8 +4449,9 @@ export class PageStore {
     return {...settingOfCopy({...from, ownAccess: from.ownAccess || apart}, nodes, {...at, up}, await this.libraryVisibility(tx)), listed: from.listed};
   }
 
-  /** Somebody added to the original by name can open the copy they made of it. */
-  private async keepCopyWithMakerTx(tx: Db, id: string, author?: Principal): Promise<void> {
+  /** Somebody who was only added to pages by name can open the copy they made of one, or
+   *  the page they let an app make under one. */
+  private async keepWithMakerTx(tx: Db, id: string, author?: Principal): Promise<void> {
     if (author?.verifiedVia !== 'jws' || !author.subject) return;
     const can = await this.accessCheck(tx, author, {nodes: await readAccessNodes(tx, [id])});
     if (can(id).canWrite) return;
@@ -4641,6 +4648,77 @@ export class PageStore {
     return rows.length > 0;
   }
 
+  // ── New pages, rows and databases that wait for a person ─────────────────────
+
+  private proposalStore: Proposals | null = null;
+  get proposals(): Proposals {
+    this.proposalStore ??= new Proposals({
+      db: this.db,
+      write: (run) => this.pageWriteTx(run),
+      live: (tx, pageId) => this.assertPageLiveTx(tx, pageId),
+      decide: async (tx, who, pageId) => {
+        const nodes = await readAccessNodes(tx, [pageId]);
+        return nodes.has(pageId) ? (await this.accessCheck(tx, who, {nodes}))(pageId) : null;
+      },
+      database: (tx, pageId) => new PageStore(tx).getDatabaseByPage(pageId),
+      managed: (tx, databaseId) => new PageStore(tx).isManagedDatabase(databaseId),
+      plugins: async (tx) => new Set((await new PageStore(tx).listPlugins()).map(({manifest}) => manifest.id)),
+      place: (tx, up, row) => this.proposedPlace(tx, up, row),
+      openable: async (tx, who, ids) => {
+        const nodes = await readAccessNodes(tx, ids);
+        const can = await this.accessCheck(tx, who, {nodes});
+        const trashed = (id: string | null, seen = new Set<string>()): boolean => {
+          const node = id && !seen.has(id) ? nodes.get(id) : null;
+          return !!node && (node.trashed || trashed(node.up, seen.add(node.id)));
+        };
+        return new Map(ids.filter((id) => nodes.has(id) && !trashed(id) && can(id).canRead).map((id) => [id, nodes.get(id)!.name ?? '']));
+      },
+      comments: async (tx, pageId) => {
+        const rows = await tx.query<CommentRowRecord & {proposal_id: string}>(`SELECT ${COMMENT_COLS}, proposal_id FROM comments WHERE page_id = $1 AND proposal_id IS NOT NULL ORDER BY created_at ASC`, [pageId]);
+        const found = new Map<string, StoredComment[]>();
+        const member = await new PageStore(tx).membersAmong(pageId, rows.map(accountOf));
+        for (const row of rows) found.set(row.proposal_id, [...(found.get(row.proposal_id) ?? []), commentFromRow(row, member)]);
+        return found;
+      },
+      make: (tx, page, by) => this.makeProposedTx(tx, page, by),
+    });
+    return this.proposalStore;
+  }
+
+  /** Who could open something new under a page: never more people than the members. */
+  private async proposedPlace(tx: Db, up: string, row: boolean): Promise<Place> {
+    const [nodes, library] = [await readAccessNodes(tx, [up]), await this.libraryVisibility(tx)];
+    const open = ({visibility, grants}: PageAccess) => opensToVisitors(visibility) || grants.length > 0;
+    const around = accessAt(nodes, {id: 'new', up, row}, library);
+    const {visibility} = accessAt(nodes, {id: 'new', up, row, ownAccess: !row}, library);
+    // A row can't be kept out of its database, so beside others it is closed instead.
+    const closed = visibility === 'restricted' || opensToVisitors(visibility) || (row && open(around));
+    return {opensTo: closed ? 'invited' : 'members', shared: open(around) || open(foldAccess(nodes, library)(up)!), openLibrary: opensToVisitors(library)};
+  }
+
+  /**
+   * Make a page, row or database that somebody accepted, for the people its card names: a page
+   * is kept out of what is shared around it, and what only invited people can open is set to
+   * that itself, so that it stays so whatever is opened around it later. Whoever accepted it
+   * is one of them.
+   */
+  private async makeProposedTx(tx: Db, {id, kind, pageId, name, blocks, values, columns, database, author}: ProposedPage, by: Principal): Promise<StoredPage> {
+    const {opensTo, openLibrary} = await this.proposedPlace(tx, pageId, kind === 'row');
+    const data = {...emptyPageSnapshot(), ...(kind === 'database' ? {} : {editor: 'blocks' as const, blockdoc: {blocks}})};
+    if (kind === 'row') {
+      if (!database) throw new HTTPException(409, {message: 'That page hosts no database.'});
+      await this.createRowTx(tx, id, database.id, {name: name || null, properties: values, data, restrictIfPublic: true}, undefined, author);
+    } else {
+      await this.upsertPageTx(tx, id, {id, name, data, parentId: pageId, ownAccess: true}, undefined, new Map(snapshotBlocks(data).map((block) => [block.id, author])));
+      if (kind === 'database') await this.insertDatabaseTx(tx, randomUUID(), {pageId: id, name, schema: proposedSchema(columns ?? [])});
+    }
+    const own: PageVisibility | null = opensTo === 'invited' ? 'restricted' : openLibrary && kind !== 'row' ? 'members' : null;
+    if (own) await tx.query('UPDATE pages SET visibility = $2 WHERE id = $1', [id, own]);
+    await this.keepWithMakerTx(tx, id, by);
+    const [made] = await tx.query<PageRow>(`SELECT ${PAGE_COLUMNS} FROM ${PAGE_FROM} WHERE p.id = $1`, [id]);
+    return pageFromRow(made);
+  }
+
   // ── Suggestions + comments (the review layer) ────────────────────────────────
 
   /** A page's suggestions, newest first. Optionally filtered by status. An open one that
@@ -4738,6 +4816,8 @@ export class PageStore {
     if (input.payload != null && (typeof input.payload !== 'object' || Array.isArray(input.payload))) {
       throw new HTTPException(400, {message: 'A suggestion\'s payload must be an object'});
     }
+    // A new page waits as a proposal, where the library says what would be made.
+    if (asksForNewDatabase(input.payload)) throw new HTTPException(400, {message: 'Propose a new database instead of suggesting it'});
     // Accepting this one changes who can see a page, so its card must say exactly that.
     // Nothing of it is left to whoever proposes it.
     if (input.payload?.applyKind === 'show_row') {
@@ -4825,10 +4905,11 @@ export class PageStore {
     });
   }
 
-  /** A page's comments, oldest first (a thread reads top-to-bottom). */
+  /** A page's comments, oldest first (a thread reads top-to-bottom). Those about a proposal
+   *  come with it, to the people who can read it. */
   async listComments(pageId: string): Promise<StoredComment[]> {
     const rows = await this.db.query<CommentRowRecord>(
-      `SELECT ${COMMENT_COLS} FROM comments WHERE page_id = $1 ORDER BY created_at ASC`,
+      `SELECT ${COMMENT_COLS} FROM comments WHERE page_id = $1 AND proposal_id IS NULL ORDER BY created_at ASC`,
       [pageId],
     );
     const member = await this.membersAmong(pageId, rows.map(accountOf));
@@ -4972,13 +5053,13 @@ export class PageStore {
   }
 
   /** Read the edit log — a single page's history, or the whole instance's,
-   *  newest first. `withReview: false` leaves out that there are comments and suggestions. */
+   *  newest first. `withReview: false` leaves out that there are comments, suggestions and proposals. */
   async listEdits(pageId?: string, limit = 100, withReview = true): Promise<StoredEdit[]> {
     const cap = Math.max(1, Math.min(1000, Math.trunc(limit)));
     const rows = pageId
       ? await this.db.query<EditRow>(
         `SELECT ${EDIT_COLS} FROM edit_log WHERE page_id = $1
-           ${withReview ? '' : 'AND kind NOT LIKE \'comment.%\' AND kind NOT LIKE \'suggestion.%\''} ORDER BY created_at DESC LIMIT $2`,
+           ${withReview ? '' : 'AND kind NOT LIKE \'comment.%\' AND kind NOT LIKE \'suggestion.%\' AND kind NOT LIKE \'proposal.%\''} ORDER BY created_at DESC LIMIT $2`,
         [pageId, cap],
       )
       : await this.db.query<EditRow>(

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { localPrincipal } from '@book.dev/sdk';
 import { accessFixture, snapshot, type AccessFixture } from './testUtils/accessFixture';
 let f: AccessFixture;
 beforeAll(async () => { f = await accessFixture(); });
@@ -91,16 +92,18 @@ test('KNOWN VIOLATION A7-DB-ORACLE database denial text reveals existence (inven
     pageId: page.id, authorKind: 'human',
     authorName: 'fixture', kind: 'replace-text', target: {}, before: '', after: '', payload: {}
   });
+  const proposal = await f.store.proposals.propose(page.id, {kind: 'page', name: 'fixture'}, localPrincipal());
   const missing = '00000000-0000-4000-8000-000000000001';
   const differences: string[] = [];
   for (const who of ['guest', 'stranger', 'viewer', 'dormant']) {
     const app = f.app();
     for (const route of inventory.filter((r) =>
-      ['/api/pages/:', '/api/databases/:', '/api/comments/:', '/api/suggestions/:']
+      ['/api/pages/:', '/api/databases/:', '/api/comments/:', '/api/suggestions/:', '/api/proposals/:']
         .some((prefix) => r.path.startsWith(prefix)))) {
       const path = route.path.replace(/:[A-Za-z]+/g, (param) => param === ':id' && route.path.startsWith('/api/databases') || param === ':databaseId' ? database.id : page.id);
       const presentPath = route.path.startsWith('/api/comments') ? path.replace(page.id, comment.id)
-        : route.path.startsWith('/api/suggestions') ? path.replace(page.id, suggestion.id) : path;
+        : route.path.startsWith('/api/suggestions') ? path.replace(page.id, suggestion.id)
+          : route.path.startsWith('/api/proposals') ? path.replace(page.id, proposal.id) : path;
       const absent = route.path.replace(/:[A-Za-z]+/g, missing);
       const request = (url: string) => app.request(url, {
         method: route.method,
