@@ -106,6 +106,41 @@ test('narrow database: toolbar stays compact and horizontally scrollable', {tag:
   expect(await toolbar.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 });
 
+test('a row opens over a page with little room, and closing it returns to the table', {tag: ['@database']}, async ({page, request}) => {
+  await page.setViewportSize({width: 820, height: 560});
+  await page.goto(`/?page=${await seedDatabase(request)}`);
+  const row = page.locator('tr[data-row-anchor]').first();
+  const open = row.getByRole('button', {name: 'Open row'});
+  await row.hover();
+  // The name ends where the tools begin.
+  const name = (await row.locator('[data-row-title]').boundingBox())!;
+  const tools = (await row.getByRole('button', {name: 'Add sub-item'}).boundingBox())!;
+  expect(name.x + name.width).toBeLessThanOrEqual(tools.x);
+  await open.click();
+  const pane = page.locator('[data-split-pane]');
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await expect(row).toBeHidden();
+  expect((await pane.boundingBox())!.width).toBeGreaterThan(500);
+
+  // Found again as it was after a reload, and beside the page once both fit.
+  await page.reload();
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await page.setViewportSize({width: 1280, height: 560});
+  await expect(pane).not.toHaveAttribute('data-covers');
+  await expect(row).toBeVisible();
+  await page.setViewportSize({width: 820, height: 560});
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await page.locator('[data-split-pane]').press('Escape');
+  await expect(pane).toHaveCount(0);
+
+  await row.hover();
+  await open.click();
+  await expect(pane).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(pane).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
 test('page header controls collapse by pane width without wrapping or overlap', {tag: ['@editor']}, async ({page, request}) => {
   await page.setViewportSize({width: 1400, height: 800});
   const pageResponse = await request.post(`${SERVER}/api/pages`, {

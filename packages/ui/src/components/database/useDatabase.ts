@@ -917,7 +917,7 @@ export function useDatabase(
     (rowId: string, target: 'split' | 'tab' | 'window') => {
       const row = rowsRef.current.find((r) => r.id === rowId);
       setPageHint(rowId, row?.name ?? null);
-      if (target === 'split') openInSplit(rowId);
+      if (target === 'split') openInSplit(rowId, 'row');
       else openInNew(rowId, target);
     },
     [openInNew, openInSplit, setPageHint],

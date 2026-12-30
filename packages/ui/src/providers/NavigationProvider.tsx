@@ -73,8 +73,9 @@ export interface NavigationContextValue {
   splitOpen: boolean;
   /** Mark a pane focused (e.g. on click). */
   focusPane: (pane: PaneId) => void;
-  /** Open a page beside the current one in the split pane. */
-  openInSplit: (id: string) => void;
+  /** Open a page beside the current one in the split pane. A database's row covers the
+   *  page instead where both don't fit. */
+  openInSplit: (id: string, as?: 'row') => void;
   /** Close the split pane. */
   closeSplit: () => void;
   /** Close a pane (secondary collapses the split; primary promotes the secondary). */
@@ -190,7 +191,7 @@ const SIGN_IN_WAIT_MS = 10_000;
 const AGAIN_MS = 4_000;
 
 /** What somebody finds who isn't let in. */
-const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null, target: null};
+const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null, row: false, target: null};
 
 /** Side panes that are about the page beside them. */
 const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID]);
@@ -514,7 +515,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     else update(W.goForward);
   }, [update, webHistory]);
   const focusPane = useCallback((pane: PaneId) => update((w) => W.focusPane(w, pane)), [update]);
-  const openInSplit = useCallback((id: string) => update((w) => W.openSplit(w, id)), [update]);
+  const openInSplit = useCallback((id: string, as?: 'row') => update((w) => W.openSplit(w, id, as === 'row')), [update]);
   const closeSplit = useCallback(() => update(W.closeSplit), [update]);
   const closePane = useCallback((pane: PaneId) => update((w) => W.closePane(w, pane)), [update]);
   const selectTab = useCallback((tabId: string) => update((w) => W.selectTab(w, tabId)), [update]);
@@ -818,13 +819,17 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       // in the sidebar and reachable by an explicit click.
       const crashed = readCrashedPages();
       let missing = false;
+      const rows = new Set<string>();
       const resolve = async (id: string | null): Promise<string | null> => {
         if (!id) return null;
         // Pseudo-pages: Home, Trash, dataflow, and the page-targeting side panes
         // (customise/review) that now round-trip through the URL.
         if (id === HOME_PAGE_ID || id === TRASH_PAGE_ID || id === FLOW_PANE_ID || paneHasTarget(id)) return id;
         if (crashed.has(id)) return null;
-        if (known.has(id) || (await client.getPage(id)) !== null) return id;
+        if (known.has(id)) return id;
+        const found = await client.getPage(id);
+        if (found?.databaseId) rows.add(id);
+        if (found) return id;
         missing = true;
         return null;
       };
@@ -837,7 +842,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const secondary = await resolve(split && split !== primary ? split : null);
       const target = paneHasTarget(secondary) ? (await resolve(paneTarget)) ?? primary : null;
       const place = primary === HOME_PAGE_ID || primary === TRASH_PAGE_ID;
-      return {list, primary, secondary, target, found: wanted !== null && !missing && (!place || list.length > 0)};
+      return {list, primary, secondary, row: !!secondary && rows.has(secondary), target, found: wanted !== null && !missing && (!place || list.length > 0)};
     };
     initRef.current = (async () => {
       const until = Date.now() + SIGN_IN_WAIT_MS;
@@ -856,7 +861,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           if (failed && !visitor) throw answer.error;
           view = failed ? NOTHING : answer;
         }
-        const {list, primary, secondary, target} = view;
+        const {list, primary, secondary, row, target} = view;
         setError(null);
         setSiteOffline(false);
         setPages(list);
@@ -865,7 +870,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         // primary page) BEFORE the window — hence the pane body — mounts, so it
         // renders pointed at the right page instead of an empty bridge.
         if (!visitor && target && paneHasTarget(secondary)) PANE_TARGET_STORES[secondary].set(target);
-        const next = visitor ? W.initWindow(HOME_PAGE_ID) : W.initWindow(primary, secondary);
+        const next = visitor ? W.initWindow(HOME_PAGE_ID) : W.initWindow(primary, secondary, row);
         const stoodIn = standIn.current;
         standIn.current = visitor ? next : null;
         setAsVisitor(visitor);

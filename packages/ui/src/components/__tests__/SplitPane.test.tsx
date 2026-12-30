@@ -1,16 +1,16 @@
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, waitFor} from '@testing-library/react';
 import {RichTextEditor} from '@/blockeditor/RichTextEditor';
 import {SplitPane} from '@/components/SplitPane';
 
-const nav = vi.hoisted(() => ({activeTabId: 'one', primaryPageId: 'home', splitOpen: true, closeSplit: vi.fn()}));
+const nav = vi.hoisted(() => ({activeTabId: 'one', primaryPageId: 'home', splitOpen: true, row: false, closeSplit: vi.fn()}));
 
 const body = vi.hoisted(() => ({value: null as React.ReactNode}));
 
 vi.mock('@/providers', () => ({
   useNavigation: () => ({
     ...nav,
-    panes: [{id: 'primary', pageId: nav.primaryPageId}, {id: 'secondary', pageId: 'customise'}],
+    panes: [{id: 'primary', pageId: nav.primaryPageId}, {id: 'secondary', pageId: 'customise', row: nav.row}],
     focusedPaneId: 'secondary',
   }),
   useTranslation: () => ({t: (key: string) => key}),
@@ -28,7 +28,7 @@ const screenIs = (narrow: boolean) => vi.stubGlobal('matchMedia', () => ({
   matches: narrow, addEventListener: () => {}, removeEventListener: () => {},
 }));
 
-beforeEach(() => Object.assign(nav, {activeTabId: 'one', primaryPageId: 'home', splitOpen: true}));
+beforeEach(() => Object.assign(nav, {activeTabId: 'one', primaryPageId: 'home', splitOpen: true, row: false}));
 beforeEach(() => { body.value = null; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); nav.closeSplit.mockClear(); });
 
@@ -166,4 +166,51 @@ it('leaves an empty comment field on the first Escape and closes on the second',
   await waitFor(() => expect(document.activeElement).toBe(pane));
   escape(pane);
   expect(nav.closeSplit).toHaveBeenCalledTimes(1);
+});
+
+describe('a row of a database', () => {
+  // The pane takes 42% of the window, and at least 320px.
+  const room = (width: number, innerWidth: number) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('innerWidth', innerWidth);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+  };
+  const pane = () => document.querySelector<HTMLElement>('[data-split-pane]')!;
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each([
+    ['covers the page where little of it would be left', 820 - 256, 820, true, true],
+    ['covers it beside a docked sidebar', 1180 - 256, 1180, true, true],
+    ['opens beside the page where both fit', 1280 - 256, 1280, true, false],
+    ['opens beside it without the sidebar', 820, 820, true, false],
+    ['leaves other panes beside the page', 820 - 256, 820, false, false],
+  ])('%s', (_name, width, innerWidth, row, covers) => {
+    screenIs(false);
+    room(width, innerWidth);
+    nav.row = row;
+    render(<SplitPane />);
+    expect(pane().hasAttribute('data-covers')).toBe(covers);
+    escape(pane());
+    expect(nav.closeSplit).toHaveBeenCalledTimes(covers ? 1 : 0);
+  });
+
+  it('gives focus back to the button in the table, and closes when the page changes', () => {
+    screenIs(false);
+    room(564, 820);
+    Object.assign(nav, {row: true, splitOpen: false});
+    const ui = () => <><button id="open">Open</button><SplitPane /></>;
+    const {rerender} = render(ui());
+    document.getElementById('open')!.focus();
+    nav.splitOpen = true;
+    rerender(ui());
+    expect(document.activeElement).toBe(pane());
+    nav.splitOpen = false;
+    rerender(ui());
+    expect(document.activeElement).toBe(document.getElementById('open'));
+    nav.splitOpen = true;
+    rerender(ui());
+    nav.primaryPageId = 'recipes';
+    rerender(ui());
+    expect(nav.closeSplit).toHaveBeenCalledTimes(1);
+  });
 });

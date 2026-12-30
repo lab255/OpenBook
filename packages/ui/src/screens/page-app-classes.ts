@@ -117,12 +117,13 @@ export const ROW_TOOLS = {
 export const DATABASE_PAGE_TEXT =
   'not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mt-4 not-has-[.obe-compact>.obe-row~.obe-row]:has-[.obe-compact:not(.obe-readonly)>[data-block-type=paragraph]]:-mb-3';
 
-/** In a narrow window the side pane covers the page instead of squeezing it. The page keeps its
+/** In a narrow window the side pane covers the page instead of squeezing it, and so does a
+ *  database's row where the page would be left too narrow (`data-covers`). The page keeps its
  *  size and scroll position underneath, hidden so taps, focus and screen readers skip it. */
-export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible';
+export const PAGE_UNDER_PANE = 'not-print:max-md:has-[+[data-split-pane]]:invisible not-print:has-[+[data-covers]]:invisible';
 export const PANE_COVERS =
-  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden!';
-export const PANE_DIVIDER = 'max-md:hidden';
+  'outline-hidden max-md:-ml-[100%] max-md:w-full! max-md:[border-radius:var(--ob-page-radius)]! max-md:ring-0 max-md:before:hidden! data-covers:-ml-[100%] data-covers:w-full! data-covers:[border-radius:var(--ob-page-radius)]! data-covers:ring-0 data-covers:before:hidden!';
+export const PANE_DIVIDER = 'max-md:hidden in-data-covers:hidden';
 /** Long names, as in German, fit whole on the smallest phone. */
 export const PANE_CHOICES = 'max-sm:[&>button]:px-1';
 export const PANE_TILE = 'max-sm:px-1';

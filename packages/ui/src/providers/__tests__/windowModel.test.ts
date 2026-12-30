@@ -174,6 +174,15 @@ describe('windowModel', () => {
     expect(primaryPage(w)).toBe('z');
   });
 
+  it('knows a split that shows a row, until the pane shows something else', () => {
+    const w = openSplit(initWindow('a'), 'row', true);
+    expect(panesOf(w)[1]).toEqual({id: 'secondary', pageId: 'row', row: true});
+    expect(panesOf(initWindow('a', 'row', true))[1].row).toBe(true);
+    expect(panesOf(navigatePane(w, 'secondary', 'b'))[1].row).toBeUndefined();
+    expect(panesOf(openSplit(w, 'b'))[1].row).toBeUndefined();
+    expect(panesOf(openSplit(closeSplit(w), 'b'))[1].row).toBeUndefined();
+  });
+
   it('reconcile returns the same reference when nothing changed', () => {
     const w = openSplit(initWindow('a'), 'b');
     expect(reconcile(w, () => true, 'a')).toBe(w);
