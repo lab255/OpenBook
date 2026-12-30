@@ -23,7 +23,7 @@ function contrast(surface: string) {
     return {rgb: [r, g, b], y: 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)};
   }
   const results: Record<string, {fg: number[]; bg: number[]; ratio: number}> = {};
-  function probe(name: string, selector: string, edge?: 'border' | 'rail' | 'placeholder' | 'fill' | 'track') {
+  function probe(name: string, selector: string, edge?: 'border' | 'placeholder' | 'fill' | 'track') {
     const node = document.querySelector(selector);
     if (!node) throw new Error(selector);
     const style = getComputedStyle(node);
@@ -42,11 +42,10 @@ function contrast(surface: string) {
         }
       }
     }
-    const foreground = edge === 'rail' ? getComputedStyle(node, '::before').backgroundColor
-      : edge === 'border' ? style.borderBottomColor
-        : edge === 'placeholder' ? getComputedStyle(node, '::placeholder').color
-          : edge === 'track' && style.outlineStyle === 'solid' ? style.outlineColor
-            : edge === 'fill' || edge === 'track' ? style.backgroundColor : style.color;
+    const foreground = edge === 'border' ? style.borderBottomColor
+      : edge === 'placeholder' ? getComputedStyle(node, '::placeholder').color
+        : edge === 'track' && style.outlineStyle === 'solid' ? style.outlineColor
+          : edge === 'fill' || edge === 'track' ? style.backgroundColor : style.color;
     const bg = paint(layers);
     const fg = paint([...layers, foreground]);
     const ratio = (Math.max(bg.y, fg.y) + 0.05) / (Math.min(bg.y, fg.y) + 0.05);
@@ -91,7 +90,6 @@ function contrast(surface: string) {
     break;
   default:
     probe('selected', '[role=treeitem].text-sidebar-selection');
-    probe('rail', '[role=treeitem].text-sidebar-selection', 'rail');
     probe('wash', '[role=treeitem].text-sidebar-selection', 'fill');
     if (surface === 'teal') {
       probe('editorOff', '.obe-kit-switch', 'track');

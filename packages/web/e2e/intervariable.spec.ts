@@ -11,7 +11,7 @@ test.skip(process.env.CARD8_EVIDENCE !== '1', 'Opt-in font evidence: CARD8_EVIDE
 
 type Shifts = {fontShifts: {value: number; hadRecentInput: boolean; t: number}[]};
 
-const SELECTED_ROW = '[class*="before:bg-sidebar-selection"]';
+const SELECTED_ROW = '[class~="text-sidebar-selection"]';
 
 async function observeShifts(page: Page) {
   await page.addInitScript(() => {

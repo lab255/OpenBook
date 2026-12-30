@@ -22,8 +22,8 @@ html.ob-app[data-sidebar='accent'] .ob-accent-chrome {
   --color-hover: hsl(var(--sheet-veil) / 0.08);
   --color-hover-strong: hsl(var(--sheet-veil) / 0.13);
   --color-sidebar-selection: hsl(var(--sheet-1-foreground));
-  --color-sidebar-selection-wash: hsl(var(--sheet-veil) / 0.28);
-  --color-sidebar-selection-wash-strong: hsl(var(--sheet-veil) / 0.34);
+  --color-sidebar-selection-wash: hsl(var(--sheet-veil) / 0.4);
+  --color-sidebar-selection-wash-strong: hsl(var(--sheet-veil) / 0.45);
 }
 html.ob-app.dark[data-sidebar='accent'] .ob-accent-chrome {
   --color-hover: hsl(var(--sheet-veil) / 0.05);
@@ -32,7 +32,7 @@ html.ob-app.dark[data-sidebar='accent'] .ob-accent-chrome {
   --color-sidebar-selection-wash-strong: hsl(var(--sheet-veil) / 0.15);
 }
 
-/* Forced colours drop the fill and the rail. */
+/* Forced colours drop the fill. */
 @media (forced-colors: active) {
   html.ob-app .ob-accent-chrome .bg-sidebar-selection-wash {
     outline: 2px solid Highlight;
