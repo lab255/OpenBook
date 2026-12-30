@@ -302,9 +302,26 @@ jobs:
         # libfuse2: linuxdeploy and its appimage plugin are themselves AppImages
         # and self-mount via FUSE; GitHub's ubuntu-22.04 image no longer ships it.
         if: matrix.platform == 'ubuntu-22.04'
+        #
+        # Normally half a minute. A slow package server once took 31 of this job's
+        # 35 minutes, so each call has a limit and is tried again; what was already
+        # downloaded is kept. At worst this takes 17 minutes, and the rest of the
+        # job needs about 13. Only downloads are cut short and repeated: stopping
+        # an installation halfway would leave broken packages.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+          packages="libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2"
+          net="-o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
+          for try in 1 2 3; do
+            if sudo timeout -k 10 90 apt-get $net update &&
+              sudo timeout -k 10 150 apt-get $net install -y --download-only $packages; then
+              sudo timeout -k 10 180 apt-get install -y --no-download $packages
+              exit 0
+            fi
+            echo "::warning::Try $try of 3 to download the Linux packages failed or took too long."
+            sleep 10
+          done
+          echo "::error::The Linux packages could not be downloaded. Run this job again."
+          exit 1
 
       - name: install frontend dependencies
         run: pnpm install --frozen-lockfile
