@@ -5890,7 +5890,10 @@ export class PageStore {
         ...DEFAULT_INSTANCE_CONFIG,
         ...parseJson<Partial<InstanceConfig>>(rows[0]?.value, {}),
       };
-      const merged = {...current, ...patch};
+      const merged = {...current, ...patch, usualBefore: current.usualBefore};
+      // Remembered while every page is public, and only then.
+      if (merged.defaultVisibility !== 'public') delete merged.usualBefore;
+      else if (current.defaultVisibility === 'restricted') merged.usualBefore = 'restricted';
 
       // Un-claim guard (OB-190; OB-182 §2.6, B2). A claim is **one-way**: once an
       // instance has an `ownerSubject`, this writer must NEVER let it be cleared or
@@ -6481,7 +6484,7 @@ export class PageStore {
 
   /** Every page shared with a person, every one whose own setting opens it beyond the
    *  roster, and how many pages keep visitors out who aren't signed in. */
-  private async librarySharing(library: EffectiveVisibility): Promise<Pick<AccessSummary, 'pageGrants' | 'openPages' | 'closedPages'>> {
+  private async librarySharing(library: EffectiveVisibility): Promise<Pick<AccessSummary, 'pageGrants' | 'openPages' | 'closedPages' | 'pagesBy'>> {
     const [grants, open, nodes] = await Promise.all([
       this.db.query<AclRow & PageRefRow>(
         `SELECT a.*, ${PAGE_REF_COLS} FROM page_acl a JOIN pages p ON p.id = a.page_id ORDER BY lower(p.name), p.id, a.created_at`,
@@ -6502,9 +6505,12 @@ export class PageStore {
     const opens = (at: string) => opened.get(at) ?? {pages: 0, rows: 0};
     const access = foldAccess(nodes, library);
     let closedPages = 0;
+    const none = () => ({pages: 0, rows: 0});
+    const pagesBy = {usual: none(), restricted: none(), members: none(), authenticated: none(), public: none()};
     for (const node of nodes.values()) {
       if (node.trashed) continue;
       const now = access(node.id)!;
+      pagesBy[now.from ? now.visibility : 'usual'][node.row ? 'rows' : 'pages'] += 1;
       if (now.from && now.visibility !== 'public') closedPages += 1;
       if (now.from && now.from !== node.id) count(now.from, node.row);
       for (const {from, grant} of now.grants) if (from !== node.id) count(person(from, grant), node.row);
@@ -6513,6 +6519,7 @@ export class PageStore {
       pageGrants: grants.map((row) => ({...aclFromRow(row), page: pageRefFromRow(row), ...opens(person(row.page_id, row))})),
       openPages: open.map((row) => ({page: pageRefFromRow(row), visibility: row.visibility, listed: row.listed, ...opens(row.ref_id)})),
       closedPages,
+      pagesBy,
     };
   }
 

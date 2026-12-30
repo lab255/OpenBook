@@ -835,6 +835,10 @@ export {followWrites, pendingWrites, type PendingWrite} from './pendingWrites.js
 export {isForAgentsOnly, onAddressRefusal, refusedIdentity} from './addressRefusal.js';
 export {NETWORK_VIEW_CODE, isNetworkViewOnly, markNetworkViewOnly, onNetworkView, onNetworkViewRefusal} from './networkView.js';
 export {PageRevisionConflictError, modifyPage} from './pageRevision.js';
+export {
+  chooseVisitorAccess, isAddressClosed, opensWhenOwned, visitorAccess, visitorChoices, visitorPlan, visitorsInLibrary,
+  type AddressGate, type VisitorAccess, type VisitorChoice, type VisitorLibrary, type VisitorOutcome, type VisitorPlan, type VisitorPolicy, type VisitorSetting, type VisitorShown,
+} from './visitorAccess.js';
 export {noticeWebSources, WEB_SOURCE_BLOCK, WEB_SOURCE_DIFFERS, WEB_SOURCE_LIST_NOTE, WEB_SOURCE_LOCKED, WEB_SOURCE_NOTE, WEB_SOURCE_ORDER, webSourceNote, webSourceRefusal, webSourceSaveRefusal, withWebSourceNote, type BlockChange} from './webSource.js';
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';

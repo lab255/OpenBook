@@ -96,8 +96,10 @@ describe('the access summary agrees with the access decision', () => {
       await setOwner(true);
       const base = await f.store.accessBase(visitor);
       const kept = await Promise.all(pages.filter((p) => !p.what.startsWith('trashed')).map(async (p) => (await f.store.decidePageAccess(visitor, p.id, base)).decision.canRead));
-      const {openPages, closedPages} = await accessSummary(f.store);
+      const {openPages, closedPages, pagesBy} = await accessSummary(f.store);
       const open = openPages.filter((o) => o.visibility === 'public' && !o.page.trashed && pages.some((p) => p.id === o.page.id));
+      const all = (by: 'usual' | 'public') => pagesBy![by].pages + pagesBy![by].rows;
+      expect(all('public') + (defaultVisibility === 'public' ? all('usual') : 0)).toBe(kept.filter(Boolean).length);
       if (defaultVisibility === 'public') expect(closedPages).toBe(kept.filter((read) => !read).length + others);
       else expect(open.length + open.reduce((n, o) => n + o.rows, 0)).toBe(kept.filter(Boolean).length);
     }
@@ -336,6 +338,8 @@ it('every instance setting is either in the summary or grants nothing', () => {
     defaultVisibility: 'summary', libraryBinding: 'summary', agentEdits: 'summary',
     // These two only narrow whose sign-ins count.
     audience: 'grants nothing', requireAudience: 'grants nothing',
+    // Only says what to go back to.
+    usualBefore: 'grants nothing',
     // Takes the library off the web.
     webAddressOff: 'grants nothing',
     ledgerAutoExportPath: 'grants nothing', instanceId: 'grants nothing', requireJsonRevision: 'grants nothing',

@@ -2309,6 +2309,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // client can show the TRUE effective default behind "Library default"
       // (SHR-6), not just the unclaimed-only guest gate. Never `inherit`.
       defaultVisibility: config.defaultVisibility ?? null,
+      ...(showIdentity && {usualBefore: config.usualBefore ?? null}),
       // LGR-7 (S4): where the ledger auto-export writes, so the owner can SEE
       // that copies of the book are leaving (an unreadable setting is an
       // invisible exfiltration channel). Behind the same identity fence as the

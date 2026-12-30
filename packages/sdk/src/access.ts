@@ -203,6 +203,10 @@ export interface AccessSummary {
   membersFollowLibrary: boolean;
   pageGrants: AccessPageGrant[];
   openPages: AccessOpenPage[];
+  /** Every page and row that isn't in the trash, by who can open it. Those without a setting of
+   *  their own or from a page above are `usual`, and follow {@link defaultVisibility}. Absent on
+   *  an older server. */
+  pagesBy?: Record<'usual' | EffectiveVisibility, {pages: number; rows: number}>;
   /** How many pages and rows a visitor who isn't signed in can't open, whatever {@link defaultVisibility} says. */
   closedPages: number;
   forms: AccessForm[];

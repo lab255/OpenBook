@@ -99,6 +99,11 @@ export interface InstanceConfig {
    */
   defaultVisibility?: Exclude<PageVisibility, 'inherit'>;
   /**
+   * What {@link defaultVisibility} was before it became `public`, if that was stricter than
+   * `members`. Kept by the server, so that pages don't open to the members on the way back.
+   */
+  usualBefore?: 'restricted';
+  /**
    * The ONE issuer whose `email` claim is trusted for persona / email-ACL matching
    * (OB-182 §2.4, B1). Subject-based grants work for any {@link trustedIssuers}
    * entry, but only a token from `emailAuthority` can satisfy an email persona or
@@ -276,6 +281,9 @@ export interface InstanceInfo {
    * `inherit`. Optional: absent on a pre-SHR-6 server / a test fixture — the client
    * falls back to the {@link guestAccess} summary. */
   defaultVisibility?: Exclude<PageVisibility, 'inherit'> | null;
+  /** See {@link InstanceConfig.usualBefore}. `null` for none; absent on a server that doesn't
+   *  remember it, and for somebody who isn't signed in. */
+  usualBefore?: 'restricted' | null;
   /**
    * The ledger auto-export target (LGR-7), or `null` when auto-export is off.
    * Surfaced so the legitimate owner can SEE that their book is being written to

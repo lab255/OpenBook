@@ -86,6 +86,7 @@ const INSTANCE_FIELDS = {
   requireAudience: true,
   webAddressOff: true,
   defaultVisibility: 'public',
+  usualBefore: 'restricted',
   emailAuthority: ISS,
   libraryBinding: {libraryId: 'attacker-library'},
   ledgerAutoExportPath: '/tmp/sec1-attacker-export.csv',

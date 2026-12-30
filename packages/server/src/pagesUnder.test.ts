@@ -1027,10 +1027,16 @@ describe('Settings → Access', () => {
     await page('Salaries', top, 'restricted');
     await share(top, 'ann');
     await store.setPageVisibility(top, {visibility: 'authenticated', under: true});
-    const {pageGrants, openPages, closedPages} = await store.libraryAccess();
+    await store.deletePage(await page('Old', top));
+    const {pageGrants, openPages, closedPages, pagesBy} = await store.libraryAccess();
     expect(pageGrants).toMatchObject([{subject: subjectOf('ann'), under: true, pages: 1, rows: 2}]);
     expect(openPages).toMatchObject([{visibility: 'authenticated', rows: 2, pages: 1}]);
     expect(closedPages).toBe(5);
+    const none = {pages: 0, rows: 0};
+    expect(pagesBy).toEqual({usual: none, public: none, members: none, authenticated: {pages: 2, rows: 2}, restricted: {pages: 1, rows: 0}});
+    await store.setPageVisibility(top, {visibility: 'public', under: false});
+    // The entry on that page keeps what it had from it.
+    expect((await store.libraryAccess()).pagesBy).toEqual({usual: {pages: 1, rows: 1}, public: {pages: 1, rows: 0}, members: none, authenticated: {pages: 0, rows: 1}, restricted: {pages: 1, rows: 0}});
   });
 });
 
