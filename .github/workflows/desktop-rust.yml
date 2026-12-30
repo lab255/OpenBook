@@ -7,6 +7,7 @@ on:
       - 'packages/app/src-tauri/**'
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
+      - '.github/workflows/linux-packages.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -16,6 +17,7 @@ on:
       - 'packages/app/src-tauri/**'
       - '.github/workflows/desktop-rust.yml'
       - '.github/workflows/release.yml' # the Bun version the server checks run with
+      - '.github/workflows/linux-packages.sh'
       - 'packages/server/scripts/windowsPort.test.mjs'
       - 'packages/server/scripts/stopping.test.mjs'
       - 'packages/server/src/listeners.ts'
@@ -35,7 +37,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30 # 19 of them only if the servers of Linux packages are very slow
     defaults:
       run:
         working-directory: packages/app/src-tauri
@@ -71,9 +73,10 @@ jobs:
           key: desktop-rust-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('packages/app/src-tauri/Cargo.lock') }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+        working-directory: .
+        run: >-
+          bash .github/workflows/linux-packages.sh --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev
+          libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       # tauri-build copies these inputs even in debug mode. Unit tests never
       # launch the sidecar or load the bundled site. No Node or Bun build.
       - name: Stage empty bundle inputs
