@@ -5,7 +5,7 @@ import {
   emptyPageSnapshot, guestPrincipal, mintIdentityKeypair, signIdentity,
   type PageMoveAccess, type PageSharing, type PageVisibility, type PageVisibilitySettings, type PageVisibilityUpdate, type Principal, type StoredPage,
 } from '@book.dev/sdk';
-import {readAccessNodes} from './accessTree';
+import {accessWithin, idsWithin, readAccessNodes} from './accessTree';
 import {AGENT_API_SETTING_KEY, generateAgentToken} from './agentTokens';
 import {createApp} from './app';
 import {PgliteDb} from './db';
@@ -83,6 +83,24 @@ const move = (who: string, id: string, parentId: string | null, confirm?: string
   send<{error?: string}>(who, 'PUT', `/api/pages/${id}/move`, {parentId, orderedIds: [id], ...(confirm ? {confirm} : {})});
 const ask = async (who: string, id: string, parentId: string | null) =>
   (await send<PageMoveAccess>(who, 'GET', `/api/pages/${id}/move-access${parentId ? `?parentId=${parentId}` : ''}`)).body;
+
+it('reads what is above the pages under one, also for a row that hangs under another page', async () => {
+  const top = await page('Section');
+  await share(top, 'ann');
+  const inner = await page('Notes', top);
+  const elsewhere = await page('Tables', await page('Shared', null, 'public'));
+  const one = await row(await table(elsewhere), 'A row');
+  const read = async () => {
+    const whole = await readAccessNodes(db, await idsWithin(db, [inner]));
+    const {nodes, access} = await accessWithin(db, [inner], 'members');
+    expect(nodes).toEqual(new Map([...nodes.keys()].map((id) => [id, whole.get(id)])));
+    expect(nodes.size).toBe(whole.size);
+    return [...access.keys()];
+  };
+  expect(await read()).toEqual([inner]);
+  await db.query('UPDATE pages SET parent_id = $2 WHERE id = $1', [one, inner]);
+  expect(await read()).toEqual([inner, one]);
+});
 
 describe('sharing a page with those under it', () => {
   it('leaves shares as they are until somebody includes the pages under them', async () => {

@@ -40,7 +40,7 @@ export interface AccessNode {
   visibilityUnder: EffectiveVisibility | null;
   /** Kept out of whatever the pages above are open to. */
   ownAccess: boolean;
-  grants: AccessGrant[];
+  grants: readonly AccessGrant[];
 }
 
 export interface ReceivedGrant {
@@ -49,12 +49,16 @@ export interface ReceivedGrant {
   grant: AccessGrant;
 }
 
+/** Pages without people of their own have the very list of the page above, and what is found
+ *  out about a list is remembered for it. So a list is never changed once it is made. */
+export type People = readonly ReceivedGrant[];
+
 /** What a page hands on to those under it. */
 interface Passes {
   visibility: EffectiveVisibility | null;
   /** The page whose setting that is. */
   from: string | null;
-  grants: ReceivedGrant[];
+  grants: People;
 }
 
 export interface PageAccess {
@@ -62,11 +66,47 @@ export interface PageAccess {
   /** The page whose setting decides, or `null` for the library's own. */
   from: string | null;
   /** The page's own people, then those from above. */
-  grants: ReceivedGrant[];
+  grants: People;
   passes: Passes;
 }
 
-const NOTHING: Passes = {visibility: null, from: null, grants: []};
+const NOBODY: People = [];
+const NOTHING: Passes = {visibility: null, from: null, grants: NOBODY};
+
+/** Remember the answer for a list: a few lists stand for thousands of pages. */
+export const perList = <L extends object, T>(find: (list: L) => T): ((list: L) => T) => {
+  const known = new WeakMap<L, {found: T}>();
+  return (list) => {
+    let answer = known.get(list);
+    if (!answer) known.set(list, answer = {found: find(list)});
+    return answer.found;
+  };
+};
+const perPair = <T>(find: (before: People, after: People) => T): ((before: People, after: People) => T) => {
+  const known = perList((before: People) => perList((after: People) => find(before, after)));
+  return (before, after) => known(before)(after);
+};
+
+/** A page's own people, and what they have on the pages under it. */
+const ownPeople = ({id, grants}: AccessNode): {people: People; under: People} => {
+  const known = ownOf(grants);
+  let mine = known.get(id);
+  if (!mine) {
+    mine = {
+      people: grants.map((grant) => ({from: id, grant})),
+      under: grants.flatMap((grant) => {
+        if (!grant.under) return [];
+        const level = lowerLevel(grant.under, grant.level);
+        return [{from: id, grant: level === grant.level ? grant : {...grant, level}}];
+      }),
+    };
+    known.set(id, mine);
+  }
+  return mine;
+};
+const ownOf = perList<AccessNode['grants'], Map<string, {people: People; under: People}>>(() => new Map());
+const join = perPair((mine, above): People => [...mine, ...above]);
+const joined = (mine: People, above: People): People => (mine.length ? join(mine, above) : above);
 
 const OPENNESS: Record<EffectiveVisibility, number> = {restricted: 0, members: 1, authenticated: 2, public: 3};
 
@@ -96,19 +136,15 @@ function accessOf(node: AccessNode, up: AccessNode | undefined, above: Passes, l
   else if (alone) passed = narrower(rest, reaching);
   else passed = own ? narrower(own, reaching) : reaching;
 
-  const mine = node.grants.map((grant) => ({from: node.id, grant}));
-  const received = alone ? [] : above.grants;
+  const mine = ownPeople(node);
+  const received = alone ? NOBODY : above.grants;
   return {
     ...scope,
-    grants: [...mine, ...received],
+    grants: joined(mine.people, received),
     passes: {
       visibility: passed?.visibility ?? null,
       from: passed?.from ?? null,
-      grants: [...mine.flatMap(({from, grant}) => {
-        if (!grant.under) return [];
-        const level = lowerLevel(grant.under, grant.level);
-        return [{from, grant: level === grant.level ? grant : {...grant, level}}];
-      }), ...(node.visibilityUnder === 'restricted' ? [] : received)],
+      grants: joined(mine.under, node.visibilityUnder === 'restricted' ? NOBODY : received),
     },
   };
 }
@@ -116,17 +152,21 @@ function accessOf(node: AccessNode, up: AccessNode | undefined, above: Passes, l
 /**
  * The access of any page in `nodes`, which has to hold every page above it too. Pages in
  * a loop (a damaged library can have one) get nothing from each other. `adjust` may
- * change a page once those above it are settled, and is asked before any page under it.
+ * change a page once those above it are settled, and is asked before any page under it. It
+ * has to put the changed page in `nodes` too.
  */
 export function foldAccess(
   nodes: ReadonlyMap<string, AccessNode>,
   library: EffectiveVisibility,
-  adjust?: (node: AccessNode, access: PageAccess, again: () => PageAccess) => PageAccess,
+  adjust?: (node: AccessNode, access: PageAccess, again: (changed: AccessNode) => PageAccess) => PageAccess,
 ): (id: string) => PageAccess | null {
   const known = new Map<string, PageAccess>();
+  const at = new Map<string, number>();
   return (id) => {
+    const settled = known.get(id);
+    if (settled) return settled;
     const path: AccessNode[] = [];
-    const at = new Map<string, number>();
+    at.clear();
     let next: AccessNode | undefined = nodes.get(id);
     let loop = Infinity;
     while (next && !known.has(next.id)) {
@@ -143,8 +183,8 @@ export function foldAccess(
       const node = path[i];
       const up = node.up ? nodes.get(node.up) : undefined;
       const above = i >= loop || !up ? NOTHING : known.get(up.id)!.passes;
-      const settle = () => accessOf(node, up, above, library);
-      known.set(node.id, adjust ? adjust(node, settle(), settle) : settle());
+      const settle = (one: AccessNode) => accessOf(one, one.up ? nodes.get(one.up) : undefined, above, library);
+      known.set(node.id, adjust ? adjust(node, settle(node), settle) : settle(node));
     }
     return known.get(id) ?? null;
   };
@@ -153,11 +193,11 @@ export function foldAccess(
 const key = ({subject, email, issuer}: AclEntry): string => (subject ? `s ${subject}` : `e ${email?.toLowerCase()} ${issuer}`);
 
 /** Each person's highest level. */
-const levels = (access: PageAccess): Map<string, AclEntry['level']> => {
-  const out = new Map<string, AclEntry['level']>();
-  for (const {grant} of access.grants) if (out.get(key(grant)) !== 'write') out.set(key(grant), grant.level);
+const levels = perList((people: People): ReadonlyMap<string, AclLevel> => {
+  const out = new Map<string, AclLevel>();
+  for (const {grant} of people) if (out.get(key(grant)) !== 'write') out.set(key(grant), grant.level);
   return out;
-};
+});
 
 export const opensScope = (before: PageAccess, after: PageAccess): boolean =>
   OPENNESS[after.visibility] > OPENNESS[before.visibility];
@@ -168,38 +208,54 @@ export interface NewPerson extends AccessGrant {
 }
 
 /** The people who can do more on the page than before. Reading a public page is no more. */
-export function newPeople(before: PageAccess, after: PageAccess): NewPerson[] {
+export const newPeople = (before: PageAccess, after: PageAccess): readonly NewPerson[] =>
+  (before.grants === after.grants ? [] : (before.visibility === 'public' ? newInPublic : newIn)(before.grants, after.grants));
+
+const newTo = (others: AclLevel | undefined) => perPair((before, after): readonly NewPerson[] => {
   const was = levels(before);
   const now = levels(after);
   const out = new Map<string, NewPerson>();
-  for (const {from, grant} of after.grants) {
+  for (const {from, grant} of after) {
     const level = now.get(key(grant))!;
-    const had = was.get(key(grant)) ?? (before.visibility === 'public' ? 'read' : undefined);
+    const had = was.get(key(grant)) ?? others;
     if (had !== 'write' && had !== level && !out.has(key(grant))) out.set(key(grant), {...grant, level, on: from});
   }
   return [...out.values()];
-}
+});
+const newIn = newTo(undefined);
+const newInPublic = newTo('read');
 
 /** Whether somebody can do more on the page than before. */
 export const opens = (before: PageAccess, after: PageAccess): boolean =>
   opensScope(before, after) || newPeople(before, after).length > 0;
 
 /** Whether everybody can do the same as before on a page. */
-export function sameAccess(before: PageAccess, after: PageAccess): boolean {
+export const sameAccess = (before: PageAccess, after: PageAccess): boolean =>
+  before.visibility === after.visibility && (before.grants === after.grants || samePeople(before.grants, after.grants));
+
+const samePeople = perPair((before, after) => {
   const [was, now] = [levels(before), levels(after)];
-  return before.visibility === after.visibility && was.size === now.size && [...was].every(([who, level]) => now.get(who) === level);
-}
+  return was.size === now.size && [...was].every(([who, level]) => now.get(who) === level);
+});
 
 /**
  * Whether a page now gets something from `source`, a page above it, that it did not get
  * from there before: a person, or its setting. With `setting` false, only people count.
  */
 export function getsMore(before: PageAccess, after: PageAccess, source: string, setting = true): boolean {
-  const had = new Map<string, AclEntry['level']>();
-  for (const {from, grant} of before.grants) if (from === source) had.set(key(grant), grant.level);
-  if (after.grants.some(({from, grant}) => from === source && had.get(key(grant)) !== 'write' && had.get(key(grant)) !== grant.level)) return true;
+  if (before.grants !== after.grants && moreFrom(before.grants, after.grants).has(source)) return true;
   return setting && after.from === source && (before.from !== source || opensScope(before, after));
 }
+
+/** The pages that somebody was added to who can do more by that than before. */
+const moreFrom = perPair((before, after): ReadonlySet<string> => {
+  const had = new Map<string, AclLevel>();
+  for (const {from, grant} of before) had.set(`${from} ${key(grant)}`, grant.level);
+  return new Set(after.filter(({from, grant}) => {
+    const level = had.get(`${from} ${key(grant)}`);
+    return level !== 'write' && level !== grant.level;
+  }).map(({from}) => from));
+});
 
 /** Whether a page shares anything with those under it. */
 export const handsOn = (access: PageAccess | null): boolean => !!access && (!!access.passes.visibility || access.passes.grants.length > 0);
@@ -240,15 +296,26 @@ export function keepClosed(
   library: EffectiveVisibility,
   stays: (id: string) => boolean = () => false,
 ): Map<string, AccessPatch> {
-  const copy = new Map([...nodes].map(([id, node]) => [id, {...node}]));
+  return keptClosed(nodes, before, library, stays).patches;
+}
+
+/** {@link keepClosed}, with what the pages are open to then. */
+export function keptClosed<N extends AccessNode>(
+  nodes: ReadonlyMap<string, N>,
+  before: ReadonlyMap<string, PageAccess>,
+  library: EffectiveVisibility,
+  stays: (id: string) => boolean,
+): {patches: Map<string, AccessPatch>; nodes: ReadonlyMap<string, N>; access: (id: string) => PageAccess | null} {
+  const copy = new Map(nodes);
   const patches = new Map<string, AccessPatch>();
   const access = foldAccess(copy, library, (node, now, again) => {
     const was = before.get(node.id);
     if (!was || !opens(was, now)) return now;
     const settle = (patch: Partial<AccessPatch>): PageAccess => {
-      Object.assign(node, patch);
-      patches.set(node.id, {visibility: node.visibility, visibilityUnder: node.visibilityUnder, ownAccess: node.ownAccess});
-      return again();
+      const changed = {...copy.get(node.id)!, ...patch};
+      copy.set(node.id, changed);
+      patches.set(node.id, {visibility: changed.visibility, visibilityUnder: changed.visibilityUnder, ownAccess: changed.ownAccess});
+      return again(changed);
     };
     const setting = {visibility: was.visibility, visibilityUnder: was.passes.visibility};
     // A page that has the library's setting goes on following it, so that a stricter one
@@ -258,5 +325,5 @@ export function keepClosed(
     return opensScope(was, kept) ? settle(setting) : kept;
   });
   for (const id of before.keys()) access(id);
-  return patches;
+  return {patches, nodes: copy, access};
 }

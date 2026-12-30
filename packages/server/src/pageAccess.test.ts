@@ -1,7 +1,7 @@
 /** The rules for who a page is open to, on random page trees. */
 import {describe, expect, it} from 'vitest';
 import type {AclLevel, EffectiveVisibility, PageVisibility} from '@book.dev/sdk';
-import {foldAccess, getsMore, keepClosed, newPeople, opens, type AccessGrant, type AccessNode, type PageAccess} from './pageAccess';
+import {foldAccess, getsMore, keepClosed, newPeople, opens, sameAccess, type AccessGrant, type AccessNode, type PageAccess} from './pageAccess';
 
 const SETTINGS: PageVisibility[] = ['inherit', 'restricted', 'members', 'authenticated', 'public'];
 const LIBRARY: EffectiveVisibility[] = ['restricted', 'members', 'authenticated', 'public'];
@@ -235,6 +235,29 @@ describe('what counts as opening', () => {
     expect(getsMore(wide, narrow, 'top')).toBe(false);
     expect(getsMore(narrow, wide, 'top')).toBe(true);
     expect(getsMore(narrow, wide, 'top', false)).toBe(false);
+  });
+
+  it('finds the same for a list that many pages share as for a copy of it', () => {
+    let more = 0;
+    for (let seed = 1; seed <= 1500; seed += 1) {
+      const roll = dice(seed * 17);
+      const nodes = randomTree(roll);
+      const library = roll.pick(LIBRARY);
+      const ids = [...nodes.keys()];
+      const changed = new Map(nodes);
+      for (const id of [roll.pick(ids), roll.pick(ids)]) changed.set(id, {...changed.get(id)!, visibility: roll.pick(SETTINGS), ownAccess: roll.chance(20), grants: [person(roll.pick(['ann', 'dee']), roll.pick(LEVELS), roll.chance(60))]});
+      const [before, after] = [all(nodes, library), all(changed, library)];
+      for (const id of ids) {
+        const was = before.get(roll.chance(70) ? id : roll.pick(ids))!;
+        const now = after.get(id)!;
+        const [oldCopy, newCopy] = [structuredClone(was), structuredClone(now)];
+        expect(newPeople(was, now)).toEqual(newPeople(oldCopy, newCopy));
+        expect(sameAccess(was, now)).toBe(sameAccess(oldCopy, newCopy));
+        for (const source of ids) expect(getsMore(was, now, source)).toBe(getsMore(oldCopy, newCopy, source));
+        more += newPeople(was, now).length;
+      }
+    }
+    expect(more).toBeGreaterThan(1000);
   });
 });
 

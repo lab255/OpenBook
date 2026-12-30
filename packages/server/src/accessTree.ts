@@ -4,7 +4,7 @@ import {PAGE_VISIBILITIES, type AclEntry, type AclLevel, type EffectiveVisibilit
 import type {Db} from './dbCore';
 import {dependentChildren} from './pageDependencies';
 import {
-  accessAt, alone, foldAccess, getsMore, keepClosed, narrowerSetting, newPeople, opens, opensScope, sameAccess, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
+  accessAt, alone, foldAccess, getsMore, keepClosed, keptClosed, narrowerSetting, newPeople, opens, opensScope, sameAccess, type AccessGrant, type AccessNode, type AccessPatch, type NewPerson, type PageAccess,
 } from './pageAccess';
 
 /** Changes to what pages hand on, and to where pages are, happen one after another. */
@@ -46,9 +46,10 @@ interface GrantRow {
 }
 
 /** The pages and all those above them, or the whole library. With `who`, only the grants
- *  that could be theirs. Trashed pages are included. */
+ *  that could be theirs. Trashed pages are included. Where the pages are all those within
+ *  `tops`, it is enough to look for what is above these. */
 export async function readAccessNodes(
-  db: Db, ids: string[] | null, who?: {subject?: string | null; email?: string | null},
+  db: Db, ids: string[] | null, who?: {subject?: string | null; email?: string | null}, tops?: string[],
 ): Promise<AccessNodes> {
   const rows = ids
     ? await db.query<NodeRow>(
@@ -58,12 +59,16 @@ export async function readAccessNodes(
          JOIN LATERAL (SELECT CASE WHEN p.database_id IS NULL THEN p.parent_id
            ELSE (SELECT d.page_id FROM databases d WHERE d.id = p.database_id) END AS id
            FROM pages p WHERE p.id = a.id OFFSET 0) edge ON true WHERE edge.id IS NOT NULL
-       ) SELECT n.* FROM above a JOIN LATERAL (SELECT ${NODE_COLS} FROM pages p WHERE p.id = a.id OFFSET 0) n ON true`, [ids])
+       ) SELECT n.* FROM ${tops ? '(SELECT id FROM above UNION SELECT unnest($2::uuid[]))' : 'above'} a
+       JOIN LATERAL (SELECT ${NODE_COLS} FROM pages p WHERE p.id = a.id OFFSET 0) n ON true`, tops ? [tops, ids] : [ids])
     : await db.query<NodeRow>(`SELECT ${NODE_COLS} FROM pages p`);
+  const people = new Map<string, AccessGrant[]>(rows.map(({id}) => [id, []]));
   const nodes: AccessNodes = new Map(rows.map((row) => [row.id, {
     id: row.id, name: row.name, up: row.up, row: row.is_row, visibility: row.visibility as PageVisibility,
-    visibilityUnder: row.visibility_under as EffectiveVisibility | null, ownAccess: row.own_access, listed: row.listed, trashed: row.trashed, position: row.position, grants: [],
+    visibilityUnder: row.visibility_under as EffectiveVisibility | null, ownAccess: row.own_access, listed: row.listed, trashed: row.trashed, position: row.position, grants: people.get(row.id)!,
   }]));
+  // A row can also be within a page that isn't the one it goes with.
+  if (tops && rows.some(({up}) => up && !nodes.has(up))) return readAccessNodes(db, ids, who);
   const where: string[] = [];
   const params: unknown[] = [];
   if (ids) where.push(`page_id = ANY($${params.push([...nodes.keys()])}::uuid[])`);
@@ -75,7 +80,7 @@ export async function readAccessNodes(
       ...(row.subject ? {subject: row.subject} : {}), ...(row.email ? {email: row.email} : {}), ...(row.issuer ? {issuer: row.issuer} : {}),
       level: row.level as AclLevel,
     };
-    nodes.get(row.page_id)?.grants.push({...entry, under: row.under as AclLevel | null, made: row.made});
+    people.get(row.page_id)?.push({...entry, under: row.under as AclLevel | null, made: row.made});
   }
   return nodes;
 }
@@ -125,7 +130,7 @@ export interface AccessWithin {
 
 export async function accessWithin(db: Db, ids: string[], library: EffectiveVisibility): Promise<AccessWithin> {
   const inside = await idsWithin(db, ids);
-  const nodes = await readAccessNodes(db, inside);
+  const nodes = await readAccessNodes(db, inside, undefined, ids);
   return {nodes, access: accessOfAll(nodes, inside, library)};
 }
 
@@ -137,8 +142,12 @@ const goesWithDatabase = (nodes: AccessNodes, id: string, source: string): boole
 };
 
 /** The access that the pages under `source` had, except for rows that go with it. */
-const underBefore = (before: AccessWithin, nodes: AccessNodes, source: string): Map<string, PageAccess> =>
-  new Map([...before.access].filter(([id]) => id !== source && !(goesWithDatabase(before.nodes, id, source) && goesWithDatabase(nodes, id, source))));
+const underBefore = (before: AccessWithin, nodes: AccessNodes, source: string): Map<string, PageAccess> => {
+  const under = new Map(before.access);
+  under.delete(source);
+  for (const id of before.access.keys()) if (goesWithDatabase(before.nodes, id, source) && goesWithDatabase(nodes, id, source)) under.delete(id);
+  return under;
+};
 
 /** What keeps those pages as closed as they were, when a change names only `source`. */
 const keepUnderClosed = (nodes: AccessNodes, under: ReadonlyMap<string, PageAccess>, library: EffectiveVisibility): Map<string, AccessPatch> =>
@@ -156,7 +165,7 @@ export async function changeSharing(
 ): Promise<AccessWithin> {
   const before = await accessWithin(tx, [source], library);
   await change();
-  const nodes = await readAccessNodes(tx, [...before.access.keys()]);
+  const nodes = await readAccessNodes(tx, [...before.access.keys()], undefined, [source]);
   const under = underBefore(before, nodes, source);
   if (includes) await keepTrashClosed(tx, nodes, under, library);
   else await applyPatches(tx, nodes, keepUnderClosed(nodes, under, library));
@@ -198,15 +207,14 @@ export function keptAlone(before: AccessWithin, id: string, library: EffectiveVi
   const out: NonNullable<PageSharing['keeps']> = {};
   const note = (what: keyof typeof out, change: Partial<AccessNode>): void => {
     const nodes: AccessNodes = new Map(before.nodes).set(id, {...page, ...change});
-    const patches = [...keepUnderClosed(nodes, underBefore(before, nodes, id), library)].filter(([one]) => seen.has(one));
+    const then = keptClosed(nodes, underBefore(before, nodes, id), library, (one) => !nodes.get(one)!.trashed);
+    const patches = [...then.patches].filter(([one]) => seen.has(one));
     const separate = patches.filter(([one, {ownAccess}]) => ownAccess && !nodes.get(one)!.ownAccess).map(([one]) => one);
     const setting = patches.length - separate.length;
     if (!patches.length) return;
-    for (const [one, patch] of patches) nodes.set(one, {...nodes.get(one)!, ...patch});
-    const after = foldAccess(nodes, library);
-    const lose = patches.filter(([one]) => !reads(one, {node: nodes.get(one)!, access: after(one)!})).length;
+    const lose = patches.filter(([one]) => !reads(one, {node: then.nodes.get(one)!, access: then.access(one)!})).length;
     out[what] = {
-      separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, after(one)!)), setting, atLeast: seen.size < live.length,
+      separate: separate.length, same: separate.every((one) => sameAccess(before.access.get(one)!, then.access(one)!)), setting, atLeast: seen.size < live.length,
       ...(lose ? {lose} : {}),
     };
   };
@@ -310,7 +318,7 @@ export function underAfter(nodes: AccessNodes, id: string, library: EffectiveVis
 
 export interface MovePlan extends AccessWithin {
   /** The live pages that somebody new could open at the new place. */
-  opened: Array<{id: string; scope: EffectiveVisibility | null; people: NewPerson[]}>;
+  opened: Array<{id: string; scope: EffectiveVisibility | null; people: readonly NewPerson[]}>;
   closes: boolean;
   /** What the page would be open to there. */
   there: PageAccess | null;

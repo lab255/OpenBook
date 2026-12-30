@@ -75,7 +75,7 @@ import {
   accessOfAll, accessWithin, applyPatches, changeSharing, keepImportClosed, keepTrashClosed, keptAlone, keptUnder, lockAccessTree, moveSignature, planMove, readAccessNodes, sharingUnder, underAfter,
   type AccessNodes, type MovePlan, type StoredAccessNode,
 } from './accessTree';
-import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
+import {accessAt, foldAccess, handsOn, keepClosed, lowerLevel, perList, settingOfCopy, standsAlone, type AccessNode, type PageAccess} from './pageAccess';
 import {runMigrations} from './migrations';
 import {mirrorImportDecision} from './mirrorDecision';
 import {LEDGER_AUDIT_CHAIN_LOCK, LEDGER_DB_SETTING_KEY, LEDGER_ENTRY_SEQ_SETTING_KEY, LEDGER_PERIODS_SETTING_KEY, LedgerStore, type LedgerIds} from './ledger';
@@ -4459,11 +4459,14 @@ export class PageStore {
   private async accessCheck(tx: Db, principal: Principal, {nodes}: {nodes: AccessNodes}): Promise<(id: string, then?: {node: StoredAccessNode; access: PageAccess}) => Decision> {
     const base = await new PageStore(tx).accessBase(principal);
     const access = foldAccess(nodes, base.full.defaultVisibility ?? 'members');
-    const known = new Map<string, Decision>();
-    return (id, then) => {
-      if (then) return this.decide(principal, then.node, then.access, base);
-      const decision = known.get(id) ?? this.decide(principal, nodes.get(id)!, access(id)!, base);
-      known.set(id, decision);
+    // With the same people and settings, a page gets the same decision.
+    const known = perList<PageAccess['grants'], Map<string, Decision>>(() => new Map());
+    return (id, then = {node: nodes.get(id)!, access: access(id)!}) => {
+      const {node, access: {grants, visibility}} = then;
+      const same = `${node.visibility} ${visibility} ${node.trashed}`;
+      const decisions = known(grants);
+      let decision = decisions.get(same);
+      if (!decision) decisions.set(same, decision = this.decide(principal, node, then.access, base));
       return decision;
     };
   }
@@ -6234,33 +6237,35 @@ export class PageStore {
   /** What sharing a page with those under it takes in, and who reaches it from above. */
   async pageSharing(pageId: string, principal: Principal): Promise<PageSharing> {
     pageId = plainId(pageId);
-    return dependencyTransaction(this.db, async (tx) => {
+    const {library, within, can} = await dependencyTransaction(this.db, async (tx) => {
       const library = await this.libraryVisibility(tx);
       const within = await accessWithin(tx, [pageId], library);
-      const {nodes} = within;
-      const can = await this.accessCheck(tx, principal, {nodes});
-      const page = nodes.get(pageId)!;
-      // What anybody was added to above is for those to know who manage that page.
-      const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
-      const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
-        subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
-      }));
-      const who = ({subject, email}: {subject?: string | null; email?: string | null}): string => subject ?? email!.toLowerCase();
-      const known = new Set(shown.map(who));
-      const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
-      const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
-      const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
-      return {
-        people: sharingUnder(nodes, pageId, library, 'people', can),
-        visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
-        keeps: keptAlone(within, pageId, library, (id, then) => can(id, then).canRead),
-        ...(after ? {underAfter: after} : {}),
-        above: standsAlone(page) ? [] : shown,
-        moreAbove: standsAlone(page) ? 0 : more,
-        // One that is closed and also kept separate would still be kept separate without its setting.
-        ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
-      };
+      return {library, within, can: await this.accessCheck(tx, principal, within)};
     });
+    // All is read. Under thousands of pages the rest takes a while too, so let others go first.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const {nodes} = within;
+    const page = nodes.get(pageId)!;
+    // What anybody was added to above is for those to know who manage that page.
+    const above = page.up ? foldAccess(nodes, library)(page.up)!.passes.grants : [];
+    const shown = above.filter(({from}) => can(from).canWrite).map(({from, grant}) => ({
+      subject: grant.subject ?? null, email: grant.email ?? null, level: grant.level, page: {id: from, name: nodes.get(from)!.name},
+    }));
+    const who = ({subject, email}: {subject?: string | null; email?: string | null}): string => subject ?? email!.toLowerCase();
+    const known = new Set(shown.map(who));
+    const after = underAfter(nodes, pageId, library, (id) => can(id).canRead);
+    const more = new Set(above.map(({grant}) => who(grant)).filter((one) => !known.has(one))).size;
+    const others = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
+    return {
+      people: sharingUnder(nodes, pageId, library, 'people', can),
+      visibility: sharingUnder(nodes, pageId, library, 'visibility', can),
+      keeps: keptAlone(within, pageId, library, (id, then) => can(id, then).canRead),
+      ...(after ? {underAfter: after} : {}),
+      above: standsAlone(page) ? [] : shown,
+      moreAbove: standsAlone(page) ? 0 : more,
+      // One that is closed and also kept separate would still be kept separate without its setting.
+      ...(!above.length ? {} : page.visibility === 'restricted' ? page.ownAccess ? {} : {wouldReach: others} : page.ownAccess ? {apartFrom: others} : {}),
+    };
   }
 
   /** Remove a per-page ACL grant, keyed on `(page_id, subject)` or
