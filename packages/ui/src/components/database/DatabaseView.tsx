@@ -594,7 +594,7 @@ const UnsavedRename: React.FC<{databaseId: string; row: DatabaseRow; unsaved: Un
   const back = t('unsaved.keepOld', {name: row.name?.trim() || t('common.untitled')});
   return (
     <div className={UNSAVED_NAME.tools}>
-      <span role="alert" className={UNSAVED_NAME.markIfRoom}>{t('networkView.mark')}</span>
+      <span role="alert" className={alone ? 'sr-only' : UNSAVED_NAME.markIfRoom}>{t('networkView.mark')}</span>
       {alone
         ? <RetryIcon trying={trying} onClick={() => void names.retry(key).then((id) => id && focusRow(id))} />
         : <CircleAlert className={UNSAVED_NAME.markIfNone} aria-hidden />}
@@ -669,18 +669,18 @@ const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseI
   const {count, trying, others} = useUnsavedNames(databaseId);
   const confirm = useConfirm();
   const discardOthers = async () => {
-    if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.otherAccount'), confirmText: t('unsaved.discardConfirm'), destructive: true})) names.discardOthers();
+    if (await confirm({title: t('unsaved.discardTitle'), description: t('unsaved.othersNames'), confirmText: t('unsaved.discardConfirm'), destructive: true})) names.discardOthers();
   };
   const retry = (table: Element | null) => void names.retry().then(() => {
     // The button is gone if at most one is left.
     if (document.activeElement === document.body) table?.querySelector<HTMLElement>('[data-new-row]')?.focus();
   });
-  const line = (key: string, text: string, title: string | undefined, action: React.ReactNode) => (
+  const line = (key: string, text: string, action: React.ReactNode) => (
     <tr key={key} data-unsaved-foot={key} className="h-[33px] border-b border-border/70 print:hidden">
       <td colSpan={colSpan} className="px-2 py-0 align-middle">
         {/* Leaving the row being typed would move this line away before the click lands on it. */}
         <div className={UNSAVED_NAME.foot} onMouseDown={(e) => e.preventDefault()}>
-          <span role="status" title={title} className={UNSAVED_NAME.footText}>{text}</span>
+          <span role="status" className={UNSAVED_NAME.footText}>{text}</span>
           {action}
         </div>
       </td>
@@ -690,10 +690,10 @@ const UnsavedFoot: React.FC<{databaseId: string; colSpan: number}> = ({databaseI
   if (count < 2 && !others) return null;
   return (
     <tbody ref={foot}>
-      {count > 1 && line('mine', t('unsaved.count', {count}), undefined, <RetryButton trying={trying} onClick={() => retry(foot.current?.closest('table') ?? null)} />)}
+      {count > 1 && line('mine', t('unsaved.count', {count}), <RetryButton trying={trying} onClick={() => retry(foot.current?.closest('table') ?? null)} />)}
       {/* Names typed by whoever used this window before. They can't be read or saved by who is
-          here now, but they keep the window from closing. */}
-      {others > 0 && line('others', t('unsaved.shortOther'), t('unsaved.otherAccount'), (
+          here now, but they keep the window from closing. Whose they are isn't said. */}
+      {others > 0 && line('others', t('unsaved.othersNames'), (
         <Button variant="ghost" size="xs" className={UNSAVED_NAME.action} onClick={() => void discardOthers()}>{t('unsaved.discardConfirm')}</Button>
       ))}
     </tbody>

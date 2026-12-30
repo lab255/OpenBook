@@ -1653,7 +1653,7 @@ export const en = {
     trashEmpty: 'Pages you move to the trash appear here.',
     noPages: 'There are no pages here that you can open.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; rows: string; count: string; tryAgain: string; retry: string; keepOld: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; othersNames: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
     row: '“{name}” wasn’t saved',
     rows: '{count} names weren’t saved',
     count: '{count} names not saved',
@@ -1666,6 +1666,7 @@ export const en = {
     otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
     byAccount: 'Not saved: these changes are from {name} and can only be saved with that account',
     shortOther: 'Not saved: changes from another account',
+    othersNames: 'Names typed with another account aren’t saved. Sign in with that account to save them.',
     shortBy: 'Not saved: changes from {name}',
     recording: 'Not saved: a recording from another account',
     discard: 'Discard and open the saved page',

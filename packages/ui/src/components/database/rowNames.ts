@@ -160,7 +160,7 @@ class RowNames implements PageSaveLifecycle {
   flush(): Promise<void> {
     for (const entry of this.entries) if (this.mine(entry)) entry.queued = true;
     // Those keep the window from closing, and the table that says so can be anywhere.
-    if (this.unsaved.others) this.say(t('unsaved.otherAccount'));
+    if (this.unsaved.others) this.say(t('unsaved.othersNames'));
     return this.run();
   }
 

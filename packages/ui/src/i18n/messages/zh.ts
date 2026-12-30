@@ -1903,6 +1903,7 @@ export const zh: PartialMessages = {
     otherAccount: '未保存：这些更改来自另一个账户，只能用该账户保存',
     byAccount: '未保存：这些更改来自 {name}，只能用该账户保存',
     shortOther: '未保存：另一个账户的更改',
+    othersNames: '用另一个账户输入的名称尚未保存。请使用该账户登录以保存。',
     shortBy: '未保存：{name} 的更改',
     recording: '未保存：另一个账户的录音',
     discard: '放弃并打开已保存的页面',

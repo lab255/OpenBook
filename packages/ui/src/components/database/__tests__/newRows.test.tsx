@@ -706,7 +706,7 @@ describe('a new name while an earlier one is still on its way', () => {
     await online();
     expect(library.asked).toEqual(sent);
     expect(mark()).toBeNull();
-    expect(screen.getByRole('status').textContent).toBe('Not saved: changes from another account');
+    expect(screen.getByRole('status').textContent).toBe('Names typed with another account aren’t saved. Sign in with that account to save them.');
   });
 });
 
@@ -824,12 +824,12 @@ describe('a name typed by somebody who isn’t here any more', () => {
 
     await signIn('ben');
     expect(unsaved()).toEqual([]);
-    expect(screen.getByRole('status').textContent).toBe('Not saved: changes from another account');
+    expect(screen.getByRole('status').textContent).toBe('Names typed with another account aren’t saved. Sign in with that account to save them.');
     library.refuses.clear();
     let answer: string | undefined;
     await act(async () => { answer = await saveBeforeLeaving(); });
     expect(answer).toBe('failed');
-    expect(toast.mock.lastCall![0]).toEqual({message: 'Not saved: these changes are from another account and can only be saved with that one'});
+    expect(toast.mock.lastCall![0]).toEqual({message: 'Names typed with another account aren’t saved. Sign in with that account to save them.'});
     expect(library.names()).toEqual(['First']);
 
     // Back again, it is saved without being asked.

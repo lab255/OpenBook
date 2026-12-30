@@ -1905,6 +1905,7 @@ export const ja: PartialMessages = {
     otherAccount: '未保存: この変更は別のアカウントのもので、そのアカウントでのみ保存できます',
     byAccount: '未保存: この変更は{name}のもので、そのアカウントでのみ保存できます',
     shortOther: '未保存: 別のアカウントの変更',
+    othersNames: '別のアカウントで入力された名前は保存されていません。保存するには、そのアカウントでサインインしてください。',
     shortBy: '未保存: {name}の変更',
     recording: '未保存: 別のアカウントの録音',
     discard: '破棄して保存済みのページを開く',

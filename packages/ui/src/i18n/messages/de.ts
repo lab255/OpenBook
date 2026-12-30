@@ -1906,6 +1906,7 @@ export const de: PartialMessages = {
     otherAccount: 'Nicht gespeichert: Diese Änderungen stammen von einem anderen Konto und lassen sich nur damit speichern',
     byAccount: 'Nicht gespeichert: Diese Änderungen stammen von {name} und lassen sich nur mit diesem Konto speichern',
     shortOther: 'Nicht gespeichert: Änderungen von einem anderen Konto',
+    othersNames: 'Namen, die mit einem anderen Konto eingegeben wurden, sind nicht gespeichert. Melde dich mit diesem Konto an, um sie zu speichern.',
     shortBy: 'Nicht gespeichert: Änderungen von {name}',
     recording: 'Nicht gespeichert: eine Aufnahme von einem anderen Konto',
     discard: 'Verwerfen und gespeicherte Seite öffnen',
