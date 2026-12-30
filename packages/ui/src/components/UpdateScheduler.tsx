@@ -7,6 +7,7 @@ import {
   isUpdateAdvisoryDismissed,
   isUpdateAdvisorySnoozed,
   readUpdatePreferences,
+  setUpdateLastCheckAt,
 } from '@/lib/updatePreferences';
 import {
   isUpgradeInSettings,
@@ -20,7 +21,7 @@ import {
   UPGRADE_PROGRESS,
   type MajorUpgrade,
 } from '@/lib/majorUpgrade';
-import {isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
+import {installErrorKey, isSettingsSaveError, runDownloadAndInstall, runUpdateCheck} from '@/lib/updateRunner';
 import {
   SCHEDULER_TICK_MS,
   decideUpdateAction,
@@ -29,6 +30,7 @@ import {
   setAnnouncedMajor,
 } from '@/lib/updateScheduler';
 import {useConfirm} from '@/providers/ConfirmProvider';
+import {useHud} from '@/providers/HudProvider';
 import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
 
 /** The least time between two notices that an upgrade is waiting. */
@@ -62,6 +64,9 @@ export default function UpdateScheduler() {
   // scheduler; `t` needs no ref — it's the module-singleton translator.
   const confirmRef = useRef(confirm);
   confirmRef.current = confirm;
+  const {setHud} = useHud();
+  const setHudRef = useRef(setHud);
+  setHudRef.current = setHud;
 
   // One action pipeline at a time across ticks: a slow download must not be
   // re-entered by the next tick. Module-level would also survive remounts, but
@@ -69,11 +74,13 @@ export default function UpdateScheduler() {
   // single mount from stacking ticks.
   const busyRef = useRef(false);
   const remindRef = useRef<() => void>(() => {});
+  /** The notice of a staged update. A later one takes its place. */
+  const readyToastRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!updates) return;
 
-    const restart = async (): Promise<void> => {
+    const restart = async (security: boolean): Promise<void> => {
       // Saves flush automatically (debounced autosave), so a restart normally
       // needs no confirmation — the toast action *is* the explicit consent.
       // Guard only the risky case: a save mid-flight or failed, where an
@@ -90,9 +97,25 @@ export default function UpdateScheduler() {
       }
       try {
         await updates.relaunch();
+        // They kept the app open.
+        if (updates.installsOnRelaunch) showReady(security);
       } catch (e) {
         console.error('OpenBook: relaunch failed:', e);
+        if (updates.installsOnRelaunch) showReady(security, installErrorKey(e));
       }
+    };
+
+    const showReady = (security: boolean, message?: ReturnType<typeof installErrorKey>): void => {
+      if (readyToastRef.current !== null) dismissToast(readyToastRef.current);
+      readyToastRef.current = showToast({
+        message: t(message ?? (security ? 'updates.securityReadyToast' : 'updates.readyToast')),
+        actionLabel: t('updates.restartAction'),
+        onAction: () => void restart(security),
+        // A staged security fix must stay visible until the user deals
+        // with it; a routine update can auto-dismiss if it applies on the
+        // next natural restart anyway.
+        durationMs: security || updates.installsOnRelaunch ? Number.POSITIVE_INFINITY : undefined,
+      });
     };
 
     const tick = async (retry = false): Promise<void> => {
@@ -111,6 +134,9 @@ export default function UpdateScheduler() {
         if (!retry && !due) return;
 
         const result = await runUpdateCheck(updates);
+        // Only this check moves the timer, and only it may download by itself: looking
+        // for updates in Settings must neither do it nor put it off.
+        setUpdateLastCheckAt(Date.now());
         if (result.status === 'error') {
           // Background failures are silent: retry on a later tick (the attempt
           // timestamp was stamped, so the cadence still throttles retries).
@@ -140,14 +166,19 @@ export default function UpdateScheduler() {
 
         const major = action.announceMajor;
         const upgrade = majorUpgrade();
-        if (major !== null && upgrade?.phase === 'withdrawn' && upgrade.major === major) {
-          setAnnouncedMajor(major); // its notice already offers this one
+        if (major !== null && (isUpgradeInSettings() || (upgrade?.phase === 'withdrawn' && upgrade.major === major))) {
+          setAnnouncedMajor(major); // the tab, or its notice, already offers this one
         } else if (major !== null && !isUpgrading(upgrade)) {
           setAnnouncedMajor(major);
           showToast({
             message: t('updates.majorAvailable', {major}),
-            actionLabel: t('updates.upgradeAction', {major}),
-            onAction: () => void startMajorUpgrade(updates, major, confirmRef.current),
+            actionLabel: t('updates.show'),
+            // The tab has both choices with their versions, and starts either.
+            onAction: () => setHudRef.current((draft) => {
+              draft.settings.open = true;
+              draft.settings.tab = 'updates';
+              return draft;
+            }),
           });
         }
 
@@ -172,15 +203,7 @@ export default function UpdateScheduler() {
           // whose action would relaunch onto the same version. Only announce a
           // restart when an update is actually waiting to be applied.
           if (!staged) return;
-          showToast({
-            message: action.install === 'security' ? t('updates.securityReadyToast') : t('updates.readyToast'),
-            actionLabel: t('updates.restartAction'),
-            onAction: () => void restart(),
-            // A staged security fix must stay visible until the user deals
-            // with it; a routine update can auto-dismiss (it applies on the
-            // next natural restart anyway).
-            durationMs: action.install === 'security' ? Number.POSITIVE_INFINITY : undefined,
-          });
+          showReady(action.install === 'security');
         }
       } finally {
         busyRef.current = false;

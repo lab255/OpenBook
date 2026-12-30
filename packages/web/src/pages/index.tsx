@@ -167,8 +167,8 @@ function useDesktopShellPreview(): PlatformCapabilities | undefined {
  * the section is normally absent here. `?updates=<outcome>` injects a *mock*
  * `updates` capability so the section can be exercised in the browser (Chromatic
  * / e2e): `available` → an update is offered, `security` → a security update,
- * `major` → the current line is current but a newer major exists, `error` → the
- * check fails, anything else → up to date. Read after mount so the
+ * `major` → the current line is current but a newer major exists, `both` → a security
+ * update and a newer major, `error` → the check fails, anything else → up to date. Read after mount so the
  * initial render still matches the server-rendered HTML. Never active without
  * the query flag, so production stays update-free on the web.
  */
@@ -194,12 +194,13 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
         // `__updateOffline` makes a later check fail.
         if (mode === 'error' || (window as unknown as {__updateOffline?: boolean}).__updateOffline) return {status: 'error', error: 'mock'};
         if (mode === 'available') return {status: 'update-available', latestVersion: '1.72.0', latestForCurrentMajor: '1.72.0'};
-        if (mode === 'security')
+        if (mode === 'security' || mode === 'both')
           return {
             status: 'update-available',
             latestVersion: '1.72.0',
             latestForCurrentMajor: '1.72.0',
             security: {updateAvailable: true, fixedIn: '1.72.0'},
+            ...(mode === 'both' && {latestMajor: '2.3.0'}),
           };
         if (mode === 'major')
           // How the check API shapes a major-only bump: the current line is
@@ -218,7 +219,8 @@ function useUpdatesPreview(): PlatformCapabilities['updates'] | undefined {
       // they count their calls so the scheduler e2e can observe them. Report a
       // staged update (true) so the scheduler's "ready → relaunch" path runs.
       // `__updateDownloadMs` holds the download, so its progress can be seen.
-      downloadAndInstall: async (upgrade) => {
+      downloadAndInstall: async (upgrade, accept) => {
+        if (accept && !accept('1.72.0')) return false;
         count('__updateInstallCalls');
         const ms = (window as unknown as {__updateDownloadMs?: number}).__updateDownloadMs;
         if (ms) await new Promise((resolve) => setTimeout(resolve, ms));

@@ -49,17 +49,12 @@ describe('runUpdateCheck', () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it('stamps the attempt AND the success timestamp on a completed check', async () => {
-    await runUpdateCheck(makePlatform());
-    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).not.toBeNull();
-    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckSuccessAt)).not.toBeNull();
-  });
-
-  it('stamps only the attempt timestamp on a failed check', async () => {
-    const result = await runUpdateCheck(makePlatform({checkForUpdate: async () => ERR}));
-    expect(result).toBe(ERR);
-    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).not.toBeNull();
+  it('stamps the success time of a completed check only, and leaves the background timer alone', async () => {
+    await expect(runUpdateCheck(makePlatform({checkForUpdate: async () => ERR}))).resolves.toBe(ERR);
     expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckSuccessAt)).toBeNull();
+    await runUpdateCheck(makePlatform());
+    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckSuccessAt)).not.toBeNull();
+    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).toBeNull();
   });
 
   it('records latestMajor from a successful check (the durable Settings surface)', async () => {
@@ -91,8 +86,6 @@ describe('runUpdateCheck', () => {
     );
     expect(result.status).toBe('error');
     expect(result.error).toContain('broken impl');
-    // Still an attempt: the throttle stamp must land so retries stay bounded.
-    expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).not.toBeNull();
     expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckSuccessAt)).toBeNull();
   });
 });
@@ -112,6 +105,50 @@ describe('runDownloadAndInstall', () => {
     // Every joined caller sees the same staged result.
     expect(ra).toBe(true);
     expect(rb).toBe(true);
+  });
+
+  describe('for one version only', () => {
+    /** An installer whose signed channel has `channel.version`. Downloads end on `finish`. */
+    const signed = (version: string) => {
+      const channel = {version, installed: [] as string[], finish: () => {}};
+      return {channel, platform: makePlatform({downloadAndInstall: async (_, accept) => {
+        const found = channel.version;
+        if (accept && !accept(found)) return false;
+        await new Promise<void>((resolve) => { channel.finish = resolve; });
+        channel.installed.push(found);
+        return true;
+      }})};
+    };
+
+    it.each(['4.4.1', '4.4.3'])('installs nothing when the signed channel has %s instead', async (other) => {
+      const {channel, platform} = signed(other);
+      await expect(runDownloadAndInstall(platform, undefined, '4.4.2')).rejects.toMatchObject({version: other});
+      expect(channel.installed).toEqual([]);
+    });
+
+    it('joins a background download of that version, but of no other', async () => {
+      const {channel, platform} = signed('4.4.1');
+      const background = runDownloadAndInstall(platform);
+      await expect(runDownloadAndInstall(platform, undefined, '4.4.2')).rejects.toMatchObject({version: '4.4.1'});
+      const same = runDownloadAndInstall(platform, undefined, '4.4.1');
+      channel.finish();
+      await expect(Promise.all([background, same])).resolves.toEqual([true, true]);
+      // It now waits for a restart, so nothing downloads it again.
+      await expect(runDownloadAndInstall(platform)).resolves.toBe(true);
+      await expect(runDownloadAndInstall(platform, undefined, '4.4.1')).resolves.toBe(true);
+      expect(channel.installed).toEqual(['4.4.1']);
+    });
+
+    it('does not take a background update down with it', async () => {
+      const {channel, platform} = signed('4.4.1');
+      const chosen = runDownloadAndInstall(platform, undefined, '4.4.2');
+      const background = runDownloadAndInstall(platform);
+      await expect(chosen).rejects.toThrow();
+      await Promise.resolve();
+      channel.finish();
+      await expect(background).resolves.toBe(true);
+      expect(channel.installed).toEqual(['4.4.1']);
+    });
   });
 
   it('queues an explicit upgrade behind a patch and protects it until restart', async () => {

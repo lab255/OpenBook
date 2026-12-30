@@ -8,7 +8,7 @@ import {
   MixerHorizontalIcon,
   AvatarIcon,
 } from '@radix-ui/react-icons';
-import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
+import {ArchiveBoxIcon, ArrowDownCircleIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -22,6 +22,7 @@ import {loadChoiceControls} from '@/components/ui/choice-controls';
 import ExtensionsSettings from '@/components/ExtensionsSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
 import CustomisationSettings from '@/components/settings/CustomisationSettings';
+import UpdatesSettings from '@/components/settings/UpdatesSettings';
 import LibrarySettings from '@/components/settings/LibrarySettings';
 import AccessSettings from '@/components/settings/AccessSettings';
 import SharingPublishingSettings from '@/components/settings/SharingPublishingSettings';
@@ -46,6 +47,7 @@ const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{classN
   profile: {labelKey: 'settings.tab.profile', icon: PersonIcon},
   appearance: {labelKey: 'settings.tab.appearance', icon: PaintBrushIcon},
   customisation: {labelKey: 'settings.tab.customisation', icon: MixerHorizontalIcon},
+  updates: {labelKey: 'settings.tab.updates', icon: ArrowDownCircleIcon},
   signin: {labelKey: 'settings.tab.signin', icon: AvatarIcon},
   access: {labelKey: 'settings.tab.access', icon: UsersIcon},
   sharing: {labelKey: 'settings.tab.sharing', icon: GlobeAltIcon},
@@ -70,6 +72,7 @@ const PANELS: Record<SettingsTab, ComponentType> = {
   profile: ProfileSettings,
   appearance: AppearanceSettings,
   customisation: CustomisationSettings,
+  updates: UpdatesSettings,
   signin: AccountSettings,
   access: AccessSettings,
   sharing: SharingPublishingSettings,

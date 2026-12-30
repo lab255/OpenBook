@@ -205,8 +205,15 @@ export interface UpdatesPlatform {
    * relaunch (it would just restart onto the same version) or claim an update
    * is ready. Rejects on download / signature-verification failure — callers
    * (the scheduler, the Settings action) surface that as their own error state.
+   *
+   * For an update within this major, call `accept` with the exact version from the signed
+   * channel before downloading it. If it says no, install nothing and resolve `false`. A
+   * host that never calls it can't promise that its button installs the version shown.
    */
-  downloadAndInstall(upgrade?: {major: number; beforeInstall: (version?: string) => Promise<void>}): Promise<boolean>;
+  downloadAndInstall(
+    upgrade?: {major: number; beforeInstall: (version?: string) => Promise<void>},
+    accept?: (version: string) => boolean,
+  ): Promise<boolean>;
   /**
    * The version the signed update channel would give this machine now if it asked for
    * that major, without downloading it. `null` when there is none. Rejects when the
@@ -217,6 +224,9 @@ export interface UpdatesPlatform {
    * when only this machine's build was withdrawn or replaced.
    */
   offeredVersion?(major: number): Promise<string | null>;
+  /** A staged update is installed only by {@link relaunch}, and lost if the app closes
+   *  without it, because installing ends the app. So its notice stays until answered. */
+  installsOnRelaunch?: boolean;
   /** The host saves everything before a restart and asks if it can't, so don't ask here too. */
   savesBeforeRestart?: boolean;
   /** Relaunch the app, applying any update staged by {@link downloadAndInstall}. Resolves

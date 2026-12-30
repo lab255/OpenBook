@@ -33,6 +33,7 @@ export interface SettingsSearchEntry {
 
 /** DOM id anchors for the searchable sections (also each section's `id`). */
 export const SETTINGS_SECTION_GENERAL_BEHAVIOR = 'settings-general-behavior';
+export const SETTINGS_SECTION_UPDATES_AUTO = 'settings-updates-auto';
 export const SETTINGS_SECTION_CUST_SHORTCUTS = 'settings-cust-shortcuts';
 export const SETTINGS_SECTION_CUST_BLOCKS = 'settings-cust-blocks';
 export const SETTINGS_SECTION_AGENTS_EDITS = 'settings-agents-edits';
@@ -80,6 +81,20 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     labelKey: 'customisation.blockShortcuts',
     hintKey: 'customisation.blockShortcutsHint',
     keywords: 'block editing shortcuts editor',
+  },
+  {
+    tab: 'updates',
+    sectionId: 'settings-updates',
+    labelKey: 'updates.section',
+    hintKey: 'updates.sectionHint',
+    keywords: 'update upgrade new version latest check release notes install restart',
+  },
+  {
+    tab: 'updates',
+    sectionId: SETTINGS_SECTION_UPDATES_AUTO,
+    labelKey: 'updates.cadence',
+    hintKey: 'updates.cadenceHint',
+    keywords: 'automatic updates daily weekly never security only',
   },
   // ── Account ───────────────────────────────────────────────────────────────
   {

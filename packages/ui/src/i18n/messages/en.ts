@@ -310,6 +310,7 @@ export const en = {
       profile: 'Profile',
       appearance: 'Appearance',
       customisation: 'Shortcuts',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {updates: string} : {updates: 'Updates'}),
       signin: __OB_SAFE_EXPORT_VIEWER__ ? 'Account & sync' : 'Account',
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: string} : {access: 'Access'}),
       sharing: 'Sharing & publishing',
@@ -2854,8 +2855,9 @@ export const en = {
     cadenceDaily: 'Daily',
     cadenceWeekly: 'Weekly',
     cadenceNever: 'Never',
-    cadenceNeverHint:
-      'With automatic checks off, OpenBook never contacts the update server. You can still check any time with the button below.',
+    cadenceNeverHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'With automatic checks off, OpenBook never contacts the update server. You can still check any time with the button below.'
+      : 'With automatic checks off, OpenBook contacts the update server only when you check for updates or install one.',
     securityOnly: 'Security updates only',
     securityOnlyHint:
       'Automatic checks download only updates that fix a security issue. Checking manually still shows every update.',
@@ -2863,12 +2865,12 @@ export const en = {
     checking: 'Checking…',
     upToDate: 'Up to date',
     checkedWhen: 'checked {when}',
-    updateAvailable: 'Update available: v{version}',
-    securityUpdateAvailable: 'Security update available: v{version}',
-    checkError: 'Couldn’t check for updates. Try again.',
+    updateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Update available: v{version}' : 'Update available: {version}',
+    securityUpdateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Security update available: v{version}' : 'Security update available: {version}',
+    checkError: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn’t check for updates. Try again.' : 'Couldn’t check for updates.',
     // One-click install action in Settings (offered when a check finds an
     // update): the idle label, then the two in-progress phases, then the error.
-    installAction: 'Install & restart',
+    installAction: __OB_SAFE_EXPORT_VIEWER__ ? 'Install & restart' : 'Update to OpenBook {version}',
     downloading: 'Downloading…',
     installing: 'Installing…',
     installError: 'Couldn’t install the update. Try again.',
@@ -2887,10 +2889,17 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeReplaced' | 'upgradeUnavailable' | 'upgradeError' | 'settingsSaveError' | 'inMainWindow', string> : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeReplaced' | 'upgradeUnavailable' | 'upgradeError' | 'settingsSaveError' | 'inMainWindow' | 'upgradeAvailable' | 'updateHint' | 'offerChanged' | 'newestOfMajor' | 'whatsNew' | 'whatsNewIn' | 'show', string> : {
       upgradeAction: 'Upgrade to OpenBook {major}',
       upgradeNewer: 'It’s newer than OpenBook {major}, the version you chose. Upgrade to it instead?',
-      upgradeHint: 'Upgrading restarts the app. It’s a good idea to back up first.',
+      upgradeHint: 'A new major version. The app restarts to upgrade, so it’s a good idea to back up first.',
+      upgradeAvailable: 'Upgrade available: {version}',
+      updateHint: 'You stay on OpenBook {major}. The app restarts to update.',
+      offerChanged: 'OpenBook {version} is the update you can install now.',
+      newestOfMajor: 'You have the latest OpenBook {major}',
+      whatsNew: 'What’s new',
+      whatsNewIn: 'What’s new in OpenBook {version}',
+      show: 'Show',
       upgradeReady: 'OpenBook {major} is ready',
       upgradeRestart: 'Restart to finish the upgrade.',
       upgradeUnchecked: 'Couldn’t check that this upgrade is still offered. Check your connection, then restart.',

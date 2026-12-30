@@ -6,7 +6,6 @@ import {SettingsScreen, SettingsSection, SettingsToggle} from '@/components/sett
 import {clearCommentDrafts} from '@/lib/commentDrafts';
 import {useReloadAfterSaving} from '@/lib/leaveBrowserPage';
 import {SETTINGS_SECTION_GENERAL_BEHAVIOR} from '@/lib/settingsIndex';
-import {UpdatesSection} from '@/components/settings/UpdatesSection';
 import type {Locale} from '@/i18n';
 
 // localStorage keys that hold appearance / language / layout / behavior — but
@@ -79,9 +78,6 @@ export default function GeneralSettings() {
           onCheckedChange={(spellcheck) => update({general: {spellcheck}})}
         />
       </SettingsSection>
-
-      {/* Desktop only — renders nothing when the platform can't self-update. */}
-      <UpdatesSection />
 
       <SettingsSection title={t('general.dangerZone')} description={t('general.dangerZoneHint')} className="gap-3">
         <div className="flex items-center justify-between gap-6 rounded-md border border-destructive/40 px-3.5 py-3">

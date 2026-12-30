@@ -7,10 +7,12 @@ import {I18nProvider} from '../../providers/I18nProvider';
 import {UPDATE_PREFERENCE_KEYS} from '../../lib/updatePreferences';
 import {LATEST_MAJOR_SEEN_KEY, MAJOR_ANNOUNCED_KEY} from '../../lib/updateScheduler';
 import {resetUpdateRunnerForTests} from '../../lib/updateRunner';
-import {resetMajorUpgradeForTests} from '../../lib/majorUpgrade';
+import {resetMajorUpgradeForTests, startMajorUpgrade} from '../../lib/majorUpgrade';
+import {HudContext} from '../../providers/HudProvider';
+import {HudDefault, type HudProps} from '../../lib/hud';
 import {setPageSaveStatus} from '../../lib/pageSaveStatus';
 import UpdateScheduler from '../UpdateScheduler';
-import {UpdatesSection} from '../settings/UpdatesSection';
+import UpdatesSettings from '../settings/UpdatesSettings';
 import {showToast} from '../ui/toast';
 
 // The scheduler's observable output is toasts; mock the singleton so tests
@@ -139,6 +141,21 @@ describe('UpdateScheduler host', () => {
     expect(platform.relaunched).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the notice of an update that only its Restart installs, also after they stay', async () => {
+    const platform = {...makePlatform(PLAIN_UPDATE), installsOnRelaunch: true};
+    mount(platform);
+    await flush();
+    expect(platform.relaunched).not.toHaveBeenCalled();
+    platform.relaunched.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disk full'));
+    for (const message of ['Update ready', 'Update ready', 'Couldn’t install the update. Try again.']) {
+      const notice = showToastMock.mock.lastCall![0];
+      expect(notice).toMatchObject({message, actionLabel: 'Restart to update', durationMs: Infinity});
+      act(() => notice.onAction!());
+      await flush();
+    }
+    expect(platform.relaunched).toHaveBeenCalledTimes(3);
+  });
+
   it('an active advisory opens the warning instead of racing an automatic install', async () => {
     const platform = makePlatform(ADVISORY_UPDATE);
     mount(platform);
@@ -189,9 +206,51 @@ describe('UpdateScheduler host', () => {
     expect(platform.check).not.toHaveBeenCalled();
   });
 
+  describe('a check from the open tab', () => {
+    it('installs nothing and does not put off a security fix that is due soon', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5); // due after exactly a week
+      const last = String(Date.now() - 6.5 * 24 * 60 * 60 * 1000);
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.cadence, 'weekly');
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.lastCheckAt, last);
+      const platform = makePlatform(SECURITY_UPDATE);
+      const quit = vi.fn();
+      platform.install.mockImplementation(() => { quit(); return new Promise(() => {}); });
+      try {
+        mount(platform, <><UpdateScheduler /><UpdatesSettings /></>);
+        await flush();
+        expect(platform.check).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByTestId('check-for-updates'));
+        await flush();
+        expect(platform.check).toHaveBeenCalledTimes(2);
+        await act(async () => { await vi.advanceTimersByTimeAsync(11.5 * 60 * 60 * 1000); });
+        expect(quit).not.toHaveBeenCalled();
+        expect(localStorage.getItem(UPDATE_PREFERENCE_KEYS.lastCheckAt)).toBe(last);
+        await act(async () => { await vi.advanceTimersByTimeAsync(60 * 60 * 1000); });
+        expect(quit).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it('is not repeated each time the tab opens after a failure', async () => {
+      localStorage.setItem(UPDATE_PREFERENCE_KEYS.lastCheckAt, String(Date.now()));
+      const platform = makePlatform({status: 'error', error: 'offline'});
+      for (let i = 0; i < 3; i++) {
+        mount(platform, <UpdatesSettings />);
+        await flush();
+        expect(screen.getByTestId('update-check-result').textContent).toContain('Couldn’t check');
+        cleanup();
+      }
+      expect(platform.check).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a new major is announced once — and never again on later checks', async () => {
     const platform = makePlatform(NEW_MAJOR);
-    mount(platform);
+    const hud = structuredClone(HudDefault);
+    const setHud = (next: HudProps | ((draft: HudProps) => HudProps)) => { if (typeof next === 'function') next(hud); };
+    mount(platform, <HudContext.Provider value={{hud, setHud}}><UpdateScheduler /></HudContext.Provider>);
     await flush();
     expect(platform.install).not.toHaveBeenCalled(); // majors never auto-install
     expect(showToastMock).toHaveBeenCalledTimes(1);
@@ -202,8 +261,12 @@ describe('UpdateScheduler host', () => {
     expect(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)).toBe('2.3.0');
 
     const toast = showToastMock.mock.calls[0][0];
-    expect(toast.actionLabel).toBe('Upgrade to OpenBook 2');
+    // The notice opens the tab, which has the exact versions and starts the upgrade.
+    expect(toast.actionLabel).toBe('Show');
     act(() => toast.onAction!());
+    expect(hud.settings).toMatchObject({open: true, tab: 'updates'});
+    expect(platform.install).not.toHaveBeenCalled();
+    act(() => void startMajorUpgrade(platform, 2, async () => true));
     await flush();
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     // The download may end while someone is working, so it asks and stays up.
@@ -231,10 +294,10 @@ describe('UpdateScheduler host', () => {
     localStorage.setItem(LATEST_MAJOR_SEEN_KEY, '2.3.0');
     const platform = makePlatform(NEW_MAJOR);
     platform.install.mockResolvedValue(false);
-    mount(platform, <UpdatesSection />);
+    mount(platform, <UpdatesSettings />);
     await flush();
     expect(platform.install).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Upgrade to OpenBook 2.3.0'}));
     await flush();
     expect(platform.install).toHaveBeenCalledWith(expect.objectContaining({major: 2}));
     expect(platform.relaunched).not.toHaveBeenCalled();
@@ -256,9 +319,9 @@ describe('UpdateScheduler host', () => {
     };
     setPageSaveStatus('editing', 'save failed');
     try {
-      const view = mount(platform, <UpdatesSection />);
+      const view = mount(platform, <UpdatesSettings />);
       await flush();
-      await press('Upgrade to OpenBook 2');
+      await press('Upgrade to OpenBook 2.3.0');
       expect(screen.getByText('Restart to finish the upgrade.')).toBeTruthy();
       await press('Restart');
       expect(screen.getByRole('dialog', {name: 'Restart now?'})).toBeTruthy();
@@ -266,7 +329,7 @@ describe('UpdateScheduler host', () => {
       expect(installed).not.toHaveBeenCalled();
       // Still there after Settings closes and opens again.
       view.unmount();
-      mount(platform, <UpdatesSection />);
+      mount(platform, <UpdatesSettings />);
       await flush();
       setPageSaveStatus('editing', null);
       await press('Restart');
@@ -292,7 +355,7 @@ describe('UpdateScheduler host', () => {
     mount(platform);
     await flush();
     if (offer === NEW_MAJOR) {
-      act(() => showToastMock.mock.lastCall![0].onAction!());
+      act(() => void startMajorUpgrade(platform, 2, async () => true));
       await flush();
     }
     const retry = showToastMock.mock.lastCall![0];

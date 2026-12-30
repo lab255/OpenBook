@@ -106,5 +106,3 @@ export const SIDEBAR_TREE = 'max-md:h-auto!';
  *  offers the same action. */
 export const FAVORITE_REMOVE = 'pointer-coarse:hidden';
 
-/** Settings: on a phone the upgrade button has a row of its own, whatever its label. */
-export const UPGRADE_ROW = 'flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4';

@@ -244,6 +244,8 @@ describe('latest-major-seen persistence (durable Settings surface)', () => {
     setLatestMajorSeen('2.3.0');
     expect(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)).toBe('2.3.0');
     expect(getLatestMajorSeen()).toBe('2.3.0');
+    localStorage.setItem('updates.latestMajorSeen', '2.3.0/../../evil');
+    expect(getLatestMajorSeen()).toBeNull();
   });
 
   it('clears on null (a successful check that reports no newer major)', () => {

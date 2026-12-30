@@ -6,7 +6,12 @@
  *  chips carry the truth for these). Exports carry this list too, but no settings,
  *  so new tabs stay out of theirs. */
 export const SETTINGS_SECTIONS = [
-  {id: 'preferences', tabs: ['general', 'appearance', 'customisation']},
+  {
+    id: 'preferences',
+    tabs: __OB_SAFE_EXPORT_VIEWER__
+      ? ['general', 'appearance', 'customisation'] as const
+      : ['general', 'appearance', 'customisation', 'updates'] as const,
+  },
   {id: 'account', tabs: ['profile', 'signin']},
   {
     id: 'library',

@@ -38,3 +38,7 @@ export const SETTINGS_TAB_ON = 'bg-sidebar-selection-wash text-sheet-1-foregroun
 // On narrow screens the controls sit in the rail. Otherwise start the scroll
 // viewport below them (12px inset + 28/36px button + 8px clearance).
 export const SETTINGS_PANEL_INSET = 'max-sm:pt-6 sm:mt-12 sm:pointer-coarse:mt-14';
+
+/** One version with its button. On a phone the button has a line of its own, whatever its label. */
+export const UPDATE_ROW = 'flex flex-col items-start gap-3 rounded-md border border-border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6';
+export const WHATS_NEW = 'mt-0.5 w-fit rounded-[4px] text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-hidden focus-visible:shadow-[var(--ring-control)]';
