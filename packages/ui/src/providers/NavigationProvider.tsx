@@ -242,6 +242,25 @@ export interface HistoryEntryState {
   obIndex: number;
 }
 
+/** The row the split pane shows if it was opened from its database. A reload finds it here,
+ *  in this tab only and not in the address: whoever opens the link asked for a split view. */
+const SPLIT_ROW_KEY = 'openbook.splitRow';
+const rememberSplitRow = (id: string | null): void => {
+  try {
+    if (id) sessionStorage.setItem(SPLIT_ROW_KEY, id);
+    else sessionStorage.removeItem(SPLIT_ROW_KEY);
+  } catch {
+    // ignore storage failures
+  }
+};
+const isSplitRow = (id: string): boolean => {
+  try {
+    return sessionStorage.getItem(SPLIT_ROW_KEY) === id;
+  } catch {
+    return false;
+  }
+};
+
 const writeUrl = (
   primary: string,
   split: string | null,
@@ -423,6 +442,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       paneTarget,
       webHistory ? {push, index} : undefined,
     );
+    rememberSplitRow(!ephemeral && W.activeTab(win).splitRow ? split : null);
     if (webHistory) browserIndexRef.current = index;
   }, [win, asVisitor, viewParam, paneTargetTick, webHistory, isCovered]);
 
@@ -819,17 +839,13 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       // in the sidebar and reachable by an explicit click.
       const crashed = readCrashedPages();
       let missing = false;
-      const rows = new Set<string>();
       const resolve = async (id: string | null): Promise<string | null> => {
         if (!id) return null;
         // Pseudo-pages: Home, Trash, dataflow, and the page-targeting side panes
         // (customise/review) that now round-trip through the URL.
         if (id === HOME_PAGE_ID || id === TRASH_PAGE_ID || id === FLOW_PANE_ID || paneHasTarget(id)) return id;
         if (crashed.has(id)) return null;
-        if (known.has(id)) return id;
-        const found = await client.getPage(id);
-        if (found?.databaseId) rows.add(id);
-        if (found) return id;
+        if (known.has(id) || (await client.getPage(id)) !== null) return id;
         missing = true;
         return null;
       };
@@ -842,7 +858,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const secondary = await resolve(split && split !== primary ? split : null);
       const target = paneHasTarget(secondary) ? (await resolve(paneTarget)) ?? primary : null;
       const place = primary === HOME_PAGE_ID || primary === TRASH_PAGE_ID;
-      return {list, primary, secondary, row: !!secondary && rows.has(secondary), target, found: wanted !== null && !missing && (!place || list.length > 0)};
+      return {list, primary, secondary, row: !!secondary && isSplitRow(secondary), target, found: wanted !== null && !missing && (!place || list.length > 0)};
     };
     initRef.current = (async () => {
       const until = Date.now() + SIGN_IN_WAIT_MS;

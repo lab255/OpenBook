@@ -142,9 +142,22 @@ test('a row opens over a page with little room, and closing it returns to the ta
 
   // So does the button that names the page.
   await page.keyboard.press('Enter');
+  await expect(pane).toBeVisible();
+  const beside = page.url();
   await pane.getByRole('button', {name: /^Back to /}).click();
   await expect(pane).toHaveCount(0);
   await expect(open).toBeFocused();
+
+  // Whoever opens the link asked for a split view, and keeps it after a reload.
+  expect(beside).toContain('split=');
+  await page.evaluate(() => sessionStorage.clear()); // as in another tab
+  await page.goto('about:blank');
+  await page.goto(beside);
+  await expect(pane).toBeVisible();
+  await expect(pane).not.toHaveAttribute('data-covers');
+  await page.reload();
+  await expect(pane).toBeVisible();
+  await expect(pane).not.toHaveAttribute('data-covers');
 });
 
 test('page header controls collapse by pane width without wrapping or overlap', {tag: ['@editor']}, async ({page, request}) => {
