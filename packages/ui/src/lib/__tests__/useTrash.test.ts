@@ -56,6 +56,18 @@ test('a reader’s long trash is asked about a few pages at a time, and not agai
   mocks.listTrash.mockResolvedValue([]);
 });
 
+test('a slower look from before doesn’t bring back a page that is gone', async () => {
+  let answer!: (pages: object[]) => void;
+  mocks.listTrash.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValueOnce([{id: 'b', name: 'B'}]);
+  const {result} = renderHook(() => useTrash());
+  let slow!: Promise<void>;
+  act(() => { slow = result.current.refresh(); });
+  await act(async () => {await result.current.refresh();});
+  await act(async () => { answer([{id: 'a', name: 'A'}, {id: 'b', name: 'B'}]); await slow; });
+  expect(result.current.items.map(({id}) => id)).toEqual(['b']);
+  expect(result.current.loading).toBe(false);
+});
+
 test('nothing is asked until it is known who is here', async () => {
   mocks.rights = {change: false, settled: false};
   mocks.listTrash.mockClear();

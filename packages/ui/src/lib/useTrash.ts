@@ -56,6 +56,7 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   const {t} = useTranslation();
   const {change, settled} = useLibraryRights();
   const theirs = useRef(new Map<string, boolean>());
+  const latest = useRef(0);
   const [items, setItems] = useState<PageMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -70,14 +71,17 @@ export function useTrash(onRestored?: (pageId: string) => void): TrashController
   }, [t]);
 
   const list = useCallback(async () => {
+    // A slower look from before must not bring back what is gone since.
+    const look = ++latest.current;
     setLoading(true);
     // Who is here decides what to ask. This is called again once that is known.
     if (!settled) return;
     try {
       const all = await client.listTrash();
-      setItems(change || !client.getMyPageAccess ? all : await whatIsTheirs(client, all, theirs.current));
+      const mine = change || !client.getMyPageAccess ? all : await whatIsTheirs(client, all, theirs.current);
+      if (look === latest.current) setItems(mine);
     } finally {
-      setLoading(false);
+      if (look === latest.current) setLoading(false);
     }
   }, [client, change, settled]);
   const refresh = useCallback(() => {

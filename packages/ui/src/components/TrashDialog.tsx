@@ -73,7 +73,8 @@ export default function TrashDialog() {
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{t('nav.trash')}</DialogTitle>
-          <DialogDescription>{t('trash.description')}</DialogDescription>
+          {/* An empty list says it by itself to whoever can't change the library. */}
+          <DialogDescription className={!emptyTrash && items.length === 0 ? 'sr-only' : undefined}>{t('trash.description')}</DialogDescription>
         </DialogHeader>
 
         <ScrollArea className="max-h-[50vh]">

@@ -18,6 +18,7 @@ import {PageHeaderControls} from '../PageHeaderControls';
 import {ReviewPaneBody} from '../review/ReviewPaneBody';
 import SettingsPanel from '../SettingsPanel';
 import SideNav from '../SideNav';
+import TrashDialog from '../TrashDialog';
 import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '../ui/context-menu';
 import {TooltipProvider} from '../ui/tooltip';
 import {useAppCommands} from '../useAppCommands';
@@ -285,6 +286,19 @@ it('shows a reader their own part of AI among their preferences', async () => {
     ]
   `);
   expect(await look('admin')).toMatch(/^Library: /);
+});
+
+it('says one thing about an empty trash to whoever can’t change the library', async () => {
+  const lines = async (who: Person) => {
+    await show(who, <TrashDialog />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Trash'})); });
+    const line = screen.getByText(/^Deleted pages stay here/);
+    const said = [line.classList.contains('sr-only'), !!screen.queryByText('Pages you move to the trash appear here.')];
+    cleanup(); setIdentityToken(null); personLeft();
+    return said;
+  };
+  expect(await lines('reader')).toEqual([true, true]);
+  expect(await lines('admin')).toEqual([false, false]);
 });
 
 describe('a shortcut for what somebody can’t do', () => {
