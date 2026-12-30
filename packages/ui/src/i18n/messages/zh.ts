@@ -2881,6 +2881,7 @@ export const zh: PartialMessages = {
       title: __OB_SAFE_EXPORT_VIEWER__ ? '同步并发布' : '同步与共享',
       body: __OB_SAFE_EXPORT_VIEWER__ ? '免费注册即可让你的偏好设置和资料库在多设备间保持同步——随后即可将你的作品发布到网络上。本地优先仍是默认。' : '登录后，可在其他设备上使用你的设置和资料库列表，也可以共享。没有账户也能使用 OpenBook。',
       cta: __OB_SAFE_EXPORT_VIEWER__ ? '免费开始' : '登录',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {line: '登录以同步和共享'}),
       dismiss: '关闭',
     },
   },

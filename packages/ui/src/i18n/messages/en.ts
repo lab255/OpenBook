@@ -3091,6 +3091,7 @@ export const en = {
       title: __OB_SAFE_EXPORT_VIEWER__ ? 'Sync and publish' : 'Sync and share',
       body: __OB_SAFE_EXPORT_VIEWER__ ? 'Sign up free to sync your preferences and libraries across devices, then publish your work to the web. Local-first stays the default.' : 'Sign in to have your settings and library list on other devices, and to share. OpenBook also works without an account.',
       cta: __OB_SAFE_EXPORT_VIEWER__ ? 'Get started free' : 'Sign in',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {line: string} : {line: 'Sign in to sync and share'}),
       dismiss: 'Dismiss',
     },
   },

@@ -2885,6 +2885,7 @@ export const de: PartialMessages = {
       title: __OB_SAFE_EXPORT_VIEWER__ ? 'Synchronisieren und veröffentlichen' : 'Synchronisieren und teilen',
       body: __OB_SAFE_EXPORT_VIEWER__ ? 'Registriere dich kostenlos, damit deine Einstellungen und Bibliotheken geräteübergreifend synchron bleiben – danach kannst du deine Arbeit im Web veröffentlichen. Local-First bleibt Standard.' : 'Melde dich an, um Einstellungen und Bibliotheksliste auf anderen Geräten zu haben und um zu teilen. OpenBook funktioniert auch ohne Konto.',
       cta: __OB_SAFE_EXPORT_VIEWER__ ? 'Kostenlos starten' : 'Anmelden',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {line: 'Anmelden und teilen'}),
       dismiss: 'Schließen',
     },
   },

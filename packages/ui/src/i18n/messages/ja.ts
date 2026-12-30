@@ -2884,6 +2884,7 @@ export const ja: PartialMessages = {
       title: __OB_SAFE_EXPORT_VIEWER__ ? '同期して公開' : '同期と共有',
       body: __OB_SAFE_EXPORT_VIEWER__ ? '無料で登録すると、設定とライブラリを端末間で同期できます。そのうえで、作品をウェブに公開できます。ローカルファーストが既定のままです。' : 'サインインすると、設定とライブラリ一覧をほかのデバイスでも使え、共有もできます。アカウントなしでも使えます。',
       cta: __OB_SAFE_EXPORT_VIEWER__ ? '無料で始める' : 'サインイン',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} : {line: 'サインインして同期と共有'}),
       dismiss: '閉じる',
     },
   },

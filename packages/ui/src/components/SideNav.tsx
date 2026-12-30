@@ -1,3 +1,4 @@
+import {useRef} from 'react';
 import {Drawer} from '@/components';
 import HomeButton from '@/components/HomeButton';
 import {useHud, useNavigation, usePlatformCapabilities} from '@/providers';
@@ -26,6 +27,7 @@ export default function SideNav() {
   const {servedSameOrigin} = usePlatformCapabilities();
   const fixed = useNothingToChange();
   const drawer = useMediaQuery(NARROW);
+  const pagesRef = useRef<HTMLDivElement>(null);
   return (
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
       <div className="flex h-full flex-col">
@@ -53,11 +55,11 @@ export default function SideNav() {
             <FavoritesNav />
             {!drawer && <SuggestedNav />}
           </div>
-          <div className={cn('mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40', SIDEBAR_PAGES)}>
+          <div ref={pagesRef} className={cn('mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40', SIDEBAR_PAGES)}>
             <LibraryNavigationTree />
           </div>
           {drawer && <SuggestedNav />}
-          <OnboardingNudge />
+          <OnboardingNudge list={drawer ? undefined : pagesRef} />
         </div>
         {!servedSameOrigin && (
           <div className="flex items-center border-t border-border/60 px-1 py-1.5" onContextMenu={suppressContextMenu}>
