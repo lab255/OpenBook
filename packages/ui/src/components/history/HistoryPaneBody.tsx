@@ -16,6 +16,9 @@ import {
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {showToast} from '@/components/ui/toast';
 import {saveStoredPageUpdate} from '@/lib/storedPageUpdate';
+import {VisitorMark} from '@/components/MarkedName';
+import {bareName, type Someone} from '@/lib/authors';
+import {isBlank} from '@/lib/shownName';
 import {cn} from '@/lib/utils';
 import {openVersion, readOlderText, versionHidesOlderText} from '@/blockeditor/olderText';
 import {PresentBlocks} from '@/blockeditor/PresentBlocks';
@@ -111,12 +114,14 @@ function VersionPreview({pageId, versionId}: {pageId: string; versionId: string 
   );
 }
 
-/** The verified author of a version, or a fallback for server checkpoints. */
-function authorLabel(v: PageVersionMeta, serverAuthor: string, unknown: string): string {
-  if (v.authorName && v.authorName.trim()) return v.authorName.trim();
+/** Who a version is from. */
+const authorOf = (v: PageVersionMeta): Someone => ({name: v.authorName ?? '', visitor: v.visitor});
+
+/** The author of a version without the mark of a visitor, or a fallback for server checkpoints. */
+function authorLabel(v: PageVersionMeta, t: ReturnType<typeof useTranslation>['t']): string {
+  if (v.visitor !== undefined || !isBlank(v.authorName ?? '')) return bareName(t, authorOf(v));
   // All three author fields null → a server-merged checkpoint (no saving principal).
-  if (!v.authorSubject && !v.authorIssuer) return serverAuthor;
-  return unknown;
+  return v.authorSubject || v.authorIssuer ? t('history.unknownAuthor') : t('history.serverAuthor');
 }
 
 /** One row in the list: the synthetic live "Current" entry, or a captured version. */
@@ -238,7 +243,7 @@ export function HistoryPaneBody() {
           id: v.id,
           version: v,
           when: timeAgo(v.createdAt, locale, t('home.justNow')),
-          who: authorLabel(v, t('history.serverAuthor'), t('history.unknownAuthor')),
+          who: authorLabel(v, t),
         }),
       ),
     ];
@@ -340,8 +345,9 @@ export function HistoryPaneBody() {
                       </span>
                     )}
                   </span>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {isCurrent ? t('history.currentHint') : item.who}
+                  <span className="flex max-w-full gap-1 text-[11px] text-muted-foreground">
+                    <span className="truncate">{isCurrent ? t('history.currentHint') : item.who}</span>
+                    {!isCurrent && <VisitorMark who={authorOf(item.version)} />}
                   </span>
                 </div>
               );
@@ -381,12 +387,13 @@ export function HistoryPaneBody() {
                   {/* Sticky context header: what you're previewing, kept in view as
                       the list/preview scroll (nit #2). */}
                   <div className="sticky top-0 z-10 border-b border-border bg-background/95 px-4 py-2 backdrop-blur">
-                    <p className="truncate text-[11px] font-medium text-muted-foreground">
-                      {selectedItem.kind === 'current'
+                    <p className="flex gap-1 text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate">{selectedItem.kind === 'current'
                         ? t('history.currentVersion')
                         : comparing
                           ? t('history.comparing', {when: selectedItem.when})
-                          : t('history.previewing', {when: selectedItem.when, who: selectedItem.who})}
+                          : t('history.previewing', {when: selectedItem.when, who: selectedItem.who})}</span>
+                      {selectedItem.kind === 'version' && !comparing && <VisitorMark who={authorOf(selectedItem.version)} />}
                     </p>
                   </div>
                   <div className="p-4">

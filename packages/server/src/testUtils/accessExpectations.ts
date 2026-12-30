@@ -27,7 +27,11 @@ const page = (who: PrincipalClass, {write}: {write: boolean}): Outcome => !reade
 // Independent declaration: this table is not generated from observed responses.
 export const gates: Record<string, (who: PrincipalClass, route: Route) => Outcome> = {
   'page-read': (who) => page(who, {write: false}),
-  'page-write': (who) => page(who, {write: true}),
+  // A suggestion or comment that somebody can't see is answered like one that isn't there.
+  'page-write': (who, route) => {
+    const review = /^\/api\/(suggestion|comment)s\//.exec(route.path);
+    return review && !readers.includes(who) ? denied(404, `${review[1]} not found`) : page(who, {write: true});
+  },
   'database-read': (who) => page(who, {write: false}),
   'database-write': (who) => page(who, {write: true}),
   ledger: (who, route) => page(who, {write: route.method !== 'GET'}),

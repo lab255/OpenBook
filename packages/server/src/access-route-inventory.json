@@ -434,7 +434,7 @@
     "agentEditCases": [
       {
         "decision": "exempt",
-        "reason": "Uploading an asset for a suggest page stages a resource without editing existing content.",
+        "reason": "Under Suggest the file waits with its suggestion: the page's public can't open it until the page has it. It changes nothing on the page.",
         "fixture": "default"
       }
     ]

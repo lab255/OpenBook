@@ -18,7 +18,7 @@ It speaks stdio and talks to a running OpenBook server over the same `@book.dev/
 | `set_page_properties` | Set validated writable page metadata properties. |
 | `create_artifact_page` | BUILD an interactive page from kit blocks — named inputs (steppers, sliders, radios, checklists, toggles) feeding live charts, status lights, and formulas. The MCP-native way to make the calculators/dashboards an AI would otherwise hand-code. |
 | `save_web_page` | Save an article from its web address as a page, or as a row of a database (`databasePageId`). Its main text becomes native blocks, with author, site, dates and address on top. See [Saving web pages](#saving-web-pages). |
-| `upload_asset` | Upload a raster image (or inert binary for `htmlArtifact`) and return its `assetId`. Requires direct-write policy; bytes never enter suggestions. |
+| `upload_asset` | Upload a raster image (or inert binary for `htmlArtifact`) and return its `assetId`. Works in every mode. In Suggest the file waits until a suggestion that shows it is accepted, and the result says so (`held`). An older server can't keep a file for review, so there the tool needs **Direct**. |
 | `append_to_page` | Append plain paragraphs to an existing page. |
 | `inspect_page_structure` | Show a page's block TREE — ids, types, short text, props — including nested blocks. Read this before editing blocks. |
 | `list_block_types` | Return every block type with a one-line description and strict JSON prop schema. |
@@ -110,12 +110,11 @@ Shared input/frame props are `name`, `label`, and `description` strings plus `co
 For media, follow [Images via MCP](#images-via-mcp) and upload the asset before appending `image` or `htmlArtifact`. For formatted content, see [Rich text input](#rich-text-input). For precise structure changes, inspect first, then use `insert_blocks` or `move_block`; tables must use the `table_*` tools.
 ### Images via MCP
 
-1. On suggest-mode installs, call `request_edit_access` first; uploads apply immediately and cannot be queued as suggestions.
-2. Call `upload_asset` with `pageId`, an image `mime`, and `base64` bytes.
-3. Copy the returned `assetId`; the payload itself is never echoed.
-4. Call `append_blocks` with `{"type":"image","props":{"assetId":"…","alt":"…","width":"60%"}}`.
-5. Later use `update_block_props` to change `alt` or `width`.
-6. For sandboxed HTML, upload as `application/octet-stream` and append `htmlArtifact` with `{assetId,title,height}`.
+1. Call `upload_asset` with `pageId`, an image `mime`, and `base64` bytes.
+2. Copy the returned `assetId`; the payload itself is never echoed.
+3. Call `append_blocks` with `{"type":"image","props":{"assetId":"…","alt":"…","width":"60%"}}`. In Suggest this files a suggestion, and the file waits with it: until it is accepted, only people who see the page's suggestions can open the file.
+4. Later use `update_block_props` to change `alt` or `width`.
+5. For sandboxed HTML, upload as `application/octet-stream` and append `htmlArtifact` with `{assetId,title,height}`.
 
 Table coordinates are **render order** (the sorted order you see), not positions in
 the stored array — a reordered table's arrays are not in display order. Tables built

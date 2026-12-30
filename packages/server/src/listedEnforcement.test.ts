@@ -283,6 +283,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
       actor: Principal,
       jws: string | undefined,
       privileged: boolean,
+      ownAccess = privileged,
     ): Promise<void> => {
       const headers = {'X-OpenBook-Client': '1', ...(jws ? {[IDENTITY_HEADER]: jws} : {})};
       const getJson = async <T>(path: string): Promise<T> => {
@@ -343,7 +344,8 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
       expectPresence(searchIds, hidden.id, privileged, `${label}: search hidden`);
 
       const trash = await getJson<Array<{id: string}>>('/api/trash');
-      expect(ids(trash), `${label}: trash visible`).toContain(visibleTrash.id);
+      // A page in the trash is no longer open to those who could read it only while it was public.
+      expectPresence(ids(trash), visibleTrash.id, ownAccess, `${label}: trash visible`);
       expectPresence(ids(trash), hiddenTrash.id, privileged, `${label}: trash hidden`);
 
       const rows = await getJson<Array<{id: string}>>(`/api/databases/${database.id}/rows`);
@@ -381,6 +383,7 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
       guestPrincipal(),
       undefined,
       false,
+      true, // nobody has claimed the library, and this guest may write
     );
 
     await store.updateInstanceConfig({
@@ -399,14 +402,14 @@ describe('listed:false enumeration enforcement (UP-2)', () => {
     const cases = [
       {label: 'owner', actor: principal('owner'), jws: await idFor('owner'), privileged: true},
       {label: 'admin', actor: principal('admin'), jws: await idFor('admin'), privileged: true},
-      {label: 'member', actor: principal('member'), jws: await idFor('member'), privileged: false},
+      {label: 'member', actor: principal('member'), jws: await idFor('member'), privileged: false, ownAccess: true},
       {label: 'authenticated', actor: principal('stranger'), jws: await idFor('stranger'), privileged: false},
       {label: 'anonymous guest', actor: guestPrincipal(), jws: undefined, privileged: false},
       {label: 'ACL reader', actor: principal('acl-reader'), jws: await idFor('acl-reader'), privileged: false},
       {label: 'ACL writer', actor: principal('acl-writer'), jws: await idFor('acl-writer'), privileged: false},
     ];
     for (const entry of cases) {
-      await assertSurfaces(entry.label, shared, entry.actor, entry.jws, entry.privileged);
+      await assertSurfaces(entry.label, shared, entry.actor, entry.jws, entry.privileged, 'ownAccess' in entry || entry.privileged);
     }
     expect(nonPrivilegedContentCases).toBe(6);
   });

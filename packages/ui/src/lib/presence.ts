@@ -51,8 +51,11 @@ export interface PeerPresence {
   clientId: number;
   /** Stable identity seed (the server-stamped principal subject). */
   id: string;
-  /** Display name (server-stamped for network peers, so trustworthy). */
+  /** Display name as the server sends it, which is theirs only if they are signed in. Show it
+   *  with `lib/authors`, which also marks a visitor. */
   name: string;
+  /** What a visitor calls themselves: see `VisitorMark` in the sdk. */
+  visitor?: string;
   /** Presence colour (hex from {@link IDENTITY_COLORS}). */
   color: string;
   /** The peer's live selection, or null when they have no caret here. */
@@ -88,6 +91,7 @@ export function presencePeers(
       clientId,
       id: user.id,
       name: (user.name || '').trim() || 'Someone',
+      ...(typeof user.visitor === 'string' ? {visitor: user.visitor} : {}),
       color: user.color || IDENTITY_COLORS[0],
       selection: state.selection ?? null,
     });

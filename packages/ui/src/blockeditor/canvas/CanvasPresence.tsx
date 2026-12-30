@@ -6,6 +6,7 @@ import {bounds, screen, type Camera, type Point} from './geometry';
 import type {SceneShape} from './schema';
 import {canvasFacet, canvasProducer, readCanvasFacet, type CanvasFacet} from './presence';
 import {t as translate} from '@/i18n';
+import {bareName, markAfter, markedName} from '@/lib/authors';
 
 export function useCanvasProducer(awareness: Awareness | undefined, blockId: string, tool: CanvasFacet['tool'], selected: Set<string>, region: RefObject<HTMLDivElement|null>) {
   const producer = useMemo(()=>awareness ? canvasProducer(awareness) : undefined,[awareness]);
@@ -37,11 +38,13 @@ function Peer({facet,user,shapes,camera,width,height,hover}:{hover:Point|null;fa
   const activity=JSON.stringify(facet);
   useEffect(()=>{setIdle(false);const timer=setTimeout(()=>setIdle(true),3000);return()=>clearTimeout(timer);},[activity]);
   const at=facet.cursor ? screen(facet.cursor,camera) : null,Icon=glyphs[facet.tool];
+  // Nobody else is on the canvas of an exported page.
+  const name=__OB_SAFE_EXPORT_VIEWER__?user.name:markedName(translate,user);
   return <>
     {shapes.filter(s=>facet.selectedShapeIds.includes(s.id)).map(s=>{const b=bounds(s),p=screen(b,camera);return <div key={s.id} className="ob-canvas-peer-selection" aria-hidden="true" style={{transform:`translate(${p.x}px,${p.y}px)`,width:b.w*camera.zoom,height:b.h*camera.zoom,outlineColor:user.color}}/>;})}
-    {at&&at.x>=0&&at.y>=0&&at.x<=width&&at.y<=height&&<div ref={element} role="img" className="ob-canvas-peer" data-idle={idle} data-hovered={hovered} aria-label={`${user.name}, ${facet.tool}${facet.selectionTruncated?', selection summarized':''}`} style={{transform:`translate(${at.x}px,${at.y}px)`,color:user.color}}>
+    {at&&at.x>=0&&at.y>=0&&at.x<=width&&at.y<=height&&<div ref={element} role="img" className="ob-canvas-peer" data-idle={idle} data-hovered={hovered} aria-label={`${name}, ${facet.tool}${facet.selectionTruncated?', selection summarized':''}`} style={{transform:`translate(${at.x}px,${at.y}px)`,color:user.color}}>
       <MousePointer2 size={18} strokeWidth={1} aria-hidden="true"/>
-      <span className="ob-canvas-peer-label"><Icon size={12} aria-hidden="true"/>{user.name}</span>
+      <span className="ob-canvas-peer-label"><Icon size={12} aria-hidden="true"/>{__OB_SAFE_EXPORT_VIEWER__?user.name:<><span className="max-w-40 truncate">{bareName(translate,user)}</span>{markAfter(translate,user)}</>}</span>
     </div>}
   </>;
 }

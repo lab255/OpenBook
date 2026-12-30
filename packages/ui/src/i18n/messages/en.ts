@@ -60,6 +60,18 @@ export const en = {
     },
   }),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {review: {
+    visitor: string;
+    visitorMark: string;
+    visitorNamed: string;
+    notMember: string;
+    askedBy: string;
+    askedByVisitor: string;
+    askedByOwner: string;
+    unnamed: string;
+    agent: string;
+    hidden: string;
+    hiddenBefore: string;
+    sent: string;
     noPage: string;
     open: string;
     empty: string;
@@ -131,6 +143,18 @@ export const en = {
     changedSince: string;
   }} : {
     review: {
+      visitor: 'Visitor',
+      visitorMark: 'visitor',
+      visitorNamed: '{name} (visitor)',
+      notMember: 'not a member',
+      askedBy: 'Assistant, asked by {name}',
+      askedByVisitor: 'Assistant, asked by a visitor',
+      askedByOwner: 'Assistant, asked by the owner',
+      unnamed: 'Someone',
+      agent: 'AI agent',
+      hidden: 'Comments and suggestions are shown only to members of this library and people this page is shared with.',
+      hiddenBefore: 'Only members of this library and people this page is shared with will see what you send. It won’t show here afterwards.',
+      sent: 'Sent to the people who can see comments on this page.',
       noPage: 'No page selected',
       open: 'Open a page to review its suggestions and comments.',
       empty: 'No suggestions or comments yet.',
@@ -403,6 +427,7 @@ export const en = {
     agentEditsDirect: 'Edit page directly',
     agentEditsInheritingSuggest: 'Following the library default — agents suggest edits for review.',
     agentEditsInheritingDirect: 'Following the library default — agents edit this page directly.',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {agentEditsFollowingDatabase: string} : {agentEditsFollowingDatabase: 'Following its database — agents suggest edits for review.'}),
     background: 'Background',
     backgroundHint: 'Tint the page canvas.',
     fontBody: 'Body font',
@@ -3415,6 +3440,7 @@ export const en = {
   provenance: {
     edited: 'Edited',
     editedBy: 'Edited by {name}',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {editedByVisitor: string} : {editedByVisitor: 'Edited by a visitor'}),
     justNow: 'just now',
     someone: 'someone',
     unverified: 'unverified identity',

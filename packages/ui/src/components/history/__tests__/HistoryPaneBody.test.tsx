@@ -65,6 +65,27 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it('names who a version is from, a visitor with a mark that is never cut', async () => {
+  const version = (id: string, over: object) => ({id, pageId: 'page-1', authorSubject: 's', authorIssuer: 'i', authorName: null, createdAt: '2026-08-11T00:00:00.000Z', ...over});
+  listVersions.mockResolvedValueOnce([
+    version('a', {authorName: 'Eliot (visitor)', visitor: 'Eliot'}), version('b', {authorName: 'Visitor', visitor: ''}),
+    version('c', {authorName: '\u202EavE'}), version('d', {authorName: '\u2800'}), version('e', {authorSubject: null, authorIssuer: null}),
+  ] as never);
+  const {container} = render(<HistoryPaneBody />);
+  await screen.findByText('Automatic checkpoint');
+  const plain = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '');
+  const rows = [...container.querySelectorAll('[role=option]')].slice(1).map((row) => {
+    const [name, mark] = row.lastElementChild!.children;
+    return [plain(name.textContent), mark?.textContent, name.className, mark?.className];
+  });
+  expect(rows).toEqual([
+    ['Eliot', '(visitor)', 'truncate', 'shrink-0'], ['Visitor', undefined, 'truncate', undefined], ['�avE', undefined, 'truncate', undefined],
+    ['Unnamed collaborator', undefined, 'truncate', undefined], ['Automatic checkpoint', undefined, 'truncate', undefined],
+  ]);
+  fireEvent.click(screen.getByText(/Eliot/));
+  expect(plain(container.querySelector('.sticky p')?.textContent)).toMatch(/^Previewing .* · Eliot\(visitor\)$/);
+});
+
 describe('HistoryPaneBody entry context menu', () => {
   it('renders version actions and reuses the confirmation-backed restore handler', async () => {
     render(<HistoryPaneBody />);

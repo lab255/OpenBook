@@ -15,8 +15,8 @@ import {IconButton} from '@/components/ui/icon-button';
 import {MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_SM} from '@/components/ui/menu-components';
 import {useNetworkViewOnly} from '@/lib/networkView';
 import {copyText} from '@/lib/pageActions';
-import {shownName} from '@/lib/shownName';
 import {useTranslation} from '@/providers';
+import {AuthorLabel} from './AuthorLabel';
 import {useCommentDraft} from './useCommentDraft';
 
 /**
@@ -33,6 +33,9 @@ export interface CommentThreadProps {
   authorName: string;
   onPost: (input: CommentInput) => Promise<void> | void;
   onDelete: (id: string) => Promise<void> | void;
+  /** Whether this reader may comment but not read the comments, their own included. `null`
+   *  while that isn't known: nothing is sent before. */
+  hidden?: boolean | null;
   /** Compact spacing when nested inside a suggestion card. */
   compact?: boolean;
 }
@@ -45,18 +48,21 @@ const fmtTime = (iso: string): string => {
   }
 };
 
-export function CommentThread({comments, newComment, authorName, onPost, onDelete, compact}: CommentThreadProps) {
+export function CommentThread({comments, newComment, authorName, onPost, onDelete, hidden = false, compact}: CommentThreadProps) {
   const {t} = useTranslation();
   const {runs: draft, seed, change} = useCommentDraft(newComment);
   const [posting, setPosting] = useState(false);
+  const [sent, setSent] = useState(false);
   const viewOnly = useNetworkViewOnly();
 
   const post = async (): Promise<void> => {
-    if (!runsHaveText(draft) || posting) return;
+    if (!runsHaveText(draft) || posting || hidden === null) return;
     setPosting(true);
+    setSent(false);
     try {
       await onPost({...newComment, authorName, body: draft});
       change([], true); // re-seed the composer so it clears
+      setSent(true);
     } finally {
       setPosting(false);
     }
@@ -71,8 +77,9 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
               <ContextMenuTrigger asChild onContextMenu={(event) => event.stopPropagation()}>
                 <li className="group rounded-md border border-border bg-muted px-2.5 py-2">
                   <div className="mb-1 flex items-center gap-2">
-                    <span className="min-w-0 break-words text-xs font-medium">{shownName(c.authorName)}</span>
-                    <span className="text-[11px] text-muted-foreground">{fmtTime(c.createdAt)}</span>
+                    <AuthorLabel author={c} kind={c.authorKind}>
+                      <span className="inline-block whitespace-nowrap text-[11px] text-muted-foreground">{fmtTime(c.createdAt)}</span>
+                    </AuthorLabel>
                     <span className="flex-1" />
                     {!viewOnly && <IconButton
                       size="sm"
@@ -105,6 +112,7 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
         </ul>
       )}
       {viewOnly && <p className="text-xs text-muted-foreground">{t('networkView.comment')}</p>}
+      {hidden && !viewOnly && <p className="text-xs text-muted-foreground">{t('review.hiddenBefore')}</p>}
       {/* What was written before the library turned view only stays, to be copied or sent later. */}
       {(!viewOnly || runsHaveText(draft)) && <div data-unsent={runsHaveText(draft) ? '' : undefined} className="flex flex-col gap-1.5" onContextMenu={(event) => event.stopPropagation()}>
         <RichTextEditor
@@ -114,10 +122,11 @@ export function CommentThread({comments, newComment, authorName, onPost, onDelet
           placeholder={t('review.add')}
           ariaLabel={t('review.body')}
         />
-        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || viewOnly} onClick={() => void post()}>
+        <Button size="sm" className="self-end" disabled={!runsHaveText(draft) || posting || viewOnly || hidden === null} onClick={() => void post()}>
           {t('review.comment')}
         </Button>
       </div>}
+      {hidden && <p role="status" className="text-xs text-muted-foreground">{sent && !runsHaveText(draft) ? t('review.sent') : ''}</p>}
     </div>
   );
 }

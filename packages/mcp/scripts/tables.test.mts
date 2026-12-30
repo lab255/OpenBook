@@ -341,7 +341,7 @@ async function main(): Promise<void> {
   const cellSug = suggestions.find((s) => (s.payload as {applyKind?: string}).applyKind === 'table_set_cell')!;
   check('a cell op carries the cell id and a before→after for the diff card',
     (cellSug.payload as {cellId?: string}).cellId === 'c11' && cellSug.before === '3' && cellSug.after === '99');
-  check('authorship is the MCP client', suggestions.every((s) => s.authorKind === 'ai' && s.authorName === 'MCP client'));
+  check('without a token, they are from a visitor, whatever the client says', suggestions.every((s) => s.authorKind === 'human' && s.authorName === 'Visitor'));
   // Nothing landed: the grid is untouched AND no op backfilled order keys (a
   // suggested op must not migrate the table either — it never writes the page).
   const untouched = snapshotTableView((await seed.getPage(rPage.id))!.data, 'tbl')!;

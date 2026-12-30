@@ -1,6 +1,7 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {CommentInput, StoredComment, StoredSuggestion} from '@book.dev/sdk';
 import {useData} from '@/data';
+import {isForbidden} from '@/components/settings/adminGate';
 import {aiBridge} from '@/lib/aiBridge';
 import {pingReviewData, subscribeReviewData} from '@/lib/reviewPane';
 
@@ -19,6 +20,9 @@ export interface UseReview {
   suggestions: StoredSuggestion[];
   comments: StoredComment[];
   loading: boolean;
+  /** Whether the server keeps this page's comments and suggestions from this reader, who may
+   *  still add to them. `null` until it has answered. */
+  hidden: boolean | null;
   /** Comments anchored to a specific suggestion (its review thread). */
   commentsForSuggestion: (suggestionId: string) => StoredComment[];
   /** Standalone comments anchored to a block (no suggestion). */
@@ -30,28 +34,44 @@ export interface UseReview {
   reload: () => Promise<void>;
 }
 
+/** What was loaded, and for which page. */
+interface Loaded {
+  pageId: string | null;
+  suggestions: StoredSuggestion[];
+  comments: StoredComment[];
+  hidden: boolean | null;
+}
+const NOTHING: Loaded = {pageId: null, suggestions: [], comments: [], hidden: null};
+
 export function useReview(pageId: string | null): UseReview {
   const client = useData();
-  const [suggestions, setSuggestions] = useState<StoredSuggestion[]>([]);
-  const [comments, setComments] = useState<StoredComment[]>([]);
+  const [loaded, setLoaded] = useState(NOTHING);
   const [loading, setLoading] = useState(false);
+  // Until this page has answered there is nothing to show: not what the last page had.
+  const {suggestions, comments, hidden} = loaded.pageId === pageId ? loaded : NOTHING;
+  // An answer that a later request has overtaken is dropped.
+  const latest = useRef(0);
 
   const reload = useCallback(async (): Promise<void> => {
+    const mine = ++latest.current;
     if (!pageId) {
-      setSuggestions([]);
-      setComments([]);
+      setLoading(false);
+      setLoaded(NOTHING);
       return;
     }
     setLoading(true);
+    let next: (before: Loaded) => Loaded;
     try {
       const [s, c] = await Promise.all([client.listSuggestions(pageId), client.listComments(pageId)]);
-      setSuggestions(s);
-      setComments(c);
-    } catch {
+      next = () => ({pageId, suggestions: s, comments: c, hidden: false});
+    } catch (error) {
       // a fresh page with no review rows just shows nothing
-    } finally {
-      setLoading(false);
+      next = (before) => isForbidden(error) ? {...NOTHING, pageId, hidden: true}
+        : {...(before.pageId === pageId ? before : NOTHING), pageId, hidden: false};
     }
+    if (mine !== latest.current) return;
+    setLoaded(next);
+    setLoading(false);
   }, [client, pageId]);
 
   useEffect(() => {
@@ -108,6 +128,7 @@ export function useReview(pageId: string | null): UseReview {
     suggestions,
     comments,
     loading,
+    hidden,
     commentsForSuggestion,
     commentsForBlock,
     acceptSuggestion,

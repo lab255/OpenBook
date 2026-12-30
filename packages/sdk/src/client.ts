@@ -22,7 +22,7 @@ import type {
   McpServerConfig,
   McpTestResult,
 } from './ai.js';
-import type {AclLevel, AgentEditsMode, AgentEditsPolicy, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types.js';
+import type {AclLevel, AgentEditsMode, AgentEditsPolicy, AgentEditsPolicySettings, Member, MemberRole, MemberStatus, PageAcl, PageGraph, PageInput, PageMeta, PageVersionMeta, PageVisibilitySettings, PageVisibilityUpdate, StoredPage, StoredPageVersion} from './types.js';
 import type {InstanceConfig, InstanceInfo, StoredEdit} from './provenance.js';
 import {ICON_PROPERTY_ID} from './pageProperties.js';
 import {
@@ -64,6 +64,7 @@ import type {
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
 import {heedAddressRefusal} from './addressRefusal.js';
+import {guestNameHeader} from './names.js';
 import {heedNetworkView, isNetworkViewOnly, NETWORK_VIEW_CODE} from './networkView.js';
 import {isChange, sendTracked} from './pendingWrites.js';
 import type {
@@ -90,6 +91,8 @@ import type {
   LedgerTransactionState,
   LedgerVerifyReport,
 } from './ledger.js';
+// Last: the exported viewer's bytes follow the order in which modules are loaded.
+import {AssetUploadError} from './assetUpload.js';
 
 /** Handlers for a single page's live update stream. */
 export interface PageSubscription {
@@ -125,6 +128,19 @@ export interface AgentTokenList {
    *  setting AND the local feature on AND neither kill-switch set. */
   remote: boolean;
   tokens: AgentTokenMeta[];
+}
+
+export interface PutAssetOptions {
+  /** Keep the file from the page's public until the page shows it: for the tools of an agent,
+   *  where its changes are reviewed. The server does so for agent tokens in any case. Refused
+   *  where the server is too old for it. */
+  hold?: boolean;
+}
+
+export interface StoredAsset {
+  id: string;
+  /** The file waits until the page shows it. */
+  held?: true;
 }
 
 /**
@@ -369,7 +385,7 @@ export interface DataClient {
    * SHA-256 content hash; a byte-identical re-upload dedups to the same id. The
    * image block persists only this `id`, never the bytes, so the CRDT stays small.
    */
-  putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}>;
+  putAsset(bytes: Uint8Array, mime: string, pageId: string, opts?: PutAssetOptions): Promise<StoredAsset>;
   /**
    * Fetch an asset's bytes + mime by content-hash `id`, or `null` when it's
    * missing or the caller can read no page that references it (read-gated — an
@@ -1322,7 +1338,7 @@ export class HttpDataClient implements DataClient {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const id = this.getIdentity?.();
     if (id?.jws) headers[IDENTITY_HEADER] = id.jws;
-    if (id?.guestName) headers[GUEST_NAME_HEADER] = id.guestName;
+    if (id?.guestName) headers[GUEST_NAME_HEADER] = typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__ ? id.guestName : guestNameHeader(id.guestName);
     if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && isNetworkViewOnly(this)) {
       delete headers.Authorization;
       delete headers[IDENTITY_HEADER];
@@ -1639,15 +1655,23 @@ export class HttpDataClient implements DataClient {
    * (`tauriFetch`) corrupts raw binary / stream request bodies, so base64 keeps
    * the upload byte-exact on BOTH the web-http and desktop-IPC transports.
    */
-  async putAsset(bytes: Uint8Array, mime: string, pageId: string): Promise<{id: string}> {
-    const res = await this.authFetch(`${this.baseUrl}${API.assets}?pageId=${encodeURIComponent(pageId)}`, {
+  async putAsset(bytes: Uint8Array, mime: string, pageId: string, opts?: PutAssetOptions): Promise<StoredAsset> {
+    const hold = !(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && opts?.hold ? '&hold=1' : '';
+    if (!(typeof __OB_SAFE_EXPORT_VIEWER__ !== 'undefined' && __OB_SAFE_EXPORT_VIEWER__) && hold) {
+      const {holdsFiles} = await this.request<Partial<AgentEditsPolicySettings>>('GET', API.pageAgentEdits(pageId)).catch((error: Error) => {
+        if (/\(404\b/.test(error.message)) return {holdsFiles: undefined}; // Older still.
+        throw error;
+      });
+      if (!holdsFiles) throw new AssetUploadError('read-only', 'This version of the OpenBook server applies uploads immediately and can\'t keep them for review, so this page needs direct agent-edit access.');
+    }
+    const res = await this.authFetch(`${this.baseUrl}${API.assets}?pageId=${encodeURIComponent(pageId)}${hold}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({data: bytesToBase64(bytes), mime}),
       cache: 'no-store',
     });
     await throwIfNotOk(res);
-    return (await res.json()) as {id: string};
+    return (await res.json()) as StoredAsset;
   }
 
   /**

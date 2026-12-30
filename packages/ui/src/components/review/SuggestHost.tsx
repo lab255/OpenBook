@@ -9,6 +9,7 @@ import {REVIEW_PANE_ID} from '@/lib/homePage';
 import {pingReviewData, setReviewTarget} from '@/lib/reviewPane';
 import {registerSuggestHost, type SuggestEditRequest} from '@/lib/suggestBridge';
 import {useAuthorName} from './ReviewPaneBody';
+import {useReview} from './useReview';
 
 /**
  * Bridges the (provider-less) block editor's inline "Suggest edit" / "Comment"
@@ -18,7 +19,8 @@ import {useAuthorName} from './ReviewPaneBody';
  *
  *  - Suggest edit → a small composer dialog; submitting persists a human
  *    `replace-text` suggestion (same model as an AI one) targeting the block,
- *    then opens the Review pane focused on it.
+ *    then opens the Review pane focused on it. A reader who may not see suggestions is
+ *    told so before sending, and gets a confirmation here instead.
  *  - Comment → opens the Review pane focused on the block's comment thread.
  */
 export function SuggestHost() {
@@ -28,6 +30,8 @@ export function SuggestHost() {
   const [editReq, setEditReq] = useState<SuggestEditRequest | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const {hidden} = useReview(editReq?.pageId ?? null);
 
   useEffect(
     () =>
@@ -35,6 +39,7 @@ export function SuggestHost() {
         onSuggestEdit: (req) => {
           setEditReq(req);
           setDraft(req.before);
+          setSent(false);
         },
         onComment: (req) => {
           setReviewTarget(req.pageId, {blockId: req.blockId});
@@ -45,7 +50,7 @@ export function SuggestHost() {
   );
 
   const submit = async (): Promise<void> => {
-    if (!editReq || busy) return;
+    if (!editReq || busy || hidden === null) return;
     setBusy(true);
     try {
       const input: SuggestionInput = {
@@ -70,6 +75,10 @@ export function SuggestHost() {
         },
       };
       const created = await client.createSuggestion(input);
+      if (hidden) {
+        setSent(true);
+        return;
+      }
       pingReviewData();
       setEditReq(null);
       setReviewTarget(created.pageId, {suggestionId: created.id});
@@ -84,9 +93,11 @@ export function SuggestHost() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('review.edit')}</DialogTitle>
-          <DialogDescription>{t('review.description')}</DialogDescription>
+          <DialogDescription role={sent ? 'status' : undefined}>
+            {sent ? t('review.sent') : t('review.description')}{hidden && !sent && ` ${t('review.hiddenBefore')}`}
+          </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-3">
+        {!sent && <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-foreground/80">{t('review.current')}</span>
             <p className="rounded-md border border-border bg-muted px-2.5 py-1.5 text-sm text-muted-foreground">
@@ -104,14 +115,14 @@ export function SuggestHost() {
               aria-label={t('review.text')}
             />
           </label>
-        </div>
+        </div>}
         <DialogFooter>
           <Button variant="outline" onClick={() => setEditReq(null)}>
-            {t('common.cancel')}
+            {sent ? t('common.close') : t('common.cancel')}
           </Button>
-          <Button disabled={busy || draft === editReq?.before} onClick={() => void submit()}>
+          {!sent && <Button disabled={busy || hidden === null || draft === editReq?.before} onClick={() => void submit()}>
             {t('review.suggest')}
-          </Button>
+          </Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -350,7 +350,8 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
       if (found.as !== 'bookmark' || !database) return {answer: notSaved(found)};
       // The row may follow the library, and its database be set to Suggest.
       if ((await writePolicy(found.id)) !== 'direct' || (await writePolicy(database.pageId)) !== 'direct') {
-        const waiting = (await client.listSuggestions(found.id, 'open')).some(({payload}) => JSON.stringify(payload).includes(JSON.stringify(article.url)));
+        // Who may not read the suggestions there can still make one.
+        const waiting = (await client.listSuggestions(found.id, 'open').catch(() => [])).some(({payload}) => JSON.stringify(payload).includes(JSON.stringify(article.url)));
         return {answer: waiting ? `The article for the row ${quoted(found.name)} (page ${found.id}) is waiting for review already. Nothing was changed.` : [
           `The row ${quoted(found.name)} has that address and is still empty. ${await propose(found, blocksFor(article, saved))}`,
           'Its columns were left as they are.', ...lossesOf(article.notKept),
@@ -383,7 +384,7 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
         why = `the copies could not be put on the page: ${reason(error)}`;
       }
     } else {
-      why = 'this library reviews what agents change, and a file can\'t wait for review';
+      why = 'agents may only suggest changes here, and putting copies on the page would be one';
     }
     if (kept < pictures) {
       const n = pictures - kept;

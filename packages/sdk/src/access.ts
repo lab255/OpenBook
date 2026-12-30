@@ -26,7 +26,8 @@ export interface AccessPageGrant extends PageAcl {
 }
 
 /**
- * A page whose own setting opens it beyond the member list. Rows without a
+ * A page whose own setting opens it beyond the member list. While it is in the trash, the
+ * setting opens it to nobody else. Rows without a
  * setting of their own follow their database's page: they are counted there, not listed.
  */
 export interface AccessOpenPage {

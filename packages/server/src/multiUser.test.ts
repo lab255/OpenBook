@@ -185,7 +185,7 @@ describe('change provenance (edit log)', () => {
     ).json();
     const edits = await store.listEdits(created.id);
     expect(edits).toHaveLength(1);
-    expect(edits[0]).toMatchObject({kind: 'page.create', verifiedVia: 'guest', authorName: 'Caryl'});
+    expect(edits[0]).toMatchObject({kind: 'page.create', verifiedVia: 'guest', authorName: 'Caryl (visitor)', visitor: 'Caryl'});
   });
 
   it('attributes a verified write to the user + records the credential', async () => {
@@ -247,8 +247,8 @@ describe('review-layer author identity', () => {
         headers: {'Content-Type': 'application/json', [IDENTITY_HEADER]: jws},
         body: JSON.stringify({
           pageId: page.id,
-          authorKind: 'human',
-          authorName: 'Iris',
+          authorKind: 'ai',
+          authorName: 'Someone else',
           kind: 'replace-text',
           target: {blockId: 'b1'},
           before: 'a',
@@ -257,10 +257,10 @@ describe('review-layer author identity', () => {
         }),
       })
     ).json();
-    expect(sug).toMatchObject({authorName: 'Iris', authorSubject: `${ISS}#iris`, authorVerified: 'jws'});
+    expect(sug).toMatchObject({authorKind: 'human', authorName: 'iris', authorSubject: `${ISS}#iris`, authorVerified: 'jws'});
   });
 
-  it('stamps a guest on a comment', async () => {
+  it('stamps a guest on a comment, and marks the name they go by', async () => {
     const app = appWithIdentity();
     const page = await createPage(app, {'X-OpenBook-Guest-Name': 'Caryl'});
     const com = await (
@@ -270,7 +270,7 @@ describe('review-layer author identity', () => {
         body: JSON.stringify({pageId: page.id, authorName: 'Caryl', body: [{t: 'hi'}], blockId: 'b1'}),
       })
     ).json();
-    expect(com).toMatchObject({authorName: 'Caryl', authorVerified: 'guest'});
+    expect(com).toMatchObject({authorKind: 'human', authorName: 'Caryl (visitor)', visitor: 'Caryl', authorSubject: 'guest:Caryl', authorVerified: 'guest'});
   });
 });
 

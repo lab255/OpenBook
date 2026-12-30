@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   check('the article follows as native blocks', ['heading', 'list', 'quote', 'code', 'image', 'table', 'linkcard'].every((type) => blocks.some((block) => block.type === type)));
   check('its pictures stay links, and no picture was requested', blocks.filter(({type}) => type === 'image').every(({props}) => String(props!.src).startsWith('http://shed.test/') && !props!.assetId)
     && !requests.some((path) => path.startsWith('/pictures')));
-  check('the answer says so, and what became a link card', /2 pictures are still links to the original site, because this library reviews/.test(first.text) && /1 video is a link card/.test(first.text), first.text);
+  check('the answer says so, and what became a link card', /2 pictures are still links to the original site, because agents may only suggest changes here, and putting copies on the page would be one\./.test(first.text) && /1 video is a link card/.test(first.text), first.text);
   check('nothing waits for review', (await seed.listSuggestions(first.id)).length === 0);
   check('scripts of the page did not run', !requests.includes('/script-ran'));
 

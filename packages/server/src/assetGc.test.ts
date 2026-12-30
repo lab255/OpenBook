@@ -10,6 +10,9 @@
  * on a different page still renders. These tests pin:
  *  - dedup (byte-identical uploads collapse to one row / no double-counted bytes);
  *  - the GC reaps a truly-orphaned asset (no live doc references it, past grace);
+ *  - the GC KEEPS whatever anything stored may still show: old versions, the trash, settings,
+ *    suggestions, also when that is written while it reads the library;
+ *  - its work doesn't grow with the number of files in question;
  *  - the GC KEEPS a referenced asset;
  *  - the GC KEEPS an asset used by a live document even when its `asset_refs` is 0
  *    (the block-move-safe property — the whole point);
@@ -19,6 +22,7 @@
  *  - a soak: many upload/ref/unref/delete-page cycles converge.
  */
 
+import {randomBytes} from 'node:crypto';
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -26,10 +30,13 @@ import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import type {PageSnapshot} from '@book.dev/sdk';
 import {PgliteDb} from './db';
 import {PageStore, AssetBudgetError} from './store';
+import {runMigrations} from './migrations';
+import {deleteUnusedAssets, startsOf, takeOff} from './unusedAssets';
 import {PageHub} from './hub';
 import {createApp} from './app';
 
 let store: PageStore;
+let db: PgliteDb;
 let dir: string;
 let seq = 0;
 
@@ -37,9 +44,11 @@ beforeEach(async () => {
   seq += 1;
   dir = join(tmpdir(), `ob-asset-gc-${process.pid}-${seq}`);
   rmSync(dir, {recursive: true, force: true});
-  store = new PageStore(await PgliteDb.create(dir));
+  db = await PgliteDb.create(dir);
+  store = new PageStore(db);
   await store.migrate();
 });
+const dropVersions = () => db.query('DELETE FROM page_versions');
 
 afterEach(async () => {
   await store.close();
@@ -85,7 +94,7 @@ describe('asset dedup (A1 confirmation)', () => {
 });
 
 describe('gcUnreferencedAssets — the blockdoc-usage-safe GC', () => {
-  it('keeps audio referenced only by block props until the reference is removed', async () => {
+  it('keeps audio referenced only by block props until neither the page nor an old version has it', async () => {
     const bytes = bytesFor(1);
     const {id: assetId} = await store.putAsset(bytes, 'audio/webm');
     const page = await store.upsertPage({
@@ -100,6 +109,8 @@ describe('gcUnreferencedAssets — the blockdoc-usage-safe GC', () => {
     expect((await store.gcUnreferencedAssets({graceMs: 0})).reaped).toBe(0);
     expect(await store.getAsset(assetId)).toMatchObject({mime: 'audio/webm', bytes});
     await store.upsertPage({id: page.id, name: page.name, data: emptySnap()});
+    expect((await store.gcUnreferencedAssets({graceMs: 0})).reaped).toBe(0);
+    await dropVersions();
     expect((await store.gcUnreferencedAssets({graceMs: 0})).ids).toEqual([assetId]);
     expect(await store.getAsset(assetId)).toBeNull();
   });
@@ -260,6 +271,246 @@ describe('asset storage budget (A6)', () => {
   });
 });
 
+describe('when in doubt, a file is kept', () => {
+  const gc = async () => (await store.gcUnreferencedAssets({graceMs: 0})).ids;
+
+  it('for an old version of another page than the one it was uploaded to', async () => {
+    const review = await store.upsertPage({name: 'Review', data: emptySnap()});
+    const {id} = await store.putAssetAndRef(bytesFor(1), 'image/png', review.id, {held: true});
+    const other = await store.upsertPage({name: 'Other', data: snapWithAsset(id)});
+    await store.upsertPage({id: other.id, name: 'Other', data: emptySnap()});
+    expect(await gc()).toEqual([]);
+    await store.deletePage(other.id);
+    expect(await gc()).toEqual([]);
+    await store.purgePage(other.id);
+    expect(await gc()).toEqual([id]);
+  });
+
+  it('wherever something stored names it', async () => {
+    const page = await store.upsertPage({name: 'P', data: emptySnap()});
+    const database = await store.createDatabase({pageId: (await store.upsertPage({name: 'D', data: emptySnap()})).id, name: 'D'});
+    const on = (sql: string, id = page.id) => (asset: string) => db.query(sql, [id, asset]);
+    const places: Record<string, (asset: string) => Promise<unknown>> = {
+      'a page': on('UPDATE pages SET data = jsonb_build_object(\'x\', $2::text) WHERE id = $1'),
+      'a property, in a link': on('UPDATE pages SET properties = jsonb_build_object(\'x\', \'a%2f\' || $2::text) WHERE id = $1'),
+      'a database': on('UPDATE databases SET schema = schema || jsonb_build_object(\'x\', $2::text) WHERE id = $1', database.id),
+      'the library settings': (asset) => db.query('INSERT INTO settings (key, value) VALUES (\'zz\', jsonb_build_object(\'x\', $1::text))', [asset]),
+      'a plugin': (asset) => db.query('INSERT INTO plugins (id, manifest, files) VALUES (\'zz\', \'{}\', jsonb_build_object(\'main.ts\', $1::text))', [asset]),
+      'a comment': (asset) => store.createComment({pageId: page.id, authorName: 'x', body: [{t: `/api/assets/${asset}`}]} as never),
+      'an open suggestion': (asset) => store.createSuggestion({pageId: page.id, authorKind: 'human', authorName: 'x', kind: 'insert', target: {}, before: '', after: asset, payload: {applyKind: 'append_blocks', blocks: []}}),
+      'the middle of many hex digits': (asset) => store.upsertPage({name: 'Hex', data: {...emptySnap(), values: [`${'0a'.repeat(5000)}b${asset}${'c1'.repeat(5000)}`]} as never}),
+    };
+    let n = 10;
+    const used: string[] = [];
+    for (const use of Object.values(places)) {
+      const {id} = await store.putAsset(bytesFor(n += 1), 'image/png');
+      await use(id);
+      used.push(id);
+    }
+    const {id: unused} = await store.putAsset(bytesFor(n + 1), 'image/png');
+    expect(await gc()).toEqual([unused]);
+    for (const [i, place] of Object.keys(places).entries()) expect(await store.getAsset(used[i]), place).not.toBeNull();
+  });
+
+  it('when it comes into use while the library is read, whatever date the page has', async () => {
+    const page = await store.upsertPage({name: 'P', data: emptySnap()});
+    await store.upsertPage({name: 'Q', data: emptySnap()});
+    // Once pages have been read; and at the last moment before files are deleted.
+    for (const [n, moment] of ['page_versions', 'begin'].entries()) {
+      const [used, unused] = [(await store.putAsset(bytesFor(20 + n), 'image/png')).id, (await store.putAsset(bytesFor(30 + n), 'image/png')).id];
+      let wrote = 0;
+      const write = async () => {
+        if (wrote++) return;
+        await db.query('UPDATE pages SET data = jsonb_build_object(\'x\', $2::text), updated_at = \'2001-01-01\', created_at = \'2001-01-01\' WHERE id = $1', [page.id, used]);
+      };
+      const watched = {
+        query: async (sql: string, params?: unknown[]) => { if (sql.includes(`FROM ${moment}`)) await write(); return db.query(sql, params); },
+        begin: async (fn: never) => { if (moment === 'begin') await write(); return db.begin(fn); },
+      };
+      expect((await deleteUnusedAssets(watched as never, {graceMs: 0})).ids, moment).toEqual([unused]);
+      expect(wrote, moment).toBeGreaterThan(0);
+      await db.query('DELETE FROM assets');
+    }
+  });
+
+  it('for a form that a visitor has not sent yet', async () => {
+    const page = await store.upsertPage({name: 'Form', data: emptySnap()});
+    const {id} = await store.putAsset(bytesFor(1), 'image/png');
+    await db.query('INSERT INTO form_uploads (token, asset_id, page_id, form_id, field_id, file_name) VALUES (\'t\', $1, $2, \'f\', \'g\', \'n\')', [id, page.id]);
+    expect(await gc()).toEqual([]);
+    expect(await db.query('SELECT token FROM form_uploads')).toHaveLength(1);
+    // Until it is given up, as the server does before each clean-up.
+    await store.dropExpiredFormUploads(60_000);
+    expect(await gc()).toEqual([]);
+    await store.dropExpiredFormUploads(0);
+    expect(await gc()).toEqual([id]);
+  });
+
+  describe('that a visitor was the first to add, to a form they never sent', () => {
+    let form: string;
+    let token = 0;
+    const add = () => store.stageFormUpload(bytesFor(1), 'image/png', {token: `t${token += 1}`, pageId: form, formId: 'f', fieldId: 'g', name: 'n'}, {maxFormBytes: 1e6, maxFormStagedBytes: 1e6});
+    const there = async (id: string) => (await store.getAsset(id)) !== null;
+    beforeEach(async () => { form = (await store.upsertPage({name: 'Form', data: emptySnap()})).id; });
+
+    it('and that a page still shows, copied from the page it was added to later', async () => {
+      const {assetId} = await add();
+      const first = await store.upsertPage({name: 'First', data: emptySnap()});
+      expect(await store.putAssetAndRef(bytesFor(1), 'image/png', first.id)).toEqual({id: assetId});
+      await store.upsertPage({id: first.id, name: 'First', data: snapWithAsset(assetId)});
+      await store.upsertPage({name: 'Copy', data: (await store.getPage(first.id))!.data});
+      await store.deletePage(first.id);
+      await store.purgePage(first.id);
+      expect(await store.pagesReferencingAsset(assetId)).toEqual([]);
+      // The form routes, and then the server's own clean-up.
+      expect((await store.gcExpiredFormUploads(0)).reaped).toBe(0);
+      expect(await gc()).toEqual([]);
+      expect(await there(assetId)).toBe(true);
+    });
+
+    it('as soon as anybody else has stored or linked it, whatever became of that', async () => {
+      const page = await store.upsertPage({name: 'Page', data: emptySnap()});
+      const others: Record<string, (id: string) => Promise<unknown>> = {
+        stored: () => store.putAsset(bytesFor(1), 'image/png'),
+        'stored within a budget': () => store.putAsset(bytesFor(1), 'image/png', {maxTotalBytes: 1e6}),
+        linked: async (id) => { await store.refAsset(id, page.id); await store.unrefAsset(id, page.id); },
+      };
+      for (const [how, use] of Object.entries(others)) {
+        const {assetId, token: sent} = await add();
+        await use(assetId);
+        if (how === 'linked') await store.discardFormUploads(form, 'f', [sent]);
+        else await store.gcExpiredFormUploads(0);
+        expect(await there(assetId), how).toBe(true);
+        expect(await db.query('SELECT token FROM form_uploads'), how).toEqual([]);
+        expect(await gc(), how).toEqual([assetId]);
+      }
+    });
+
+    it('but not when they sent only one of several uploads, and that one was thrown away', async () => {
+      const {assetId, token: first} = await add();
+      const {token: second} = await add();
+      await store.discardFormUploads(form, 'f', [second]);
+      expect(await db.query('SELECT token, owns_asset FROM form_uploads')).toEqual([{token: first, owns_asset: true}]);
+      expect((await store.gcExpiredFormUploads(0)).reaped).toBe(1);
+      expect(await there(assetId)).toBe(false);
+      // A file that anybody else has stored isn't the form's again, however often it is sent.
+      await store.putAsset(bytesFor(1), 'image/png');
+      await add();
+      await add();
+      expect(await db.query('SELECT DISTINCT owns_asset FROM form_uploads')).toEqual([{owns_asset: false}]);
+    });
+
+    it('in a clean-up that is tried again when another one got in its way', async () => {
+      const {assetId} = await add();
+      let tries = 0;
+      const busy = new PageStore({...db, close: db.close.bind(db), query: db.query.bind(db), begin: (fn) => db.begin(async (tx) => {
+        const result = await fn(tx);
+        if ((tries += 1) === 1) throw Object.assign(new Error('deadlock'), {code: '40P01'});
+        return result;
+      })});
+      expect((await busy.gcExpiredFormUploads(0)).reaped).toBe(1);
+      expect(tries).toBe(2);
+      expect(await there(assetId)).toBe(false);
+    });
+
+    it('and that came with a form sent before anybody noted who else has a file', async () => {
+      await db.query('DROP FUNCTION asset_has_others() CASCADE');
+      await db.query('DELETE FROM _migrations WHERE name = \'0042_form_files_of_others\'');
+      const {assetId, token: sent} = await add();
+      const answer = await store.upsertPage({name: 'Answer', data: emptySnap()});
+      await store.claimFormUploads(form, 'f', [{fieldId: 'g', tokens: [sent]}], 'key', 60_000);
+      await store.consumeFormUploads([sent], 'key', answer.id);
+      const copy = await store.upsertPage({name: 'Copy', data: snapWithAsset(assetId)});
+      expect(await db.query('SELECT owns_asset, consumed_by FROM form_uploads')).toEqual([{owns_asset: true, consumed_by: answer.id}]);
+      await runMigrations(db);
+
+      // Somebody else picks the same file, and never sends it. Meanwhile the answer goes for good.
+      await add();
+      await store.deletePage(answer.id);
+      await store.purgePage(answer.id);
+      expect((await store.gcExpiredFormUploads(0)).reaped).toBe(0);
+      expect(await db.query('SELECT token FROM form_uploads')).toEqual([]);
+      expect(await gc()).toEqual([]);
+      expect(await there(assetId)).toBe(true);
+      // Once nothing shows it, it goes like any other file.
+      await store.deletePage(copy.id);
+      await store.purgePage(copy.id);
+      expect(await gc()).toEqual([assetId]);
+      expect(await there(assetId)).toBe(false);
+    });
+
+    it('but not when only forms ever had it: then it goes at once, also after several uploads', async () => {
+      const {assetId} = await add();
+      await add();
+      await db.query('UPDATE form_uploads SET created_at = now() - interval \'1 hour\' WHERE token = $1', [`t${token - 1}`]);
+      await store.gcExpiredFormUploads(60_000);
+      expect(await there(assetId)).toBe(true);
+      expect((await store.gcExpiredFormUploads(0)).reaped).toBe(1);
+      expect(await there(assetId)).toBe(false);
+    });
+  });
+
+  it('when the server closes before all is read', async () => {
+    const {id} = await store.putAsset(bytesFor(1), 'image/png');
+    expect((await store.gcUnreferencedAssets({graceMs: 0, signal: AbortSignal.abort()})).reaped).toBe(0);
+    // Also when it closes at the last moment, with what was written meanwhile still unread.
+    const closing = new AbortController();
+    const watched = {query: db.query.bind(db), begin: (fn: never) => { closing.abort(); return db.begin(fn); }};
+    expect((await deleteUnusedAssets(watched as never, {graceMs: 0, signal: closing.signal})).reaped).toBe(0);
+    expect(await store.getAsset(id)).not.toBeNull();
+  });
+});
+
+it('reads the library once, however many files are in question', async () => {
+  await db.query('INSERT INTO pages (id, name, data) SELECT gen_random_uuid(), n::text, jsonb_build_object(\'x\', (SELECT string_agg(md5((n * 1000 + m)::text), \' \') FROM generate_series(1, 600) m)) FROM generate_series(1, 500) n');
+  await db.query('INSERT INTO assets (id, bytes, mime, size) SELECT encode(sha256(n::text::bytea), \'hex\'), \'\', \'image/png\', 1 FROM generate_series(1, 1000) n');
+  const start = performance.now();
+  expect(await store.gcUnreferencedAssets({graceMs: 0})).toMatchObject({reaped: 1000, checked: 1000});
+  // Reading 10 MB takes well under a second. Reading it for each file takes most of a minute.
+  expect(performance.now() - start).toBeLessThan(8000);
+}, 30_000);
+
+describe('never keeps the server busy for long: it does nothing else while a part is read', () => {
+  /** How long each part took to read, and what is done with it until the next one. */
+  const parts = async (): Promise<number[]> => {
+    const starts: number[] = [];
+    const watched = {query: (sql: string, params?: unknown[]) => { if (sql.includes('WITH part')) starts.push(performance.now()); return db.query(sql, params); }, begin: db.begin.bind(db)};
+    // A timer that is due runs only once the server is free.
+    const free: number[] = [];
+    const timer = setInterval(() => free.push(performance.now()), 1);
+    await deleteUnusedAssets(watched as never, {graceMs: 0});
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    clearInterval(timer);
+    return starts.map((start) => (free.find((at) => at > start) ?? performance.now()) - start);
+  };
+
+  it('with many small pages, and then large old versions', async () => {
+    const page = await store.upsertPage({name: 'P', data: emptySnap()});
+    await db.query('INSERT INTO pages (id, name, data) SELECT gen_random_uuid(), n::text, \'{}\' FROM generate_series(1, 6000) n');
+    await db.query('INSERT INTO page_versions (id, page_id, data) SELECT gen_random_uuid(), $1, jsonb_build_object(\'x\', repeat(md5(n::text) || \' \', 6000)) FROM generate_series(1, 300) n', [page.id]);
+    await store.putAsset(bytesFor(1), 'image/png');
+    const took = await parts();
+    // In one part, the versions would be nearly all of the work.
+    expect(Math.max(...took)).toBeLessThan(took.reduce((sum, ms) => sum + ms, 0) / 3);
+  }, 30_000);
+
+  it('with a page of millions of hex digits: hardly any start is compared in full', () => {
+    const digits = randomBytes(1_000_000).toString('hex');
+    const ids = [0, 1_234_567, digits.length - 64].map((at) => digits.slice(at, at + 64));
+    const absent = randomBytes(32).toString('hex');
+    // Work is counted, not timed: a busy machine changes nothing.
+    let compared = 0;
+    class Counted extends Set<string> {
+      delete(id: string): boolean { compared += 1; return super.delete(id); }
+    }
+    const unused = new Counted([...ids, absent]);
+    takeOff(unused, startsOf(unused), digits);
+    expect([...unused]).toEqual([absent]);
+    // Four ids share their first four digits with about 1 start in 16,000.
+    expect(compared).toBeLessThan(digits.length / 1000);
+  });
+});
+
 describe('asset GC soak — many cycles converge', () => {
   it('reaps only truly-orphaned assets; keeps referenced + block-move-safe ones', async () => {
     // A stable anchor page holds one asset for the whole run (must survive every GC).
@@ -300,6 +551,9 @@ describe('asset GC soak — many cycles converge', () => {
       }
       expectedOrphansReaped += 1;
 
+      // The page's old version keeps the file as long as there is one.
+      if (mode !== 0) expect((await store.gcUnreferencedAssets({graceMs: 0})).reaped).toBe(0);
+      await dropVersions();
       const gc = await store.gcUnreferencedAssets({graceMs: 0});
       expect(gc.reaped).toBe(1); // exactly this cycle's orphan
       expect(gc.ids).toContain(orphan);

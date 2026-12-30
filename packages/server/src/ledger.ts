@@ -3280,7 +3280,7 @@ export class LedgerStore {
     for (const sha of nextShas) {
       if (prevShas.has(sha)) continue;
       await tx.query(
-        'INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2) ON CONFLICT (asset_id, page_id) DO NOTHING',
+        'INSERT INTO asset_refs (asset_id, page_id) VALUES ($1, $2) ON CONFLICT (asset_id, page_id) DO UPDATE SET held = FALSE WHERE asset_refs.held',
         [sha, txRowId],
       );
     }

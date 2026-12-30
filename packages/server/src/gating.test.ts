@@ -127,7 +127,7 @@ describe('a suggestion about a row is for those who can read the row', () => {
     await new Promise((resolve) => { setTimeout(resolve, 50); }); // the history is written after the answer
 
     const ids = async (who: string, list: string) => ((await as(who, 'GET', `/api/pages/${page}/${list}`)).body as Array<{id: string}>).map(({id}) => id).sort();
-    const history = async (who: string, of: string) => ((await as(who, 'GET', `/api/pages/${of}/edits`)).body as Array<{kind: string}>).map(({kind}) => kind);
+    const history = async (who: string, of: string) => ((await as(who, 'GET', `/api/pages/${of}/edits?review=1`)).body as Array<{kind: string}>).map(({kind}) => kind);
     expect(await ids('owner', 'suggestions')).toEqual([about, other, settled].sort());
     expect(await ids('owner', 'comments')).toEqual([said, reply, plain].sort());
     expect(await history('owner', closed)).toEqual(expect.arrayContaining(['suggestion.create', 'comment.create']));

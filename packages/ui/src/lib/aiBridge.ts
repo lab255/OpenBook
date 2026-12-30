@@ -10,7 +10,6 @@ import {
   findBlock as findSnapshotBlock,
   insertBlocks as insertSnapshotBlocks,
   moveBlock as moveSnapshotBlock,
-  resolveAgentEdits,
   resolveTableOp,
   suggestionFit,
   tableOpError,
@@ -657,11 +656,11 @@ export interface AiSuggestionRouting {
 }
 
 /** The data-client surface the policy router needs (on top of {@link ApplyClient}). */
-export type PolicyClient = Pick<DataClient, 'getInstanceInfo' | 'getPageAgentEdits' | 'deleteSuggestion' | 'updateSuggestion'>;
+export type PolicyClient = Pick<DataClient, 'getEffectiveAgentEdits' | 'deleteSuggestion' | 'updateSuggestion'>;
 
 /**
- * Route the built-in AI's proposed suggestions through the resolved agent-edits
- * policy (AGED-1 `resolveAgentEdits`). The built-in AI runs under the USER's own
+ * Route the built-in AI's proposed suggestions through the agent-edits mode that the
+ * server answers for their page. The built-in AI runs under the USER's own
  * session identity, so the server cannot tell its writes from a human's — the
  * suggest-vs-direct decision is therefore enforced HERE on the client, not by a
  * server gate.
@@ -672,22 +671,14 @@ export type PolicyClient = Pick<DataClient, 'getInstanceInfo' | 'getPageAgentEdi
  *    lingers. Audit trail stays in edit_log + block authorship.
  *  - `suggest` → leave the suggestion for review (returned in `suggested`).
  *
- * Instance mode is instance-wide, so it's read ONCE per batch; the page policy
- * must bite immediately, so it's re-read per suggestion at apply time (never
- * cached). Any policy-read failure falls back to the safe `suggest` default.
+ * The mode must bite immediately, so it's re-read per suggestion at apply time (never
+ * cached). Any failure to read it falls back to the safe `suggest` default.
  */
 export async function routeAiSuggestions(
   client: ApplyClient & PolicyClient,
   suggestions: StoredSuggestion[],
   signal?: AbortSignal,
 ): Promise<AiSuggestionRouting> {
-  let instanceMode: AgentEditsMode | undefined;
-  try {
-    instanceMode = (await client.getInstanceInfo()).agentEdits;
-  } catch {
-    instanceMode = undefined; // pre-AGED / unreachable instance → resolve() defaults to 'suggest'
-  }
-
   const suggested: StoredSuggestion[] = [];
   const failed: Array<{id: string; error: string}> = [];
   let applied = 0;
@@ -696,7 +687,7 @@ export async function routeAiSuggestions(
     if (signal?.aborted) break;
     let mode: AgentEditsMode;
     try {
-      mode = resolveAgentEdits(await client.getPageAgentEdits(s.pageId), instanceMode);
+      mode = await client.getEffectiveAgentEdits(s.pageId);
     } catch {
       mode = 'suggest'; // fail safe: keep for review if the page policy can't be read
     }

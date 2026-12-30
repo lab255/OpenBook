@@ -1615,7 +1615,7 @@ export class AgentRunner {
         before: proposal.before ?? '',
         after: proposal.after ?? '',
         payload: {...proposal.payload, applyKind: proposal.kind, summary: proposal.summary},
-      });
+      }, undefined, this.principal);
       this.suggestions.push(suggestion);
       return `SUGGESTED for review (not applied): ${proposal.summary}. Do not call it again; continue or answer.`;
     } catch (err) {

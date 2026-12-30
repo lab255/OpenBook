@@ -480,8 +480,8 @@ async function main(): Promise<void> {
   check('update_block_props maps to `replace-text` with applyKind set_block_props (the bridge\'s patchBlock)',
     props!.kind === 'replace-text' && props!.target.blockId === 'r1' &&
     JSON.stringify((props!.payload as {props?: unknown}).props) === '{"variant":"warn"}');
-  check('both new suggestions are authored by the MCP client',
-    del!.authorKind === 'ai' && del!.authorName === 'MCP client' && props!.authorName === 'MCP client');
+  check('without a token, both new suggestions are from a visitor, whatever the client says',
+    del!.authorKind === 'human' && del!.authorName === 'Visitor' && props!.authorName === 'Visitor');
   check('the diff card shows a before/after for each',
     del!.before.includes('review me') && del!.after === '' && props!.before.includes('info') && props!.after.includes('warn'));
 
