@@ -41,7 +41,7 @@ async function setup() {
   const aiSetConfig = vi.fn((config: AiConfig) => new Promise<AiConfig>((resolve, reject) => {
     settle.push((error) => act(async () => { if (error) reject(new Error(error)); else resolve(config); }));
   }));
-  const getInstanceInfo = vi.fn(async () => ({localOwner: false, you: {verifiedVia: 'guest'}}) as unknown as InstanceInfo);
+  const getInstanceInfo = vi.fn(async () => ({localOwner: false, youRole: 'admin', you: {verifiedVia: 'guest'}}) as unknown as InstanceInfo);
   const client = {connectionBaseUrl: 'https://library.example', aiStatus, aiSetConfig, getInstanceInfo, aiSkills: async () => []} as unknown as DataClient;
   const queue = aiConfigQueue(client);
   await queue.read();
@@ -175,6 +175,7 @@ it('saves at once with a server token, and waits only if that isn’t enough', a
   open();
   await screen.findByDisplayValue('old');
   lapse();
+  getInstanceInfo.mockClear(); // the screen has asked who is here; the save doesn't
   act(() => queue.save(withClaude({model: 'first'})));
   expect(aiSetConfig).toHaveBeenCalledTimes(1);
   expect(getInstanceInfo).not.toHaveBeenCalled();

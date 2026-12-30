@@ -6,6 +6,7 @@ import {authorLine, markedName, type Author} from '@/lib/authors';
 import {I18nProvider} from '@/providers';
 import {CommentThread} from '../CommentThread';
 import {SuggestionWords} from '../SuggestionChange';
+vi.mock('@/lib/useCanWrite', async (original) => ({...await original<object>(), useInstanceAnswer: () => ({info: null, said: true})}));
 
 const plain = (text: string | null | undefined) => (text ?? '').replace(/[\u2068\u2069]/g, '');
 const comment = (over: Partial<StoredComment>): StoredComment => ({id: 'c', pageId: 'p', authorName: 'Eva', body: [{t: 'Hi'}], createdAt: '', ...over});

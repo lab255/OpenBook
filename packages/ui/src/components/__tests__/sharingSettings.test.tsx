@@ -94,14 +94,8 @@ describe('SharingSection (guest access)', () => {
       }),
     };
     wrap(client);
-    const picker = await screen.findByRole('combobox', {name: 'Default access'});
-    expect(picker.hasAttribute('disabled')).toBe(true);
-    expect(picker.getAttribute('aria-describedby')).toBe(
-      'default-access-hint default-access-owner-locked',
-    );
-    expect(screen.getByText('Only the library owner can change this.').id).toBe(
-      'default-access-owner-locked',
-    );
+    expect(await screen.findByText('Only the library owner can change this.')).toBeTruthy();
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 
   it('locks a roster admin on a claimed instance because policy writes are owner-only', async () => {
@@ -123,8 +117,10 @@ describe('SharingSection (guest access)', () => {
         youRole: 'admin',
       }),
     });
-    expect((await screen.findByRole('combobox', {name: 'Default access'})).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Only the library owner can change this.')).toBeTruthy();
+    expect(await screen.findByText('Only the library owner can change this.')).toBeTruthy();
+    // What it is set to, as text.
+    expect(screen.getByText('Only published pages')).toBeTruthy();
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 
   it('hides itself when the server exposes no multi-user endpoint', async () => {

@@ -148,12 +148,12 @@ describe('ShareDialog — an address that waits for its account', () => {
 });
 
 describe('ShareDialog — page discovery (UP-3)', () => {
-  it('focuses the first real control without opening an info tip', async () => {
+  it('opens with the focus on the dialog, not on a switch that Space would change', async () => {
     wrap('inherit');
     open();
 
-    const toggle = await screen.findByRole('switch', {name: 'Hide from navigation and search'});
-    await waitFor(() => expect(document.activeElement).toBe(toggle));
+    await screen.findByRole('switch', {name: 'Hide from navigation and search'});
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
     expect(screen.queryByRole('tooltip')).toBeNull();
     expect(document.activeElement?.getAttribute('aria-label')).not.toBe('More info');
   });
@@ -169,12 +169,12 @@ describe('ShareDialog — page discovery (UP-3)', () => {
     expect(tooltip.closest('[role="dialog"]')).toBeNull();
   });
 
-  it('uses the compact w-44 scope select width', async () => {
+  it('lets the scope select be as wide as its label needs', async () => {
     wrap('inherit');
     open();
 
     const select = await screen.findByRole('combobox', {name: 'Who can access'});
-    expect(select.parentElement?.className).toContain('w-44');
+    expect(select.parentElement?.className).toMatch(/\bmin-w-44\b/);
   });
 
   it('keeps the inherit trigger compact and exposes the resolved claimed default in its title and option description', async () => {

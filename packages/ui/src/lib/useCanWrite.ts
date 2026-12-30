@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useSyncExternalStore} from 'react';
-import {markNetworkViewOnly, type DataClient, type InstanceInfo} from '@book.dev/sdk';
+import {markNetworkViewOnly, onAddressRefusal, type DataClient, type InstanceInfo} from '@book.dev/sdk';
 import {useData} from '@/data';
 import {isSignedOut} from '@/components/settings/adminGate';
 import {isOwnLibrary} from '@/lib/networkAudience';
@@ -26,8 +26,8 @@ import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider'
  * The coarse fallback (for `youRole == null`) keeps the pre-P1-8 behaviour so a
  * transient/old server never newly strands a writer:
  *
- *  - the loopback owner (`verifiedVia==='local'`) and any signed-in (`jws`) user
- *    are treated as writers;
+ *  - the loopback owner (`verifiedVia==='local'`) is a writer, and so is anybody signed in to
+ *    a library without an owner, or to a server that is too old to say who they are to it;
  *  - a guest (or other non-`jws`) writes only when the guest gate is open
  *    (`guestAccess==='write'`); everything else renders read-only.
  *
@@ -134,20 +134,21 @@ export function askPageAccess(client: DataClient, pageId: string): void {
 }
 
 /** What the open library says about itself and about who asks, kept current like the write
- *  access. `said`: whether it has said anything yet, or can't be asked. */
-export function useInstanceAnswer(): {info: InstanceInfo | null; said: boolean} {
+ *  access. `said`: whether it has said anything yet, or can't be asked. `anew`: asks as it is
+ *  shown, because an owner can change what others may do. */
+export function useInstanceAnswer(anew = true): {info: InstanceInfo | null; said: boolean} {
   const client = useData();
   const listen = useCallback((listener: () => void) => subscribe(client, listener), [client]);
   const info = useSyncExternalStore(listen, () => known(client).info, () => null);
   const failed = useSyncExternalStore(listen, () => known(client).failed !== null, () => false);
   const expected = useSyncExternalStore(listen, () => isSigningIn() || isAway(), () => false);
-  // An owner can change what others may do, so what shows it asks anew.
   useEffect(() => {
+    if (!anew) return;
     const question = questionOf(client);
     if (question.done !== question.turn || isAway()) return;
     question.turn++;
     ask(question);
-  }, [client]);
+  }, [client, anew]);
   return {info, said: !expected && (info !== null || failed)};
 }
 
@@ -223,6 +224,8 @@ function subscribe(client: DataClient, listener: () => void, pageId: string | nu
       open.forEach(askAgain);
     });
     onArrival(() => open.forEach(tell));
+    // The library takes a sign-in again that it refused, or refuses it now.
+    onAddressRefusal(() => open.forEach((one) => { if (one.failed === 'refused' && !isAsking(one)) refresh(one); }));
     const back = (): void => {
       if (document.visibilityState === 'hidden') return;
       open.forEach((one) => { if (one.pageId !== null && !isAsking(one) && Date.now() - one.answeredAt > FRESH_FOR_MS) refresh(one); });
@@ -302,7 +305,7 @@ function ask(question: Question, again = false): void {
   const answers: Promise<{info: InstanceInfo | null; answer: boolean}> = pageId !== null
     // Whatever opens the page starts with this, and is given the time to say so.
     ? Promise.resolve().then(() => client.getMyPageAccess!(pageId, {again})).then((page) => ({info: null, answer: page?.edit ?? false}))
-    : client.getInstanceInfo().then((info) => {
+    : (async () => client.getInstanceInfo())().then((info) => {
       if (info.networkViewOnly) markNetworkViewOnly(client);
       return {info, answer: canWriteFromInstance(info)}; // or throws, when what it needs isn't there
     });
@@ -355,15 +358,15 @@ export function canWriteFromInstance(info: InstanceInfo): boolean {
   // Loopback owner + the claimed owner always write.
   if (you.verifiedVia === 'local') return true;
   if (ownerSubject != null && you.subject === ownerSubject) return true;
-  // Somebody signed in without a role may have been let into single pages, or be the owner of a
-  // server from before `youRole`. For a page, that server is asked: see usePageAccess.
-  if (you.verifiedVia === 'jws') return true;
+  // Somebody signed in without a role: into a library that has an owner they were let into
+  // single pages at most, see usePageAccess. A server from before `youRole` can't say who they are.
+  if (you.verifiedVia === 'jws') return youRole === undefined || !(info.claimed ?? ownerSubject != null);
   // A guest / anonymous reader writes only on an *unclaimed* instance whose
   // guest gate is open. Once the instance is claimed (`ownerSubject` set) the
   // server's authorize() grants a guest no write regardless of `guestAccess`
   // (claiming downgrades write→read, but the value can be stale), so mirror
   // that here — never render a claimed-instance guest editor editable, or it
   // saves into a 403. See packages/sdk/src/authorize.ts (rule 0 vs rules 1-4).
-  if (ownerSubject != null) return false;
+  if (info.claimed ?? ownerSubject != null) return false;
   return guestAccess === 'write';
 }

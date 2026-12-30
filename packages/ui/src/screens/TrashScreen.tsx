@@ -35,9 +35,9 @@ export default function TrashScreen() {
               <Trash2 className="h-7 w-7 text-muted-foreground" />
               {t('nav.trash')}
             </h1>
-            <p className="mt-1 text-sm text-muted-foreground">{t('trash.description')}</p>
+            {(emptyTrash || items.length > 0) && <p className="mt-1 text-sm text-muted-foreground">{t('trash.description')}</p>}
           </div>
-          {items.length > 0 && (
+          {emptyTrash && items.length > 0 && (
             <Button variant="outline" size="sm" className={cn('shrink-0', DANGER_OUTLINE)} disabled={busy !== null} onClick={() => void emptyTrash()}>
               {t('trash.emptyTrash')}
             </Button>

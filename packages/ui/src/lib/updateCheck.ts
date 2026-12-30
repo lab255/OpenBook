@@ -9,7 +9,12 @@
  * Contract (account epic OB-338, v1):
  *   GET {account}/api/updates/check?version=<semver>&target=<darwin|linux|windows>&arch=<aarch64|x86_64>
  *   → { latestVersion, latestMajor, latestForCurrentMajor,
- *       security: { updateAvailable: boolean, fixedIn: string|null } }
+ *       security: { updateAvailable: boolean, fixedIn: string|null },
+ *       offers?: { update: string|null, upgrade: string|null } }
+ *
+ * The other fields list releases. `offers` is what the signed channel would install on
+ * this machine, within its major and as an upgrade, so it wins where the two differ.
+ * Older services leave it out.
  *
  * The base URL honors the same `resolveAccountUrl()` localStorage override the
  * rest of the account client uses (dev / self-host), unlike the Tauri-config
@@ -72,8 +77,10 @@ export function semverMajor(v: string): number | null {
   return p ? p[0] : null;
 }
 
-const asVersionString = (v: unknown): string | undefined =>
-  typeof v === 'string' && v.trim() ? v.trim() : undefined;
+/** A complete `x.y.z`, without a leading `v`, or undefined for anything else. Versions go
+ *  into links and buttons, so nothing may follow the numbers. */
+export const asVersionString = (v: unknown): string | undefined =>
+  typeof v === 'string' ? /^v?((?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2})$/.exec(v.trim())?.[1] : undefined;
 
 /** JSON Schema string lengths count Unicode code points, not UTF-16 units. */
 const asContractString = (value: unknown, maxCodePoints?: number): string | undefined => {
@@ -113,6 +120,20 @@ function parseAdvisory(value: unknown): UpdateAdvisory | undefined {
   return {id, severity, message, minSafeVersion, affectedRange};
 }
 
+/** `offers`, or undefined from a service that doesn't send it. */
+function parseOffers(value: unknown): {update?: string; upgrade?: string} | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const known = (v: unknown) => v === null || asVersionString(v) !== undefined;
+  if (!known(raw.update) || !known(raw.upgrade)) return undefined;
+  return {update: asVersionString(raw.update), upgrade: asVersionString(raw.upgrade)};
+}
+
+/** Whether `version` brings the security fix that a check reported. The fix may be listed
+ *  before this machine has a build with it. */
+export const bringsFix = (version: string, security: UpdateSecurityInfo | undefined): boolean =>
+  !!security?.updateAvailable && (!security.fixedIn || compareSemver(version, security.fixedIn) >= 0);
+
 /**
  * Map the check endpoint's response body onto {@link UpdateCheckResult}.
  * Availability is decided by comparing the current version against
@@ -126,12 +147,13 @@ export function mapUpdateCheckResponse(currentVersion: string, body: unknown): U
     return {status: 'error', error: 'update check returned an unrecognized response'};
   }
   const r = body as Record<string, unknown>;
+  const offers = parseOffers(r.offers);
   const latestVersion = asVersionString(r.latestVersion);
   // The service reports a major number alongside the full latest version.
   // Older fixtures and self-hosted services can supply the version directly.
-  const latestMajor = typeof r.latestMajor === 'number' && latestVersion && semverMajor(latestVersion) === r.latestMajor
+  const latestMajor = offers ? offers.upgrade : typeof r.latestMajor === 'number' && latestVersion && semverMajor(latestVersion) === r.latestMajor
     ? latestVersion : asVersionString(r.latestMajor);
-  const latestForCurrentMajor = asVersionString(r.latestForCurrentMajor);
+  const latestForCurrentMajor = offers ? offers.update ?? currentVersion : asVersionString(r.latestForCurrentMajor);
   if (!latestVersion && !latestForCurrentMajor) {
     return {status: 'error', error: 'update check returned an unrecognized response'};
   }
@@ -144,6 +166,7 @@ export function mapUpdateCheckResponse(currentVersion: string, body: unknown): U
   }
 
   const candidate = latestForCurrentMajor ?? latestVersion!;
+  if (offers && security) security = {...security, updateAvailable: bringsFix(candidate, security)};
   const available = semverMajor(candidate) === semverMajor(currentVersion) && compareSemver(candidate, currentVersion) > 0;
   return {
     status: available ? 'update-available' : 'up-to-date',

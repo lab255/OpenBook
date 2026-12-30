@@ -1,0 +1,421 @@
+import React from 'react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {HttpDataClient, type DatabaseProperty, type DatabaseRow, type DatabaseView} from '@book.dev/sdk';
+import {DataProvider} from '@/data';
+import {I18nProvider} from '@/providers';
+import {ReadOnlyHere} from '@/lib/readOnlyHere';
+import {useFolds} from '@/lib/printing';
+import {saveBeforeLeaving} from '@/lib/saveBeforeLeaving';
+import {sendUnsavedEdits} from '@/lib/pageSaveStatus';
+import {ViewBody} from '../DatabaseView';
+import {useDatabase} from '../useDatabase';
+
+const navigation = vi.hoisted(() => ({
+  setPageHint: () => {}, renamePage: () => {}, openInSplit: () => {}, openInNew: () => {}, setActiveViewParam: () => {},
+  pages: [], primaryPageId: 'p', activeViewParam: null,
+}));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/providers', async () => ({
+  ...(await vi.importActual<typeof import('@/providers')>('@/providers')),
+  useNavigation: () => navigation,
+}));
+vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => () => {}}));
+vi.mock('@/components/ui/toast', () => ({showToast: toast}));
+
+const status = {
+  id: 'status', name: 'Status', type: 'status',
+  options: [{id: 'todo', label: 'Todo', color: 'gray'}, {id: 'done', label: 'Done', color: 'green'}],
+} as unknown as DatabaseProperty;
+const table = {id: 'v', name: 'Table', type: 'table', filters: [], sorts: []} as unknown as DatabaseView;
+const row = (id: string, name: string | null, properties: Record<string, unknown> = {}): DatabaseRow =>
+  ({id, name, properties, exports: {}, parentId: null, createdAt: '', updatedAt: ''}) as unknown as DatabaseRow;
+
+/** A library that answers over HTTP, kept in memory. */
+class Library {
+  rows: DatabaseRow[] = [];
+  /** What was asked for with POST, whether or not it was answered. */
+  posted: {name: string | null; properties?: unknown; key: string | null}[] = [];
+  deleted: string[] = [];
+  /** Names it doesn't take now. `lost`: it does, but the answer never arrives. */
+  refuses = new Set<string>();
+  lost = new Set<string>();
+  hold: Promise<void> | undefined;
+  private made = new Map<string, DatabaseRow>();
+
+  readonly client = new HttpDataClient('http://library.test', undefined, {
+    fetchImpl: ((input: string, init: RequestInit = {}) => this.answer(input, init)) as never,
+    createLiveSource: () => ({addEventListener: () => {}, close: () => {}}),
+  });
+
+  /** Somebody else changes the rows. */
+  change: (rows: DatabaseRow[]) => void = () => {};
+
+  constructor(rows: DatabaseRow[], private readonly view: DatabaseView) {
+    this.rows = rows;
+    this.client.subscribeRows = (_id, show) => {
+      this.change = (next) => { this.rows = next; show(next); };
+      return () => {};
+    };
+  }
+
+  private async answer(input: string, init: RequestInit): Promise<Response> {
+    const method = init.method ?? 'GET';
+    const id = input.split('/').pop()!;
+    if (method === 'POST' && input.endsWith('/rows')) {
+      const body = JSON.parse(String(init.body)) as {name: string | null; properties?: Record<string, unknown>};
+      const key = new Headers(init.headers).get('Idempotency-Key');
+      this.posted.push({name: body.name, properties: body.properties, key});
+      if (body.name !== null) await this.hold;
+      if (this.refuses.has(body.name ?? '')) throw new TypeError('Failed to fetch');
+      const made = (key && this.made.get(key)) || row(`row-${this.posted.length}`, body.name, body.properties);
+      if (!this.rows.some((r) => r.id === made.id)) this.rows = [...this.rows, made];
+      if (key) this.made.set(key, made);
+      if (this.lost.delete(body.name ?? '')) throw new TypeError('Failed to fetch');
+      return Response.json(made);
+    }
+    if (method === 'PATCH') {
+      const patch = JSON.parse(String(init.body)) as Partial<DatabaseRow>;
+      this.rows = this.rows.map((r) => (r.id === id ? {...r, ...patch} : r));
+      return Response.json(this.rows.find((r) => r.id === id));
+    }
+    if (method === 'DELETE') {
+      this.deleted.push(id);
+      this.rows = this.rows.filter((r) => r.id !== id);
+      return new Response(null, {status: 204});
+    }
+    if (input.endsWith('/rows')) return Response.json(this.rows);
+    return Response.json({id: 'db', pageId: 'p', name: 'Tasks', schema: {properties: [status], views: [this.view]}, rev: 1, createdAt: '', updatedAt: ''});
+  }
+
+  names = () => this.rows.map((r) => r.name);
+}
+
+const Table: React.FC = () => {
+  const db = useDatabase('p', 'db');
+  const folds = useFolds();
+  if (!db.database || !db.activeView) return null;
+  return <ViewBody db={db} view={db.activeView} columns={[status]} schema={[status]} folds={folds} />;
+};
+const page = (library: Library, shown = true, readOnly = false) => (
+  <DataProvider client={library.client}><I18nProvider>
+    <button>Elsewhere</button>
+    {shown && <ReadOnlyHere.Provider value={readOnly}><Table /></ReadOnlyHere.Provider>}
+  </I18nProvider></DataProvider>
+);
+
+async function setup({rows = [], view = table}: {rows?: DatabaseRow[]; view?: DatabaseView} = {}) {
+  const library = new Library(rows, view);
+  const {rerender} = render(page(library));
+  await screen.findAllByRole('button', {name: /^New/});
+  if (rows.length) await waitFor(() => expect(title(rows[0].id)).toBeTruthy());
+  return {library, show: (shown: boolean, readOnly?: boolean) => rerender(page(library, shown, readOnly))};
+}
+
+const title = (id: string) => document.querySelector<HTMLInputElement>(`[data-row-title="${id}"]`)!;
+const focused = () => document.activeElement as HTMLInputElement;
+const type = (value: string) => act(() => { focused().value = value; });
+const press = (key: string, more = {}) => fireEvent.keyDown(focused(), {key, ...more});
+const enter = (value: string) => { type(value); press('Enter'); };
+const newRow = (name = 'New row') => screen.getAllByRole('button', {name})[0];
+const isDraft = () => !focused().dataset.rowTitle && focused().tagName === 'INPUT';
+/** What the table says wasn't saved. */
+const unsaved = () => [...document.querySelectorAll('[data-unsaved-name] [title]:not(button)')].map((e) => e.textContent);
+/** The button is there twice, for a wide and for a narrow table. The stylesheet shows one. */
+const tryAgain = (which = 0) => fireEvent.click(screen.getAllByRole('button', {name: 'Try again'})[which]);
+/** Click "New row" and wait for the cursor in its name. */
+async function start(name?: string) {
+  fireEvent.click(newRow(name));
+  await waitFor(() => expect(focused().dataset.rowTitle).toBeTruthy());
+}
+
+let libraries: Library[] = [];
+beforeEach(() => { toast.mockClear(); libraries = []; });
+afterEach(() => { cleanup(); libraries.forEach((library) => library.refuses.clear()); });
+
+describe('adding rows from the keyboard', () => {
+  it('starts the next row on Enter, and the one after that', async () => {
+    const {library} = await setup();
+    await start();
+    enter('First');
+    expect(isDraft()).toBe(true);
+    enter('Second');
+    enter('Third');
+    expect(isDraft()).toBe(true);
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second', 'Third']));
+    await waitFor(() => expect(document.querySelectorAll('[data-row-title]')).toHaveLength(3));
+  });
+
+  it('keeps what is typed while the library is slow, and the order', async () => {
+    let answer = () => {};
+    const {library} = await setup();
+    library.hold = new Promise((done) => { answer = done; });
+    await start();
+    enter('First');
+    enter('Second');
+    enter('Third');
+    type('Fou');
+    await waitFor(() => expect(library.names()).toEqual(['First']));
+    await act(async () => answer());
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second', 'Third']));
+    expect(focused().value).toBe('Fou');
+  });
+
+  it.each(['Enter', 'Escape'])('ends on %s in an empty row and leaves none behind', async (key) => {
+    const {library} = await setup({rows: [row('a', 'Old')]});
+    await start();
+    press(key);
+    expect(document.activeElement).toBe(newRow());
+    await waitFor(() => expect(library.names()).toEqual(['Old']));
+    expect(library.deleted).toHaveLength(1);
+
+    await start();
+    enter('New');
+    press(key);
+    expect(document.activeElement).toBe(newRow());
+    await waitFor(() => expect(library.names()).toEqual(['Old', 'New']));
+    expect(library.posted).toHaveLength(2);
+    expect(library.deleted).toHaveLength(1);
+  });
+
+  it('keeps a nameless row that somebody else has filled meanwhile', async () => {
+    const {library} = await setup({view: {...table, groupByPropertyId: 'status'} as DatabaseView, rows: [row('a', 'Old', {status: 'todo'})]});
+    const mine = (properties: Record<string, unknown>) => library.rows.map((r) => (r.id === 'a' ? r : {...r, properties: {...r.properties, ...properties}}));
+    await start('New');
+    act(() => library.change(mine({notes: 'Call Ana'})));
+    press('Escape');
+    await act(async () => {});
+    expect(document.activeElement).toBe(newRow('New'));
+    expect(library.deleted).toEqual([]);
+
+    // The group it was made in doesn't count.
+    library.change([library.rows[0]]);
+    await start('New');
+    press('Escape');
+    await waitFor(() => expect(library.deleted).toHaveLength(1));
+  });
+
+  it('adds a named row when it is left', async () => {
+    const {library} = await setup();
+    await start();
+    enter('First');
+    type('Second');
+    press('Escape');
+    expect(document.activeElement).toBe(newRow());
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+  });
+
+  it('goes from a name to the row’s next cell on Tab', async () => {
+    const {library} = await setup();
+    await start();
+    enter('First');
+    type('Second');
+    press('Tab');
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+    await waitFor(() => expect(focused().closest('[data-row-anchor]')?.getAttribute('data-row-anchor')).toBe('row-2'));
+    expect(focused().dataset.rowTitle).toBeUndefined();
+  });
+
+  it('leaves Enter and Escape to an input method while it composes', async () => {
+    const {library} = await setup();
+    await start();
+    press('Enter', {isComposing: true});
+    press('Escape', {keyCode: 229});
+    expect(focused().dataset.rowTitle).toBe('row-1');
+    enter('会議');
+    type('資料');
+    press('Enter', {isComposing: true});
+    await waitFor(() => expect(library.names()).toEqual(['会議']));
+    expect(library.deleted).toEqual([]);
+  });
+
+  it('stays in the group where it started', async () => {
+    const {library} = await setup({rows: [row('a', 'Old', {status: 'todo'})], view: {...table, groupByPropertyId: 'status'} as DatabaseView});
+    await start('New');
+    enter('First');
+    enter('Second');
+    await waitFor(() => expect(library.names()).toEqual(['Old', 'First', 'Second']));
+    expect(library.posted.map((p) => p.properties)).toEqual([{status: 'todo'}, {status: 'todo'}]);
+  });
+
+  it('keeps the cursor in the name of an older row, and never removes that row', async () => {
+    const {library} = await setup({rows: [row('a', 'Old'), row('b', null)]});
+    title('a').focus();
+    enter('Older');
+    await waitFor(() => expect(library.names()[0]).toBe('Older'));
+    await waitFor(() => expect(document.activeElement).toBe(title('a')));
+    title('b').focus();
+    press('Enter');
+    press('Escape');
+    expect(library.deleted).toEqual([]);
+    expect(library.names()).toEqual(['Older', null]);
+  });
+});
+
+describe('a typed name that isn’t saved', () => {
+  async function failing(...names: string[]) {
+    const all = await setup();
+    libraries.push(all.library);
+    names.forEach((name) => all.library.refuses.add(name));
+    await start();
+    enter('First');
+    return all;
+  }
+
+  it.each([
+    ['Escape', () => press('Escape')],
+    ['Tab', () => press('Tab')],
+    ['a click elsewhere', () => act(() => screen.getByRole('button', {name: 'Elsewhere'}).focus())],
+  ])('is shown after %s, and can be tried again', async (_how, leave) => {
+    const {library} = await failing('Second');
+    type('Second');
+    leave();
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    expect(screen.getByRole('alert').textContent).toContain('Not saved');
+    expect(toast).not.toHaveBeenCalled();
+
+    library.refuses.clear();
+    tryAgain();
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+    await waitFor(() => expect(unsaved()).toEqual([]));
+  });
+
+  it('is shown while the next one is being typed, which stays as it is', async () => {
+    const {library} = await failing('Second');
+    enter('Second');
+    type('Third');
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    expect(isDraft()).toBe(true);
+    expect(focused().value).toBe('Third');
+    press('Enter');
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Third']));
+    fireEvent.click(screen.getAllByRole('button', {name: 'Discard “Second”'})[0]);
+    expect(unsaved()).toEqual([]);
+    expect(await saveBeforeLeaving()).toBe('saved');
+  });
+
+  it('becomes one row, even if only the answer was lost', async () => {
+    const {library} = await failing();
+    library.lost.add('Second');
+    enter('Second');
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    tryAgain();
+    await waitFor(() => expect(unsaved()).toEqual([]));
+    expect(library.names()).toEqual(['First', 'Second']);
+    const keys = library.posted.filter((p) => p.name === 'Second').map((p) => p.key);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('is said in a message where no table shows it, and is there when one does', async () => {
+    const {library, show} = await failing('Second');
+    enter('Second');
+    show(false);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0].message).toBe('“Second” wasn’t saved');
+    show(true);
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    library.refuses.clear();
+    await act(async () => toast.mock.calls[0][0].onAction());
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+    expect(unsaved()).toEqual([]);
+  });
+
+  it('is said again when trying again from the message fails too', async () => {
+    const {library, show} = await failing('Second');
+    enter('Second');
+    show(false);
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    await act(async () => toast.mock.calls[0][0].onAction());
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+    expect(toast.mock.calls[1][0].message).toBe('“Second” wasn’t saved');
+    // Nobody asked this time, and it has been said.
+    await act(async () => { await saveBeforeLeaving(); });
+    expect(toast).toHaveBeenCalledTimes(2);
+    library.refuses.clear();
+    await act(async () => toast.mock.calls[1][0].onAction());
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+  });
+
+  it('keeps to the columns, with both ways to try again', async () => {
+    const {library} = await failing('Second');
+    enter('Second');
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+    const [name, rest, ...more] = document.querySelector<HTMLTableRowElement>('[data-unsaved-name]')!.cells;
+    expect(more).toEqual([]);
+    expect(1 + rest.colSpan).toBe(document.querySelector('thead tr:last-child')!.children.length);
+    const before = (cell: Element) => cell.querySelectorAll('.w-3\\.5.shrink-0').length;
+    expect(before(name)).toBe(before(focused().closest('td')!));
+    expect(name.textContent).toBe('📄Second');
+    expect(rest.textContent).toContain('Not saved');
+    library.refuses.clear();
+    tryAgain(1);
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+  });
+
+  it('stays to be seen once the table can only be read', async () => {
+    const {show} = await failing('Second');
+    enter('Second');
+    show(true, true);
+    await waitFor(() => expect(unsaved()).toEqual(['Second']));
+  });
+
+  it.each([
+    ['the table goes away', (show: (shown: boolean, readOnly?: boolean) => void) => show(false)],
+    ['the table can only be read', (show: (shown: boolean, readOnly?: boolean) => void) => show(true, true)],
+  ])('doesn’t happen because %s with the cursor in it', async (_what, leave) => {
+    const {library, show} = await failing();
+    type('Second');
+    leave(show);
+    await waitFor(() => expect(library.names()).toEqual(['First', 'Second']));
+  });
+
+  describe('when the window closes', () => {
+    const slowly = (library: Library) => {
+      Object.defineProperty(library, 'hold', {get: () => new Promise((done) => { setTimeout(done, 100); })});
+    };
+
+    it('is waited for, with all the others and the one in the field', async () => {
+      const {library} = await failing();
+      slowly(library);
+      enter('Second');
+      enter('Third');
+      type('Fourth');
+      let answer: string | undefined;
+      await act(async () => { answer = await saveBeforeLeaving(); });
+      expect(answer).toBe('saved');
+      expect(library.names()).toEqual(['First', 'Second', 'Third', 'Fourth']);
+    });
+
+    it('keeps the window from going quietly', async () => {
+      const {library} = await failing('Second');
+      enter('Second');
+      await waitFor(() => expect(unsaved()).toEqual(['Second']));
+      let answer: string | undefined;
+      await act(async () => { answer = await saveBeforeLeaving(); });
+      expect(answer).toBe('failed');
+      expect(unsaved()).toEqual(['Second']);
+      const leave = new Event('beforeunload', {cancelable: true});
+      window.dispatchEvent(leave);
+      expect(leave.defaultPrevented).toBe(true);
+
+      library.refuses.clear();
+      await act(async () => { answer = await saveBeforeLeaving(); });
+      expect(answer).toBe('saved');
+      const again = new Event('beforeunload', {cancelable: true});
+      window.dispatchEvent(again);
+      expect(again.defaultPrevented).toBe(false);
+    });
+
+    it('is sent at once when a browser tab closes, without waiting for the ones before', async () => {
+      const {library} = await failing();
+      await waitFor(() => expect(library.names()).toEqual(['First']));
+      library.hold = new Promise(() => {});
+      enter('Second');
+      enter('Third');
+      type('Fourth');
+      act(() => { focused().blur(); sendUnsavedEdits(); });
+      await waitFor(() => expect(library.posted.map((p) => p.name)).toEqual([null, 'Second', 'Third', 'Fourth']));
+    });
+  });
+});

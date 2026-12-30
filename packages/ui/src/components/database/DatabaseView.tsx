@@ -1,6 +1,6 @@
 import {focusPanelOnTouch} from '@/components/ui/dialog-focus';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, CalendarClock, ChevronDown, ChevronRight, Copy, Download, Filter as FilterIcon, GripVertical, MoreHorizontal, PanelRightOpen, Pencil, Plus, RotateCw, Rows3, Save, Search, Trash2, Upload, X} from 'lucide-react';
 import {
   buildRowTree,
   dateStart,
@@ -23,6 +23,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -58,10 +60,11 @@ import {usePageAccess} from '@/lib/useCanWrite';
 import {useNavigation, useTranslation} from '@/providers';
 import {t, type TKey} from '@/i18n';
 import {PageIcon} from '@/components/PageIcon';
-import {useCanManageSharing} from '@/components/ShareDialog';
+import {useSharingCapability} from '@/components/ShareDialog';
 import {cn} from '@/lib/utils';
-import {useFolds, usePrinting} from '@/lib/printing';
-import {TOOLBAR} from '@/screens/page-app-classes';
+import {isComposing} from '@/lib/composing';
+import {useFolds, usePrinting, type Folds} from '@/lib/printing';
+import {ROW_TOOLS, TOOLBAR, UNDER_TOOLBAR, UNSAVED_NAME} from '@/screens/page-app-classes';
 import {downloadText, safeFilename} from '@/lib/download';
 import {canDeleteDatabaseView, useDatabase, type UseDatabase} from './useDatabase';
 import {ColumnGroupRow, layoutColumns, type ColumnTarget, type ColumnTrack} from './columnGroups';
@@ -71,11 +74,13 @@ import {CellLine, printedText, useRowsInView, useTapMenus} from './CellLine';
 import {cellValue, rowsToCsv} from './databaseCells';
 import {RowValueCell} from './RowValueCell';
 import {UnsavedMark, useUnsavedCell} from './unsavedCells';
+import {newRowNames, useUnsavedNames, type NewRowName} from './newRowNames';
 import {AddPropertyMenu, AddViewMenu, FieldsMenu, FilterChips, FilterMenu, GroupChips, GroupMenu, importCsvFile, MetricsBar, PropertyMenu, SortChips, SortMenu, SummaryPicker, ViewOptionsMenu, viewIcon, viewTypePatch, VIEW_TYPES} from './databaseMenus';
 import type {PropertyMenuHandle} from './databaseMenus';
 import {
   BoardView,
   CalendarView,
+  foldsEmptyGroups,
   GalleryView,
   groupCollapsed,
   GroupContextMenu,
@@ -101,19 +106,19 @@ const exprValueOf = (row: DatabaseRow, property: DatabaseProperty): unknown =>
 /** Per-row `⋯` overflow menu: the shared row item list ({@link RowMenuItems})
  *  rendered through the dropdown family — the same items as the right-click
  *  menus, so the two surfaces can't drift (TBL-9). */
-const RowMenu: React.FC<{db: UseDatabase; rowId: string; bulk?: RowMenuBulk | null}> = ({db, rowId, bulk}) => (
+const RowMenu: React.FC<{db: UseDatabase; rowId: string; bulk?: RowMenuBulk | null; onAddSub?: () => void}> = ({db, rowId, bulk, onAddSub}) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <IconButton
         size="sm"
-        className="text-muted-foreground/80 opacity-0 transition group-hover:opacity-100"
+        className={cn('text-muted-foreground/80', ROW_TOOLS.tool)}
         aria-label={t('database.table.rowActions')}
       >
         <MoreHorizontal className="h-4 w-4" />
       </IconButton>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className={MENU_WIDTH_MD}>
-      <RowMenuItems db={db} rowId={rowId} menu="dropdown" withTemplate bulk={bulk} />
+      <RowMenuItems db={db} rowId={rowId} menu="dropdown" withTemplate bulk={bulk} onAddSub={onAddSub} />
     </DropdownMenuContent>
   </DropdownMenu>
 );
@@ -131,13 +136,13 @@ interface RowTreeInfo {
 }
 
 /** The title cell: indent + expand toggle (sub-items), drag handle, icon + name.
- *  Row actions (add-sub / open / menu) live in {@link DataRow}'s hover overlay so
- *  they don't steal width from the name. */
-const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo}> = ({
+ *  Row actions (add-sub / open / menu) are {@link DataRow}'s, at the cell's edge. */
+const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React.ReactNode; tree?: RowTreeInfo; entry: RowEntry}> = ({
   row,
   db,
   dragHandle,
   tree,
+  entry,
 }) => {
   const viewOnly = useReadOnlyHere();
   const unsaved = useUnsavedCell(row.id, TITLE_PROPERTY_ID);
@@ -166,17 +171,24 @@ const TitleCell: React.FC<{row: DatabaseRow; db: UseDatabase; dragHandle?: React
       aria-invalid={unsaved ? true : undefined}
       onBlur={(e) => {
         if (e.target.value !== name || (unsaved && !viewOnly)) void db.renameRow(row.id, e.target.value);
+        entry.left(row.id, e.target);
       }}
       onKeyDown={(e) => {
-        // Enter commits the title (rename happens on blur), like a form field.
-        if (e.key === 'Enter') e.currentTarget.blur();
+        if (!viewOnly && !isComposing(e.nativeEvent)) entry.onKeyDown(row.id, e);
       }}
       placeholder={t('common.untitled')}
-      className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
+      className={cn('w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground', ROW_TOOLS.name)}
     />
     {unsaved && <UnsavedMark />}
   </div>;
 };
+
+/** What Enter and Escape do in a row's name. A row made with "New row" is new until its name
+ *  is left: Enter then starts the next one, and an empty one goes away again. */
+interface RowEntry {
+  onKeyDown: (rowId: string, event: React.KeyboardEvent<HTMLInputElement>) => void;
+  left: (rowId: string, input: HTMLInputElement) => void;
+}
 
 /** `columns` are the displayed properties; `schema` is the full set (formula resolution). */
 interface ViewProps {
@@ -255,8 +267,9 @@ export const CellContextMenu: React.FC<{
   property?: DatabaseProperty;
   value?: unknown;
   bulk?: RowMenuBulk | null;
+  onAddSub?: () => void;
   children: React.ReactNode;
-}> = ({db, view, row, property, value, bulk, children}) => {
+}> = ({db, view, row, property, value, bulk, onAddSub, children}) => {
   const {t} = useTranslation();
   const filter = property && view ? quickFilter(property, value) : null;
   const filterPhrase = filter ? t(filter.phraseKey, filter.phraseValue === undefined ? undefined : {value: filter.phraseValue}) : '';
@@ -309,7 +322,7 @@ export const CellContextMenu: React.FC<{
             </>
           )}
         </WhenEditable>
-        <RowMenuItems db={db} rowId={row.id} menu="context" bulk={bulk} />
+        <RowMenuItems db={db} rowId={row.id} menu="context" bulk={bulk} onAddSub={onAddSub} />
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -357,7 +370,7 @@ const ColumnContextMenu: React.FC<{
   );
 };
 
-const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, headings, tree, selection, bulk}) => {
+const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; drag: DragApi; entry: RowEntry; headings?: {names: Map<string, string>; lined: boolean}; tree?: RowTreeInfo; selection?: {selected: boolean; onToggle: () => void}; bulk?: RowMenuBulk | null}> = ({db, columns, tracks, row, drag, entry, headings, tree, selection, bulk}) => {
   // Colour rules resolve against the rollup rows/properties so a rule on a
   // cross-database rollup matches the value the cells display.
   const accent = db.activeView ? rowColor(row, db.activeView, db.rollupProperties, db.rollupRows) : undefined;
@@ -403,8 +416,8 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
       >
         {/* The title cell right-clicks into the same row menu as every other
             cell (no property section — there's no title quick-filter). */}
-        <CellContextMenu db={db} view={db.activeView} row={row} bulk={bulk}>
-          <div className="relative flex min-h-7 items-center">
+        <CellContextMenu db={db} view={db.activeView} row={row} bulk={bulk} onAddSub={tree?.onAddSub}>
+          <div className={cn('flex min-h-7 items-center', ROW_TOOLS.cell)}>
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {selection && (
                 <input
@@ -420,19 +433,18 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
                 />
               )}
               <div className="min-w-0 flex-1">
-                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} />
+                <TitleCell row={row} db={db} dragHandle={handle} tree={tree} entry={entry} />
               </div>
             </div>
-            {/* Row actions float over the cell's tail on hover instead of
-                reserving permanent width — the name keeps the full column.
-                (Centered via inset-y + items-center, not translate: the desktop
-                WKWebView doesn't apply Tailwind v4's `translate` property.) */}
-            <div className="absolute inset-y-0 right-0 z-raised flex items-center gap-0.5 rounded-md bg-card pl-0.5 opacity-0 print:hidden shadow-sm ring-1 ring-border/60 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            {/* The name gives way to these while they show, so they never lie over it.
+                Tailwind also reads this file for the exported viewer, whose bytes stay the
+                same with two classes that nothing here needs: pl-0.5 ring-border/60 */}
+            <div className={ROW_TOOLS.bar}>
               {tree && <WhenEditable>
                 <IconButton
                   size="sm"
                   onClick={tree.onAddSub}
-                  className="text-muted-foreground/80"
+                  className={cn('text-muted-foreground/80', ROW_TOOLS.add)}
                   aria-label={t('database.table.addChild')}
                   title={t('database.table.addChild')}
                 >
@@ -442,13 +454,13 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
               <IconButton
                 size="sm"
                 onClick={() => db.openRow(row.id)}
-                className="text-muted-foreground/80"
+                className={cn('text-muted-foreground/80', ROW_TOOLS.open)}
                 aria-label={t('database.table.openRow')}
                 title={t('database.table.openSplit')}
               >
                 <PanelRightOpen className="h-3.5 w-3.5" />
               </IconButton>
-              <RowMenu db={db} rowId={row.id} bulk={bulk} />
+              <RowMenu db={db} rowId={row.id} bulk={bulk} onAddSub={tree?.onAddSub} />
             </div>
           </div>
         </CellContextMenu>
@@ -472,7 +484,7 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
         return (
           <td key={property.id} data-label={property.name} data-text={printedText(property.type, value)} className="border-l border-border/70 align-middle">
             {headings?.names.has(key) && <span className="ob-print-group" data-lined={headings.lined || undefined}>{headings.names.get(key)}</span>}
-            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk}>
+            <CellContextMenu db={db} view={db.activeView} row={row} property={property} value={value} bulk={bulk} onAddSub={tree?.onAddSub}>
               {db.activeView?.wrapCells ? cell : <CellLine type={property.type}>{cell}</CellLine>}
             </CellContextMenu>
           </td>
@@ -483,8 +495,15 @@ const DataRow: React.FC<ViewProps & {tracks: ColumnTrack[]; row: DatabaseRow; dr
   );
 };
 
-/** Focus a (possibly not-yet-rendered) row's title input, retrying briefly. */
-export function focusRowTitle(rowId: string, attempt = 0): void {
+const rowTitle = (rowId: string): HTMLInputElement | null =>
+  document.querySelector<HTMLInputElement>(`[data-row-title="${rowId}"]`);
+
+/** The first cell after a row's name that can take focus. */
+const cellAfterTitle = (rowId: string): HTMLElement | null | undefined =>
+  rowTitle(rowId)?.closest('tr')?.querySelector<HTMLElement>('td ~ td :is(input, button, select, textarea, a[href], [tabindex="0"])');
+
+/** Focus a (possibly not-yet-rendered) row's name, or another field of it, retrying briefly. */
+function focusRow(rowId: string, find: (rowId: string) => HTMLElement | null | undefined = rowTitle, attempt = 0): void {
   // The row may land asynchronously (create → refetch), so this retries — but
   // it must never STEAL focus: if the user has since moved into another field
   // or an open popover (e.g. the dependency picker, which closes on focus
@@ -497,26 +516,194 @@ export function focusRowTitle(rowId: string, attempt = 0): void {
       active.tagName === 'TEXTAREA' ||
       active.closest('[data-radix-popper-content-wrapper]') !== null);
   if (userMovedOn) return;
-  const el = document.querySelector<HTMLInputElement>(`[data-row-title="${rowId}"]`);
+  const el = rowTitle(rowId) && (find(rowId) ?? rowTitle(rowId));
   if (el) {
     el.focus();
+    // Behind the name, where it was when Enter saved it.
+    if (el instanceof HTMLInputElement && el === rowTitle(rowId)) el.setSelectionRange(el.value.length, el.value.length);
     return;
   }
-  if (attempt < 10) setTimeout(() => focusRowTitle(rowId, attempt + 1), 50);
+  if (attempt < 10) setTimeout(() => focusRow(rowId, find, attempt + 1), 50);
 }
 
-const NewRowRow: React.FC<{colSpan: number; onClick: () => void; label?: string}> = ({colSpan, onClick, label}) => (
-  <tr className="print:hidden">
-    <td colSpan={colSpan} className="p-0">
-      <button
-        onClick={onClick}
-        className="flex w-full items-center gap-1 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-      >
-        <Plus className="h-4 w-4" /> {label ?? t('database.empty.addRow')}
-      </button>
-    </td>
-  </tr>
+/** Whether a row still has nothing but what it was made with. */
+function isUntouched(rows: DatabaseRow[], id: string, schema: DatabaseProperty[], initial: Record<string, unknown> = {}): boolean {
+  const row = rows.find((r) => r.id === id);
+  if (!row || row.name?.trim() || rows.some((r) => r.parentId === id)) return false;
+  const numbers = new Set(schema.filter((p) => p.type === 'unique_id').map((p) => p.id));
+  return Object.entries(row.properties).every(([key, value]) =>
+    numbers.has(key) || value == null || value === '' || value === false || (Array.isArray(value) && value.length === 0) || JSON.stringify(value) === JSON.stringify(initial[key]));
+}
+
+const newRowButton = (from: Element): HTMLElement | null | undefined => from.closest('tbody')?.querySelector<HTMLElement>('[data-new-row]');
+
+/** The Name cell of a row that isn't one yet, lined up with the rows above it. */
+const NameCell: React.FC<{inset: React.ReactNode; tools?: React.ReactNode; children: React.ReactNode}> = ({inset, tools, children}) => (
+  <td className="sticky left-0 z-sticky border-r border-border bg-background px-2 py-0 align-middle">
+    <div className={cn('flex items-center gap-1.5', ROW_TOOLS.cell)}>
+      <WhenEditable><span className="w-3.5 shrink-0" /></WhenEditable>
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        {inset}
+        <PageIcon value={null} className="shrink-0 text-sm leading-none" />
+        {children}
+      </div>
+      {tools}
+    </div>
+  </td>
 );
+
+/** Typed names that weren't saved, with what to do about them: beside the name in a narrow
+ *  table, in the rest of the row in a wide one. */
+const UnsavedNames: React.FC<{db: UseDatabase; names: NewRowName[]; inset: React.ReactNode; colSpan: number}> = ({db, names, inset, colSpan}) => {
+  const client = useData();
+  return names.map(({key, name}) => {
+    const retry = () => void db.retryNamedRow(key).then((id) => id && focusRow(id));
+    const discard = (
+      <IconButton
+        size="sm"
+        className={ROW_TOOLS.tool}
+        aria-label={t('unsaved.discardRow', {name})}
+        title={t('unsaved.discardRow', {name})}
+        onClick={(e) => {
+          e.currentTarget.closest('table')?.querySelector<HTMLElement>('[data-new-row]')?.focus();
+          newRowNames(client, db.database!.id).discard(key);
+        }}
+      >
+        <X className="h-3.5 w-3.5" />
+      </IconButton>
+    );
+    return (
+      <tr key={key} data-unsaved-name className="h-[33px] border-b border-border/70 print:hidden">
+        <NameCell
+          inset={inset}
+          tools={
+            <div className={UNSAVED_NAME.beside}>
+              <IconButton size="sm" className={UNSAVED_NAME.retryIcon} aria-label={t('unsaved.tryAgain')} title={t('unsaved.tryAgain')} onClick={retry}>
+                <RotateCw className="h-3.5 w-3.5" />
+              </IconButton>
+              {discard}
+            </div>
+          }
+        >
+          <span title={name} className={UNSAVED_NAME.name}>{name}</span>
+        </NameCell>
+        <td colSpan={colSpan - 1} className="border-l border-border/70 px-2 py-0 align-middle">
+          <div className={UNSAVED_NAME.rest}>
+            <span role="alert" className={UNSAVED_NAME.mark}>
+              <span className="sr-only">{name} </span>{t('networkView.mark')}
+            </span>
+            <div className={UNSAVED_NAME.after}>
+              <Button variant="ghost" size="xs" className={UNSAVED_NAME.retry} onClick={retry}>{t('unsaved.tryAgain')}</Button>
+              {discard}
+            </div>
+          </div>
+        </td>
+      </tr>
+    );
+  });
+};
+
+/** The next row while it is only a name on this screen. However it goes away, it hands on what
+ *  was typed: React reports no blur for a field that is removed. */
+const DraftRow: React.FC<{
+  colSpan: number;
+  inset: React.ReactNode;
+  field: React.RefObject<HTMLInputElement | null>;
+  take: (input: HTMLInputElement) => Promise<string | undefined> | undefined;
+  onEnd: () => void;
+}> = ({colSpan, inset, field, take, onEnd}) => {
+  const latest = useRef(take);
+  latest.current = take;
+  useLayoutEffect(() => {
+    const input = field.current;
+    return () => { if (input) void latest.current(input); };
+  }, [field]);
+  return (
+    <tr className="group h-[33px] border-b border-border/70 print:hidden">
+      <NameCell inset={inset}>
+        <input
+          ref={field}
+          autoFocus
+          enterKeyHint="next"
+          placeholder={t('common.untitled')}
+          aria-label={t('database.empty.addRow')}
+          className="w-full bg-transparent text-sm outline-hidden placeholder:text-placeholder-foreground"
+          onBlur={(e) => {
+            // Switching to another window leaves the cursor here.
+            if (document.activeElement === e.target) return;
+            void take(e.target);
+            onEnd();
+          }}
+          onKeyDown={(e) => {
+            if (isComposing(e.nativeEvent)) return;
+            const input = e.currentTarget;
+            const named = !!input.value.trim();
+            if (e.key === 'Escape' || (e.key === 'Enter' && !named)) {
+              e.preventDefault();
+              newRowButton(input)?.focus();
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              void take(input);
+            } else if (e.key === 'Tab' && !e.shiftKey && named) {
+              e.preventDefault();
+              void take(input)?.then((id) => id && focusRow(id, cellAfterTitle));
+              input.blur();
+            }
+          }}
+        />
+      </NameCell>
+      <td colSpan={colSpan - 1} className="border-l border-border/70" />
+    </tr>
+  );
+};
+
+/**
+ * "New row", and above it the next row (`drafting`): typing never waits for the library, and an
+ * empty one is never saved. Enter adds it and starts another. Leaving it adds it too.
+ */
+const NewRows: React.FC<{
+  db: UseDatabase;
+  colSpan: number;
+  label?: string;
+  /** Room for what a row has before its icon, so the draft's name lines up. */
+  inset: React.ReactNode;
+  drafting: boolean;
+  onDraftEnd: () => void;
+  unsaved: NewRowName[];
+  add: () => Promise<string | undefined>;
+  addNamed: (name: string) => Promise<string | undefined>;
+  /** A row without a name yet, from the button. */
+  onAdded: (rowId: string) => void;
+}> = ({db, colSpan, label, inset, drafting, onDraftEnd, unsaved, add, addNamed, onAdded}) => {
+  const draft = useRef<HTMLInputElement>(null);
+  const take = (input: HTMLInputElement): Promise<string | undefined> | undefined => {
+    const name = input.value;
+    input.value = '';
+    return name.trim() ? addNamed(name) : undefined;
+  };
+  return (
+    <>
+      <UnsavedNames db={db} names={unsaved} inset={inset} colSpan={colSpan} />
+      {drafting && <DraftRow colSpan={colSpan} inset={inset} field={draft} take={take} onEnd={onDraftEnd} />}
+      <tr className="print:hidden">
+        <td colSpan={colSpan} className="p-0">
+          <button
+            data-new-row=""
+            // Leaving the draft would move this button away before the click lands on it.
+            onMouseDown={(e) => { if (drafting) e.preventDefault(); }}
+            onClick={() => {
+              if (drafting && draft.current) void take(draft.current);
+              else void add().then((id) => id && onAdded(id));
+            }}
+            className="flex w-full items-center gap-1 px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+          >
+            <Plus className="h-4 w-4" /> {label ?? t('database.empty.addRow')}
+          </button>
+        </td>
+      </tr>
+    </>
+  );
+};
 
 /**
  * A per-group calculation row: applies the view's column summary config (the
@@ -560,6 +747,47 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   const propertyMenuRefs = useRef(new Map<string, PropertyMenuHandle | null>());
   const {t} = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The group whose next row is being named, and the row "New row" has just made.
+  const [draftIn, setDraftIn] = useState<string | null>(null);
+  const newRow = useRef<{id: string; group: string; initial?: Record<string, unknown>} | null>(null);
+  const unsavedNames = useUnsavedNames(db.database!.id);
+  const entry: RowEntry = {
+    left: (id, input) => {
+      if (newRow.current?.id === id && document.activeElement !== input) newRow.current = null;
+    },
+    onKeyDown: (id, event) => {
+      const input = event.currentTarget;
+      const started = newRow.current?.id === id ? newRow.current : null;
+      const named = !!input.value.trim();
+      if (event.key !== 'Enter' && (event.key !== 'Escape' || !started || named)) return;
+      event.preventDefault();
+      if (!started) {
+        // Leaving the name saves it.
+        input.blur();
+        setTimeout(() => focusRow(id));
+      } else if (named) {
+        setDraftIn(started.group);
+      } else {
+        newRowButton(input)?.focus();
+        // Somebody else can have put something in it meanwhile.
+        if (isUntouched(db.rows, id, schema, started.initial)) void db.deleteRow(id);
+      }
+    },
+  };
+  const newRows = (group: string, {properties, parentId}: {properties?: Record<string, unknown>; parentId?: string} = {}) => ({
+    db,
+    colSpan,
+    unsaved: unsavedNames.filter((n) => n.group === group),
+    add: () => (parentId ? db.addSubItem(parentId) : db.addRow(properties)),
+    addNamed: (name: string) => db.addNamedRow(group, name, {properties, parentId}),
+    drafting: draftIn === group,
+    onDraftEnd: () => setDraftIn((now) => (now === group ? null : now)),
+    onAdded: (id: string) => {
+      newRow.current = {id, group, initial: properties};
+      focusRow(id);
+    },
+    inset,
+  });
   // True once the table is horizontally scrolled (drives the frozen-column shadow).
   const [hScrolled, setHScrolled] = useState(false);
   const tapMenus = useTapMenus();
@@ -676,12 +904,19 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
       return next;
     });
 
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   const groups = groupProp || groupByParent ? groupRowsBy(db.visibleRows, view.groupByPropertyId, schema) : null;
+  // In a folded group, one that is gone, or once this can only be read, they stand at the end.
+  const openGroups = new Set(viewOnly ? [] : groups ? groups.filter((g) => !groupCollapsed(g, collapsed, collapseEmpty)).map((g) => g.key) : ['']);
+  const namesElsewhere = unsavedNames.filter((n) => !openGroups.has(n.group));
   const allCollapsed = !!groups && groups.length > 0 && groups.every((g) => groupCollapsed(g, collapsed, collapseEmpty));
   // Flat (ungrouped) view arranges rows into a sub-item tree.
   const treeRows = flattenRowTree(buildRowTree(db.visibleRows), collapsedRows);
   const anyExpandable = treeRows.some((n) => n.children.length > 0);
+  const inset = <>
+    {canReorder && <span className="w-3.5 shrink-0" />}
+    {anyExpandable && !groups && <span className="w-5 shrink-0" />}
+  </>;
   const treeInfo = (node: (typeof treeRows)[number]): RowTreeInfo => ({
     depth: node.depth,
     hasChildren: node.children.length > 0,
@@ -692,7 +927,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
   });
 
   return (
-    <div>
+    <div className={unsavedNames.length ? UNSAVED_NAME.table : undefined}>
       {selected.size > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 rounded-md border border-border bg-accent/30 px-3 py-1.5 text-sm print:hidden">
           <span className="font-medium">{t('database.table.selected', {count: selected.size})}</span>
@@ -857,8 +1092,7 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                     ? {[groupProp.id]: [group.key]}
                     : undefined;
               // In a parent-grouped table, "New" inside a group creates a sub-item.
-              const addInGroup = (): Promise<string | undefined> =>
-                groupByParent && group.key !== '__none__' ? db.addSubItem(group.key) : db.addRow(initial);
+              const input = groupByParent && group.key !== '__none__' ? {parentId: group.key} : {properties: initial};
               return (
                 <tbody key={group.key} className="border-b border-border">
                   <tr className="bg-muted/20">
@@ -887,16 +1121,10 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
                   </tr>
                   {!isCollapsed &&
                   group.rows.map((row) => (
-                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
+                    <DataRow key={row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={row} drag={drag} entry={entry} headings={headings} selection={selectionOf(row.id)} bulk={bulkFor(row.id)} />
                   ))}
                   {!isCollapsed && !viewOnly && (
-                    <NewRowRow
-                      colSpan={colSpan}
-                      label={t('database.board.add')}
-                      onClick={() =>
-                        void addInGroup().then((id) => id && focusRowTitle(id))
-                      }
-                    />
+                    <NewRows label={t('database.board.add')} {...newRows(group.key, input)} />
                   )}
                   {!isCollapsed && hasSummaries && (
                     <GroupSummaryRow db={db} tracks={tracks} rows={group.rows} summaryOf={summaryOf} />
@@ -907,15 +1135,17 @@ const TableView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, v
           ) : (
             <tbody>
               {treeRows.map((node) => (
-                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
+                <DataRow key={node.row.id} db={db} columns={columns} tracks={tracks} schema={schema} row={node.row} drag={drag} entry={entry} headings={headings} tree={treeInfo(node)} selection={selectionOf(node.row.id)} bulk={bulkFor(node.row.id)} />
               ))}
               {db.visibleRows.length === 0 && (
                 <TableEmptyRow db={db} view={view} colSpan={colSpan} />
               )}
               {/* A fresh row drops the caret straight into its title. */}
-              {!viewOnly && <NewRowRow colSpan={colSpan} onClick={() => void db.addRow().then((id) => id && focusRowTitle(id))} />}
+              {!viewOnly && <NewRows {...newRows('')} />}
             </tbody>
           )}
+
+          {namesElsewhere.length > 0 && <tbody><UnsavedNames db={db} names={namesElsewhere} inset={inset} colSpan={colSpan} /></tbody>}
 
           {db.visibleRows.length > 0 && (hasSummaries || !viewOnly) && <tfoot inert={viewOnly} className={hasSummaries ? undefined : 'print:hidden'}>
             <tr className="border-t border-border text-xs">
@@ -971,7 +1201,7 @@ const ListRow: React.FC<{db: UseDatabase; columns: DatabaseProperty[]; row: Data
 const ListView: React.FC<ViewProps & {view: DbView}> = ({db, columns, schema, view}) => {
   const groupByParent = view.groupByPropertyId === PARENT_GROUP_ID;
   const groupProp = !groupByParent && view.groupByPropertyId ? schema.find((p) => p.id === view.groupByPropertyId) : undefined;
-  const collapseEmpty = view.collapseEmptyGroups ?? true;
+  const collapseEmpty = foldsEmptyGroups(view);
   useRelationGroupTitles(groupProp);
   const [collapsed, setCollapsed] = useFolds();
   const toggle = (key: string) =>
@@ -1051,11 +1281,12 @@ const NewerClientRequiredView: React.FC<{type: unknown}> = ({type}) => (
 );
 
 /** Render the active view's body for its layout type. */
-export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: DatabaseProperty[]; schema: DatabaseProperty[]; canEdit?: boolean; canManagePublication?: boolean}> = ({
+export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: DatabaseProperty[]; schema: DatabaseProperty[]; canEdit?: boolean; canManagePublication?: boolean; folds: Folds}> = ({
   db,
   view,
   columns,
   schema,
+  folds,
   canEdit = true,
   canManagePublication = true,
 }) => {
@@ -1084,7 +1315,7 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
   case 'gallery':
     return <GalleryView db={db} view={view} properties={columns} />;
   case 'board':
-    return <BoardView db={db} view={view} properties={schema} cardProperties={columns} />;
+    return <BoardView key={view.id} db={db} view={view} properties={schema} cardProperties={columns} canEdit={canEdit} folds={folds} />;
   case 'calendar':
     return <CalendarView db={db} view={view} properties={schema} cardProperties={explicitCols} />;
   case 'timeline':
@@ -1125,7 +1356,8 @@ export const ViewBody: React.FC<{db: UseDatabase; view: DbView; columns: Databas
 
 /** Quick-search box: filters the active view's rows across every column. */
 const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElement>}> = ({db, inputRef}) => (
-  <div className={cn('ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border', TOOLBAR.search)}>
+  // A label, because in a narrow toolbar the field is only its icon until it has focus.
+  <label title={t('database.table.searchRows')} className="ob-compact flex items-center gap-1 rounded border border-transparent px-1.5 text-muted-foreground focus-within:border-border">
     <Search className="h-3.5 w-3.5 shrink-0" />
     <input
       ref={inputRef}
@@ -1143,7 +1375,7 @@ const SearchBox: React.FC<{db: UseDatabase; inputRef?: React.Ref<HTMLInputElemen
         <X className="h-3 w-3" />
       </button>
     )}
-  </div>
+  </label>
 );
 
 /**
@@ -1159,7 +1391,7 @@ const NewRowMenu: React.FC<{db: UseDatabase}> = ({db}) => {
         onClick={() => void db.addRow()}
         className="ob-compact flex items-center gap-1 px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Plus className="h-3.5 w-3.5" /> {t('database.board.add')}
+        <Plus className="h-3.5 w-3.5" /> <span className={TOOLBAR.newLabel}>{t('database.board.add')}</span>
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -1265,6 +1497,58 @@ export const ViewTabContextMenu: React.FC<{
   );
 };
 
+/** Room for the menu that lists every view, and for the fade over the last one in sight. */
+const VIEWS_MENU = 30;
+const VIEWS_FADE = 20;
+
+/** Whether a narrow toolbar cuts off some of its views, and any before the ones in sight.
+ *  Keeps the open one in sight. */
+function useCutViews(strip: React.RefObject<HTMLDivElement | null>, activeId: string, views: DbView[]): {cut: boolean; before: boolean} {
+  const [cut, setCut] = useState(false);
+  const [before, setBefore] = useState(false);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = (): void => setCut((was) => el.scrollWidth - (was ? VIEWS_FADE : 0) > el.clientWidth + (was ? VIEWS_MENU : 0));
+    const scrolled = (): void => setBefore(el.scrollLeft > 1);
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(el);
+    el.addEventListener('scroll', scrolled, {passive: true});
+    return () => {
+      resize.disconnect();
+      el.removeEventListener('scroll', scrolled);
+    };
+  }, [strip, activeId, views]);
+  useEffect(() => {
+    const el = strip.current;
+    const tab = [...(el?.querySelectorAll<HTMLElement>('[data-view-tab]') ?? [])].find((t) => t.dataset.viewTab === activeId);
+    if (!cut || !el || !tab) return;
+    // Not scrollIntoView: that would scroll the page as well.
+    const [box, at] = [el.getBoundingClientRect(), tab.getBoundingClientRect()];
+    // Clear of both fades. With no room for that, its start counts.
+    const [start, end] = [at.left - box.left - VIEWS_FADE, at.right - box.right + VIEWS_FADE];
+    el.scrollLeft += Math.min(start, Math.max(0, end));
+  }, [strip, activeId, cut]);
+  return {cut, before};
+}
+
+/** Every view by name, for a toolbar too narrow to show them. */
+const AllViewsMenu: React.FC<{db: UseDatabase; view: DbView}> = ({db, view}) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger asChild>
+      <IconButton aria-label={t('database.toolbar.allViews')} title={t('database.toolbar.allViews')}>
+        <ChevronDown className="h-4 w-4" />
+      </IconButton>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className={MENU_WIDTH_SM}>
+      <DropdownMenuRadioGroup value={view.id} onValueChange={(id) => db.setActiveViewId(id)}>
+        {db.database!.schema.views.map((v) => <DropdownMenuRadioItem key={v.id} value={v.id}>{v.name}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>
+);
+
 export const Toolbar: React.FC<{
   db: UseDatabase;
   view: DbView;
@@ -1274,6 +1558,7 @@ export const Toolbar: React.FC<{
   chipEditor?: 'filter' | 'sort' | 'group' | null;
   onChipEditorChange?: (editor: 'filter' | 'sort' | 'group' | null) => void;
   searchRef?: React.Ref<HTMLInputElement>;
+  folds?: Folds;
 }> = ({
   db,
   view,
@@ -1283,12 +1568,15 @@ export const Toolbar: React.FC<{
   chipEditor,
   onChipEditorChange,
   searchRef,
+  folds,
 }) => {
   const viewOnly = useReadOnlyHere();
   const focusAfterRename = useRef<string | null>(null);
   const [dragView, setDragView] = useState<string | null>(null);
   const [overView, setOverView] = useState<string | null>(null);
   const rowAware = isDatabaseViewType(view.type) && view.type !== 'form';
+  const strip = useRef<HTMLDivElement>(null);
+  const {cut, before} = useCutViews(strip, view.id, db.database!.schema.views);
   return (
     <div
       className={cn('mb-2 flex items-center gap-2 overflow-x-auto print:hidden max-sm:ob-edge-fade-x max-sm:pr-5 sm:flex-wrap sm:justify-between sm:overflow-visible', TOOLBAR.bar)}
@@ -1298,76 +1586,79 @@ export const Toolbar: React.FC<{
           the toolbar stays compact instead of wrapping into three rows (62px).
           Wider windows measure the toolbar itself and give way in steps: see
           TOOLBAR. */}
-      <div className="flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap">
-        {db.database!.schema.views.map((v) => {
-          const Icon = viewIcon(v.type);
-          const active = v.id === view.id;
-          // Icons alone can't tell two views of one type apart, so those keep a name.
-          const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
-          if (renamingId === v.id) {
+      <div className={cn('flex shrink-0 items-center gap-0.5 sm:shrink sm:flex-wrap', TOOLBAR.views)}>
+        <div ref={strip} className={cn(TOOLBAR.strip, cut && (before ? TOOLBAR.stripCutBoth : TOOLBAR.stripCut))}>
+          {db.database!.schema.views.map((v) => {
+            const Icon = viewIcon(v.type);
+            const active = v.id === view.id;
+            // Icons alone can't tell two views of one type apart, so those keep a name.
+            const sharesIcon = db.database!.schema.views.some((other) => other.id !== v.id && other.type === v.type);
+            if (renamingId === v.id) {
+              return (
+                <input
+                  key={v.id}
+                  autoFocus
+                  defaultValue={v.name}
+                  onBlur={(e) => {
+                    void db.renameView(v.id, e.target.value);
+                    setRenamingId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                    focusAfterRename.current = v.id;
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    else setRenamingId(null);
+                  }}
+                  className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
+                  aria-label={t('database.viewMenu.rename')}
+                />
+              );
+            }
             return (
-              <input
-                key={v.id}
-                autoFocus
-                defaultValue={v.name}
-                onBlur={(e) => {
-                  void db.renameView(v.id, e.target.value);
-                  setRenamingId(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Enter' && e.key !== 'Escape') return;
-                  focusAfterRename.current = v.id;
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  else setRenamingId(null);
-                }}
-                className="w-24 rounded bg-accent px-2 py-1 text-sm outline-hidden"
-                aria-label={t('database.viewMenu.rename')}
-              />
+              <ViewTabContextMenu key={v.id} db={db} view={v} onRename={() => setRenamingId(v.id)}>
+                <button
+                  data-view-tab={v.id}
+                  ref={(tab) => {
+                    if (tab && focusAfterRename.current === v.id) {
+                      focusAfterRename.current = null;
+                      tab.focus({preventScroll: true});
+                    }
+                  }}
+                  title={v.name}
+                  draggable
+                  onDoubleClick={() => { if (!viewOnly) setRenamingId(v.id); }}
+                  onDragStart={() => setDragView(v.id)}
+                  onDragEnd={() => {
+                    setDragView(null);
+                    setOverView(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (dragView && dragView !== v.id) {
+                      e.preventDefault();
+                      setOverView(v.id);
+                    }
+                  }}
+                  onDrop={() => {
+                    if (dragView && dragView !== v.id) void db.reorderView(dragView, v.id);
+                    setDragView(null);
+                    setOverView(null);
+                  }}
+                  onClick={() => db.setActiveViewId(v.id)}
+                  className={cn(
+                    'ob-compact flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
+                    active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover hover:text-foreground',
+                    dragView === v.id && 'opacity-40',
+                    overView === v.id && dragView !== v.id && 'ring-1 ring-brand/50',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
+                </button>
+              </ViewTabContextMenu>
             );
-          }
-          return (
-            <ViewTabContextMenu key={v.id} db={db} view={v} onRename={() => setRenamingId(v.id)}>
-              <button
-                data-view-tab={v.id}
-                ref={(tab) => {
-                  if (tab && focusAfterRename.current === v.id) {
-                    focusAfterRename.current = null;
-                    tab.focus({preventScroll: true});
-                  }
-                }}
-                title={v.name}
-                draggable
-                onDoubleClick={() => { if (!viewOnly) setRenamingId(v.id); }}
-                onDragStart={() => setDragView(v.id)}
-                onDragEnd={() => {
-                  setDragView(null);
-                  setOverView(null);
-                }}
-                onDragOver={(e) => {
-                  if (dragView && dragView !== v.id) {
-                    e.preventDefault();
-                    setOverView(v.id);
-                  }
-                }}
-                onDrop={() => {
-                  if (dragView && dragView !== v.id) void db.reorderView(dragView, v.id);
-                  setDragView(null);
-                  setOverView(null);
-                }}
-                onClick={() => db.setActiveViewId(v.id)}
-                className={cn(
-                  'ob-compact flex items-center gap-1 rounded px-2 py-1 text-sm font-medium transition-colors',
-                  active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-hover hover:text-foreground',
-                  dragView === v.id && 'opacity-40',
-                  overView === v.id && dragView !== v.id && 'ring-1 ring-brand/50',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className={sharesIcon ? TOOLBAR.sharedLabel : active ? TOOLBAR.activeLabel : TOOLBAR.label}>{v.name}</span>
-              </button>
-            </ViewTabContextMenu>
-          );
-        })}
+          })}
+        </div>
+        {cut && <AllViewsMenu db={db} view={view} />}
         <WhenEditable><AddViewMenu onAdd={onAddView} /></WhenEditable>
       </div>
       <div className={cn('flex shrink-0 items-center gap-1 sm:ml-auto', TOOLBAR.tools)}>
@@ -1406,7 +1697,7 @@ export const Toolbar: React.FC<{
             </span>
           </>
         )}
-        {!viewOnly && <ViewOptionsMenu db={db} view={view} />}
+        {!viewOnly && <ViewOptionsMenu db={db} view={view} folds={folds} />}
         {rowAware && (
           <span className={cn('px-1 text-xs text-muted-foreground', TOOLBAR.count)}>
             {db.visibleRows.length === db.rows.length
@@ -1722,7 +2013,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
 }) => {
   const canEdit = usePageAccess(pageId).access === 'yes';
   const viewOnly = !canEdit;
-  const canManagePublication = useCanManageSharing() === true;
+  const canManagePublication = useSharingCapability().canManage;
   // A page-level database (the `?page='d host, not an inline embed) mirrors its
   // active view into the URL (`?view=`); the hook further gates on this being
   // the primary pane, so a split-pane database never fights for the param.
@@ -1733,6 +2024,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null);
   const [chipEditor, setChipEditor] = useState<'filter' | 'sort' | 'group' | null>(null);
   const [expiryOpen, setExpiryOpen] = useState(false);
+  const folds = useFolds();
   // Add a view. When its layout still needs a property picked (fresh DB with no
   // date/location/dependency/group-by column), the in-body ViewSetupCard offers
   // the one-click fix — no need to pop View options open over it.
@@ -1782,10 +2074,11 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
             chipEditor={chipEditor}
             onChipEditorChange={setChipEditor}
             searchRef={searchRef}
+            folds={folds}
           />
           {rowAware && (
             <>
-              <div className="flex flex-wrap items-center gap-x-3 print:hidden">
+              <div className={cn('flex flex-wrap items-center gap-x-3 print:hidden', UNDER_TOOLBAR.bar)}>
                 <FilterChips db={db} view={view} onEdit={() => setChipEditor('filter')} />
                 <SortChips db={db} view={view} onEdit={() => setChipEditor('sort')} />
                 <GroupChips db={db} view={view} onEdit={() => setChipEditor('group')} />
@@ -1799,6 +2092,7 @@ export const DatabaseView: React.FC<{pageId: string; databaseIdHint?: string | n
               view={view}
               columns={columns}
               schema={schema}
+              folds={folds}
               canEdit={canEdit}
               canManagePublication={canManagePublication}
             />

@@ -33,6 +33,7 @@ export interface SettingsSearchEntry {
 
 /** DOM id anchors for the searchable sections (also each section's `id`). */
 export const SETTINGS_SECTION_GENERAL_BEHAVIOR = 'settings-general-behavior';
+export const SETTINGS_SECTION_UPDATES_AUTO = 'settings-updates-auto';
 export const SETTINGS_SECTION_CUST_SHORTCUTS = 'settings-cust-shortcuts';
 export const SETTINGS_SECTION_CUST_BLOCKS = 'settings-cust-blocks';
 export const SETTINGS_SECTION_AGENTS_EDITS = 'settings-agents-edits';
@@ -81,6 +82,20 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     hintKey: 'customisation.blockShortcutsHint',
     keywords: 'block editing shortcuts editor',
   },
+  {
+    tab: 'updates',
+    sectionId: 'settings-updates',
+    labelKey: 'updates.section',
+    hintKey: 'updates.sectionHint',
+    keywords: 'update upgrade new version latest check release notes install restart',
+  },
+  {
+    tab: 'updates',
+    sectionId: SETTINGS_SECTION_UPDATES_AUTO,
+    labelKey: 'updates.cadence',
+    hintKey: 'updates.cadenceHint',
+    keywords: 'automatic updates daily weekly never security only',
+  },
   // ── Account ───────────────────────────────────────────────────────────────
   {
     tab: 'profile',
@@ -109,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     sectionId: 'settings-sharing',
     labelKey: 'sharing.title',
     hintKey: 'sharing.description',
-    keywords: 'sharing publishing publish guests access permissions link',
+    keywords: 'sharing publishing publish guests access permissions link awake sleep',
   },
   {
     tab: 'sharing',
@@ -191,9 +206,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   },
 ];
 
-/** Tabs with nothing for a confirmed non-admin (who has access, agent tokens, MCP,
- *  AI usage). The settings rail and the search both leave them out. */
-export const ADMIN_ONLY_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>(['access', 'agents']);
 
 /**
  * The palette's per-tab keyword blob: every index entry's keywords for that tab,
@@ -210,17 +222,14 @@ export function settingsKeywordsForTab(tab: SettingsTab): string {
  * Filter the index for a query. Matches case-insensitively on the *translated*
  * label + hint plus the raw keywords, requiring every whitespace-separated token
  * to appear somewhere (AND semantics) so "block shortcut" narrows sensibly.
- * `includeAgents=false` drops the admin-only sections for a confirmed non-admin.
  */
 export function filterSettingsIndex(
   query: string,
   translate: (key: TKey) => string,
-  {includeAgents}: {includeAgents: boolean},
 ): SettingsSearchEntry[] {
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
   return SETTINGS_SEARCH_INDEX.filter((entry) => {
-    if (!includeAgents && ADMIN_ONLY_TABS.has(entry.tab)) return false;
     const haystack = [
       translate(entry.labelKey),
       entry.hintKey ? translate(entry.hintKey) : '',

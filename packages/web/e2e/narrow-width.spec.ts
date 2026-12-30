@@ -106,6 +106,60 @@ test('narrow database: toolbar stays compact and horizontally scrollable', {tag:
   expect(await toolbar.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
 });
 
+test('a row opens over a page with little room, and closing it returns to the table', {tag: ['@database']}, async ({page, request}) => {
+  await page.setViewportSize({width: 820, height: 560});
+  await page.goto(`/?page=${await seedDatabase(request)}`);
+  const row = page.locator('tr[data-row-anchor]').first();
+  const open = row.getByRole('button', {name: 'Open row'});
+  await row.hover();
+  // The name ends where the tools begin.
+  const name = (await row.locator('[data-row-title]').boundingBox())!;
+  const tools = (await row.getByRole('button', {name: 'Add sub-item'}).boundingBox())!;
+  expect(name.x + name.width).toBeLessThanOrEqual(tools.x);
+  await open.click();
+  const pane = page.locator('[data-split-pane]');
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await expect(row).toBeHidden();
+  expect((await pane.boundingBox())!.width).toBeGreaterThan(500);
+
+  // Found again as it was after a reload, and beside the page once both fit.
+  await page.reload();
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await page.setViewportSize({width: 1280, height: 560});
+  await expect(pane).not.toHaveAttribute('data-covers');
+  await expect(row).toBeVisible();
+  await page.setViewportSize({width: 820, height: 560});
+  await expect(pane).toHaveAttribute('data-covers', 'true');
+  await page.locator('[data-split-pane]').press('Escape');
+  await expect(pane).toHaveCount(0);
+
+  await row.hover();
+  await open.click();
+  await expect(pane).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(pane).toHaveCount(0);
+  await expect(open).toBeFocused();
+
+  // So does the button that names the page.
+  await page.keyboard.press('Enter');
+  await expect(pane).toBeVisible();
+  const beside = page.url();
+  await pane.getByRole('button', {name: /^Back to /}).click();
+  await expect(pane).toHaveCount(0);
+  await expect(open).toBeFocused();
+
+  // Whoever opens the link asked for a split view, and keeps it after a reload.
+  expect(beside).toContain('split=');
+  await page.evaluate(() => sessionStorage.clear()); // as in another tab
+  await page.goto('about:blank');
+  await page.goto(beside);
+  await expect(pane).toBeVisible();
+  await expect(pane).not.toHaveAttribute('data-covers');
+  await page.reload();
+  await expect(pane).toBeVisible();
+  await expect(pane).not.toHaveAttribute('data-covers');
+});
+
 test('page header controls collapse by pane width without wrapping or overlap', {tag: ['@editor']}, async ({page, request}) => {
   await page.setViewportSize({width: 1400, height: 800});
   const pageResponse = await request.post(`${SERVER}/api/pages`, {
@@ -300,5 +354,20 @@ test.describe('on a phone', () => {
       await expect(action).toBeInViewport({ratio: 1});
       expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(36);
     }
+  });
+
+  test('a table row has only "…", beside its name', {tag: ['@database']}, async ({page, request}) => {
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(`/?page=${await seedDatabase(request)}`);
+    const row = page.locator('tr[data-row-anchor]').first();
+    const more = row.getByRole('button', {name: 'Row actions'});
+    await expect(more).toBeVisible();
+    await expect(row.getByRole('button', {name: 'Open row'})).toBeHidden();
+    await expect(row.getByRole('button', {name: 'Add sub-item'})).toBeHidden();
+    const name = (await row.locator('[data-row-title]').boundingBox())!;
+    expect(name.x + name.width).toBeLessThanOrEqual((await more.boundingBox())!.x);
+    await more.tap();
+    await page.getByRole('menuitem', {name: 'Add sub-item'}).tap();
+    await expect(page.locator('tr[data-row-anchor]')).toHaveCount(2);
   });
 });

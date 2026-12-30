@@ -168,10 +168,10 @@ async function main(): Promise<void> {
   ];
   check('all six API-9 database writes suggest under suggest policy', dbSuggestCalls.every((result) => resultText(result).includes('Suggested for review')));
   check('a proposed database leaves no page behind', (await seed.listPages()).length === pagesBefore);
-  const dbProposal = (await seed.listSuggestions(page.id)).find((s) => (s.payload as {applyKind?: string}).applyKind === 'create_database');
-  check('a proposed database waits on its parent page and names no host page',
-    (dbProposal?.payload as {parentId?: string; pageId?: string}).parentId === page.id && !('pageId' in dbProposal!.payload));
-  check('and reads as one line, without ids', dbProposal!.after === 'Suggested database: Link (url)', dbProposal!.after);
+  const {proposals: [dbProposal]} = await seed.listProposals(page.id);
+  check('a proposed database waits on its parent page', dbProposal?.kind === 'database' && dbProposal.pageId === page.id && dbProposal.shown?.name === 'Suggested database');
+  check('and shows its columns', JSON.stringify(dbProposal?.shown?.columns) === JSON.stringify([{name: 'Link', type: 'url'}]), JSON.stringify(dbProposal?.shown?.columns));
+  check('and is not a suggestion', !(await seed.listSuggestions(page.id)).some((s) => (s.payload as {applyKind?: string}).applyKind === 'create_database'));
   const suggestWhitespace = await dflt.client.callTool({name: 'update_property', arguments: {pageId: dbHost.id, propertyId: textProp.id, name: '   '}});
   check('whitespace property name is refused under suggest policy',
     suggestWhitespace.isError === true && resultText(suggestWhitespace).includes('[invalid_input]'));

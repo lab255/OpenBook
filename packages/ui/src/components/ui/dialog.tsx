@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { Cross2Icon } from "@radix-ui/react-icons"
 
 import { cn } from "@/lib/utils"
+import { withCursorReturn } from "./cursor-return"
 import { DIALOG_HEADER } from "./dialog-app-classes"
 
 const Dialog = DialogPrimitive.Root
@@ -49,7 +50,7 @@ const DialogOverlay = React.forwardRef<
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 export const DIALOG_EXIT_MS = 120; // Conservative teardown delay covers the 80ms CSS exit so Radix restores focus.
-const DialogContent = React.forwardRef<
+let DialogContent: React.ComponentType<DialogContentProps & React.RefAttributes<HTMLDivElement>> = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
 >(({ className, children, size = "md", showClose = true, ...props }, ref) => (
@@ -87,6 +88,7 @@ const DialogContent = React.forwardRef<
   </DialogPortal>
 ))
 DialogContent.displayName = DialogPrimitive.Content.displayName
+if (!__OB_SAFE_EXPORT_VIEWER__) DialogContent = withCursorReturn(DialogContent, true)
 
 const DialogHeader = ({
   className,

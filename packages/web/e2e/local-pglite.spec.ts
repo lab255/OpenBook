@@ -305,7 +305,7 @@ test('web sharing surfaces disclose the in-browser workspace honestly', {tag: ['
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Only this browser can reach this library/)).toBeVisible();
   await expect(dialog.getByText(/for anyone else it opens their own library/)).toBeVisible();
-  await expect(dialog.getByText(/Settings apply once you claim this library/)).toHaveCount(0);
+  await expect(dialog.getByText(/These settings take effect once this library has an owner/)).toHaveCount(0);
   await expect(dialog.locator('#share-scope')).toBeVisible();
   await page.keyboard.press('Escape');
 

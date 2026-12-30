@@ -195,6 +195,14 @@ export const API = {
   suggestions: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/suggestions`,
   /** A single suggestion: `PATCH` (status: accepted/rejected) / `DELETE`. */
   suggestion: (id: string): string => `/api/suggestions/${encodeURIComponent(id)}`,
+  /** New pages, rows and databases that wait at a page: `GET` (list) / `POST` (propose one). */
+  proposals: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/proposals`,
+  /** All of one proposal: `GET`. */
+  proposal: (id: string): string => `/api/proposals/${encodeURIComponent(id)}`,
+  /** Make what was proposed: `POST {fingerprint}`. */
+  proposalAccept: (id: string): string => `/api/proposals/${encodeURIComponent(id)}/accept`,
+  /** Turn a proposal down and delete its text: `POST`. */
+  proposalReject: (id: string): string => `/api/proposals/${encodeURIComponent(id)}/reject`,
   /** A page's comments (standalone block comments + suggestion threads): `GET` / `POST` (create). */
   comments: (pageId: string): string => `/api/pages/${encodeURIComponent(pageId)}/comments`,
   /** A single comment: `DELETE`. */
@@ -241,6 +249,8 @@ export const API = {
    * handle/subject) / `DELETE` (`?subject=` | `?email=` to revoke). Gated on
    * write of the page itself (you manage sharing of pages you can write).
    */
+  pageSharing: (id: string): string => `/api/pages/${encodeURIComponent(id)}/sharing`,
+  pageMoveAccess: (id: string): string => `/api/pages/${encodeURIComponent(id)}/move-access`,
   pageAcl: (id: string): string => `/api/pages/${encodeURIComponent(id)}/acl`,
   /** What the caller may do with the page: `GET` returns {@link MyPageAccess} (read-gated). */
   pageAccess: (id: string): string => `/api/pages/${encodeURIComponent(id)}/access`,
@@ -297,7 +307,9 @@ export const API = {
    * `{name, scope?, expiresInDays?}` mints a token (404 while `agentApi` is off) and
    * returns the plaintext exactly ONCE. */
   agentTokens: '/api/agent-tokens',
-  /** Revoke one agent token by id: `DELETE`. `true` if one was removed. */
+  /** What agents asked for from the web, newest first: `GET ?before=&limit=` (admin-only). */
+  agentWebLog: '/api/agent-tokens/web-pages',
+  /** One agent token by id: `DELETE` revokes it, `PATCH {webPages}` lets it save web pages or stops it. */
   agentToken: (id: string): string => `/api/agent-tokens/${encodeURIComponent(id)}`,
   /**
    * Remote streamable-HTTP MCP transport (AGENT-5 — handler built separately).

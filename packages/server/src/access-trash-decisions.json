@@ -167,6 +167,14 @@
       "writer": 403
     }
   },
+  "PATCH /api/agent-tokens/:id": {
+    "decision": "not-behaviourally-exercised",
+    "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
+    "status": {
+      "owner": 400,
+      "writer": 403
+    }
+  },
   "DELETE /api/agent-tokens/:id": {
     "decision": "not-behaviourally-exercised",
     "reason": "Not behaviourally exercised: this fixture stops at validation, authorization or unavailable service. Instance administration or service operation; no page target is mutated.",
@@ -706,6 +714,30 @@
   "DELETE /api/comments/:id": {
     "decision": "refused",
     "reason": "Page, database host, row, review item or asset attachment is read-only while trashed.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
+  "POST /api/pages/:id/proposals": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
+  "POST /api/proposals/:id/accept": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
+    "status": {
+      "owner": 409,
+      "writer": 409
+    }
+  },
+  "POST /api/proposals/:id/reject": {
+    "decision": "refused",
+    "reason": "A proposal is decided, and a new one is kept, only while its page is not in the trash.",
     "status": {
       "owner": 409,
       "writer": 409

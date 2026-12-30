@@ -2,9 +2,12 @@ import {t} from '@/i18n';
 import {useEffect, useRef, useState} from 'react';
 import {MessageSquare} from 'lucide-react';
 import {getReviewTarget, subscribeReviewPane} from '@/lib/reviewPane';
+import {useRights} from '@/lib/rights';
 import {useNavigation, usePreferences} from '@/providers';
 import {CommentThread} from './CommentThread';
+import {ProposalCard} from './ProposalCard';
 import {SuggestionCard} from './SuggestionCard';
+import {useProposals} from './useProposals';
 import {useReview} from './useReview';
 
 /**
@@ -28,8 +31,9 @@ export function ReviewPaneBody() {
   useEffect(() => subscribeReviewPane(() => setTarget(getReviewTarget())), []);
 
   const pageId = target.pageId;
-  const {pageLabel} = useNavigation();
+  const {pageLabel, selectPage} = useNavigation();
   const authorName = useAuthorName();
+  const edits = useRights(pageId).can('edit');
   const {
     suggestions,
     comments,
@@ -42,6 +46,7 @@ export function ReviewPaneBody() {
     postComment,
     deleteComment,
   } = useReview(pageId);
+  const {proposals, accept: acceptProposal, reject: rejectProposal, show: showProposal} = useProposals(pageId);
 
   // Scroll a focused suggestion into view when the pane opens (re-fires on the
   // bridge's revision bump, so re-opening the same target re-focuses).
@@ -76,6 +81,31 @@ export function ReviewPaneBody() {
     }
   };
 
+  // The card says when it went wrong.
+  const decide = async (id: string, run: () => Promise<void>): Promise<void> => {
+    setBusyId(id);
+    try {
+      await run();
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const proposalCards = (waiting: boolean) => proposals.filter(({status}) => (status === 'open') === waiting).map((proposal) => (
+    <ProposalCard
+      key={proposal.id}
+      proposal={proposal}
+      page={pageId ? pageLabel(pageId) : ''}
+      busy={busyId === proposal.id}
+      onAccept={(about) => decide(about.id, async () => selectPage(await acceptProposal(about)))}
+      onReject={(about) => decide(about.id, () => rejectProposal(about))}
+      onShow={showProposal}
+      onOpen={selectPage}
+      onDeleteComment={deleteComment}
+    />
+  ));
+  const waiting = proposalCards(true);
+  const decided = proposalCards(false);
+
   // Blocks that carry standalone comments (a flat thread per block). The
   // focused block (from the "Comment…" affordance) is included even with no
   // comments yet, so its thread + composer render for the first comment.
@@ -102,11 +132,11 @@ export function ReviewPaneBody() {
           <p className="text-xs text-muted-foreground">{t('workspace.loading')}</p>
         )}
 
-        {pageId && !loading && open.length === 0 && resolved.length === 0 && blockIds.length === 0 && (
+        {pageId && !loading && open.length === 0 && resolved.length === 0 && blockIds.length === 0 && proposals.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <MessageSquare className="size-5 text-muted-foreground" aria-hidden />
             <p className="text-xs text-muted-foreground">{t(hidden ? 'review.hidden' : 'review.empty')}</p>
-            {!hidden && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
+            {!hidden && edits && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
               {t('review.hint')}
             </p>}
           </div>
@@ -116,15 +146,17 @@ export function ReviewPaneBody() {
           <p className="mb-3 rounded-md border border-destructive/40 px-2.5 py-1.5 text-[11px] text-destructive">{error}</p>
         )}
 
-        {open.length > 0 && (
+        {open.length + waiting.length > 0 && (
           <section className="mb-4 flex flex-col gap-2">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              {t('review.pending')} · {open.length}
+              {t('review.pending')} · {open.length + waiting.length}
             </h3>
+            {waiting}
             {open.map((s) => (
               <SuggestionCard
                 key={s.id}
                 suggestion={s}
+                edits={edits}
                 comments={commentsForSuggestion(s.id)}
                 authorName={authorName}
                 focused={s.id === target.focusSuggestionId}
@@ -156,7 +188,7 @@ export function ReviewPaneBody() {
                   newComment={{pageId, blockId, suggestionId: null}}
                   authorName={authorName}
                   onPost={postComment}
-                  onDelete={deleteComment}
+                  onDelete={edits ? deleteComment : undefined}
                   hidden={hidden}
                 />
               </div>
@@ -164,15 +196,17 @@ export function ReviewPaneBody() {
           </section>
         )}
 
-        {resolved.length > 0 && (
+        {resolved.length + decided.length > 0 && (
           <section className="flex flex-col gap-2">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              {t('review.resolved')} · {resolved.length}
+              {t('review.resolved')} · {resolved.length + decided.length}
             </h3>
+            {decided}
             {resolved.map((s) => (
               <SuggestionCard
                 key={s.id}
                 suggestion={s}
+                edits={edits}
                 comments={commentsForSuggestion(s.id)}
                 authorName={authorName}
                 busy={busyId === s.id}

@@ -5,6 +5,7 @@ import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} fro
 import {useData} from '@/data';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {writePageIcon} from '@/lib/pageIcon';
+import {forTitle} from '@/lib/newPage';
 import type {TKey} from '@/i18n';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 
@@ -50,11 +51,11 @@ export function TemplateGallery() {
     try {
       // Templates with a guidance callout get the user's locale text; the SDK's
       // canonical English is only the fallback for non-gallery instantiation.
-      const page = await instantiateTemplate(
+      const page = await forTitle(() => instantiateTemplate(
         client,
         template,
         template.guidance === undefined ? undefined : {guidance: t(keyOf(template.id, 'guidance'))},
-      );
+      ), {select: true});
       writePageIcon(page.id, template.icon);
       selectPage(page.id);
       setOpen(false);

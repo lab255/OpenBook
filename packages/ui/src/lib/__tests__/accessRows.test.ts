@@ -136,6 +136,18 @@ describe('accessRows', () => {
     });
   });
 
+  it('says how many pages open with a shared one', () => {
+    const base = everything('read', 'members');
+    const {people, audiences} = accessRows({
+      ...base, members: [], openPages: [{page: page('open'), visibility: 'public', listed: true, rows: 1, pages: 4}, {page: page('one'), visibility: 'public', listed: true, rows: 0}],
+      pageGrants: [{pageId: 'p', subject: 'iss#z', email: null, issuer: 'iss', level: 'read', under: true, invitedBy: null, createdAt: '', page: page('p'), pages: 2, rows: 3}],
+    }, false);
+    expect(people[0].pages).toMatchObject([{under: 2, rows: 3}]);
+    const [open, one] = audiences.find((a) => a.who === 'link' && a.level !== 'answer')!.pages;
+    expect(open).toMatchObject({under: 4, rows: 1});
+    expect(one).not.toHaveProperty('under');
+  });
+
   it('names the highest level of a list of pages', () => {
     const at = (level: 'comment' | 'edit') => ({key: level, page: page(level), level});
     expect(pagesLevel([at('comment'), at('edit')])).toBe('edit');

@@ -2,7 +2,7 @@ import {pageDocActions, pageDocActionsVersion, subscribePageDocActions} from '@/
 import {Button} from '@/components/ui/button';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
-import {Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
+import {Check, Globe, Link2, Presentation, Share2, Star, TriangleAlert} from 'lucide-react';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {useOptionalAccount} from '@/providers/AccountProvider';
 import {accountPerson} from '@/components/account/accountPerson';
@@ -14,8 +14,10 @@ import type {Assistant} from '@/components/useAssistant';
 import NavContextMenu from '@/components/NavContextMenu';
 import {useSharingCapability} from '@/components/ShareDialog';
 import {requestShareDialog} from '@/lib/shareDialog';
+import {effectiveScope} from '@/lib/sharePages';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {useRights} from '@/lib/rights';
 import {isFavorite, subscribeFavorites, toggleFavorite} from '@/lib/favorites';
 import {HEADER_FOLDS, HEADER_FOLDS_ON_TOUCH, HEADER_GIVES_WAY, PUBLISHED_SHARE_ICON, SAVE_STATUS} from '@/screens/page-app-classes';
 import {pageSaveStatus, pageSaveStatusVersion, subscribePageSaveStatus, type SaveStatus} from '@/lib/pageSaveStatus';
@@ -73,8 +75,10 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
   useSyncExternalStore(subscribePageSaveStatus, pageSaveStatusVersion, pageSaveStatusVersion);
   const status = useSettledStatus(targetPageId);
   const viewOnly = useNetworkViewOnly();
+  const {settled, can} = useRights(targetPageId);
+  const reads = settled && !can('edit');
   const problem = isProblem(status);
-  const statusKey = viewOnly && !problem ? '' : STATUS_LABEL[status];
+  const statusKey = reads && !problem ? '' : STATUS_LABEL[status];
   const long = problem && status !== 'save failed';
   useSyncExternalStore(subscribePageDocActions, pageDocActionsVersion, pageDocActionsVersion);
   const recovery = pageDocActions(targetPageId)?.conflict;
@@ -105,13 +109,21 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
     () => false,
   );
 
-  // The Share control shows whenever the server supports sharing — a
-  // non-manager gets the read-only "who can access" view instead of nothing.
+  // The people of the library who don't manage sharing see who can open the page.
   const sharing = useSharingCapability();
-  const published = usePublishedLabel(actionable && sharing.supported ? targetPageId : null);
+  const shares = can('member') && sharing.supported !== false;
+  const published = usePublishedLabel(actionable && shares && sharing.supported ? targetPageId : null);
   // Guards the desktop dead-link case (SHR-1): copy on an unpublished desktop
   // toasts + points at publishing rather than silently copying a dead link.
   const copyLink = useCopyPageLink();
+  // A new object for each copy, so that copying again starts the time again.
+  const [lastCopy, setLastCopy] = useState<{pageId: string} | null>(null);
+  const copied = !!lastCopy && lastCopy.pageId === targetPageId;
+  useEffect(() => {
+    if (!lastCopy) return;
+    const timer = window.setTimeout(() => setLastCopy(null), 1500); // as in the share dialog
+    return () => window.clearTimeout(timer);
+  }, [lastCopy]);
   // CSS folds the buttons into "…" by the header's width; the menu asks what it did.
   const copyRef = useRef<HTMLButtonElement>(null);
   const isFolded = (): boolean => !!copyRef.current && getComputedStyle(copyRef.current).display === 'none';
@@ -193,9 +205,9 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
           <Presentation className="h-4 w-4" />
         </IconButton>
       )}
-      {/* The server's answer arrives after the page. Until then the button is
-          there and works, like Share in the "…" menu, so the others don't move. */}
-      {actionable && !viewOnly && sharing.supported !== false && (
+      {/* Until it is known who is here its place is kept, so the others don't move. */}
+      {actionable && !shares && !settled && <span className={cn('h-7 w-7', HEADER_FOLDS)} aria-hidden />}
+      {actionable && shares && (
         <IconButton
           onClick={() => requestShareDialog(targetPageId!)}
           aria-label={t('share.open')}
@@ -212,13 +224,14 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
       <IconButton
         ref={copyRef}
         disabled={!actionable}
-        onClick={() => targetPageId && copyLink(targetPageId)}
+        onClick={() => targetPageId && void copyLink(targetPageId).then((ok) => ok && setLastCopy({pageId: targetPageId}))}
         aria-label={t('menu.copyLink')}
-        title={t('menu.copyLink')}
+        title={t(copied ? 'share.copied' : 'menu.copyLink')}
         className={HEADER_FOLDS}
       >
-        <Link2 className="h-4 w-4" />
+        {copied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
       </IconButton>
+      <span aria-live="polite" className="sr-only">{copied && t('share.copied')}</span>
       <IconButton
         disabled={!actionable}
         onClick={() => targetPageId && toggleFavorite(targetPageId)}
@@ -239,13 +252,12 @@ export default function PageActionsCluster({pageId, assistant, children}: {pageI
  * The titlebar "Published" indicator (GATE-6). Renders a live-status Globe only
  * when the page is actually reachable at the site address: the library is
  * published (`publishedHost`), the address serves public pages to signed-out
- * visitors (`public`/`published` scope), and this page's own visibility is
- * `public`. Clicking opens the Share dialog to change or revoke it.
+ * visitors (`public`/`published` scope), and this page is `public`, by itself or
+ * through a page above it. Clicking opens the Share dialog to change or revoke it.
  *
- * Deliberately keyed on the page's EXPLICIT `public` scope, not the resolved
- * `inherit` default — that keeps this to a single cheap `getPageVisibility` read
- * with no extra instance probe, and the Share dialog owns the nuanced effective
- * story. The fetch is gated on `publishedHost`, so an unpublished library (every
+ * Where only the library's default makes it public, this says nothing: that keeps
+ * it to a single cheap `getPageVisibility` read with no extra instance probe, and
+ * the Share dialog owns the nuanced effective story. The fetch is gated on `publishedHost`, so an unpublished library (every
  * web build, most desktop) does no work here.
  */
 function usePublishedLabel(pageId: string | null): string | null {
@@ -263,7 +275,7 @@ function usePublishedLabel(pageId: string | null): string | null {
     let live = true;
     client
       .getPageVisibility(pageId)
-      .then((settings) => live && setIsPublic(settings?.visibility === 'public'))
+      .then((settings) => live && setIsPublic(!!settings && effectiveScope(settings.visibility, settings, null) === 'public'))
       .catch(() => live && setIsPublic(false));
     return () => {
       live = false;

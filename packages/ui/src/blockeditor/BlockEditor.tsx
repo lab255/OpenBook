@@ -1443,6 +1443,7 @@ export const BlockEditor: React.FC<{
           onClose={ui.closeSlash}
           pageId={pageId}
           onLink={(kind, blockId, anchorOffset) => setLinkPicker({kind, blockId, anchorOffset})}
+          {...(__OB_SAFE_EXPORT_VIEWER__ ? null : {onEmpty: (empty: boolean) => setSlash((s) => ({...s, empty}))})}
         />
       )}
       {mention.open && (
@@ -1479,7 +1480,10 @@ export const BlockEditor: React.FC<{
         <LinkPicker
           kind={linkPicker.kind}
           anchorEl={blockEl(linkPicker.blockId)}
-          onClose={() => setLinkPicker(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkPicker(null) : (back) => {
+            setLinkPicker(null);
+            if (back) editor.requestCaret({blockId: linkPicker.blockId, offset: linkPicker.anchorOffset});
+          }}
           onPick={(r) => {
             if (linkPicker.kind === 'database') insertDbView(linkPicker.blockId, r);
             else insertMention(linkPicker.blockId, linkPicker.anchorOffset, r);

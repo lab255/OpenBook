@@ -198,12 +198,12 @@ describe('per-page visibility route + youRole (OB-203)', () => {
     const a = app();
     const read = await get(a, `/api/pages/${mem}/visibility`, await idFor('owner'));
     expect(read.status).toBe(200);
-    expect(await read.json()).toEqual({visibility: 'members', listed: true});
+    expect(await read.json()).toEqual({visibility: 'members', listed: true, under: false, ownAccess: false, above: null});
 
     const set = await put(a, `/api/pages/${mem}/visibility`, JSON.stringify({visibility: 'restricted'}), await idFor('owner'));
     expect(set.status).toBe(200);
-    expect(await set.json()).toEqual({visibility: 'restricted', listed: true});
-    expect(await store.getPageVisibility(mem)).toEqual({visibility: 'restricted', listed: true});
+    expect(await set.json()).toEqual({visibility: 'restricted', listed: true, under: false, ownAccess: false, above: null});
+    expect(await store.getPageVisibility(mem)).toEqual({visibility: 'restricted', listed: true, under: false, ownAccess: false, above: null});
 
     // Now restricted: the viewer can't even read the scope (404 hides existence).
     expect(
@@ -223,10 +223,10 @@ describe('per-page visibility route + youRole (OB-203)', () => {
     const a = app();
     const set = await put(a, `/api/pages/${mem}/visibility`, JSON.stringify({listed: false}), await idFor('owner'));
     expect(set.status).toBe(200);
-    expect(await set.json()).toEqual({visibility: 'members', listed: false});
+    expect(await set.json()).toEqual({visibility: 'members', listed: false, under: false, ownAccess: false, above: null});
 
     const read = await get(a, `/api/pages/${mem}/visibility`, await idFor('owner'));
-    expect(await read.json()).toEqual({visibility: 'members', listed: false});
+    expect(await read.json()).toEqual({visibility: 'members', listed: false, under: false, ownAccess: false, above: null});
     await new Promise((resolve) => setTimeout(resolve, 10)); // edit-log write is fire-after-commit
     expect((await store.listEdits(mem))[0]).toMatchObject({
       kind: 'page.visibility',

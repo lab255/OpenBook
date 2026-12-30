@@ -363,6 +363,8 @@ export default function AccessSettings() {
           person.suspended && t(nothing ? 'access.suspended' : 'access.suspendedMember'),
           pages.length > 0 && (person.suspended ? count(pages.length, 'access.stillOnePage', 'access.stillPages')
             : person.library && editable > 0 ? count(editable, 'access.canEditOnePage', 'access.canEditPages') : countPages(pages.length)),
+          // Not how many: shares of a page and of one under it count the same pages twice.
+          pages.some((p) => p.under) && t(pages.length === 1 ? 'sharePages.grantUnder' : 'sharePages.grantUnderMany'),
           inTrash(pages),
           person.invalid ? t('access.inviteInvalid') : person.waiting && t('access.waiting'),
         )}
@@ -378,7 +380,7 @@ export default function AccessSettings() {
     const name = t(AUDIENCE[who].name);
     const closed = pages.filter((p) => p.form && !p.form.accepting).length;
     const rows = pages.reduce((sum, p) => sum + (p.rows ?? 0), 0);
-    const total = level === 'answer' ? count(pages.length, 'access.oneForm', 'access.forms') : countPages(pages.length);
+    const total = level === 'answer' ? count(pages.length, 'access.oneForm', 'access.forms') : countPages(pages.reduce((sum, p) => sum + 1 + (p.under ?? 0), 0));
     const label = t(closed > 0 && closed === pages.length ? 'access.formClosed' : LEVEL[level]);
     const note = who === 'link' && level === 'view' && t('access.commentSignedIn');
     return (
@@ -527,11 +529,12 @@ export default function AccessSettings() {
             {list?.note && <DialogDescription>{list.note}</DialogDescription>}
           </DialogHeader>
           <ul className="-mx-2.5 flex min-h-0 flex-col overflow-y-auto p-0.5">
-            {list?.pages.map(({key, page, level, form, invalid, rows}) => {
+            {list?.pages.map(({key, page, level, form, invalid, rows, under}) => {
               const note = [
                 invalid ? t('access.inviteInvalid') : level && t(LEVEL[level]),
                 form && t(form.kind === 'database' ? 'access.formLink' : 'access.formPage'),
                 form && !form.accepting && t('access.formClosed'),
+                !!under && t(under === 1 ? 'sharePages.underOne' : 'sharePages.underMany', {n: under}),
                 !!rows && databaseRows(t, rows),
                 page.trashed && t('access.inTrash'),
               ].filter(Boolean).join(' · ');

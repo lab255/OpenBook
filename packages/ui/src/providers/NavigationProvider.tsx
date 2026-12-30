@@ -14,19 +14,23 @@ import {defaultDatabaseSchema, emptyPageSnapshot, isNetworkViewOnly, type DataCl
 import {useData} from '@/data';
 import {isOwnLibrary} from '@/lib/networkAudience';
 import {isSigningIn, isSignInMissing, onArrival, present, signInSettles, watchPerson} from '@/lib/person';
-import {canWriteFromInstance} from '@/lib/useCanWrite';
-import {isSignedOut} from '@/components/settings/adminGate';
+import {canWriteFromInstance, useWriteAccess} from '@/lib/useCanWrite';
+import {isRefused, isSignedOut} from '@/components/settings/adminGate';
 import {setPageLinkBridge, type PageLinkResult} from '@/lib/pageLinks';
 import {hydratePageIcons, readPageIcon, readStoredPageIcon, writePageIcon} from '@/lib/pageIcon';
 import {recordRecent} from '@/lib/recents';
+import {forTitle} from '@/lib/newPage';
+import {forgetCursor} from '@/components/ui/cursor-return';
 import {AGENT_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, FLOW_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID, HOME_PAGE_ID, LINKS_PANE_ID, REVIEW_PANE_ID, TRASH_PAGE_ID} from '@/lib/homePage';
 import {PANE_TARGET_STORES, paneHasTarget} from '@/lib/paneTarget';
 import {registerKitPanelNav} from '@/blockeditor/kit/kitPanel';
 import {t as bareT} from '@/i18n';
 import {pagePathLabel} from '@/lib/pagePath';
 import {removeFavorite} from '@/lib/favorites';
+import {askMoveAccess} from '@/lib/pageActions';
 import {readCrashedPages} from '@/lib/crashRecovery';
 import {showToast} from '@/components/ui/toast';
+import {sayRefused} from '@/lib/sayRefused';
 import {usePlatformCapabilities, type NewViewTarget} from './PlatformCapabilitiesProvider';
 import * as W from './windowModel';
 import type {Pane, PaneId, WindowState} from './windowModel';
@@ -73,8 +77,9 @@ export interface NavigationContextValue {
   splitOpen: boolean;
   /** Mark a pane focused (e.g. on click). */
   focusPane: (pane: PaneId) => void;
-  /** Open a page beside the current one in the split pane. */
-  openInSplit: (id: string) => void;
+  /** Open a page beside the current one in the split pane. A database's row covers the
+   *  page instead where both don't fit. */
+  openInSplit: (id: string, as?: 'row') => void;
   /** Close the split pane. */
   closeSplit: () => void;
   /** Close a pane (secondary collapses the split; primary promotes the secondary). */
@@ -190,10 +195,18 @@ const SIGN_IN_WAIT_MS = 10_000;
 const AGAIN_MS = 4_000;
 
 /** What somebody finds who isn't let in. */
-const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null, target: null};
+const NOTHING = {list: [] as PageMeta[], primary: HOME_PAGE_ID, secondary: null, row: false, target: null};
 
 /** Side panes that are about the page beside them. */
 const ABOUT_A_PAGE = new Set([FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID, HISTORY_PANE_ID]);
+
+/** Says that the server refused, wherever that wasn't known before. */
+function sayRefusal<Args extends unknown[], T>(action: (...args: Args) => Promise<T>): (...args: Args) => Promise<T> {
+  return (...args) => action(...args).catch((error: unknown) => {
+    if (isRefused(error)) sayRefused(bareT('rights.refused'));
+    throw error;
+  });
+}
 
 /** Whether a sign-in could show more than this library shows as it is. Not to an owner it
  *  knows anyway, and not where it takes none. */
@@ -240,6 +253,25 @@ const readUrl = (): {
 export interface HistoryEntryState {
   obIndex: number;
 }
+
+/** The row the split pane shows if it was opened from its database. A reload finds it here,
+ *  in this tab only and not in the address: whoever opens the link asked for a split view. */
+const SPLIT_ROW_KEY = 'openbook.splitRow';
+const rememberSplitRow = (id: string | null): void => {
+  try {
+    if (id) sessionStorage.setItem(SPLIT_ROW_KEY, id);
+    else sessionStorage.removeItem(SPLIT_ROW_KEY);
+  } catch {
+    // ignore storage failures
+  }
+};
+const isSplitRow = (id: string): boolean => {
+  try {
+    return sessionStorage.getItem(SPLIT_ROW_KEY) === id;
+  } catch {
+    return false;
+  }
+};
 
 const writeUrl = (
   primary: string,
@@ -422,6 +454,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       paneTarget,
       webHistory ? {push, index} : undefined,
     );
+    rememberSplitRow(!ephemeral && W.activeTab(win).splitRow ? split : null);
     if (webHistory) browserIndexRef.current = index;
   }, [win, asVisitor, viewParam, paneTargetTick, webHistory, isCovered]);
 
@@ -492,6 +525,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
   // page pick fires it too, since the anchor — not the page — changed).
   const selectPageAtBlock = useCallback(
     (id: string, blockId: string) => {
+      forgetCursor();
       setBlockAnchor(blockId);
       update((w) => W.navigateFocused(w, id));
     },
@@ -514,7 +548,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     else update(W.goForward);
   }, [update, webHistory]);
   const focusPane = useCallback((pane: PaneId) => update((w) => W.focusPane(w, pane)), [update]);
-  const openInSplit = useCallback((id: string) => update((w) => W.openSplit(w, id)), [update]);
+  const openInSplit = useCallback((id: string, as?: 'row') => update((w) => W.openSplit(w, id, as === 'row')), [update]);
   const closeSplit = useCallback(() => update(W.closeSplit), [update]);
   const closePane = useCallback((pane: PaneId) => update((w) => W.closePane(w, pane)), [update]);
   const selectTab = useCallback((tabId: string) => update((w) => W.selectTab(w, tabId)), [update]);
@@ -570,54 +604,65 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     [pages, titleHints, isCovered],
   );
 
-  const createPage = useCallback(
-    async (name: string | null = null, parentId: string | null = null): Promise<string> => {
-      const page = await client.savePage({name, data: emptyPageSnapshot(), parentId});
-      await reload();
+  const createPage = useMemo(
+    () => sayRefusal(async (name: string | null = null, parentId: string | null = null): Promise<string> => {
+      const page = await forTitle(async () => {
+        const made = await client.savePage({name, data: emptyPageSnapshot(), parentId});
+        await reload();
+        return made;
+      });
       selectPage(page.id);
       return page.id;
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const createDatabasePage = useCallback(
-    async (parentId: string | null = null): Promise<string> => {
-      const page = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
-      await client.createDatabase({pageId: page.id, name: null, schema: defaultDatabaseSchema()});
-      await reload();
+  const createDatabasePage = useMemo(
+    () => sayRefusal(async (parentId: string | null = null): Promise<string> => {
+      const page = await forTitle(async () => {
+        const made = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
+        await client.createDatabase({pageId: made.id, name: null, schema: defaultDatabaseSchema()});
+        await reload();
+        return made;
+      });
       selectPage(page.id);
       return page.id;
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const createSubpage = useCallback(
-    async (parentId: string, kind: 'page' | 'database' = 'page'): Promise<string> => {
+  const createSubpage = useMemo(
+    () => sayRefusal(async (parentId: string, kind: 'page' | 'database' = 'page'): Promise<string> => {
       const page = await client.savePage({name: null, data: emptyPageSnapshot(), parentId});
       if (kind === 'database') {
         await client.createDatabase({pageId: page.id, name: null, schema: defaultDatabaseSchema()});
       }
       await reload();
       return page.id;
-    },
+    }),
     [client, reload],
   );
 
-  const newPageIn = useCallback(
-    async (target: NewViewTarget): Promise<void> => {
-      const page = await client.savePage({name: null, data: emptyPageSnapshot()});
-      await reload();
+  const newPageIn = useMemo(
+    () => sayRefusal(async (target: NewViewTarget): Promise<void> => {
+      const make = async () => {
+        const made = await client.savePage({name: null, data: emptyPageSnapshot()});
+        await reload();
+        return made;
+      };
+      // Another window takes the cursor by itself.
+      const page = await (target === 'tab' && platform.tabs?.inWindow ? forTitle(make) : make());
       openInNew(page.id, target);
-    },
-    [client, reload, openInNew],
+    }),
+    [client, platform, reload, openInNew],
   );
 
-  const duplicatePage = useCallback(
-    async (id: string): Promise<void> => {
+  const duplicatePage = useMemo(
+    () => sayRefusal(async (id: string): Promise<void> => {
       const src = await client.getPage(id);
       if (!src) return;
       const name = src.name && src.name.trim().length > 0 ? `${src.name} (copy)` : null;
-      const page = await client.savePage({name, data: src.data, parentId: src.parentId});
+      const page = await client.savePage({name, data: src.data, parentId: src.parentId, copyOf: id});
       // A database is 1:1 with its host page, so duplicating the host must
       // clone the database too (schema + rows + sub-item nesting) — a copy
       // that silently drops its table isn't a copy.
@@ -643,6 +688,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
               properties: row.properties,
               data: rowPage?.data,
               parentId: row.parentId ? (idMap.get(row.parentId) ?? null) : null,
+              copyOf: row.id,
             });
             created.add(row.id);
             idMap.set(row.id, copied.id);
@@ -670,12 +716,12 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       if (icon) writePageIcon(page.id, icon);
       await reload();
       selectPage(page.id);
-    },
+    }),
     [client, reload, selectPage],
   );
 
-  const deletePage = useCallback(
-    async (id: string): Promise<void> => {
+  const deletePage = useMemo(
+    () => sayRefusal(async (id: string): Promise<void> => {
       const label = pageLabel(id);
       await trashAfterSaving(id, () => client.deletePage(id));
       removeFavorite(id); // a trashed page shouldn't linger in favourites
@@ -694,25 +740,48 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           });
         },
       });
-    },
+    }),
     [client, reload, pageLabel, selectPage, update],
   );
 
-  const renamePage = useCallback(
-    async (id: string, name: string | null): Promise<void> => {
+  const renamePage = useMemo(
+    () => sayRefusal(async (id: string, name: string | null): Promise<void> => {
       await client.renamePage(id, name);
       setPageHint(id, name);
       await reload();
-    },
+    }),
     [client, reload, setPageHint],
   );
 
-  const movePage = useCallback(
-    async (id: string, parentId: string | null, orderedIds: string[]): Promise<void> => {
-      await client.movePage(id, {parentId, orderedIds});
-      await reload();
-    },
-    [client, reload],
+  const movePage = useMemo(
+    () => sayRefusal(async (id: string, parentId: string | null, orderedIds: string[]): Promise<void> => {
+      const page = pages.find((p) => p.id === id);
+      const to = parentId === null ? null : pages.find((p) => p.id === parentId) ?? {name: null};
+      // A server that can't say, and a failed question, both move without opening the page to anybody.
+      const ask = async (): Promise<'cancel' | {confirm?: string}> => {
+        if (!page || page.parentId === parentId) return {};
+        const access = await (async () => client.getMoveAccess(id, parentId))().catch(() => null);
+        if (!access || (!access.opens && !access.closes)) return {};
+        const choice = await askMoveAccess({page, to, access});
+        return choice === 'cancel' ? choice : choice === 'share' && access.opens ? {confirm: access.opens.confirm} : {};
+      };
+      try {
+        for (;;) {
+          const answer = await ask();
+          if (answer === 'cancel') return;
+          try {
+            await client.movePage(id, {parentId, orderedIds, ...answer});
+            return;
+          } catch (error) {
+            // Others could open the new place in the meantime: ask again.
+            if (!answer.confirm || !(error instanceof Error && /\b409\b/.test(error.message))) throw error;
+          }
+        }
+      } finally {
+        await reload();
+      }
+    }),
+    [client, reload, pages],
   );
 
   // ── @-mention page links ──────────────────────────────────────────────────
@@ -788,15 +857,15 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     rowLinkCache.current.clear();
   }, [pages]);
 
-  const createLinkedPage = useCallback(
-    async (name: string, parentId: string | null = null): Promise<string> => {
+  const createLinkedPage = useMemo(
+    () => sayRefusal(async (name: string, parentId: string | null = null): Promise<string> => {
       // Duplicate names are allowed (migration 0015) — a "[[" wikilink to a name
       // that already exists still creates a fresh child page when the user picks
       // the explicit Create row, so no dedupe here.
       const page = await client.savePage({name: name.trim() || null, data: emptyPageSnapshot(), parentId});
       await reload();
       return page.id;
-    },
+    }),
     [client, reload],
   );
 
@@ -837,7 +906,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       const secondary = await resolve(split && split !== primary ? split : null);
       const target = paneHasTarget(secondary) ? (await resolve(paneTarget)) ?? primary : null;
       const place = primary === HOME_PAGE_ID || primary === TRASH_PAGE_ID;
-      return {list, primary, secondary, target, found: wanted !== null && !missing && (!place || list.length > 0)};
+      return {list, primary, secondary, row: !!secondary && isSplitRow(secondary), target, found: wanted !== null && !missing && (!place || list.length > 0)};
     };
     initRef.current = (async () => {
       const until = Date.now() + SIGN_IN_WAIT_MS;
@@ -856,7 +925,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
           if (failed && !visitor) throw answer.error;
           view = failed ? NOTHING : answer;
         }
-        const {list, primary, secondary, target} = view;
+        const {list, primary, secondary, row, target} = view;
         setError(null);
         setSiteOffline(false);
         setPages(list);
@@ -865,7 +934,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
         // primary page) BEFORE the window — hence the pane body — mounts, so it
         // renders pointed at the right page instead of an empty bridge.
         if (!visitor && target && paneHasTarget(secondary)) PANE_TARGET_STORES[secondary].set(target);
-        const next = visitor ? W.initWindow(HOME_PAGE_ID) : W.initWindow(primary, secondary);
+        const next = visitor ? W.initWindow(HOME_PAGE_ID) : W.initWindow(primary, secondary, row);
         const stoodIn = standIn.current;
         standIn.current = visitor ? next : null;
         setAsVisitor(visitor);
@@ -929,6 +998,7 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
     });
   }, [client, update]);
 
+  const canAdd = useWriteAccess() !== 'no';
   // Bridge the inline subpage blocks (which live outside React's context) to
   // navigation. Re-installing on every label/action change refreshes the blocks
   // (e.g. when a linked page is renamed).
@@ -948,9 +1018,10 @@ export const NavigationProvider: React.FC<PropsWithChildren<unknown>> = ({childr
       searchPages,
       searchRows,
       createPage: createLinkedPage,
+      canAdd,
     });
     return () => setPageLinkBridge(null);
-  }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage]);
+  }, [createSubpage, selectPage, selectPageInPane, pageLabel, searchPages, searchRows, createLinkedPage, canAdd]);
 
   // Let an interactive block "Expand" its settings into the side pane (reusing
   // the split mechanism rather than a bespoke drawer).

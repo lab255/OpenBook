@@ -94,7 +94,7 @@ export {
   type FormUploadRequest,
   type FormUploadResult,
 } from './forms.js';
-export type {DataClient, PutAssetOptions, StoredAsset, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client.js';
+export type {DataClient, PutAssetOptions, StoredAsset, PageMove, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client.js';
 export {HttpDataClient, IdentityRejectedError} from './client.js';
 export {
   AGENT_ASSET_MIMES,
@@ -374,6 +374,9 @@ export {
   type VerifiedVia,
   type AgentTokenScope,
   type AgentTokenMeta,
+  type AgentWebEntry,
+  type AgentWebLog,
+  WEB_PAGE_LIMITS,
   type IdentityHeader,
   type IdentityClaims,
   type Jwk,
@@ -399,7 +402,7 @@ export {
   type LibraryRoster,
   type LibraryRosterEntry,
 } from './provenance.js';
-export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess} from './access.js';
+export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary, MyPageAccess, PageMoveAccess, PageMoveOpens, PageSharing, SharingLeftOut, SharingPage, SharingKept, SharingUnder, SharingUnderAfter} from './access.js';
 export {
   authorize,
   hasOwnAccess,
@@ -626,6 +629,7 @@ export type {
   CommentInput,
 } from './suggestions.js';
 export {SUGGESTION_SCOPE, canonicalId, sameId, suggestedRow, suggestionFit, suggestionKind, type SuggestionFit, type SuggestionPlaces, type SuggestionScope} from './suggestionTargets.js';
+export {PROPOSALS_WAITING_MAX, PROPOSAL_MAX_BYTES, asksForNewDatabase, firstLines, type AcceptedProposal, type ProposalInput, type ProposalKind, type ProposalList, type ProposalPart, type ProposalReceipt, type ProposalShown, type ProposalStatus, type StoredProposal} from './proposals.js';
 export {PAGE_TEMPLATES, STARTUP_BOOKS_CHART, instantiateTemplate, startupBooksTransactions, type PageTemplate, type TemplateTag} from './templates.js';
 export {
   imagePlaceholderBlock,

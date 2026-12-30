@@ -240,6 +240,21 @@
     "patScopes": []
   },
   {
+    "method": "GET",
+    "path": "/api/agent-tokens/web-pages",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/agent-tokens/:id",
+    "gate": "admin",
+    "enumeration": false,
+    "patScopes": [],
+    "unexercised": "The path uses a non-token UUID; who may change a token is checked here, and changing one in agentWebPages.test.ts."
+  },
+  {
     "method": "DELETE",
     "path": "/api/agent-tokens/:id",
     "gate": "admin",
@@ -605,6 +620,13 @@
     ]
   },
   {
+    "method": "GET",
+    "path": "/api/pages/:id/move-access",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
     "method": "DELETE",
     "path": "/api/pages/:id",
     "gate": "page-write",
@@ -756,6 +778,13 @@
     "enumeration": false,
     "patScopes": [],
     "unexercised": "Generic fixture omits the route-specific ACL envelope/query; exact page-write denials still run."
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/sharing",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": []
   },
   {
     "method": "GET",
@@ -1254,6 +1283,53 @@
     "method": "GET",
     "path": "/api/ledger/audit",
     "gate": "ledger",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "GET",
+    "path": "/api/pages/:id/proposals",
+    "gate": "page-read",
+    "enumeration": false,
+    "patScopes": [
+      "read",
+      "write"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/api/pages/:id/proposals",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "exempt",
+        "reason": "A proposal makes nothing until a person accepts it.",
+        "fixture": "default"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/api/proposals/:id",
+    "gate": "proposal",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/proposals/:id/accept",
+    "gate": "proposal",
+    "enumeration": false,
+    "patScopes": []
+  },
+  {
+    "method": "POST",
+    "path": "/api/proposals/:id/reject",
+    "gate": "proposal",
     "enumeration": false,
     "patScopes": []
   },

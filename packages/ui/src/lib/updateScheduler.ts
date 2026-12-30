@@ -19,7 +19,7 @@
  */
 
 import type {UpdateCheckResult} from '../providers/PlatformCapabilitiesProvider';
-import {compareSemver, semverMajor} from './updateCheck';
+import {asVersionString, compareSemver, semverMajor} from './updateCheck';
 import type {UpdateCadence} from './updatePreferences';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -199,7 +199,7 @@ export const LATEST_MAJOR_SEEN_KEY = 'updates.latestMajorSeen';
 export function getLatestMajorSeen(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return localStorage.getItem(LATEST_MAJOR_SEEN_KEY) || null;
+    return asVersionString(localStorage.getItem(LATEST_MAJOR_SEEN_KEY)) ?? null;
   } catch {
     return null;
   }

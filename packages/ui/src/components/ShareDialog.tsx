@@ -2,11 +2,13 @@ import {cn} from '@/lib/utils';
 import {STATUS_INK_CLASS} from '@/lib/statusStyles';
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {Check, FileText, Globe, Info, Link2, Loader2, Share2, Trash2} from 'lucide-react';
-import {PAGE_VISIBILITIES, type AclLevel, type GuestAccess, type InstanceInfo, type PageAcl, type PageVisibility} from '@book.dev/sdk';
+import {PAGE_VISIBILITIES, type AclLevel, type GuestAccess, type PageAcl, type PageSharing, type PageVisibility, type PageVisibilitySettings} from '@book.dev/sdk';
 import {useData} from '@/data';
-import {useInstanceAnswer} from '@/lib/useCanWrite';
+import {useLibraryRights} from '@/lib/rights';
+import {canWriteFromInstance, useInstanceAnswer} from '@/lib/useCanWrite';
 import {useForwarding, useHud, useOptionalAccount, usePlatformCapabilities, useTranslation} from '@/providers';
 import {DIALOG_EXIT_MS} from './ui/dialog';
+import {focusPanel} from './ui/dialog-focus';
 import {
   Dialog,
   DialogContent,
@@ -27,6 +29,9 @@ import {InfoTip} from '@/components/ui/info-tip';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {copyPageLink} from '@/lib/pageActions';
 import {clearShareTarget, readShareTarget, shareDialogVersion, subscribeShareDialog} from '@/lib/shareDialog';
+import {KeptAsTheyAre, SharePagesUnder} from '@/components/SharePagesUnder';
+import {effectiveScope as scopeNow} from '@/lib/sharePages';
+import {isBlank, shownName} from '@/lib/shownName';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {enabledFormBlockId, formBlockReadyForSubmissions} from '@/blockeditor/formBlock';
 import {openKitPanel} from '@/blockeditor/kit/kitPanel';
@@ -79,47 +84,16 @@ function shareErrorKey(e: unknown): TKey {
   return 'share.error.generic';
 }
 
-/**
- * Does this principal manage sharing instance-wide? The loopback owner, an
- * instance admin, and the claimed owner all do; on a still-unclaimed instance the
- * legacy guest gate governs (anyone who may write). This is the coarse gate for
- * the Share *entry point* — the per-page routes still enforce write server-side,
- * and the dialog degrades to an error state if a specific page load is refused.
- */
-export function canManageSharing(info: InstanceInfo): boolean {
-  // v1 is deliberately instance-coarse: a page-level ACL-write collaborator who
-  // isn't an instance manager won't see the Share entry (hidden, not broken — the
-  // per-page routes still authorize them). Per-page Share visibility is a follow-up.
-  const {you, ownerSubject, guestAccess, youRole} = info;
-  if (you.verifiedVia === 'local') return true;
-  if (youRole === 'owner' || youRole === 'admin') return true;
-  if (!ownerSubject) return guestAccess === 'write' || you.verifiedVia === 'jws';
-  return you.verifiedVia === 'jws' && you.subject === ownerSubject;
-}
+
 
 /**
- * Whether the current user may manage page sharing (gates the Share control).
- * `null` until the server has said who is asking; `false` if the
- * server predates multi-user (no endpoint) so the control simply stays hidden.
- * @deprecated Use {@link useSharingCapability} — it distinguishes "unsupported
- * server" from "not a manager" so non-managers can get the read-only view.
- */
-export function useCanManageSharing(): boolean | null {
-  const {supported, canManage} = useSharingCapability();
-  return supported === null ? null : supported && canManage;
-}
-
-/**
- * The sharing capability of this instance and user: `supported` is `null`
- * until the server has said who is asking (see {@link useInstanceAnswer}), and `false` when the
- * server predates multi-user sharing (no endpoint — the Share control stays
- * hidden entirely). When supported, everyone gets the Share entry — a
- * non-manager sees a read-only "who can access" view instead of nothing
- * (hidden was indistinguishable from broken).
+ * Whether this library's server can share pages (`null` until it has said who is asking, `false`
+ * for one without accounts of any kind), and whether whoever is here manages sharing. The other
+ * people of the library see who can open a page. Whether Share is offered: see {@link useRights}.
  */
 export function useSharingCapability(): {supported: boolean | null; canManage: boolean} {
   const {info, said} = useInstanceAnswer();
-  const canManage = info !== null && canManageSharing(info);
+  const canManage = info !== null && canWriteFromInstance(info);
   // Until it is known who asks, only a yes counts.
   return {supported: canManage ? true : said ? info !== null : null, canManage};
 }
@@ -394,7 +368,7 @@ export default function ShareDialog({
   showTrigger?: boolean;
 }) {
   const client = useData();
-  const {t} = useTranslation();
+  const {t, locale} = useTranslation();
   const {setHud} = useHud();
 
   // Where a copied link actually reaches (P0-1). On a desktop build
@@ -418,6 +392,15 @@ export default function ShareDialog({
   // Older servers omit the discovery flag, which means their historical
   // behaviour is listed. The authoritative value replaces this on each open.
   const [listed, setListed] = useState(true);
+  const [settings, setSettings] = useState<PageVisibilitySettings | null>(null);
+  // Which pages sharing takes in. Stays `null` for somebody who can't share the page, and
+  // on a server that shares pages one by one.
+  const [sharing, setSharing] = useState<PageSharing | null>(null);
+  // While the page isn't shared, the choice waits for the first share.
+  const [wantUnder, setWantUnder] = useState(true);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  // A setting that is asked about first, because of what it means for pages under this one.
+  const [askedScope, setAskedScope] = useState<PageVisibility | null>(null);
   const [listingBusy, setListingBusy] = useState(false);
   const [listingError, setListingError] = useState<TKey | null>(null);
   // Progressive disclosure for the scope picker (SHR-4): collapsed by default so
@@ -427,8 +410,6 @@ export default function ShareDialog({
   // The scope Select's trigger, so revealing the extra options can move focus to
   // it — making it obvious it just gained choices (SHR-4 a11y).
   const scopeSelectRef = useRef<HTMLButtonElement>(null);
-  const firstControlRef = useRef<HTMLButtonElement>(null);
-  const initialFocusPendingRef = useRef(false);
   const [grants, setGrants] = useState<PageAcl[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -470,13 +451,6 @@ export default function ShareDialog({
   // the whole dialog they were just granted access to).
   const [aclReadable, setAclReadable] = useState(true);
 
-  useEffect(() => {
-    if (open && !loading && initialFocusPendingRef.current) {
-      firstControlRef.current?.focus();
-      initialFocusPendingRef.current = false;
-    }
-  }, [open, loading]);
-
   // The scopes offered in the picker (SHR-4): the primary two, plus the advanced
   // two once revealed, plus whatever this page is *currently* set to — so a stored
   // value (including the otherwise-hidden `members`) always renders and stays
@@ -493,25 +467,39 @@ export default function ShareDialog({
     setLoading(true);
     setLoadError(false);
     try {
-      const settings = await client.getPageVisibility(pageId);
-      setScope(settings?.visibility ?? 'inherit');
-      setListed(settings?.listed ?? true);
+      const stored = await client.getPageVisibility(pageId);
+      setSettings(stored);
+      setScope(stored?.visibility ?? 'inherit');
+      setListed(stored?.listed ?? true);
     } catch {
       setLoadError(true);
       setLoading(false);
       return;
     }
     try {
-      setGrants(await client.listPageAcl(pageId));
+      const [acl, under] = await Promise.all([
+        client.listPageAcl(pageId), canManage ? (async () => client.getPageSharing(pageId))().catch(() => null) : null,
+      ]);
+      setGrants(acl);
+      setSharing(under);
       setAclReadable(true);
     } catch {
       // Scope loaded fine — only the roster is off-limits to this principal.
       setGrants([]);
+      setSharing(null);
       setAclReadable(false);
     } finally {
       setLoading(false);
     }
-  }, [client, pageId]);
+  }, [canManage, client, pageId]);
+
+  // One choice for the whole page. An older share counts as this page only, until the
+  // pages under it are included for everybody.
+  const shares = [...(scope === 'inherit' ? [] : [!!settings?.under]), ...grants.map((grant) => !!grant.under)];
+  const mayInclude = !!sharing && sharing.people.allowed && sharing.visibility.allowed;
+  const include = !!sharing && (shares.length > 0 ? shares.every(Boolean) : wantUnder && mayInclude);
+  // The pages under it can still have a setting from here that the page is not shown with.
+  const stillUnder = settings?.underVisibility ?? (settings?.under && !include && scope !== 'inherit' ? scope : undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -519,6 +507,8 @@ export default function ShareDialog({
     setScopeError(null);
     setListingError(null);
     setAddError(null);
+    setWantUnder(true);
+    setAskedScope(null);
     void refresh();
   }, [open, refresh]);
 
@@ -533,7 +523,7 @@ export default function ShareDialog({
       .getInstanceInfo()
       .then((info) => {
         if (!live) return;
-        setClaimStatus(info.ownerSubject ? 'claimed' : 'unclaimed');
+        setClaimStatus(info.claimed ?? !!info.ownerSubject ? 'claimed' : 'unclaimed'); // visitors aren't told who the owner is
         setGuestAccess(info.guestAccess);
         setDefaultVisibility(info.defaultVisibility ?? null);
       })
@@ -574,15 +564,38 @@ export default function ShareDialog({
     async (next: PageVisibility) => {
       const prev = scope;
       setScope(next); // optimistic
+      setAskedScope(null);
       setScopeError(null);
       try {
-        await client.setPageVisibility(pageId, {visibility: next});
+        setSettings(await client.setPageVisibility(pageId, {visibility: next, ...(include ? {under: true} : {})}));
+        if (sharing) setSharing(await client.getPageSharing(pageId).catch(() => sharing));
       } catch (e) {
         setScope(prev); // revert on failure
         setScopeError(shareErrorKey(e)); // …and surface why (F2)
       }
     },
-    [client, pageId, scope],
+    [client, include, pageId, scope, sharing],
+  );
+
+  const keptBy = (next: PageVisibility | null) => (next && !include ? sharing?.keeps?.[next] : undefined);
+  const chooseScope = (next: PageVisibility) => (keptBy(next) ? setAskedScope(next) : void changeScope(next));
+  const asked = keptBy(askedScope);
+
+  const changeSharing = useCallback(
+    async (update: {underForAll: boolean} | {ownAccess: boolean}) => {
+      setSharingBusy(true);
+      setAskedScope(null);
+      setScopeError(null);
+      try {
+        await client.setPageVisibility(pageId, update);
+        await refresh();
+      } catch (e) {
+        setScopeError(shareErrorKey(e));
+      } finally {
+        setSharingBusy(false);
+      }
+    },
+    [client, pageId, refresh],
   );
 
   const changeHidden = useCallback(
@@ -610,7 +623,7 @@ export default function ShareDialog({
     setAdding(true);
     setAddError(null);
     try {
-      await client.sharePage(pageId, value, level);
+      await client.sharePage(pageId, value, level, ...(sharing ? [include] : []));
       setInvitee('');
       await refresh();
     } catch (e) {
@@ -618,7 +631,7 @@ export default function ShareDialog({
     } finally {
       setAdding(false);
     }
-  }, [client, pageId, invitee, level, adding, refresh]);
+  }, [client, pageId, invitee, level, adding, refresh, sharing, include]);
 
   const removePerson = useCallback(
     async (grant: PageAcl) => {
@@ -650,7 +663,22 @@ export default function ShareDialog({
   // library default (SHR-6), so an inherited-public page hits the same
   // site-visibility mismatch as an explicitly-public one — the notice must cover
   // both (Quinn). `null` until the default resolves, in which case it can't fire.
-  const effectiveScope = scope === 'inherit' ? defaultVisibility : scope;
+  const effectiveScope = scopeNow(scope, settings ?? {}, defaultVisibility);
+  const linkScope = settings?.above && scope === 'inherit' ? effectiveScope ?? scope : scope;
+  // What the page has from its place: it stands beside the page's own, and isn't changed here.
+  const above = settings?.above;
+  const abovePeople = sharing?.above ?? [];
+  const moreAbove = sharing?.moreAbove ?? 0;
+  const apartFrom = sharing?.apartFrom;
+  const peopleCount = (n: number) => t(n === 1 ? 'access.onePerson' : 'access.people', {n});
+  const reached = !!settings && !settings.ownAccess && scope !== 'restricted';
+  const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
+  const nameOf = (page: {name: string | null}) => shownName(page.name && !isBlank(page.name) ? page.name : t('common.untitled'));
+  const inheritLabel = above && !settings?.ownAccess
+    ? above.page ? t(above.differs ? 'sharePages.from' : 'sharePages.same', {page: nameOf(above.page)}) : t(above.differs ? 'sharePages.fromAbove' : 'sharePages.sameAbove') : t('share.scope.inherit');
+  const inheritHint = above && !settings?.ownAccess
+    ? t(SCOPE_LABEL[above.visibility].label)
+    : claimStatus === 'claimed' && defaultVisibility ? t(`share.effectiveDefaultShort.${defaultVisibility}`) : null;
   const publishedAddressHint = publishedHost ? t('share.linkHints.publishedAt', {host: publishedHost}) : '';
   const siteServesPublicPages = siteVisibility === 'public' || siteVisibility === 'published';
   const formHasPublicAddress = effectiveScope === 'public' && (
@@ -709,11 +737,7 @@ export default function ShareDialog({
       <TooltipProvider disableHoverableContent>
         <DialogContent
           size="sm"
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            initialFocusPendingRef.current = true;
-            firstControlRef.current?.focus();
-          }}
+          onOpenAutoFocus={focusPanel} // the first control changes who finds the page
         >
           <DialogHeader>
             <DialogTitle>{t('share.title')}</DialogTitle>
@@ -748,6 +772,24 @@ export default function ShareDialog({
                 </p>
               )}
 
+              {canManage && sharing && !loadError && (
+                <SharePagesUnder
+                  sharing={sharing}
+                  scope={scope}
+                  include={include}
+                  shared={shares.length > 0}
+                  still={stillUnder === 'restricted' ? null : stillUnder && t(SCOPE_LABEL[stillUnder].label)}
+                  people={grants.some((grant) => grant.under)}
+                  onEnd={() => void changeSharing({underForAll: false})}
+                  busy={loading || sharingBusy}
+                  onChoose={() => setAskedScope(null)}
+                  onChange={(under) => {
+                    if (shares.length === 0) setWantUnder(under);
+                    else void changeSharing({underForAll: under});
+                  }}
+                />
+              )}
+
               {/* Publish to the web (GATE-6): the clear, primary "make this page
                 reachable at your site address" affordance, plus a live indicator
                 once it is. Shown only while THIS device is actually publishing
@@ -774,7 +816,7 @@ export default function ShareDialog({
                   }
                   host={publishedHost}
                   busy={loading}
-                  onPublish={() => void changeScope('public')}
+                  onPublish={() => chooseScope('public')}
                   onManageGuestAccess={openGuestAccessSettings}
                 />
               )}
@@ -797,7 +839,6 @@ export default function ShareDialog({
                       )} />
                     </span>
                     <Switch
-                      ref={firstControlRef}
                       checked={!listed}
                       disabled={loading || listingBusy || scope === 'restricted'}
                       aria-label={t('share.listing.label')}
@@ -825,38 +866,40 @@ export default function ShareDialog({
 
               {/* Visibility scope */}
               <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="flex min-w-0 items-baseline gap-2"><Label className="whitespace-nowrap" htmlFor="share-scope">{t('share.scopeLabel')}</Label>
+                <div data-share-line className="flex items-center justify-between gap-3">
+                  <span className="flex shrink-0 items-baseline gap-2"><Label className="whitespace-nowrap" htmlFor="share-scope">{t('share.scopeLabel')}</Label>
                     {!browserLocal && claimStatus === 'claimed' && scope !== 'public' && <InfoTip text={t('share.enforcementCaveat')} />}
                   </span>
                   <Select
-                    ref={(node) => {
-                      scopeSelectRef.current = node;
-                      if (!canManage) firstControlRef.current = node;
-                    }}
+                    ref={scopeSelectRef}
                     inputSize="sm"
                     id="share-scope"
                     aria-label={t('share.scopeLabel')}
-                    title={scope === 'inherit' && claimStatus === 'claimed' && defaultVisibility
-                      ? `${t('share.scope.inherit')} (${t(`share.effectiveDefaultShort.${defaultVisibility}`)})`
+                    title={scope === 'inherit'
+                      ? inheritHint ? `${inheritLabel} (${inheritHint})` : inheritLabel
                       : t(SCOPE_LABEL[scope].label)}
-                    value={scope}
+                    value={askedScope ?? scope}
                     disabled={loading || !canManage}
-                    wrapperClassName="w-44 shrink-0"
-                    onChange={(e) => void changeScope(e.target.value as PageVisibility)}
+                    wrapperClassName="min-w-44"
+                    onChange={(e) => chooseScope(e.target.value as PageVisibility)}
                   >
                     {scopeOptions.map((v) => (
-                      <option key={v} value={v} data-description={
-                        v === 'inherit' && claimStatus === 'claimed' && defaultVisibility
-                          ? t(`share.effectiveDefaultShort.${defaultVisibility}`)
-                          : t(SCOPE_LABEL[v].hint)
-                      }>
-                        {t(SCOPE_LABEL[v].label)}
+                      <option key={v} value={v} data-description={(v === 'inherit' && inheritHint) || t(SCOPE_LABEL[v].hint)}>
+                        {v === 'inherit' ? inheritLabel : t(SCOPE_LABEL[v].label)}
                       </option>
                     ))}
                   </Select>
                 </div>
-                {!showAdvanced && canManage && <button type="button" onClick={() => {setShowAdvanced(true); scopeSelectRef.current?.focus();}} className="mt-0.5 ml-auto block text-xs text-muted-foreground underline">{t('share.scopeAdvancedShort')}</button>}
+                {askedScope && asked && (
+                  <KeptAsTheyAre
+                    kept={asked}
+                    action={askedScope === 'inherit' ? inheritLabel : t(SCOPE_LABEL[askedScope].label)}
+                    busy={loading || sharingBusy}
+                    onCancel={() => setAskedScope(null)}
+                    onGo={() => void changeScope(askedScope)}
+                  />
+                )}
+                {!showAdvanced && canManage && !(askedScope && asked) && <button type="button" onClick={() => {setShowAdvanced(true); scopeSelectRef.current?.focus();}} className="mt-0.5 ml-auto block text-xs text-muted-foreground underline">{t('share.scopeAdvancedShort')}</button>}
                 {/* Reveal the power-user scopes on demand (SHR-4). Hidden once
                   expanded, and suppressed for a read-only viewer who can't change
                   the scope anyway. Moving focus to the scope Select on reveal makes
@@ -926,7 +969,7 @@ export default function ShareDialog({
               {canManage && (
                 <div className="flex flex-col gap-1 border-t border-border pt-3">
                   <Label className="sr-only" htmlFor="share-invitee">{t('share.addLabel')}</Label>
-                  <div className="flex items-center gap-2">
+                  <div data-share-add className="flex flex-wrap items-center gap-2">
                     <Input
                       id="share-invitee"
                       inputSize="sm"
@@ -977,7 +1020,7 @@ export default function ShareDialog({
                       {t('share.loadingPeople')}
                     </p></>
                   ) : grants.length === 0 ? (
-                    <><span className="text-sm font-medium leading-none">{t('share.peopleLabel')}</span><p className="text-xs text-muted-foreground">{t('share.noPeople')}</p></>
+                    <><span className="text-sm font-medium leading-none">{t('share.peopleLabel')}</span>{!(reached && abovePeople.length + moreAbove > 0) && <p className="text-xs text-muted-foreground">{t('share.noPeople')}</p>}</>
                   ) : (
                     <><span className="text-sm font-medium leading-none">{t('share.peopleLabel')}</span><ul className="flex flex-col gap-1">
                       {grants.map((grant) => {
@@ -985,13 +1028,17 @@ export default function ShareDialog({
                         return (
                           <li
                             key={'subject' in key ? `s:${key.subject}` : `e:${key.email}`}
+                            data-share-person
                             className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5"
                           >
-                            <span className="min-w-0 flex-1 truncate text-sm" title={name}>
-                              {name}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {t(grant.level === 'write' ? 'share.levelWrite' : 'share.levelRead')}
+                            <span data-share-name className="flex min-w-0 flex-1 items-baseline justify-between gap-2">
+                              <span className="min-w-0 truncate text-sm" title={name}>
+                                {name}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {[t(grant.level === 'write' ? 'share.levelWrite' : 'share.levelRead'), grant.underLevel ? t('sharePages.grantUnderRead') : grant.under && !include && t('sharePages.grantUnder')]
+                                  .filter(Boolean).join(' · ')}
+                              </span>
                             </span>
                             {canManage && (
                               <IconButton
@@ -1008,6 +1055,47 @@ export default function ShareDialog({
                       })}
                     </ul></>
                   )}
+                </div>
+              )}
+
+              {/* People from the pages above. They are added and removed there. */}
+              {reached && abovePeople.length + moreAbove > 0 && (
+                <ul className="flex flex-col gap-1" data-testid="share-from-above">
+                  {abovePeople.map(({subject, email, level: can, page}) => (
+                    <li key={`${page.id} ${subject ?? email}`} data-share-person data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-sm" title={email ?? subject ?? ''}>{email ?? subject}</span>
+                      <span className="max-w-48 truncate text-xs text-muted-foreground" title={t('sharePages.from', {page: nameOf(page)})}>
+                        {t(can === 'write' ? 'share.levelWrite' : 'share.levelRead')} · {t('sharePages.from', {page: nameOf(page)})}
+                      </span>
+                    </li>
+                  ))}
+                  {moreAbove > 0 && (
+                    <li data-share-person data-share-name className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-sm">{abovePeople.length > 0 ? `+ ${peopleCount(moreAbove)}` : peopleCount(moreAbove)}</span>
+                      <span className="max-w-48 truncate text-xs text-muted-foreground">{t('sharePages.fromAbove')}</span>
+                    </li>
+                  )}
+                </ul>
+              )}
+              {sharing && reached && (abovePeople.length + moreAbove > 0 || (above && scope === 'inherit')) && (
+                <button
+                  type="button"
+                  disabled={sharingBusy}
+                  className="self-start text-xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-foreground"
+                  onClick={() => void changeSharing({ownAccess: true})}
+                >
+                  {t('sharePages.separate')}
+                </button>
+              )}
+              {sharing && settings?.ownAccess && (apartFrom || above) && (
+                <div data-share-stack className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                  <span className="min-w-0 break-words">
+                    {t('sharePages.apart', {who: [...(apartFrom?.names ?? []), ...(apartFrom?.more ? [peopleCount(apartFrom.more)] : []), ...(above ? [t(SCOPE_LABEL[above.visibility].label)] : [])].join(comma)})}
+                    {sharing.people.pages + sharing.people.rows + sharing.people.leftOut.length > 0 && ` ${t('sharePages.joinUnder')}`}
+                  </span>
+                  <Button variant="outline" size="xs" className="shrink-0" disabled={sharingBusy} onClick={() => void changeSharing({ownAccess: false})}>
+                    {t('sharePages.join')}
+                  </Button>
                 </div>
               )}
 
@@ -1088,7 +1176,7 @@ export default function ShareDialog({
                     ) : linkIsLocalOnly ? (
                       t('share.linkHints.localOnly')
                     ) : (
-                      <>{publishedHost === null ? t(LINK_HINT[scope]) : <HostHint msg={publishedAddressHint} host={publishedHost}/>}<InfoTip text={[t(LINK_HINT[scope]), !listed && scope !== 'restricted' ? t('share.linkHints.hidden') : ''].filter(Boolean).join('\n')} /></>
+                      <>{publishedHost === null ? t(LINK_HINT[linkScope]) : <HostHint msg={publishedAddressHint} host={publishedHost}/>}<InfoTip text={[t(LINK_HINT[linkScope]), !listed && scope !== 'restricted' ? t('share.linkHints.hidden') : ''].filter(Boolean).join('\n')} /></>
                     )}
                   </span>
                   <Button
@@ -1131,6 +1219,7 @@ export function ShareDialogHost() {
   const target = readShareTarget();
   const [retainedTarget, setRetainedTarget] = useState(target);
   const {supported, canManage} = useSharingCapability();
+  const {settled, member} = useLibraryRights();
   useEffect(() => {
     if (target !== null) {
       setRetainedTarget(target);
@@ -1143,9 +1232,8 @@ export function ShareDialogHost() {
     return () => window.clearTimeout(timeout);
   }, [retainedTarget, target]);
   const renderedTarget = target ?? retainedTarget;
-  // Unsupported servers have no Share dialog to show; the menu/command entries
-  // stay visible-but-disabled, so a stray request here is simply a no-op.
-  if (!renderedTarget || supported === false) return null;
+  // It isn't offered to them, so this is only about a request from before that was known.
+  if (!renderedTarget || supported === false || (settled && !member)) return null;
   return (
     <ShareDialog
       key={renderedTarget}

@@ -56,9 +56,3 @@ export function LibraryClosedProvider({children}: React.PropsWithChildren) {
 
 /** Why nothing opens in the library, if so: an empty list of pages says nothing about it then. */
 export const useLibraryClosed = (): Closed => useContext(ClosedContext);
-
-/** Whether nothing can be changed or added in the open library: it isn't offered then. */
-export function useNothingToChange(): boolean {
-  const {refusal} = useLibraryClosed();
-  return useNetworkViewOnly() || refusal !== null;
-}

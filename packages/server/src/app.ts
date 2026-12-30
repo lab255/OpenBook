@@ -60,6 +60,11 @@ import {
   type PageVisibilityUpdate,
   type Principal,
   type RowInput,
+  PROPOSAL_MAX_BYTES,
+  asksForNewDatabase,
+  type AcceptedProposal,
+  type ProposalInput,
+  type ProposalReceipt,
   type StoredSuggestion,
   type SuggestionInput,
   type SuggestionStatus,
@@ -104,6 +109,7 @@ import {
   type IdempotencyResponse,
 } from './store';
 import {PageHub} from './hub';
+import {suggestedColumns} from './proposals';
 import {CollabRelay} from './collab';
 import {ServerAuthoritativePersister} from './collabPersist';
 import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwareness';
@@ -111,7 +117,7 @@ import {mountAiRoutes} from './ai/routes';
 import {mountPluginRoutes} from './pluginRoutes';
 import {guestGate, isLocalOwnerRequest, recoverAudienceLockedPrincipal, resolvePrincipal, type IdentityProvider} from './principal';
 import {accessSummary} from './accessSummary';
-import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireRosterMutation, streamGates, watchAgentStream} from './access';
+import {canEditPage, isAuthenticatedPrincipal, readableAs, requireAccess, requireCreate, requireDbAccess, requireInstanceAdmin, requireInstanceOwner, requireOriginal, requireRosterMutation, streamGates, watchAgentStream} from './access';
 import {
   AGENT_FAILED_RATE_LIMIT,
   AGENT_PROOF_PATH,
@@ -898,12 +904,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   });
 
   // Open apps show what their person may do. A request that changed this for anybody has them
-  // ask again, once it is done, so that they get the new answer. Several in a row count as one.
+  // ask again, once it is done, so that they get the new answer. Several in a row count as one,
+  // and however many follow, the first is told of in time.
   let announcing: ReturnType<typeof setTimeout> | undefined;
   let announced: number | undefined; // the last change of access that open apps were told of
   const announceAccess = (): void => {
-    clearTimeout(announcing);
+    if (announcing) return;
     announcing = setTimeout(() => {
+      announcing = undefined;
       announced = store.accessGeneration();
       hub.publishAccess();
     }, 100);
@@ -1349,6 +1357,10 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       await requireAgentDirectWrite(c, input.id);
     } else {
       await requireCreate(c, store);
+      await requireOriginal(c, store, input);
+      // An agent token can't share, so what it adds under a shared page stays out of the
+      // share, unless the owner lets agents change that page right away. As with rows.
+      if (c.get('principal').verifiedVia === 'pat' && input.parentId && !(await agentMayEditDirectly(store, input.parentId))) input.ownAccess = true;
     }
     // A POST carrying a managed usage page's id is an upsert onto it (ON CONFLICT →
     // name+data overwrite), so gate it like the other page routes. Placed after the
@@ -1567,7 +1579,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await rejectManagedPage(c.req.param('id'));
     await requireAgentDirectWrite(c, c.req.param('id'));
     const body = await c.req.json<{properties?: Record<string, unknown>}>();
+    let wasEmpty = false;
     const response = await executeDurableWrite(c, async (activeStore) => {
+      wasEmpty = await activeStore.isEmptyPage(c.req.param('id'));
       const page = await activeStore.setPageProperties(c.req.param('id'), body.properties ?? {});
       return page
         ? {status: 200, body: page}
@@ -1576,9 +1590,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (!response.replayed && response.status === 200) {
       const page = response.body as Awaited<ReturnType<typeof store.setPageProperties>> & {};
       hub.publishPage(page);
-      // The icon shows in the sidebar (it's part of PageMeta), so re-stream the
-      // page list when it changes; other properties don't affect the list.
-      if (body.properties && 'sys_icon' in body.properties) await broadcastList();
+      // The page list has the icon and says which pages are empty, so re-stream it
+      // when either changes; other properties don't affect the list.
+      if ((body.properties && 'sys_icon' in body.properties) || wasEmpty !== await store.isEmptyPage(page.id)) await broadcastList();
       if (page.databaseId) await broadcastRows(page.databaseId);
       logEdit(c, page.id, 'page.properties');
     }
@@ -2124,11 +2138,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
     await requireAgentDirectWrite(c, id);
-    const body = await c.req.json<{parentId?: string | null; orderedIds?: string[]}>();
+    const body = await c.req.json<{parentId?: string | null; orderedIds?: string[]; confirm?: string}>();
+    if (body.confirm !== undefined && typeof body.confirm !== 'string') return c.json({error: 'confirm must be a string'}, 400);
     const existing = await store.getPage(id);
     if (!existing) return c.json({error: 'page not found'}, 404);
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? [], c.get('principal'));
+      const page = await activeStore.movePage(id, body.parentId ?? null, body.orderedIds ?? [], c.get('principal'), body.confirm);
       return page
         ? {status: 200, body: page}
         : {status: 409, body: {error: 'invalid move (would create a cycle)'}};
@@ -2140,6 +2155,17 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       logEdit(c, page.id, 'page.move');
     }
     return durableWriteResponse(c, response);
+  });
+
+  // Who a move would let in, asked before it. The answer names people only to somebody who
+  // could look them up where the page is going.
+  app.get(`${API.pages}/:id/move-access`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    const parentId = c.req.query('parentId') || null;
+    if (parentId) await requireAccess(c, store, 'read', parentId);
+    return c.json(await store.moveAccess(id, parentId, c.get('principal')));
   });
 
   // Soft delete: move the page (and its nested subtree) to the trash. It stays
@@ -2218,6 +2244,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // answer to the same storage cap as uploads.
       const result = await store.importBundle(req, {
         actor: c.get('principal'),
+        still: (then) => requireInstanceAdmin(c, then),
         assetBudgetBytes: ASSET_STORAGE_BUDGET_BYTES > 0 ? ASSET_STORAGE_BUDGET_BYTES : undefined,
       });
       // ER-6: a deduped re-apply wrote nothing — skip the list re-broadcast and the
@@ -2410,7 +2437,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // transport escape hatch for the machine owner.
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 200,
-      body: await activeStore.updateInstanceConfig(patch),
+      body: await activeStore.updateInstanceConfig(patch, (then) => requireInstanceOwner(c, then)),
     }));
     const next = response.body;
     if (next.webAddressOff) web.endOpen();
@@ -2475,7 +2502,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       role: body.role ?? 'viewer',
       status,
       invitedBy: c.get('principal').subject,
-    });
+    }, (then) => requireRosterMutation(c, then));
     logEdit(c, null, 'member.invite', resolved.email ?? resolved.subject ?? '');
     return c.json(member, 201);
   });
@@ -2490,7 +2517,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       return c.json({error: 'status must be a valid member status'}, 400);
     }
     const {role, status} = patch;
-    const member = await store.updateMember(c.req.param('id'), {role, status});
+    const member = await store.updateMember(c.req.param('id'), {role, status}, (then) => requireRosterMutation(c, then));
     if (!member) return c.json({error: 'member not found'}, 404);
     logEdit(c, null, 'member.update', member.id);
     return c.json(member);
@@ -2498,7 +2525,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.delete(`${API.members}/:id`, async (c) => {
     await requireRosterMutation(c, store);
-    const removed = await store.removeMember(c.req.param('id'));
+    const removed = await store.removeMember(c.req.param('id'), (then) => requireRosterMutation(c, then));
     if (!removed) return c.json({error: 'member not found'}, 404);
     logEdit(c, null, 'member.revoke', c.req.param('id'));
     return c.body(null, 204);
@@ -2565,17 +2592,19 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{invitee?: string; level?: AclLevel}>();
+    const body = await c.req.json<{invitee?: string; level?: AclLevel; under?: boolean}>();
     if (body.level !== undefined && !ACL_LEVELS.includes(body.level)) {
       return c.json({error: 'level must be a valid ACL level'}, 400);
     }
+    if (body.under !== undefined && typeof body.under !== 'boolean') return c.json({error: 'under must be a boolean'}, 400);
     const resolved = await resolveInvitee(body.invitee ?? '', opts.handleResolver);
     const grant = await store.setPageAcl(id, {
       email: resolved.email ?? null,
       subject: resolved.subject ?? null,
       level: body.level ?? 'read',
+      ...(body.under === undefined ? {} : {under: body.under}),
       invitedBy: c.get('principal').subject,
-    });
+    }, c.get('principal'));
     logEdit(c, id, 'acl.share', resolved.email ?? resolved.subject ?? '');
     return c.json(grant, 201);
   });
@@ -2588,10 +2617,19 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const subject = c.req.query('subject');
     const email = c.req.query('email');
     if (!subject && !email) return c.json({error: 'a subject or email query param is required'}, 400);
-    const removed = await store.removePageAcl(id, subject ? {subject} : {email: email as string});
+    const removed = await store.removePageAcl(id, subject ? {subject} : {email: email as string}, c.get('principal'));
     if (!removed) return c.json({error: 'acl grant not found'}, 404);
     logEdit(c, id, 'acl.unshare', subject ?? (email as string));
     return c.body(null, 204);
+  });
+
+  // What sharing the page takes in, and who reaches it from the pages above. For whoever
+  // manages its sharing, so gated like its ACL.
+  app.get(`${API.pages}/:id/sharing`, async (c) => {
+    const id = c.req.param('id');
+    denyPatPolicy(c);
+    await requireAccess(c, store, 'write', id);
+    return c.json(await store.pageSharing(id, c.get('principal')));
   });
 
   // The same as in the answer to opening the page, for an app that has it open already.
@@ -2608,7 +2646,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   app.get(`${API.pages}/:id/visibility`, async (c) => {
     const id = c.req.param('id');
     await requireAccess(c, store, 'read', id);
-    return c.json((await store.getPageVisibility(id)) ?? {visibility: 'inherit', listed: true});
+    return c.json((await store.getPageVisibility(id, c.get('principal'))) ?? {visibility: 'inherit', listed: true});
   });
 
   app.put(`${API.pages}/:id/visibility`, async (c) => {
@@ -2616,9 +2654,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean}>();
-    if (body.visibility === undefined && body.listed === undefined) {
+    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean}>();
+    if ([body.visibility, body.listed, body.under, body.ownAccess, body.underForAll].every((value) => value === undefined)) {
       return c.json({error: 'visibility or listed is required'}, 400);
+    }
+    if ([body.under, body.ownAccess, body.underForAll].some((value) => value !== undefined && typeof value !== 'boolean')) {
+      return c.json({error: 'under, ownAccess and underForAll must be booleans'}, 400);
     }
     if (body.visibility !== undefined && !PAGE_VISIBILITIES.includes(body.visibility)) {
       return c.json({error: 'visibility must be a valid scope'}, 400);
@@ -2629,11 +2670,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     const update: PageVisibilityUpdate = {
       ...(body.visibility !== undefined ? {visibility: body.visibility} : {}),
       ...(body.listed !== undefined ? {listed: body.listed} : {}),
+      ...(body.under !== undefined ? {under: body.under} : {}),
+      ...(body.ownAccess !== undefined ? {ownAccess: body.ownAccess} : {}),
+      ...(body.underForAll !== undefined ? {underForAll: body.underForAll} : {}),
     } as PageVisibilityUpdate;
     const response = await executeDurableWrite(c, async (activeStore) => {
-      const ok = await activeStore.setPageVisibility(id, update);
+      const ok = await activeStore.setPageVisibility(id, update, {by: c.get('principal')});
       return ok
-        ? {status: 200, body: (await activeStore.getPageVisibility(id))!}
+        ? {status: 200, body: (await activeStore.getPageVisibility(id, c.get('principal')))!}
         : {status: 404, body: {error: 'page not found'}};
     });
     if (!response.replayed && response.status === 200) {
@@ -2688,12 +2732,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // A page's change provenance (the edit log), newest first. The top row is its
   // "last edited by". `?limit=` caps the count (default 100, max 1000). A comment or a
-  // suggestion doesn't edit the page: `?review=1` lists them too, for those who see them.
+  // suggestion doesn't edit the page: `?review=1` lists them too, for those who see them. That
+  // something new was proposed is only for the people who decide it.
   app.get(`${API.pages}/:id/edits`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
-    const limit = Number(c.req.query('limit') ?? 100);
-    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100, c.req.query('review') === '1' && await store.canSeeReview(c.get('principal'), c.req.param('id')));
-    if (await callerCanEdit(c, c.req.param('id'))) return c.json(edits);
+    const [id, who, limit] = [c.req.param('id'), c.get('principal'), Number(c.req.query('limit') ?? 100)];
+    const review = c.req.query('review') === '1' && await store.canSeeReview(who, id);
+    const edits = await store.listEdits(id, Number.isFinite(limit) ? limit : 100, [
+      ...(review ? [] : ['comment', 'suggestion'] as const), ...(review && await store.proposals.canDecide(who, id) ? [] : ['proposal'] as const),
+    ]);
+    if (await callerCanEdit(c, id)) return c.json(edits);
     // Others see who changed the page and when. The details say more than the page does: who it
     // is shared with, its earlier names, a file or version that they can't open.
     return c.json(edits.map((edit) => ({...edit, summary: ''})));
@@ -2916,6 +2964,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       database.id,
       view.id,
       hashDatabaseFormCapability(capability),
+      c.get('principal'),
     );
     if (!published) return c.json({error: 'form not found'}, 404);
     const url = new URL('/', c.req.url);
@@ -3223,6 +3272,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // agent tokens, whatever they send.
     const host = c.get('principal').verifiedVia === 'pat' ? await store.getDatabase(id) : null;
     if (host && !(await agentMayEditDirectly(store, host.pageId))) input.restrictIfPublic = true;
+    await requireOriginal(c, store, input);
     const response = await executeDurableWrite(c, async (activeStore) => ({
       status: 201,
       body: await activeStore.createRow(id, input, c.get('principal')),
@@ -3678,6 +3728,49 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     throw new HTTPException(403, {message: 'Comments and suggestions are shown only to members of this library and people this page is shared with'});
   };
 
+  // New pages, rows and databases wait here until a person accepts them (see proposals.ts).
+  // Sending one takes the right to edit the page it waits on, accepting it the right to make it.
+  // Nothing is said back but its id.
+  const propose = async (c: Context<AppEnv>, input: ProposalInput, app = false): Promise<ProposalReceipt> => {
+    const pageId = c.req.param('id')!;
+    await requireAccess(c, store, 'write', pageId);
+    const receipt = await store.proposals.propose(pageId, input, c.get('principal'), app);
+    logEdit(c, pageId, 'proposal.create');
+    return receipt;
+  };
+
+  app.get(`${API.pages}/:id/proposals`, async (c) => {
+    await requireAccess(c, store, 'read', c.req.param('id'));
+    return c.json(await store.proposals.list(c.req.param('id'), c.get('principal')));
+  });
+
+  app.post(
+    `${API.pages}/:id/proposals`,
+    // Room for the escapes of a full proposal; the store counts what it keeps.
+    bodyLimit({maxSize: 2 * PROPOSAL_MAX_BYTES, onError: (c) => c.json({error: 'A proposal can hold 1 MB. Send a shorter one.'}, 413)}),
+    async (c) => c.json(await propose(c, await c.req.json<ProposalInput>()), 201),
+  );
+
+  app.get('/api/proposals/:id', async (c) => c.json(await store.proposals.get(c.req.param('id'), c.get('principal'))));
+
+  app.post('/api/proposals/:id/accept', async (c) => {
+    const {fingerprint} = await c.req.json<{fingerprint?: unknown}>();
+    const {pageId, made} = await store.proposals.accept(c.req.param('id'), fingerprint, c.get('principal'));
+    if (made) {
+      hub.publishPage(made);
+      await broadcastList();
+      if (made.databaseId) await broadcastRows(made.databaseId);
+      logEdit(c, pageId, 'proposal.accept', made.name ?? '');
+    }
+    return c.json({pageId} satisfies AcceptedProposal);
+  });
+
+  app.post('/api/proposals/:id/reject', async (c) => {
+    const {pageId} = await store.proposals.reject(c.req.param('id'), c.get('principal'));
+    logEdit(c, pageId, 'proposal.reject');
+    return c.json({ok: true});
+  });
+
   app.get(`${API.pages}/:id/suggestions`, async (c) => {
     await requireReview(c, c.req.param('id'));
     const status = c.req.query('status') as SuggestionStatus | undefined;
@@ -3689,6 +3782,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     // can't write the page) may still propose a never-auto-applied suggestion.
     await requireAccess(c, store, 'read', c.req.param('id'));
     const input = await c.req.json<SuggestionInput>();
+    // How connectors asked for a new database before there were proposals. It waits as one now,
+    // and they only use the id of the answer.
+    if (asksForNewDatabase(input.payload)) {
+      const {title, schema} = input.payload!;
+      const receipt = await propose(c, {kind: 'database', name: typeof title === 'string' ? title : '', properties: suggestedColumns(schema)}, input.authorKind === 'ai');
+      const now = new Date().toISOString();
+      return c.json({...receipt, authorKind: 'ai', authorName: '', kind: 'database-op', target: {}, before: '', after: '', status: 'open', payload: {}, createdAt: now, updatedAt: now} satisfies StoredSuggestion, 201);
+    }
     const suggestion = await store.createSuggestion({...input, pageId: c.req.param('id')}, c.get('principal'));
     logEdit(c, reviewedPage(suggestion), 'suggestion.create', suggestion.authorName);
     return c.json(suggestion, 201);

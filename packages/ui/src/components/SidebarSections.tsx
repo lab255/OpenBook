@@ -8,6 +8,7 @@ import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {readRecents, subscribeRecents} from '@/lib/recents';
+import {pressSidebarRow, useSidebarMark} from '@/lib/sidebarPlace';
 import {SIDEBAR_HOVER, SIDEBAR_SELECTED_ROW} from '@/lib/sidebarStyles';
 import {cn} from '@/lib/utils';
 import {t as bareT} from '@/i18n';
@@ -37,11 +38,9 @@ const readSections = (): Record<string, boolean> => {
 
 /** A collapsible labelled sidebar group. Open by default; state persists. */
 export function SidebarSection({id, label, children}: {id: string; label: string; children: ReactNode}) {
-  // Default open; localStorage is adopted post-mount (SSR-safe).
-  const [open, setOpen] = useState(true);
-  useEffect(() => {
-    setOpen(readSections()[id] !== false);
-  }, [id]);
+  // Sections wait for the page list, so none is drawn on the server and the first drawing
+  // here can have the stored state.
+  const [open, setOpen] = useState(() => readSections()[id] !== false);
 
   const toggle = (): void => {
     const next = !open;
@@ -86,14 +85,18 @@ const displayName = (name: string | null): string => (name && name.trim().length
 /** A flat page row: icon + name, selectable, with the shared page context menu. */
 export function SidebarPageRow({page}: {page: PageMeta}) {
   const {currentPageId, selectPageInPane} = useNavigation();
-  const selected = page.id === currentPageId;
+  const selected = useSidebarMark('suggested', page.id, page.id === currentPageId);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
           data-sidebar-page-row
           data-selected={selected || undefined}
-          onClick={() => selectPageInPane(page.id, 'primary')}
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => {
+            pressSidebarRow('suggested', page.id);
+            selectPageInPane(page.id, 'primary');
+          }}
           className={cn(
             'relative mx-1 flex cursor-pointer items-center rounded-md py-1 pl-2 pr-1.5 text-sm text-sheet-1-foreground transition-colors',
             SIDEBAR_HOVER,
@@ -131,7 +134,8 @@ const SHOWN_SUGGESTED = 4;
 
 /**
  * Pages that changed recently but aren't in your recent trail — the "you
- * might be looking for this" shelf. Empty (and hidden) in a fresh library.
+ * might be looking for this" shelf. Empty (and hidden) in a fresh library. A page
+ * with no title and nothing in it isn't suggested, unless it has subpages.
  */
 export function SuggestedNav() {
   const {pages} = useNavigation();
@@ -141,8 +145,9 @@ export function SuggestedNav() {
   const items = useMemo<PageMeta[]>(() => {
     void version;
     const skip = new Set([...readRecents().slice(0, SKIP_RECENTS), ...readFavorites()]);
+    const parents = new Set(pages.map((p) => p.parentId));
     return [...pages]
-      .filter((p) => !skip.has(p.id))
+      .filter((p) => !skip.has(p.id) && (!p.empty || parents.has(p.id)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, SHOWN_SUGGESTED);
   }, [pages, version]);

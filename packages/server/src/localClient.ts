@@ -5,6 +5,8 @@ import type {
   AgentEditsMode,
   AgentEditsPolicy,
   AgentTokenList,
+  AgentTokenMeta,
+  AgentWebLog,
   CreatedAgentToken,
   AiConfig,
   AiTranscriptionResult,
@@ -62,6 +64,9 @@ import type {
   MemberStatus,
   PageAcl,
   PageGraph,
+  PageMove,
+  PageMoveAccess,
+  PageSharing,
   PageInput,
   PageMeta,
   PageVersionMeta,
@@ -77,6 +82,11 @@ import type {
   StoredEdit,
   StoredPage,
   StoredPlugin,
+  AcceptedProposal,
+  ProposalInput,
+  ProposalList,
+  ProposalReceipt,
+  StoredProposal,
   StoredSuggestion,
   SuggestionInput,
   SuggestionStatus,
@@ -172,12 +182,13 @@ export class LocalDataClient implements DataClient {
   }
 
   async setPageProperties(id: string, properties: Record<string, unknown>): Promise<StoredPage> {
+    const wasEmpty = await this.store.isEmptyPage(id);
     const page = await this.store.setPageProperties(id, properties);
     if (!page) throw new Error('page not found');
     this.hub.publishPage(page);
-    // The icon shows in the sidebar (part of PageMeta), so re-stream the list
-    // when it changes; other properties don't affect the list.
-    if ('sys_icon' in properties) await this.broadcastList();
+    // The page list has the icon and says which pages are empty, so re-stream it
+    // when either changes; other properties don't affect the list.
+    if ('sys_icon' in properties || wasEmpty !== await this.store.isEmptyPage(id)) await this.broadcastList();
     if (page.databaseId) await this.broadcastRows(page.databaseId);
     return page;
   }
@@ -218,14 +229,18 @@ export class LocalDataClient implements DataClient {
     return page;
   }
 
-  async movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage> {
+  async movePage(id: string, move: PageMove): Promise<StoredPage> {
     const existing = await this.store.getPage(id);
     if (!existing) throw new Error('page not found');
-    const page = await this.store.movePage(id, move.parentId, move.orderedIds);
+    const page = await this.store.movePage(id, move.parentId, move.orderedIds, undefined, move.confirm);
     if (!page) throw new Error('invalid move (would create a cycle)');
     this.hub.publishPage(page);
     await this.broadcastList();
     return page;
+  }
+
+  getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess> {
+    return this.store.moveAccess(id, parentId, localPrincipal());
   }
 
   async deletePage(id: string): Promise<boolean> {
@@ -675,6 +690,32 @@ export class LocalDataClient implements DataClient {
     return this.store.deleteSuggestion(id);
   }
 
+  listProposals(pageId: string): Promise<ProposalList> {
+    return this.store.proposals.list(pageId, localPrincipal());
+  }
+
+  getProposal(id: string): Promise<StoredProposal> {
+    return this.store.proposals.get(id, localPrincipal());
+  }
+
+  createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt> {
+    return this.store.proposals.propose(pageId, input, localPrincipal());
+  }
+
+  async acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal> {
+    const {pageId, made} = await this.store.proposals.accept(id, fingerprint, localPrincipal());
+    if (made) {
+      this.hub.publishPage(made);
+      await this.broadcastList();
+      if (made.databaseId) await this.broadcastRows(made.databaseId);
+    }
+    return {pageId};
+  }
+
+  async rejectProposal(id: string): Promise<void> {
+    await this.store.proposals.reject(id, localPrincipal());
+  }
+
   listComments(pageId: string): Promise<StoredComment[]> {
     return this.store.listComments(pageId);
   }
@@ -721,7 +762,7 @@ export class LocalDataClient implements DataClient {
   }
 
   listPageEdits(pageId: string, limit?: number): Promise<StoredEdit[]> {
-    return this.store.listEdits(pageId, limit, false);
+    return this.store.listEdits(pageId, limit, ['comment', 'suggestion', 'proposal']);
   }
 
   // ── Sharing: per-page visibility scope + ACL (OB-182 §1.1; OB-191/203) ────────
@@ -768,14 +809,19 @@ export class LocalDataClient implements DataClient {
     return this.store.getPageAcl(pageId);
   }
 
-  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read'): Promise<PageAcl> {
+  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read', under?: boolean): Promise<PageAcl> {
     const resolved = await resolveInvitee(invitee);
     return this.store.setPageAcl(pageId, {
       email: resolved.email ?? null,
       subject: resolved.subject ?? null,
       level,
+      ...(under === undefined ? {} : {under}),
       invitedBy: localPrincipal().subject,
     });
+  }
+
+  getPageSharing(pageId: string): Promise<PageSharing> {
+    return this.store.pageSharing(pageId, localPrincipal());
   }
 
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean> {
@@ -847,6 +893,16 @@ export class LocalDataClient implements DataClient {
 
   revokeAgentToken(): Promise<boolean> {
     return Promise.resolve(false);
+  }
+
+  setAgentTokenWebPages(): Promise<AgentTokenMeta> {
+    return Promise.reject(
+      new Error('Agent tokens run on the desktop app or a connected server — not in the browser.'),
+    );
+  }
+
+  listAgentWebPages(): Promise<AgentWebLog> {
+    return Promise.resolve({entries: [], more: false});
   }
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────

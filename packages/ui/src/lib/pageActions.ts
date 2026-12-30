@@ -4,6 +4,8 @@
  * tree — so they go through the window/clipboard rather than React props.
  */
 
+import type {PageMoveAccess} from '@book.dev/sdk';
+
 // ── Share-link origin ───────────────────────────────────────────────────────
 // On the desktop, `window.location` is `tauri://localhost` — a copied link built
 // from it is dead for anyone else. While the library is published through the
@@ -203,4 +205,27 @@ export function onMovePageRequest(cb: (pageId: string) => void): () => void {
   };
   window.addEventListener(MOVE_EVENT, handler);
   return () => window.removeEventListener(MOVE_EVENT, handler);
+}
+
+// ── Before a move that changes who can open a page ──────────────────────────
+
+export interface MoveAccessRequest {
+  page: {name: string | null};
+  /** The page it moves under, or `null` for the top level. */
+  to: {name: string | null} | null;
+  access: PageMoveAccess;
+  answer: (choice: 'share' | 'private' | 'cancel') => void;
+}
+
+const moveAccessListeners = new Set<(request: MoveAccessRequest) => void>();
+
+/** Ask what to do. While nothing can ask, the page stays private. */
+export function askMoveAccess(request: Omit<MoveAccessRequest, 'answer'>): Promise<'share' | 'private' | 'cancel'> {
+  const [listener] = moveAccessListeners;
+  return listener ? new Promise((answer) => listener({...request, answer})) : Promise.resolve('private');
+}
+
+export function onMoveAccessRequest(cb: (request: MoveAccessRequest) => void): () => void {
+  moveAccessListeners.add(cb);
+  return () => {moveAccessListeners.delete(cb);};
 }

@@ -13,12 +13,13 @@ vi.mock('@/providers', () => ({
 const setActiveAccount = vi.hoisted(() => vi.fn());
 const accounts = vi.hoisted(() => [] as Array<{id: string; subject: string; email: string}>);
 vi.mock('@/providers/AccountProvider', async (original) => ({...await original<typeof import('@/providers/AccountProvider')>(), useOptionalAccount: () => ({accounts, activeAccountId: 'b', setActiveAccount})}));
-const client = vi.hoisted(() => ({getPageVisibility: async () => ({visibility: 'public'})}));
+const client = vi.hoisted(() => ({settings: {visibility: 'public'} as object, getPageVisibility: async () => client.settings}));
 vi.mock('@/data', () => ({useData: () => client}));
 vi.mock('@/components/NavContextMenu', () => ({default: ({forward}: {forward?: boolean}) => <i data-testid="menu" data-forward={forward} />}));
 const sharing = vi.hoisted(() => ({supported: false as boolean | null}));
 vi.mock('@/components/ShareDialog', () => ({useSharingCapability: () => sharing}));
-vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => vi.fn()}));
+const copyLink = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('@/lib/useCopyPageLink', () => ({useCopyPageLink: () => copyLink}));
 import PageActionsCluster from './PageActionsCluster';
 afterEach(() => {cleanup(); setPageSaveStatus('trash-status', null);});
 test('R4 existing save status announces trash and unsaved changes', () => {
@@ -38,6 +39,29 @@ test('Share is there before the server answers, and goes only if it says no', ()
   sharing.supported = false;
   view.rerender(<PageActionsCluster pageId="page" />);
   expect(share()).toBeNull();
+});
+test('Copy link says for a moment that the link was copied, and nothing when it was not', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<PageActionsCluster pageId="page" />);
+    const button = screen.getByRole('button', {name: 'menu.copyLink'});
+    const press = async () => { fireEvent.click(button); await act(async () => { await vi.advanceTimersByTimeAsync(0); }); };
+    copyLink.mockResolvedValueOnce(false);
+    await press();
+    expect(screen.queryByText('share.copied')).toBeNull();
+    expect(button.title).toBe('menu.copyLink');
+    await press();
+    expect(screen.getByText('share.copied').getAttribute('aria-live')).toBe('polite');
+    expect(button.title).toBe('share.copied');
+    // Copying again starts the time again.
+    act(() => { vi.advanceTimersByTime(1000); });
+    await press();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(button.title).toBe('share.copied');
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.queryByText('share.copied')).toBeNull();
+    expect(button.title).toBe('menu.copyLink');
+  } finally { vi.useRealTimers(); }
 });
 test('the save status sits left of every button, so none moves when it appears', () => {
   setPageSaveStatus('trash-status', 'saved');
@@ -93,6 +117,20 @@ test('Share says a page is published, for headers too narrow for the globe butto
   const share = screen.getByRole('button', {name: 'share.open'});
   expect(share.getAttribute('aria-description')).toBe('page.publishedAt');
   expect(share.querySelector('.lucide-globe, .lucide-earth')).toBeTruthy();
+  forwarding.publishedHost = undefined;
+});
+test('a page that is public through a page above it is published too, unless it is kept separate', async () => {
+  Object.assign(forwarding, {publishedHost: 'example.test', siteVisibility: 'public'});
+  sharing.supported = true;
+  const above = {visibility: 'public', page: null};
+  for (const [settings, published] of [[{visibility: 'inherit', above}, true], [{visibility: 'inherit', above, ownAccess: true}, false], [{visibility: 'inherit', above: null}, false], [{visibility: 'members', above}, false]] as const) {
+    client.settings = settings;
+    render(<PageActionsCluster pageId="page" />);
+    await act(async () => undefined);
+    expect(!!screen.queryByRole('button', {name: 'page.publishedAt'}), JSON.stringify(settings)).toBe(published);
+    cleanup();
+  }
+  Object.assign(client, {settings: {visibility: 'public'}});
   forwarding.publishedHost = undefined;
 });
 test('a failed save stays up while it retries, and goes when a save succeeds', () => {

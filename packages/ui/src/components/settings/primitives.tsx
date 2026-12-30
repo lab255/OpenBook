@@ -1,6 +1,7 @@
-import {useState, type ReactNode, type Ref} from 'react';
+import {useId, useState, type ReactNode, type Ref} from 'react';
 import {ChevronDown, ChevronRight} from 'lucide-react';
 import {inputVariants} from '@/components/ui/input';
+import {useHere, usePlace} from '@/components/account/accountPerson';
 import {Switch} from '@/components/ui/switch';
 import {useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
@@ -24,9 +25,12 @@ const SCOPE_LABEL: Record<SettingsScope, TKey> = {
 };
 
 /** A small muted pill naming where a setting applies (device / library /
- *  account). Used under a screen title, and inline to flag an exception. */
+ *  account). In the Mac app a device is "This Mac". Used under a screen title, and inline to flag
+ *  an exception. */
 export function ScopeChip({scope, className}: {scope: SettingsScope; className?: string}) {
   const {t} = useTranslation();
+  const {title: here} = usePlace();
+  const thisMac = useHere() === 'mac' && scope === 'device';
   return (
     <span
       className={cn(
@@ -34,7 +38,7 @@ export function ScopeChip({scope, className}: {scope: SettingsScope; className?:
         className,
       )}
     >
-      {t(SCOPE_LABEL[scope])}
+      {thisMac ? here : t(SCOPE_LABEL[scope])}
     </span>
   );
 }
@@ -147,29 +151,46 @@ export function SettingsField({
  *  string) so a control can ride a small status badge alongside its text. */
 export function SettingsToggle({
   label,
+  spokenName,
   hint,
   checked,
   onCheckedChange,
   disabled,
+  dimmed = disabled,
+  plain,
 }: {
   label: ReactNode;
+  /** Names the switch for a screen reader where the label alone doesn't say what it does. */
+  spokenName?: string;
   hint?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
+  /** Looks as if it were disabled: it has no effect now, but can still be changed. */
+  dimmed?: boolean;
+  /** Without the card, for a choice that depends on the switch above it. Its own switch
+   *  still lines up with that one. */
+  plain?: boolean;
 }) {
+  const hintId = useId();
   return (
     <label
       className={cn(
-        'flex items-center justify-between gap-6 rounded-md border border-border px-3.5 py-3',
-        disabled && 'opacity-60',
+        'flex items-center justify-between gap-6 border',
+        plain ? 'mr-1 border-l-0 border-transparent py-1 pr-2.5' : 'rounded-md border-border px-3.5 py-3',
+        dimmed && 'opacity-60',
       )}
     >
       <span className="flex min-w-0 flex-col">
         <span className="text-sm font-medium">{label}</span>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+        {hint && <span id={hintId} className="text-xs text-muted-foreground">{hint}</span>}
       </span>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
+      <Switch
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        disabled={disabled}
+        {...(spokenName ? {'aria-label': spokenName, 'aria-describedby': hint ? hintId : undefined} : {})}
+      />
     </label>
   );
 }

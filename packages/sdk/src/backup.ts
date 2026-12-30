@@ -48,6 +48,8 @@ export interface BackupPageAcl {
   email: string | null;
   issuer: string | null;
   level: AclLevel;
+  /** What the person can do on the pages under this one, if anything. */
+  under?: AclLevel;
   invitedBy: string | null;
   createdAt: string;
 }
@@ -60,6 +62,10 @@ export interface BackupPageAcl {
 export interface BackupPageAccess {
   pageId: string;
   visibility: PageVisibility;
+  /** The setting for the pages under this one, if any. */
+  visibilityUnder?: Exclude<PageVisibility, 'inherit'>;
+  /** Left out when false. */
+  ownAccess?: true;
   agentEdits: AgentEditsPolicy;
   acl: BackupPageAcl[];
 }

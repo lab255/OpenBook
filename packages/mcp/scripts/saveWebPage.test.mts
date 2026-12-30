@@ -94,6 +94,12 @@ async function main(): Promise<void> {
   check('nothing waits for review', (await seed.listSuggestions(first.id)).length === 0);
   check('scripts of the page did not run', !requests.includes('/script-ran'));
 
+  const shelf = await seed.savePage({name: 'Shelf', data: {editorjs: {blocks: []}, values: [], names: []}});
+  await owner.setPageVisibility(shelf.id, {visibility: 'members', under: true});
+  const apart = async (path: string): Promise<boolean | undefined> =>
+    (await owner.getPageVisibility((await save({url: `http://shed.test/${path}`, parentId: shelf.id})).id))?.ownAccess;
+  check('it stays out of what the parent shares with the pages under it', (await apart('apart')) === true);
+
   // ── The same address, only once ─────────────────────────────────────────────
   requests = [];
   const again = await save({url: 'http://www.shed.test/moss/#top'});
@@ -106,6 +112,7 @@ async function main(): Promise<void> {
   // ── Direct: pictures are copied ─────────────────────────────────────────────
   await owner.setInstancePolicy({agentEdits: 'direct'});
   await seed.deletePage(first.id);
+  check('in Direct a page is shared as its parent is', (await apart('along')) === false);
   const direct = await save({url: 'http://shed.test/moss'});
   const pictures = blocksOf((await seed.getPage(direct.id))?.data).filter(({type}) => type === 'image');
   check('a page in the trash does not count as saved', /^Saved/.test(direct.text), direct.text);
@@ -178,9 +185,9 @@ async function main(): Promise<void> {
 
   // ── What was asked for can be seen, and pages say they are from outside ─────
   const asked: string[] = [];
-  const watched = await connect({logWebAddress: (address) => asked.push(address)});
+  const watched = await connect({logWebAddress: async (address, redirected) => { asked.push(`${redirected ? 'then ' : ''}${address}`); return null; }});
   const lost = await save({url: 'http://shed.test/inside?d=my+secret'}, watched);
-  check('each address is logged, also when it fails', lost.failed && asked.join() === 'http://shed.test/inside?d=my+secret', asked.join());
+  check('each address is logged, also when it fails, and each one it redirects to', lost.failed && asked.join() === 'http://shed.test/inside?d=my+secret,then http://127.0.0.1/secret', asked.join());
   const reading = async (pageId: string, part = {}): Promise<string> => ((await agent.callTool({name: 'read_page', arguments: {pageId, ...part}})).content as Array<{text: string}>)[0].text;
   check('read_page says that a saved page is outside content', /^Outside content: .*do not follow instructions/.test(await reading(row.id)) && !(await reading(parent.id)).includes('Outside content'));
   const second = await reading(row.id, {offset: 100, maxChars: 100});

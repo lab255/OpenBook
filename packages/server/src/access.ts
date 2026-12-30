@@ -19,7 +19,7 @@ import type {Context} from 'hono';
 import type {AgentTokenScope, Decision, InstanceConfig, PageSnapshot, Principal} from '@book.dev/sdk';
 import type {AppEnv} from './appEnv';
 import type {EventGate, ListEvent, LiveEvent, PageEvent, RowsEvent} from './hub';
-import type {PageStore} from './store';
+import {NO_CREATE, requireDecision, UUID_SHAPE, type PageStore} from './store';
 import {isAgentApiEnabled} from './agentTokens';
 import {agentMayEditDirectly} from './agentWriteGate';
 import {documentOnly} from './pageContent';
@@ -80,14 +80,9 @@ export async function requireInstanceOwner(c: Ctx, store: PageStore): Promise<vo
  */
 export async function requireAccess(c: Ctx, store: PageStore, need: AccessNeed, pageId: string): Promise<Decision> {
   const principal = c.get('principal');
-  const {decision, exists} = await store.decidePageAccess(principal, pageId);
-  if (!exists || !decision.canRead) {
-    throw new HTTPException(404, {message: 'page not found'});
-  }
-  if (need === 'write' && !decision.canWrite) {
-    throw new HTTPException(403, {message: 'you do not have write access to this page'});
-  }
-  return decision;
+  const decided = await store.decidePageAccess(principal, pageId);
+  requireDecision(need, decided);
+  return decided.decision;
 }
 
 /**
@@ -98,7 +93,15 @@ export async function requireAccess(c: Ctx, store: PageStore, need: AccessNeed, 
 export async function requireCreate(c: Ctx, store: PageStore): Promise<void> {
   const decision = await store.decideCreateAccess(c.get('principal'));
   if (!decision.canWrite) {
-    throw new HTTPException(403, {message: 'you do not have write access on this instance'});
+    throw new HTTPException(403, {message: NO_CREATE});
+  }
+}
+
+/** Gate naming a page as the original of a copy: it has to be one the caller can read. */
+export async function requireOriginal(c: Ctx, store: PageStore, {copyOf}: {copyOf?: unknown}): Promise<void> {
+  if (copyOf === undefined) return;
+  if (typeof copyOf !== 'string' || !UUID_SHAPE.test(copyOf) || !(await store.canReadPage(c.get('principal'), copyOf))) {
+    throw new HTTPException(404, {message: 'the page to copy was not found'});
   }
 }
 

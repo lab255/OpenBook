@@ -17,6 +17,7 @@ html.ob-app .ob-insert-menu [role='option'] {
   padding: 0.375rem 0.5rem;
   border-radius: var(--radius-md);
 }
+html.ob-app .ob-insert-menu [role='option'][aria-disabled] { color: hsl(var(--muted-foreground)); }
 html.ob-app .ob-insert-menu [role='option'] > svg { width: 1rem; height: 1rem; }
 html.ob-app .ob-insert-menu [role='option'] > span { font-size: var(--text-sm); line-height: 1rem; font-weight: 400; }
 

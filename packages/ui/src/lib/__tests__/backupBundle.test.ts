@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {remapBundle, type LibraryBackup, type StoredDatabase, type StoredPage} from '@book.dev/sdk';
+import {remapBundle, type BackupPageAccess, type LibraryBackup, type StoredDatabase, type StoredPage} from '@book.dev/sdk';
 import {backupAccessDelta, bundleRoots, closure, overwriteCount, parseBackup} from '../backupBundle';
 
 const page = (id: string, over: Partial<StoredPage> = {}): StoredPage => ({
@@ -83,11 +83,35 @@ describe('backupAccessDelta', () => {
       invitedBy: null,
       createdAt: '2026-01-01T00:00:00.000Z',
     });
-    expect(backupAccessDelta([
+    expect(backupAccessDelta({pages: [page('a'), page('b'), page('c')], databases: [], pageAccess: [
       {pageId: 'a', visibility: 'public', agentEdits: 'direct', acl: [acl('acct#a', null), acl(null, 'a@example.com')]},
       {pageId: 'b', visibility: 'restricted', agentEdits: 'direct', acl: [acl('acct#b', null)]},
       {pageId: 'c', visibility: 'public', agentEdits: 'suggest', acl: [acl('acct#c', null)]},
-    ], new Set(['a', 'b']))).toEqual({publicPages: 1, subjectGrants: 2, agentEditRelaxations: 2});
+    ]}, new Set(['a', 'b']))).toEqual({publicPages: 1, subjectGrants: 2, agentEditRelaxations: 2});
+  });
+
+  it('counts the pages that are public along with one above them', () => {
+    const access = (pageId: string, over: Partial<BackupPageAccess> = {}): BackupPageAccess => ({pageId, visibility: 'inherit', agentEdits: 'inherit', acl: [], ...over});
+    const below = (id: string, parentId: string) => page(id, {parentId});
+    const bundle = {
+      pages: [page('top'), below('one', 'top'), below('deep', 'one'), below('post', 'top'), below('under post', 'post'), page('row', {databaseId: 'd'}), below('in row', 'row'),
+        below('team', 'top'), below('under team', 'team'), below('closed', 'top'), below('apart', 'top'), below('under apart', 'apart'),
+        page('alone'), below('under alone', 'alone'), page('raised'), below('under raised', 'raised'), below('loop', 'pool'), below('pool', 'loop')],
+      databases: [db('d', 'one')],
+      pageAccess: [
+        access('top', {visibility: 'public', visibilityUnder: 'public'}), access('one'), access('deep'), access('post', {visibility: 'public'}), access('under post'), access('row'), access('in row'),
+        access('team', {visibility: 'members'}), access('under team'), access('closed', {visibility: 'restricted'}), access('apart', {ownAccess: true}), access('under apart'),
+        access('alone', {visibility: 'public'}), access('under alone'), access('raised', {visibility: 'public', visibilityUnder: 'restricted'}), access('under raised'), access('loop'), access('pool'),
+      ],
+    };
+    const count = (...ids: string[]) => backupAccessDelta(bundle, new Set(ids)).publicPages;
+    const everything = bundle.pages.map(({id}) => id);
+    // top, one, deep, post, under post and the page in the row; and alone, and raised.
+    expect(count(...everything)).toBe(8);
+    for (const id of everything.slice(0, 7).filter((one) => one !== 'row')) expect(count('top', 'one', 'post', 'row', id), id).toBe(id === 'top' || id === 'one' || id === 'post' ? 3 : 4);
+    for (const id of ['under team', 'closed', 'under apart', 'under alone']) expect(count(...everything.filter((one) => one !== id)), id).toBe(8);
+    // Without the page above, nothing says that it is public.
+    expect(count('deep')).toBe(0);
   });
 });
 

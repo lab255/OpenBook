@@ -164,15 +164,15 @@ describe('resolveEffectiveRole (P1-8 — youRole)', () => {
 describe('per-page visibility + listing posture', () => {
   it('defaults independently and round-trips either setting without touching the content mtime', async () => {
     const p = await newPage('vis');
-    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'inherit', listed: true});
+    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'inherit', listed: true, under: false, ownAccess: false, above: null});
 
     const generation = store.accessGeneration();
     expect(await store.setPageVisibility(p.id, {visibility: 'members'})).toBe(true);
-    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'members', listed: true});
+    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'members', listed: true, under: false, ownAccess: false, above: null});
     expect(store.accessGeneration()).toBe(generation + 1);
 
     expect(await store.setPageVisibility(p.id, {listed: false})).toBe(true);
-    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'members', listed: false});
+    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'members', listed: false, under: false, ownAccess: false, above: null});
     expect(store.accessGeneration()).toBe(generation + 2);
     expect((await store.getPage(p.id))?.updatedAt).toBe(p.updatedAt);
   });
@@ -189,7 +189,7 @@ describe('per-page visibility + listing posture', () => {
 
     expect(await store.deletePage(p.id)).toBe(true);
     expect(await store.restorePage(p.id)).not.toBeNull();
-    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'inherit', listed: false});
+    expect(await store.getPageVisibility(p.id)).toEqual({visibility: 'inherit', listed: false, under: false, ownAccess: false, above: null});
     expect((await store.listPages()).find((page) => page.id === p.id)?.listed).toBe(false);
   });
 });

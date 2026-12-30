@@ -12,6 +12,7 @@ import {
   ForwardingProvider,
   HudProvider,
   I18nProvider,
+  KeepAwake,
   NavigationProvider,
   PlatformCapabilitiesProvider,
   PreferencesProvider,
@@ -177,6 +178,8 @@ const platform: PlatformCapabilities = {
     // Dev's loopback `fetch` already streams the SSE body fine.
     localFetch: import.meta.env.DEV ? (input, init) => fetch(`${DEV_SERVER_URL}${input}`, init) : tauriStreamFetch,
   },
+  // A window that has the library on the web can keep the Mac awake (keep_awake.rs).
+  keepAwake: IS_MAC ? (on) => invoke<void>('keep_awake', {on}) : undefined,
   tabs: {inWindow: true, openWindow},
   windowControls,
   account: {
@@ -276,6 +279,7 @@ function App() {
                     <AccountProvider>
                       <HudProvider>
                         <ForwardingProvider>
+                          <KeepAwake />
                           <DefaultLayout>
                             <DocumentArea />
                           </DefaultLayout>

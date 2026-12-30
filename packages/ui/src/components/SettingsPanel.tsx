@@ -8,7 +8,7 @@ import {
   MixerHorizontalIcon,
   AvatarIcon,
 } from '@radix-ui/react-icons';
-import {ArchiveBoxIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
+import {ArchiveBoxIcon, ArrowDownCircleIcon, CpuChipIcon, GlobeAltIcon, KeyIcon, LifebuoyIcon, PaintBrushIcon, PuzzlePieceIcon, Square3Stack3DIcon, UsersIcon, WrenchIcon} from '@heroicons/react/24/outline';
 import {FluidHover} from '@/components/ui/fluid-hover';
 import {Button} from '@/components/ui/button';
 import {IconButton} from '@/components/ui/icon-button';
@@ -22,6 +22,7 @@ import {loadChoiceControls} from '@/components/ui/choice-controls';
 import ExtensionsSettings from '@/components/ExtensionsSettings';
 import ProfileSettings from '@/components/settings/ProfileSettings';
 import CustomisationSettings from '@/components/settings/CustomisationSettings';
+import UpdatesSettings from '@/components/settings/UpdatesSettings';
 import LibrarySettings from '@/components/settings/LibrarySettings';
 import AccessSettings from '@/components/settings/AccessSettings';
 import SharingPublishingSettings from '@/components/settings/SharingPublishingSettings';
@@ -29,16 +30,15 @@ import AdminSettings from '@/components/settings/AdminSettings';
 import AccountSettings from '@/components/settings/AccountSettings';
 import AgentTokensSettings from '@/components/settings/AgentTokensSettings';
 import DiagnosticsSettings from '@/components/settings/DiagnosticsSettings';
-import {useIsSettingsAdmin} from '@/components/settings/adminGate';
 import {cn} from '@/lib/utils';
 import {useMediaQuery} from '@/lib/useMediaQuery';
 import SelfLine from '@/components/account/SelfLine';
 import {PERSON_AVATAR} from '@/components/ui/menu-app-classes';
-import {useSettingsTabWorks} from '@/lib/networkView';
+import {useLibraryRights, useSettingsTabWorks} from '@/lib/rights';
 import {useHud, useTranslation} from '@/providers';
 import type {TKey} from '@/i18n';
-import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, type SettingsMode, type SettingsTab} from '@/lib/hud';
-import {ADMIN_ONLY_TABS, filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
+import {DEFAULT_SETTINGS_TAB, SETTINGS_SECTIONS, SETTINGS_SECTION_PEOPLE, SETTINGS_TABS, type SettingsMode, type SettingsTab} from '@/lib/hud';
+import {filterSettingsIndex, type SettingsSearchEntry} from '@/lib/settingsIndex';
 
 const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{className?: string}>}> = {
   general: {labelKey: 'settings.tab.general', icon: WrenchIcon},
@@ -46,6 +46,7 @@ const TAB_META: Record<SettingsTab, {labelKey: TKey; icon: ComponentType<{classN
   profile: {labelKey: 'settings.tab.profile', icon: PersonIcon},
   appearance: {labelKey: 'settings.tab.appearance', icon: PaintBrushIcon},
   customisation: {labelKey: 'settings.tab.customisation', icon: MixerHorizontalIcon},
+  updates: {labelKey: 'settings.tab.updates', icon: ArrowDownCircleIcon},
   signin: {labelKey: 'settings.tab.signin', icon: AvatarIcon},
   access: {labelKey: 'settings.tab.access', icon: UsersIcon},
   sharing: {labelKey: 'settings.tab.sharing', icon: GlobeAltIcon},
@@ -70,6 +71,7 @@ const PANELS: Record<SettingsTab, ComponentType> = {
   profile: ProfileSettings,
   appearance: AppearanceSettings,
   customisation: CustomisationSettings,
+  updates: UpdatesSettings,
   signin: AccountSettings,
   access: AccessSettings,
   sharing: SharingPublishingSettings,
@@ -110,16 +112,11 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
   const {t} = useTranslation();
   const {hud, setHud} = useHud();
   const tabWorks = useSettingsTabWorks();
-  const tab = tabWorks(chosenTab) ? chosenTab : DEFAULT_SETTINGS_TAB;
+  const {settled, change} = useLibraryRights();
+  const tab = tabWorks(chosenTab) || !settled ? chosenTab : DEFAULT_SETTINGS_TAB;
   const Panel = PANELS[tab];
   // Fetched as Settings opens, so they are ready by the tab or dialog that shows them.
   useEffect(() => { void loadChoiceControls(); }, []);
-  // Access and "Agents & AI admin" are admin-only: hide them from the rail entirely
-  // for a confirmed non-admin (the panels still self-gate for a deep-link). Shown only
-  // on an explicit `true`, so it never flashes for a viewer while the probe runs.
-  const isAdmin = useIsSettingsAdmin();
-  const canSeeAgents = isAdmin === true;
-  const tabVisible = (id: SettingsTab) => tabWorks(id) && (!ADMIN_ONLY_TABS.has(id) || canSeeAgents);
 
   // Generic in-tab landing (SET2-3): a search result (or any deep-link) sets the
   // transient `hud.settings.section` anchor; once the target tab's panel has
@@ -164,6 +161,13 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const searching = query.trim().length > 0;
+  // A group with nothing for whoever is here goes with its heading.
+  // What is left of AI for whoever can't change the library is their own preference.
+  const own = (id: SettingsTab) => id === 'ai' && !change;
+  const sections = SETTINGS_SECTIONS.map(({id, tabs}) => ({
+    id,
+    tabs: (id === 'preferences' ? [...tabs, ...SETTINGS_TABS.filter(own)] : tabs.filter((tab) => !own(tab))).filter(tabWorks),
+  })).filter(({tabs}) => tabs.length > 0);
   // Below 640px the rail sits on top of the panel, so a picker stands in for the
   // list and search waits behind its icon.
   const narrow = useMediaQuery('(max-width: 639px)');
@@ -182,8 +186,8 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
     searchButton.current?.focus({preventScroll: true});
   }, [searchOpen]);
   const results = useMemo(
-    () => (searching ? filterSettingsIndex(query, (key) => t(key), {includeAgents: canSeeAgents}).filter((entry) => tabWorks(entry.tab)) : []),
-    [query, searching, canSeeAgents, tabWorks, t],
+    () => (searching ? filterSettingsIndex(query, (key) => t(key)).filter((entry) => tabWorks(entry.tab)) : []),
+    [query, searching, tabWorks, t],
   );
   // Keep the highlighted row in range as the result set shrinks/grows.
   useEffect(() => setActiveIndex(0), [query]);
@@ -244,9 +248,9 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
                 wrapperClassName="min-w-0 flex-1"
                 className={SETTINGS_RAIL_FIELD}
               >
-                {SETTINGS_SECTIONS.map((section) => (
+                {sections.map((section) => (
                   <optgroup key={section.id} label={t(SECTION_LABEL[section.id])}>
-                    {section.tabs.filter(tabVisible).map((id) => (
+                    {section.tabs.map((id) => (
                       <option key={id} value={id}>{t(TAB_META[id].labelKey)}</option>
                     ))}
                   </optgroup>
@@ -316,31 +320,29 @@ export default function SettingsPanel({tab: chosenTab, onTabChange, mode, onMode
               )}
             </div>
           ) : (
-            SETTINGS_SECTIONS.map((section) => (
+            sections.map((section) => (
               <div key={section.id} className="flex shrink-0 flex-col gap-0.5">
                 <span className="px-2 pb-0.5 pt-2 text-xs font-medium text-muted-foreground">
                   {t(SECTION_LABEL[section.id])}
                 </span>
-                {section.tabs
-                  .filter(tabVisible)
-                  .map((id) => {
-                    const {labelKey, icon: Icon} = TAB_META[id];
-                    return (
-                      <Button
-                        key={id}
-                        data-settings-tab={id}
-                        data-active={tab === id || undefined}
-                        size="sm"
-                        aria-current={tab === id ? 'page' : undefined}
-                        variant="ghost"
-                        className={cn(SETTINGS_TAB, tab === id && SETTINGS_TAB_ON)}
-                        onClick={() => onTabChange(id)}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{t(labelKey)}</span>
-                      </Button>
-                    );
-                  })}
+                {section.tabs.map((id) => {
+                  const {labelKey, icon: Icon} = TAB_META[id];
+                  return (
+                    <Button
+                      key={id}
+                      data-settings-tab={id}
+                      data-active={tab === id || undefined}
+                      size="sm"
+                      aria-current={tab === id ? 'page' : undefined}
+                      variant="ghost"
+                      className={cn(SETTINGS_TAB, tab === id && SETTINGS_TAB_ON)}
+                      onClick={() => onTabChange(id)}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{t(labelKey)}</span>
+                    </Button>
+                  );
+                })}
               </div>
             ))
           )}

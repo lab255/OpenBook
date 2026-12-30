@@ -1,6 +1,7 @@
 import {OVERLAY_MOTION} from '@/components/ui/overlay-motion';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import {withCursorReturn} from '@/components/ui/cursor-return';
 import {Minus, Plus, RotateCcw, X} from 'lucide-react';
 import {DialogPortal} from '@/components/ui/dialog';
 import {useTranslation} from '@/providers';
@@ -16,6 +17,8 @@ import {
   zoomByFactor,
   zoomPercent,
 } from '@/lib/lightboxZoom';
+
+const Panel = withCursorReturn(DialogPrimitive.Content, true);
 
 /**
  * The image lightbox overlay (LBX-1 + zoom/pan LBX-2): a single full-viewport
@@ -209,7 +212,7 @@ export default function ImageLightbox() {
         {/* Dark scrim — a lightbox reads better on near-black than the themed
             80%-background used by ordinary dialogs. Still honours the blur var. */}
         <DialogPrimitive.Overlay className={`obe-lightbox-scrim fixed inset-0 z-lightbox ${OVERLAY_MOTION.scrim}`} />
-        <DialogPrimitive.Content
+        <Panel
           aria-label={state?.alt ? state.alt : t('blocks.image.lightboxLabel')}
           className={`obe-lightbox fixed inset-0 z-lightbox flex flex-col outline-hidden ${OVERLAY_MOTION.dialog}`}
         >
@@ -305,7 +308,7 @@ export default function ImageLightbox() {
           >
             <X className="h-4 w-4" aria-hidden />
           </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
+        </Panel>
       </DialogPortal>
     </DialogPrimitive.Root>
   );

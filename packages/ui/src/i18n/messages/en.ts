@@ -141,6 +141,48 @@ export const en = {
     addedLast: string;
     addedIn: string;
     changedSince: string;
+    newPage: string;
+    newRow: string;
+    newDatabase: string;
+    makePage: string;
+    makeRow: string;
+    makeDatabase: string;
+    members: string;
+    invited: string;
+    shared: string;
+    rowShared: string;
+    sharedOpen: string;
+    rowSharedOpen: string;
+    also: string;
+    moreText: string;
+    formula: string;
+    formulas: string;
+    embed: string;
+    embeds: string;
+    image: string;
+    images: string;
+    tableOne: string;
+    tables: string;
+    link: string;
+    links: string;
+    other: string;
+    others: string;
+    file: string;
+    files: string;
+    needsAdmin: string;
+    needsAdminDatabase: string;
+    someone: string;
+    deletes: string;
+    all: string;
+    asText: string;
+    unfit: string;
+    again: string;
+    notDone: string;
+    notShown: string;
+    appRemoved: string;
+    someApp: string;
+    noText: string;
+    columns: string;
   }} : {
     review: {
       visitor: 'Visitor',
@@ -224,6 +266,48 @@ export const en = {
       addedLast: 'At the end of the page',
       addedIn: 'At the start of “{container}”',
       changedSince: 'This has changed since you last looked. Check it, then accept.',
+      newPage: 'New page',
+      newRow: 'New row',
+      newDatabase: 'New database',
+      makePage: 'Accepting makes this page under “{page}”.',
+      makeRow: 'Accepting adds this row to “{page}”.',
+      makeDatabase: 'Accepting makes this database under “{page}”.',
+      members: 'Every member of this library can open it then.',
+      invited: 'Only the owner, admins and people invited to it can open it then.',
+      shared: 'More people can open the page it goes under, but not this one until you share it.',
+      rowShared: 'More people can open the database, but not this row until you share it.',
+      sharedOpen: 'More people can open the page it goes under, but not this one until you share it or open this library to more people.',
+      rowSharedOpen: 'More people can open the database, but not this row until you share it or open this library to more people.',
+      also: 'Also has {what}.',
+      moreText: 'more text',
+      formula: 'a formula',
+      formulas: '{count} formulas',
+      embed: 'an embed',
+      embeds: '{count} embeds',
+      image: 'a picture',
+      images: '{count} pictures',
+      tableOne: 'a table',
+      tables: '{count} tables',
+      link: 'a link',
+      links: '{count} links',
+      other: 'another block',
+      others: '{count} other blocks',
+      file: 'a file',
+      files: '{count} files',
+      needsAdmin: 'Only the owner and admins can accept this, because it adds a page to the library.',
+      needsAdminDatabase: 'Only the owner and admins can accept this, because it adds a database to the library.',
+      someone: 'Unknown sender',
+      deletes: 'Rejecting deletes the proposed content.',
+      all: 'Show everything',
+      asText: 'Formulas and embeds are shown as text.',
+      unfit: 'The database has changed, so this row no longer fits. Reject it and ask for a new one.',
+      again: 'This couldn’t be accepted. Check it again before you accept it.',
+      notDone: 'This couldn’t be rejected. Try again.',
+      notShown: 'This couldn’t be shown. Try again.',
+      appRemoved: 'App removed',
+      someApp: 'An app',
+      noText: 'No text',
+      columns: 'Properties',
     },
   }),
   common: {
@@ -310,6 +394,7 @@ export const en = {
       profile: 'Profile',
       appearance: 'Appearance',
       customisation: 'Shortcuts',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {updates: string} : {updates: 'Updates'}),
       signin: __OB_SAFE_EXPORT_VIEWER__ ? 'Account & sync' : 'Account',
       ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {access: string} : {access: 'Access'}),
       sharing: 'Sharing & publishing',
@@ -478,7 +563,7 @@ export const en = {
     templates: 'Templates',
     // Sidebar page-tree empty state (a brand-new library with no pages).
     emptyPages: 'No pages yet',
-    emptyPagesHint: 'Create a page or start from a template.',
+    emptyPagesHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Create a page or start from a template.' : 'Your pages will be listed here.',
     crumbMenu: 'Siblings and subpages of "{page}"',
     crumbSiblings: 'Siblings',
     crumbSubpages: 'Subpages',
@@ -527,6 +612,7 @@ export const en = {
     agent: 'Assistant',
     history: 'Version history',
     hide: 'Hide split pane',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {backTo: string} : {backTo: 'Back to {page}'}),
     makeMain: 'Make this the main pane',
     splitView: 'Split view',
   },
@@ -603,6 +689,7 @@ export const en = {
     // Desktop-only: an `openbook://page/<id>` link that opens the page in the app.
     copyInternalLink: 'Copy internal link',
     internalLinkCopied: 'Internal link copied',
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {linkCopied: string; favoriteAdded: string} : {linkCopied: 'Link copied', favoriteAdded: 'Added to favorites'}),
     duplicate: 'Duplicate',
     addSubpage: 'Add subpage',
     addDatabase: 'Add database',
@@ -670,7 +757,7 @@ export const en = {
     title: 'Share this page',
     description: 'Choose who can access this page, and invite people to view or edit it.',
     loadError: 'Couldn’t load sharing settings for this page.',
-    unclaimedNotice: 'Settings apply once you claim this library — until then anyone who can reach it can edit.',
+    unclaimedNotice: __OB_SAFE_EXPORT_VIEWER__ ? 'Settings apply once you claim this library — until then anyone who can reach it can edit.' : 'These settings take effect once this library has an owner. Until then, what people can do depends on the library’s default.',
     browserLocalNotice: 'Only this browser can reach this library — publish from the desktop app to share.',
     enforcementCaveat:
       'People you invite may not be able to open this page at its published link yet — that’s still rolling out. Direct access is already limited as set here.',
@@ -912,7 +999,7 @@ export const en = {
     justNow: 'just now',
     welcome: 'Welcome to OpenBook',
     getStarted: 'Get started',
-    firstRunHint: 'Create a page and type “/” to add blocks. Press ⌘K (Ctrl+K) anywhere for search and commands.',
+    firstRunHint: __OB_SAFE_EXPORT_VIEWER__ ? 'Create a page and type “/” to add blocks. Press ⌘K (Ctrl+K) anywhere for search and commands.' : 'In a page, type “/” to add blocks. Press {shortcut} anywhere for search and commands.',
     browseTemplates: 'Start from a template',
     trySample: 'Explore the sample document',
     restoreFromTrash: 'Restore from trash',
@@ -1555,7 +1642,21 @@ export const en = {
     outTitle: 'You’re signed out',
     outText: 'Sign in again to open your page.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {rights: {library: string; page: string; refused: string; refusedRows: string; noVersions: string; signInToComment: string; ownerInstalls: string; trashEmpty: string; noPages: string}} : {rights: {
+    library: 'You can’t add or remove pages in this library.',
+    page: 'You can only read this page.',
+    refused: 'You don’t have permission to do this here.',
+    refusedRows: 'You don’t have permission to do this for {count} of the {total} rows.',
+    noVersions: 'No earlier versions.',
+    signInToComment: 'Sign in to comment',
+    ownerInstalls: 'Only the owner can install extensions.',
+    trashEmpty: 'Pages you move to the trash appear here.',
+    noPages: 'There are no pages here that you can open.',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {unsaved: {row: string; tryAgain: string; discardRow: string; refused: string; cell: string; otherAccount: string; byAccount: string; shortOther: string; shortBy: string; recording: string; discard: string; discardTitleBy: string; discardTitle: string; discardBody: string; discardClose: string; discardChanges: string; coverTitle: string; coverTitleBy: string; coverText: string; changes: string; discardConfirm: string}} : {unsaved: {
+    row: '“{name}” wasn’t saved',
+    tryAgain: 'Try again',
+    discardRow: 'Discard “{name}”',
     refused: 'Not saved: you can only view this page. Copy your text, or export a copy to keep it',
     cell: 'Not saved. You can only view this.',
     otherAccount: 'Not saved: these changes are from another account and can only be saved with that one',
@@ -1585,6 +1686,88 @@ export const en = {
     stays: 'It only accepts sign-ins for a different web address, and that can only be changed on the computer that holds the library.',
     appsTitle: 'This address is only for apps',
     apps: {mac: 'If it belongs to this Mac, choose this Mac’s library in the library menu.', computer: 'If it belongs to this computer, choose this computer’s library in the library menu.'},
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {sharePages: Record<'label' | 'withOne' | 'withMany' | 'withLater' | 'only' | 'still' | 'end' | 'thenLibrary' | 'anywayLibrary' | 'thenPage' | 'thenAbove' | 'anywayPage' | 'anywayAbove' | 'endsPeople' | 'stillClosed' | 'later' | 'included' | 'includedMore' | 'leftOut' | 'leftOutMore' | 'showAll' | 'showLess' | 'includedTitle' | 'leftOutTitle' | 'whyRestricted' | 'whyApart' | 'whyOwn' | 'underOne' | 'underMany' | 'cannot' | 'ask' | 'include' | 'grantUnder' | 'grantUnderRead' | 'grantUnderMany' | 'from' | 'fromAbove' | 'same' | 'sameAbove' | 'apart' | 'join' | 'joinUnder' | 'separate' | 'separatesOne' | 'separatesMany' | 'staysSeparateOne' | 'staysSeparateMany' | 'keepSettingOne' | 'keepSettingMany' | 'bothOneOne' | 'bothOneMany' | 'bothManyOne' | 'bothManyMany' | 'atLeast' | 'lose' | 'comma' | 'rowAlso' | 'rowAlsoMore' | 'rowAlsoOne' | 'rowAlsoMany', string>} : {sharePages: {
+    label: 'What to share',
+    withOne: 'With the page under it',
+    withMany: 'With the {n} pages under it',
+    withLater: 'With pages under it',
+    only: 'This page only',
+    still: 'The pages under it are still shared with: {setting}.',
+    end: 'Stop sharing them',
+    thenLibrary: 'After that, the library’s default applies to them.',
+    anywayLibrary: 'They are open through the library’s default anyway.',
+    thenPage: 'After that, they are shared like “{page}”.',
+    thenAbove: 'After that, they are shared like the page above.',
+    anywayPage: 'They are open through “{page}” anyway.',
+    anywayAbove: 'They are open through the page above anyway.',
+    endsPeople: 'People added here then no longer get them through this page.',
+    stillClosed: 'The pages under it are still open only to people who were invited.',
+    later: 'Pages added under it later are included too.',
+    included: 'Includes {names}.',
+    includedMore: 'Includes {names} and {n} more.',
+    leftOut: 'Not included: {names}.',
+    leftOutMore: 'Not included: {names} and {n} more.',
+    showAll: 'Show all',
+    showLess: 'Show fewer',
+    includedTitle: 'Included',
+    leftOutTitle: 'Not included',
+    whyRestricted: 'Only people added there',
+    whyApart: 'Kept separate',
+    whyOwn: 'Keeps its own setting',
+    underOne: 'with the page under it',
+    underMany: 'with the {n} pages under it',
+    cannot: 'You can’t change every page under this one, so you can share only this page.',
+    ask: 'Everyone this page is shared with can then open these pages too.',
+    include: 'Include them',
+    grantUnder: 'and pages under it',
+    grantUnderRead: 'can view pages under it',
+    grantUnderMany: 'and pages under them',
+    from: 'From “{page}”',
+    fromAbove: 'From a page above',
+    same: 'Same as “{page}”',
+    sameAbove: 'Same as the page above',
+    apart: 'Kept separate from the pages above it. They are shared with: {who}.',
+    join: 'Share with them too',
+    joinUnder: 'If you share with them too, the pages under this one are included.',
+    separate: 'Keep this page separate',
+    separatesOne: '{n} page under it will be kept separate.',
+    separatesMany: '{n} pages under it will be kept separate.',
+    staysSeparateOne: '{n} page under it stays shared as it is now and is kept separate from this page.',
+    staysSeparateMany: '{n} pages under it stay shared as they are now and are kept separate from this page.',
+    keepSettingOne: '{n} page under it will keep its current setting.',
+    keepSettingMany: '{n} pages under it will keep their current setting.',
+    bothOneOne: '{n} page under it will be kept separate, and {m} will keep its current setting.',
+    bothOneMany: '{n} page under it will be kept separate, and {m} will keep their current setting.',
+    bothManyOne: '{n} pages under it will be kept separate, and {m} will keep its current setting.',
+    bothManyMany: '{n} pages under it will be kept separate, and {m} will keep their current setting.',
+    atLeast: 'At least {n}',
+    lose: 'You will no longer be able to open {n} of the pages under it.',
+    comma: ', ',
+    rowAlso: 'Make this row visible to everyone who can see its database, including {names}.',
+    rowAlsoMore: 'Make this row visible to everyone who can see its database, including {names} and {n} more.',
+    rowAlsoOne: 'Make this row visible to everyone who can see its database, including 1 person the pages above it are shared with.',
+    rowAlsoMany: 'Make this row visible to everyone who can see its database, including {n} people the pages above it are shared with.',
+  }}),
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {moveAccess: Record<'title' | 'titleTop' | 'public' | 'authenticated' | 'members' | 'onePerson' | 'people' | 'onePersonHidden' | 'peopleHidden' | 'inAll' | 'closes' | 'closesToo' | 'if' | 'ifShared' | 'cannot' | 'go' | 'keep' | 'move', string>} : {moveAccess: {
+    if: 'If you share “{page}” there:',
+    ifShared: '“{to}” is shared. If you share “{page}” there too:',
+    closesToo: 'Either way, people who can open it only because of where it is now lose access.',
+    title: 'Move “{page}” into “{to}”?',
+    titleTop: 'Move “{page}” to the top level?',
+    public: 'Anyone with the link can open it there.',
+    authenticated: 'Anyone signed in can open it there.',
+    members: 'Every member of this library can open it there.',
+    onePerson: '1 person gets access there: {names}.',
+    people: '{n} people get access there: {names}.',
+    onePersonHidden: '1 person that place is shared with gets access.',
+    peopleHidden: '{n} people that place is shared with get access.',
+    inAll: 'That opens {n} pages and database rows in all.',
+    closes: 'People who can open it only because of where it is now lose access.',
+    cannot: 'You can’t share it there, because you can’t change every page under it.',
+    go: 'Move and share',
+    keep: 'Move without sharing',
+    move: 'Move',
   }}),
   ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {networkView: {bar: string; notSaved: string; mark: string; unsaved: string; noPages: string; form: string; comment: string; everyPage: string; everyPageButOne: string; everyPageBut: string; oneRow: string; rows: string; withRows: string; willOpen: string; opens: string; because: string; becauseEdit: string; nothing: string; linkPages: string; webSignsIn: string}} : {networkView: {
     bar: 'View only on this network. To edit or comment, ask the owner for the web address.',
@@ -1755,6 +1938,7 @@ export const en = {
     },
   },
   slash: {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {noMatches: string} : {noMatches: 'No matches'}),
     group: {
       pages: 'Pages',
       basic: 'Basic blocks',
@@ -2315,8 +2499,8 @@ export const en = {
         canvasShortcuts: 'Canvas shortcuts',
         penDrawsFingersMoveTheView: 'Pen draws. Fingers move the view.',
         zoomFitActualSizeFExpand: '+/− Zoom · 0 Fit · 1 Actual size · F Expand/return · ? Help.',
-        penEnterStartsAPathArrows: 'Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: Cmd/Ctrl+Enter finishes.',
-        selectionArrowsMoveUnitShiftCmd: 'Selection: arrows move 1 unit (Shift 10). Cmd/Ctrl+A selects all; D duplicates; [ / ] reorders (Shift sends to back/front); Z undoes; Shift+Z redoes; Ctrl+Y redoes. Delete erases.',
+        penEnterStartsAPathArrows: __OB_SAFE_EXPORT_VIEWER__ ? 'Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: Cmd/Ctrl+Enter finishes.' : 'Pen: Enter starts a path, arrows move 1 unit (Shift 10), Space places a point, Enter finishes. Shapes: Enter inserts at the center. Text: {done} finishes.',
+        selectionArrowsMoveUnitShiftCmd: __OB_SAFE_EXPORT_VIEWER__ ? 'Selection: arrows move 1 unit (Shift 10). Cmd/Ctrl+A selects all; D duplicates; [ / ] reorders (Shift sends to back/front); Z undoes; Shift+Z redoes; Ctrl+Y redoes. Delete erases.' : 'Selection: arrows move 1 unit (Shift 10). With {mod}: A selects all, D duplicates, [ / ] reorders (Shift sends to back/front), Z undoes. {redo} redoes. Delete erases.',
         gridUnitsSnapWithinScreenPixels: 'Grid: 16 units. Snap: within 4 screen pixels; hold Alt to bypass. Keyboard nudges and numeric fields stay exact. Freehand ink never snaps.',
         peersPointAndSelectWithoutLocking: 'Peers point and select without locking objects. Presence does not imply edit access.',
         panArrowsMovePixelsShiftSpace: 'Pan: arrows move 40 pixels (Shift 160). Space temporarily selects Pan. Escape cancels, then clears selection, then leaves the canvas. Tab leaves naturally.',
@@ -2772,11 +2956,11 @@ export const en = {
         insertAMention: 'Insert a mention',
         insertABlock: 'Insert a block',
         formulaSource: 'Formula source',
-        boldB: 'Bold (⌘B)',
-        italicI: 'Italic (⌘I)',
-        underlineU: 'Underline (⌘U)',
-        strikethroughS: 'Strikethrough (⌘⇧S)',
-        codeE: 'Code (⌘E)',
+        boldB: __OB_SAFE_EXPORT_VIEWER__ ? 'Bold (⌘B)' : 'Bold ({keys})',
+        italicI: __OB_SAFE_EXPORT_VIEWER__ ? 'Italic (⌘I)' : 'Italic ({keys})',
+        underlineU: __OB_SAFE_EXPORT_VIEWER__ ? 'Underline (⌘U)' : 'Underline ({keys})',
+        strikethroughS: __OB_SAFE_EXPORT_VIEWER__ ? 'Strikethrough (⌘⇧S)' : 'Strikethrough ({keys})',
+        codeE: __OB_SAFE_EXPORT_VIEWER__ ? 'Code (⌘E)' : 'Code ({keys})',
         movedIntoColumns: 'Moved into columns',
         movedAbove: 'Moved above',
         movedBelow: 'Moved below',
@@ -2852,8 +3036,9 @@ export const en = {
     cadenceDaily: 'Daily',
     cadenceWeekly: 'Weekly',
     cadenceNever: 'Never',
-    cadenceNeverHint:
-      'With automatic checks off, OpenBook never contacts the update server. You can still check any time with the button below.',
+    cadenceNeverHint: __OB_SAFE_EXPORT_VIEWER__
+      ? 'With automatic checks off, OpenBook never contacts the update server. You can still check any time with the button below.'
+      : 'With automatic checks off, OpenBook contacts the update server only when you check for updates or install one.',
     securityOnly: 'Security updates only',
     securityOnlyHint:
       'Automatic checks download only updates that fix a security issue. Checking manually still shows every update.',
@@ -2861,12 +3046,12 @@ export const en = {
     checking: 'Checking…',
     upToDate: 'Up to date',
     checkedWhen: 'checked {when}',
-    updateAvailable: 'Update available: v{version}',
-    securityUpdateAvailable: 'Security update available: v{version}',
-    checkError: 'Couldn’t check for updates. Try again.',
+    updateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Update available: v{version}' : 'Update available: {version}',
+    securityUpdateAvailable: __OB_SAFE_EXPORT_VIEWER__ ? 'Security update available: v{version}' : 'Security update available: {version}',
+    checkError: __OB_SAFE_EXPORT_VIEWER__ ? 'Couldn’t check for updates. Try again.' : 'Couldn’t check for updates.',
     // One-click install action in Settings (offered when a check finds an
     // update): the idle label, then the two in-progress phases, then the error.
-    installAction: 'Install & restart',
+    installAction: __OB_SAFE_EXPORT_VIEWER__ ? 'Install & restart' : 'Update to OpenBook {version}',
     downloading: 'Downloading…',
     installing: 'Installing…',
     installError: 'Couldn’t install the update. Try again.',
@@ -2885,10 +3070,17 @@ export const en = {
     securityReadyToast: 'Security update ready',
     restartAction: 'Restart to update',
     // Shared by the once-per-major toast and the durable Settings line.
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeReplaced' | 'upgradeUnavailable' | 'upgradeError' | 'settingsSaveError' | 'inMainWindow', string> : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<'upgradeAction' | 'upgradeNewer' | 'upgradeHint' | 'upgradeReady' | 'upgradeRestart' | 'upgradeUnchecked' | 'upgradeWithdrawn' | 'upgradeReplaced' | 'upgradeUnavailable' | 'upgradeError' | 'settingsSaveError' | 'inMainWindow' | 'upgradeAvailable' | 'updateHint' | 'offerChanged' | 'newestOfMajor' | 'whatsNew' | 'whatsNewIn' | 'show', string> : {
       upgradeAction: 'Upgrade to OpenBook {major}',
       upgradeNewer: 'It’s newer than OpenBook {major}, the version you chose. Upgrade to it instead?',
-      upgradeHint: 'Upgrading restarts the app. It’s a good idea to back up first.',
+      upgradeHint: 'A new major version. The app restarts to upgrade, so it’s a good idea to back up first.',
+      upgradeAvailable: 'Upgrade available: {version}',
+      updateHint: 'You stay on OpenBook {major}. The app restarts to update.',
+      offerChanged: 'OpenBook {version} is the update you can install now.',
+      newestOfMajor: 'You have the latest OpenBook {major}',
+      whatsNew: 'What’s new',
+      whatsNewIn: 'What’s new in OpenBook {version}',
+      show: 'Show',
       upgradeReady: 'OpenBook {major} is ready',
       upgradeRestart: 'Restart to finish the upgrade.',
       upgradeUnchecked: 'Couldn’t check that this upgrade is still offered. Check your connection, then restart.',
@@ -3089,6 +3281,7 @@ export const en = {
       title: __OB_SAFE_EXPORT_VIEWER__ ? 'Sync and publish' : 'Sync and share',
       body: __OB_SAFE_EXPORT_VIEWER__ ? 'Sign up free to sync your preferences and libraries across devices, then publish your work to the web. Local-first stays the default.' : 'Sign in to have your settings and library list on other devices, and to share. OpenBook also works without an account.',
       cta: __OB_SAFE_EXPORT_VIEWER__ ? 'Get started free' : 'Sign in',
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {line: string} : {line: 'Sign in to sync and share'}),
       dismiss: 'Dismiss',
     },
   },
@@ -3104,7 +3297,9 @@ export const en = {
       'This library runs entirely in your browser and isn’t hosted anywhere, so no one else can open it — links to it show other people their own library instead. To publish your library at a private ✦.book.cloud address or serve it on your local network, use the OpenBook desktop app.',
   },
   forwarding: {
-    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
+    ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {awake: string; awakeHint: string; waitsForAccount: string; waitsForOwner: string; waitsInstead: string; waitsSignIn: string; waitsAdd: string; waitsToSwitch: string; waitsSwitchTo: string; waitsNoAddress: string; waitsOther: string; ownedByOther: string; ownedSwitch: string; ownedSwitchOffOn: string; ownedConfirm: string; ownedOffOn: string; ownedMove: string; turnWith: string; checkAgain: string; moveTitle: string; moveTitleHere: {mac: string; computer: string}; hereOnly: {mac: string; computer: string}; visitorsHere: {mac: string; computer: string}; moveBody: string; move: string; waitsHere: {mac: string; computer: string}} : {
+      awake: 'Keep this Mac awake while plugged in',
+      awakeHint: 'So your web address keeps working, even while the screen is off. On battery or with the lid closed, this Mac sleeps as usual.',
       waitsForAccount: 'The web address is waiting for {account}. Sign in as {account} to turn it on again.',
       waitsForOwner: 'The web address is off. This library belongs to an account that isn’t signed in {here}. Sign in with it to turn the address on again.',
       waitsHere: {mac: 'on this Mac', computer: 'on this computer'},
@@ -3656,7 +3851,7 @@ export const en = {
     localMcpDisabled: 'Enable the agent API to use the connector.',
     localMcpCopy: 'Copy command',
     ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as Record<
-      'setupTitle' | 'setupHint' | 'tokenHidden' | 'otherApp' | 'otherAppHint' | 'addressLabel' | 'copyAddress' | 'tokenLabel' | 'copyToken' | 'waiting' | 'waitingHint' | 'waitingHintOther' | 'firstRequest' | 'firstRequestHint' | 'noRequest' | 'noRequestSession' | 'noRequestMissing' | 'noRequestExists' | 'noRequestOther' | 'remoteAddress' | 'remoteNoAddress' | 'remoteOffline' | 'remoteClosed' | 'remoteUnread' | 'connectTitle' | 'connectOff' | 'createCommand' | 'tokenIsKey' | 'commandExists' | 'tokenExists' | 'canRead' | 'canWrite' | 'commandKeepsToken' | 'otherLibrary' | 'setupRevoked' | 'setupRevokedHint',
+      'setupTitle' | 'setupHint' | 'tokenHidden' | 'otherApp' | 'otherAppHint' | 'addressLabel' | 'copyAddress' | 'tokenLabel' | 'copyToken' | 'waiting' | 'waitingHint' | 'waitingHintOther' | 'firstRequest' | 'firstRequestHint' | 'noRequest' | 'noRequestSession' | 'noRequestMissing' | 'noRequestExists' | 'noRequestOther' | 'remoteAddress' | 'remoteNoAddress' | 'remoteOffline' | 'remoteClosed' | 'remoteUnread' | 'connectTitle' | 'connectOff' | 'createCommand' | 'tokenIsKey' | 'commandExists' | 'tokenExists' | 'canRead' | 'canWrite' | 'commandKeepsToken' | 'otherLibrary' | 'setupRevoked' | 'setupRevokedHint' | 'webPagesTitle' | 'webPagesRisk' | 'webPagesLimits' | 'webPagesNone' | 'webPagesServerOff' | 'webPagesUnread' | 'webPagesList' | 'webPagesListHint' | 'webPagesEmpty' | 'webPagesRedirected' | 'webPagesCut' | 'webPagesOn' | 'webPagesOff' | 'webPagesMore',
       string> : {
       // What to do with a token just created: the finished command, the wait for the first
       // request, and help when none arrives.
@@ -3696,6 +3891,21 @@ export const en = {
       canWrite: 'It can read and change pages.',
       setupRevoked: 'The token for {name} was revoked.',
       setupRevokedHint: 'It no longer works. To connect, create a new one.',
+      // Which apps may save web pages, and the addresses that they asked for.
+      webPagesTitle: 'Save web pages',
+      webPagesRisk: 'When this is on, an app that connects over the web can ask this library to open a web address and save the page. The address can contain text, so an app that was tricked, for example by something it read, can use this to send text from your library to any website.',
+      webPagesLimits: 'Each app can ask for {hour} pages an hour and {day} a day. Tokens with “{local}” and “{write}” can save web pages without this switch.',
+      webPagesNone: 'There is no token with “{remote}” and “{write}” yet.',
+      webPagesServerOff: 'Saving web pages is turned off on this server. Switches that are on do nothing until it is turned on there.',
+      webPagesUnread: 'The list couldn’t be loaded: {error}',
+      webPagesList: 'Requested addresses',
+      webPagesListHint: 'Addresses are listed even if nothing was saved. Pictures aren’t listed.',
+      webPagesEmpty: 'No app has asked for a web page yet.',
+      webPagesRedirected: 'Redirected here',
+      webPagesCut: 'Shortened: the address was longer',
+      webPagesOn: 'Turned on for {name}',
+      webPagesOff: 'Turned off for {name}',
+      webPagesMore: 'Show more',
     }),
   },
   agentEdits: {
@@ -4459,7 +4669,7 @@ export const en = {
       exported: 'From exported cell',
     },
     toolbar: {
-      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string} : {wrapCells: 'Wrap cells'}),
+      ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {wrapCells: string; allViews: string} : {wrapCells: 'Wrap cells', allViews: 'All views'}),
       group: 'Group',
       fields: 'Fields',
       removeGrouping: 'Remove grouping',

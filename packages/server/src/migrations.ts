@@ -1,5 +1,6 @@
 import {dependentChildren, dependencyTransaction} from './pageDependencies';
 import type {Db} from './dbCore';
+import {adoptSuggestedDatabases} from './proposals';
 import {backfillTrashBatches} from './trashBatches';
 
 interface Migration {
@@ -990,6 +991,64 @@ const MIGRATIONS: Migration[] = [
   {name: '0044_version_author_verified', statements: [
     'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS author_verified TEXT',
   ]},
+  {name: '0045_agent_token_web_pages', statements: [
+    // Whether a token that works over the internet may save web pages. Off for every token
+    // there is. Older code doesn't read the column, and refuses all such tokens.
+    'ALTER TABLE agent_tokens ADD COLUMN IF NOT EXISTS web_pages BOOLEAN NOT NULL DEFAULT FALSE',
+    `CREATE INDEX IF NOT EXISTS edit_log_agent_web_idx ON edit_log (created_at DESC, id DESC)
+     WHERE kind IN ('agent.web', 'agent.web.redirect', 'agent.webPages')`,
+  ]},
+  {name: '0046_access_of_pages_under', statements: [
+    // The level and the setting for the pages under a page (see pageAccess.ts). Empty
+    // everywhere: what was shared before stays shared exactly as it was.
+    'ALTER TABLE page_acl ADD COLUMN under TEXT',
+    'ALTER TABLE pages ADD COLUMN visibility_under TEXT',
+    'ALTER TABLE pages ADD COLUMN own_access BOOLEAN NOT NULL DEFAULT false',
+    `CREATE OR REPLACE FUNCTION bump_page_revision() RETURNS trigger AS $$
+     DECLARE existing_rev BIGINT;
+     BEGIN
+       IF TG_OP = 'INSERT' THEN
+         SELECT rev INTO existing_rev FROM pages WHERE id = NEW.id FOR NO KEY UPDATE;
+         IF existing_rev IS NOT NULL THEN NEW.rev := existing_rev;
+         ELSE
+           SELECT rev INTO existing_rev FROM page_revision_watermarks WHERE id = NEW.id;
+           NEW.rev := COALESCE(existing_rev + 1, 1); NEW.content_epoch := NEW.rev;
+         END IF;
+       ELSE
+         NEW.rev := OLD.rev;
+         IF ROW(NEW.id, NEW.name, NEW.created_at, NEW.updated_at, NEW.database_id, NEW.properties, NEW.parent_id, NEW.deleted_at, NEW.position, NEW.visibility, NEW.visibility_under, NEW.own_access, NEW.agent_edits, NEW.listed, NEW.trash_batch_id, NEW.content_epoch) IS DISTINCT FROM ROW(OLD.id, OLD.name, OLD.created_at, OLD.updated_at, OLD.database_id, OLD.properties, OLD.parent_id, OLD.deleted_at, OLD.position, OLD.visibility, OLD.visibility_under, OLD.own_access, OLD.agent_edits, OLD.listed, OLD.trash_batch_id, OLD.content_epoch) THEN NEW.rev := OLD.rev + 1; END IF;
+       END IF;
+       IF NEW.content_epoch = -1 THEN NEW.content_epoch := NEW.rev; END IF;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+  ]},
+  {name: '0047_proposals', statements: [
+    // New pages, rows and databases that wait for a person (see proposals.ts). `new_id` is the
+    // page that accepting makes; name and content are emptied once somebody has decided.
+    `CREATE TABLE proposals (
+      id UUID PRIMARY KEY,
+      page_id UUID NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      new_id UUID NOT NULL UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('page', 'row', 'database')),
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'rejected')),
+      name TEXT,
+      content JSONB,
+      sender_key TEXT NOT NULL,
+      sender_token UUID,
+      sender_name TEXT NOT NULL DEFAULT '',
+      sender_app BOOLEAN NOT NULL DEFAULT true,
+      sender_author TEXT NOT NULL DEFAULT '',
+      sender_visitor BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      decided_at TIMESTAMPTZ,
+      CHECK (status = 'open' OR (name IS NULL AND content IS NULL))
+    )`,
+    'CREATE INDEX proposals_page_idx ON proposals (page_id, created_at)',
+    'CREATE INDEX proposals_waiting_idx ON proposals (sender_key) WHERE status = \'open\'',
+    // What people wrote about one while it was a suggestion.
+    'ALTER TABLE comments ADD COLUMN proposal_id UUID REFERENCES proposals(id) ON DELETE CASCADE',
+    'CREATE INDEX comments_proposal_idx ON comments (page_id) WHERE proposal_id IS NOT NULL',
+  ], after: adoptSuggestedDatabases},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

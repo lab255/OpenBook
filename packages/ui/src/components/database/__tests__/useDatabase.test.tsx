@@ -19,6 +19,7 @@ const {client} = vi.hoisted(() => ({
     listRows: vi.fn(),
     subscribeRows: vi.fn(),
     createRow: vi.fn(),
+    getPage: vi.fn(),
     updateDatabase: vi.fn(),
   },
 }));
@@ -61,6 +62,8 @@ const database = {
 } as StoredDatabase;
 
 beforeEach(() => {
+  // The view last looked at is remembered.
+  localStorage.clear();
   client.getDatabase.mockReset().mockResolvedValue(database);
   client.listRows.mockReset().mockResolvedValue([]);
   client.subscribeRows.mockReset().mockReturnValue(vi.fn());
@@ -78,6 +81,14 @@ async function loadDatabase(): Promise<ReturnType<typeof renderHook<ReturnType<t
   await waitFor(() => expect(hook.result.current.database?.id).toBe(database.id));
   return hook;
 }
+
+it('says which row a copy is of, so that the copy is as closed', async () => {
+  client.getPage.mockResolvedValue({id: 'row-1', name: 'Plan', properties: {}, data: {}, parentId: null});
+  client.createRow.mockResolvedValue({id: 'row-2'});
+  const {result} = await loadDatabase();
+  await act(() => result.current.duplicateRow('row-1'));
+  expect(client.createRow).toHaveBeenCalledWith(database.id, expect.objectContaining({name: 'Plan (copy)', copyOf: 'row-1'}));
+});
 
 function savedSchema(): StoredDatabase['schema'] {
   expect(client.updateDatabase).toHaveBeenCalledTimes(1);
@@ -550,6 +561,17 @@ describe('database form mutations and row blindness', () => {
 
     expect(client.listRows).not.toHaveBeenCalled();
     expect(client.subscribeRows).not.toHaveBeenCalled();
+  });
+
+  it('says that a form’s rows are not loaded, also after a table’s were', async () => {
+    client.getDatabase.mockResolvedValue({...formDatabase, schema: {...formDatabase.schema, views: [pinnedView, formView]}});
+    const {result} = await loadDatabase();
+    await waitFor(() => expect(result.current.rowsLoaded).toBe(true));
+    act(() => result.current.setActiveViewId(formView.id));
+    // A board that comes next would take every lane for an empty one.
+    expect(result.current.rowsLoaded).toBe(false);
+    act(() => result.current.setActiveViewId(pinnedView.id));
+    await waitFor(() => expect(result.current.rowsLoaded).toBe(true));
   });
 
   it('submits through createRow without refreshing the row stream', async () => {

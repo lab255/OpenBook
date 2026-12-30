@@ -36,6 +36,11 @@ describe('t', () => {
     expect(t('backup.exported', {count: 3})).toBe('Exported 3 pages.');
   });
 
+  it('names no key of only one kind of keyboard, as the shortcuts come from the machine', () => {
+    const texts = (value: unknown): string[] => typeof value === 'string' ? [value] : Object.values(value ?? {}).flatMap(texts);
+    for (const catalog of [en, de, ja, zh]) expect(texts(catalog).filter((text) => /[⌘⌥]|\bCmd\b|\bCtrl\b|\bStrg\b/.test(text))).toEqual([]);
+  });
+
   it('falls back to English for a key missing in the locale', () => {
     // `confirm.trashTitle` is omitted from some catalogs — but present in de here;
     // use a key we know only exists in en if needed. All listed keys exist in en,

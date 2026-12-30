@@ -17,8 +17,10 @@ export type CopyLinkAnchor = {row?: string; group?: string};
  * opens Settings → Sharing & publishing). Once published — or anywhere the link
  * is genuinely reachable (the standalone web app, a LAN/remote server) — the
  * normal forwarded/absolute link is copied exactly as before.
+ *
+ * Resolves to whether a link was copied, so the caller can confirm it.
  */
-export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => void {
+export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => Promise<boolean> {
   const {supported: canPublish, publishedHost} = useOpenAddress();
   const {setHud} = useHud();
   const {t} = useTranslation();
@@ -26,7 +28,7 @@ export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => 
   // link resolves to the dead `tauri://localhost` origin for a recipient.
   const linkIsLocalOnly = canPublish && !publishedHost;
   return useCallback(
-    (pageId: string, anchor?: CopyLinkAnchor) => {
+    async (pageId: string, anchor?: CopyLinkAnchor) => {
       if (linkIsLocalOnly) {
         showToast({
           message: t('menu.copyLinkLocalOnly'),
@@ -38,13 +40,13 @@ export function useCopyPageLink(): (pageId: string, anchor?: CopyLinkAnchor) => 
               return draft;
             }),
         });
-        return;
+        return false;
       }
       // A row/group anchor reopens the host db page in context; without one the
       // plain page link is copied exactly as before.
-      if (anchor?.row) void copyRowLink(pageId, anchor.row);
-      else if (anchor?.group) void copyGroupLink(pageId, anchor.group);
-      else void copyPageLink(pageId);
+      if (anchor?.row) return copyRowLink(pageId, anchor.row);
+      if (anchor?.group) return copyGroupLink(pageId, anchor.group);
+      return copyPageLink(pageId);
     },
     [linkIsLocalOnly, setHud, t],
   );

@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {IconButton} from '@/components/ui/icon-button';
+import {useIsMac} from '@/components/ui/key-cap';
 import {MENU_WIDTH_MD} from '@/components/ui/menu-components';
 import {useData} from '@/data';
 import {useHud, useNavigation, usePreferences, useTranslation} from '@/providers';
@@ -18,6 +19,7 @@ import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
 import {PageIcon} from '@/components/PageIcon';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useNetworkViewOnly} from '@/lib/networkView';
+import {useLibraryRights} from '@/lib/rights';
 import {readRecents, subscribeRecents} from '@/lib/recents';
 import {readFavorites, subscribeFavorites} from '@/lib/favorites';
 import {
@@ -27,6 +29,7 @@ import {
   writeHomeWidgets,
   type HomeWidgets,
 } from '@/lib/homePage';
+import {formatShortcut, SHORTCUTS} from '@/lib/shortcuts';
 import {t as bareT} from '@/i18n';
 import {cn} from '@/lib/utils';
 
@@ -81,7 +84,9 @@ function WidgetHeading({icon: Icon, children}: {icon: typeof Clock; children: st
  */
 export default function HomeScreen() {
   const {t, locale} = useTranslation();
-  const editable = !useNetworkViewOnly();
+  const {settled, change: editable} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
+  const mac = useIsMac();
   const {setHud} = useHud();
   const {pages, asVisitor, selectPage, createPage, createDatabasePage, reload} = useNavigation();
   const {profile} = usePreferences().preferences;
@@ -279,11 +284,11 @@ export default function HomeScreen() {
         </header>
 
         <div className="flex flex-col gap-8">
-          {firstRun && !editable && <p className="text-sm text-muted-foreground">{t('networkView.noPages')}</p>}
+          {firstRun && settled && !editable && <p className="text-sm text-muted-foreground">{t(viewOnly ? 'networkView.noPages' : 'rights.noPages')}</p>}
           {firstRun && editable && (
             <section className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5" data-home-widget="get-started">
               <WidgetHeading icon={Sparkles}>{t('home.getStarted')}</WidgetHeading>
-              <p className="text-sm text-muted-foreground">{t('home.firstRunHint')}</p>
+              <p className="text-sm text-muted-foreground">{t('home.firstRunHint', {shortcut: formatShortcut(SHORTCUTS.commandPalette, mac)})}</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {starterActions.map(({icon: Icon, label, run}) => (
                   <button

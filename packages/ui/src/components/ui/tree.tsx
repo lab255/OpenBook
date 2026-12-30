@@ -21,6 +21,7 @@ import { PageIcon } from "@/components/PageIcon";
 import type { DropWhere } from "@/lib/treeMove";
 import { useResizeObserver } from "use-resize-observer";
 import { MENU_WIDTH_MD } from "@/components/ui/menu-components";
+import { useSidebarMark } from "@/lib/sidebarPlace";
 import { SIDEBAR_SELECTED_ROW } from "@/lib/sidebarStyles";
 import { APP_MENU_OWNER } from "@/components/ui/menu-app-classes"
 import { SIDEBAR_TREE } from "@/screens/page-app-classes"
@@ -340,6 +341,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
   { item, depth, isFolder, isExpanded, isSelected, onSelect, onToggle, Icon, renderRowActions, dnd, ...rest },
   ref,
 ) {
+  const isMarked = useSidebarMark("pages", item.id, isSelected);
   const isDropTarget = dnd.dropTarget?.id === item.id;
   const where = isDropTarget ? dnd.dropTarget?.where : undefined;
   const isDragged = dnd.draggedId === item.id;
@@ -372,6 +374,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
         ref={setRefs}
         role="treeitem"
         data-tree-current={isSelected || undefined}
+        aria-current={isMarked ? "page" : undefined}
         // `rest` carries the handlers a wrapping ContextMenuTrigger injects via
         // `asChild` (notably `onContextMenu`) — spread them so right-clicking a
         // row opens its page menu instead of the browser default.
@@ -390,7 +393,7 @@ const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps & React.HTMLAttrib
           // veil-based hover/active. `--sheet-1-foreground` collapses to the app
           // foreground at interface levels 0–1, so this stays correct there too.
           "ob-compact group/row relative flex items-center mx-1 py-1 pr-1.5 rounded-md cursor-pointer text-sm text-sheet-1-foreground transition-colors hover:bg-hover",
-          isSelected ? SIDEBAR_SELECTED_ROW : APP_MENU_OWNER,
+          isMarked ? SIDEBAR_SELECTED_ROW : APP_MENU_OWNER,
           where === "inside" && "ring-2 ring-inset ring-[hsl(var(--sheet-1-foreground))] bg-hover",
           isDragged && "opacity-50",
         )}

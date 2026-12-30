@@ -1,4 +1,4 @@
-import React, {useCallback, useSyncExternalStore} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {
   AppWindow,
   ArrowRight,
@@ -33,7 +33,9 @@ import {ContextMenu, ContextMenuContent, ContextMenuTrigger} from '@/components/
 import {MenuLists} from '@/components/ui/menu-lists';
 import {useConfirm, useHud, useNavigation, usePlatformCapabilities, usePreferences, useTranslation} from '@/providers';
 import {copyInternalLink, requestMovePage, requestRenamePage} from '@/lib/pageActions';
-import {useNothingToChange} from '@/lib/libraryClosed';
+import {forTitle} from '@/lib/newPage';
+import {forgetCursor} from '@/components/ui/cursor-return';
+import {useRights, type Need} from '@/lib/rights';
 import {useCopyPageLink} from '@/lib/useCopyPageLink';
 import {showToast} from '@/components/ui/toast';
 import {isFavorite, toggleFavorite} from '@/lib/favorites';
@@ -75,6 +77,9 @@ import {MENU_COMPONENTS, MENU_DESTRUCTIVE_CLASS, MENU_WIDTH_LG} from '@/componen
 export {MENU_COMPONENTS, type MenuComponentSet} from '@/components/ui/menu-components';
 
 type MenuFamily = 'context' | 'dropdown';
+
+/** A menu closes when a row is chosen, so a notice says that it worked. */
+const BRIEF_MS = 2000;
 
 /** One row per format the open page can export to. */
 function PageExportItems({pageId, menu}: {pageId: string | null; menu: MenuFamily}) {
@@ -158,6 +163,41 @@ export function PageMenu({pageId, menu, folded, omit, assistant}: Pick<React.Com
  */
 export type PageMenuSurface = 'row' | 'page';
 
+/** How long a menu waits for what somebody may do with its page. */
+const MENU_WAIT_MS = 1_000;
+
+/**
+ * What a menu goes by for as long as it is open, so that its items never move under the pointer.
+ * For a page that isn't open the answer has to be asked for: the items show once it is here. If
+ * that takes too long they show without the ones it is about, and stay like that.
+ */
+function useRightsOnceOpen(pageId: string | null): {can: (need: Need) => boolean; waiting: boolean} {
+  const {can, settled} = useRights(pageId);
+  const [late, setLate] = useState(false);
+  const goesBy = useRef<typeof can | null>(null);
+  if (settled || late) goesBy.current ??= can;
+  useEffect(() => {
+    if (settled) return;
+    const timer = setTimeout(() => setLate(true), MENU_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
+  return {can: goesBy.current ?? can, waiting: goesBy.current === null};
+}
+
+/** Keeps the menu out of sight while there is nothing to show in it. It is open all the same, so
+ *  that the keyboard is in it and Escape closes it. */
+function Unseen() {
+  const space = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = space.current?.closest<HTMLElement>('[role="menu"]');
+    // Important, because the menu fades in.
+    menu?.style.setProperty('opacity', '0', 'important');
+    return () => { menu?.style.removeProperty('opacity'); };
+  }, []);
+  // About as high as the items will be, so that the menu finds its place.
+  return <div ref={space} className="h-44" aria-hidden />;
+}
+
 /**
  * The single source of truth for a page's actions, rendered from every entry
  * point. `surface` selects the compact row set vs. the full page set; `menu`
@@ -194,15 +234,11 @@ export function PageMenuItems({
   // "Copy internal link" (`openbook://page/<id>`) only means something where the
   // scheme is registered — the desktop shell, which advertises `deepLink`.
   const {deepLink} = usePlatformCapabilities();
-  // Sharing capability of this server. Runs unconditionally (hook-order stable
-  // across surfaces). `supported === false` on a server that predates sharing —
-  // the Share item then shows disabled-with-hint rather than vanishing.
+  // False on a server that predates sharing.
   const sharing = useSharingCapability();
 
-  // Over the network the library can only be viewed: what changes it isn't offered.
-  const editable = !useNothingToChange();
-
   const id = pageId ?? null;
+  const {can, waiting} = useRightsOnceOpen(id);
   const isHome = id === HOME_PAGE_ID;
   // Present/full-width apply to editable document pages, not to database hosts.
   // Derived from the nav list (the only source that covers an arbitrary page id
@@ -249,32 +285,34 @@ export function PageMenuItems({
   const isPage = surface === 'page';
   const canPresent = pageScoped && !isDatabase;
   const C = MENU_COMPONENTS[menu];
+  const opens = !(omit?.openTab && omit.openWindow && omit.openSplit);
 
   const favoriteItem = (
-    <C.Item disabled={!pageScoped} onSelect={() => id && toggleFavorite(id)}>
+    <C.Item disabled={!pageScoped} onSelect={() => {
+      if (!id) return;
+      toggleFavorite(id);
+      if (!fav) showToast({message: t('menu.favoriteAdded'), durationMs: BRIEF_MS});
+    }}>
       {fav ? <StarOff className="mr-2 h-4 w-4" /> : <Star className="mr-2 h-4 w-4" />}
       {fav ? t('menu.unfavorite') : t('menu.favorite')}
     </C.Item>
   );
   const copyLinkItem = (
-    <C.Item disabled={!pageScoped} onSelect={() => id && copyLink(id)}>
+    <C.Item disabled={!pageScoped} onSelect={() => id && void copyLink(id).then((ok) => ok && showToast({message: t('menu.linkCopied'), durationMs: BRIEF_MS}))}>
       <Link2 className="mr-2 h-4 w-4" />
       {t('menu.copyLink')}
     </C.Item>
   );
-  // Share/Publish (PUB-DISC): kept visible even when the server doesn't support
-  // sharing — disabled with a hint, rather than the cluster icon's vanish. Opens the
-  // modal Share dialog via its imperative store.
-  const shareItem = editable && (
+  // Opens the modal Share dialog via its imperative store.
+  const shareItem = pageScoped && can('member') && sharing.supported !== false && (
     <C.Item
-      disabled={!pageScoped || sharing.supported === false}
-      title={sharing.supported === false ? t('share.unsupportedHint') : undefined}
       onSelectAfterClose={() => id && requestShareDialog(id)}
     >
       <Share2 className="mr-2 h-4 w-4" />
       {t('share.open')}
     </C.Item>
   );
+  if (waiting) return <Unseen />;
   // Order, on both surfaces: the page itself, where to open it, what to add
   // under it, how to look at it, how to take it out of the app, and last the one
   // action that removes it. App-level Settings and Trash live in the sidebar and
@@ -314,18 +352,18 @@ export function PageMenuItems({
         </>
       )}
       {!folded && favoriteItem}
-      {editable && <><C.Item disabled={!pageScoped} onSelectAfterClose={onRename}>
+      {can('edit') && <C.Item onSelectAfterClose={onRename}>
         <Pencil className="mr-2 h-4 w-4" />
         {t('menu.rename')}
-      </C.Item>
-      <C.Item disabled={!pageScoped} onSelect={() => id && void duplicatePage(id)}>
+      </C.Item>}
+      {pageScoped && can('change') && <C.Item onSelect={() => id && void duplicatePage(id)}>
         <CopyPlus className="mr-2 h-4 w-4" />
         {t('menu.duplicate')}
-      </C.Item>
-      <C.Item disabled={!pageScoped} onSelectAfterClose={() => id && requestMovePage(id)}>
+      </C.Item>}
+      {can('edit') && <C.Item onSelectAfterClose={() => id && requestMovePage(id)}>
         <CornerUpRight className="mr-2 h-4 w-4" />
         {t('menu.moveTo')}
-      </C.Item></>}
+      </C.Item>}
       {/* Copy link (COPYLINK-AUDIT): on the compact `row` surface (sidebar /
           favorites / tree), the sole way to copy a link to a page you're NOT
           looking at. The `page` surface renders alongside the actions cluster,
@@ -348,7 +386,7 @@ export function PageMenuItems({
       )}
       {isPage && !folded && shareItem}
 
-      <C.Separator />
+      {opens && <C.Separator />}
       {!omit?.openTab && (
         <C.Item disabled={!id} onSelect={() => id && openInNew(id, 'tab')}>
           <ExternalLink className="mr-2 h-4 w-4" />
@@ -362,21 +400,22 @@ export function PageMenuItems({
         </C.Item>
       )}
       {!omit?.openSplit && (
-        <C.Item disabled={!id} onSelect={() => id && openInSplit(id)}>
+        <C.Item disabled={!id} onSelect={() => {
+          if (!id) return;
+          forgetCursor(); // the page beside this one is where to go on
+          openInSplit(id);
+        }}>
           <Columns2 className="mr-2 h-4 w-4" />
           {t('menu.openSplit')}
         </C.Item>
       )}
 
-      {editable && <><C.Separator />
-        <C.Item disabled={!id} onSelect={() => id && void createSubpage(id, 'page').then(selectPage)}>
+      {pageScoped && can('change') && <><C.Separator />
+        <C.Item onSelect={() => id && void forTitle(() => createSubpage(id, 'page')).then(selectPage)}>
           <FilePlus2 className="mr-2 h-4 w-4" />
           {t('menu.addSubpage')}
         </C.Item>
-        <C.Item
-          disabled={!id}
-          onSelect={() => id && void createSubpage(id, 'database').then(selectPage)}
-        >
+        <C.Item onSelect={() => id && void forTitle(() => createSubpage(id, 'database')).then(selectPage)}>
           <Table2 className="mr-2 h-4 w-4" />
           {t('menu.addDatabase')}
         </C.Item></>}
@@ -387,19 +426,17 @@ export function PageMenuItems({
           {/* A real menu item (role=menuitemcheckbox), not a Switch inside a
               Label: Radix only routes activation to its menu items. `onSelect`
               preventDefault keeps the menu open so the layout change is visible. */}
-          <C.CheckboxItem
+          {can('edit') && <C.CheckboxItem
             icon={<StretchHorizontal className="h-4 w-4" />}
             aria-keyshortcuts={ariaShortcut(SHORTCUTS.toggleFullWidth)}
             checked={fullWidth}
-            disabled={!pageScoped}
             onCheckedChange={() => id && togglePageFullWidth(id, isDatabase)}
             onSelect={(e: Event) => e.preventDefault()}
           >
             {t('menu.fullWidth')}
             <C.Shortcut combo={SHORTCUTS.toggleFullWidth} />
-          </C.CheckboxItem>
-          {editable && <C.Item
-            disabled={!pageScoped}
+          </C.CheckboxItem>}
+          {can('edit') && <C.Item
             onSelect={() => {
               if (!id) return;
               setPageCustomiseTarget(id);
@@ -413,7 +450,7 @@ export function PageMenuItems({
             <GitFork className="mr-2 h-4 w-4" />
             {t('flow.open')}
           </C.Item>
-          {editable && <><C.Item
+          {can('review') && <C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -423,8 +460,8 @@ export function PageMenuItems({
           >
             <ClipboardCheck className="mr-2 h-4 w-4" />
             {t('command.reviewSuggestions')}
-          </C.Item>
-          <C.Item
+          </C.Item>}
+          {can('open') && <C.Item
             disabled={!pageScoped}
             onSelect={() => {
               if (!id) return;
@@ -434,7 +471,7 @@ export function PageMenuItems({
           >
             <History className="mr-2 h-4 w-4" />
             {t('command.versionHistory')}
-          </C.Item></>}
+          </C.Item>}
 
           {((canPresent && !folded) || exportItems.length > 0) && <C.Separator />}
           {canPresent && !folded && <PageMenuListRow list="present" pageId={id} menu={menu} />}
@@ -442,9 +479,8 @@ export function PageMenuItems({
         </>
       )}
 
-      {editable && <><C.Separator />
+      {can('edit') && <><C.Separator />
         <C.Item
-          disabled={!pageScoped}
           {...(preferences.general.confirmOnTrash ? {onSelectAfterClose: onDelete} : {onSelect: onDelete})}
           className={MENU_DESTRUCTIVE_CLASS}
         >

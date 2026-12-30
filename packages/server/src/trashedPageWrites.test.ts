@@ -23,6 +23,7 @@ const decisions: Record<string, number | string> = {
   'DELETE /api/pages/:id/acl': 409,
   'PUT /api/pages/:id/visibility': 409,
   'PUT /api/pages/:id/agent-edits': 409,
+  'POST /api/pages/:id/proposals': 409,
   'POST /api/pages/:id/suggestions': 409,
   'PATCH /api/suggestions/:id': 409,
   'DELETE /api/suggestions/:id': 409,

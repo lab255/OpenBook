@@ -29,7 +29,7 @@ import {
 } from '@/lib/importContent';
 import {htmlToImportedDoc, parseHtmlImport} from '@/lib/htmlImport';
 import {runIslandImport, summarizeIslandLedger, type HtmlIsland, type IslandLedgerOutcome} from '@/lib/islandImport';
-import {useIsSettingsAdmin} from '@/components/settings/adminGate';
+import {useLibraryRights} from '@/lib/rights';
 import {artifactChoiceFor, runArtifactImport, type ArtifactImportChoice} from '@/lib/artifactImport';
 import {isImportAbortError, parseImportInWorker, type ImportParseProgress} from '@/lib/importParse';
 
@@ -124,7 +124,8 @@ export default function ImportDialog() {
   // non-admin gets a plain note instead of a toggle that could only ever fail.
   // `null` (probe in flight / inconclusive) keeps the toggle — the server gate
   // stays authoritative.
-  const isAdmin = useIsSettingsAdmin();
+  const {settled, change} = useLibraryRights();
+  const isAdmin = settled ? change : null;
 
   // Reset to a clean picker each time the dialog opens, so a previous import's
   // result or error never greets the next one; abort any parse still running

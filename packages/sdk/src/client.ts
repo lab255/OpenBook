@@ -40,8 +40,8 @@ import {
   type FormUploadResult,
 } from './forms.js';
 import {FORM_VALIDATION_ERROR_CODES, type FormValidationError} from './formSchema.js';
-import type {AccessSummary, MyPageAccess} from './access.js';
-import type {AgentTokenMeta, AgentTokenScope} from './identity.js';
+import type {AccessSummary, MyPageAccess, PageMoveAccess, PageSharing} from './access.js';
+import type {AgentTokenMeta, AgentTokenScope, AgentWebLog} from './identity.js';
 import type {BackupCadence, BackupConfig, BackupStatus, ImportRequest, ImportResult, LibraryBackup} from './backup.js';
 import type {LedgerExportSection, LedgerSectionRestoreResult} from './ledgerExportSection.js';
 import type {
@@ -61,6 +61,7 @@ import type {
   SuggestionStatus,
   SuggestionUpdate,
 } from './suggestions.js';
+import type {AcceptedProposal, ProposalInput, ProposalList, ProposalReceipt, StoredProposal} from './proposals.js';
 import {LEDGER_ERROR_CODES, LedgerError, type LedgerErrorCode} from './ledger.js';
 import {randomUUID} from './uuid.js';
 import {heedAddressRefusal} from './addressRefusal.js';
@@ -127,6 +128,8 @@ export interface AgentTokenList {
   /** Whether REMOTE MCP is effectively enabled (AGENT-7): the `agentApi.remote`
    *  setting AND the local feature on AND neither kill-switch set. */
   remote: boolean;
+  /** Whether this server saves web pages for agents at all. Missing on one that can't. */
+  webPages?: boolean;
   tokens: AgentTokenMeta[];
 }
 
@@ -152,6 +155,15 @@ export interface StoredAsset {
  * moves between "store locally" and "connect to an external server"; the
  * document code never changes.
  */
+/** A page's new place. `orderedIds` are all the pages under `parentId`, this one included. */
+export interface PageMove {
+  parentId: string | null;
+  orderedIds: string[];
+  /** From {@link DataClient.getMoveAccess}: lets those people in. Without it, a move opens
+   *  the page to nobody new. */
+  confirm?: string;
+}
+
 export interface DataClient {
   /** HTTP origin used by connection-relative public URLs; empty for same-origin transports. */
   readonly connectionBaseUrl?: string;
@@ -224,7 +236,9 @@ export interface DataClient {
    * Used by drag-to-reorder / drag-to-nest. Rejects a move that would create a
    * cycle (nesting a page under itself or a descendant).
    */
-  movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage>;
+  movePage(id: string, move: PageMove): Promise<StoredPage>;
+  /** Who a move would let in or shut out. */
+  getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess>;
 
   // ── Optional local AI ──────────────────────────────────────────────────────
   aiStatus(): Promise<AiStatus>;
@@ -447,7 +461,8 @@ export interface DataClient {
   /** List a database's rows (projected: properties + exported cell values). */
   listRows(databaseId: string): Promise<DatabaseRow[]>;
   /** Create a row (a new page) inside a database. Returns the row page. */
-  createRow(databaseId: string, input?: RowInput): Promise<StoredPage>;
+  /** With the same `idempotencyKey`, trying again adds no second row. */
+  createRow(databaseId: string, input?: RowInput, options?: {idempotencyKey?: string}): Promise<StoredPage>;
   /** Update a row's title and/or manual property values. */
   updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow>;
   /** Set the manual order of a database's rows (full ordered id list). */
@@ -555,6 +570,16 @@ export interface DataClient {
   updateSuggestion(id: string, patch: SuggestionUpdate): Promise<StoredSuggestion>;
   /** Delete a suggestion (and its thread). Resolves `true` if removed. */
   deleteSuggestion(id: string): Promise<boolean>;
+  /** New pages, rows and databases that wait at a page, newest first. */
+  listProposals(pageId: string): Promise<ProposalList>;
+  /** One of them with its whole text. */
+  getProposal(id: string): Promise<StoredProposal>;
+  /** Propose a new page, row or database under a page. Nothing is made until a person accepts it. */
+  createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt>;
+  /** Make what was proposed. `fingerprint` stands for what the person was shown. */
+  acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal>;
+  /** Turn a proposal down, which deletes its text. */
+  rejectProposal(id: string): Promise<void>;
   /** List a page's comments, oldest first (so a thread reads top-to-bottom). */
   listComments(pageId: string): Promise<StoredComment[]>;
   /** Persist a new comment (on a suggestion or a block). */
@@ -593,8 +618,11 @@ export interface DataClient {
   setPageAgentEdits(pageId: string, agentEdits: AgentEditsPolicy): Promise<AgentEditsPolicy>;
   /** A page's per-page ACL grants (manager-only — gated on page write). */
   listPageAcl(pageId: string): Promise<PageAcl[]>;
-  /** Share a page with `invitee` (email or handle/subject) at `level`. */
-  sharePage(pageId: string, invitee: string, level?: AclLevel): Promise<PageAcl>;
+  /** Share a page with `invitee` (email or handle/subject) at `level`; with `under`, also
+   *  the pages under it, now and later. */
+  sharePage(pageId: string, invitee: string, level?: AclLevel, under?: boolean): Promise<PageAcl>;
+  /** What sharing the page takes in, and what reaches it from above (gated on page write). */
+  getPageSharing(pageId: string): Promise<PageSharing>;
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */
   unsharePage(pageId: string, key: {subject: string} | {email: string}): Promise<boolean>;
   /** Everyone and everything that can open the library. Owner and admins only. */
@@ -621,6 +649,11 @@ export interface DataClient {
   createAgentToken(input: CreateAgentTokenInput): Promise<CreatedAgentToken>;
   /** Revoke a token by id. `true` if one was removed. */
   revokeAgentToken(id: string): Promise<boolean>;
+  /** Let an app that connects over the web save web pages, or stop it. Fails unless the
+   *  server confirms the new state. */
+  setAgentTokenWebPages(id: string, on: boolean): Promise<AgentTokenMeta>;
+  /** What agents asked for from the web, newest first (admin-only). */
+  listAgentWebPages(opts?: {before?: string; limit?: number}): Promise<AgentWebLog>;
 
   // ── Scheduled backups (OB-166) ───────────────────────────────────────────────
   /** Scheduled-backup policy + per-cadence status. */
@@ -1557,8 +1590,12 @@ export class HttpDataClient implements DataClient {
     return (await res.json()) as StoredPage;
   }
 
-  async movePage(id: string, move: {parentId: string | null; orderedIds: string[]}): Promise<StoredPage> {
+  async movePage(id: string, move: PageMove): Promise<StoredPage> {
     return this.request<StoredPage>('PUT', API.pageMove(id), move);
+  }
+
+  async getMoveAccess(id: string, parentId: string | null): Promise<PageMoveAccess> {
+    return this.request<PageMoveAccess>('GET', `${API.pageMoveAccess(id)}${parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''}`);
   }
 
   async deletePage(id: string): Promise<boolean> {
@@ -1907,8 +1944,8 @@ export class HttpDataClient implements DataClient {
     return this.request<DatabaseRow[]>('GET', API.databaseRows(databaseId));
   }
 
-  async createRow(databaseId: string, input: RowInput = {}): Promise<StoredPage> {
-    return this.request<StoredPage>('POST', API.databaseRows(databaseId), input);
+  async createRow(databaseId: string, input: RowInput = {}, {idempotencyKey}: {idempotencyKey?: string} = {}): Promise<StoredPage> {
+    return this.request<StoredPage>('POST', API.databaseRows(databaseId), input, idempotencyKey ? {'Idempotency-Key': idempotencyKey} : undefined);
   }
 
   async updateRow(databaseId: string, rowId: string, patch: RowUpdate): Promise<DatabaseRow> {
@@ -2135,6 +2172,26 @@ export class HttpDataClient implements DataClient {
     return true;
   }
 
+  async listProposals(pageId: string): Promise<ProposalList> {
+    return this.request<ProposalList>('GET', API.proposals(pageId));
+  }
+
+  async getProposal(id: string): Promise<StoredProposal> {
+    return this.request<StoredProposal>('GET', API.proposal(id));
+  }
+
+  async createProposal(pageId: string, input: ProposalInput): Promise<ProposalReceipt> {
+    return this.request<ProposalReceipt>('POST', API.proposals(pageId), input);
+  }
+
+  async acceptProposal(id: string, fingerprint: string): Promise<AcceptedProposal> {
+    return this.request<AcceptedProposal>('POST', API.proposalAccept(id), {fingerprint});
+  }
+
+  async rejectProposal(id: string): Promise<void> {
+    await this.request<{ok: true}>('POST', API.proposalReject(id), {});
+  }
+
   async listComments(pageId: string): Promise<StoredComment[]> {
     return this.request<StoredComment[]>('GET', API.comments(pageId));
   }
@@ -2260,6 +2317,17 @@ export class HttpDataClient implements DataClient {
     return {edit: true};
   }
 
+  async setAgentTokenWebPages(id: string, on: boolean): Promise<AgentTokenMeta> {
+    const meta = await this.request<AgentTokenMeta | undefined>('PATCH', API.agentToken(id), {webPages: on});
+    if (meta?.webPages !== on) throw new Error('The server did not confirm the change.');
+    return meta;
+  }
+
+  async listAgentWebPages({before, limit}: {before?: string; limit?: number} = {}): Promise<AgentWebLog> {
+    const query = new URLSearchParams({...(before ? {before} : {}), ...(limit ? {limit: String(limit)} : {})}).toString();
+    return this.request<AgentWebLog>('GET', `${API.agentWebLog}${query ? `?${query}` : ''}`);
+  }
+
   /** A page's stored audience scope and independent discovery posture. */
   async getPageVisibility(pageId: string): Promise<PageVisibilitySettings | null> {
     return this.request<PageVisibilitySettings>('GET', API.pageVisibility(pageId));
@@ -2298,8 +2366,12 @@ export class HttpDataClient implements DataClient {
   }
 
   /** Share a page with `invitee` (email or handle/subject) at `level`. */
-  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read'): Promise<PageAcl> {
-    return this.request<PageAcl>('POST', API.pageAcl(pageId), {invitee, level});
+  async sharePage(pageId: string, invitee: string, level: AclLevel = 'read', under?: boolean): Promise<PageAcl> {
+    return this.request<PageAcl>('POST', API.pageAcl(pageId), {invitee, level, ...(under === undefined ? {} : {under})});
+  }
+
+  async getPageSharing(pageId: string): Promise<PageSharing> {
+    return this.request<PageSharing>('GET', API.pageSharing(pageId));
   }
 
   /** Revoke a page ACL grant by subject XOR email. `true` if one was removed. */
@@ -2569,10 +2641,10 @@ export class HttpDataClient implements DataClient {
     return full;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
     const res = await this.authFetch(`${this.baseUrl}${path}`, {
       method,
-      headers: body === undefined ? undefined : {'Content-Type': 'application/json'},
+      headers: body === undefined ? headers : {'Content-Type': 'application/json', ...headers},
       body: body === undefined ? undefined : JSON.stringify(body),
       // Always hit the server: the desktop WKWebView otherwise serves cached
       // GETs (e.g. a stale empty `GET /api/trash`). See the server's no-store header.

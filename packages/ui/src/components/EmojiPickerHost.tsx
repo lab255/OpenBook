@@ -1,9 +1,12 @@
 import {Suspense, lazy, useMemo, useSyncExternalStore} from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
+import {withCursorReturn} from '@/components/ui/cursor-return';
 import {DismissableLayerBranch} from '@radix-ui/react-dismissable-layer';
 import {emojiPicker} from '@/lib/emojiPicker';
 import {focusPanelOnTouch} from './ui/dialog-focus';
 import {loadEmojiGrid, readyGrid} from './emojiGridLoader';
+
+const Panel = withCursorReturn(PopoverPrimitive.Content);
 
 const LazyGrid = lazy(loadEmojiGrid);
 
@@ -45,7 +48,7 @@ export default function EmojiPickerHost() {
               opened it. Register its portal as an inside branch so an enclosing
               Radix popover does not dismiss when focus/click moves into here. */}
           <DismissableLayerBranch asChild>
-            <PopoverPrimitive.Content
+            <Panel
               onOpenAutoFocus={focusPanelOnTouch}
               onCloseAutoFocus={(event) => {
                 // The portal has a virtual anchor, so Radix has no trigger to
@@ -71,7 +74,7 @@ export default function EmojiPickerHost() {
                   }}
                 />
               </Suspense>
-            </PopoverPrimitive.Content>
+            </Panel>
           </DismissableLayerBranch>
         </PopoverPrimitive.Portal>
       )}

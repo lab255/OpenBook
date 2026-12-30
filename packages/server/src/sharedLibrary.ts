@@ -123,15 +123,16 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   ledgerListAudit: 'read', ledgerExportCsv: 'read', ledgerExportBeancount: 'read', ledgerVerify: 'read',
   // Review
   listSuggestions: 'read', createSuggestion: 'write', updateSuggestion: 'write', deleteSuggestion: 'write',
+  listProposals: 'read', getProposal: 'read', createProposal: 'write', acceptProposal: 'write', rejectProposal: 'write',
   listComments: 'read', createComment: 'write', deleteComment: 'write',
   // Sharing and settings
   getInstanceInfo: 'read', setInstancePolicy: 'write', listPageEdits: 'read',
-  getMyPageAccess: 'read', getPageVisibility: 'read', setPageVisibility: 'write',
+  getMyPageAccess: 'read', getPageVisibility: 'read', setPageVisibility: 'write', getPageSharing: 'read', getMoveAccess: 'read',
   getPageAgentEdits: 'read', getEffectiveAgentEdits: 'read', setPageAgentEdits: 'write',
   listPageAcl: 'read', sharePage: 'write', unsharePage: 'write',
   getAccessSummary: 'read',
   listMembers: 'read', inviteMember: 'write', updateMember: 'write', removeMember: 'write',
-  listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write',
+  listAgentTokens: 'read', setAgentApiEnabled: 'write', createAgentToken: 'write', revokeAgentToken: 'write', setAgentTokenWebPages: 'write', listAgentWebPages: 'read',
   getBackupStatus: 'read', setBackupConfig: 'write', runBackup: 'write',
   listPlugins: 'read', installPlugin: 'write', setPluginEnabled: 'write', removePlugin: 'write',
   // AI

@@ -60,6 +60,7 @@ import {
   type StoredSuggestion,
   type SuggestionKind,
 } from '@book.dev/sdk';
+import {agentMayEditDirectly} from '../agentWriteGate';
 import type {PageStore} from '../store';
 import {ASKS_FIRST, fingerprint, groupChanges, type PendingApproval, type PendingApprovals, type PendingCall, type PreparedChange} from './approvals';
 import {effortProfile} from './effort';
@@ -877,9 +878,12 @@ export class AgentRunner {
           const input = args.properties && typeof args.properties === 'object' ? (args.properties as Record<string, unknown>) : {};
           const {values, unknown} = resolveRowValues(db.schema, input);
           try {
-            const row = await this.writableStore().createRow(db.id, {name, properties: values});
+            // As with agent keys: what isn't reviewed stays out of what the table is shared with.
+            const restrictIfPublic = !(await agentMayEditDirectly(this.store, db.pageId));
+            const row = await this.writableStore().createRow(db.id, {name, properties: values, restrictIfPublic});
+            const hidden = row.restricted ? ' Others can open this database, so only people added to the row can see it until someone changes that in Share.' : '';
             const warn = unknown.length ? ` (ignored unknown column(s): ${unknown.join(', ')})` : '';
-            return `Added row "${name ?? 'Untitled'}" [${row.id}] to "${db.name ?? 'Untitled'}".${warn}`;
+            return `Added row "${name ?? 'Untitled'}" [${row.id}] to "${db.name ?? 'Untitled'}".${hidden}${warn}`;
           } catch (e) {
             return `Could not add the row: ${e instanceof Error ? e.message : String(e)}`;
           }

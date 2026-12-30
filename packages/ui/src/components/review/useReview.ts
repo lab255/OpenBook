@@ -3,6 +3,8 @@ import type {CommentInput, StoredComment, StoredSuggestion} from '@book.dev/sdk'
 import {useData} from '@/data';
 import {isForbidden} from '@/components/settings/adminGate';
 import {aiBridge} from '@/lib/aiBridge';
+import {lastPerson} from '@/lib/person';
+import {noteReviewShown} from '@/lib/reviewAccess';
 import {pingReviewData, subscribeReviewData} from '@/lib/reviewPane';
 
 /**
@@ -60,11 +62,14 @@ export function useReview(pageId: string | null): UseReview {
       return;
     }
     setLoading(true);
+    const who = lastPerson();
     let next: (before: Loaded) => Loaded;
     try {
       const [s, c] = await Promise.all([client.listSuggestions(pageId), client.listComments(pageId)]);
       next = () => ({pageId, suggestions: s, comments: c, hidden: false});
+      noteReviewShown(client, pageId, who, true);
     } catch (error) {
+      if (isForbidden(error)) noteReviewShown(client, pageId, who, false);
       // a fresh page with no review rows just shows nothing
       next = (before) => isForbidden(error) ? {...NOTHING, pageId, hidden: true}
         : {...(before.pageId === pageId ? before : NOTHING), pageId, hidden: false};

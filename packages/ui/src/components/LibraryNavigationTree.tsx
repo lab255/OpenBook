@@ -2,13 +2,16 @@ import {templatesFocus} from '@/components/ui/dialog-focus';
 import {useEffect, useMemo, useState} from 'react';
 import type {PageMeta} from '@book.dev/sdk';
 import {Tree, TreeDataItem} from '@/components/ui/tree';
-import {Button} from '@/components/ui/button';
-import {EmptyState} from '@/components/ui/empty-state';
 import {IconButton} from '@/components/ui/icon-button';
 import {PageMenuItems} from '@/components/PageContextMenu';
 import {useHud, useNavigation, useTranslation} from '@/providers';
 import {readPageIcon, subscribePageIcon} from '@/lib/pageIcon';
-import {useLibraryClosed, useNothingToChange} from '@/lib/libraryClosed';
+import {useLibraryClosed} from '@/lib/libraryClosed';
+import {useNetworkViewOnly} from '@/lib/networkView';
+import {useLibraryRights} from '@/lib/rights';
+import {cn} from '@/lib/utils';
+import {pressSidebarRow, useForgetSidebarPress} from '@/lib/sidebarPlace';
+import {forTitle} from '@/lib/newPage';
 import {planTreeMove, type DropWhere} from '@/lib/treeMove';
 import {LayoutTemplate, MoreHorizontal, Plus, Table2} from 'lucide-react';
 import {t} from '@/i18n';
@@ -52,7 +55,9 @@ export default function LibraryNavigationTree() {
   // Sidebar navigation always drives the primary (left) pane — the split pane
   // only follows its own links or an explicit "open in split".
   const openPrimary = (id: string): void => selectPageInPane(id, 'primary');
-  const editable = !useNothingToChange() && !asVisitor;
+  useForgetSidebarPress(currentPageId);
+  const {settled, change: editable} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
   const closed = useLibraryClosed().refusal !== null;
   const {setHud} = useHud();
   const showTemplates = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -73,9 +78,17 @@ export default function LibraryNavigationTree() {
     if (plan) void movePage(draggedId, plan.parentId, plan.orderedIds);
   };
 
+  // A line under the heading says that there is more above the first row.
+  const [scrolled, setScrolled] = useState(false);
+  const onScroll = ({target}: React.UIEvent): void => {
+    if (target instanceof Element && target.matches('[data-radix-scroll-area-viewport]')) setScrolled(target.scrollTop > 0);
+  };
+  const listed = !loading && data.length > 0;
+  useEffect(() => { if (!listed) setScrolled(false); }, [listed]);
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between px-3 pb-1 pt-2">
+    <div className="flex h-full flex-col" onScrollCapture={onScroll}>
+      <div className={cn('flex items-center justify-between border-b px-3 pb-1 pt-2 transition-colors', scrolled ? 'border-border' : 'border-transparent')}>
         <span className="text-xs font-medium text-muted-foreground">{t('nav.pages')}</span>
         {editable && <div className="flex items-center gap-0.5">
           <IconButton
@@ -95,52 +108,27 @@ export default function LibraryNavigationTree() {
           </IconButton>
         </div>}
       </div>
-      {loading || ((closed || asVisitor) && data.length === 0) ? (
+      {loading || ((closed || asVisitor || !settled) && data.length === 0) ? (
         // Still listing pages (initial load, or a no-reload library switch): render
         // nothing rather than flash the empty-state starters over a library that
         // does have pages — the tree fills in the moment `listPages()` resolves. The
         // same goes for a library that isn't open: the page area says so.
         <div className="flex-1" />
       ) : data.length === 0 && !editable ? (
-        <p className="px-3 py-2 text-sm text-muted-foreground">{t('networkView.noPages')}</p>
+        <p className="px-3 py-2 text-sm text-muted-foreground">{t(viewOnly ? 'networkView.noPages' : 'rights.noPages')}</p>
       ) : data.length === 0 ? (
-        // A brand-new (or emptied-out) library: the empty tree would just be a
-        // blank gap, so lead with the same starters Home offers — a plain new
-        // page and the template gallery — right where pages will appear.
-        <EmptyState
-          variant="overlay"
-          className="px-1 py-2 items-stretch text-left"
-          data-pages-empty
-          title={<span className="block px-2">{t('nav.emptyPagesHint')}</span>}
-          action={
-            <div className="flex w-full flex-col">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={() => void createPage()}
-              >
-                <Plus className="h-4 w-4 shrink-0" />
-                {t('nav.newPage')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
-                onClick={showTemplates}
-              >
-                <LayoutTemplate className="h-4 w-4 shrink-0" />
-                {t('nav.templates')}
-              </Button>
-            </div>
-          }
-        />
+        // Home has the first steps, and the buttons above are the same ones.
+        <p className="px-3 py-2 text-sm text-muted-foreground" data-pages-empty>{t('nav.emptyPagesHint')}</p>
       ) : (
         <Tree
           data={data}
           className="w-full flex-1 border-0"
           selectedItemId={currentPageId ?? undefined}
-          onSelectChange={(item) => item && openPrimary(item.id)}
+          onSelectChange={(item) => {
+            if (!item) return;
+            pressSidebarRow('pages', item.id);
+            openPrimary(item.id);
+          }}
           renderItemContextMenu={(item) => <PageMenuItems pageId={item.id} />}
           renderRowActions={(item, {openMenu}) => (
             <>
@@ -148,7 +136,7 @@ export default function LibraryNavigationTree() {
                 size="inline"
                 aria-label={t('menu.addSubpage')}
                 title={t('menu.addSubpage')}
-                onClick={() => void createSubpage(item.id, 'page').then(openPrimary)}
+                onClick={() => void forTitle(() => createSubpage(item.id, 'page')).then(openPrimary)}
               >
                 <Plus className="h-3.5 w-3.5" />
               </IconButton>}

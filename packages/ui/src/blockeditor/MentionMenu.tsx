@@ -4,6 +4,7 @@ import {CalendarDays, FileText, User} from 'lucide-react';
 import {pageLinks, type PageLinkResult} from '@/lib/pageLinks';
 import {blockText, findBlock} from './model';
 import {observePopupPosition, selectionAnchorRect, type PopupPosition} from './popupPosition';
+import {triggerRect} from './richtext';
 import type {SlashState} from './SlashMenu';
 import type {BlockEditorController} from './useBlockEditor';
 
@@ -124,7 +125,7 @@ export const MentionMenu: React.FC<{
   useLayoutEffect(() => {
     return observePopupPosition({
       popup: () => ref.current,
-      anchor: () => selectionAnchorRect(anchorEl, true),
+      anchor: () => __OB_SAFE_EXPORT_VIEWER__ ? selectionAnchorRect(anchorEl, true) : triggerRect(anchorEl, state.anchorOffset),
       onPosition: setPos,
       options: {preferredPlacement: pos?.placement, follow: {anchorEl, onClose}},
     });

@@ -90,6 +90,13 @@ export const LINKS_PANE_ID = 'links';
  */
 export const GRAPH_PANE_ID = 'graph';
 
+const NO_DOCUMENT: ReadonlySet<string> = new Set([
+  HOME_PAGE_ID, TRASH_PAGE_ID, FLOW_PANE_ID, CONFIG_PANE_ID, CUSTOMISE_PANE_ID, REVIEW_PANE_ID, AGENT_PANE_ID, HISTORY_PANE_ID, LINKS_PANE_ID, GRAPH_PANE_ID,
+]);
+
+/** Whether this is a page of the library, and not one of the views above. */
+export const isDocumentPage = (id: string): boolean => !NO_DOCUMENT.has(id);
+
 /** Which Home widgets are shown. All on by default; configurable per device. */
 export interface HomeWidgets {
   actions: boolean;

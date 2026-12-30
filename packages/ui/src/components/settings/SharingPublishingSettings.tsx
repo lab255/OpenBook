@@ -16,9 +16,11 @@ import {SharingSection} from '@/components/settings/SharingSettings';
 import {PeopleSection} from '@/components/settings/MembersSettings';
 import {SiteVisibilityControl} from '@/components/SiteVisibilityControl';
 import {useSharingCapability} from '@/components/ShareDialog';
+import {useLibraryRights} from '@/lib/rights';
 import {AddressWaits, HereOnly, useShareLibrary} from '@/components/AddressWaits';
 import {isThisComputersLibrary, networkAudience, networkPages, opensNothing} from '@/lib/networkAudience';
 import {SETTINGS_SECTION_NETWORK} from '@/lib/settingsIndex';
+import {useKeepAwake, writeKeepAwake} from '@/lib/keepAwake';
 import {isMacPlatform} from '@/lib/shortcuts';
 
 /**
@@ -64,6 +66,8 @@ export function ForwardingSection() {
   // ShareDialog gating: `publishedHost` already implies this device is the owner,
   // but gate the exposure control explicitly on manage capability too (Quinn F6).
   const {canManage} = useSharingCapability();
+  const {keepAwake} = usePlatformCapabilities();
+  const awake = useKeepAwake();
   const {t} = useTranslation();
   const [copied, setCopied] = useState(false);
 
@@ -157,6 +161,9 @@ export function ForwardingSection() {
       {canManage && !otherLibrary && <SiteVisibilityControl />}
       {enabled && otherLibrary && (
         <p className="text-xs text-muted-foreground">{t(isMacPlatform ? 'forwarding.visitorsHere.mac' : 'forwarding.visitorsHere.computer')}</p>
+      )}
+      {enabled && keepAwake && (
+        <SettingsToggle plain label={t('forwarding.awake')} hint={t('forwarding.awakeHint')} checked={awake} onCheckedChange={writeKeepAwake} />
       )}
       {error && (
         <div className={enabled && errorClass === 'ipc' ? STATUS_INK_CLASS.warn : 'text-destructive'}>
@@ -397,6 +404,8 @@ export default function SharingPublishingSettings() {
   // The in-browser (PGlite) library: no publish affordance exists here and
   // no one else can reach the data, so the intro must not promise publishing.
   const browserLocal = usePlatformCapabilities().browserLocalLibrary === true;
+  // The rest is about this computer, whatever library is open.
+  const {change} = useLibraryRights();
   return (
     <SettingsScreen
       title={t('sharingScreen.title')}
@@ -405,8 +414,8 @@ export default function SharingPublishingSettings() {
     >
       {browserLocal && <BrowserLocalPointerSection />}
       <ForwardingSection />
-      <SharingSection />
-      <PeopleSection />
+      {change && <SharingSection />}
+      {change && <PeopleSection />}
       <LanPublishSection />
     </SettingsScreen>
   );

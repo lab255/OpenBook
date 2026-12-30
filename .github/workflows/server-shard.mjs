@@ -38,7 +38,7 @@ const normal = {
     'accessInventory.conformance', 'accessTrash.conformance', 'accessSummary'],
   agents: ['agentProof', 'portKey', 'networkView',
     'agentRowVisibility', 'suggestionTargets', 'createDatabaseWithPage',
-    'managedPages', 'ledgerStoredIds',
+    'managedPages', 'ledgerStoredIds', 'proposals', 'proposalTools',
     'agentWriteGate', 'accessAgentInventory.conformance', 'accessAgentMutations.conformance',
     'trashedAgentClosure', 'accessStreamCost.conformance', 'accessEnumeration.conformance',
     'accessMirrors.conformance', 'accessRevocation.conformance', 'formAccess.conformance',
@@ -48,7 +48,8 @@ const normal = {
     'sharing', 'enforcement', 'listedEnforcement', 'authorize', 'formAccess', 'multiUserClient',
     'forwardedAccess', 'invites', 'rosterSync', 'rosterMutationGate', 'ownerClaim',
     'identityLifecycle', 'identityInAddress', 'lanUiGuestPosture', 'olderTextAccess',
-    'publicPageAudience', 'pageAccess',
+    'publicPageAudience', 'pageAccess', 'pageAccessRules', 'pagesUnder', 'pagesUnderRandom',
+    'stillAllowed',
   ],
   // Who is asking: owners, keys, identities and requests from other origins or hosts.
   callers: [
@@ -57,7 +58,7 @@ const normal = {
     'auth', 'identity', 'revocation', 'defaultIssuer', 'instanceId', 'authors',
   ],
   // What lets somebody in: agent keys, sign-in through another service, invitations, AI.
-  credentials: ['aiGating', 'searchVisiblePages', 'remoteMcp', 'ableOidc', 'agentTokens', 'invitationNotice'],
+  credentials: ['aiGating', 'searchVisiblePages', 'remoteMcp', 'ableOidc', 'agentTokens', 'agentWebPages', 'invitationNotice'],
 };
 // Round 3, round 7 and lineage read LARGE through testUtils. Round 4 and
 // revisionBaseline never read it and are already covered by revisions.

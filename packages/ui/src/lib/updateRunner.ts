@@ -6,11 +6,9 @@
  * a background tick landing mid-manual-check (or vice versa) just joins the
  * running call instead of doubling it.
  *
- * Timestamp stamping lives here, centrally, so both callers keep the
- * `updatePreferences` semantics intact: `lastCheckAt` on EVERY attempt
- * (success or failure — the scheduler's throttle, so a failing server can't
- * cause a retry storm), `lastCheckSuccessAt` only when the check completed
- * (what the Settings section shows as "Last checked").
+ * `lastCheckSuccessAt` is stamped here when a check completed (what Settings shows as
+ * "Last checked"). `lastCheckAt`, the background timer, belongs to the scheduler: only its
+ * own checks may move it, or looking for updates would put off installing them.
  */
 
 import {t} from '../i18n';
@@ -18,7 +16,7 @@ import type {useConfirm} from '../providers/ConfirmProvider';
 import {anyPageSavePending, pageSaveStatusVersion} from './pageSaveStatus';
 import {semverMajor} from './updateCheck';
 import type {UpdateCheckResult, UpdatesPlatform} from '../providers/PlatformCapabilitiesProvider';
-import {setUpdateLastCheckAt, setUpdateLastCheckSuccessAt} from './updatePreferences';
+import {setUpdateLastCheckSuccessAt} from './updatePreferences';
 import {setLatestMajorSeen} from './updateScheduler';
 
 export function installErrorKey(error: unknown) {
@@ -31,8 +29,12 @@ export function isSettingsSaveError(error: unknown): boolean {
 }
 
 let checkInFlight: Promise<UpdateCheckResult> | null = null;
-let installInFlight: {major?: number; work: Promise<boolean>} | null = null;
+/** `version` settles once its download begins, or without one when the work ends. */
+let installInFlight: {major?: number; work: Promise<boolean>; version: Promise<string | undefined>} | null = null;
 let stagedMajor: number | undefined;
+/** The update within this major that a restart will apply. */
+let stagedVersion: string | undefined;
+let failedAt = Number.NEGATIVE_INFINITY;
 let lastCheckResult: UpdateCheckResult | null = null;
 const checkResultListeners = new Set<(result: UpdateCheckResult) => void>();
 
@@ -43,10 +45,20 @@ export function subscribeUpdateCheckResults(listener: (result: UpdateCheckResult
   return () => checkResultListeners.delete(listener);
 }
 
+/** Whether the last check failed moments ago, so it isn't worth asking again unasked. */
+export const checkFailedRecently = (): boolean => Date.now() - failedAt < 5 * 60 * 1000;
+
+/** The signed channel has `version` instead of the one that was chosen. Nothing was installed. */
+export class UpdateChanged extends Error {
+  constructor(readonly version: string) {
+    super(`the available update is ${version}`);
+  }
+}
+
 /**
  * Run (or join) the update check. Never rejects — `checkForUpdate` promises
  * not to, and a broken implementation is normalized to `{status: 'error'}`.
- * Concurrent callers share one platform call and one timestamp stamp.
+ * Concurrent callers share one platform call.
  */
 export function runUpdateCheck(updates: UpdatesPlatform): Promise<UpdateCheckResult> {
   if (checkInFlight) return checkInFlight;
@@ -59,7 +71,7 @@ export function runUpdateCheck(updates: UpdatesPlatform): Promise<UpdateCheckRes
       result = {status: 'error', error: e instanceof Error ? e.message : String(e)};
     }
     const now = Date.now();
-    setUpdateLastCheckAt(now);
+    failedAt = result.status === 'error' ? now : Number.NEGATIVE_INFINITY;
     if (result.status !== 'error') {
       setUpdateLastCheckSuccessAt(now);
       // Record (or clear) the newest major the server reported, so the
@@ -92,26 +104,66 @@ export function runUpdateCheck(updates: UpdatesPlatform): Promise<UpdateCheckRes
  * failures REJECT (per the `downloadAndInstall` contract) — every joined caller
  * sees the same rejection and owns its own surface (the scheduler stays silent,
  * Settings shows an inline error). A later call after settle starts fresh.
+ *
+ * With `expected`, exactly that version within this major is staged, or nothing: it
+ * rejects with {@link UpdateChanged} when the signed channel has another one.
  */
-export async function runDownloadAndInstall(updates: UpdatesPlatform, upgrade?: Parameters<UpdatesPlatform['downloadAndInstall']>[0]): Promise<boolean> {
+export async function runDownloadAndInstall(
+  updates: UpdatesPlatform,
+  upgrade?: Parameters<UpdatesPlatform['downloadAndInstall']>[0],
+  expected?: string,
+): Promise<boolean> {
   const major = upgrade?.major;
   // Do not let a background patch satisfy an explicit upgrade or overwrite
   // one that is waiting for restart. Only identical requests share results.
   while (installInFlight) {
-    if (installInFlight.major === major) return installInFlight.work;
-    if (major === undefined) return false;
-    await installInFlight.work.catch(() => false);
+    const running = installInFlight;
+    if (running.major !== major) {
+      if (major === undefined) return false;
+      await running.work.catch(() => false);
+    } else if (expected === undefined) {
+      try {
+        return await running.work;
+      } catch (error) {
+        // It was for one version only. This one takes what there is.
+        if (!(error instanceof UpdateChanged)) throw error;
+      }
+    } else {
+      const version = await running.version;
+      if (version === expected) return running.work;
+      if (version !== undefined && installInFlight === running) throw new UpdateChanged(version);
+      await running.work.catch(() => false);
+    }
   }
   if (stagedMajor !== undefined) return stagedMajor === major;
-  const work = updates.downloadAndInstall(upgrade);
-  installInFlight = {major, work};
-  try {
-    const staged = await work;
-    if (staged) stagedMajor = major;
+  if (expected !== undefined && expected === stagedVersion) return true;
+
+  let tell!: (version?: string) => void;
+  const version = new Promise<string | undefined>((resolve) => { tell = resolve; });
+  const stage = async (): Promise<boolean> => {
+    if (upgrade) {
+      const staged = await updates.downloadAndInstall(upgrade);
+      if (staged) stagedMajor = major;
+      return staged;
+    }
+    let offered: string | undefined;
+    const staged = await updates.downloadAndInstall(undefined, (found) => {
+      offered = found;
+      const wanted = found !== stagedVersion && (expected === undefined || found === expected);
+      if (wanted) tell(found);
+      return wanted;
+    });
+    if (staged) stagedVersion = offered;
+    else if (offered !== undefined && offered === stagedVersion && expected === undefined) return true;
+    else if (offered !== undefined && expected !== undefined && offered !== expected) throw new UpdateChanged(offered);
     return staged;
-  } finally {
+  };
+  const work = stage().finally(() => {
     installInFlight = null;
-  }
+    tell();
+  });
+  installInFlight = {major, work, version};
+  return work;
 }
 
 // An installer can quit the app itself (Windows). Check after the potentially
@@ -207,6 +259,8 @@ export function resetUpdateRunnerForTests(): void {
   upgradeActive = false;
   checkInFlight = null;
   stagedMajor = undefined;
+  stagedVersion = undefined;
+  failedAt = Number.NEGATIVE_INFINITY;
   installInFlight = null;
   lastCheckResult = null;
   checkResultListeners.clear();

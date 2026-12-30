@@ -45,6 +45,7 @@ import {
   validatePageProperties,
   getPagePropertiesTool,
   projectAppendBlocks,
+  type ProposalInput,
   moveBlock,
   richTextRuns,
   resolveDatabaseToolRowValues,
@@ -713,6 +714,10 @@ const MCP_SUGGESTION_KIND: Record<McpWriteKind, SuggestionKind> = {
  */
 const MCP_AUTHOR_NAME = 'MCP client';
 
+/** Marks a tool that only reads. An app may then use it without asking first, so a
+ *  tool that writes anything, a suggestion included, must not carry it. */
+const READS = {readOnlyHint: true} as const;
+
 /**
  * The read accessor the per-write agent-edits resolution needs beyond the base
  * {@link DataClient}. An MCP server always runs against an `HttpDataClient`, which
@@ -748,14 +753,32 @@ export interface OpenBookMcpOptions {
    * requests anything, so a client that can't keep the result can't make this process ask for it.
    */
   refuseWebPage?: (target: {parentId?: string; databasePageId?: string}) => Promise<string | null>;
-  /** Told each address `save_web_page` is about to request. Default: this process's log. */
-  logWebAddress?: (address: string) => void;
+  /**
+   * Told each address `save_web_page` is about to request, and whether another one redirected
+   * there. It may answer with why not. Nothing is requested when it fails. The pictures of a
+   * page are not told. Default: this process's log.
+   */
+  logWebAddress?: (address: string, redirected: boolean) => Promise<string | null>;
+  /**
+   * Why a save that is running may not go on, or null. Asked before each request, those for
+   * pictures included, and before each change to the library.
+   */
+  webPageStopped?: () => Promise<string | null>;
   /** Name lookup and connection for `save_web_page`, replaced in tests. */
   webNetwork?: WebFetchNetwork;
+  /**
+   * New pages, rows and databases wait for a person as well, wherever they would go. For an
+   * app that may only suggest. Off for agent tokens, which make them right away.
+   */
+  proposeNew?: boolean;
 }
 
 export function createOpenBookMcpServer(library: PolicyClient, options: OpenBookMcpOptions = {}): McpServer {
-  const {version = '0.1.0', refuseWebPage, webNetwork, logWebAddress = (address) => console.error(`openbook-mcp: requesting ${address}`)} = options;
+  const {version = '0.1.0', proposeNew = false, refuseWebPage, webNetwork, webPageStopped = async () => null} = options;
+  const logWebAddress = options.logWebAddress ?? (async (address) => {
+    console.error(`openbook-mcp: requesting ${address}`);
+    return null;
+  });
   const server = new McpServer({name: 'openbook', version});
 
   // Every answer made from a page saved from the web says that its words are the site's.
@@ -838,6 +861,14 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   const suggested = (summary: string, s: StoredSuggestion) =>
     text(`Suggested for review (not applied): ${summary}. It is queued in the review pane (suggestion ${s.id}); a human must accept it before it changes the library.`);
 
+  const NEEDS_PARENT = 'Nothing was created. Someone has to accept a new page here, on the page it goes under: pass parentId with the id of that page.';
+
+  /** Send something new to wait at a page, and say that it isn't there yet. */
+  const propose = async (pageId: string, input: ProposalInput) => {
+    const {id} = await client.createProposal(pageId, input);
+    return text(`Nothing has been created yet. The new ${input.kind}${input.name ? ` "${input.name}"` : ''} waits on page ${pageId} (proposal ${id}) until a person accepts it there. It has no id before that, so don't refer to it and don't send it again.`);
+  };
+
   /**
    * Form edits are block-props edits on the form block. Keeping this seam shared
    * makes both form write tools follow the same fail-safe policy, suggestion
@@ -882,6 +913,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_pages',
     {
+      annotations: READS,
       title: 'List pages',
       description: 'List library pages (id and title), most recently updated first, with the page each one is under. "database" marks a page that hosts one: pass its id as databasePageId.',
       inputSchema: {},
@@ -902,6 +934,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'read_page',
     {
+      annotations: READS,
       title: 'Read a page',
       description: `Read the text of one page by id. A long page comes in parts of up to ${READ_PAGE_CHARS} characters; when there is more, the last line says how much, and which offset and revision to continue with.`,
       inputSchema: {
@@ -933,9 +966,10 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'search_notes',
     {
+      annotations: READS,
       title: 'Search notes',
       description:
-        'Search every note/page in the library; returns ranked matches with snippets. Works without an AI model (keyword ranking) and upgrades to semantic ranking when the server has one.',
+        'Search every note/page in the library; returns ranked matches with snippets. Works without an AI model (keyword ranking) and upgrades to semantic ranking when the server has one. What it returns goes to the AI provider of the connected app.',
       inputSchema: {
         query: z.string().describe('What to look for.'),
         limit: z.number().int().min(1).max(25).optional().describe('Max results (default 8).'),
@@ -948,21 +982,34 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
     },
   );
 
+  const parentPage = z.string().min(1).optional().describe(proposeNew
+    ? 'The id of the page it goes under. A person accepts it there.'
+    : 'The id of the page to put it under. Leave it out for a page at the top level.');
+  /** What the creating tools say about when it happens. */
+  const whenMade = (now: string) => proposeNew ? 'Nothing is created until a person accepts it.' : now;
+
   server.registerTool(
     'create_page',
     {
       title: 'Create a page',
-      description: 'Create a new page with a title and optional text content (one paragraph per line). Creating a page is non-destructive, so it is applied immediately (edits to EXISTING content are proposed as reviewable suggestions instead).',
+      description: `Create a new page with a title and optional text content (one paragraph per line). ${whenMade('Creating a page is non-destructive, so it is applied immediately (edits to EXISTING content are proposed as reviewable suggestions instead).')}`,
       inputSchema: {
         title: z.string().describe('The page title — a display label; it need not be unique (pages are identified by id).'),
         content: z.string().optional().describe('Plain-text body; each line becomes a paragraph.'),
+        parentId: parentPage,
       },
     },
-    async ({title, content}) => {
+    async ({title, content = '', parentId}) => {
       const name = title.trim();
       if (!name) return failure('A title is required.');
       try {
-        const page = await client.savePage({name, data: textSnapshot(content ?? '', 'mcp')});
+        if (proposeNew) {
+          if (!parentId) return failure(NEEDS_PARENT);
+          const lines = content.split('\n').map((line) => line.trim()).filter(Boolean);
+          return await propose(parentId, {kind: 'page', name, blocks: lines.map((line) => ({type: 'paragraph', text: line, plain: true}))});
+        }
+        if (parentId && !(await client.getPage(parentId))) return failure('Page not found.');
+        const page = await client.savePage({name, data: textSnapshot(content, 'mcp'), ...(parentId ? {parentId} : {})});
         return text(`Created page "${name}" with id ${page.id}.`);
       } catch (err) {
         return failure(`Could not create the page: ${err instanceof Error ? err.message : String(err)}`);
@@ -1018,6 +1065,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   });
 
   server.registerTool('get_page_properties', {
+    annotations: READS,
     title: 'Get page properties', description: 'Return a page’s stored metadata properties.',
     inputSchema: {pageId: z.string().min(1)},
   }, async ({pageId}) => {
@@ -1120,19 +1168,22 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
     {
       title: 'Create an artifact page',
       description:
-        'Create an interactive page from blocks: named inputs (number stepper, slider, radio, checklist, toggle, text field) publish values onto a shared scope, and live blocks compute over it (kitchart, statuslight, formula — JavaScript expressions over the input names). Use this to BUILD calculators, dashboards, and pickers instead of writing HTML. Blocks NEST via `children`, so the page can be laid out in columns/tabs/groups and hold tables (table → row → cell). Creating a page is non-destructive, so it is applied immediately.',
+        `Create an interactive page from blocks: named inputs (number stepper, slider, radio, checklist, toggle, text field) publish values onto a shared scope, and live blocks compute over it (kitchart, statuslight, formula — JavaScript expressions over the input names). Use this to BUILD calculators, dashboards, and pickers instead of writing HTML. Blocks NEST via \`children\`, so the page can be laid out in columns/tabs/groups and hold tables (table → row → cell). ${whenMade('Creating a page is non-destructive, so it is applied immediately.')}`,
       inputSchema: {
         title: z.string().describe('The page title — a display label; it need not be unique (pages are identified by id).'),
         blocks: z.array(artifactBlock).min(1).describe('The page content, top to bottom. Containers carry their contents in `children`.'),
+        parentId: parentPage,
       },
     },
-    async ({title, blocks}) => {
+    async ({title, blocks, parentId}) => {
       const name = title.trim();
       if (!name) return failure('A title is required.');
       const invalid = await newPageBlocksError(blocks);
       if (invalid) return failure(invalid);
       try {
-        const page = await client.savePage({name, data: blocksSnapshot(blocks)});
+        if (proposeNew) return parentId ? await propose(parentId, {kind: 'page', name, blocks}) : failure(NEEDS_PARENT);
+        if (parentId && !(await client.getPage(parentId))) return failure('Page not found.');
+        const page = await client.savePage({name, data: blocksSnapshot(blocks), ...(parentId ? {parentId} : {})});
         return text(`Created artifact page "${name}" with id ${page.id} (${blocks.length} blocks).`);
       } catch (err) {
         return failure(`Could not create the page: ${err instanceof Error ? err.message : String(err)}`);
@@ -1147,7 +1198,8 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
     return `${summary} waits for review (suggestion ${suggestion.id}): a human must accept it.`;
   };
 
-  server.registerTool(
+  // Not for an app that may only suggest: this process would ask for any address it names.
+  if (!proposeNew) server.registerTool(
     'save_web_page',
     {
       title: 'Save a web page',
@@ -1166,7 +1218,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
       try {
         const refusal = await refuseWebPage?.(input);
         if (refusal) return failure(refusal);
-        return text(WEB_SOURCE_NOTE + await saveWebPage(input, {client, writePolicy: resolveWritePolicy, propose: proposeArticle, createRow: createAgentRow, logAddress: logWebAddress, network: webNetwork}));
+        return text(WEB_SOURCE_NOTE + await saveWebPage(input, {client, writePolicy: resolveWritePolicy, propose: proposeArticle, createRow: createAgentRow, logAddress: logWebAddress, stopped: webPageStopped, network: webNetwork}));
       } catch (err) {
         if (err instanceof SaveWebPageError || err instanceof WebFetchError || err instanceof ArticleError) return failure(err.message);
         return failure(`Could not save the web page: ${err instanceof Error ? err.message : String(err)}`);
@@ -1193,7 +1245,8 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
       try {
         const result = await uploadAgentAsset({pageId, mime, base64}, {
           pageExists: async (id) => Boolean(await client.getPage(id)),
-          canWrite: (id) => resolveWritePolicy(id),
+          // What a proposal shows waits with it, also on a page where agents edit directly.
+          canWrite: async (id) => proposeNew ? 'suggest' : resolveWritePolicy(id),
           put: async (bytes, safeMime, id, hold) => client.putAsset(bytes, safeMime, id, {hold}),
         });
         return text(JSON.stringify(result));
@@ -1244,6 +1297,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_database_rows',
     {
+      annotations: READS,
       title: 'List database rows',
       description: 'List the rows of the database hosted on a page (each row’s id, title, and properties).',
       inputSchema: {pageId: z.string().describe('The id of the page that hosts the database.')},
@@ -1262,7 +1316,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
     'create_database_row',
     {
       title: 'Create a database row',
-      description: 'Add a row to the database hosted on a page, optionally with a title, property values, and the content of the row\'s own page as typed `blocks` (the same shape as append_blocks). A row is a page: use its id with append_blocks, read_page and the other page tools. Adding a row is applied immediately, blocks included (creation is non-destructive). In a public database, where changes are reviewed, only the owner sees it until a human accepts showing it. Later edits to the row follow the agent-edits policy.',
+      description: `Add a row to the database hosted on a page, optionally with a title, property values, and the content of the row's own page as typed \`blocks\` (the same shape as append_blocks). A row is a page: use its id with append_blocks, read_page and the other page tools. ${whenMade('Adding a row is applied immediately, blocks included (creation is non-destructive). In a public database, where changes are reviewed, only the owner sees it until a human accepts showing it. Later edits to the row follow the agent-edits policy.')}`,
       inputSchema: {
         pageId: z.string().describe('The id of the page that hosts the database.'),
         name: z.string().optional().describe('The row title.'),
@@ -1276,6 +1330,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
       const database = await client.getPageDatabase(pageId);
       if (!database) return failure('That page hosts no database.');
       try {
+        if (proposeNew) return await propose(pageId, {kind: 'row', name: name ?? null, properties, blocks});
         const {row, note} = await createAgentRow(database, {name: name ?? null, properties, data: blocksSnapshot(blocks)});
         return text(`Created row "${row.name ?? 'Untitled'}" with id ${row.id} in database "${database.name ?? 'Untitled'}"${blocks.length ? ` (${blocks.length} blocks)` : ''}.${note}`);
       } catch (err) {
@@ -1289,6 +1344,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'inspect_page_structure',
     {
+      annotations: READS,
       title: 'Inspect page structure',
       description: 'Show a page\'s BLOCK TREE: block ids, types, and the start of each block\'s text and props (a cut value ends in …; read_page has the whole text). Use before editing blocks or kit values.',
       inputSchema: {pageId: z.string().describe('The page id.')},
@@ -1304,6 +1360,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_block_types',
     {
+      annotations: READS,
       title: 'List block types',
       description:
         'List every block type append_blocks / create_artifact_page / update_block_props accept — core blocks, the interactive kit, and installed plugin blocks — with each type\'s nature (container/text/void), where child-only types must sit, declared props, and whether it publishes a reactive kit value.',
@@ -1325,6 +1382,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_kit_values',
     {
+      annotations: READS,
       title: 'Get kit values',
       description: 'Read the named reactive input values (the inputScope) a page\'s artifact-kit blocks publish.',
       inputSchema: {pageId: z.string().describe('The page id.')},
@@ -1342,6 +1400,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_db_views',
     {
+      annotations: READS,
       title: 'List database views',
       description: 'List the views of the database hosted on a page (id, name, type, group-by property).',
       inputSchema: {pageId: z.string().describe('The page hosting the database.')},
@@ -1362,6 +1421,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_db_row',
     {
+      annotations: READS,
       title: 'Get a database row',
       description: 'Read one database row by id: its title, manual property values, and exported reactive cell values.',
       inputSchema: {
@@ -1386,6 +1446,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_forms',
     {
+      annotations: READS,
       title: 'List forms',
       description:
         'Scan every page this caller can read and list its form blocks: page/form ids, page title, optional label/database binding, enabled state, and field count. Form submission keys are never returned.',
@@ -1432,6 +1493,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'get_form_schema',
     {
+      annotations: READS,
       title: 'Get a form schema',
       description:
         'Read one form\'s ordered field schema and its enabled/database binding. The submissionKey write capability is recursively redacted and is never returned.',
@@ -1544,6 +1606,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'list_form_submissions',
     {
+      annotations: READS,
       title: 'List form submissions',
       description:
         'List rows from the form\'s bound database that carry this form\'s sys_form_submission marker. The host page is read first, so the caller\'s ordinary page-read scope governs access. Pagination uses the last returned row id as the next cursor.',
@@ -2062,6 +2125,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   };
 
   server.registerTool('describe_database', {
+    annotations: READS,
     title: 'Describe a database',
     description: 'Return database identity, property schema, first 40 row identities, and total row count.',
     inputSchema: {pageId: z.string().describe('The page hosting the database.')},
@@ -2084,7 +2148,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
       if (!title) throw new DatabaseToolError('invalid_input', 'A title is required.');
       if (parentId && !(await client.getPage(parentId))) return failure('Page not found.');
       // Decide before anything is created, so a proposal never leaves a page behind.
-      const library = await libraryWritePolicy();
+      const library = proposeNew ? null : await libraryWritePolicy();
       const mode = library && parentId ? await resolveWritePolicy(parentId) : library;
       const schema = {properties: (properties ?? []).map((p) => buildDatabaseToolProperty(p)),
         views: [{id: `v_${crypto.randomUUID().slice(0, 8)}`, name: 'Table', type: 'table' as const, filters: [], sorts: []}]};
@@ -2093,6 +2157,8 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
           return failure('Nothing was created. A new database needs a human to accept it here, and a proposal is reviewed on a page: pass parentId with the page the database belongs in.');
         }
         const summary = `Create database "${title}"`;
+        // The library keeps this as a proposal too. Sent as a suggestion, it also works with
+        // libraries from before there were proposals.
         const suggestion = await recordSuggestion({kind: 'create_database', pageId: parentId, summary, target: {},
           after: [title, schema.properties.map(({name, type}) => `${name} (${type})`).join(', ')].filter(Boolean).join(': '), payload: {parentId, title, schema}});
         return suggested(`${summary} inside page ${parentId}`, suggestion);
@@ -2392,6 +2458,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
   server.registerTool(
     'inspect_table',
     {
+      annotations: READS,
       title: 'Inspect a table',
       description:
         'Show a block table in RENDER order: its size, whether it has a header row, its column ids, and every row/cell id with the start of its text (a cut value ends in …; read_page has the whole text). Call this BEFORE any table_* tool — the row, column and cell ids it prints are what those tools address, and the indices it prints are the RENDER-order coordinates they take (a stored table\'s array order is NOT its render order once it has been reordered). ' +

@@ -20,6 +20,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  localPrincipal,
   FORWARDED_HEADER,
   LOCAL_OWNER_HEADER,
   mintIdentityKeypair,
@@ -311,7 +312,9 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
       expect((await store.listPages()).length).toBe(before);
       expect(await store.listTrash()).toEqual([]);
     }
-    expect(await store.listSuggestions(host.id)).toHaveLength(2);
+    expect(await store.listSuggestions(host.id)).toEqual([]);
+    const {proposals} = await store.proposals.list(host.id, localPrincipal());
+    expect(proposals.map(({kind, shown, sender}) => [kind, shown?.name, sender.app])).toEqual([['database', 'Inside', true], ['database', 'Inside', true]]);
   });
 
   // Small, as most pictures are: the client sends requests up to 60 KB in another way.
@@ -371,8 +374,9 @@ describe('mcpHttp scope is enforced by the PAT loop-back', () => {
     await store.updateInstanceConfig({defaultVisibility: 'restricted'});
     const viewer = await rpc(a, await mintPat('write', `${ISS}#viewer`), call);
     expect(toolText(viewer.json)).toMatch(/may not add anything there/);
+    await store.setSetting(AGENT_API_SETTING_KEY, {enabled: true, remote: true});
     const remote = await rpc(a, await mintPat('write', OWNER, true), call);
-    expect(toolText(remote.json)).toMatch(/off for agents that reach this library over the internet/);
+    expect(toolText(remote.json)).toMatch(/Saving web pages is off for this app/);
     expect(await asked()).toEqual([]);
     // An address that was tried is in the edit log, though nothing came of it.
     const own = await rpc(a, await mintPat('write'), call);

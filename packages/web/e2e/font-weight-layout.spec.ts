@@ -149,17 +149,23 @@ test('switching database views shifts the tab strip and sibling tabs by 0px', {t
   await newDatabase(page);
   const tabs = page.locator('[data-view-tab]');
   await expect(tabs).toHaveCount(3);
-  const strip = tabs.first().locator('..');
+  // The tabs' own wrapper takes no box while the toolbar has room (`display: contents`), so
+  // the strip is the element around it, which also holds "Add view".
+  const strip = tabs.first().locator('xpath=../..');
+  const addView = strip.getByRole('button', {name: 'Add view', exact: true});
+  const toolbar = page.locator('[data-database-toolbar]');
+  const measure = async () => ({strip: await requiredBox(strip), tabs: await boxes(tabs), addView: await requiredBox(addView), toolbar: await requiredBox(toolbar)});
   const table = page.getByRole('button', {name: 'Table', exact: true});
   const board = page.getByRole('button', {name: 'Board', exact: true});
   await expect(table).toHaveClass(/\bbg-accent\b/);
 
-  const before = {strip: await requiredBox(strip), tabs: await boxes(tabs)};
+  const before = await measure();
+  expect(before.tabs).toHaveLength(3);
   await board.click();
   await expect(board).toHaveClass(/\bbg-accent\b/);
   await expect(table).not.toHaveClass(/\bbg-accent\b/);
 
-  expect({strip: await requiredBox(strip), tabs: await boxes(tabs)}).toEqual(before);
+  expect(await measure()).toEqual(before);
 });
 
 test('toggling AND/OR shifts the sibling segment by 0px', {tag: ['@database', '@manager-verified']}, async ({page}) => {

@@ -1,0 +1,110 @@
+import {useCallback, useMemo} from 'react';
+import {useData} from '@/data';
+import {isInstanceOwner} from '@/components/settings/adminGate';
+import type {SettingsTab} from '@/lib/hud';
+import {isDocumentPage} from '@/lib/homePage';
+import {useLibraryClosed} from '@/lib/libraryClosed';
+import {isOwnLibrary} from '@/lib/networkAudience';
+import {useNetworkViewOnly} from '@/lib/networkView';
+import {useReviewShown} from '@/lib/reviewAccess';
+import {useInstanceAnswer, usePageAccess, useWriteAccess} from '@/lib/useCanWrite';
+import {usePlatformCapabilities} from '@/providers/PlatformCapabilitiesProvider';
+
+/**
+ * What a control needs from whoever is here. Everything that offers a control asks here: menus,
+ * the header, the sidebar, the command palette, the shortcuts and Settings.
+ *
+ * What somebody can never do in a library isn't offered. The server refuses it by itself; this
+ * only keeps it off the screen.
+ */
+export type Need =
+  /** Whoever sees it can do it. */
+  | 'read'
+  /** The library itself answers: not on the local network, and not when it refuses a sign-in. */
+  | 'open'
+  /** Changing this page, its settings and its place, and putting it in the trash. */
+  | 'edit'
+  /** Adding pages, and what belongs to the whole library: its trash, settings and backups. */
+  | 'change'
+  /** Being one of the library's people. */
+  | 'member'
+  /** Having something in the trash: whoever is signed in can have put a page there. */
+  | 'person'
+  /** Reading the page's comments and suggestions. */
+  | 'review';
+
+export interface LibraryRights {
+  /** Whether the library has said who is here. Until then only what everybody can do is offered. */
+  settled: boolean;
+  open: boolean;
+  change: boolean;
+  member: boolean;
+  person: boolean;
+  /** Whether this is the library's owner. Null until that is known, or when it can't be told. */
+  owner: boolean | null;
+}
+
+export function useLibraryRights(): LibraryRights {
+  const own = isOwnLibrary(useData(), !!usePlatformCapabilities().serverControls);
+  const access = useWriteAccess();
+  const {info} = useInstanceAnswer(false);
+  const viewOnly = useNetworkViewOnly();
+  const {refusal} = useLibraryClosed();
+  const open = !viewOnly && refusal === null;
+  const change = open && access === 'yes';
+  const member = open && (change || info?.youRole === 'viewer');
+  const person = open && (change || info?.you?.verifiedVia === 'jws');
+  const owner = own ? true : info && isInstanceOwner(info);
+  const settled = !open || access !== 'waiting';
+  return useMemo(() => ({settled, open, change, member, person, owner}), [settled, open, change, member, person, owner]);
+}
+
+export interface Rights {
+  /** Whether everything about this page and the library is known. */
+  settled: boolean;
+  can: (need: Need) => boolean;
+}
+
+/** What whoever is here may do with this page and around it. */
+export function useRights(pageId: string | null | undefined): Rights {
+  const library = useLibraryRights();
+  const id = pageId && isDocumentPage(pageId) ? pageId : null;
+  const {access} = usePageAccess(id);
+  const edit = library.open && id !== null && access === 'yes';
+  const shown = useReviewShown(id);
+  const review = library.open && (shown ?? (edit || library.member));
+  const settled = library.settled && (id === null || !library.open || access !== 'waiting');
+  const can = useCallback((need: Need) => need === 'read' || (need === 'edit' ? edit : need === 'review' ? review : library[need]), [library, edit, review]);
+  return useMemo(() => ({settled, can}), [settled, can]);
+}
+
+/** What each settings screen is about. */
+const TABS: Record<SettingsTab, 'anybody' | 'person' | 'signed in' | 'library' | 'computer' | 'updates'> = {
+  general: 'anybody', appearance: 'anybody', customisation: 'anybody', libraries: 'anybody', diagnostics: 'anybody',
+  // Nobody signs in to a library on the local network.
+  profile: 'person', signin: 'person',
+  // Whoever can't change the library sets only which AI features show on this device. The
+  // assistant answers nobody without a sign-in.
+  ai: 'signed in',
+  // Extensions run only for those who can change the library.
+  extensions: 'library', access: 'library', admin: 'library', agents: 'library',
+  // In the desktop app this is also about the computer's own web address and network.
+  sharing: 'computer',
+  // Only an app that updates itself.
+  updates: 'updates',
+};
+
+/** Whether a settings screen can do anything for whoever is here. */
+export function useSettingsTabWorks(): (tab: SettingsTab) => boolean {
+  const {change, person} = useLibraryRights();
+  const viewOnly = useNetworkViewOnly();
+  const {serverControls, updates} = usePlatformCapabilities();
+  const inApp = !!serverControls;
+  const canUpdate = !!updates;
+  return useCallback((tab) => {
+    const about = TABS[tab];
+    if (about === 'updates') return canUpdate;
+    return about === 'anybody' || (about === 'library' ? change : about === 'signed in' ? person : about === 'person' ? inApp || !viewOnly : inApp || change);
+  }, [change, person, viewOnly, inApp, canUpdate]);
+}
+

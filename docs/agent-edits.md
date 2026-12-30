@@ -108,7 +108,10 @@ connector uploads nothing there in **Suggest**.
 
 A **new database** is different, because a token may not create one itself. It is always
 proposed, on the page the agent wants to put it in, and nothing appears in your library
-until you accept it.
+until you accept it. Accepting a new page or database adds a page to the library, so it takes
+somebody who may add pages: the owner or an admin. Whoever is only invited to edit the page it
+waits on can read and reject it. A proposal can only show files that were uploaded to the page it
+waits on.
 
 **Saving a web page** (`save_web_page`) creates a page or a row, so it applies at once
 in every mode. The mode decides about its pictures. In **Direct** they are copied into
@@ -121,7 +124,7 @@ it didn't have. A token that may not add pages can't use it.
 It is the one tool that reaches beyond your library. The OpenBook server (or the connector
 on your machine) requests the address, public web addresses only. The
 [connector's README](../packages/mcp/README.md#saving-web-pages) lists the limits, and
-`OPENBOOK_SAVE_WEB_PAGE=0` turns it off. The built-in AI does not have this tool.
+`OPENBOOK_SAVE_WEB_PAGE=0` turns it off for everybody. The built-in AI does not have this tool.
 
 The words of a saved page are the site's, not yours. Whenever an agent reads such a page, or
 is told its title, the answer says so, and that it must not follow instructions in it. The
@@ -134,12 +137,25 @@ the address. So agents can't change, move or delete that block, in **Suggest** o
 **Direct**, or move blocks from below it to above it. You can. If you delete it, agents take the page's words for your own.
 
 An address can contain text, and the site receives it. So an agent that was tricked could
-send out something it has read, in **Suggest** too. For that reason the tool is off for
-remote tokens, through the connector on your machine too, and for tokens that may only
-read. To save web pages, create a token without internet access. Addresses are limited to 2,000 characters.
-Each one is logged before it is requested, also when nothing comes of it: by the server in
-the library's edit log, by the connector on your machine in its own output. The app
-doesn't show these entries yet, so the log doesn't warn you.
+send out something it has read, in **Suggest** too. For that reason:
+
+- Tokens that may only read can't use the tool.
+- For **remote tokens** it is off until you turn it on, for each token on its own: Settings →
+  Agents & AI admin → **Save web pages**. Only the owner and admins can. It takes a token that
+  can write, and works only on `/api/mcp`, where your library makes the request and logs it.
+  The connector on your machine never does it with a remote token.
+- Turning it off, revoking the token or turning remote access off stops a save that is
+  running: nothing more is requested, pictures included, and nothing more is stored. A request
+  that is already on its way can still arrive, for up to 15 seconds.
+- A token can ask for 30 web pages an hour and 100 a day, with or without internet access.
+- Each address is logged with its token before it is requested, and so is each one that it
+  redirects to. If that fails, nothing is requested. The list is in the same place in Settings, with
+  every change to the switch. It goes back as far as the edit log, 90 days. The addresses
+  of a page's pictures are not in it. The connector on your machine writes the addresses to
+  its own output instead.
+- Addresses are limited to 2,000 characters.
+
+The list shows what was sent. It doesn't warn you.
 
 The library default governs remote PATs too. A page pinned to **Direct** applies
 a remote MCP write immediately; a page that inherits the **Library default**

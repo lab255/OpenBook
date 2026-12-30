@@ -36,10 +36,12 @@ const MAX_SAVES = 4;
 let running = 0;
 
 /** Set `OPENBOOK_SAVE_WEB_PAGE` to `0`, `false`, `off` or `no`, and this process never requests a web address for an agent. */
-const isTurnedOff = (): boolean => /^\s*(0|false|off|no)\s*$/i.test(process.env.OPENBOOK_SAVE_WEB_PAGE ?? '');
+export const isSavingWebPagesOff = (): boolean => /^\s*(0|false|off|no)\s*$/i.test(process.env.OPENBOOK_SAVE_WEB_PAGE ?? '');
 
 /** A refusal or failure, worded for the person who asked. */
 export class SaveWebPageError extends Error {}
+/** The one who runs this library took the permission back in the meantime. */
+class StoppedError extends SaveWebPageError {}
 
 export interface SaveWebPageInput {
   url: string;
@@ -55,8 +57,14 @@ export interface SaveWebPageContext {
   propose: (page: {id: string; name: string | null}, blocks: ArticleBlock[]) => Promise<string>;
   /** Add a row the way agents add rows. Resolves with anything there is to say about it. */
   createRow: (database: StoredDatabase, input: RowInput) => Promise<{row: StoredPage; note: string}>;
-  /** Told each address before it is requested, so that whoever runs this can see what was sent out. */
-  logAddress: (address: string) => void;
+  /**
+   * Told the address before it is requested, and each one that it redirects to, so that whoever
+   * runs this can see what was sent out. Resolves to why it may not be requested, if so. When
+   * this fails, nothing is requested either.
+   */
+  logAddress: (address: string, redirected: boolean) => Promise<string | null>;
+  /** Why this save may not go on, asked again before each request and before each change to the library. */
+  stopped: () => Promise<string | null>;
   /** For tests only. The checks on addresses stay in place. */
   network?: WebFetchNetwork;
 }
@@ -235,7 +243,7 @@ const pictureBlocks = (data: PageSnapshot): ProjectedBlock[] =>
   blocksOf(data).filter((block) => block.type === 'image' && typeof block.props?.src === 'string');
 
 /** Store copies of the pictures and point the page at them. Returns how many blocks have one, and how many are of a kind that can't be stored. */
-async function keepPictures(client: DataClient, fetchWeb: WebFetch, pageId: string, data: PageSnapshot): Promise<{kept: number; otherKind: number}> {
+async function keepPictures(client: DataClient, fetchWeb: WebFetch, goOn: () => Promise<void>, pageId: string, data: PageSnapshot): Promise<{kept: number; otherKind: number}> {
   const addresses = [...new Set(pictureBlocks(data).map((block) => String(block.props!.src)))].slice(0, MAX_PICTURES);
   const signal = AbortSignal.timeout(PICTURES_MS);
   const stored = new Map<string, {assetId: string; width?: string}>();
@@ -246,7 +254,7 @@ async function keepPictures(client: DataClient, fetchWeb: WebFetch, pageId: stri
       try {
         const {bytes} = await fetchWeb(address, {
           accept: [...ASSET_IMAGE_MIMES].join(', '), types: ['image/', 'application/octet-stream', 'binary/octet-stream'],
-          maxBytes: Math.min(DEFAULT_MAX_ASSET_BYTES, left), timeoutMs: PAGE_MS, signal,
+          maxBytes: Math.min(DEFAULT_MAX_ASSET_BYTES, left), timeoutMs: PAGE_MS, signal, before: goOn, goOn,
         });
         const mime = pictureType(bytes);
         if (!mime) {
@@ -254,8 +262,10 @@ async function keepPictures(client: DataClient, fetchWeb: WebFetch, pageId: stri
           continue;
         }
         left -= bytes.length;
+        await goOn();
         stored.set(address, {assetId: (await client.putAsset(bytes, mime, pageId)).id, width: pictureWidth(pixelWidth(bytes))});
-      } catch {
+      } catch (error) {
+        if (error instanceof StoppedError) throw error;
         // This one stays a link to the original, and the answer says so.
       }
     }
@@ -264,6 +274,7 @@ async function keepPictures(client: DataClient, fetchWeb: WebFetch, pageId: stri
   const otherKind = pictureBlocks(data).filter((block) => other.has(String(block.props!.src))).length;
   if (stored.size === 0) return {kept: 0, otherKind};
   let kept = 0;
+  await goOn();
   await modifyPage(client, pageId, (latest) => {
     let next = latest.data;
     kept = 0;
@@ -290,9 +301,14 @@ const notSaved = (page: Found): string => (page.as === 'article'
 const lossesOf = (notes: readonly string[]): string[] => (notes.length ? ['Not kept as it was:', ...notes.map((note) => `- ${note}`)] : ['Everything found in the article was kept.']);
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+const goOnUnless = (stopped: SaveWebPageContext['stopped']) => async (): Promise<void> => {
+  const why = await stopped();
+  if (why) throw new StoppedError(why);
+};
+
 /** Save a web page and say what became of it. Throws only errors made to be read. */
 export async function saveWebPage(input: SaveWebPageInput, context: SaveWebPageContext): Promise<string> {
-  if (isTurnedOff()) throw new SaveWebPageError('Saving web pages is turned off here (OPENBOOK_SAVE_WEB_PAGE).');
+  if (isSavingWebPagesOff()) throw new SaveWebPageError('Saving web pages is turned off here (OPENBOOK_SAVE_WEB_PAGE).');
   const {client} = context;
   const wanted = cleanAddress(parseAskedAddress(input.url).href);
   if (input.parentId && input.databasePageId) throw new SaveWebPageError('Pass parentId or databasePageId, not both.');
@@ -308,8 +324,14 @@ export async function saveWebPage(input: SaveWebPageInput, context: SaveWebPageC
   running += 1;
   try {
     const fetchWeb = createWebFetch(context.network);
-    context.logAddress(wanted);
-    const page = await fetchWeb(wanted, {accept: 'text/html, application/xhtml+xml', types: ['text/html', 'application/xhtml+xml'], maxBytes: MAX_PAGE_BYTES, timeoutMs: PAGE_MS});
+    const goOn = goOnUnless(context.stopped);
+    const before = async (address: string, redirected: boolean): Promise<void> => {
+      await goOn();
+      const refusal = await context.logAddress(address, redirected)
+        .catch(() => `The address ${redirected ? 'that this one redirects to ' : ''}could not be written to the log, so it was not requested.`);
+      if (refusal) throw new SaveWebPageError(refusal);
+    };
+    const page = await fetchWeb(wanted, {accept: 'text/html, application/xhtml+xml', types: ['text/html', 'application/xhtml+xml'], maxBytes: MAX_PAGE_BYTES, timeoutMs: PAGE_MS, before, goOn});
     const article = await readArticleApart({bytes: page.bytes, charset: page.charset, url: page.url});
     return await storeArticle(article, wanted, input, database, context, fetchWeb);
   } finally {
@@ -338,9 +360,12 @@ async function fillRow(row: Found, article: Article, data: PageSnapshot, values:
 
 async function storeArticle(article: Article, asked: string, input: SaveWebPageInput, database: StoredDatabase | null, context: SaveWebPageContext, fetchWeb: WebFetch): Promise<string> {
   const {client, writePolicy, propose, createRow} = context;
+  const goOn = goOnUnless(context.stopped);
   const saved = today();
   const data = snapshotOf(article, saved);
   const values = database ? columnValues(database, {url: article.url, author: article.author, site: article.site, published: article.published, saved}) : {};
+  // Nobody has looked at the page yet. So whoever the parent is shared with gets it only where agents may change that page right away.
+  const under = input.parentId ? {parentId: input.parentId, ...((await writePolicy(input.parentId)) === 'direct' ? {} : {ownAccess: true as const})} : {};
   type Outcome = {answer: string} | {page: {id: string; name: string | null}; unchecked: boolean; filled: string[]; intoRow: boolean; note?: string};
   // Looked up again: the page may have led to another address than the one asked for.
   const outcome = await oneAtATime(addressKey(article.url), async (): Promise<Outcome> => {
@@ -352,18 +377,21 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
       if ((await writePolicy(found.id)) !== 'direct' || (await writePolicy(database.pageId)) !== 'direct') {
         // Who may not read the suggestions there can still make one.
         const waiting = (await client.listSuggestions(found.id, 'open').catch(() => [])).some(({payload}) => JSON.stringify(payload).includes(JSON.stringify(article.url)));
+        await goOn();
         return {answer: waiting ? `The article for the row ${quoted(found.name)} (page ${found.id}) is waiting for review already. Nothing was changed.` : [
           `The row ${quoted(found.name)} has that address and is still empty. ${await propose(found, blocksFor(article, saved))}`,
           'Its columns were left as they are.', ...lossesOf(article.notKept),
         ].join('\n')};
       }
+      await goOn();
       const filled = await fillRow(found, article, data, values, database, client);
       if (!filled) return {answer: notSaved({...found, as: 'other'})};
       return {page: found, unchecked: false, filled, intoRow: true};
     }
+    await goOn();
     const {row: {id, name}, note} = database
       ? await createRow(database, {name: article.title, properties: values, data})
-      : {row: await client.savePage({name: article.title, data, ...(input.parentId ? {parentId: input.parentId} : {})}), note: ''};
+      : {row: await client.savePage({name: article.title, data, ...under}), note: ''};
     return {page: {id, name}, unchecked: found === 'unknown', filled: Object.keys(values), intoRow: false, note};
   });
   if ('answer' in outcome) return outcome.answer;
@@ -376,12 +404,12 @@ async function storeArticle(article: Article, asked: string, input: SaveWebPageI
     let why = pictures === 1 ? 'it could not be copied' : 'they could not be copied';
     if ((await writePolicy(page.id)) === 'direct') {
       try {
-        const result = await keepPictures(client, fetchWeb, page.id, data);
+        const result = await keepPictures(client, fetchWeb, goOn, page.id, data);
         kept = result.kept;
         const left = pictures - kept;
         why = result.otherKind === left ? 'the library doesn\'t store that kind of picture (SVG, for example)' : left === 1 ? 'it could not be copied' : 'they could not be copied';
       } catch (error) {
-        why = `the copies could not be put on the page: ${reason(error)}`;
+        why = error instanceof StoppedError ? `copying them was stopped: ${reason(error).replace(/\.$/, '')}` : `the copies could not be put on the page: ${reason(error)}`;
       }
     } else {
       why = 'agents may only suggest changes here, and putting copies on the page would be one';

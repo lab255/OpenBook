@@ -2,7 +2,7 @@ import {trashEffects} from './testUtils/trashEffects';
 import {readFileSync} from 'node:fs';
 import {expect, test} from 'vitest';
 import * as Y from 'yjs';
-import {generateSubmissionKey, type StoredPage} from '@book.dev/sdk';
+import {generateSubmissionKey, localPrincipal, type StoredPage} from '@book.dev/sdk';
 import {Awareness, encodeAwarenessUpdate} from 'y-protocols/awareness';
 import {accessFixture, snapshot, ISS} from './testUtils/accessFixture';
 import type {Route} from './testUtils/accessExpectations';
@@ -86,6 +86,11 @@ for (const who of ['owner', 'writer'] as const) {
         if (route.path.startsWith('/api/comments')) {
           id = (await f.store.createComment({ pageId: page.id, authorName: 'fixture', body: [] })).id;
         }
+        let fingerprint: string | undefined;
+        if (route.path.startsWith('/api/proposals')) {
+          id = (await f.store.proposals.propose(page.id, {kind: 'page', name: 'fixture'}, localPrincipal())).id;
+          fingerprint = (await f.store.proposals.get(id, localPrincipal())).fingerprint;
+        }
         if (route.path.startsWith('/api/suggestions')) {
           id = (await f.store.createSuggestion({
             pageId: page.id, authorKind: 'human', authorName: 'fixture',
@@ -111,6 +116,8 @@ for (const who of ['owner', 'writer'] as const) {
         };
         if (route.path === '/api/assets')
           body = { data: 'AQID', mime: 'audio/wav' };
+        if (route.path.endsWith('/proposals')) body = {kind: 'page', name: 'proposed'};
+        if (route.path.endsWith('/accept')) body = {fingerprint};
         if (route.path === '/api/pages' && method === 'POST') body = {id: page.id, name: 'targeted upsert', data: snapshot};
         if (route.path === '/api/import') body = {mode: 'overwrite', pages: [page], databases: []};
         if (route.path.endsWith('/awareness')) body = {update: awarenessUpdate, clientId: awarenessDoc.clientID};

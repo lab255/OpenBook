@@ -618,7 +618,8 @@ export interface DatabaseView {
    *  to summing the first numeric property, or counting rows. */
   boardSummary?: {propertyId: string; type: SummaryType};
   /** When grouped, collapse (fold) groups/columns/bands that currently have no rows
-   *  rather than removing them — they stay visible but folded. On unless set false. */
+   *  rather than removing them — they stay visible but folded. On unless set false, except on a board, where empty
+   *  columns stay open to take cards unless this is set true. */
   collapseEmptyGroups?: boolean;
   /**
    * Board/timeline only: a **second** grouping dimension. The board renders one
@@ -796,6 +797,8 @@ export interface RowInput {
    * For what an agent adds where its changes are reviewed.
    */
   restrictIfPublic?: boolean;
+  /** The row this one is a copy of. As with {@link PageInput.copyOf}. */
+  copyOf?: string;
 }
 
 /**

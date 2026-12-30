@@ -1,3 +1,4 @@
+import {useRef} from 'react';
 import {Drawer} from '@/components';
 import HomeButton from '@/components/HomeButton';
 import {useHud, useNavigation, usePlatformCapabilities} from '@/providers';
@@ -12,20 +13,21 @@ import CommandToggle from '@/components/CommandToggle';
 import OnboardingNudge from '@/components/OnboardingNudge';
 import {suppressContextMenu} from '@/lib/suppressContextMenu';
 import {NARROW, useMediaQuery} from '@/lib/useMediaQuery';
-import {useNothingToChange} from '@/lib/libraryClosed';
+import {useLibraryRights} from '@/lib/rights';
 import {cn} from '@/lib/utils';
 import {SIDEBAR_PAGES, SIDEBAR_SCROLL, SIDEBAR_SHELF} from '@/screens/page-app-classes';
 
 export default function SideNav() {
   const {hud} = useHud();
   // On desktop the library switcher lives in the titlebar instead.
-  const {inWindowTabs} = useNavigation();
+  const {inWindowTabs, loading} = useNavigation();
   // The sidecar-served LAN UI renders for a network guest: drop the account
   // footer (ProfileMenu self-hides too) and its bordered strip — sign-in is
   // unsupported over a plain-LAN origin (STAB-9).
   const {servedSameOrigin} = usePlatformCapabilities();
-  const fixed = useNothingToChange();
+  const {settled, person} = useLibraryRights();
   const drawer = useMediaQuery(NARROW);
+  const pagesRef = useRef<HTMLDivElement>(null);
   return (
     <Drawer open={hud.sideNav.open} docked={hud.sideNav.docked}>
       <div className="flex h-full flex-col">
@@ -39,11 +41,14 @@ export default function SideNav() {
           <HomeButton />
           <CommandToggle />
           <SettingsButton />
-          {!fixed && <TrashDialog />}
+          {/* Its place is kept until it is known who is here, so that nothing moves for most. */}
+          {person ? <TrashDialog /> : !settled && <div className="h-7" aria-hidden />}
         </div>
         {/* Separate the action buttons from the navigable content below. */}
         <div className="mx-3 border-t border-border/60" />
-        <div className={SIDEBAR_SCROLL} data-sidebar-scroll>
+        {/* Favourites and suggestions come out of the page list. Until it is there nothing shows, so
+            that the pages are drawn once, where they stay. */}
+        <div className={cn(SIDEBAR_SCROLL, loading && 'invisible')} data-sidebar-scroll>
           {/* Favourites + recent — scrollable, so a long list never crowds out the
               page tree (which keeps the remaining space). In a drawer everything
               scrolls together, and the pages come before our suggestions. */}
@@ -51,11 +56,11 @@ export default function SideNav() {
             <FavoritesNav />
             {!drawer && <SuggestedNav />}
           </div>
-          <div className={cn('mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40', SIDEBAR_PAGES)}>
+          <div ref={pagesRef} className={cn('mt-1 min-h-0 flex-1 overflow-hidden border-t border-border/40', SIDEBAR_PAGES)}>
             <LibraryNavigationTree />
           </div>
           {drawer && <SuggestedNav />}
-          <OnboardingNudge />
+          <OnboardingNudge list={drawer ? undefined : pagesRef} />
         </div>
         {!servedSameOrigin && (
           <div className="flex items-center border-t border-border/60 px-1 py-1.5" onContextMenu={suppressContextMenu}>

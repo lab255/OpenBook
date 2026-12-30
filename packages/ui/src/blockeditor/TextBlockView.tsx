@@ -41,6 +41,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import {MENU_WIDTH_LG} from '@/components/ui/menu-components';
+import {forgetCursor, setEditorText} from '@/components/ui/cursor-return';
 import {t} from '@/i18n';
 import {LinkPicker, LinkUrlEditor} from './LinkPicker';
 import type {BlockEditorController} from './useBlockEditor';
@@ -54,6 +55,8 @@ import type {EditorUI} from './BlockEditor';
  * exception is IME composition, where the browser must own the DOM until
  * `compositionend`, after which the result is diffed back into Y.Text.
  */
+
+if (!__OB_SAFE_EXPORT_VIEWER__) setEditorText({domToOffset, offsetToDom});
 
 /** The container type a paste must escape rather than nest into as a cell sibling. */
 const TABLE_BLOCKS: ReadonlySet<BlockType> = new Set<BlockType>(['table']);
@@ -141,6 +144,8 @@ export const TextBlockView: React.FC<{
   const apply = (fn: () => void): void => {
     editor.doc.transact(fn, 'local');
   };
+  // The slash menu says "No matches", so keys do here what they do without it.
+  const noMatches = __OB_SAFE_EXPORT_VIEWER__ ? false : ui.slash.open && !!ui.slash.empty && ui.slash.blockId === id;
 
   const replaceMention = (subject: InlineLinkSubject, result: PageLinkResult): void => {
     const icon = pageIconToText(result.icon);
@@ -159,6 +164,11 @@ export const TextBlockView: React.FC<{
     editor.requestCaret({blockId: id, offset: subject.end});
   };
 
+  const closeLinkEdit = (back?: boolean): void => {
+    setLinkEdit(null);
+    if (back && linkEdit) editor.requestCaret({blockId: id, offset: linkEdit.end});
+  };
+
   const removeInlineLink = (subject: InlineLinkSubject): void => {
     apply(() => text.format(subject.start, subject.end - subject.start, {a: null, m: null}));
     editor.requestCaret({blockId: id, offset: subject.end});
@@ -167,6 +177,7 @@ export const TextBlockView: React.FC<{
   const openInlineLink = (subject: InlineLinkSubject, target: 'tab' | 'window' | 'split'): void => {
     if (subject.kind === 'mention') {
       if (target === 'split') {
+        if (!__OB_SAFE_EXPORT_VIEWER__) forgetCursor(); // that page is where to go on
         if (navigation) navigation.openInSplit(subject.target);
         else pageLinks.openPage(subject.target, 'secondary');
       } else if (navigation) {
@@ -339,7 +350,8 @@ export const TextBlockView: React.FC<{
 
     case 'insertParagraph': {
       ev.preventDefault();
-      if (ui.slash.open || ui.mention.open || ui.wiki.open || ui.emoji.open) return; // Enter belongs to the open menu
+      if (noMatches) ui.closeSlash();
+      else if (ui.slash.open || ui.mention.open || ui.wiki.open || ui.emoji.open) return; // Enter belongs to the open menu
       if (type === 'cell') {
         // Tables are grids: Enter moves down the column, growing the table
         // at the bottom edge — it never splits a cell.
@@ -375,6 +387,7 @@ export const TextBlockView: React.FC<{
 
     case 'insertLineBreak': {
       ev.preventDefault();
+      if (noMatches) ui.closeSlash();
       apply(() => {
         deleteSelection(sel);
         insertPlain(sel.start, '\n');
@@ -564,7 +577,9 @@ export const TextBlockView: React.FC<{
   // ── Keyboard (structure + formatting) ──────────────────────────────────────
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     const el = ref.current!;
-    if (ui.slash.open && ui.slash.blockId === id) {
+    if (noMatches && e.key !== 'Escape') {
+      if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(e.key)) ui.closeSlash();
+    } else if (ui.slash.open && ui.slash.blockId === id) {
       if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
         e.preventDefault();
         ui.slashKey(e.key);
@@ -913,7 +928,7 @@ export const TextBlockView: React.FC<{
         <LinkPicker
           kind="page"
           anchorEl={linkEdit.anchorEl}
-          onClose={() => setLinkEdit(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkEdit(null) : closeLinkEdit}
           onPick={(result) => replaceMention(linkEdit, result)}
         />
       )}
@@ -921,7 +936,7 @@ export const TextBlockView: React.FC<{
         <LinkUrlEditor
           anchorEl={linkEdit.anchorEl}
           href={linkEdit.editValue}
-          onClose={() => setLinkEdit(null)}
+          onClose={__OB_SAFE_EXPORT_VIEWER__ ? () => setLinkEdit(null) : closeLinkEdit}
           onSave={(href) => replaceExternalLink(linkEdit, href)}
         />
       )}
