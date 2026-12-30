@@ -129,9 +129,11 @@ it.each<[string, (value: string) => void, () => unknown]>([
   const [first, second] = id === 'text' ? ['One', 'Two'] : ['rename', 'rename again'];
   put(first);
   put(second);
-  await waitFor(() => expect(refusals).toHaveLength(2));
-  for (const refuse of refusals) {
-    await act(async () => refuse());
+  // The names of one row go one after the other.
+  await waitFor(() => expect(refusals).toHaveLength(id === 'text' ? 2 : 1));
+  for (const which of [0, 1]) {
+    await waitFor(() => expect(refusals.length).toBeGreaterThan(which));
+    await act(async () => refusals[which]());
     await waitFor(() => expect(marked()).toEqual([id]));
     expect(shown()).toBe(id === 'text' ? 'Two' : 'Newer title');
   }
@@ -159,14 +161,18 @@ it('keeps what was put into a row that somebody may not change, and saves it whe
 it.each([
   ['text', 'Two', () => { typeAndLeave('text', 'One'); typeAndLeave('text', 'Two'); }, () => field('text').value],
   ['title', 'Newer title', () => { fireEvent.click(screen.getByText('rename')); fireEvent.click(screen.getByText('rename again')); }, () => cell('title').firstChild!.textContent],
-] as const)('keeps a %s that was refused when an older one is saved after it', async (id, expected, put, shown) => {
+] as const)('keeps a %s that was refused when an older one is saved', async (id, expected, put, shown) => {
   const answers: ((response: Response) => void)[] = [];
   await open(() => new Promise((resolve) => answers.push(resolve)));
+  const saveOlder = () => act(async () => answers[0](Response.json({id: 'row'})));
   put();
+  // The names of one row go one after the other, so there the older one is always answered first.
+  await waitFor(() => expect(answers).toHaveLength(id === 'text' ? 2 : 1));
+  if (id === 'title') await saveOlder();
   await waitFor(() => expect(answers).toHaveLength(2));
   await act(async () => answers[1](Response.json({error: 'you do not have write access to this page'}, {status: 403})));
   await waitFor(() => expect(marked()).toEqual([id]));
-  await act(async () => answers[0](Response.json({id: 'row'})));
+  if (id === 'text') await saveOlder();
   expect(marked()).toEqual([id]);
   expect(shown()).toBe(expected);
 });

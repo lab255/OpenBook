@@ -46,6 +46,8 @@ class Library {
   /** Reading a row, or giving it a name, takes this long. */
   holdRead: Promise<void> | undefined;
   holdRename: Promise<void> | undefined;
+  /** It has this name at once, and only the answer takes so long. */
+  slowAnswer = new Map<string, Promise<void>>();
   /** What was asked for with PATCH, whether or not it was answered. */
   asked: (string | null)[] = [];
   private made = new Map<string, DatabaseRow>();
@@ -89,6 +91,7 @@ class Library {
       if (!this.rows.some((r) => r.id === id)) return Response.json({error: 'row not found'}, {status: 404});
       this.renamed.push(patch.name ?? null);
       this.rows = this.rows.map((r) => (r.id === id ? {...r, ...patch} : r));
+      await this.slowAnswer.get(patch.name ?? '');
       return Response.json(this.rows.find((r) => r.id === id));
     }
     if (method === 'DELETE') {
@@ -641,6 +644,74 @@ describe('a new name while an earlier one is still on its way', () => {
     expect(library.asked).toEqual(['First', 'Second']);
     await save.letGo();
     await waitFor(() => expect(library.names()).toEqual(['Second']));
+  });
+
+  it('waits however many names were typed before it, and is the one that stays', async () => {
+    const library = await failed();
+    const save = held();
+    library.holdRename = save.until;
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    await rename('Second');
+    await rename('Third');
+    expect(library.asked).toEqual(['First']);
+    const leave = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    await save.letGo();
+    await waitFor(() => expect(library.asked).toEqual(['First', 'Third']));
+    expect(await saveBeforeLeaving()).toBe('saved');
+    expect(library.names()).toEqual(['Third']);
+    expect(title('one').value).toBe('Third');
+  });
+
+  it('stays on screen when only the answer to the earlier one is slow', async () => {
+    const {library} = await setup({rows: [row('one', 'Old')]});
+    libraries.push(library);
+    const answer = held();
+    library.slowAnswer.set('First', answer.until);
+    await rename('First');
+    await rename('Second');
+    await answer.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+    expect(await saveBeforeLeaving()).toBe('saved');
+    expect(title('one').value).toBe('Second');
+  });
+
+  it('waits for one that was discarded while it was being tried', async () => {
+    const library = await failed();
+    const save = held();
+    library.holdRename = save.until;
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    fireEvent.click(screen.getByRole('button', {name: 'Keep “Old”'}));
+    await rename('Second');
+    expect(library.asked).toEqual(['First']);
+    await save.letGo();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+    expect(title('one').value).toBe('Second');
+  });
+
+  it('waits for one that somebody else typed, and isn’t replaced by it on screen', async () => {
+    await signIn('ana');
+    const library = await failed();
+    const save = held();
+    library.holdRename = save.until;
+    library.refuses.add('Second');
+    tryAgain();
+    await waitFor(() => expect(library.asked).toEqual(['First']));
+    await signIn('ben');
+    await rename('Second');
+    expect(library.asked).toEqual(['First']);
+    await save.letGo();
+    await waitFor(() => expect(mark()).toBe('true'));
+    expect(library.names()).toEqual(['First']);
+    expect(title('one').value).toBe('Second');
+    expect(screen.getByRole('button', {name: 'Keep “First”'})).toBeTruthy();
+    library.refuses.clear();
+    await online();
+    await waitFor(() => expect(library.names()).toEqual(['Second']));
+    expect(await saveBeforeLeaving()).toBe('saved');
   });
 
   it('knows that the earlier one arrived, and doesn’t take it for somebody else’s', async () => {

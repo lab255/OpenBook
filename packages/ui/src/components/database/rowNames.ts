@@ -30,7 +30,7 @@ interface Entry {
   saved?: string | null;
   /** Hears why the library doesn't take it, and may show that in its own way. */
   refuse?: (error: unknown, saved: string | null, name: string | null) => boolean;
-  /** An earlier try for the same row, which must not land after this one. */
+  /** What was sent for the same row before, which must not land after this one. */
   after?: Promise<unknown>;
   /** The row has been given another name here since. */
   replaced: boolean;
@@ -78,11 +78,14 @@ const tellRowGone = (name: string): void => { showToast({message: t('unsaved.row
  * The names typed in one database, for new rows and for others, until the library has each of
  * them. They belong to the window and to who typed them, not to the field or the table, which
  * can both be gone by the time the answer comes. New rows are sent one after the other, in the
- * order they were typed. One that fails stays here, for a table to show. It is part of what leaving the window saves, and is tried again when somebody asks,
- * when the connection returns, and now and then in between.
+ * order they were typed, and so are the names for one row. One that fails stays here, for a
+ * table to show. It is part of what leaving the window saves, and is tried again when somebody
+ * asks, when the connection returns, and now and then in between.
  */
 class RowNames implements PageSaveLifecycle {
   private entries: Entry[] = [];
+  /** The last thing sent for a row, until it is answered. */
+  private readonly turns = new Map<string, Promise<unknown>>();
   private running: Promise<void> | undefined;
   private stop: (() => void) | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -121,8 +124,6 @@ class RowNames implements PageSaveLifecycle {
     }
     const entry = this.put({
       name: name ?? '', rowId, saved: before ? before.saved : shown, refuse, queued: false, failed: false,
-      // One that is tried again can still be looking the row up.
-      after: before?.failed ? before.sending : undefined,
     });
     this.changed();
     const sent = await this.send(entry);
@@ -197,7 +198,7 @@ class RowNames implements PageSaveLifecycle {
     return () => { this.savedLate.delete(listener); };
   }
 
-  private put(typed: Pick<Entry, 'name' | 'row' | 'rowId' | 'saved' | 'refuse' | 'after' | 'queued' | 'failed'>): Entry {
+  private put(typed: Pick<Entry, 'name' | 'row' | 'rowId' | 'saved' | 'refuse' | 'queued' | 'failed'>): Entry {
     const entry = {key: crypto.randomUUID(), who: lastPerson(), replaced: false, asked: false, refused: false, overtaken: false, told: false, ...typed};
     this.entries.push(entry);
     return entry;
@@ -259,7 +260,10 @@ class RowNames implements PageSaveLifecycle {
   }
 
   private send(entry: Entry, leaving = false): Promise<string | undefined> {
-    return entry.sending ??= (async () => {
+    if (entry.sending) return entry.sending;
+    const place = entry.row ? undefined : entry.rowId!;
+    if (place) entry.after = this.turns.get(place);
+    const sending = (async () => {
       entry.queued = false;
       this.changed();
       try {
@@ -275,9 +279,12 @@ class RowNames implements PageSaveLifecycle {
         return undefined;
       }
     })().finally(() => {
-      entry.sending = undefined;
+      entry.sending = entry.after = undefined;
+      if (place && this.turns.get(place) === sending) this.turns.delete(place);
       this.changed();
     });
+    if (place) this.turns.set(place, sending);
+    return entry.sending = sending;
   }
 
   private write(entry: Entry): Promise<string> {
@@ -312,12 +319,13 @@ class RowNames implements PageSaveLifecycle {
   /** The library has it. */
   private arrived(entry: Entry, rowId: string): void {
     const name = entry.name || null;
-    const here = this.entries.includes(entry);
-    const next = this.entries.find((e) => e !== entry && this.isRename(e, rowId) && e.who === entry.who);
-    if (next) next.saved = name;
+    const others = this.entries.filter((e) => e !== entry && this.isRename(e, rowId));
+    const waiting = others.some((e) => !e.failed);
+    // Somebody else's unsaved name still has to find that the row was named since.
+    for (const other of others) if (other.who === entry.who || !other.failed) other.saved = name;
     // The rows get the name before it stops showing from here, so the old one never flashes.
     // They have it already if it went at the first try, or if a newer one is on its way.
-    if (here ? entry.failed : !next || next.failed) this.savedLate.forEach((listener) => listener(rowId, entry.row ? undefined : name));
+    if (!waiting && (entry.failed || !this.entries.includes(entry))) this.savedLate.forEach((listener) => listener(rowId, entry.row ? undefined : name));
     this.entries = this.entries.filter((e) => e !== entry);
     entry.row?.answer(rowId);
   }
