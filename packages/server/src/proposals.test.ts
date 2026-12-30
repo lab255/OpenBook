@@ -687,8 +687,8 @@ describe('the files a proposal shows', () => {
       ...['http://localhost', 'http://127.0.0.1:4319', 'http://[::1]:4319', 'https://garden.example', 'HTTPS://Garden.example', '//garden.example'].map((at) => ({type: 'image', props: {src: `${at.replace('HTTPS', 'https')}/api/assets/${file}`}})),
       {type: 'group', children: [{type: 'image', props: {assetId: file}}]}, {type: 'image', props: {assetId: 'photo.png'}},
     ];
-    await f.store.updateInstanceConfig({audience: 'garden.example'});
-    for (const block of shows) {
+    for (const audience of ['garden.example', 'https://garden.example', 'https://Garden.example/']) for (const block of shows) {
+      await f.store.updateInstanceConfig({audience});
       const {status, body} = await send(as('write-pat'), 'POST', `/api/pages/${up}/proposals`, page({blocks: [block]} as Partial<ProposalInput>));
       expect([status, body.error], JSON.stringify(block)).toEqual([400, expect.stringMatching(/doesn't have the file .*Upload it to this page again/)]);
     }
@@ -719,6 +719,16 @@ describe('the files a proposal shows', () => {
     for (const block of [{type: 'paragraph', text: 'Hello', props: {note: one}}, {type: 'paragraph', text: `See ${one}`}, {type: 'paragraph', text: 'Hello', props: {more: {of: [one]}}}]) {
       expect(await about(block), JSON.stringify(block)).toEqual([{part: 'file', count: 1}]);
     }
+    // The library's own web address shows the file. Any other can show something else.
+    for (const [address, at, also] of [
+      ['garden.example', 'https://garden.example', []], ['https://garden.example', 'https://garden.example', []], ['HTTPS://Garden.example/', '//garden.example', []],
+      ['garden.example', 'https://other.example', [{part: 'file', count: 1}]], ['garden.example', 'https://garden.example.other.example', [{part: 'file', count: 1}]],
+      ['garden.example', 'http://127.0.0.1:9999', [{part: 'file', count: 1}]], [undefined, 'https://other.example', [{part: 'file', count: 1}]],
+    ] as const) {
+      await f.store.updateInstanceConfig({audience: address});
+      expect(await about(image({src: `${at}/api/assets/${one}`})), `${at}, with ${address}`).toEqual([{part: 'image', count: 1}, ...also]);
+    }
+    await f.store.updateInstanceConfig({audience: undefined});
     // And they are the ones that go along.
     const made = await accepted(await propose(up, page({blocks: [{type: 'paragraph', text: 'Hello', props: {note: one}}]} as Partial<ProposalInput>)));
     expect(await refs(one)).toEqual([[made, false]]);
