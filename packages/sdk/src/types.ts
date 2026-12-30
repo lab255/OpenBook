@@ -523,6 +523,9 @@ export type PageVisibilityUpdate = (
   /** Sets `under` for the general setting (unless that is `inherit`) and for everybody
    *  added to the page, together. */
   underForAll?: boolean;
+  /** With `visibility: 'inherit'`: who that lets in, as it was shown. If it is somebody else
+   *  by now, the answer is 409 and nothing changes. A server that doesn't know it ignores it. */
+  usual?: Exclude<PageVisibility, 'inherit'>;
 } & ExpectedRevInput;
 
 /**

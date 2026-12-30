@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import type {AclLevel, EffectiveVisibility, InstanceInfo, Member, PageAcl, PageSharing, PageVisibility, PageVisibilitySettings, StoredPage} from '@book.dev/sdk';
 import {useData} from '@/data';
 import type {TKey} from '@/i18n';
+import {effectiveScope} from '@/lib/sharePages';
 
 /** A line that people can use for whatever the client says went wrong. */
 export function shareErrorKey(e: unknown): TKey {
@@ -9,73 +10,100 @@ export function shareErrorKey(e: unknown): TKey {
   if (/failed to fetch|networkerror|load failed|fetch failed/i.test(raw)) return 'share.error.network';
   if (/\b40[13]\b|forbidden|unauthor/i.test(raw)) return 'share.error.forbidden';
   if (/\b404\b|not found/i.test(raw)) return 'share.error.notFound';
+  if (/\b409\b/.test(raw)) return 'sharePage.changed';
   return 'share.error.generic';
 }
 
 export interface SharingState {
+  info: InstanceInfo;
   settings: PageVisibilitySettings;
-  /** The people added to the page, or null for somebody who may not see them. */
+  /** The people added to the page, or null for somebody who isn't told. */
   grants: PageAcl[] | null;
   /** What sharing takes in. Null for somebody who can't share the page, and on an older server. */
   sharing: PageSharing | null;
+  /** Null if they aren't known. The dialog then says less. */
+  members: Member[] | null;
 }
 
-/** What is known about sharing one page, and every change to it. Loaded again after each. */
-export function useSharing(pageId: string, canManage: boolean) {
+/** `lost`: whoever asks could open the page before, and can't any more. */
+export type Loaded = {is: 'ok'; state: SharingState} | {is: 'lost'} | {is: 'failed'};
+
+/** Who can open the page while it has no setting of its own. */
+export const usualAccess = ({info, settings}: Pick<SharingState, 'info' | 'settings'>): EffectiveVisibility =>
+  effectiveScope('inherit', settings, info.defaultVisibility ?? 'members')!;
+
+const says = (status: number, e: unknown): boolean => new RegExp(`\\b${status}\\b`).test(String(e));
+
+/**
+ * What is known about sharing one page, and every change to it. All of it is read together, and
+ * again after each change and when `address` is another one: turning it on can give the library
+ * an owner. If any part that says who has access can't be read, none of it counts.
+ */
+export function useSharing(pageId: string, canManage: boolean, address: string | null) {
   const client = useData();
-  const [state, setState] = useState<SharingState | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [now, setNow] = useState<Loaded | null>(null);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState<StoredPage | null>(null);
-  const [info, setInfo] = useState<InstanceInfo | null>(null);
-  const [members, setMembers] = useState<Member[] | null>(null);
   /** Only the last answer counts, whichever comes last. */
   const turn = useRef(0);
+  const opened = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (): Promise<Loaded> => {
     const mine = ++turn.current;
-    const own = <T,>(load: () => Promise<T>): Promise<T | null> => (async () => load())().catch(() => null);
-    try {
-      const [settings, grants, sharing] = await Promise.all([
-        client.getPageVisibility(pageId), own(() => client.listPageAcl(pageId)), canManage ? own(() => client.getPageSharing(pageId)) : null,
-      ]);
-      if (mine === turn.current) {
-        setState({settings: settings ?? {visibility: 'inherit', listed: true}, grants, sharing: grants && sharing});
-        setFailed(false);
-      }
-    } catch {
-      if (mine === turn.current) setFailed(true);
-    }
+    const [settings, rest] = await Promise.allSettled([
+      (async () => client.getPageVisibility(pageId))(),
+      (async () => Promise.all([
+        client.getInstanceInfo(),
+        // Whoever can only read the page isn't told, which is no failure.
+        canManage ? client.listPageAcl(pageId) : (async () => client.listPageAcl(pageId))().catch(() => null),
+        canManage ? client.getPageSharing(pageId).catch((e: unknown) => {
+          if (says(404, e)) return null; // an older server
+          throw e;
+        }) : null,
+        canManage ? (async () => client.listMembers())().catch(() => null) : null,
+      ]))(),
+    ]);
+    const next: Loaded = settings.status === 'rejected' ? {is: opened.current && (says(403, settings.reason) || says(404, settings.reason)) ? 'lost' : 'failed'}
+      : rest.status === 'rejected' ? {is: 'failed'}
+        : {is: 'ok', state: {settings: settings.value ?? {visibility: 'inherit', listed: true}, info: rest.value[0], grants: rest.value[1], sharing: rest.value[2], members: rest.value[3]}};
+    if (next.is === 'ok') opened.current = true;
+    if (mine === turn.current) setNow(next);
+    return next;
   }, [canManage, client, pageId]);
 
+  useEffect(() => {void load();}, [address, load]);
   useEffect(() => {
     let live = true;
-    void refresh();
-    // The dialog works without any of these; it then says less.
-    const load = <T,>(get: () => Promise<T>, set: (value: T) => void) => void (async () => get())().then((value) => {if (live) set(value);}, () => {});
-    load(() => client.getPage(pageId), setPage);
-    load(() => client.getInstanceInfo(), setInfo);
-    if (canManage) load(() => client.listMembers(), setMembers);
+    // For its name and its forms.
+    void (async () => client.getPage(pageId))().then((value) => {if (live) setPage(value);}, () => {});
     return () => {live = false;};
-  }, [canManage, client, pageId, refresh]);
+  }, [client, pageId]);
 
-  /** Runs one change and loads again. Returns what went wrong. */
-  const change = useCallback(async (make: () => Promise<unknown>): Promise<TKey | null> => {
+  /** Runs one change and loads again. Says what went wrong, and what holds now. */
+  const change = useCallback(async (make: () => Promise<unknown>): Promise<{error: TKey | null; now: Loaded}> => {
     setBusy(true);
+    let error: TKey | null = null;
     try {
       await make();
-      return null;
     } catch (e) {
-      return shareErrorKey(e);
-    } finally {
-      await refresh();
-      setBusy(false);
+      error = shareErrorKey(e);
     }
-  }, [refresh]);
+    const after = await load();
+    setBusy(false);
+    return {error, now: after};
+  }, [load]);
 
   return {
-    state, failed, busy, page, info, members,
-    setScope: (visibility: PageVisibility, under: boolean) => change(() => client.setPageVisibility(pageId, {visibility, ...(under ? {under: true} : {})})),
+    now, busy, page, load,
+    /** `usual` is who can open the page without a setting of its own, as it is shown. */
+    setScope: (visibility: PageVisibility, under: boolean, usual: EffectiveVisibility) => change(async () => {
+      if (visibility === 'inherit') {
+        // The server compares as well, but an older one doesn't.
+        const [info, settings] = await Promise.all([client.getInstanceInfo(), client.getPageVisibility(pageId)]);
+        if (settings && usualAccess({info, settings}) !== usual) throw new Error('409');
+      }
+      await client.setPageVisibility(pageId, {visibility, ...(under ? {under: true} : {}), ...(visibility === 'inherit' ? {usual} : {})});
+    }),
     setListed: (listed: boolean) => change(() => client.setPageVisibility(pageId, {listed})),
     setPages: (update: {underForAll: boolean} | {ownAccess: boolean}) => change(() => client.setPageVisibility(pageId, update)),
     addPerson: (invitee: string, level: AclLevel, under?: boolean) => change(() => client.sharePage(pageId, invitee, level, ...(under === undefined ? [] : [under]))),
@@ -83,5 +111,3 @@ export function useSharing(pageId: string, canManage: boolean) {
     stop: () => change(() => client.stopSharing(pageId)),
   };
 }
-
-export const libraryDefault = (info: InstanceInfo | null): EffectiveVisibility | null => info && (info.defaultVisibility ?? null);

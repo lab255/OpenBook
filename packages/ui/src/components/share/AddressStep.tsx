@@ -1,27 +1,27 @@
 import {Loader2} from 'lucide-react';
-import {opensWhenOwned, type VisitorLibrary} from '@book.dev/sdk';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
+import {useAddressOpens} from '@/lib/addressOpens';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
 
 /** The one step before a page of this computer's library can be shared. */
-export function AddressStep({library, onNotNow}: {library: VisitorLibrary | null; onNotNow: () => void}) {
+export function AddressStep({onNotNow}: {onNotNow: () => void}) {
   const {t} = useTranslation();
   const {busy, claimRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
   const share = useShareLibrary();
   const account = useOptionalAccount();
   const connected = account?.connected ?? false;
   const waits = !!waitsFor || !!needsTurn;
-  const owned = library && (library.claimed ?? library.ownerSubject !== null);
-  const opens = library && opensWhenOwned(library);
+  const opens = useAddressOpens(t);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className="rounded-md bg-muted px-3 py-2.5 text-sm">{t(isMacPlatform ? 'sharePage.needsAddress.mac' : 'sharePage.needsAddress.computer')}</p>
       {waits ? <AddressWaits /> : (
         <>
-          {!owned && <p className="text-sm text-muted-foreground">{t('sharePage.links')}</p>}
-          {opens && <p className="text-sm">{t(opens === 'visitors' ? 'sharePage.opensVisitors' : 'sharePage.opensAccounts')}</p>}
+          {opens.is === 'ok' && !opens.owned && <p className="text-sm text-muted-foreground">{t('sharePage.links')}</p>}
+          {opens.is === 'ok' && opens.lines.map((line) => <p key={line} className="text-sm">{line}</p>)}
+          {opens.is === 'failed' && <p role="alert" className="text-sm text-destructive">{t('sharePage.cantCheck')}</p>}
           {claimRefusal === 'unverified' && (
             <p className="text-xs text-muted-foreground">
               {t('forwarding.claimRefusedUnverified')}
@@ -43,12 +43,12 @@ export function AddressStep({library, onNotNow}: {library: VisitorLibrary | null
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" size="sm" onClick={onNotNow}>{t('sharePage.notNow')}</Button>
-        {!waits && (
-          <Button size="sm" disabled={busy} onClick={() => void share()}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+        {!waits && (opens.is === 'failed' ? <Button size="sm" onClick={opens.again}>{t('access.tryAgain')}</Button> : (
+          <Button size="sm" disabled={busy || opens.is !== 'ok'} onClick={() => void share()}>
+            {(busy || opens.is !== 'ok') && <Loader2 className="h-4 w-4 animate-spin" />}
             {t(busy ? 'forwarding.registering' : connected ? 'sharePage.turnOn' : 'sharePage.signInTurnOn')}
           </Button>
-        )}
+        ))}
       </div>
     </div>
   );

@@ -2670,7 +2670,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     denyPatPolicy(c);
     await requireAccess(c, store, 'write', id);
     await rejectManagedPage(id);
-    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean}>();
+    const body = await c.req.json<{visibility?: PageVisibility; listed?: boolean; under?: boolean; ownAccess?: boolean; underForAll?: boolean; usual?: Exclude<PageVisibility, 'inherit'>}>();
     if ([body.visibility, body.listed, body.under, body.ownAccess, body.underForAll].every((value) => value === undefined)) {
       return c.json({error: 'visibility or listed is required'}, 400);
     }
@@ -2683,12 +2683,16 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     if (body.listed !== undefined && typeof body.listed !== 'boolean') {
       return c.json({error: 'listed must be a boolean'}, 400);
     }
+    if (body.usual !== undefined && (body.visibility !== 'inherit' || (body.usual as string) === 'inherit' || !PAGE_VISIBILITIES.includes(body.usual))) {
+      return c.json({error: 'usual must be a scope other than inherit, for visibility inherit'}, 400);
+    }
     const update: PageVisibilityUpdate = {
       ...(body.visibility !== undefined ? {visibility: body.visibility} : {}),
       ...(body.listed !== undefined ? {listed: body.listed} : {}),
       ...(body.under !== undefined ? {under: body.under} : {}),
       ...(body.ownAccess !== undefined ? {ownAccess: body.ownAccess} : {}),
       ...(body.underForAll !== undefined ? {underForAll: body.underForAll} : {}),
+      ...(body.usual !== undefined ? {usual: body.usual} : {}),
     } as PageVisibilityUpdate;
     const response = await executeDurableWrite(c, async (activeStore) => {
       const ok = await activeStore.setPageVisibility(id, update, {by: c.get('principal')});

@@ -15,7 +15,6 @@ import {Select} from '@/components/ui/select';
 import {Switch} from '@/components/ui/switch';
 import type {TKey} from '@/i18n';
 import {copyPageLink, pageLinkUrl} from '@/lib/pageActions';
-import {effectiveScope} from '@/lib/sharePages';
 import {isBlank, shownName} from '@/lib/shownName';
 import {useOpenAddress} from '@/lib/useOpenAddress';
 import {cn} from '@/lib/utils';
@@ -26,7 +25,7 @@ import {FormLine, type FormReach} from './FormLine';
 import {Line} from './Line';
 import {KeptAsTheyAre, SharePagesUnder} from './SharePagesUnder';
 import {StopSharing} from './StopSharing';
-import {libraryDefault, useSharing} from './useSharing';
+import {usualAccess, useSharing, type Loaded} from './useSharing';
 import {personName, whoCanOpen} from './words';
 
 /** For the dialog itself: whatever gets the keyboard stops above the foot, and the foot doesn't cover the ring. */
@@ -69,46 +68,51 @@ function CopyLink({pageId, primary = false}: {pageId: string; primary?: boolean}
 export function SharePanel({pageId, canManage, onClose}: {pageId: string; canManage: boolean; onClose: () => void}) {
   const {t, locale} = useTranslation();
   const {setHud} = useHud();
-  const {state, failed, busy, page, info, members, ...change} = useSharing(pageId, canManage);
-  const {supported: hasAddress, publishedHost, siteVisibility} = useOpenAddress();
+  const {supported: hasAddress, publishedHost, siteVisibility: gate, siteVisibilityUnread} = useOpenAddress();
+  const siteVisibility = siteVisibilityUnread ? null : gate;
+  const {now, busy, page, load, ...change} = useSharing(pageId, canManage, publishedHost);
   const browserLocal = usePlatformCapabilities().browserLocalLibrary === true;
   const onlyHere = !browserLocal && hasAddress && !publishedHost;
 
   const [view, setView] = useState<'page' | 'stop' | 'address'>('page');
   const [later, setLater] = useState(false);
   const [everyone, setEveryone] = useState(false);
-  const [error, setError] = useState<{at: 'who' | 'add' | 'people' | 'listing' | 'stop'; text: TKey} | null>(null);
+  const [error, setError] = useState<{at: 'who' | 'under' | 'add' | 'people' | 'listing' | 'stop'; text: TKey} | null>(null);
   // Whether to take in the pages under it, while the page isn't shared yet.
   const [wantUnder, setWantUnder] = useState(true);
   const [asked, setAsked] = useState<EffectiveVisibility | null>(null);
   const [invitee, setInvitee] = useState('');
   const [level, setLevel] = useState<AclLevel>('read');
   const [added, setAdded] = useState<{who: string; email: boolean} | null>(null);
-  /** What a change left behind; `open` when that has to be seen. */
-  const [said, setSaid] = useState<{text: string; open: boolean} | null>(null);
+  /** What came of stopping. The answer can get lost, and so can your own access. */
+  const [stopped, setStopped] = useState<{is: 'done'; people: boolean} | {is: 'not' | 'unknown'} | null>(null);
   const inviteeField = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const id = useId();
 
+  const state = now?.is === 'ok' ? now.state : null;
+  const info = state?.info ?? null;
   const settings = state?.settings ?? null;
   const sharing = state?.sharing ?? null;
   const grants = state?.grants ?? [];
   const scope: PageVisibility = settings?.visibility ?? 'inherit';
   const above = settings?.above;
-  const usual = effectiveScope('inherit', settings ?? {}, info ? libraryDefault(info) ?? 'members' : null);
+  const usual = state && usualAccess(state);
   const value = scope === 'inherit' ? usual : scope;
   const reached = !!settings && !settings.ownAccess && scope !== 'restricted';
   const abovePeople = reached ? sharing?.above ?? [] : [];
   const moreAbove = reached ? sharing?.moreAbove ?? 0 : 0;
   const people = new Set([...grants, ...abovePeople].map(personName)).size + moreAbove;
-  const claimed = info ? info.claimed ?? !!info.ownerSubject : null;
+  const owned = !!info && (info.claimed ?? !!info.ownerSubject);
   const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
   const nameOf = (one: {name: string | null} | null | undefined) => shownName(one?.name && !isBlank(one.name) ? one.name : t('common.untitled'));
   const peopleCount = (n: number) => t(n === 1 ? 'access.onePerson' : 'access.people', {n});
 
-  const active = members?.filter(({status, subject}) => status === 'active' && subject !== info?.ownerSubject) ?? null;
+  const active = state?.members?.filter(({status, subject}) => status === 'active' && subject !== info?.ownerSubject) ?? null;
   const admins = active && active.some(({role}) => role === 'admin');
-  const visitors = info && claimed ? visitorAccess({library: info, address: publishedHost ? siteVisibility ?? 'unread' : hasAddress ? null : 'elsewhere'}).access : null;
+  const address = publishedHost ? siteVisibility ?? 'unread' : hasAddress ? null : 'elsewhere';
+  const library = info && owned ? visitorAccess({library: info, address}).access : null;
+  const visitors = address === 'unread' && (library === 'shared' || library === 'every') ? 'unread' : library;
   const closed = visitors === 'nothing' || visitors === 'accounts' ? 'sharePage.visitorsOff' : visitors === 'nothingAtAddress' ? 'sharePage.visitorsOffAt' : null;
 
   // One choice for the whole page. An older share counts as this page only, until the pages
@@ -129,12 +133,27 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     if (shown !== 'stop') root.current?.closest<HTMLElement>('[role=dialog]')?.focus();
   }, [shown]);
 
-  const run = async (at: NonNullable<typeof error>['at'], made: Promise<TKey | null>): Promise<boolean> => {
+  const run = async (at: NonNullable<typeof error>['at'], made: Promise<{error: TKey | null; now: Loaded}>): Promise<boolean> => {
     setError(null);
-    setSaid(null);
-    const text = await made;
+    setStopped(null);
+    setAsked(null);
+    const {error: text} = await made;
     if (text) setError({at, text});
     return !text;
+  };
+  /** Says what is known about stopping, whatever came of the request. */
+  const stop = async () => {
+    const people = grants.length > 0;
+    setError(null);
+    const {error: text, now: after} = await change.stop();
+    if (after.is === 'ok' && after.state.sharing?.stop && text) return setError({at: 'stop', text});
+    setView('page');
+    setAdded(null);
+    return setStopped(after.is === 'ok' ? after.state.sharing?.stop ? null : {is: 'done', people} : text ? {is: 'unknown'} : {is: 'done', people});
+  };
+  const loadAgain = async () => {
+    const after = await load();
+    if (stopped?.is === 'unknown' && after.is === 'ok') setStopped(after.state.sharing?.stop ? {is: 'not'} : {is: 'done', people: false});
   };
   const problem = (at: NonNullable<typeof error>['at']) => error?.at === at && <p role="alert" className="text-xs text-destructive">{t(error.text)}</p>;
 
@@ -142,19 +161,13 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
   const toScope = (next: EffectiveVisibility): PageVisibility => (next === usual ? 'inherit' : next);
   const keptBy = (next: EffectiveVisibility | null): (SharingKept | null) => (next && !include ? sharing?.keeps?.[toScope(next)] ?? null : null);
   const lostBy = (next: EffectiveVisibility | null) => (next && !include ? sharing?.othersLose?.[toScope(next)] ?? null : null);
-  const setScope = (next: EffectiveVisibility) => {
-    setAsked(null);
-    void run('who', change.setScope(toScope(next), include));
-  };
+  const setScope = (next: EffectiveVisibility) => void run('who', change.setScope(toScope(next), include, usual!));
   const chooseScope = (next: EffectiveVisibility) => {
     if (next === value) return setAsked(null);
     if (keptBy(next) || lostBy(next)) return setAsked(next);
     return setScope(next);
   };
-  const setPages = (update: {underForAll: boolean} | {ownAccess: boolean}) => {
-    setAsked(null);
-    void run('who', change.setPages(update));
-  };
+  const setPages = (update: {underForAll: boolean} | {ownAccess: boolean}) => void run('underForAll' in update ? 'under' : 'people', change.setPages(update));
   const add = async () => {
     const who = invitee.trim();
     if (!who || busy) return;
@@ -184,10 +197,11 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
   }, [onClose, setHud]);
 
   const title = t(shown === 'stop' ? 'sharePage.stopTitle' : 'sharePage.title', {page: nameOf(page)});
-  const loading = !state && !failed;
+  const say = locale === 'ja' || locale === 'zh' ? '' : ' ';
   const line = shown === 'address' ? t('sharePage.noAddress')
-    : !state || !value ? loading ? t('sharePage.loading') : ''
-      : whoCanOpen(t, {value, usual: scope === 'inherit' && !above, people, visitors, admins, you: !!info && isInstanceOwner(info)});
+    : !state || !value ? now ? '' : t('sharePage.loading')
+      : browserLocal ? t('sharePage.isNobody')
+        : whoCanOpen(t, {value, usual: scope === 'inherit' && !above, people: canManage ? people : null, visitors: visitors ?? 'unread', admins, you: isInstanceOwner(state.info), owned});
   const header = (
     <DialogHeader>
       <DialogTitle className="break-words leading-snug">{title}</DialogTitle>
@@ -195,27 +209,36 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     </DialogHeader>
   );
 
-  if (failed) return <div ref={root} className="contents">{header}<p role="alert" className="text-sm text-destructive">{t('share.loadError')}</p></div>;
+  if (now && !state) {
+    const lost = now.is === 'lost';
+    return (
+      <div ref={root} className="contents">
+        {header}
+        <div className="flex flex-col gap-1.5 text-sm">
+          {stopped?.is === 'done' && <p role="status">{t('sharePage.stopped')}</p>}
+          {stopped?.is === 'unknown' && <p role="alert">{t('sharePage.stopUnknown')}</p>}
+          <p role={stopped?.is === 'unknown' ? undefined : 'alert'} className={lost ? undefined : 'text-destructive'}>{t(lost ? 'sharePage.lost' : 'share.loadError')}</p>
+        </div>
+        <div className="flex justify-end">
+          {lost ? <Button variant="outline" size="sm" onClick={onClose}>{t('common.close')}</Button>
+            : <Button variant="outline" size="sm" onClick={() => void loadAgain()}>{t('access.tryAgain')}</Button>}
+        </div>
+      </div>
+    );
+  }
   if (shown === 'stop') {
-    const stop = sharing!.stop!;
-    const say = locale === 'ja' || locale === 'zh' ? '' : ' ';
-    const result = stop.visibility !== 'public' ? t('sharePage.stopped') : [t(grants.length > 0 ? 'sharePage.stoppedPeople' : 'sharePage.stoppedFollows'), t('sharePage.stoppedOpen')].join(say);
     return (
       <div ref={root} className="contents">
         {header}
         <StopSharing
-          stop={stop}
+          stop={sharing!.stop!}
+          owned={owned}
           grants={grants}
           form={!!page && !!enabledFormBlockId(page.data)}
           busy={busy}
-          error={error?.at === 'stop' ? t(error.text) : null}
+          error={error?.at === 'stop' ? [t(error.text), t('sharePage.stillShared')].join(say) : null}
           onCancel={() => {setError(null); setView('page');}}
-          onGo={() => void run('stop', change.stop()).then((done) => {
-            if (!done) return;
-            setView('page');
-            setAdded(null);
-            setSaid({text: result, open: stop.visibility === 'public'});
-          })}
+          onGo={() => void stop()}
         />
       </div>
     );
@@ -224,7 +247,7 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     return (
       <div ref={root} className="contents">
         {header}
-        <AddressStep library={info} onNotNow={() => {setLater(true); setView('page');}} />
+        <AddressStep onNotNow={() => {setLater(true); setView('page');}} />
       </div>
     );
   }
@@ -236,16 +259,17 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     : t('sharePage.usual');
   const choice = (one: EffectiveVisibility, hint?: string): Choice<EffectiveVisibility> => ({value: one, label: t(SCOPE[one]), hint, ...(one === usual && {mark})});
   const choices = [
-    choice('restricted', t(admins === false ? 'sharePage.onlyAddedHint' : 'sharePage.onlyAddedAdmins')),
+    // What a choice lets people do isn't true before the library has an owner.
+    choice('restricted', !owned ? undefined : t(admins === false ? 'sharePage.onlyAddedHint' : 'sharePage.onlyAddedAdmins')),
     choice('members', active ? active.length === 0 ? t('sharePage.noMembers') : t(active.length === 1 ? 'sharePage.onePerson' : 'sharePage.manyPeople', {n: active.length}) : undefined),
     // Pages that have it keep it. It isn't offered any more.
     ...(value === 'authenticated' ? [choice('authenticated', scope === 'authenticated' ? t('sharePage.accountsHint') : undefined)] : []),
-    choice('public', t(info?.guestAccess === 'write' && claimed ? 'sharePage.linkComment' : 'sharePage.linkHint')),
+    choice('public', !owned ? undefined : t(info?.guestAccess === 'write' ? 'sharePage.linkComment' : 'sharePage.linkHint')),
   ];
   const kept = keptBy(asked);
   const lost = lostBy(asked);
 
-  const unclaimed = claimed === false && !browserLocal;
+  const unclaimed = !!info && !owned && !browserLocal;
   const who = value && (canManage || (value === 'public' && closed) || unclaimed) && (
     <div className="flex flex-col gap-2">
       {canManage && <ChoiceList label={t('sharePage.who')} choices={choices} value={value} busy={busy} onChoose={chooseScope} />}
@@ -271,6 +295,7 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
       shared={shares.length > 0}
       still={stillUnder === 'restricted' ? null : stillUnder && t(SCOPE[stillUnder])}
       people={grants.some((grant) => grant.under)}
+      problem={problem('under')}
       onEnd={() => setPages({underForAll: false})}
       busy={busy}
       onChoose={() => setAsked(null)}
@@ -372,17 +397,17 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     <div className="flex flex-col gap-1">
       <ul aria-label={t('share.peopleLabel')} className="flex flex-col">{folds && !everyone ? lines.slice(0, PEOPLE) : lines}</ul>
       {folds && <button type="button" aria-expanded={everyone} className={LINK} onClick={() => setEveryone(!everyone)}>{t(everyone ? 'sharePage.fewerPeople' : 'sharePage.allPeople')}</button>}
-      {problem('people')}
     </div>
   );
 
   const apartFrom = sharing?.apartFrom;
-  const place = canManage && sharing && (
+  const place = canManage && (
     <>
-      {(abovePeople.length + moreAbove > 0 || (separates && scope === 'inherit')) && (
+      {problem('people')}
+      {sharing && (abovePeople.length + moreAbove > 0 || (separates && scope === 'inherit')) && (
         <button type="button" disabled={busy} className={LINK} onClick={() => setPages({ownAccess: true})}>{t('sharePages.separate')}</button>
       )}
-      {settings?.ownAccess && (apartFrom || above) && (
+      {sharing && settings?.ownAccess && (apartFrom || above) && (
         <div data-share-stack className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
           <span className="min-w-0 break-words">
             {t('sharePages.apart', {who: [...(apartFrom?.names ?? []), ...(apartFrom?.more ? [peopleCount(apartFrom.more)] : []), ...(above ? [t(SCOPE[above.visibility])] : [])].join(comma)})}
@@ -431,14 +456,19 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
     </div>
   );
 
+  const outcome = stopped?.is === 'not' ? t('sharePage.stillShared')
+    : stopped?.is !== 'done' ? null
+      : value === 'public' && owned ? [t(stopped.people ? 'sharePage.stoppedPeople' : 'sharePage.stoppedFollows'), t('sharePage.stoppedOpen')].join(say)
+        : value === 'authenticated' && owned ? [t('sharePage.stopped'), t('sharePage.afterAccounts')].join(say) : t('sharePage.stopped');
+  const seen = stopped?.is === 'not' || (owned && (value === 'public' || value === 'authenticated'));
   const url = value === 'public' && linkWorks ? pageLinkUrl(pageId) : null;
   const all = canManage && <button type="button" className={LINK} onClick={openAccess}>{t('access.fromShare')}</button>;
   return (
     <div ref={root} className="contents">
       {header}
-      <div data-testid="share-dialog-body" aria-busy={loading || busy} className="flex min-w-0 flex-col gap-4">
-        <p role="status" className={said?.open ? 'rounded-md bg-muted px-3 py-2.5 text-sm' : 'sr-only'}>{said?.text}</p>
-        {loading && <Loader2 aria-hidden className="h-4 w-4 animate-spin text-muted-foreground" />}
+      <div data-testid="share-dialog-body" aria-busy={!now || busy} className="flex min-w-0 flex-col gap-4">
+        <p role="status" className={outcome && seen ? 'rounded-md bg-muted px-3 py-2.5 text-sm' : 'sr-only'}>{outcome}</p>
+        {!now && <Loader2 aria-hidden className="h-4 w-4 animate-spin text-muted-foreground" />}
         {browserLocal && <p className="rounded-md bg-muted px-3 py-2.5 text-sm">{t('share.browserLocalNotice')}</p>}
         {/* Always in this order, whatever the page is set to. */}
         {state && <>{who}{under}</>}
@@ -452,7 +482,7 @@ export function SharePanel({pageId, canManage, onClose}: {pageId: string; canMan
             <div className="flex flex-wrap items-center justify-end gap-2">
               {canManage && sharing?.stop && <Button variant="ghost" size="sm" className={cn('mr-auto -ml-3', DANGER_OUTLINE)} disabled={busy} onClick={() => {setError(null); setView('stop');}}>{t('sharePage.stop')}</Button>}
               {canManage && onlyHere ? <Button variant="outline" size="sm" onClick={() => setView('address')}>{t('sharePage.turnOn')}</Button>
-                : !(added && linkWorks) && <CopyLink pageId={pageId} primary={value === 'public' && !closed} />}
+                : !(added && linkWorks) && <CopyLink pageId={pageId} primary={value === 'public' && !closed && visitors !== 'unread'} />}
             </div>
           </div>
         )}

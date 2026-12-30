@@ -1,4 +1,4 @@
-import {useId, useLayoutEffect, useRef, useState} from 'react';
+import {useId, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import type {PageSharing, PageVisibility, SharingKept} from '@book.dev/sdk';
 import {Button} from '@/components/ui/button';
 import {databaseRows} from '@/lib/networkAudience';
@@ -72,7 +72,7 @@ export function KeptAsTheyAre({kept, lost = null, to, action, busy, onCancel, on
  * is there before anything is shared. Where the page is shared already, including them
  * opens them to those people, so that is asked first.
  */
-export function SharePagesUnder({sharing, scope, include, shared, still, people, busy, onChoose, onChange, onEnd}: {
+export function SharePagesUnder({sharing, scope, include, shared, still, people, busy, problem, onChoose, onChange, onEnd}: {
   sharing: PageSharing;
   scope: PageVisibility;
   include: boolean;
@@ -84,6 +84,8 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
   /** Whether people were added to this page together with the pages under it. */
   people: boolean;
   busy: boolean;
+  /** What went wrong with the last change here. */
+  problem?: ReactNode;
   /** Something was picked in the menu, which may still ask before it changes anything. */
   onChoose: () => void;
   onChange: (include: boolean) => void;
@@ -152,6 +154,7 @@ export function SharePagesUnder({sharing, scope, include, shared, still, people,
           }
         }}
       />
+      {problem}
       {still === null && !asking && <p className="text-xs text-muted-foreground">{t('sharePages.stillClosed')}</p>}
       {still && !asking && (
         <div data-share-stack className="flex items-center justify-between gap-3 text-xs text-muted-foreground">

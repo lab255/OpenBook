@@ -38,6 +38,7 @@ const client: Partial<DataClient> = {
   getPage: async () => null,
   getPageVisibility: async () => null,
   listPageAcl: async () => [],
+  getPageSharing: async () => { throw new Error('404'); },
   listMembers: async () => [],
   getAccessSummary: async () => { throw new Error('not here'); },
 };
@@ -65,9 +66,10 @@ describe('ShareDialog on a browser-local workspace', () => {
     expect(await screen.findByText(/opens their own library, not this page/)).toBeTruthy();
     // The unclaimed-instance disclosure presupposes reachability — superseded.
     expect(screen.queryByText(/These settings take effect once this library has an owner/)).toBeNull();
+    expect(screen.getByText('Only you can open it.')).toBeTruthy();
     // Still functional, not hidden: the scope picker and invite field render.
-    expect(screen.getByLabelText('Who can access')).toBeTruthy();
-    expect(screen.getByLabelText('Invite people')).toBeTruthy();
+    expect(screen.getByRole('radiogroup', {name: 'Who can open this page?'})).toBeTruthy();
+    expect(screen.getByLabelText('Add people')).toBeTruthy();
   });
 
   it('keeps the reachable-instance disclosures without the flag', async () => {

@@ -6400,6 +6400,11 @@ export class PageStore {
       const stated = update.underForAll ?? update.under;
       const had = before.visibility_under;
       const ownAccess = update.ownAccess ?? before.own_access;
+      if (update.usual && visibility === 'inherit') {
+        const nodes = await readAccessNodes(tx, [pageId]);
+        const now = foldAccess(new Map([...nodes, [pageId, {...nodes.get(pageId)!, visibility, ownAccess}]]), await this.libraryVisibility(tx))(pageId)!.visibility;
+        if (now !== update.usual) throw new HTTPException(409, {message: 'who can usually open this page has changed'});
+      }
       const under = stated !== undefined ? (stated && visibility !== 'inherit' ? visibility : null)
         : had && update.visibility !== undefined ? keptUnder(await readAccessNodes(tx, [pageId]), pageId, visibility, ownAccess, await this.libraryVisibility(tx)) : had;
       // To put a page back with what is above it, and nothing else, is for all of them.

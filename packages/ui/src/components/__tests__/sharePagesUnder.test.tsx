@@ -58,8 +58,6 @@ async function dialog({settings = {}, grants = [], sharing = {}}: {
 }
 const what = () => held(WHAT);
 const choose = async (name: string, option: string) => {
-  // Once people were added, who else can open the page folds away.
-  if (!group(name)) fireEvent.click(screen.getByRole('button', {name: 'Who can open it'}));
   await act(async () => {fireEvent.click(within(group(name)!).getByRole('radio', {name: new RegExp(option)}));});
 };
 const add = async (email: string) => {
@@ -147,7 +145,7 @@ describe('sharing a page with the pages under it', () => {
   it('says so when a page goes back to the library’s setting', async () => {
     const client = await dialog({settings: {visibility: 'public', under: true}});
     await choose(WHO, '^Members of this library');
-    expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'inherit', under: true});
+    expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'inherit', under: true, usual: 'members'});
   });
 
   it('says what the pages under it still have, and can end that', async () => {
@@ -159,6 +157,14 @@ describe('sharing a page with the pages under it', () => {
     expect(client.setPageVisibility).toHaveBeenLastCalledWith('p1', {visibility: 'restricted'});
     await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Stop sharing them'}));});
     expect(client.setPageVisibility).toHaveBeenLastCalledWith('p1', {underForAll: false});
+  });
+
+  it('says beside it when closing them failed, also with people added', async () => {
+    const client = await dialog({settings: {visibility: 'members', under: true}, grants: [grant('ann@example.com', {under: true})]});
+    client.setPageVisibility.mockRejectedValueOnce(new Error('OpenBook request failed (403 Forbidden)'));
+    await choose(WHAT, ONLY);
+    expect(within(screen.getByTestId('share-pages-under')).getByRole('alert').textContent).toBe('You don’t have permission to change sharing for this page.');
+    expect(what()).toBe(ALL);
   });
 
   it('says how many pages a change for this page alone keeps separate, before it is made', async () => {
@@ -287,7 +293,7 @@ describe('sharing a page with the pages under it', () => {
     expect(screen.getByText('3 pages under it stay shared as they are now and are kept separate from this page.')).toBeTruthy();
     expect(client.setPageVisibility).not.toHaveBeenCalled();
     await act(async () => {fireEvent.click(screen.getByRole('button', {name: 'Change access'}));});
-    expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'inherit'});
+    expect(client.setPageVisibility).toHaveBeenCalledWith('p1', {visibility: 'inherit', usual: 'members'});
     expect(screen.queryByText(/kept separate/)).toBeNull();
   });
 

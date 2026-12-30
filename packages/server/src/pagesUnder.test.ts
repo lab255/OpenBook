@@ -1082,6 +1082,47 @@ describe('a backup', () => {
   });
 });
 
+describe('going back to the usual access', () => {
+  const back = (id: string, usual?: string, over = {}) => send('owner', 'PUT', `/api/pages/${id}/visibility`, {visibility: 'inherit', ...(usual ? {usual} : {}), ...over});
+
+  it('writes nothing if that is not what was shown', async () => {
+    const id = await page('Page', null, 'restricted');
+    expect((await back(id, 'members')).status).toBe(200);
+    await store.setPageVisibility(id, 'restricted');
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
+    expect((await back(id, 'members')).status).toBe(409);
+    expect(await readers(id)).toEqual([]);
+    expect((await back(id, 'public')).status).toBe(200);
+    expect(await readers(id)).toContain('guest');
+    // An app that doesn't say what it showed is served as before.
+    await store.setPageVisibility(id, 'restricted');
+    expect((await back(id)).status).toBe(200);
+  });
+
+  it('looks at the page above, as the page itself says it', async () => {
+    const top = await page('Section');
+    const id = await page('Page', top, 'restricted');
+    await store.setPageVisibility(top, {visibility: 'public', under: true});
+    expect((await back(id, 'members')).status).toBe(409);
+    expect((await back(id, 'public')).status).toBe(200);
+    // One that is kept separate is never more open than either.
+    await store.setPageVisibility(id, {visibility: 'restricted', ownAccess: true});
+    expect((await back(id, 'public')).status).toBe(409);
+    expect((await back(id, 'members')).status).toBe(200);
+    await store.updateInstanceConfig({defaultVisibility: 'public'});
+    await store.setPageVisibility(top, {visibility: 'members', under: true});
+    await store.setPageVisibility(id, {visibility: 'restricted'});
+    expect((await back(id, 'public')).status).toBe(409);
+    expect((await back(id, 'members')).status).toBe(200);
+  });
+
+  it('takes only what makes sense', async () => {
+    const id = await page('Page');
+    for (const usual of ['inherit', 'everyone']) expect((await back(id, usual)).status).toBe(400);
+    expect((await back(id, 'members', {visibility: 'public'})).status).toBe(400);
+  });
+});
+
 describe('stopping to share a page', () => {
   const stop = (who: string, id: string) => send<PageVisibilitySettings>(who, 'POST', `/api/pages/${id}/sharing/stop`, {});
   const said = async (id: string, who = 'owner') => (await send<PageSharing>(who, 'GET', `/api/pages/${id}/sharing`)).body.stop;

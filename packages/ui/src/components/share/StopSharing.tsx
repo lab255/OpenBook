@@ -10,8 +10,10 @@ import {personName} from './words';
 const NAMED = 5;
 
 /** Asked before a page is no longer shared: all that ends, and who can open it after that. */
-export function StopSharing({stop, grants, form, busy, error, onCancel, onGo}: {
+export function StopSharing({stop, owned, grants, form, busy, error, onCancel, onGo}: {
   stop: SharingStop;
+  /** Until the library has an owner, nothing here decides who can open the page. */
+  owned: boolean;
   grants: PageAcl[];
   /** Whether the page itself has a form for others. */
   form: boolean;
@@ -30,7 +32,7 @@ export function StopSharing({stop, grants, form, busy, error, onCancel, onGo}: {
     restricted: 'sharePage.afterNobody', members: stop.usual ? 'sharePage.afterMembersUsual' : 'sharePage.afterMembers', authenticated: 'sharePage.afterAccounts', public: 'sharePage.afterAnyone',
   } as const;
   const notes = [
-    t(after[stop.visibility]),
+    t(owned ? after[stop.visibility] : 'share.unclaimedNotice'),
     stop.stay > 0 && t(stop.stay === 1 ? 'sharePage.stayOne' : 'sharePage.stayMany', {n: stop.stay}),
     form && stop.ends === 'public' && t('sharePage.formStops'),
     stop.forms > 0 && t('sharePage.formLinks'),
