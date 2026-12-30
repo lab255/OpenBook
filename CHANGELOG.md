@@ -1,3 +1,35 @@
+## 4.7.0 (2026-12-30)
+
+### 🚀 Features
+
+- access, accounts and connected apps for 4.7.0 ([#573](https://github.com/lab255/OpenBook/pull/573))
+- **app:** give Claude Code one finished command to connect ([#555](https://github.com/lab255/OpenBook/pull/555))
+- **app:** show who can open your library in one place ([#562](https://github.com/lab255/OpenBook/pull/562))
+- **app:** show your accounts in the profile menu and sign out by name ([#561](https://github.com/lab255/OpenBook/pull/561))
+- **app:** make local network access view only ([#565](https://github.com/lab255/OpenBook/pull/565))
+- **app:** take the library off the web when its account signs out ([#566](https://github.com/lab255/OpenBook/pull/566))
+- **app:** offer older text that a page has but doesn't show ([#567](https://github.com/lab255/OpenBook/pull/567))
+- **server:** show the name and email of people who sign in with Able ([#559](https://github.com/lab255/OpenBook/pull/559))
+- **web:** show how a sign-in ended and go back to where it started ([#558](https://github.com/lab255/OpenBook/pull/558))
+
+### 🩹 Fixes
+
+- **app:** keep a library's web address with the account that turned it on ([#563](https://github.com/lab255/OpenBook/pull/563))
+- **app:** say what visitors can do ([#569](https://github.com/lab255/OpenBook/pull/569))
+- **mcp:** return long pages in parts instead of cutting them ([#548](https://github.com/lab255/OpenBook/pull/548))
+- **mcp:** let database rows hold formatted text and pictures ([#547](https://github.com/lab255/OpenBook/pull/547))
+- **server:** keep email invitations with the service that confirms them ([#551](https://github.com/lab255/OpenBook/pull/551))
+- **server:** keep a page's older text when a save replaces it ([#564](https://github.com/lab255/OpenBook/pull/564))
+- **ui:** keep a refused account in place, and let people end a sign-in ([#550](https://github.com/lab255/OpenBook/pull/550))
+- **ui:** convert old pages safely when several devices open them ([#560](https://github.com/lab255/OpenBook/pull/560))
+- **ui:** ask again what a person may do when their sign-in arrives ([#570](https://github.com/lab255/OpenBook/pull/570))
+- **ui:** a menu reopened while it closes stays open ([#571](https://github.com/lab255/OpenBook/pull/571))
+
+### ❤️ Thank You
+
+- Claude Opus 5.6
+- Eliot Lim @eliotlim
+
 ## 4.6.3 (2026-12-29)
 
 ### 🩹 Fixes
