@@ -94,7 +94,7 @@ export {
   type FormUploadRequest,
   type FormUploadResult,
 } from './forms.js';
-export type {DataClient, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client.js';
+export type {DataClient, PutAssetOptions, StoredAsset, PageSubscription, FetchLike, LiveSourceLike, HttpDataClientOptions, IdentityCredential, CreateAgentTokenInput, CreatedAgentToken, AgentTokenList} from './client.js';
 export {HttpDataClient, IdentityRejectedError} from './client.js';
 export {
   AGENT_ASSET_MIMES,
@@ -394,6 +394,7 @@ export {
   type InstanceConfigWithRev,
   type InstanceInfo,
   type StoredEdit,
+  type VisitorMark,
   type LibraryBinding,
   type LibraryRoster,
   type LibraryRosterEntry,
@@ -401,6 +402,7 @@ export {
 export type {AccessForm, AccessOpenPage, AccessPageGrant, AccessPageRef, AccessSummary} from './access.js';
 export {
   authorize,
+  hasOwnAccess,
   isEmailAuthoritative,
   type Role,
   type EffectiveVisibility,
@@ -608,9 +610,11 @@ export {
   type VerifiedDownload,
 } from './registryClient.js';
 export {buildSampleDocument, seedSampleDocument, SAMPLE_DOCUMENT_NAME} from './sampleDocument.js';
+export {guestNameFrom, guestNameHeader, isBlank, plainName, shownName, UNNAMED_AUTHOR, VISITOR_NAME, visibleText, visitorText} from './names.js';
 export type {
   CommentRun,
   AuthoredIdentity,
+  SuggestedFor,
   SuggestionAuthorKind,
   SuggestionKind,
   SuggestionStatus,

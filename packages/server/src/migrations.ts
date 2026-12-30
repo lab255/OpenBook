@@ -938,6 +938,58 @@ const MIGRATIONS: Migration[] = [
     `CREATE TRIGGER database_revision BEFORE INSERT OR UPDATE OR DELETE ON databases
      FOR EACH ROW EXECUTE FUNCTION bump_database_revision()`,
   ]},
+  // A file that waits for review with the change it belongs to (`canReadAsset`). An app from
+  // before this ignores the column: it adds files as FALSE, and gives a held one to every
+  // reader of the page, as it always did.
+  {name: '0041_asset_refs_held', statements: [
+    'ALTER TABLE asset_refs ADD COLUMN IF NOT EXISTS held BOOLEAN NOT NULL DEFAULT FALSE',
+    // Whatever writes the page: once it has the file, the file waits no longer, also when it
+    // moves on to another page. Only for the page it was uploaded to: another page can be
+    // one that the agent may change. Most saves have no file waiting and stop at the first
+    // line. The others read the page's text once, however many files wait, for the ids in it:
+    // 64 hex digits, also next to a few others, as in `%2f<id>`.
+    `CREATE FUNCTION release_held_assets() RETURNS trigger AS $$
+     BEGIN
+       IF NOT EXISTS (SELECT 1 FROM asset_refs WHERE page_id = NEW.id AND held) THEN RETURN NULL; END IF;
+       UPDATE asset_refs SET held = FALSE WHERE page_id = NEW.id AND held AND asset_id IN (
+         SELECT substr(hit[1], start, 64)
+         FROM regexp_matches(NEW.data::text || ' ' || NEW.properties::text, '[0-9a-f]{64,}', 'g') AS hit,
+           generate_series(1, least(length(hit[1]) - 63, 32)) AS start);
+       RETURN NULL;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE TRIGGER page_has_held_asset AFTER UPDATE OF data, properties ON pages
+     FOR EACH ROW EXECUTE FUNCTION release_held_assets()`,
+  ]},
+  // A file belongs to a form only while nobody else has stored or linked it: then the form
+  // routes may delete it with the form (`deleteFormFiles`). In doubt they keep it, as with
+  // every form from before this, also a sent one: the next upload of its file would take over
+  // the claim. The trigger comes before the check for an existing file, so
+  // storing one again counts too, and waits for a form that is being given up.
+  {name: '0042_form_files_of_others', statements: [
+    'UPDATE form_uploads SET owns_asset = FALSE WHERE owns_asset',
+    `CREATE FUNCTION asset_has_others() RETURNS trigger AS $$
+     DECLARE file TEXT;
+     BEGIN
+       IF TG_TABLE_NAME = 'assets' THEN file := NEW.id; ELSE file := NEW.asset_id; END IF;
+       UPDATE form_uploads SET owns_asset = FALSE WHERE asset_id = file AND owns_asset;
+       RETURN NEW;
+     END; $$ LANGUAGE plpgsql`,
+    `CREATE TRIGGER asset_stored BEFORE INSERT ON assets
+     FOR EACH ROW EXECUTE FUNCTION asset_has_others()`,
+    `CREATE TRIGGER asset_linked BEFORE INSERT ON asset_refs
+     FOR EACH ROW EXECUTE FUNCTION asset_has_others()`,
+  ]},
+  // For whom the assistant made a suggestion, and what tells whether an author is somebody the
+  // page is shared with by email (`emailKeyOf`). NULL: from before, not known.
+  {name: '0043_review_askers', statements: [
+    'ALTER TABLE IF EXISTS suggestions ADD COLUMN IF NOT EXISTS asked_by JSONB',
+    'ALTER TABLE IF EXISTS suggestions ADD COLUMN IF NOT EXISTS author_email_key TEXT',
+    'ALTER TABLE IF EXISTS comments ADD COLUMN IF NOT EXISTS author_email_key TEXT',
+  ]},
+  // How the author of an old version came in. NULL: from before, or nobody saved it.
+  {name: '0044_version_author_verified', statements: [
+    'ALTER TABLE page_versions ADD COLUMN IF NOT EXISTS author_verified TEXT',
+  ]},
 ];
 
 /** Apply all pending migrations. Idempotent; safe on every boot. */

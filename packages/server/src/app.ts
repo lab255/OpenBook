@@ -83,6 +83,7 @@ import {
   type LedgerReverseOptions,
   type LedgerTransactionState,
   guestPrincipal,
+  hasOwnAccess,
   canonicalId,
   suggestedRow,
   localPrincipal,
@@ -1236,6 +1237,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     });
   };
 
+  // Files of forms that were never sent. The visitor who happens to come by has nothing to do
+  // with them, so a clean-up that fails is left to the next one.
+  const cleanUpForms = (): Promise<unknown> => store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS).catch((err: unknown) => {
+    console.error('OpenBook form clean-up failed:', err);
+  });
+
   // The server-managed AI usage database (C1) is read-only over the API. The
   // DB-route guard (`rejectManaged`, below) covers `/api/databases/*`, but its
   // host page and attribution rows are ordinary pages reachable through the generic
@@ -1377,7 +1384,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (formRateLimited(c, pageId, formId)) {
         return c.json({error: 'rate limit exceeded'}, 429);
       }
-      await store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS);
+      await cleanUpForms();
       const input = validateFormSubmissionRequest(body);
       const submittedAt = new Date().toISOString();
       if (
@@ -1601,7 +1608,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (formRateLimited(c, pageId, formId)) {
         return c.json({error: 'rate limit exceeded'}, 429);
       }
-      await store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS);
+      await cleanUpForms();
       const input = validateFormUploadRequest(body);
       if (!isFormFilesField(form.schema, input.fieldId)) {
         return c.json({error: 'invalid form upload field'}, 400);
@@ -1650,7 +1657,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   // reachable (readable) by that page's readers and never lands orphaned/ungated.
   // The body is raw binary (its `Content-Type` is the stored mime) or, for the
   // in-webview transports whose bridge corrupts raw binary, a JSON `{data: base64,
-  // mime}`. Returns `{id}` — the SHA-256 content hash; a byte-identical re-upload
+  // mime}`. Returns `{id}` — the SHA-256 content hash, with `held` where the file waits for review; a byte-identical re-upload
   // dedups to the same id. 201 / 400 / 403|404 (write gate) / 413 (too large).
   app.post(
     API.assets,
@@ -1695,17 +1702,23 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       // A6 storage budget: a NEW asset over the instance budget is rejected 507
       // (Insufficient Storage) — never a 5xx crash. A byte-identical re-upload of
       // content already stored is a dedup no-op and never throws.
-      let id: string;
+      const agentToken = c.get('agentToken');
+      let stored: {id: string; held?: true};
       try {
-        ({id} = await store.putAssetAndRef(bytes, safeMime, pageId, {
+        stored = await store.putAssetAndRef(bytes, safeMime, pageId, {
           maxTotalBytes: ASSET_STORAGE_BUDGET_BYTES > 0 ? ASSET_STORAGE_BUDGET_BYTES : undefined,
-        }));
+          // Where an agent's changes are reviewed, its files wait for that too. An agent without
+          // a token isn't known as one here, so its tools ask for it.
+          held: c.req.query('hold') === '1',
+          ...(agentToken ? {agent: {tokenId: agentToken.id, principal: c.get('principal')}} : {}),
+        });
       } catch (err) {
         if (err instanceof AssetBudgetError) return c.json({error: 'asset storage is full'}, 507);
         throw err;
       }
-      logEdit(c, pageId, 'asset.upload', id);
-      return c.json({id}, 201);
+      // A file that waits hasn't changed the page. Like a suggestion, only its reviewers hear of it.
+      logEdit(c, pageId, stored.held ? 'suggestion.upload' : 'asset.upload', stored.id);
+      return c.json(stored, 201);
     },
   );
 
@@ -1913,7 +1926,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     bodyLimit({maxSize: AWARENESS_MAX_BYTES, onError: (c) => c.json({error: 'request body too large'}, 413)}),
     async (c) => {
       const id = c.req.param('id');
-      await requireAccess(c, store, 'read', id);
+      const {canWrite} = await requireAccess(c, store, 'read', id);
       const body = await c.req
         .json<{update?: string; clientId?: number}>()
         .catch(() => ({}) as {update?: string; clientId?: number});
@@ -1928,6 +1941,8 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
         Buffer.from(body.update, 'base64'),
         awarenessUser(c.get('principal')),
         clientId,
+        // An agent has no editor, so it never is the one that saves for everybody.
+        canWrite && !c.get('agentToken'),
       );
       if (stamped.length === 0) return c.json({error: 'missing or invalid update'}, 400);
       const stampedB64 = Buffer.from(stamped).toString('base64');
@@ -2613,7 +2628,9 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     await requireAccess(c, store, 'read', id);
     const agentEdits = (await store.getPageAgentEdits(id)) ?? 'inherit';
     const effective = await resolveAgentEditsForPage(store, id);
-    return c.json({agentEdits, effective});
+    // Files can wait for review here (`hold` on the upload). A client that asks for that needs
+    // to know: older servers ignore it, and show the file at once.
+    return c.json({agentEdits, effective, holdsFiles: true});
   });
 
   app.put(`${API.pages}/:id/agent-edits`, async (c) => {
@@ -2635,11 +2652,12 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   });
 
   // A page's change provenance (the edit log), newest first. The top row is its
-  // "last edited by". `?limit=` caps the count (default 100, max 1000).
+  // "last edited by". `?limit=` caps the count (default 100, max 1000). A comment or a
+  // suggestion doesn't edit the page: `?review=1` lists them too, for those who see them.
   app.get(`${API.pages}/:id/edits`, async (c) => {
     await requireAccess(c, store, 'read', c.req.param('id'));
     const limit = Number(c.req.query('limit') ?? 100);
-    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100);
+    const edits = await store.listEdits(c.req.param('id'), Number.isFinite(limit) ? limit : 100, c.req.query('review') === '1' && await store.canSeeReview(c.get('principal'), c.req.param('id')));
     if (await callerCanEdit(c, c.req.param('id'))) return c.json(edits);
     // Others see who changed the page and when. The details say more than the page does: who it
     // is shared with, its earlier names, a file or version that they can't open.
@@ -2689,7 +2707,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   // ── Trash (soft-deleted pages) ───────────────────────────────────────────────
 
-  app.get(API.trash, async (c) => c.json(await store.filterReadablePages(c.get('principal'), await store.listTrash())));
+  app.get(API.trash, async (c) => c.json(await store.listTrashFor(c.get('principal'))));
 
   // Restore a trashed page (and the subtree trashed with it). The page lives only
   // in the trash, so the write gate resolves its scope/ACL directly (the store's
@@ -2942,7 +2960,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (databaseFormRateLimited(c, databaseId, viewId, capabilityHash)) {
         return c.json({error: 'rate limit exceeded'}, 429);
       }
-      await store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS);
+      await cleanUpForms();
       const input = validateDatabaseFormUploadRequest(body);
       if (!isDatabaseFormFilesField(database, view, input.fieldId)) {
         return c.json({error: 'invalid form upload field'}, 400);
@@ -3017,7 +3035,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
       if (databaseFormRateLimited(c, databaseId, viewId, capabilityHash)) {
         return c.json({error: 'rate limit exceeded'}, 429);
       }
-      await store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS);
+      await cleanUpForms();
       const input = validateDatabaseFormSubmissionRequest(body);
       const validation = validateRowAgainstForm(database.schema, view, input.fields);
       if (!validation.ok) return c.json({errors: validation.errors}, 400);
@@ -3619,8 +3637,14 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
     return row && row !== 'unknown' ? row.id : suggestion.pageId;
   };
 
+  /** Reading a page is enough to comment on it, but not to read what others said. */
+  const requireReview = async (c: Context<AppEnv>, pageId: string): Promise<void> => {
+    if (hasOwnAccess(await requireAccess(c, store, 'read', pageId))) return;
+    throw new HTTPException(403, {message: 'Comments and suggestions are shown only to members of this library and people this page is shared with'});
+  };
+
   app.get(`${API.pages}/:id/suggestions`, async (c) => {
-    await requireAccess(c, store, 'read', c.req.param('id'));
+    await requireReview(c, c.req.param('id'));
     const status = c.req.query('status') as SuggestionStatus | undefined;
     return c.json(await store.listSuggestionsFor(c.get('principal'), c.req.param('id'), status));
   });
@@ -3670,7 +3694,7 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
   });
 
   app.get(`${API.pages}/:id/comments`, async (c) => {
-    await requireAccess(c, store, 'read', c.req.param('id'));
+    await requireReview(c, c.req.param('id'));
     return c.json(await store.listCommentsFor(c.get('principal'), c.req.param('id')));
   });
 
@@ -3691,10 +3715,11 @@ export function createApp(store: PageStore, ai?: AiService, hub: PageHub = new P
 
   app.delete('/api/comments/:id', async (c) => {
     // Gate deletion on WRITE of the parent page (OB-190 follow-up, [MED]). A
-    // missing comment and an unreadable parent both 404 (no existence oracle).
+    // missing comment and one the caller can't see both 404 (no existence oracle).
     const existing = await store.getComment(c.req.param('id'));
     const suggestion = existing?.suggestionId ? await store.getSuggestion(existing.suggestionId) : null;
-    if (!existing || (suggestion && !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) return c.json({error: 'comment not found'}, 404);
+    if (!existing || !(await store.canSeeReview(c.get('principal'), existing.pageId))
+      || (suggestion && !(await store.canSeeSuggestion(c.get('principal'), suggestion)))) return c.json({error: 'comment not found'}, 404);
     await requireAccess(c, store, 'write', existing.pageId);
     await requireAgentDirectWrite(c, existing.pageId);
     const deleted = await store.deleteComment(c.req.param('id'));

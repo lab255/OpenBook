@@ -3,7 +3,8 @@ import {Trash2} from 'lucide-react';
 import type {StoredSuggestion} from '@book.dev/sdk';
 import {Fold, NewText} from '@/components/AgentApproval';
 import {DANGER_INK} from '@/components/ui/danger-app-classes';
-import {shownName, visibleText} from '@/lib/shownName';
+import {authorLine} from '@/lib/authors';
+import {visibleText} from '@/lib/shownName';
 import type {ChangeLine} from '@/lib/suggestionPreview';
 import {cn} from '@/lib/utils';
 import {useTranslation} from '@/providers';
@@ -72,7 +73,7 @@ export function SuggestionWords({suggestion: s}: {suggestion: StoredSuggestion})
   if (!words) return null;
   return (
     <div className="text-xs text-muted-foreground" data-suggestion-words>
-      <p>{t('review.wrote', {name: shownName(s.authorName)})}</p>
+      <p>{t('review.wrote', {name: authorLine(t, s)})}</p>
       <blockquote className="break-words border-l-2 border-border pl-2"><NewText text={words} /></blockquote>
     </div>
   );

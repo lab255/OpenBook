@@ -230,6 +230,21 @@ describe('migration 0030 — able assertion binding', () => {
   });
 });
 
+describe('migration 0042 — files that came with a form', () => {
+  it('keeps those from before, when nobody noted who else had them', async () => {
+    const db = await freshDb();
+    await db.query('DROP FUNCTION asset_has_others() CASCADE');
+    await db.query('DELETE FROM _migrations WHERE name = \'0042_form_files_of_others\'');
+    const page = randomUUID();
+    await db.query('INSERT INTO pages (id, data) VALUES ($1, \'{}\')', [page]);
+    await db.query('INSERT INTO assets (id, bytes, mime, size) VALUES (\'a\', \'\', \'image/png\', 0)');
+    await db.query('INSERT INTO form_uploads (token, asset_id, page_id, form_id, field_id, file_name, owns_asset) VALUES (\'t\', \'a\', $1, \'f\', \'g\', \'n\', TRUE)', [page]);
+    await runMigrations(db);
+    expect(await db.query('SELECT owns_asset FROM form_uploads')).toEqual([{owns_asset: false}]);
+    await db.close();
+  });
+});
+
 describe('migration 0011 — existing database with data', () => {
   it('back-fills visibility=inherit on pre-existing pages and is idempotent', async () => {
     // Simulate a pre-0011 workspace: a real pages table with a row, with 0001..0010
@@ -238,10 +253,11 @@ describe('migration 0011 — existing database with data', () => {
     await db.query('CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
     // deleted_at is part of the simulated baseline (0004 would have added it);
     // later migrations (0015's partial name index) reference the column. Same
-    // for database_id (0002) and position (0005): 0023's composite row-append
+    // for properties (0002; 0041's trigger), database_id (0002) and position (0005): 0023's composite row-append
     // index is built over both.
     await db.query(`CREATE TABLE pages (
       id UUID PRIMARY KEY, name TEXT, data JSONB NOT NULL DEFAULT '{}'::jsonb,
+      properties JSONB NOT NULL DEFAULT '{}'::jsonb,
       database_id UUID, position DOUBLE PRECISION NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       deleted_at TIMESTAMPTZ)`);

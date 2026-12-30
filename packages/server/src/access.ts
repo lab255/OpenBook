@@ -331,7 +331,8 @@ export function streamGates(store: PageStore, principal: Principal, credentialCh
       case 'list':
         return {type: 'list', pages: await store.filterReadablePages(principal, event.pages)};
       case 'deleted':
-        return (await canListPageCached(event.id)) ? event : null;
+        // The page is in the trash by now. Those who had it open must still hear that it went.
+        return (await store.canListPage(principal, event.id, undefined, true)) ? event : null;
       case 'page':
         return (await canListPageCached(event.page.id)) ? pageEvent(event) : null;
       case 'rows':

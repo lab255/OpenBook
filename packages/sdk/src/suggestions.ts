@@ -37,23 +37,36 @@ export interface CommentRun {
 }
 
 import type {VerifiedVia} from './identity.js';
+import type {VisitorMark} from './provenance.js';
 
 /** Who authored a suggestion or comment. */
 export type SuggestionAuthorKind = 'ai' | 'human';
 
 /**
  * Server-stamped author identity (OB-165) carried alongside the display
- * `authorName`. Unlike `authorName` (a label the client supplies), these come
- * from the request's *verified* principal, so they're the authoritative "who".
+ * `authorName`. These come from the request's principal. So do the name and the
+ * kind, but entries from before that have the name and kind their client gave:
+ * there `authorVerified` still says how the author came in.
  * Absent on rows written before multi-user, or by an unauthenticated path.
  */
-export interface AuthoredIdentity {
+export interface AuthoredIdentity extends VisitorMark {
   /** The principal's stable subject (`iss#sub`, or `guest:<name>`). */
   authorSubject?: string;
   /** The issuer that vouched for a verified author (empty for guests). */
   authorIssuer?: string;
   /** How the author was established (`jws` / `guest` / `unverified` / `local`). */
   authorVerified?: VerifiedVia;
+  /** Whether the author belongs here, as the library is now: its owner, a member, or somebody
+   *  the page is shared with. Absent when the server can't tell, and in a library without owner. */
+  authorMember?: boolean;
+}
+
+/** For whom the built-in assistant made a suggestion: whoever asked it. */
+export interface SuggestedFor extends VisitorMark {
+  name: string;
+  via: VerifiedVia;
+  /** As {@link AuthoredIdentity.authorMember}. */
+  member?: boolean;
 }
 
 /**
@@ -96,6 +109,8 @@ export interface StoredSuggestion extends AuthoredIdentity {
   authorKind: SuggestionAuthorKind;
   /** Display name of the author (e.g. "Assistant" or a person's name). */
   authorName: string;
+  /** The assistant's suggestions only. Their `authorName` says it too. */
+  askedBy?: SuggestedFor;
   kind: SuggestionKind;
   target: SuggestionTarget;
   /** Prior value, rendered in the before→after diff (plain text). */
@@ -118,6 +133,8 @@ export interface StoredSuggestion extends AuthoredIdentity {
 export interface SuggestionInput {
   id?: string;
   pageId: string;
+  /** Set by the server from who is asking: what is said here is ignored. The name is used only
+   *  for the owner on their own device, whom the server doesn't know by name. */
   authorKind: SuggestionAuthorKind;
   authorName: string;
   kind: SuggestionKind;
@@ -140,6 +157,8 @@ export interface StoredComment extends AuthoredIdentity {
   suggestionId?: string | null;
   /** The block this comment is anchored to (a standalone block comment). */
   blockId?: string | null;
+  /** From how the author came in. Older servers don't send it. */
+  authorKind?: SuggestionAuthorKind;
   authorName: string;
   /** Rich-text body (bold/italic/underline/links). */
   body: CommentRun[];
@@ -154,6 +173,7 @@ export interface CommentInput {
   pageId: string;
   suggestionId?: string | null;
   blockId?: string | null;
+  /** As in {@link SuggestionInput}. */
   authorName: string;
   body: CommentRun[];
   parentId?: string | null;

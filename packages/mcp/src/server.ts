@@ -707,10 +707,9 @@ const MCP_SUGGESTION_KIND: Record<McpWriteKind, SuggestionKind> = {
 };
 
 /**
- * Display author for suggestions an MCP client proposes. `authorKind` is `ai`
- * (a machine-generated proposal a human reviews) — this label lets the reviewer
- * see the change originated from an external MCP client rather than the in-app
- * assistant.
+ * Display author for suggestions an MCP client proposes. Only servers up to 4.7
+ * use it, and the `ai` sent with it. Later ones set both themselves: the name of
+ * the agent token, or a visitor without one.
  */
 const MCP_AUTHOR_NAME = 'MCP client';
 
@@ -1175,15 +1174,15 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
     },
   );
 
-  // Assets are immediate binary writes, never suggestions: suggestion payloads
-  // must not contain bytes. The same per-page policy gate as document writes is
-  // consulted, but only direct mode permits an upload; append_blocks remains
-  // independently gated and may still become a reviewable suggestion.
+  // Assets are binary writes, never suggestions: suggestion payloads must not
+  // contain bytes. On a page that reviews changes the file waits (`hold`) until a
+  // suggestion that shows it is accepted. The client refuses that on a server that
+  // is too old to hold files, so nothing is published there without review.
   server.registerTool(
     'upload_asset',
     {
       title: 'Upload asset',
-      description: 'Upload a raster image or inert binary asset and return its assetId for an image or htmlArtifact block. Requires direct-write policy; bytes are never put in a suggestion.',
+      description: 'Upload a raster image or inert binary asset and return its assetId for an image or htmlArtifact block. Works in every mode. Where changes are reviewed, the file waits until a suggestion that shows it is accepted, and the result says so.',
       inputSchema: {
         pageId: z.string().describe('The existing page that will reference the asset.'),
         mime: z.string().describe('An allowed raster image MIME, or application/octet-stream for htmlArtifact.'),
@@ -1195,7 +1194,7 @@ export function createOpenBookMcpServer(library: PolicyClient, options: OpenBook
         const result = await uploadAgentAsset({pageId, mime, base64}, {
           pageExists: async (id) => Boolean(await client.getPage(id)),
           canWrite: (id) => resolveWritePolicy(id),
-          put: async (bytes, safeMime, id) => client.putAsset(bytes, safeMime, id),
+          put: async (bytes, safeMime, id, hold) => client.putAsset(bytes, safeMime, id, {hold}),
         });
         return text(JSON.stringify(result));
       } catch (err) {

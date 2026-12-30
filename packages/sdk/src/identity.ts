@@ -568,7 +568,7 @@ export function principalFromClaims(claims: IdentityClaims, header?: IdentityHea
     kind: 'user',
     subject: `${claims.iss}#${claims.sub}`,
     issuer: claims.iss,
-    name: claims.name ?? '',
+    name: typeof claims.name === 'string' ? claims.name : '',
     ...(email ? {email} : {}),
     verifiedVia: 'jws',
     assertion: {kid: header?.kid, jti: claims.jti},
@@ -586,7 +586,7 @@ export function unverifiedPrincipalFromClaims(claims: IdentityClaims): Principal
     kind: 'user',
     subject: `${claims.iss}#${claims.sub}`,
     issuer: claims.iss,
-    name: claims.name ?? '',
+    name: typeof claims.name === 'string' ? claims.name : '',
     // Carried for attribution only — an unverified principal is never `jws`, so
     // `emailIsAuthoritative` is false and this email never drives a grant (B1/N8).
     ...(email ? {email} : {}),

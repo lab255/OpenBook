@@ -3,6 +3,8 @@ import {createPortal} from 'react-dom';
 import type {AwarenessState} from '@/blockeditor';
 import {offsetToDom} from '@/blockeditor/richtext';
 import {openDoc} from '@/lib/openDocs';
+import {t as translate} from '@/i18n';
+import {bareName, markAfter} from '@/lib/authors';
 import {presencePeers, readableTextColor, resolveSelectionIndices} from '@/lib/presence';
 import {useAwareness} from './useAwareness';
 
@@ -34,6 +36,8 @@ interface CursorView {
   clientId: number;
   color: string;
   name: string;
+  /** For a visitor. It stays whole when the name is cut. */
+  mark: string;
   caret: Box | null;
   /** Selection highlight rectangles (empty for a collapsed caret). */
   rects: Box[];
@@ -113,7 +117,8 @@ export function RemoteCursors({pageId, containerRef}: {pageId: string; container
       next.push({
         clientId: peer.clientId,
         color: peer.color,
-        name: peer.name,
+        name: bareName(translate, peer),
+        mark: markAfter(translate, peer),
         caret: caretRect ? rel(caretRect) : null,
         rects,
         moveKey: `${idx.anchor}:${idx.head}`,
@@ -173,10 +178,11 @@ export function RemoteCursors({pageId, containerRef}: {pageId: string; container
               <span className="obe-rcursor-flag" style={{backgroundColor: view.color}} />
               <span
                 key={view.moveKey}
-                className="obe-rcursor-label"
+                className="obe-rcursor-label flex max-w-48 gap-1"
                 style={{backgroundColor: view.color, color: readableTextColor(view.color)}}
               >
-                {view.name}
+                <span className="truncate">{view.name}</span>
+                {view.mark && <span className="shrink-0">{view.mark}</span>}
               </span>
             </div>
           )}

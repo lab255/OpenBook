@@ -25,7 +25,7 @@ function storeWith(data: PageSnapshot) {
     getPage: vi.fn(async (id: string) => (id === 'linked' ? {id, name: 'Roses'} as StoredPage : page)),
     savePage: vi.fn(async (input: PageInput) => (page = {...page, ...input, rev: page.rev! + 1} as StoredPage)),
     applyPageUpdate: vi.fn(async () => false),
-    getInstanceInfo: async () => ({agentEdits: 'direct'}), getPageAgentEdits: async () => 'inherit',
+    getEffectiveAgentEdits: async () => 'direct',
     updateSuggestion: async () => ({}), deleteSuggestion: async () => true,
   };
   return {client: client as unknown as ApplyClient & PolicyClient, saves: client.savePage, stored: () => page.data};

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LOCAL_OWNER_HEADER, mintIdentityKeypair, signIdentity, type AgentTokenScope } from '@book.dev/sdk';
+import { LOCAL_OWNER_HEADER, mintIdentityKeypair, signIdentity, type AgentTokenScope, type IdentityClaims } from '@book.dev/sdk';
 import { PgliteDb } from '../db';
 import { PageStore } from '../store';
 import { PageHub } from '../hub';
@@ -31,12 +31,13 @@ export async function accessFixture() {
   const dormant = await store.addMember({ subject: `${ISS}#dormant`, role: 'admin', status: 'suspended' });
   await store.setSetting('agentApi', { enabled: true });
   const headers: Record<string, Record<string, string>> = { guest: {}, local: { [LOCAL_OWNER_HEADER]: 'fixture-secret' } };
-  for (const sub of ['stranger', 'viewer', 'dormant', 'reader', 'writer', 'admin', 'owner']) {
+  const identity = async (sub: string, claims: Partial<IdentityClaims> = {}) => {
     const now = Math.floor(Date.now() / 1000);
-    headers[sub] = {
-      [IDENTITY_HEADER]: await signIdentity(kp.privateKey, { iss: ISS, sub, name: sub, iat: now - 30, exp: now + 3600, jti: `access-${sub}` }, kp.publicJwk.kid)
+    return {
+      [IDENTITY_HEADER]: await signIdentity(kp.privateKey, { iss: ISS, sub, name: sub, iat: now - 30, exp: now + 3600, jti: `access-${sub}`, ...claims }, kp.publicJwk.kid)
     };
-  }
+  };
+  for (const sub of ['stranger', 'viewer', 'dormant', 'reader', 'writer', 'admin', 'owner']) headers[sub] = await identity(sub);
   const mint = async (scope: AgentTokenScope, sub = 'owner') => {
     const { token, hash, preview } = generateAgentToken();
     const meta = await store.createAgentToken({
@@ -65,7 +66,7 @@ export async function accessFixture() {
     return p;
   };
   return {
-    db, store, hub, ai, dir, headers, app, page, mint, dormant, close: async () => { await store.close(); rmSync(dir, { recursive: true, force: true }); }
+    db, store, hub, ai, dir, headers, app, page, mint, identity, dormant, close: async () => { await store.close(); rmSync(dir, { recursive: true, force: true }); }
   };
 }
 export type AccessFixture = Awaited<ReturnType<typeof accessFixture>>;

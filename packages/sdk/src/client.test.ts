@@ -493,6 +493,45 @@ describe('HttpDataClient assets (base64-JSON is byte-exact on the http path)', (
   });
 });
 
+describe('HttpDataClient.putAsset for a page whose changes are reviewed', () => {
+  const upload = async (policy: Response, hold: boolean) => {
+    const sent: string[] = [];
+    const client = new HttpDataClient('', undefined, {fetchImpl: async (input, init) => {
+      sent.push(`${init?.method} ${input}`);
+      return init?.method === 'POST' ? Response.json({id: 'a', ...(hold ? {held: true} : {})}, {status: 201}) : policy;
+    }});
+    const result = await client.putAsset(new Uint8Array([1]), 'image/png', 'p', {hold}).catch((error: Error & {code?: string}) => error);
+    return {result, sent};
+  };
+  const ASKED = 'GET /api/pages/p/agent-edits';
+
+  it('asks the server to hold the file, where it can', async () => {
+    const {result, sent} = await upload(Response.json({agentEdits: 'inherit', effective: 'suggest', holdsFiles: true}), true);
+    expect(result).toEqual({id: 'a', held: true});
+    expect(sent).toEqual([ASKED, 'POST /api/assets?pageId=p&hold=1']);
+  });
+
+  it.each([
+    ['says nothing about it', () => Response.json({agentEdits: 'inherit', effective: 'suggest'})],
+    ['knows no such setting', () => Response.json({error: 'not found'}, {status: 404})],
+  ])('sends nothing to an older server, which %s', async (_, policy) => {
+    const {result, sent} = await upload(policy(), true);
+    expect(result).toMatchObject({name: 'AssetUploadError', code: 'read-only'});
+    expect(sent).toEqual([ASKED]);
+  });
+
+  it('sends nothing when it could not ask', async () => {
+    const {result, sent} = await upload(Response.json({error: 'broken'}, {status: 500}), true);
+    expect(result).toMatchObject({message: expect.stringContaining('500')});
+    expect(sent).toEqual([ASKED]);
+  });
+
+  it('needs none of that where changes apply at once', async () => {
+    const {sent} = await upload(Response.json({}), false);
+    expect(sent).toEqual(['POST /api/assets?pageId=p']);
+  });
+});
+
 describe('HttpDataClient form submissions', () => {
   it('stages form files as byte-exact base64 JSON and returns an opaque token', async () => {
     let captured: {url: string; init?: RequestInit} | null = null;

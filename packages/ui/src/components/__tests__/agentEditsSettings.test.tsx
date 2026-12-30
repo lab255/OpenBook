@@ -147,9 +147,11 @@ const pageWriter = (
   policy: 'inherit' | 'suggest' | 'direct',
   instanceMode: AgentEditsMode,
   setPageAgentEdits?: DataClient['setPageAgentEdits'],
+  effective: AgentEditsMode = policy === 'inherit' ? instanceMode : policy,
 ): Partial<DataClient> => ({
   getInstanceInfo: async () => info({agentEdits: instanceMode, ownerSubject: null, youRole: 'owner'}),
   getPageAgentEdits: async () => policy,
+  getEffectiveAgentEdits: async () => effective,
   setPageAgentEdits: setPageAgentEdits ?? (async (_id, p) => p),
 });
 
@@ -177,6 +179,12 @@ describe('PageAgentEditsField (per-page tri-state)', () => {
     ).toBeTruthy();
   });
 
+  it('when its database asks for review, says so rather than what the library does', async () => {
+    wrapPage(pageWriter('inherit', 'direct', undefined, 'suggest'));
+    expect(await screen.findByText('Following its database — agents suggest edits for review.')).toBeTruthy();
+    expect(screen.queryByText(/edit this page directly\./)).toBeNull();
+  });
+
   it('an explicit page policy shows no inherit hint', async () => {
     wrapPage(pageWriter('direct', 'suggest'));
     await screen.findByRole('combobox');
@@ -188,6 +196,7 @@ describe('PageAgentEditsField (per-page tri-state)', () => {
       getInstanceInfo: async () =>
         info({agentEdits: 'suggest', ownerSubject: 'acct#owner', you: guestPrincipal('Vic'), youRole: 'viewer'}),
       getPageAgentEdits: async () => 'inherit',
+      getEffectiveAgentEdits: async () => 'suggest',
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(container.textContent).toBe('');

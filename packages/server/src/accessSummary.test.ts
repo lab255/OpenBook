@@ -25,12 +25,14 @@ const setOwner = async (owned: boolean) => {
 };
 
 /** Whether the summary alone says this person can read the page. */
-function saysReadable(s: AccessSummary, who: Principal, id: string, hostId?: string): boolean {
-  if (s.ownerSubject === null) return s.guestAccess !== 'off' || who.kind === 'user';
+function saysReadable(s: AccessSummary, who: Principal, id: string, hostId?: string, trashed = false): boolean {
+  if (s.ownerSubject === null) return (trashed ? s.guestAccess === 'write' : s.guestAccess !== 'off') || who.kind === 'user';
   if (who.subject === s.ownerSubject) return true;
   const member = s.members.find((m) => m.status === 'active' && m.subject === who.subject);
   if (member?.role === 'admin') return true;
   if (s.pageGrants.some((g) => g.page.id === id && (g.subject === who.subject || (who.kind === 'user' && g.email === who.email)))) return true;
+  // In the trash, a setting opens a page only to members.
+  if (trashed && !member) return false;
   // A row without its own setting follows its database's page.
   const own = (pageId?: string) => s.openPages.find((o) => o.page.id === pageId)?.visibility;
   const scope = own(id) ?? closed.get(id) ?? (hostId && (own(hostId) ?? closed.get(hostId))) ?? s.defaultVisibility;
@@ -111,7 +113,7 @@ describe('the access summary agrees with the access decision', () => {
         for (const p of pages) {
           const {decision} = await f.store.decidePageAccess(who, p.id, base);
           expect(
-            saysReadable(summary, who, p.id, p.hostId),
+            saysReadable(summary, who, p.id, p.hostId, p.what.startsWith('trashed')),
             `${who.name}: ${p.what}, guests ${guestAccess}, default ${defaultVisibility}, owned ${owned}`,
           ).toBe(decision.canRead);
           if (decision.canRead) readable += 1;

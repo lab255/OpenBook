@@ -58,16 +58,19 @@ async function connect(url: string, opts: {directEnv?: boolean} = {}): Promise<{
  * A forwarding proxy that stands in for a PRE-AGED-1 server: it forwards every
  * request to the real server EXCEPT `GET …/agent-edits`, which it 404s (the route
  * didn't exist before AGED-1). Everything else — getPage, getInstanceInfo,
- * createSuggestion, savePage — passes through unchanged.
+ * createSuggestion, savePage — passes through unchanged. With `policy`, it stands in
+ * for a later one, which has the route but can't keep a file for review: it answers
+ * without `holdsFiles`, and doesn't know `hold`. `uploads` counts what is sent to it.
  */
-function startPolicyBlindProxy(targetUrl: string, port: number): Promise<{url: string; close: () => Promise<void>}> {
+function startPolicyBlindProxy(targetUrl: string, port: number, uploads: string[], policy?: object): Promise<{url: string; close: () => Promise<void>}> {
   const server = createServer((req, res) => {
     const path = req.url ?? '/';
     if (req.method === 'GET' && /\/agent-edits(\?|$)/.test(path)) {
-      res.writeHead(404, {'content-type': 'application/json'});
-      res.end(JSON.stringify({error: 'not found'}));
+      res.writeHead(policy ? 200 : 404, {'content-type': 'application/json'});
+      res.end(JSON.stringify(policy ?? {error: 'not found'}));
       return;
     }
+    if (path.startsWith('/api/assets')) uploads.push(path);
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c as Buffer));
     req.on('end', () => {
@@ -79,7 +82,7 @@ function startPolicyBlindProxy(targetUrl: string, port: number): Promise<{url: s
       // server's guest-write gate 403s the forwarded suggestion write as a drive-by,
       // which would mask the fail-safe path we're actually exercising here.
       if (req.headers['x-openbook-client']) headers['x-openbook-client'] = String(req.headers['x-openbook-client']);
-      fetch(targetUrl + path, {method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined})
+      fetch(targetUrl + path.replace('&hold=1', ''), {method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined})
         .then(async (r) => {
           const buf = Buffer.from(await r.arrayBuffer());
           const ct = r.headers.get('content-type');
@@ -123,8 +126,8 @@ async function main(): Promise<void> {
   const dflt = await connect(server.url);
 
   const uploadSuggest = await dflt.client.callTool({name: 'upload_asset', arguments: {pageId: page.id, mime: 'image/png', base64: 'YQ=='}});
-  check('upload_asset refuses suggest/read-only policy (bytes never become a suggestion)',
-    uploadSuggest.isError === true && resultText(uploadSuggest).includes('read-only'));
+  check('upload_asset uploads, says that the file waits, and makes no suggestion of its own',
+    uploadSuggest.isError !== true && resultText(uploadSuggest).includes('"held":true') && (await seed.listSuggestions(page.id)).length === 0);
 
   const upd = await dflt.client.callTool({name: 'update_block', arguments: {pageId: page.id, blockId: 'b1', text: 'edited by mcp'}});
   check('update_block returns a "Suggested for review" result', resultText(upd).includes('Suggested for review'));
@@ -133,7 +136,7 @@ async function main(): Promise<void> {
   const blockSugg = suggestions.find((s) => (s.payload as {applyKind?: string}).applyKind === 'update_block');
   check('update_block recorded exactly one suggestion', suggestions.length === 1 && Boolean(blockSugg));
   check('suggestion kind maps update_block → replace-text', blockSugg?.kind === 'replace-text');
-  check('suggestion is authored by the MCP client (authorKind ai)', blockSugg?.authorKind === 'ai' && blockSugg?.authorName === 'MCP client');
+  check('without a token, the suggestion is from a visitor, whatever the client says', blockSugg?.authorKind === 'human' && blockSugg?.authorName === 'Visitor');
   check('suggestion targets the block', blockSugg?.target.blockId === 'b1');
   check('suggestion payload mirrors the agent (applyKind + before merge base)',
     (blockSugg?.payload as {applyKind?: string; blockId?: string; text?: string; before?: string}).applyKind === 'update_block' &&
@@ -278,7 +281,8 @@ async function main(): Promise<void> {
   // ── FAIL-SAFE: an older server (policy route 404s) → suggest, even if instance=direct.
   console.log('\nFail-safe: older server (agent-edits route absent) → suggest even under instance=direct');
   await ownerSeed.setInstancePolicy({agentEdits: 'direct'}); // underlying instance WOULD be direct
-  const proxy = await startPolicyBlindProxy(server.url, 4407);
+  const uploads: string[] = [];
+  const proxy = await startPolicyBlindProxy(server.url, 4407, uploads);
   const suggestionsBeforeFs = (await seed.listSuggestions(page.id)).length;
   const fs = await connect(proxy.url);
   const updFs = await fs.client.callTool({name: 'update_block', arguments: {pageId: page.id, blockId: 'b1', text: 'must not apply on old server'}});
@@ -286,8 +290,24 @@ async function main(): Promise<void> {
   const readFs = await fs.client.callTool({name: 'read_page', arguments: {pageId: page.id}});
   check('fail-safe did NOT mutate despite instance=direct', !resultText(readFs).includes('must not apply on old server'));
   check('fail-safe recorded a suggestion', (await seed.listSuggestions(page.id)).length === suggestionsBeforeFs + 1);
+  const upload = {name: 'upload_asset', arguments: {pageId: page.id, mime: 'image/png', base64: 'Yg=='}};
+  const refused = (result: Awaited<ReturnType<Client['callTool']>>): boolean =>
+    result.isError === true && resultText(result).startsWith('read-only: ') && uploads.length === 0;
+  check('a file is not even sent to a server without the policy route', refused(await fs.client.callTool(upload)));
   await fs.close();
   await proxy.close();
+  // As 4.7.0 and before answer.
+  const older = await startPolicyBlindProxy(server.url, 4407, uploads, {agentEdits: 'inherit', effective: 'suggest'});
+  const olderConn = await connect(older.url);
+  check('nor to one that would show it at once under suggest', refused(await olderConn.client.callTool(upload)));
+  await olderConn.close();
+  await older.close();
+  const olderDirect = await startPolicyBlindProxy(server.url, 4407, uploads, {agentEdits: 'direct', effective: 'direct'});
+  const directConn = await connect(olderDirect.url);
+  const sentDirect = await directConn.client.callTool(upload);
+  check('under direct it takes files as before', sentDirect.isError !== true && uploads.length === 1);
+  await directConn.close();
+  await olderDirect.close();
 
   const readOnly = await connect(server.url);
   await ownerSeed.setInstancePolicy({guestAccess: 'read'});

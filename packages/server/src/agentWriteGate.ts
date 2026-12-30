@@ -19,7 +19,7 @@
  * `mode === 'suggest' ? … : direct`, so an unexpected value can never fall through to
  * a direct write. Callers MUST preserve this direction.
  */
-import {resolveAgentEdits, type AgentEditsMode, type Principal} from '@book.dev/sdk';
+import type {AgentEditsMode, Principal} from '@book.dev/sdk';
 import type {PageStore} from './store';
 
 /**
@@ -37,15 +37,9 @@ export function authoredSubject(p: Principal | null | undefined): string {
   return p?.verifiedVia === 'jws' || p?.verifiedVia === 'pat' ? p.subject : '';
 }
 
-/**
- * Resolve one page's effective agent-edits mode: its raw policy (a missing page — e.g.
- * a not-yet-created id — resolves as `'inherit'`) against the instance mode, via the
- * AGED-1 single-source-of-truth resolver. Never returns `'inherit'`.
- */
+/** One page's effective agent-edits mode ({@link PageStore.effectiveAgentEdits}). Never `'inherit'`. */
 export async function resolveAgentEditsForPage(store: PageStore, pageId: string): Promise<AgentEditsMode> {
-  const page = await store.getPageAgentEdits(pageId);
-  const instance = await store.getInstanceConfig();
-  return resolveAgentEdits(page ?? 'inherit', instance.agentEdits);
+  return store.effectiveAgentEdits(pageId);
 }
 
 /**

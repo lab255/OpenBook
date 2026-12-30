@@ -62,7 +62,8 @@ describe('accessRows', () => {
     expect(new Set(people.map((p) => p.key)).size).toBe(people.length);
 
     const pages = [...audience('link')?.pages ?? [], ...audience('signedIn')?.pages ?? []];
-    expect(pages.map((e) => e.page.id).sort()).toEqual(summary.openPages.map((o) => o.page.id).sort());
+    // In the trash, a page is open to nobody by its setting. Those it is shared with keep it.
+    expect(pages.map((e) => e.page.id).sort()).toEqual(summary.openPages.filter((o) => !o.page.trashed).map((o) => o.page.id).sort());
     const open = defaultVisibility === 'public' || defaultVisibility === 'authenticated';
     expect(audiences.filter((a) => a.library)).toHaveLength(open ? 1 : 0);
     // A public page needs a sign-in while guests are off, and only then.

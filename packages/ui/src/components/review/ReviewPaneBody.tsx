@@ -34,6 +34,7 @@ export function ReviewPaneBody() {
     suggestions,
     comments,
     loading,
+    hidden,
     commentsForSuggestion,
     commentsForBlock,
     acceptSuggestion,
@@ -104,10 +105,10 @@ export function ReviewPaneBody() {
         {pageId && !loading && open.length === 0 && resolved.length === 0 && blockIds.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-8 text-center">
             <MessageSquare className="size-5 text-muted-foreground" aria-hidden />
-            <p className="text-xs text-muted-foreground">{t('review.empty')}</p>
-            <p className="max-w-[16rem] text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">{t(hidden ? 'review.hidden' : 'review.empty')}</p>
+            {!hidden && <p className="max-w-[16rem] text-[11px] text-muted-foreground">
               {t('review.hint')}
-            </p>
+            </p>}
           </div>
         )}
 
@@ -140,7 +141,7 @@ export function ReviewPaneBody() {
         {pageId && blockIds.length > 0 && (
           <section className="mb-4 flex flex-col gap-3">
             <h3 className="px-0.5 text-[11px] font-medium text-muted-foreground">
-              {t('review.blocks')} · {blockIds.length}
+              {t('review.blocks')}{!hidden && ` · ${blockIds.length}`}
             </h3>
             {blockIds.map((blockId) => (
               <div
@@ -156,6 +157,7 @@ export function ReviewPaneBody() {
                   authorName={authorName}
                   onPost={postComment}
                   onDelete={deleteComment}
+                  hidden={hidden}
                 />
               </div>
             ))}

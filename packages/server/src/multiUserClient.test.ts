@@ -3,6 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
+  guestNameFrom,
   HttpDataClient,
   mintIdentityKeypair,
   signIdentity,
@@ -69,6 +70,30 @@ describe('HttpDataClient identity transport', () => {
     expect(edits[0]).toMatchObject({verifiedVia: 'jws', authorSubject: `${ISS}#erin`, authorName: 'Erin'});
   });
 
+  it.each([
+    ['José Müßig', 'José Müßig'], ['エリオット 🌱', undefined], ['Łukasz', undefined], ['الياس', undefined],
+    ['UTF-8\'\'%41', undefined], ['100%', '100%'], ['two\nlines', undefined, 'two\uFFFDlines'], ['half \uD83C', undefined, 'half \uFFFD'],
+  ])('sends the name %j in a header, whatever its letters', async (guestName, sent, seen = guestName) => {
+    const {client, captured} = clientWithIdentity(() => ({guestName}));
+    const page = await client.savePage({name: `mu-guest-${seq}`, data: snapshot()});
+    const header = captured[0].headers['X-OpenBook-Guest-Name'];
+    // Names that already arrived stay as they were, for older servers.
+    if (sent) expect(header).toBe(sent);
+    expect(new Headers({name: header}).get('name')).toBe(header);
+    expect((await store.listEdits(page.id))[0].visitor?.replace('\n', '\uFFFD')).toBe(seen);
+  });
+
+  it('reads a header that is encoded wrongly as it is', () => {
+    expect(guestNameFrom('UTF-8\'\'%E3%82')).toBe('UTF-8\'\'%E3%82');
+  });
+
+  it('writes under a name with a character that no database stores', async () => {
+    const {client} = clientWithIdentity(() => ({guestName: 'A\u0000da ł'}));
+    const page = await client.savePage({name: `mu-guest-${seq}`, data: snapshot()});
+    const made = await client.createComment({pageId: page.id, authorName: '', blockId: 'b', body: [{t: 'hello'}]});
+    expect(made.visitor).toBe('A\uFFFDda ł');
+  });
+
   it('sends X-OpenBook-Guest-Name and attributes the write to a named guest', async () => {
     const {client, captured} = clientWithIdentity(() => ({guestName: 'Frank'}));
     const page = await client.savePage({name: `mu-guest-${seq}`, data: snapshot()});
@@ -76,7 +101,7 @@ describe('HttpDataClient identity transport', () => {
     expect(post?.headers['X-OpenBook-Guest-Name']).toBe('Frank');
     await new Promise((r) => setTimeout(r, 25));
     const edits = await store.listEdits(page.id);
-    expect(edits[0]).toMatchObject({verifiedVia: 'guest', authorName: 'Frank'});
+    expect(edits[0]).toMatchObject({verifiedVia: 'guest', authorName: 'Frank (visitor)', visitor: 'Frank'});
   });
 
   it('reads instance policy and lets the claimed owner update it over the client', async () => {

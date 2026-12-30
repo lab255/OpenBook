@@ -216,6 +216,8 @@ function PageAgentEditsFieldInner({pageId, client}: {pageId: string; client: Dat
   const canWrite = useCanWrite();
   const [policy, setPolicy] = useState<AgentEditsPolicy | null>(null);
   const [instanceMode, setInstanceMode] = useState<AgentEditsMode | undefined>(undefined);
+  // What applies to the page now. Only the server knows it: a row can follow its database.
+  const [applied, setApplied] = useState<AgentEditsMode | undefined>(undefined);
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -223,9 +225,10 @@ function PageAgentEditsFieldInner({pageId, client}: {pageId: string; client: Dat
     let cancelled = false;
     setPolicy(null);
     setUnavailable(false);
-    void Promise.all([client.getPageAgentEdits(pageId), client.getInstanceInfo()])
-      .then(([p, info]) => {
+    void Promise.all([client.getPageAgentEdits(pageId), client.getInstanceInfo(), client.getEffectiveAgentEdits(pageId)])
+      .then(([p, info, mode]) => {
         if (cancelled) return;
+        setApplied(mode);
         setPolicy(p);
         setInstanceMode(info.agentEdits);
       })
@@ -246,6 +249,7 @@ function PageAgentEditsFieldInner({pageId, client}: {pageId: string; client: Dat
       setBusy(true);
       try {
         await client.setPageAgentEdits(pageId, next);
+        setApplied(await client.getEffectiveAgentEdits(pageId).catch(() => undefined));
       } catch {
         setPolicy(prev); // roll back on failure (e.g. a 403 the UI didn't foresee)
       } finally {
@@ -259,12 +263,13 @@ function PageAgentEditsFieldInner({pageId, client}: {pageId: string; client: Dat
   // while the first read is in flight — no flicker of a control that may vanish.
   if (!canWrite || unavailable || policy === null) return null;
 
-  // When inheriting, spell out what the library default currently resolves to.
+  // When inheriting, spell out what the library default currently resolves to, or that the
+  // page's database asks for review.
   const effective = resolveAgentEdits('inherit', instanceMode);
   const inheritHint =
-    policy === 'inherit'
+    policy === 'inherit' && !busy
       ? effective === 'direct'
-        ? t('appearance.agentEditsInheritingDirect')
+        ? applied === 'suggest' ? t('appearance.agentEditsFollowingDatabase') : t('appearance.agentEditsInheritingDirect')
         : t('appearance.agentEditsInheritingSuggest')
       : undefined;
 

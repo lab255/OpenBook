@@ -87,6 +87,18 @@ export interface Decision {
 }
 
 /**
+ * Whether somebody has access of their own to a page: as its owner or an admin, as a member
+ * of the library, or because it was shared with them. Somebody who can read it only because
+ * its scope lets everyone in, or everyone who is signed in, has not.
+ *
+ * The one rule for what a page keeps from its public: its comments and suggestions, and
+ * everything of it once it is in the trash. An unclaimed library has no members, so there
+ * it is for those who may write. A new reason to read says no here until it is listed.
+ */
+export const hasOwnAccess = ({canWrite, reason}: Decision): boolean =>
+  canWrite || reason === 'acl-read' || reason === 'viewer-readonly';
+
+/**
  * The `emailIsAuthoritative` predicate (contract §1.1, B1) as a reusable pure
  * helper the store uses to build {@link AccessCtx.emailIsAuthoritative}. An email
  * is trustworthy ONLY on a fresh JWS from the one pinned email-authority — a

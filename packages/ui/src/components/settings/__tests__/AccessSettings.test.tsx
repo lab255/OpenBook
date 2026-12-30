@@ -300,8 +300,10 @@ describe('from where it can be opened', () => {
   it('counts everyone the web address lets in', async () => {
     online();
     await open(shared);
-    expect(strip()).toContain('On the web: you, 2 public links, 2 people, 1 app');
-    expect(row('Anyone with the link')).toContain('2 pages · 1 in Trash');
+    expect(strip()).toContain('On the web: you, 1 public link, 2 people, 1 app');
+    // The page in the trash is not open to them.
+    expect(row('Anyone with the link')).toContain('1 page');
+    expect(row('Anyone with the link')).not.toContain('Trash');
     expect(row('amber.example')).toContain('For everyone with access above, and apps allowed over the web.');
   });
 
@@ -543,7 +545,7 @@ describe('the line at the top', () => {
 
     if (link === null) expect(line).not.toMatch(/link/);
     else if (link.includes('Every page')) expect(line).toContain('everyone with the link');
-    else expect(line).toMatch(new RegExp(`: you, ${pages(link)} public links`));
+    else expect(line).toMatch(new RegExp(`: you, ${pages(link)} public links?`));
     expect(line.includes('everyone signed in')).toBe(signedIn !== null);
     expect(line.includes('Open to: everyone who can reach this server')).toBe(all !== null);
     if (all) expect(line.includes('(can edit)')).toBe(all.includes('Can edit') || signedIn !== null);

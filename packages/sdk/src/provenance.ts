@@ -313,8 +313,15 @@ export interface InstanceInfo {
   localOwner?: boolean;
 }
 
+/** Set by the server on whatever somebody did who isn't signed in. */
+export interface VisitorMark {
+  /** What they call themselves, `''` for nothing. Show it only with a mark that says so: the
+   *  name next to it, such as `authorName`, already has one ("Eliot (visitor)"). */
+  visitor?: string;
+}
+
 /** One recorded change — a row of the append-only edit log. */
-export interface StoredEdit {
+export interface StoredEdit extends VisitorMark {
   id: string;
   pageId: string | null;
   authorSubject: string;

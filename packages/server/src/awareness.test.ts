@@ -23,7 +23,13 @@ import {PageHub} from './hub';
 import {createApp} from './app';
 import {IdentityService} from './instanceConfig';
 import {IDENTITY_HEADER} from './principal';
+import {generateAgentToken} from './agentTokens';
 import {AwarenessRelay, awarenessUser, stampAwarenessIdentity} from './collabAwareness';
+
+/** The editor's own code that decides who saves. Not a static import: it isn't typed for Node. */
+const {connectPageSaver} = await import(new URL('../../ui/src/blockeditor/saver.ts', import.meta.url).pathname) as {
+  connectPageSaver(doc: Y.Doc, others: Awareness, options: {canWrite: boolean; debounceMs: number; save(): void}): {isSaver(): boolean; disconnect(): void};
+};
 
 /**
  * Collab T4 — ephemeral awareness/presence over the relay transport, end-to-end
@@ -315,6 +321,71 @@ describe('Collab T4 — identity integrity + read-gating', () => {
     expect((state.selection as {blockId: string}).blockId).toBe('b9');
   });
 
+  it('marks who is not signed in, and passes on nothing else that a request says about who it is', async () => {
+    const {app, store} = await claimedApp();
+    await store.updateInstanceConfig({guestAccess: 'write'});
+    const page = await store.upsertPage({name: 'Open', data: emptySnap()});
+    await store.setPageVisibility(page.id, 'public');
+    /** What others get to see, of a client that claims to be more than it is. */
+    const seen = async (headers: Record<string, string>) => {
+      const doc = new Y.Doc();
+      const aw = new Awareness(doc);
+      aw.setLocalState({user: {name: 'Owner', id: `${ISS}#owner`, color: '#000', verified: true}, kind: 'member', role: 'owner', visitor: null, canWrite: true, saved: 'AA==', canvas: null, selection: {blockId: 'b', anchor: null, head: null}});
+      const update = Buffer.from(encodeAwarenessUpdate(aw, [doc.clientID])).toString('base64');
+      aw.destroy();
+      const res = await app.request(`/api/pages/${page.id}/awareness`, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenBook-Client': '1', ...headers}, body: JSON.stringify({update, clientId: doc.clientID})});
+      expect(res.status).toBe(204);
+      const {updates} = await (await app.request(`/api/pages/${page.id}/awareness`, {headers})).json() as {updates: string[]};
+      return updates.map((one) => decodeStates(one).get(doc.clientID)).find(Boolean)!;
+    };
+    const place = {canvas: null, selection: {blockId: 'b', anchor: null, head: null}};
+    for (const [given, name, visitor] of [['Eliot', 'Eliot (visitor)', 'Eliot'], ['', 'Visitor', ''], ['\u00AD', 'Visitor', '']]) {
+      const id = given.trim() ? `guest:${given.trim()}` : 'guest:anonymous';
+      expect(await seen(given ? {'X-OpenBook-Guest-Name': given} : {})).toEqual({...place, user: {name, visitor, id, color: colorForIdentity(id)}});
+    }
+    const user = (sub: string, name = sub) => ({name, id: `${ISS}#${sub}`, color: colorForIdentity(`${ISS}#${sub}`)});
+    // Which client saves for everybody is worked out from the last two. A reader can't stop the others.
+    expect(await seen({[IDENTITY_HEADER]: await idFor('viewer')})).toEqual({...place, user: user('viewer')});
+    expect(await seen({[IDENTITY_HEADER]: await idFor('owner')})).toEqual({...place, canWrite: true, saved: 'AA==', user: user('owner')});
+    expect(await seen({[IDENTITY_HEADER]: await idFor('stranger', {name: '\u202EtoilE\u200B'})})).toEqual({...place, user: user('stranger', '\uFFFDtoilE\uFFFD')});
+    expect(await seen({[IDENTITY_HEADER]: await idFor('blank', {name: '\u2800'})})).toEqual({...place, user: user('blank', 'Member')});
+  });
+
+  it.each(['suggest', 'direct'] as const)('an agent never saves for everybody, on a page set to %s: what a person types is still saved', async (mode) => {
+    const {app, store} = await claimedApp();
+    await store.setSetting('agentApi', {enabled: true});
+    const {token, hash, preview} = generateAgentToken();
+    await store.createAgentToken({name: 'Helper', tokenHash: hash, preview, subject: `${ISS}#owner`, issuer: ISS, scope: 'write', createdBy: 'test', expiresAt: null});
+    const page = await store.upsertPage({name: 'Shared', data: emptySnap()});
+    await store.setPageAgentEdits(page.id, mode);
+    const doc = new Y.Doc();
+
+    // It comes before everybody else, and says that all this person will ever type is saved.
+    const agent = new Awareness(new Y.Doc());
+    const everything = Y.encodeStateVector(new Map([[doc.clientID, 1e6]]));
+    agent.states.set(1, {canWrite: true, saved: Buffer.from(everything).toString('base64'), selection: null});
+    agent.meta.set(1, {clock: 1, lastUpdated: Date.now()});
+    const update = Buffer.from(encodeAwarenessUpdate(agent, [1])).toString('base64');
+    agent.destroy();
+    const headers = {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'};
+    expect((await app.request(`/api/pages/${page.id}/awareness`, {method: 'POST', headers, body: JSON.stringify({update, clientId: 1})})).status).toBe(204);
+
+    // The person's editor, with what the server passed on.
+    const others = new Awareness(doc);
+    for (const one of await makeClient(app, await idFor('owner')).syncPageAwareness(page.id)) applyAwarenessUpdate(others, Buffer.from(one, 'base64'), 'relay');
+    expect(others.getStates().get(1)).toMatchObject({user: {name: 'Helper (agent)'}});
+    const saves: string[] = [];
+    const connection = connectPageSaver(doc, others, {canWrite: true, debounceMs: 5, save: () => { saves.push(doc.getText('t').toString()); }});
+    expect(connection.isSaver()).toBe(true);
+    doc.getText('t').insert(0, 'hello');
+    await waitFor(() => saves.length > 0);
+    // Also what is typed right before leaving.
+    doc.getText('t').insert(5, ' there');
+    connection.disconnect();
+    await waitFor(() => saves.at(-1) === 'hello there');
+    others.destroy();
+  });
+
   it('drops forged extra client-states from a multi-state body (no phantom cursors)', async () => {
     const {app, store} = await claimedApp();
     const page = await store.upsertPage({name: 'Forge', data: emptySnap()}, {kind: 'user', subject: `${ISS}#owner`, issuer: ISS, name: 'owner', verifiedVia: 'jws'});
@@ -438,7 +509,7 @@ describe('Collab T4 — AwarenessRelay (snapshot store unit)', () => {
     const doc = new Y.Doc();
     const user = awarenessUser({kind: 'user', subject: 's', issuer: 'i', name: 'Real', verifiedVia: 'jws'});
     const present = awarenessUpdateFor(doc, {name: 'Fake', color: '#000', id: 'f'}, {blockId: 'b', anchor: null, head: null});
-    const {stamped, present: isPresent} = stampAwarenessIdentity(Buffer.from(present, 'base64'), user, doc.clientID);
+    const {stamped, present: isPresent} = stampAwarenessIdentity(Buffer.from(present, 'base64'), user, doc.clientID, true);
     expect(isPresent).toBe(true);
     const state = decodeStates(Buffer.from(stamped).toString('base64')).get(doc.clientID)!;
     expect((state.user as {name: string}).name).toBe('Real');
@@ -449,9 +520,9 @@ describe('Collab T4 — AwarenessRelay (snapshot store unit)', () => {
     aw.setLocalState(null);
     const removalBytes = encodeAwarenessUpdate(aw, [doc.clientID]);
     aw.destroy();
-    expect(stampAwarenessIdentity(removalBytes, user, doc.clientID).present).toBe(false);
+    expect(stampAwarenessIdentity(removalBytes, user, doc.clientID, true).present).toBe(false);
 
     // A body that doesn't declare the client at all (forged/empty) is rejected.
-    expect(stampAwarenessIdentity(Buffer.from(present, 'base64'), user, doc.clientID + 1).stamped.length).toBe(0);
+    expect(stampAwarenessIdentity(Buffer.from(present, 'base64'), user, doc.clientID + 1, true).stamped.length).toBe(0);
   });
 });

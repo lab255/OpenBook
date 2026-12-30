@@ -1,7 +1,7 @@
 import {rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   API,
   FORM_SUBMISSION_PROPERTY_ID,
@@ -273,7 +273,8 @@ describe('database form-view public fill', () => {
     expect(edits[0]).toMatchObject({
       authorSubject: `form:${seeded.view.id}`,
       authorIssuer: '',
-      authorName: 'Public form',
+      // The form's own name, and that whoever sent it isn't signed in.
+      authorName: 'Public form (visitor)',
       verifiedVia: 'guest',
       kind: 'database.form.submit',
     });
@@ -1035,6 +1036,22 @@ describe('database form-view public fill', () => {
       expect.stringMatching(/^\/api\/assets\/[0-9a-f]{64}\?filename=answer\.pdf$/),
     ]);
     expect(await store.gcExpiredFormUploads(FORM_UPLOAD_ORPHAN_TTL_MS)).toMatchObject({reaped: expect.any(Number)});
+  });
+
+  it('takes an upload and an answer also when the clean-up of others fails', async () => {
+    const view = formView(`busy-${seq}`, {visiblePropertyIds: ['email', 'documents']});
+    const seeded = await seedForm({view});
+    const {capability} = await publish(app(), seeded.database.id, view.id);
+    const busy = vi.spyOn(store, 'gcExpiredFormUploads').mockRejectedValue(new Error('deadlock'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const staged = await upload(app(), seeded.database.id, view.id, capability, 'documents', new Uint8Array([1, 2]));
+      expect(staged.status).toBe(201);
+      const {token} = (await staged.json()) as {token: string};
+      expect((await submit(app(), seeded.database.id, view.id, capability, {email: 'reader@example.com', documents: [token]})).status).toBe(201);
+      expect(busy).toHaveBeenCalledTimes(2);
+      expect(log.mock.calls.map(([message]) => message)).toEqual(Array(2).fill('OpenBook form clean-up failed:'));
+    } finally { log.mockRestore(); }
   });
 
   it('trips per capability and isolates the trusted socket budget per database form', async () => {

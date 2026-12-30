@@ -22,8 +22,11 @@ const waitFor = async (condition: () => void, timeoutMs = 2_000): Promise<void> 
   }
 };
 
-const boot = async (catchUpDelayMs: number, maintenanceIntervalMs = 0): Promise<RunningServer> => {
-  const dataDir = join(tmpdir(), `ob-backup-boot-${process.pid}-${seq += 1}`);
+const boot = async (
+  catchUpDelayMs: number,
+  maintenanceIntervalMs = 0,
+  dataDir = join(tmpdir(), `ob-backup-boot-${process.pid}-${seq += 1}`),
+): Promise<RunningServer> => {
   dirs.push(dataDir);
   return startServer({
     dataDir,
@@ -105,6 +108,50 @@ describe('scheduled backup boot ordering (BOOT-1)', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+});
+
+it('looks for unused files on every tick, until that meant reading the library: then a day later, or an hour after an error', async () => {
+  const intervals = vi.spyOn(globalThis, 'setInterval');
+  const interval = 123_457;
+  vi.spyOn(PageStore.prototype, 'maintain').mockResolvedValue();
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const result = (checked: number) => ({reaped: 0, bytes: 0, ids: [], checked});
+  const gc = vi.spyOn(PageStore.prototype, 'gcUnreferencedAssets').mockResolvedValue(result(3))
+    .mockResolvedValueOnce(result(0)).mockRejectedValueOnce(new Error('injected clean-up fault'));
+  const forms = vi.spyOn(PageStore.prototype, 'dropExpiredFormUploads');
+  const formRoutes = vi.spyOn(PageStore.prototype, 'gcExpiredFormUploads');
+  const HOUR = 60 * 60 * 1000;
+  const start = Date.now();
+  let now = start;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  /** How often it has looked, after two more ticks this long after the start. */
+  const looked = async (after: number) => {
+    now = start + after;
+    for (let i = 0; i < 2; i += 1) {
+      (intervals.mock.calls.filter(([, ms]) => ms === interval).at(-1)![0] as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return gc.mock.calls.length;
+  };
+  server = await boot(100 * HOUR, interval);
+  expect(await looked(0)).toBe(2); // nothing in question, then the error
+  expect(errors).toHaveBeenCalledWith('OpenBook PGlite maintenance failed:', expect.any(Error));
+  expect(await looked(HOUR - 1)).toBe(2);
+  expect(await looked(HOUR)).toBe(3);
+  expect(await looked(25 * HOUR - 1)).toBe(3);
+  // Starting again doesn't make it forget.
+  await server.close();
+  server = await boot(100 * HOUR, interval, dirs.at(-1));
+  expect(await looked(25 * HOUR - 1)).toBe(3);
+  expect(await looked(25 * HOUR)).toBe(4);
+  // After the clock was set back, that time is still to come and doesn't count.
+  expect(await looked(2 * HOUR)).toBe(5);
+  // Forms that were never sent are given up first each time, so that they don't keep files.
+  const [given, looks] = [forms, gc].map((spy) => spy.mock.invocationCallOrder);
+  expect(given).toHaveLength(5);
+  for (const [i, at] of given.entries()) expect(at).toBeLessThan(looks[i]);
+  // Their files are for the clean-up to decide about.
+  expect(formRoutes).not.toHaveBeenCalled();
 });
 
 it('joins active maintenance once and skips asset collection when closing', async () => {

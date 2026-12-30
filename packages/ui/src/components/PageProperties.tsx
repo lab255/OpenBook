@@ -120,7 +120,7 @@ export const OwnerEditor: React.FC<{owner: string; onChange: (value: string | nu
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button className="ob-compact flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-hover">
-          {owner ? <PersonChip name={owner} /> : <span className="text-muted-foreground/50">{t('properties.setOwner')}</span>}
+          {owner ? <PersonChip name={owner} /> : <span className={__OB_SAFE_EXPORT_VIEWER__ ? 'text-muted-foreground/50' : 'truncate text-muted-foreground/50'}>{t('properties.setOwner')}</span>}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-56">
