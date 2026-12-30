@@ -6671,8 +6671,9 @@ export class PageStore {
     const {library, within, check, forms, anyway} = await dependencyTransaction(this.db, async (tx) => {
       const library = await this.libraryVisibility(tx);
       const within = await accessWithin(tx, [pageId], library);
-      const [{forms}] = await tx.query<{forms: number | string}>('SELECT count(*) AS forms FROM database_form_capabilities f JOIN databases d ON d.id = f.database_id WHERE d.page_id = $1', [pageId]);
-      return {library, within, check: await this.accessCheck(tx, principal, within), forms: Number(forms), anyway: await this.withoutBeingAddedTx(tx)};
+      // Few pages have any, so all of them.
+      const forms = await tx.query<{page_id: string; forms: number | string}>('SELECT d.page_id, count(*) AS forms FROM database_form_capabilities f JOIN databases d ON d.id = f.database_id GROUP BY d.page_id');
+      return {library, within, check: await this.accessCheck(tx, principal, within), forms: new Map(forms.map((row) => [row.page_id, Number(row.forms)])), anyway: await this.withoutBeingAddedTx(tx)};
     });
     // All is read. Under thousands of pages the rest takes a while too, so let others go first,
     // and in between.
@@ -6694,7 +6695,7 @@ export class PageStore {
     const reachers = {names: [...new Set(shown.map(({email, subject}) => email ?? subject!))], more};
     const reads = (id: string, then?: Parameters<typeof can>[1]) => can(id, then).canRead;
     const setting = settingsTried(within, pageId, library);
-    const stop = stopEnds(within, pageId, library, reads, reachers, anyway);
+    const stop = stopEnds(within, pageId, library, reads, reachers, anyway, forms);
     await others();
     const lose = othersLose(within, pageId, library, reads, anyway, setting);
     await others();
@@ -6704,7 +6705,7 @@ export class PageStore {
       visibility: sharingUnder(nodes, pageId, library, 'visibility', can, under),
       keeps: keptAlone(within, pageId, library, reads, setting),
       ...(after ? {underAfter: after} : {}),
-      ...(stop ? {stop: {...stop, forms}} : {}),
+      ...(stop ? {stop} : {}),
       ...(Object.keys(lose).length ? {othersLose: lose} : {}),
       above: standsAlone(page) ? [] : shown,
       moreAbove: standsAlone(page) ? 0 : more,

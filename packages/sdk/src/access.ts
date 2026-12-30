@@ -121,7 +121,8 @@ export interface SharingStop {
   under: {pages: number; rows: number};
   /** Pages and rows under it that are shared on their own, and stay so. */
   stay: number;
-  /** Forms of a database on the page with a link of their own, which goes on working. */
+  /** Forms with a link of their own, which goes on working: of databases on the page, and on
+   *  the pages counted in `under`. */
   forms: number;
   /** You could no longer open the page yourself. */
   you?: true;

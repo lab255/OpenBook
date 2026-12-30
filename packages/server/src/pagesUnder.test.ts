@@ -1162,6 +1162,15 @@ describe('stopping to share a page', () => {
     const entry = await row(database, 'An entry');
     expect((await send('owner', 'POST', `/api/databases/${database}/views/form/capability`)).status).toBeLessThan(300);
     expect(await said(id)).toMatchObject({forms: 1, under: {pages: 0, rows: 1}});
+    // One on a page above counts as long as this page goes with it.
+    const top = await page('Top');
+    expect((await move('owner', id, top)).status).toBe(200);
+    await store.setPageVisibility(id, {visibility: 'inherit'});
+    await store.setPageVisibility(top, {visibility: 'public', under: true});
+    expect(await said(top)).toMatchObject({forms: 1, under: {pages: 1, rows: 1}});
+    await store.setPageVisibility(top, {underForAll: false});
+    expect((await said(top))?.forms).toBe(0);
+    await store.setPageVisibility(id, {visibility: 'public'});
     await stop('owner', id);
     expect(await readers(entry)).toEqual([]);
   });

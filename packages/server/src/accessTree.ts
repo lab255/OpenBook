@@ -274,7 +274,9 @@ export function othersLose(before: AccessWithin, id: string, library: EffectiveV
  *  reach the page from other pages, as far as they may be named. */
 export function stopEnds(
   before: AccessWithin, id: string, library: EffectiveVisibility, reads: (id: string, then?: {node: StoredAccessNode; access: PageAccess}) => boolean, above: SharingStop['above'], anyway: Anyway,
-): Omit<SharingStop, 'forms'> | null {
+  /** How many forms with a link each page has. */
+  forms: ReadonlyMap<string, number>,
+): SharingStop | null {
   const then = tried(before, id, library, unshared(before.nodes, id, library));
   const [was, now] = [before.access.get(id)!, then.access(id)!];
   const live = liveUnder(before, id);
@@ -289,6 +291,7 @@ export function stopEnds(
     ends: opensScope(now, was) ? was.visibility : null,
     above: was.grants.some(({from}) => from !== id) ? above : {names: [], more: 0},
     under: {pages: ended.length - rows, rows},
+    forms: [id, ...ended].reduce((n, one) => n + (forms.get(one) ?? 0), 0),
     stay: seen.filter((one) => {
       const {visibility, from, grants} = then.access(one)!;
       return grants.length > 0 || (from !== null && opensToVisitors(visibility));
