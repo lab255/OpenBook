@@ -12,11 +12,11 @@ import {
   isDatabaseViewType,
   isNetworkViewOnly,
   relationSides,
+  RowLinksError,
   removeProperty,
   rowValue,
   SELECT_COLORS,
   shortId,
-  syncInverseUpdates,
   TITLE_PROPERTY_ID,
   type DatabaseProperty,
   type DatabaseFormField,
@@ -47,6 +47,7 @@ import {isRefused} from '@/components/settings/adminGate';
 import {askPageAccess} from '@/lib/useCanWrite';
 import {sayRefused} from '@/lib/sayRefused';
 import {t as bareT} from '@/i18n';
+import {otherEndOf, saveLinks} from './rowLinks';
 
 const activeViewKey = (databaseId: string): string => `openbook.dbview.${databaseId}`;
 
@@ -851,6 +852,42 @@ export function useDatabase(
     [client, database, changes, isKept],
   );
 
+  // Save a two-way link that the row already shows. The rows at the other end show it once the
+  // library has it. If it isn't saved, the row goes back too. Gives the links that the library
+  // has then, or whether it was `said` why there are none.
+  const saveLink = useCallback(
+    async (rowId: string, propertyId: string, before: Record<string, unknown>, value: unknown): Promise<{links: unknown} | {said: boolean}> => {
+      const end = otherEndOf(database!, propertyId)!;
+      const show = (id: string, property: string, links: unknown) =>
+        setRows((prev) => prev.map((r) => (r.id === id ? {...r, properties: {...r.properties, [property]: links}} : r)));
+      changes.sent(rowId, propertyId, before[propertyId], value);
+      try {
+        const saved = await saveLinks(client, database!, {id: rowId, properties: before}, propertyId, value);
+        rowsMutationVersion.current += 1;
+        const own = saved.find((r) => r.id === rowId);
+        const links = own ? own.properties[propertyId] : value;
+        if (changes.accepted(rowId, propertyId, value)) {
+          dropUnsavedCell(client, rowId, propertyId);
+          show(rowId, propertyId, links);
+        }
+        if (end.databaseId === database!.id) for (const r of saved) show(r.id, end.propertyId, r.properties[end.propertyId]);
+        return {links};
+      } catch (error) {
+        const {saved, latest} = changes.refused(rowId, propertyId);
+        rowsMutationVersion.current += 1;
+        show(rowId, propertyId, saved);
+        void refetchRows(); // without an answer, it can have been saved
+        const others = error instanceof RowLinksError && error.code === 'rows-refused' ? error.rows ?? 1 : 0;
+        const why = others > 1 ? bareT('rights.otherEnds', {count: others}) : others ? bareT('rights.otherEnd') : undefined;
+        if (why || isKept(error)) keepUnsavedCell(client, rowId, propertyId, saved, latest, why);
+        if (!why && isRefused(error)) return {said: false};
+        sayRefused(why ?? bareT('rights.linkFailed'));
+        return {said: true};
+      }
+    },
+    [client, database, changes, isKept, refetchRows],
+  );
+
   const setRowProperty = useCallback(
     async (rowId: string, propertyId: string, value: unknown): Promise<void> => {
       if (!database) return;
@@ -860,53 +897,10 @@ export function useDatabase(
       // Optimistic: reflect the edit immediately, the stream confirms it.
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
-      if (!(await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]))) return;
-
-      // Two-way dependency: mirror the change onto the related rows' inverse column.
-      const prop = database.schema.properties.find((p) => p.id === propertyId);
-      if (prop?.type === 'dependency' && prop.syncedPropertyId) {
-        const oldIds = Array.isArray(row?.properties[propertyId]) ? (row!.properties[propertyId] as string[]) : [];
-        const newIds = Array.isArray(value) ? (value as string[]) : [];
-        const updates = syncInverseUpdates(rowId, oldIds, newIds, snapshot, prop.syncedPropertyId);
-        if (updates.length > 0) {
-          const valueByRow = new Map(updates.map((u) => [u.rowId, u.value]));
-          setRows((prev) =>
-            prev.map((r) =>
-              valueByRow.has(r.id) ? {...r, properties: {...r.properties, [prop.syncedPropertyId!]: valueByRow.get(r.id)}} : r,
-            ),
-          );
-          for (const u of updates) {
-            const related = snapshot.find((r) => r.id === u.rowId);
-            await client.updateRow(database.id, u.rowId, {
-              properties: {...(related?.properties ?? {}), [prop.syncedPropertyId]: u.value},
-            });
-          }
-        }
-      }
-
-      // Two-way relation: mirror onto the TARGET database's rows' reverse column.
-      // The reverse rows live in another database, so fetch them and write across.
-      if (prop?.type === 'relation' && prop.reversePropertyId && prop.relationDatabaseId) {
-        const oldIds = Array.isArray(row?.properties[propertyId]) ? (row!.properties[propertyId] as string[]) : [];
-        const newIds = Array.isArray(value) ? (value as string[]) : [];
-        if (oldIds.join(' ') !== newIds.join(' ')) {
-          try {
-            const targetRows = await client.listRows(prop.relationDatabaseId);
-            const updates = syncInverseUpdates(rowId, oldIds, newIds, targetRows, prop.reversePropertyId);
-            const byId = new Map(targetRows.map((r) => [r.id, r]));
-            for (const u of updates) {
-              const t = byId.get(u.rowId);
-              await client.updateRow(prop.relationDatabaseId, u.rowId, {
-                properties: {...(t?.properties ?? {}), [prop.reversePropertyId]: u.value},
-              });
-            }
-          } catch {
-            // Target database unreachable or row gone — keep the forward link.
-          }
-        }
-      }
+      if (otherEndOf(database, propertyId)) await saveLink(rowId, propertyId, row?.properties ?? {}, value);
+      else await saveValues(rowId, properties, row?.properties ?? {}, [propertyId]);
     },
-    [client, database, saveValues],
+    [database, saveLink, saveValues],
   );
 
   // Several properties of one row in a single optimistic update + PATCH.
@@ -922,9 +916,24 @@ export function useDatabase(
       rowsMutationVersion.current += 1;
       setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties} : r)));
       // For cards and bars that are dragged: they go back, and don't show what was kept.
-      await unlessRefused(rowId, () => saveValues(rowId, properties, row?.properties ?? {}, Object.keys(patch)));
+      await unlessRefused(rowId, async () => {
+        const before = row?.properties ?? {};
+        const rest = Object.keys(patch).filter((id) => !otherEndOf(database, id));
+        for (const id of Object.keys(patch).filter((one) => !rest.includes(one))) {
+          const saved = await saveLink(rowId, id, before, patch[id]);
+          if ('links' in saved) {
+            properties[id] = saved.links;
+            continue;
+          }
+          // It goes back whole.
+          const had = Object.fromEntries(rest.map((one) => [one, before[one]]));
+          setRows((prev) => prev.map((r) => (r.id === rowId ? {...r, properties: {...r.properties, ...had}} : r)));
+          return saved.said;
+        }
+        return rest.length === 0 || saveValues(rowId, properties, before, rest);
+      });
     },
-    [database, saveValues, unlessRefused],
+    [database, saveLink, saveValues, unlessRefused],
   );
 
   const reorderRows = useCallback(

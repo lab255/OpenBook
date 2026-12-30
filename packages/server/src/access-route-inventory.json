@@ -1058,6 +1058,22 @@
     ]
   },
   {
+    "method": "POST",
+    "path": "/api/databases/:id/rows/:rowId/links",
+    "gate": "page-write",
+    "enumeration": false,
+    "patScopes": [
+      "write"
+    ],
+    "agentEditCases": [
+      {
+        "decision": "gated",
+        "reason": "Linking changes the row and the rows at the other end of the property, so it requires direct-edit permission on every row that changes.",
+        "fixture": "default"
+      }
+    ]
+  },
+  {
     "method": "GET",
     "path": "/api/ledger",
     "gate": "enumeration",

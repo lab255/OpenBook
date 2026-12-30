@@ -344,7 +344,9 @@ The header is ignored on reads and rejected as `400 invalid-input` on other
 mutation routes until they explicitly adopt the ledger. Incremental Yjs
 update/sync/awareness routes, asset uploads, public form submissions, import,
 ledger operations, sharing, comments, suggestions, plugins, AI, and maintenance
-keep their existing specialized or natural idempotency. `/api/import` remains
+keep their existing specialized or natural idempotency. So does
+`POST /api/databases/:id/rows/:rowId/links`, which saves both ends of a two-way
+link or neither, and changes nothing when it is sent again. `/api/import` remains
 content-hash keyed by `import_log`, and public form writes retain their body
 key/capability-scoped `write_keys` flow.
 

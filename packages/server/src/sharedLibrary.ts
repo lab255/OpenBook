@@ -110,7 +110,7 @@ export const SHARED_METHODS: Record<SharedMethod, 'read' | 'write' | 'live' | 'h
   putAsset: 'write', getAsset: 'read',
   // Databases
   getDatabase: 'read', getPageDatabase: 'read', createDatabase: 'write', updateDatabase: 'write', deleteDatabase: 'write',
-  listRows: 'read', createRow: 'write', updateRow: 'write', reorderRows: 'write', subscribeRows: 'live',
+  listRows: 'read', createRow: 'write', updateRow: 'write', linkRows: 'write', reorderRows: 'write', subscribeRows: 'live',
   // Ledger
   ledgerInfo: 'read', ledgerInit: 'write', ledgerRestoreSection: 'write',
   ledgerListAccounts: 'read', ledgerGetAccount: 'read', ledgerCreateAccount: 'write', ledgerUpdateAccount: 'write',

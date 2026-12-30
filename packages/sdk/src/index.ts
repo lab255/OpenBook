@@ -839,3 +839,4 @@ export {noticeWebSources, WEB_SOURCE_BLOCK, WEB_SOURCE_DIFFERS, WEB_SOURCE_LIST_
 
 export {projectBlockDocument, projectTableChildren, type ProjectedDocumentBlock, type BlockProjectionTypes} from './blockDocumentProjection.js';
 export {jsonPageSeed, seedBlockTree, cloneProjectedBlock, CONVERSION_MARK, isConversionMark, type BlockSeedFactory, type SeedBlock} from './blockSeed.js';
+export {ROW_LINKS_MAX, RowLinksError, type RowLinksInput, type RowLinksRefusal, type RowLinksResult} from './rowLinks.js';

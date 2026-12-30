@@ -21,7 +21,7 @@ export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'>
   if (!viewOnly) return (
     <div className="flex items-center">
       <div className="min-w-0 flex-1"><PropertyValueCell {...props} value={unsaved!.value} controlProps={typed ? {'data-cell': '', 'aria-invalid': true} : undefined} /></div>
-      <UnsavedMark />
+      <UnsavedMark why={unsaved!.why} />
     </div>
   );
   const cell = (
@@ -35,5 +35,5 @@ export const RowValueCell: React.FC<Omit<PropertyValueCellProps, 'controlProps'>
     />
   );
   const still = typed ? cell : CLICKED.includes(type) ? <div inert>{cell}</div> : <div className="ob-cell-still">{cell}</div>;
-  return unsaved ? <div className="flex items-center"><div className="min-w-0 flex-1">{still}</div><UnsavedMark /></div> : still;
+  return unsaved ? <div className="flex items-center"><div className="min-w-0 flex-1">{still}</div><UnsavedMark why={unsaved.why} /></div> : still;
 };

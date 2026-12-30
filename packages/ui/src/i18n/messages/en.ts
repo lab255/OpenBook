@@ -1642,11 +1642,14 @@ export const en = {
     outTitle: 'You’re signed out',
     outText: 'Sign in again to open your page.',
   }}),
-  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {rights: {library: string; page: string; refused: string; refusedRows: string; noVersions: string; signInToComment: string; ownerInstalls: string; trashEmpty: string; noPages: string}} : {rights: {
+  ...(__OB_SAFE_EXPORT_VIEWER__ ? {} as {rights: {library: string; page: string; refused: string; refusedRows: string; otherEnd: string; otherEnds: string; linkFailed: string; noVersions: string; signInToComment: string; ownerInstalls: string; trashEmpty: string; noPages: string}} : {rights: {
     library: 'You can’t add or remove pages in this library.',
     page: 'You can only read this page.',
     refused: 'You don’t have permission to do this here.',
     refusedRows: 'You don’t have permission to do this for {count} of the {total} rows.',
+    otherEnd: 'The link wasn’t saved: you can only view the row at the other end.',
+    otherEnds: 'The link wasn’t saved: you can only view {count} of the rows at the other end.',
+    linkFailed: 'The link wasn’t saved.',
     noVersions: 'No earlier versions.',
     signInToComment: 'Sign in to comment',
     ownerInstalls: 'Only the owner can install extensions.',
