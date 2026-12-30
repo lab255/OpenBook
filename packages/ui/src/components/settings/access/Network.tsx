@@ -94,7 +94,7 @@ export function Network({info, summary, loading, onChange, again}: {
           <span className="text-sm font-medium">{t('connection.publish')}</span>
           <span data-network-consequence className="flex flex-col gap-1 text-xs text-muted-foreground">
             {!info ? !loading && t('access.lanUnknownHint')
-              : needsOwner ? t('connection.networkNeedsOwner', {toggle: t('forwarding.toggle')})
+              : needsOwner ? t('connection.networkNeedsOwner')
                 : missing ? t(missing)
                   : summary ? <><span>{say(summary, on)}</span>{!on && <span>{t('connection.publishWarning')}</span>}</>
                     : on && t('networkView.opens', {pages: t('networkView.linkPages')})}

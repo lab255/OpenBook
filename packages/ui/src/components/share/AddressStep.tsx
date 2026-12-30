@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {Loader2} from 'lucide-react';
 import {AddressWaits, useShareLibrary} from '@/components/AddressWaits';
 import {Button} from '@/components/ui/button';
+import {useAttempt} from '@/components/settings/access/useAccessChange';
 import {useAddressOpens} from '@/lib/addressOpens';
 import {isMacPlatform} from '@/lib/shortcuts';
 import {useForwarding, useOptionalAccount, useTranslation} from '@/providers';
@@ -12,6 +13,7 @@ export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void;
   const {t} = useTranslation();
   const {busy, claimRefusal, signInPending, waitsFor, needsTurn, error} = useForwarding();
   const share = useShareLibrary();
+  const attempt = useAttempt();
   const account = useOptionalAccount();
   const connected = account?.connected ?? false;
   const waits = !!waitsFor || !!needsTurn;
@@ -20,7 +22,7 @@ export function AddressStep({onNotNow, settings = false}: {onNotNow: () => void;
   const working = busy || checking || opens.is !== 'ok';
   const turnOn = async () => {
     setChecking(true);
-    await share(opens.check);
+    await attempt(() => share(opens.check));
     setChecking(false);
   };
   return (

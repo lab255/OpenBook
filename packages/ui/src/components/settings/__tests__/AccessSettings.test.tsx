@@ -396,7 +396,7 @@ describe('from where it can be opened', () => {
     online();
     web.siteVisibility = 'restricted';
     await open(shared);
-    expect(strip()).toContain('On the web: you, everyone signed in, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 2 people');
     expect(strip()).not.toMatch(/link|app/);
   });
 
@@ -419,11 +419,11 @@ describe('from where it can be opened', () => {
     web.siteVisibility = 'authenticated';
     const forms = [{id: 'f', page: page('Sign-up'), kind: 'database' as const, accepting: true}];
     await open({...shared, forms});
-    expect(strip()).toContain('On the web: you, everyone signed in, 1 form, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 1 form, 2 people');
     cleanup();
     // Both kinds of page open for the same people, so they are named once.
     await open({...shared, openPages: [...shared.openPages, {page: page('Staff'), visibility: 'authenticated', listed: true, rows: 0}]});
-    expect(strip()).toContain('On the web: you, everyone signed in, 2 people');
+    expect(strip()).toContain('On the web: you, anyone signed in, 2 people');
   });
 
   it('explains why the address is offline', async () => {
@@ -591,8 +591,8 @@ describe('from where it can be opened', () => {
 
   it.each([
     ['write', 'Open to: everyone who can reach this server (can edit)', ['Everyone who can reach this server']],
-    ['read', 'Open to: everyone who can reach this server (can view), everyone signed in (can edit)', ['Everyone who can reach this server', 'Anyone signed in']],
-    ['off', 'Open to: you, everyone signed in (can edit)', ['Anyone signed in']],
+    ['read', 'Open to: everyone who can reach this server (can view), anyone signed in (can edit)', ['Everyone who can reach this server', 'Anyone signed in']],
+    ['off', 'Open to: you, anyone signed in (can edit)', ['Anyone signed in']],
   ] as const)('warns about a server without an owner, though it keeps the rest to itself (guests %s)', async (guestAccess, line, audiences) => {
     await open(new Error('OpenBook request failed (403 Forbidden): no'), {
       address: 'https://books.example',
@@ -643,14 +643,14 @@ describe('the line at the top', () => {
     if (link === null) expect(line).not.toMatch(/link/);
     else if (link.includes('Every page')) expect(line).toContain('everyone with the link');
     else expect(line).toMatch(new RegExp(`: you, ${pages(link)} pages? shared by link`));
-    expect(line.includes('everyone signed in')).toBe(signedIn !== null);
+    expect(line.includes('anyone signed in')).toBe(signedIn !== null);
     expect(line.includes('Open to: everyone who can reach this server')).toBe(all !== null);
     if (all) expect(line.includes('(can edit)')).toBe(all.includes('Can edit') || signedIn !== null);
     expect(line).toContain('2 forms');
     // Two people can open something; the suspended one can't.
     expect(line).toContain('2 people');
     expect(line).toContain('2 apps');
-    if (ownerSubject === null) expect(line).toMatch(/^Open to: (you, )?everyone/);
+    if (ownerSubject === null) expect(line).toMatch(/^Open to: (you, )?(everyone|anyone)/);
   });
 });
 
@@ -711,7 +711,7 @@ describe('when it can’t be read', () => {
     client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): database is locked'));
     comeBack();
     // The server's own words mean nothing to the reader.
-    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access. Nothing has changed.Try again');
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access. You haven’t changed anything here.Try again');
     fireEvent.click(await screen.findByRole('button', {name: 'Try again'}));
     expect(await screen.findByRole('region', {name: 'People'})).toBeTruthy();
   });
@@ -721,13 +721,39 @@ describe('when it can’t be read', () => {
     client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
     fireEvent.click(screen.getByRole('combobox', {name: /kim@example\.com/}));
     fireEvent.click(screen.getByRole('option', {name: 'Can manage'}));
-    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access. OpenBook couldn’t check whether your change was made.Try again');
+    expect((await screen.findByRole('alert')).textContent).toBe('OpenBook couldn’t read who has access, so it can’t tell whether your change was made.Try again');
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     await screen.findByRole('region', {name: 'People'});
     // Once that was read, only later changes count.
     client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
     comeBack();
-    expect(await screen.findByText('OpenBook couldn’t read who has access. Nothing has changed.')).toBeTruthy();
+    // Something was changed here before, so it doesn't say that nothing was.
+    expect(await screen.findByText('OpenBook couldn’t read who has access.')).toBeTruthy();
+  });
+
+  it('doesn’t call it a change of theirs when the web address turns itself on', async () => {
+    Object.assign(web, {enabled: true, busy: true, status: 'connecting'});
+    const client = await open(summaryOf());
+    client.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    comeBack();
+    expect(await screen.findByText('OpenBook couldn’t read who has access.')).toBeTruthy();
+    cleanup();
+    Object.assign(web, {busy: false, status: 'online'});
+    // Turning it off here is one.
+    const again = await open(summaryOf());
+    again.getAccessSummary.mockRejectedValueOnce(new Error('OpenBook request failed (500 Internal Server Error): no'));
+    fireEvent.click(screen.getByRole('switch', {name: 'Web address'}));
+    expect(web.disable).toHaveBeenCalledTimes(1);
+    comeBack();
+    expect(await screen.findByText('OpenBook couldn’t read who has access, so it can’t tell whether your change was made.')).toBeTruthy();
+  });
+
+  it('says that adding somebody failed, not reading, when the server gives no reason', async () => {
+    await open(summaryOf(), {client: {inviteMember: vi.fn(async () => {throw new Error('');})}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add a member'}));
+    fireEvent.change(screen.getByPlaceholderText('Email address'), {target: {value: 'kim@example.com'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add'}));
+    expect(await screen.findByText('OpenBook couldn’t add them. Try again in a moment.')).toBeTruthy();
   });
 
   it('reads again half a minute after the last time at the earliest, when the window comes back', async () => {

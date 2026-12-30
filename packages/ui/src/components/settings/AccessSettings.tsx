@@ -194,26 +194,35 @@ export default function AccessSettings() {
   const account = useOptionalAccount();
   const {supported: hasWebAddress, enabled: webOn, status, host, publishedHost, errorClass, siteVisibility, retryPending, ownedByOther, waitsFor, needsTurn, otherLibrary, busy} = useForwarding();
   const gate = useAddressGate();
-  // Every change that was tried from here, and how many of them the last read has seen.
-  const tries = useRef(0);
-  const [tried, setTried] = useState(0);
+  // Everything that may have changed something since this is open, how much of it the last read
+  // has seen, and whether somebody did any of the rest here.
+  const tries = useRef({count: 0, mine: false});
+  const [tried, setTried] = useState(tries.current);
   const [seen, setSeen] = useState(0);
+  const note = useCallback((mine: boolean) => {
+    const {current} = tries;
+    setTried(tries.current = {count: current.count + 1, mine: mine || current.mine});
+  }, []);
+  const saw = useCallback((count: number) => {
+    setSeen(count);
+    if (tries.current.count === count) tries.current = {count, mine: false};
+  }, []);
   const attempt = useCallback<Attempt>(async (make) => {
-    setTried(++tries.current);
+    note(true);
     try {
       return await make();
     } finally {
-      setTried(++tries.current);
+      note(true);
     }
-  }, []);
+  }, [note]);
   const web: WebGate = {...gate, set: (to) => attempt(() => gate.set(to))};
-  // The web address is turned on and off elsewhere, and can take a while.
+  // The web address can take a while, and turns itself on when OpenBook starts.
   const wasOn = useRef(webOn);
   useEffect(() => {
     if (wasOn.current === webOn && !busy) return;
     wasOn.current = webOn;
-    setTried(++tries.current);
-  }, [webOn, busy]);
+    note(false);
+  }, [webOn, busy, note]);
 
   const [read, setFacts] = useState<Facts | null>(null);
   const facts = read?.client === client ? read : null;
@@ -236,7 +245,7 @@ export default function AccessSettings() {
 
   const load = useCallback(async () => {
     const turn = ++reads.current;
-    const before = tries.current;
+    const before = tries.current.count;
     const [summary, info, network] = await Promise.allSettled([client.getAccessSummary(), client.getInstanceInfo(), serverControls?.info(), readGate.current()]);
     const old = summary.status === 'rejected' && info.status === 'fulfilled' && /\(404\b/.test(String(summary.reason));
     const members = old ? await client.listMembers().catch(() => null) : null;
@@ -247,7 +256,7 @@ export default function AccessSettings() {
       const {ownerSubject, defaultVisibility} = info.value;
       setFacts({client, info: info.value, is: 'roster', summary: {...unownedSummary(info.value), ownerSubject, defaultVisibility: defaultVisibility ?? 'members', members}});
       setFailure(null);
-      setSeen(before);
+      saw(before);
       return;
     }
     // Nobody may read the summary over a server until someone owns the library. That everyone can
@@ -265,8 +274,8 @@ export default function AccessSettings() {
       info: info.value,
     });
     setFailure(null);
-    setSeen(before);
-  }, [client, serverControls]);
+    saw(before);
+  }, [client, serverControls, saw]);
   // Turning the web address on gives the library an owner, so read again when it changes.
   useEffect(() => { void load(); }, [load, status]);
   // Something may have changed while another window was in front. Reading is slow for a large
@@ -329,15 +338,15 @@ export default function AccessSettings() {
       </SettingsScreen>
     </AttemptContext.Provider>
   );
+  const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
+  const mineUnseen = tried.count > seen && tried.mine;
   // Rows that were read stay while a later read fails, but never as if they were current.
   if (failure) {
     return screen(
       <div role="alert" className="flex flex-col items-start gap-3">
         <p className="text-sm">
-          {[
-            t(failure === 'signedOut' ? 'access.signedOut' : failure === 'forbidden' ? 'access.adminOnly' : failure === 'outdated' ? 'access.outdated' : 'access.failed'),
-            tried > seen ? t('access.changeUnread') : failure === 'failed' && t('access.unchanged'),
-          ].filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ')}
+          {failure === 'failed' ? mineUnseen ? t('access.failedAfter') : hints(t('access.failed'), tried.count === 0 && t('access.unchanged'))
+            : hints(t(failure === 'signedOut' ? 'access.signedOut' : failure === 'forbidden' ? 'access.adminOnly' : 'access.outdated'), mineUnseen && t('access.changeUnread'))}
         </p>
         {(failure === 'failed' || failure === 'signedOut') && <Button variant="outline" size="sm" onClick={() => void load()}>{t('access.tryAgain')}</Button>}
       </div>,
@@ -351,7 +360,6 @@ export default function AccessSettings() {
   const count = (n: number, one: TKey, many: TKey) => t(n === 1 ? one : many, {n});
   const countPages = (n: number) => count(n, 'access.onePage', 'access.pages');
   const comma = locale === 'ja' || locale === 'zh' ? '、' : ', ';
-  const hints = (...parts: Array<string | false>) => parts.filter(Boolean).join(locale === 'ja' || locale === 'zh' ? '' : ' ');
   const device = t(isMacPlatform ? 'access.mac' : 'access.computer');
 
   // ── Where the library is, and who is looking at it ────────────────────────

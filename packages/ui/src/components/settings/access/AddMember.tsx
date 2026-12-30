@@ -39,7 +39,7 @@ export function AddMember({onAdded, onCancel}: {onAdded: (who: string) => void; 
       await attempt(() => client.inviteMember(value, {role}));
       onAdded(value);
     } catch (e) {
-      setError(cleanError(e, t('access.failed')));
+      setError(cleanError(e, ''));
       setBusy(false);
     }
   };
@@ -68,7 +68,7 @@ export function AddMember({onAdded, onCancel}: {onAdded: (who: string) => void; 
         <RoleSelect name={t('members.inviteRole')} value={role} disabled={busy} onChange={setRole} />
       </div>
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">{t('visitors.memberHint')}</p>
-      {error && <p role="alert" className="text-sm">{t('visitors.addFailed', {error})}</p>}
+      {error !== null && <p role="alert" className="text-sm">{error ? t('visitors.addFailed', {error}) : t('visitors.addFailedPlain')}</p>}
       <span className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="outline" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button type="submit" size="sm" disabled={busy || !who.trim()}>{t('common.add')}</Button>

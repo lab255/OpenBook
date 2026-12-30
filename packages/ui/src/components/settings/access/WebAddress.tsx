@@ -17,7 +17,7 @@ import {useForwarding, useOptionalAccount, usePlatformCapabilities, useTranslati
 import {CopyButton} from './CopyButton';
 import {opensAddress, type Facts} from './lines';
 import {Said} from './Said';
-import {Stale, useAccessChange} from './useAccessChange';
+import {Stale, useAccessChange, useAttempt} from './useAccessChange';
 
 /** The web address of this computer's library: on or off, the address itself, and whether
  *  everyone has to sign in there. Turning it on says first what that opens. */
@@ -34,6 +34,7 @@ export function WebAddress({info, summary, web, again}: {
   const account = useOptionalAccount();
   const {keepAwake} = usePlatformCapabilities();
   const awake = useKeepAwake();
+  const attempt = useAttempt();
   const {busy: changing, said, run, clear} = useAccessChange(again);
   const [asked, setAsked] = useState<'on' | 'open' | 'close' | null>(signInPending ? 'on' : null);
 
@@ -83,7 +84,7 @@ export function WebAddress({info, summary, web, again}: {
           onCheckedChange={(on) => {
             clear();
             setAsked(on ? 'on' : null);
-            if (!on) disable();
+            if (!on) void attempt(async () => disable());
           }}
         />
       </label>

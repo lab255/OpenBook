@@ -113,13 +113,13 @@ describe('turning it on', () => {
     h.forwarding = {status: 'idle', otherLibrary: 'https://other.example'};
     await show({summary: null});
     expect(toggle()!.disabled).toBe(true);
-    expect(says()).toBe(`To turn this on, open the library on this ${isMacPlatform ? 'Mac' : 'computer'} first.`);
+    expect(says()).toBe(`To turn this on, open this ${isMacPlatform ? 'Mac' : 'computer'}’s library first.`);
   });
 
   it('waits for an owner, and says what gives the library one', async () => {
     await show({needsOwner: true});
     expect(toggle()!.disabled).toBe(true);
-    expect(says()).toBe('This network stays off until this library has an owner. Turning on “Web address” above gives it one. This links the library to your OpenBook account. It stays linked when you turn the address off.');
+    expect(says()).toBe('Off until this library has an owner. Turning on the web address gives it one.');
     cleanup();
     await show({needsOwner: true, on: true});
     expect(toggle()!.disabled).toBe(false);

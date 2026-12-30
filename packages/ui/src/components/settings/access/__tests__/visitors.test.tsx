@@ -40,7 +40,7 @@ const radio = (name: string) => screen.getByText(name).closest('[role=radio]')!;
 const marked = () => screen.queryAllByRole('radio').filter((one) => one.getAttribute('aria-checked') === 'true').map((one) => one.getAttribute('data-value'));
 const question = () => [...screen.getByRole('group').querySelectorAll('p')].map((p) => p.textContent);
 const go = (name: string) => fireEvent.click(within(screen.getByRole('group')).getByRole('button', {name}));
-const DEPEND = 'Some people can lose pages that have a setting of their own but still depend on the library.';
+const DEPEND = 'Pages with a setting of their own can also follow this. People can lose those too.';
 const BACK = 'The pages keep their own settings, so you can bring this back by choosing again.';
 
 afterEach(cleanup);
@@ -57,6 +57,17 @@ it('asks before every page opens, and marks the choice only once it is made', as
   await waitFor(() => expect(marked()).toEqual(['every']));
   expect(save).toHaveBeenCalledWith({guestAccess: 'read', defaultVisibility: 'public'});
   expect(screen.queryByRole('group')).toBeNull();
+});
+
+it('gives the keyboard back to the choice, also when that has more to set from then on', async () => {
+  library();
+  const every = radio('Every page') as HTMLElement;
+  every.focus();
+  fireEvent.click(every);
+  go('Change access');
+  await waitFor(() => expect(marked()).toEqual(['every']));
+  expect(screen.getByRole('switch', {name: /They can also comment/})).toBeTruthy();
+  expect(document.activeElement).toBe(radio('Every page'));
 });
 
 it('names who loses access before “Nothing”, and changes nothing when that is cancelled', async () => {
@@ -118,11 +129,16 @@ it('asks before the address opens also while no page is shared by link', async (
 it('asks before everybody may change a library without an owner', async () => {
   const {save} = library({info: {ownerSubject: null, claimed: false, guestAccess: 'read'}, summary: null});
   const change = () => screen.queryByRole('switch', {name: /They can also change pages/});
+  change()!.focus();
   fireEvent.click(change()!);
   expect(question()).toEqual(['Let people change pages without signing in?', 'Anyone who can reach this library can open and change every page, without signing in.']);
-  // Its switch would only compete with the question.
-  expect(change()).toBeNull();
+  // Its switch stays where it is, but the question decides now.
+  expect(change()!.hasAttribute('disabled')).toBe(true);
+  expect(change()!.getAttribute('aria-checked')).toBe('false');
+  go('Cancel');
+  await waitFor(() => expect(document.activeElement).toBe(change()));
   expect(save).not.toHaveBeenCalled();
+  fireEvent.click(change()!);
   go('Let them change pages');
   await waitFor(() => expect(change()!.getAttribute('aria-checked')).toBe('true'));
   expect(save).toHaveBeenCalledTimes(1);
@@ -219,7 +235,10 @@ it('counts nothing for a library that doesn’t say how many', () => {
 
 it('turns comments off without touching what can be opened', async () => {
   const {save} = library({info: {guestAccess: 'write'}, gate: 'restricted'});
-  const comments = screen.getByRole('switch', {name: /They can also comment/});
+  // Nobody can comment there now, so it doesn’t say that they can.
+  expect(screen.queryByText('They can also comment')).toBeNull();
+  expect(screen.getByText('It does nothing while everyone signs in. It applies again when the web address is opened.')).toBeTruthy();
+  const comments = screen.getByRole('switch', {name: /Comments without signing in are still on/});
   expect(comments.getAttribute('aria-checked')).toBe('true');
   // It stands inside the choice that holds, and the arrow keys stay its own.
   expect(comments.closest('[role=radiogroup]')).toBeTruthy();

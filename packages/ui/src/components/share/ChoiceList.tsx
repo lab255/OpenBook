@@ -26,7 +26,7 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
   const list = useRef<HTMLDivElement>(null);
   const move = (event: KeyboardEvent) => {
     const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[event.key];
-    if (!step || (event.target as HTMLElement).role !== 'radio') return;
+    if (!step || (event.target as HTMLElement).getAttribute('role') !== 'radio') return;
     event.preventDefault();
     const all = [...list.current!.querySelectorAll<HTMLElement>('[role=radio]:not([aria-disabled=true])')];
     const at = all.indexOf(document.activeElement as HTMLElement);
@@ -39,35 +39,34 @@ export function ChoiceList<T extends string>({label, choices, value, busy, onCho
       <div ref={list} role="radiogroup" aria-label={label} aria-busy={busy} onKeyDown={move} className="-mx-2 flex flex-col gap-0.5">
         {choices.map(({value: one, label: name, hint, mark, disabled, more}) => {
           const on = one === value;
-          const fill = on ? 'bg-primary/10 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]' : 'not-aria-disabled:hover:bg-muted';
-          const choice = (
-            <button
-              key={one}
-              type="button"
-              role="radio"
-              data-value={one}
-              aria-checked={on}
-              aria-disabled={disabled || undefined}
-              tabIndex={one === tabStop ? 0 : -1}
-              onClick={() => {if (!disabled && !busy) onChoose(one);}}
-              className={cn(
-                'flex min-h-control-lg w-full cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 text-left text-sm leading-5 outline-hidden transition-colors focus-visible:shadow-[var(--ring-control)] aria-disabled:cursor-default aria-disabled:opacity-50',
-                !more && fill,
-              )}
-            >
-              <span aria-hidden className={cn('mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-primary bg-primary' : 'border-muted-foreground')}>
-                {on && <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-x-2">
-                  <span className="min-w-0 break-words">{name}</span>
-                  {mark && <span className="min-w-0 break-words rounded-full border border-border px-2 text-xs text-muted-foreground">{mark}</span>}
+          const fill = on ? 'bg-primary/10 forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]' : !disabled && 'hover:bg-muted';
+          return (
+            // The same element with and without `more`, so that the keyboard stays on it.
+            <div key={one} className={cn('rounded-md transition-colors', fill)}>
+              <button
+                type="button"
+                role="radio"
+                data-value={one}
+                aria-checked={on}
+                aria-disabled={disabled || undefined}
+                tabIndex={one === tabStop ? 0 : -1}
+                onClick={() => {if (!disabled && !busy) onChoose(one);}}
+                className="flex min-h-control-lg w-full cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 text-left text-sm leading-5 outline-hidden focus-visible:shadow-[var(--ring-control)] aria-disabled:cursor-default aria-disabled:opacity-50"
+              >
+                <span aria-hidden className={cn('mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-primary bg-primary' : 'border-muted-foreground')}>
+                  {on && <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
                 </span>
-                {hint && <span className="block break-words text-xs text-muted-foreground">{hint}</span>}
-              </span>
-            </button>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-2">
+                    <span className="min-w-0 break-words">{name}</span>
+                    {mark && <span className="min-w-0 break-words rounded-full border border-border px-2 text-xs text-muted-foreground">{mark}</span>}
+                  </span>
+                  {hint && <span className="block break-words text-xs text-muted-foreground">{hint}</span>}
+                </span>
+              </button>
+              {more && <div className="pb-2 pl-8.5 pr-2">{more}</div>}
+            </div>
           );
-          return more ? <div key={one} className={cn('rounded-md', fill)}>{choice}<div className="pb-2 pl-8.5 pr-2">{more}</div></div> : choice;
         })}
       </div>
     </div>

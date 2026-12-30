@@ -75,6 +75,19 @@ describe('turning it on', () => {
     expect(screen.queryByRole('button', {name: 'Turn on web address'})).toBeNull();
   });
 
+  it('says here too that a library without an owner is linked to the account, and only there', async () => {
+    const LINKS = 'This links the library to your OpenBook account. It stays linked when you turn the address off.';
+    const {at} = show({});
+    at.info = {...at.info, ownerSubject: null, claimed: false};
+    fireEvent.click(toggle());
+    expect(await screen.findByText(LINKS)).toBeTruthy();
+    cleanup();
+    show({});
+    fireEvent.click(toggle());
+    await screen.findByText(/^With a web address/);
+    expect(screen.queryByText(LINKS)).toBeNull();
+  });
+
   it('says that visitors can also comment, and that links to forms work', async () => {
     const {at} = show({}, {forms: true});
     at.summary = {...at.summary, guestAccess: 'write'};
@@ -105,10 +118,10 @@ describe('turning it on', () => {
   it('can’t be turned on for a library that is not in view, but can be turned off', () => {
     show({otherLibrary: 'https://other.example'}, {unknown: true});
     expect(toggle().disabled).toBe(true);
-    expect(screen.getByText(`To turn this on, open the library on ${HERE} first.`)).toBeTruthy();
+    expect(screen.getByText(`To turn this on, open ${HERE}’s library first.`)).toBeTruthy();
     cleanup();
     show({...on, otherLibrary: 'https://other.example'}, {unknown: true, gate: 'elsewhere'});
-    expect(screen.getByText(`To change who can open this library, open it on ${HERE}.`)).toBeTruthy();
+    expect(screen.getByText(`To change who can open ${HERE}’s library, open that library first.`)).toBeTruthy();
     expect(sign()).toBeNull();
     fireEvent.click(toggle());
     expect(h.forwarding.disable).toHaveBeenCalledTimes(1);

@@ -110,17 +110,21 @@ export function Visitors({info, summary, web, host, network, again}: {
     nothingAtAddress: say(t('visitors.signInAt', {host: host ?? ''}), network === 'on' && t(inside === 'every' ? 'visitors.networkEvery' : 'visitors.networkShared'), network === 'unknown' && t('access.lanUnknownHint')),
     accounts: t('visitors.accountsHint'),
   };
-  const writes = t(owned ? 'visitors.comment' : 'visitors.edit');
-  const mayWrite = known && (shown.access === 'every' || shown.write) && asked?.about !== 'visitors';
+  // Where everyone signs in, an older setting for comments is still there, but does nothing.
+  const still = shown.access === 'nothingAtAddress';
+  const writes = t(still ? 'visitors.commentStill' : owned ? 'visitors.comment' : 'visitors.edit');
+  const writesHint = still ? t('visitors.commentStillHint') : owned && t('visitors.commentHint');
+  const askedHere = asked?.about === 'visitors' && asked.to.access === shown.access;
+  const mayWrite = known && (shown.access === 'every' || shown.write) && (asked?.about !== 'visitors' || askedHere);
   const row = (access: VisitorShown['access'], disabled = false): Choice<VisitorShown['access']> => ({
     value: access, label: t(NAME[access]), hint: hint[access], disabled,
     more: mayWrite && access === shown.access && (
       <SettingsToggle
         plain
         label={writes}
-        hint={owned ? t('visitors.commentHint') : undefined}
+        hint={writesHint || undefined}
         checked={shown.write}
-        disabled={busy}
+        disabled={busy || askedHere}
         onCheckedChange={(on) => (on ? choose({about: 'visitors', to: {access: 'every', write: true}}) : endWrites())}
       />
     ),
@@ -136,15 +140,14 @@ export function Visitors({info, summary, web, host, network, again}: {
   const mayPickUsual = owned && inside !== 'every';
   const question = asked && canBe(facts, asked) && (() => {
     const {opens, closes, address} = effect(facts, asked);
-    const writing = asked.about === 'visitors' && asked.to.access === shown.access;
     const closing = asked.about === 'visitors' && asked.to.access === 'nothing';
     const name = t(asked.about === 'usual' ? asked.to === 'members' ? 'sharePage.members' : 'sharePage.onlyAdded' : NAME[asked.to.access]);
     return (
       <Question
         key={JSON.stringify(asked)}
-        title={address ? t('visitors.openTitle', {host: host ?? ''}) : closing ? t('visitors.closeTitle') : writing ? t('visitors.changeTitle') : t('sharePage.changeTo', {choice: name})}
+        title={address ? t('visitors.openTitle', {host: host ?? ''}) : closing ? t('visitors.closeTitle') : askedHere ? t('visitors.changeTitle') : t('sharePage.changeTo', {choice: name})}
         lines={[...opens, ...closes]}
-        action={t(address ? 'visitors.openAddress' : closing ? 'visitors.closeLibrary' : writing ? 'visitors.letChange' : 'sharePage.change')}
+        action={t(address ? 'visitors.openAddress' : closing ? 'visitors.closeLibrary' : askedHere ? 'visitors.letChange' : 'sharePage.change')}
         busy={busy}
         onCancel={() => {clear(); setAsked(null);}}
         onGo={() => void make(asked)}
@@ -167,7 +170,7 @@ export function Visitors({info, summary, web, host, network, again}: {
           <div className="flex flex-col gap-1 text-sm">
             <p className="font-medium">{t('visitors.question')}</p>
             {known && <p>{t(NAME[shown.access])}</p>}
-            {known && <p className="text-xs text-muted-foreground">{say(hint[shown.access], shown.write && `${writes}.`)}</p>}
+            {known && <p className="text-xs text-muted-foreground">{say(hint[shown.access], shown.write && `${writes}${locale === 'ja' || locale === 'zh' ? '。' : '.'}`, shown.write && still && writesHint)}</p>}
             <p className="text-xs text-muted-foreground">{t('visitors.ownerOnly')}</p>
           </div>
         )}

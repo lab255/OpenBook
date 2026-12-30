@@ -12,7 +12,12 @@ export function Question({title, lines, action, busy, onCancel, onGo}: {title?: 
   useLayoutEffect(() => {
     const own = box.current;
     return () => {
-      if (own?.contains(document.activeElement) && from instanceof HTMLElement && from.isConnected) from.focus();
+      // A button that was turned off in the meantime has let go of the keyboard.
+      const here = document.activeElement === document.body || own?.contains(document.activeElement);
+      if (!here || !(from instanceof HTMLElement)) return;
+      from.focus();
+      // What asked can still be turned off right now, and is back a moment later.
+      if (document.activeElement !== from) queueMicrotask(() => {if (document.activeElement?.contains(from)) from.focus();});
     };
   }, [from]);
   return (
