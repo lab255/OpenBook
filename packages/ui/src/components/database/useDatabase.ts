@@ -609,8 +609,9 @@ export function useDatabase(
     if (!database) return;
     const before = rowsMutationVersion.current;
     const turn = (refetches.current += 1);
+    const named = rowNames(client, database.id).keepInRows();
     const fresh = await client.listRows(database.id).catch(() => undefined);
-    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? fresh : prev));
+    if (fresh) setRows((prev) => (rowsMutationVersion.current === before && refetches.current === turn ? named(fresh) : prev));
   }, [client, database]);
 
   // Does something to a row, and says so if that is refused: the server says no, or `action` gives

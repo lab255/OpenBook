@@ -2,9 +2,11 @@ import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ROW_LINKS_MAX, RowLinksError, type DatabaseRow, type RowLinksInput, type StoredDatabase} from '@book.dev/sdk';
 import {useDatabase} from '../useDatabase';
+import {rowNames, useUnsavedRename} from '../rowNames';
 import {useUnsavedCell} from '../unsavedCells';
 
-const {client, said} = vi.hoisted(() => ({
+const {client, said, navigation} = vi.hoisted(() => ({
+  navigation: {openInSplit: vi.fn(), openInNew: vi.fn(), setPageHint: vi.fn(), primaryPageId: 'page-1', activeViewParam: null, setActiveViewParam: vi.fn()},
   said: vi.fn(),
   client: {getDatabase: vi.fn(), listRows: vi.fn(), subscribeRows: vi.fn(), updateRow: vi.fn(), linkRows: vi.fn(), getMyPageAccess: vi.fn()},
 }));
@@ -13,7 +15,7 @@ vi.mock('@/data/DataProvider', async (original) => ({...(await original<object>(
 vi.mock('@/lib/sayRefused', () => ({sayRefused: said}));
 vi.mock('@/providers', () => ({
   useTranslation: () => ({t: (key: string) => key}),
-  useNavigation: () => ({openInSplit: vi.fn(), openInNew: vi.fn(), setPageHint: vi.fn(), primaryPageId: 'page-1', activeViewParam: null, setActiveViewParam: vi.fn()}),
+  useNavigation: () => navigation,
 }));
 
 const ONE = 'The link wasn’t saved: you can only view the row at the other end.';
@@ -35,13 +37,13 @@ const database = {
 } as unknown as StoredDatabase;
 
 /** What the library has: rows by id, each in a database. */
-let library: Record<string, {db: string; properties: Record<string, unknown>}>;
+let library: Record<string, {db: string; name?: string | null; properties: Record<string, unknown>}>;
 let readOnly: string[];
 /** It has no route for links. */
 let old: boolean;
 /** It replaces all values of a row, as the oldest servers do. */
 let replaces: boolean;
-const rowOf = (id: string) => ({id, name: id, properties: structuredClone(library[id]!.properties), exports: {}, parentId: null, createdAt: '', updatedAt: ''}) as DatabaseRow;
+const rowOf = (id: string) => ({id, name: library[id]!.name ?? id, properties: structuredClone(library[id]!.properties), exports: {}, parentId: null, createdAt: '', updatedAt: ''}) as DatabaseRow;
 const links = (id: string, property: string) => (library[id]!.properties[property] ?? []) as string[];
 
 beforeEach(() => {
@@ -79,7 +81,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function load() {
-  const {result} = renderHook(() => ({db: useDatabase('page-1', 'tasks'), before: useUnsavedCell('a', 'before'), goals: useUnsavedCell('a', 'goals')}));
+  const {result} = renderHook(() => ({db: useDatabase('page-1', 'tasks'), before: useUnsavedCell('a', 'before'), goals: useUnsavedCell('a', 'goals'), rename: useUnsavedRename('tasks', 'a')}));
   await waitFor(() => expect(result.current.db.rows).toHaveLength(3));
   return result;
 }
@@ -329,5 +331,54 @@ describe('more links than fit in one request', () => {
     expect(links('a', 'goals')).toEqual([]);
     expect(many.filter((id) => links(id, 'tasks').length)).toEqual([]);
     expect(said.mock.calls).toEqual([[ONE]]);
+  });
+});
+
+describe('a new name and a refused link on one row', () => {
+  /** Names wait for `answer`, and are saved if it says so. */
+  const renaming = () => {
+    let answer!: (saved: boolean) => void;
+    const answered = new Promise<boolean>((done) => { answer = done; });
+    client.updateRow.mockImplementation(async (_db: string, id: string, {name}: {name: string}) => {
+      if (!await answered) throw new Error('offline');
+      library[id]!.name = name;
+      return rowOf(id);
+    });
+    return answer;
+  };
+  const nameOf = (result: Shown) => result.current.db.rows.find(({id}) => id === 'a')!.name;
+
+  it.each(['before', 'after'])('leaves the name on screen while it is on its way, if the rows come %s its answer', async (when) => {
+    const answer = renaming();
+    readOnly = ['b'];
+    const result = await load();
+    let named!: Promise<void>;
+    act(() => { named = result.current.db.renameRow('a', 'New'); });
+    // A failed link asks for the rows. The library still has the old name then.
+    let rows!: () => void;
+    const old = ['a', 'b', 'c'].map(rowOf);
+    client.listRows.mockClear().mockImplementationOnce(() => new Promise((done) => { rows = () => done(old); }));
+    await set(result, 'before', ['b']);
+    await waitFor(() => expect(client.listRows).toHaveBeenCalled());
+    if (when === 'before') await act(async () => rows());
+    expect(nameOf(result)).toBe('New');
+    expect(result.current.before?.value).toEqual(['b']);
+    await act(async () => { answer(true); await named; });
+    if (when === 'after') await act(async () => rows());
+    expect(nameOf(result)).toBe('New');
+    expect(result.current.before?.value).toEqual(['b']);
+  });
+
+  it('keeps both to be seen, and saving the one leaves the other', async () => {
+    renaming()(false);
+    readOnly = ['b'];
+    const result = await load();
+    await act(() => result.current.db.renameRow('a', 'New'));
+    await set(result, 'before', ['b']);
+    expect([nameOf(result), result.current.rename?.name, result.current.before?.value]).toEqual(['a', 'New', ['b']]);
+    renaming()(true);
+    await act(async () => { await rowNames(client as never, 'tasks').retry(); });
+    expect([nameOf(result), result.current.rename, result.current.before?.value]).toEqual(['New', undefined, ['b']]);
+    expect(library.a!.properties).toEqual({state: 'todo'});
   });
 });

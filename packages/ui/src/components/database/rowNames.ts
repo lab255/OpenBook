@@ -1,5 +1,5 @@
 import {useMemo, useSyncExternalStore} from 'react';
-import {isPageTrashedError, type DataClient, type RowInput} from '@book.dev/sdk';
+import {isPageTrashedError, type DatabaseRow, type DataClient, type RowInput} from '@book.dev/sdk';
 import {dismissToast, isToastOpen, showToast} from '@/components/ui/toast';
 import {useData} from '@/data';
 import {t} from '@/i18n';
@@ -130,6 +130,17 @@ class RowNames implements PageSaveLifecycle {
     this.tell();
     this.lookAgain();
     return entry.replaced ? 'replaced' : sent ? 'saved' : {saved: entry.saved ?? null};
+  }
+
+  /** Rows read from now on can still have the old name of a row that is just being given another.
+   *  Gives them the new one, unless that fails. */
+  keepInRows(): (rows: DatabaseRow[]) => DatabaseRow[] {
+    const going = () => this.entries.filter((e) => !e.row && !e.failed && this.mine(e));
+    const before = going();
+    return (rows) => {
+      const names = new Map([...before.filter((e) => !e.failed && !e.replaced), ...going()].map((e) => [e.rowId!, e.name || null]));
+      return names.size ? rows.map((row) => names.has(row.id) ? {...row, name: names.get(row.id)!} : row) : rows;
+    };
   }
 
   /** Try all of them again. The answer is the row that `key` stands for, if it has one now. */
